@@ -184,20 +184,42 @@ return function(): (unknown, types.reflect.Info)
 end
 ]]
     )
-    local witness, info = make()
-    local weak = setmetatable({witness, info}, {__mode = "v"})
-    info = nil
+    -- What is live is held in `held` and every read of the type or its
+    -- descriptor is made in a function: on the native core a finished
+    -- temporary's register keeps its value reachable until it is reused (see
+    -- Differences from Lua), and these frames end before each collection.
+    local held = {}
+    local weak = setmetatable({}, {__mode = "v"})
+    local function start()
+        local witness, info = make()
+        weak[1], weak[2] = witness, info
+        held.witness, held.info = witness, info
+    end
+    local function descriptorKept()
+        return weak[2] == require("types.reflect").runtime(held.witness)
+    end
+    local function keepDescriptorOnly()
+        held.info, held.witness = weak[2], nil
+    end
+    local function typeKept()
+        return weak[1] == held.info.type
+    end
+    local function collected(index)
+        return weak[index] == nil
+    end
+
+    start()
+    held.info = nil
     collectgarbage("collect")
-    testAssert.eq(weak[2], require("types.reflect").runtime(witness), "a live type retains its descriptor")
-    info = weak[2]
-    witness = nil
+    testAssert.eq(descriptorKept(), true, "a live type retains its descriptor")
+    keepDescriptorOnly()
     collectgarbage("collect")
-    testAssert.eq(weak[1], info.type, "a live descriptor retains its type")
-    info = nil
+    testAssert.eq(typeKept(), true, "a live descriptor retains its type")
+    held.info = nil
     collectgarbage("collect")
     collectgarbage("collect")
-    testAssert.eq(weak[1], nil, "an unused local type is collectible")
-    testAssert.eq(weak[2], nil, "its descriptor is collectible")
+    testAssert.eq(collected(1), true, "an unused local type is collectible")
+    testAssert.eq(collected(2), true, "its descriptor is collectible")
 end
 
 function M.witnessMetadataDoesNotReplaceUserStaticMembers()
