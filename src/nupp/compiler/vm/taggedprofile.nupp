@@ -2423,6 +2423,11 @@ export function forVersion(version: integer): any
             if library == "tostring" and arguments[1] and typeKind(arguments[1].inferredType) == "uint64" then
                 return unsignedText(ctx, node, arguments)
             end
+            -- A format holding `%?` renders each marked value through its
+            -- own `debug` method.
+            if library == "string.format" and node.formatIntrinsic then
+                return taggedcalls.debugformat(ctx, node)
+            end
             -- `alias(x)`, `(tostring)(x)`: a callee that can only be the
             -- library's tostring writes a uint64 as unsigned text too. The
             -- callee is still read, as the call would read it.
@@ -2711,6 +2716,9 @@ export function forVersion(version: integer): any
             local arguments = {node.obj}
             for _, argument in ipairs(node.args.exprs or {}) do
                 arguments[#arguments + 1] = argument
+            end
+            if library == "string.format" and node.formatIntrinsic then
+                return taggedcalls.debugformat(ctx, node)
             end
             if library == "string.format" then
                 return libraryCall(ctx, node, corelibrary.id("STRING_FORMAT"), arguments)
