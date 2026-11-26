@@ -130,10 +130,11 @@ end
 local function logged(src, level)
     local log = runtime()
     local lines, sink = recorder()
-    log.setsink(sink)
+    local previous = log.setsink(sink)
     log.setlevel(level or "debug")
     local answers = {run(src, "amb")}
     log.setlevel("warn")
+    log.setsink(previous):close()
 
     return lines, unpack(answers)
 end
@@ -298,7 +299,7 @@ end
 function M.aNamedLoggerDefersDebugFormattingUntilTheLevelIsEnabled()
     local log = runtime()
     local lines, sink = recorder()
-    log.setsink(sink)
+    local previous = log.setsink(sink)
     log.setlevel("warn")
 
     local calls = 0
@@ -316,12 +317,13 @@ function M.aNamedLoggerDefersDebugFormattingUntilTheLevelIsEnabled()
     logger:debug("value=%?", value)
     testAssert.eq(calls, 1, "an enabled named logger calls debug once")
     testAssert.eq(lines[1].message, "value=rendered", "the debug value reaches the sink")
+    log.setsink(previous):close()
 end
 
 function M.aLevelAdmitsItselfAndEverythingAboveIt()
     local log = runtime()
     local _, sink = recorder()
-    log.setsink(sink)
+    local previous = log.setsink(sink)
 
     log.setlevel("warn")
     assert(log.enabled("error"), "warn admits error")
@@ -336,6 +338,7 @@ function M.aLevelAdmitsItselfAndEverythingAboveIt()
 
     log.setlevel("debug")
     assert(log.enabled("debug"), "debug admits everything")
+    log.setsink(previous):close()
 end
 
 function M.settersAnswerWhatTheyReplaced()
@@ -457,7 +460,7 @@ end
 function M.aNamedLoggerCarriesItsNameAndNoLine()
     local log = runtime()
     local lines, sink = recorder()
-    log.setsink(sink)
+    local previous = log.setsink(sink)
     log.setlevel("debug")
 
     local physics = log.named("physics")
@@ -468,6 +471,7 @@ function M.aNamedLoggerCarriesItsNameAndNoLine()
     testAssert.eq(lines[1].line, 0, "with no line to attribute")
     testAssert.eq(lines[1].message, "step 3", "and its formatted message")
     assert(physics:enabled("debug"), "and answers about its own levels")
+    log.setsink(previous):close()
 end
 
 function M.aModuleLevelOverridesOnlyThatExactModule()
@@ -517,7 +521,7 @@ end
 function M.aNamedLoggerUsesTheLevelForItsName()
     local log = runtime()
     local lines, sink = recorder()
-    log.setsink(sink)
+    local previous = log.setsink(sink)
     log.setlevel("warn")
 
     local name = "test.scoped.named"
@@ -531,6 +535,7 @@ function M.aNamedLoggerUsesTheLevelForItsName()
     assert(not logger:enabled("debug"), "the named logger resumes inheritance")
     logger:debug("filtered")
     testAssert.eq(#lines, 1, "the inherited global level filters it again")
+    log.setsink(previous):close()
 end
 
 function M.levelNamesRoundTrip()
