@@ -65,6 +65,16 @@ return {
     remove(dir)
 end
 
+-- The program a reused test build runs, as its record names it: the VM's
+-- payload beside the output, or on the core the bundle the artifact starts.
+local function retainedProgram(dir)
+    local state = fixture.json.decode(read(dir .. "/out/.nupp-state.json"))
+    local payload = assert(state.testBuild and state.testBuild.payload, "the test build retains no program")
+    local relative = payload:match("^<root>(.*)$")
+
+    return relative and dir .. relative or payload
+end
+
 function M.completedTestBuildReusesTheArtifactAndChecksItsBytes()
     local dir = tempProject({
         [
@@ -121,7 +131,7 @@ function M.completedTestBuildReusesTheArtifactAndChecksItsBytes()
         os.remove(dir .. "/src/added.lua")
         assert(not build().testBuildReused)
         assert(build().testBuildReused)
-        os.remove(dir .. "/out/.nupp-vm-program.payload")
+        os.remove(retainedProgram(dir))
         assert(not build().testBuildReused)
         local statePath = dir .. "/out/.nupp-state.json"
         local state = fixture.json.decode(read(statePath))
