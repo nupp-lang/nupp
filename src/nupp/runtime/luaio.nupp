@@ -219,6 +219,15 @@ local library: {
 -- The prelude's `__nuppCloseFile`: what an `io.open` handle's owner runs
 -- when it leaves scope with the file still open.
 local function closefile(handle: any): nil
+    -- What a replaced `io.open` answered in a file's place is closed as the
+    -- prelude closes it, through its own `close`.
+    if not streams.isfile(handle) then
+        local closed, problem = handle:close()
+        if not closed then
+            error(problem or "the file could not be closed", 0)
+        end
+        return
+    end
     local s = streams.state(handle).stream
     if s.closed then
         return
