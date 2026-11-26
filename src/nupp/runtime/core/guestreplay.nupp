@@ -13,6 +13,12 @@ const frames = require("nupp.runtime.core.frames")
 const access = require("nupp.runtime.core.frameaccess")
 const guestscope = require("nupp.runtime.core.guestscope")
 const guestmeta = require("nupp.runtime.core.guestmeta")
+const ints = require("nupp.runtime.core.coreintegers")
+
+-- An integer is an immediate when `bits + IMMEDIATE_BIAS` is below
+-- IMMEDIATE_SPAN: its two's complement fits the 48-bit payload.
+const IMMEDIATE_BIAS: uint64 = 0x0000800000000000ULL
+const IMMEDIATE_SPAN: uint64 = 0x0001000000000000ULL
 
 -- A library call that reaches a function __index, __newindex or __len
 -- (the table library's, as Lua 5.5's calls them) cannot call it itself: it
@@ -375,10 +381,7 @@ local function replayed(ctx: voidptr, kind: uint64, t: uint64, key: uint64, valu
     return answer
 end
 
--- t[index] as the table library reads it, through `__index` as Lua 5.5's
--- does; in replay (`replaybegin`) a function `__index` is called.
-export function geti(ctx: voidptr, t: uint64, index: int64): uint64
-    local key = values.TAG_INTEGER | native.word(index)
+local function readKey(ctx: voidptr, t: uint64, key: uint64): uint64
     if native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("replay")) ~= 0ULL then
         return replayed(ctx, ACCESS_GET, t, key, values.NIL)
     end
@@ -393,9 +396,7 @@ export function geti(ctx: voidptr, t: uint64, index: int64): uint64
     return value
 end
 
--- t[index] = value as the table library stores it, through `__newindex`.
-export function seti(ctx: voidptr, t: uint64, index: int64, value: uint64): nil
-    local key = values.TAG_INTEGER | native.word(index)
+local function writeKey(ctx: voidptr, t: uint64, key: uint64, value: uint64): nil
     if native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("replay")) ~= 0ULL then
         replayed(ctx, ACCESS_SET, t, key, value)
         return
@@ -411,6 +412,52 @@ export function seti(ctx: voidptr, t: uint64, index: int64, value: uint64): nil
     if status == tables.NO_MEMORY then
         error("not enough memory")
     end
+end
+
+-- Whether integer `index` needs a box: the immediate holds 48 bits.
+local function wide(index: int64): boolean
+    return native.word(index) + IMMEDIATE_BIAS >= IMMEDIATE_SPAN
+end
+
+-- t[index] read or written under a boxed key. Making the box is a
+-- safepoint, the value being stored may be a fresh box no frame roots, and
+-- nothing roots the key until the table holds it, so automatic collection
+-- waits until the access is done.
+local function boxedAccess(ctx: voidptr, t: uint64, index: int64, value: uint64, writing: boolean): uint64
+    @unsafe do
+        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local automatic = h.automatic
+        h.automatic = false
+        local key = ints.make(h, native.word(index))
+        local answer = values.NIL
+        if writing then
+            writeKey(ctx, t, key, value)
+        else
+            answer = readKey(ctx, t, key)
+        end
+        h.automatic = automatic
+
+        return answer
+    end
+end
+
+-- t[index] as the table library reads it, through `__index` as Lua 5.5's
+-- does; in replay (`replaybegin`) a function `__index` is called.
+export function geti(ctx: voidptr, t: uint64, index: int64): uint64
+    if wide(index) then
+        return boxedAccess(ctx, t, index, values.NIL, false)
+    end
+
+    return readKey(ctx, t, values.TAG_INTEGER | (native.word(index) & values.PAYLOAD))
+end
+
+-- t[index] = value as the table library stores it, through `__newindex`.
+export function seti(ctx: voidptr, t: uint64, index: int64, value: uint64): nil
+    if wide(index) then
+        boxedAccess(ctx, t, index, value, true)
+        return
+    end
+    writeKey(ctx, t, values.TAG_INTEGER | (native.word(index) & values.PAYLOAD), value)
 end
 
 -- #t as the table library takes it, through `__len` as Lua 5.5's luaL_len
