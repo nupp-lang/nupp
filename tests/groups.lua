@@ -848,7 +848,23 @@ requires("vm", "the VM's image cache, call contracts and standard-root loader", 
 vmimagecachetest vmpredicatecalltest vmsimdbindingtest vmstandardrootloadertest
 ]])
 requires("vm", "the Rust VM's CLIF glue (`scripts/vm-cli glue`) and linked runtimes", [[
-nativeclosurestest nativeheaptest nativejittest nativelowertest nativestringstest
+nativeclosurestest nativegraphcliftest nativeheaptest nativejittest nativelowerscalarhelpertest nativelowertest
+nativeruntimetest nativestringstest
+]])
+requires("vm", "the Rust VM's bootstrap seed and the image format it executes (`scripts/bootstrap-seed`)", [[
+rustabitest
+]])
+requires("vm", "a Markdown renderer loaded from NUPP_MARKDOWN_LIBRARY, where the core links its own", [[
+doctest/htmlSiteNeedsTheCheckoutRenderer
+]])
+requires("vm", "an instruction budget that stops a running chunk, which the core has no hook for", [[
+templatemanifesttest/aTemplateThatLoopsIsRefusedRatherThanWaitedFor
+]])
+requires("vm", "foreign calls into a project's own C libraries, which the core does not make yet", [[
+projectnativetest/logicalLibrariesTravelWithVmBinariesAndSurviveBothCaches
+]])
+requires("vm", "the VM binary's test-build stub, refreshed on every build", [[
+projecttestcommandtest/completedTestBuildRefreshesNativeInputsAndRejectsChangesDuringBuild
 ]])
 requires("vm", "LuaJIT's ffi module", [[
 bytestest
