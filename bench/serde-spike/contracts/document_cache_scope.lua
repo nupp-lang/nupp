@@ -44,13 +44,19 @@ local function populate()
     bridge.decoder(temporary)
 end
 
+-- Asked from a function so no register of this chunk keeps the key `next`
+-- answers (see Differences from Lua).
+local function retained()
+    return next(weak) ~= nil
+end
+
 populate()
 collectgarbage("collect")
-assert(next(weak) ~= nil)
+assert(retained())
 bridge.clear()
 collectgarbage("collect")
 collectgarbage("collect")
-assert(next(weak) == nil)
+assert(not retained())
 for _ = 1, 270 do
     bridge.decoder(model.binding(model.newModel()))
     assert(bridge.cachedBindings() <= 256)

@@ -11,13 +11,19 @@ local function populate()
     codec:decode(binding, '{"identifier":"temporary","created":0}')
 end
 
+-- Whether the adapter is still held, asked from a function so no register of
+-- this chunk keeps the key `next` answers (see Differences from Lua).
+local function retained()
+    return next(weak) ~= nil
+end
+
 populate()
 collectgarbage("collect")
-assert(next(weak) ~= nil, "the codec did not retain its warm adapter")
+assert(retained(), "the codec did not retain its warm adapter")
 codec:clear()
 collectgarbage("collect")
 collectgarbage("collect")
-assert(next(weak) == nil, "cleared codec state retained the adapter")
+assert(not retained(), "cleared codec state retained the adapter")
 
 local binding = model.binding(model.newModel())
 local source = binding.adapter
@@ -51,10 +57,14 @@ local extensions = require("nupp.serde.internal.json.extensions")
 local scopeType = getmetatable(extensions.scope(model.policy(true), 2))
 local resolve = scopeType.resolve
 local resolutions, selections = 0, 0
-scopeType.resolve = function(self, ...)
-    resolutions = resolutions + 1
-    return resolve(self, ...)
-end
+-- The native runtime freezes a table once it is a metatable (Differences from
+-- Lua), so only the VM lets the count of resolutions be instrumented.
+local counted = pcall(function()
+    scopeType.resolve = function(self, ...)
+        resolutions = resolutions + 1
+        return resolve(self, ...)
+    end
+end)
 local tracked = {
     accept = function(_, consumer, state)
         selections = selections + 1
@@ -69,8 +79,13 @@ for _ = 1, 10 do
     assert(warm:encode(tracked, value) == '{"identifier":"warm","created":0}')
 end
 input:close()
-scopeType.resolve = resolve
-assert(selections == 2 and resolutions == 2, "a warm operation repeated binding or extension selection")
+if counted then
+    scopeType.resolve = resolve
+end
+assert(
+    selections == 2 and (resolutions == 2 or not counted),
+    "a warm operation repeated binding or extension selection"
+)
 warm:clear()
 
 local nested = model.binding(model.newModel())

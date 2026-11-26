@@ -105,6 +105,43 @@ print(debug.traceback(co, "where"))   -- "where\nstack traceback:"
 
 `debug.getinfo` refuses a thread argument for the same reason.
 
+## Garbage collection
+
+The collector treats every register of a running function as a root, the
+temporaries an expression already finished with included, until the
+function stores something else there or returns. The native runtime gives
+each temporary a register of its own more often than Lua does, so a value
+that only such a temporary still holds can survive a collection that Lua's
+next call would have let it through:
+
+```lua
+local weak = setmetatable({}, {__mode = "k"})
+weak[{}] = true
+assert(next(weak) ~= nil)       -- next's key stays in a temporary
+collectgarbage("collect")
+print(next(weak) == nil)        -- false here; Lua may print true
+```
+
+Lua makes no promise either way. A test that waits for a value to go asks
+from a function of its own, whose registers end when it returns.
+
+## Metatables
+
+A table the native runtime attaches as a metatable is frozen from then on,
+as `table.freeze` would freeze it: a store into it raises "attempt to modify
+a readonly table", where Lua lets a program change a metatable while values
+use it. A record's or class's method table is such a metatable, so its
+methods cannot be replaced after its first value exists:
+
+```lua
+local Point = {}
+Point.__index = Point
+local p = setmetatable({}, Point)
+Point.norm = function() end     -- raises here; Lua adds the method
+```
+
+Fill a metatable before the first `setmetatable` that uses it.
+
 ## Structs
 
 A struct is a value in C layout: an instance is its bytes, which is what a C
