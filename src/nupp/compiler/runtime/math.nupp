@@ -682,7 +682,8 @@ function f32.frombits(bits: number): number
 end
 
 function f32.tobits(value: number): number
-    return bits32(round32(value))
+    -- The pattern is computed in floats; answered as the word it names.
+    return ui32(bits32(round32(value)))
 end
 
 --- Decodes the low sixteen bits as IEEE-754 binary16 and widens exactly.

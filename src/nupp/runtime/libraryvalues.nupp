@@ -750,11 +750,21 @@ globals.arg = hostcalls.arguments()
 globals.nupp = {}
 functions._G = globals
 
--- Reuse the portable implementations for operations without a core call.
-local binary32 = require("nupp.compiler.runtime.math").binary32
-for name, implementation in pairs(binary32) do
-    if float32Members[name] == nil then
-        float32Members[name] = implementation
+-- Reuse the portable implementations for operations without a core call:
+-- `math.lerp`, `math.vec2` and the rest of the surface the stdlib.math
+-- bootstrap installs elsewhere, and each family's members the core lacks.
+local portable: {[string]: any} = {}
+require("nupp.compiler.runtime.math").install(portable)
+for name, implementation in pairs(portable) do
+    local members = mathmembers[name]
+    if members == nil then
+        mathmembers[name] = implementation
+    elseif type(members) == "table" and type(implementation) == "table" then
+        for field, value in pairs(implementation) do
+            if members[field] == nil then
+                members[field] = value
+            end
+        end
     end
 end
 
