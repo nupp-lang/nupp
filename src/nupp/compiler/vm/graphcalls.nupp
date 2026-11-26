@@ -1726,6 +1726,21 @@ export function dynamicInvokeContract(call: any, count: integer?): any
     return contract
 end
 
+-- A call through a `cdef function` held as a value: its callable takes
+-- the call's arguments and answers `count` results, checked as a call
+-- through `any` is.
+export function foreignValueContract(call: any, count: integer?): any
+    local contract = {
+        dynamic = true,
+        call = call,
+        callSignature = anySignature(call, count or 1),
+        effects = {mayCollect = true, mayRaise = true, mayPark = false, pure = false}
+    }
+    checkcontract(contract)
+
+    return contract
+end
+
 -- Whether `expr` is select(n, ...) with an index rather than "#": it
 -- gives every value from the index on.
 -- Whether select call `expr` takes an index rather than "#".
