@@ -12,6 +12,9 @@ const AGAIN_BSD = 35
 const INTERRUPTED = 4
 const BROKEN_PIPE = 32
 const NO_PROCESS = 3
+-- What Darwin's kill answers for a child that has exited and is not yet
+-- reaped: a zombie refuses the signal rather than ignoring it.
+const NOT_PERMITTED = 1
 const SIGNAL_BASE = 128
 const NANOSECONDS_PER_MILLISECOND = 1000000
 const MAX_WAIT_MS = 2147483647
@@ -102,7 +105,8 @@ end
 export function kill(child: any, force: boolean): nil
     if processes.running(child as processes.Process) then
         local code = processes.kill(child as processes.Process, force and processes.SIGKILL or processes.SIGTERM)
-        if code ~= 0 and code ~= NO_PROCESS then
+        -- Besides a zombie, only a set-user-ID child refuses, which is not ours to end.
+        if code ~= 0 and code ~= NO_PROCESS and code ~= NOT_PERMITTED then
             error(files.reason(code), 0)
         end
     end
