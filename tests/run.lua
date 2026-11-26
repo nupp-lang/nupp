@@ -3377,10 +3377,31 @@ then
         end
     end
 end
+-- Whether a process-isolated suite is among several. It gets a process of its
+-- own even at --jobs=1, since sharing this one with the others is what
+-- isolation rules out, and its worker ends whatever its cases leave running.
+-- A worker host shards every such run already; without one, as on the native
+-- core, a serial run would otherwise put them all in this process.
+local function isolatedAmongOthers()
+    if #suites < 2 then
+        return false
+    end
+    for _, suiteInfo in ipairs(suites) do
+        if processIsolated(suiteInfo) then
+            return true
+        end
+    end
+
+    return false
+end
+
 if #shard == 0
     and #suites > 0
     and chosenCaseCount == 0
-    and ((workerHost and not processIsolated(only and byName[only])) or (#chosen ~= 1 and #suites > 1 and jobs ~= 1))
+    and (
+        (workerHost and not processIsolated(only and byName[only]))
+        or (#chosen ~= 1 and #suites > 1 and (jobs ~= 1 or isolatedAmongOthers()))
+    )
     and not coverage
     and not audit
 then
