@@ -641,9 +641,9 @@ export function declaration(node: any): boolean
 end
 
 -- What the struct provider reads of the struct `stat` declares, to build
--- one from Lua: its key, each stored field in order with its default, and
--- each constructor's arity.
-local function described(stat: any): any
+-- one from Lua: its key, each stored field in order with its default, each
+-- constructor's arity, and its blueprint when it is `reflected`.
+local function described(stat: any, reflected: boolean): any
     local nominal = need(stat.resolvedType, "a struct declaration lacks its checked type")
     local spec: any = {key = declarationkey(nominal), fields = {}, defaulted = {}, defaults = {}, constructors = {}}
     for position, field in ipairs(nominal.fieldOrder or {}) do
@@ -654,6 +654,9 @@ local function described(stat: any): any
     end
     for index, entry in ipairs(constructors.plan(nominal)) do
         spec.constructors[index] = {min = entry.min, max = entry.max}
+    end
+    if reflected then
+        derivedmembers.appendReflection(spec, nominal)
     end
 
     return spec
@@ -670,7 +673,15 @@ export function declare(ctx: any, stat: any, class: any): boolean
         return true
     end
     need(site.owner == ctx.fn.id, "a struct declaration's callsite belongs to another owner")
-    local spec = ctx.hold(derivedmembers.plainData(ctx, stat, described(stat)))
+    local spec = ctx.hold(derivedmembers.plainData(ctx, stat, described(stat, site.reflected)))
+    -- A chunk's require, which reaches the namespace its records reflect on.
+    if site.environmentToken then
+        local env = ctx.readname(stat, site.environmentToken.definition)
+        local require = ctx.emit(stat, "K", {pool(ctx, "str", "require")}, "tagged")
+        local loader = ctx.emit(stat, "GetIdx", {env, require}, "tagged")
+        local key = ctx.emit(stat, "K", {pool(ctx, "str", "loader")}, "tagged")
+        ctx.emit(stat, "SetIdx", {ctx.readHeld(spec), key, loader}, nil)
+    end
     local name = ctx.emit(stat, "K", {pool(ctx, "str", MODULE)}, "tagged")
     local module = ctx.emit(stat, "LibCall", {corelibrary.id("MODULE_REQUIRE"), name}, "tagged")
     local member = ctx.emit(stat, "K", {pool(ctx, "str", "declare")}, "tagged")

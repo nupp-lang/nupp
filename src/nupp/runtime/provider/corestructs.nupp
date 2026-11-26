@@ -26,6 +26,9 @@ const LAYOUT_KEY = "\0nupp:structLayout"
 -- The key that names the declaration of the struct a table is
 -- (`declare`), which its instances' type ids are given by.
 const STRUCT_KEY = "\0nupp:structKey"
+-- The key of what tells a declaration's values from other values,
+-- `physical:isa(value)`, where the VM keeps the struct's ctype.
+const STRUCT_TYPE_KEY = "\0nupp:structType"
 -- The widest field alignment the columnar layout accepts.
 const MAX_FIELD_ALIGNMENT = 8
 const signedKind: {[integer]: string} = {[4] = "int32", [8] = "int64"}
@@ -203,16 +206,33 @@ local function constructor(class: any, spec: any): any
 end
 
 --- Declares struct table `class` from what its declaration is (`spec`: its
---- key, stored fields, defaults and constructors' arities, which the
---- compiler writes): Lua calls the table to build one, and reads and writes
---- an instance's fields by name through the metatable its type id finds.
+--- key, stored fields, defaults and constructors' arities, and its blueprint
+--- when the program reflects on it, which the compiler writes): Lua calls
+--- the table to build one, and reads and writes an instance's fields by name
+--- through the metatable its type id finds.
 export function declare(class: any, spec: any): nil
     rawset(class, STRUCT_KEY, spec.key)
+    local reflection = require("nupp.runtime.provider.corereflection")
+    local loader = spec.loader
+    if loader ~= nil then
+        reflection.attach(class, spec, function(): any
+            return reflection.namespaceThrough(loader)
+        end)
+    else
+        reflection.attach(class, spec, reflection.namespace)
+    end
     local known = descriptors[class]
     if known ~= nil then
         known.key = spec.key
     end
-    storage.declare(spec.key, instances(class))
+    local meta = instances(class)
+    storage.declare(spec.key, meta)
+    -- A value of the declaration is one whose type id gives it `meta`.
+    rawset(class, STRUCT_TYPE_KEY, {
+        isa = function(_: any, value: any): boolean
+            return getmetatable(value) == meta
+        end
+    })
     local meta = getmetatable(class)
     if meta == nil then
         setmetatable(class, {__call = constructor(class, spec)})

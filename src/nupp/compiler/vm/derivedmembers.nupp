@@ -80,6 +80,41 @@ export function appendField(spec: any, field: string, position: integer, default
     end
 end
 
+-- Each blueprint constant stays within the executable's string limit.
+const BLUEPRINT_CHUNK: integer = 32768
+
+-- What a record's or struct's factory needs to answer reflection on the
+-- declaration `nominal` (corerecord, corestructs): its blueprint as encoded
+-- chunks, which spare lowering each field as table-building code, its
+-- runtime references, and the cell keys of it and every declaration its
+-- descriptor names, which `types.reflect.runtimetype` follows to their tables
+-- (nupp.compiler.runtime.typewitness): a module's with the module that
+-- declares it, required when first asked.
+export function appendReflection(spec: any, nominal: any): nil
+    local reflection = require("nupp.compiler.reflection")
+    local codec = require("nupp.compiler.project.plaincodec")
+    local bytes = codec.encode(reflection.describe(nominal, nominal.runtimePath or nominal.name), true)
+    local chunks: {string} = {}
+    for start = 1, #bytes, BLUEPRINT_CHUNK do
+        chunks[#chunks + 1] = bytes:sub(start, start + BLUEPRINT_CHUNK - 1)
+    end
+    spec.blueprintChunks = chunks
+    spec.references = reflection.runtimeReferences(nominal)
+    spec.declarationKey = reflection.portableKey(nominal.runtimeDeclarationKey or nominal.declarationKey)
+    spec.targets = {}
+    local _, _, sources = reflection.graph(nominal)
+    local seen: {[string]: boolean} = {}
+    for _, source in ipairs(sources) do
+        local declaration = source.tag == "nominal" and (source.origin or source) or nil
+        local key = declaration
+            and reflection.portableKey(declaration.runtimeDeclarationKey or declaration.declarationKey)
+        if key and key ~= spec.declarationKey and not seen[key] then
+            seen[key] = true
+            spec.targets[#spec.targets + 1] = {key = key, module = declaration.moduleName}
+        end
+    end
+end
+
 -- A forwarding argument as the factory evaluates it: an argument by its
 -- position among the member's parameters, as main maps it.
 local function argument(spec: any, member: any): any

@@ -7,7 +7,7 @@ module nupp.runtime.provider.corerecord
 -- through it is dynamic, so the compiler that builds this one (stage zero)
 -- never compiles the core library modules it would otherwise reach. A
 -- program whose require holds no `_G`, one that runs without Lua's loaders
--- as the core compiler does, has no globals: its records share the
+-- as the core compiler does, has no globals: its declarations share the
 -- namespace corederive's registry is on (corenamespace).
 local function reflectionNamespace(): any
     local found, globals = pcall(function(): any
@@ -16,13 +16,13 @@ local function reflectionNamespace(): any
     if not found or type(globals) ~= "table" then
         return require("nupp.runtime.provider.corenamespace").get()
     end
-    local namespace: any = rawget(globals, "nupp")
-    if namespace == nil then
-        namespace = {}
-        rawset(globals, "nupp", namespace)
+    local made: any = rawget(globals, "nupp")
+    if made == nil then
+        made = {}
+        rawset(globals, "nupp", made)
     end
 
-    return namespace
+    return made
 end
 
 local function copy(value: any): any
@@ -85,41 +85,7 @@ local function admits(owner: any, spec: any, domains: any, value: any): boolean
 end
 
 export function create(owner: any, spec: any): any
-    local blueprint = spec.blueprint
-    if spec.blueprintChunks ~= nil then
-        local codec = require("nupp.compiler.project.plaincodec")
-        blueprint = codec.decode(table.concat(spec.blueprintChunks))
-    end
-    if blueprint ~= nil then
-        owner["\0nupp:reflection"] = {blueprint = blueprint, references = spec.references}
-        -- The declaration's `reflect` member answers its descriptor, as the
-        -- VM's witness registration gives it one (typewitness), unless the
-        -- record declares a `reflect` of its own.
-        if rawget(owner, "reflect") == nil then
-            rawset(owner, "reflect", function(): any
-                local namespace = reflectionNamespace()
-                require("nupp.compiler.runtime.typewitness").install(namespace)
-                if namespace.__reflect.get == nil then
-                    require("nupp.compiler.runtime.reflect").install(namespace)
-                end
-
-                return namespace.__reflect.get(owner)
-            end)
-        end
-    end
-    if spec.declarationKey ~= nil then
-        -- The declaration's cell holds its table, and the cells of the
-        -- declarations its descriptor names are where
-        -- `types.reflect.runtimetype` finds theirs.
-        local namespace = reflectionNamespace()
-        require("nupp.compiler.runtime.typewitness").install(namespace)
-        local reflect: any = namespace.__reflect
-        local children: {any} = {}
-        for _, target in ipairs(spec.targets or {}) do
-            children[#children + 1] = reflect.reference(target.key, target.module)
-        end
-        reflect.link(owner, reflect.declaration(spec.declarationKey), children)
-    end
+    require("nupp.runtime.provider.corereflection").attach(owner, spec, reflectionNamespace)
 
     local function construct(_: any, ...: any): any
         local count = select("#", ...)

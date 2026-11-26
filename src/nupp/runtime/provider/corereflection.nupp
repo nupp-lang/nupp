@@ -1,0 +1,84 @@
+@!internal
+module nupp.runtime.provider.corereflection
+
+-- Reflection on a declaration the core builds a table for, a record's
+-- (corerecord) or a struct's (corestructs), from what its factory spec
+-- carries.
+
+-- The `nupp` of globals table `globals`, made when it has none.
+local function globalNamespace(globals: any): any
+    local made: any = rawget(globals, "nupp")
+    if made == nil then
+        made = {}
+        rawset(globals, "nupp", made)
+    end
+
+    return made
+end
+
+-- The program's global `nupp`, which types.reflect installs its runtime on,
+-- reached through the globals table package.loaded holds as `_G`, or where
+-- that require finds none, the namespace corederive's registry is on
+-- (corenamespace). A record's factory is spliced into a chunk and reaches the
+-- chunk's own (corerecord), as a chunk's struct does through the chunk's
+-- require (`namespaceThrough`).
+export function namespace(): any
+    local found, globals = pcall(function(): any
+        return _G.require("_G")
+    end)
+    if not found or type(globals) ~= "table" then
+        return require("nupp.runtime.provider.corenamespace").get()
+    end
+
+    return globalNamespace(globals)
+end
+
+-- The `nupp` of the globals `loader`, a chunk's require, answers as `_G`.
+export function namespaceThrough(loader: any): any
+    local found, globals = pcall(loader, "_G")
+    if not found or type(globals) ~= "table" then
+        return namespace()
+    end
+
+    return globalNamespace(globals)
+end
+
+-- Gives declaration table `owner` the blueprint `spec` carries, whole or in
+-- encoded chunks, and its `reflect` member, which answers its descriptor as
+-- the VM's witness registration gives it one (typewitness), unless the
+-- declaration has a `reflect` of its own; then links its cell and the cells
+-- of the declarations its descriptor names, where
+-- `types.reflect.runtimetype` finds their tables. Both are on the namespace
+-- `space` answers, the one types.reflect is installed on (`namespace`,
+-- or a record factory's own in a chunk).
+export function attach(owner: any, spec: any, space: function(): any): nil
+    local blueprint = spec.blueprint
+    if spec.blueprintChunks ~= nil then
+        local codec = require("nupp.compiler.project.plaincodec")
+        blueprint = codec.decode(table.concat(spec.blueprintChunks))
+    end
+    if blueprint ~= nil then
+        owner["\0nupp:reflection"] = {blueprint = blueprint, references = spec.references}
+        if rawget(owner, "reflect") == nil then
+            rawset(owner, "reflect", function(): any
+                local found = space()
+                require("nupp.compiler.runtime.typewitness").install(found)
+                if found.__reflect.get == nil then
+                    require("nupp.compiler.runtime.reflect").install(found)
+                end
+
+                return found.__reflect.get(owner)
+            end)
+        end
+    end
+    if spec.declarationKey ~= nil then
+        local found = space()
+        require("nupp.compiler.runtime.typewitness").install(found)
+        local reflect: any = found.__reflect
+        local children: {any} = {}
+        for _, target in ipairs(spec.targets or {}) do
+            children[#children + 1] = reflect.reference(target.key, target.module)
+        end
+        reflect.link(owner, reflect.declaration(spec.declarationKey), children)
+    end
+end

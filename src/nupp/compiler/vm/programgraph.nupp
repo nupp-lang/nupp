@@ -2025,7 +2025,28 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 exprs[index] = {kind = "nil", token = anchor, inferredType = {tag = "any"}, anchor}
             end
             local call = {kind = "call", args = {kind = "args", exprs = exprs}, anchor}
-            local item = {id = #p.calls, owner = owner.id, node = call, dynamic = true, structDeclaration = node}
+            local item = {
+                id = #p.calls,
+                owner = owner.id,
+                node = call,
+                dynamic = true,
+                structDeclaration = node,
+                reflected = p.reflected[node] or node.resolvedType.runtimeReflectionNeeded == true,
+            }
+            -- In a chunk its reflection is on the chunk's own namespace, the
+            -- one its records' factories reach through the chunk's require.
+            if p.chunk and item.reflected then
+                item.environmentToken = {
+                    kind = "name",
+                    text = p.chunkEnvironment.token.text,
+                    definition = p.chunkEnvironment,
+                    line = anchor.line,
+                    col = anchor.col,
+                    offset = anchor.offset,
+                    trivia = {}
+                }
+                reference(item.environmentToken, owner)
+            end
             p.calls[#p.calls + 1], p.callByNode[call], p.structDeclares[node] = item, item, item
         end
         if derivedrecipes.derived(node) then
