@@ -586,9 +586,14 @@ export function construct(ctx: any, node: any, origin: any, instantiate: any?): 
     table.insert(args, 1, first)
     local value = ctx.readHeld(callee)
     ctx.release(callee)
-    ctx.invoke(call, value, args, contract, false, pack)
+    -- In a function that owns affine values a constructor's error lands at
+    -- its call, as any call's does, and takes the failure path there.
+    landed(ctx, call, ctx.invoke(call, value, args, contract, false, pack))
     local result = ctx.readHeld(instance)
     ctx.release(instance)
+    if ctx.block == nil then
+        return nil
+    end
 
     return result
 end
