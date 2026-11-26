@@ -102,6 +102,10 @@ end
 -- than through the launcher, which would choose a generation of its own and,
 -- on a host the pins have not flipped, the Rust VM: one command would mix
 -- compilers. Nil when this compiler is not on the core.
+--
+-- A checkout's launcher is one beside the scripts that choose its compiler.
+-- Any other `bin/nupp` -- a stand-in a test writes, or an installed
+-- launcher -- is a program of its own, and runs as it is.
 local function coreArgs(argv: {string}): {string}?
     local runtime, compiler = process.environment.getenv(
         "NUPP_CORE_RUNTIME"
@@ -109,9 +113,15 @@ local function coreArgs(argv: {string}): {string}?
     if runtime == nil or runtime == "" or compiler == nil or compiler == "" then
         return nil
     end
-    if not tostring(argv[1]):gsub("\\", "/"):match("/bin/nupp$") then
+    local checkout = tostring(argv[1]):gsub("\\", "/"):match("^(.*)/bin/nupp$")
+    if checkout == nil then
         return nil
     end
+    local chooser = io.open(checkout .. "/scripts/core-cli", "rb")
+    if chooser == nil then
+        return nil
+    end
+    chooser:close()
     -- The bridge reads no input and keeps the entry's answer nowhere; the
     -- command's arguments follow.
     local launched = {runtime as string, compiler as string, "/dev/null", "/dev/null"}
