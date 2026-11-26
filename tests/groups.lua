@@ -885,6 +885,14 @@ spirepresentationtest/nativeAllocationConsumersUseCanonicalProviderOperations
 requires("vm", "a LuaJIT process resolving Lunajson", [[
 jsonfacadedefaulttest/anOrdinaryJsonRequireLoadsLunajsonAndNoAotDecoder
 ]])
+requires("vm", "the trace JIT sinking an emission's argument packs", [[
+eventstest/warmEmissionOfARecordEventAllocatesNothing
+eventstest/warmEmissionOfAStructEventAllocatesNothing
+]])
+requires("vm", "LuaJIT's string.buffer serialization, serde's binary codec", [[
+serdebindingcontracttest/ordinaryProgramsNeedNoMappingTablesOrPreparation
+serdedocumentcontracttest/nativePersistenceKeepsExactTreesAndRestoresStoresTransactionally
+]])
 requires("vm", "a VM image loader or the VM-built compiler tree", [[
 apishortnamestest/lowercaseBuilderFunctionsAndLenKeepRuntimeValues
 publicclitest/derivedMetadataNamesInterfacesStably
