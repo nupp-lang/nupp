@@ -1,0 +1,72 @@
+--[[
+The C calls the carried test runner makes on the native core, which has
+neither LuaJIT's FFI nor the VM's foreign calls for it to bind them through.
+
+The runner asks for them by the names the FFI gives them (`hostFfi` in
+tests/run.lua): its saved progress descriptor, its silenced output, the
+process group a worker leads, the variables it stops exporting and its short
+pauses. These are the POSIX calls; on Windows the runner keeps going without
+them, as it did before the core.
+]]
+module nupp.tools.cli.testhost
+
+cdef function getpid(): int32
+cdef function getppid(): int32
+cdef function kill(pid: int32, signal: int32): int32
+cdef function setpgid(pid: int32, group: int32): int32
+cdef function dup(descriptor: int32): int32
+cdef function dup2(descriptor: int32, target: int32): int32
+cdef function open(path: string, flags: int32, ...): int32
+cdef function close(descriptor: int32): int32
+cdef function fflush(stream: voidptr?): int32
+cdef function write(descriptor: int32, text: string, count: uint64): int64
+cdef function isatty(descriptor: int32): int32
+cdef function unsetenv(name: string): int32
+cdef function usleep(microseconds: uint32): int32
+
+--- The calls, keyed by their C names, each answering what C does.
+export function calls(): {[string]: any}
+    return {
+        getpid = function(): integer
+            return getpid()
+        end,
+        getppid = function(): integer
+            return getppid()
+        end,
+        kill = function(pid: integer, signal: integer): integer
+            return kill(pid as int32, signal as int32)
+        end,
+        setpgid = function(pid: integer, group: integer): integer
+            return setpgid(pid as int32, group as int32)
+        end,
+        dup = function(descriptor: integer): integer
+            return dup(descriptor as int32)
+        end,
+        dup2 = function(descriptor: integer, target: integer): integer
+            return dup2(descriptor as int32, target as int32)
+        end,
+        open = function(path: string, flags: integer, mode: integer): integer
+            return open(path, flags as int32, mode as int32)
+        end,
+        close = function(descriptor: integer): integer
+            return close(descriptor as int32)
+        end,
+        -- The core's streams write their descriptors directly, so C's are
+        -- empty, and there is only ever all of them to flush.
+        fflush = function(_: any): integer
+            return fflush(nil)
+        end,
+        write = function(descriptor: integer, text: string, count: integer): integer
+            return write(descriptor as int32, text, count as uint64)
+        end,
+        isatty = function(descriptor: integer): integer
+            return isatty(descriptor as int32)
+        end,
+        unsetenv = function(name: string): integer
+            return unsetenv(name)
+        end,
+        usleep = function(microseconds: integer): integer
+            return usleep(microseconds as uint32)
+        end
+    }
+end

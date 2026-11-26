@@ -771,16 +771,66 @@ local silenceProcessOutput = function()
     end
 end
 
+-- Declares C functions to `ffi`. Not spelled `ffi.cdef [[...]]`: the checker
+-- takes that for a LuaJIT declaration block, which the native core then
+-- compiles as a call through no table at all.
+local function declare(ffi, declarations)
+    local cdef = ffi.cdef
+    cdef(declarations)
+end
+
 -- The descriptor the marks go to, for handing to a worker.
 --
 -- LuaJIT's FFI, or on the VM the few C calls this runner makes, bound through
 -- the VM's foreign calls under the names the FFI gives them. Only what the
 -- descriptor and process-group code below calls is here; anything else it asks
--- for raises, which the optional parts of that code already guard against.
+-- for raises, which the optional parts of that code already guard against. On
+-- the native core, which has neither, the command that starts this runner
+-- hands it the same calls (nupp.tools.cli.testhost).
 local function hostFfi()
     local loaded, ffi = pcall(require, "ffi")
     if loaded then
         return true, ffi
+    end
+    local windows = package.config:sub(1, 1) == "\\"
+    local function systemName()
+        if windows then
+            return "Windows"
+        end
+        local pipe = io.popen("uname -s 2>/dev/null")
+        local name = pipe and pipe:read("*l") or ""
+        if pipe then
+            pipe:close()
+        end
+
+        return name == "Darwin" and "OSX" or "Linux"
+    end
+    local function unsupported(what)
+        return function()
+            error("the runner has no " .. what .. " here", 2)
+        end
+    end
+    local handed = rawget(_G, "__NUPP_TEST_HOST_CALLS")
+    if type(handed) == "table" then
+        local C = setmetatable({}, {
+            __index = function(_, name)
+                local f = handed[name]
+                if f == nil then
+                    error("the core runner binds no C function " .. tostring(name), 2)
+                end
+
+                return f
+            end,
+        })
+
+        return true, {
+            os = systemName(),
+            C = C,
+            cdef = function()
+            end,
+            errno = unsupported("ffi.errno"),
+            cast = unsupported("ffi.cast"),
+        }
     end
     local bound, foreign = false, nil
     if rawget(_G, "__nupp_load_image") then
@@ -789,16 +839,7 @@ local function hostFfi()
     if not bound then
         return false
     end
-    local windows = package.config:sub(1, 1) == "\\"
-    local system = "Windows"
-    if not windows then
-        local pipe = io.popen("uname -s 2>/dev/null")
-        local name = pipe and pipe:read("*l") or ""
-        if pipe then
-            pipe:close()
-        end
-        system = name == "Darwin" and "OSX" or "Linux"
-    end
+    local system = systemName()
     local text = {kind = "pointer", readonly = true}
     local int = "int32"
     local signatures = {
@@ -867,7 +908,7 @@ do
     local loaded, ffi = hostFfi()
     if loaded then
         if ffi.os == "Windows" then
-            ffi.cdef[[
+            declare(ffi, [[
             int _dup(int);
             int _dup2(int, int);
             int _open(const char *, int, int);
@@ -877,9 +918,9 @@ do
             int _isatty(int);
             int _putenv_s(const char *, const char *);
             void Sleep(unsigned long);
-         ]]
+         ]])
         else
-            ffi.cdef[[
+            declare(ffi, [[
             int dup(int);
             int dup2(int, int);
             int open(const char *, int, int);
@@ -889,7 +930,7 @@ do
             int isatty(int);
             int unsetenv(const char *);
             int usleep(unsigned int);
-         ]]
+         ]])
         end
         local C = ffi.C
         local create = ffi.os == "Windows" and 0x0100 or (ffi.os == "OSX" and 0x200 or 0x40)
@@ -1019,7 +1060,7 @@ do
             and isatty(2) == 0
         if leading then
             pcall(function()
-                ffi.cdef[[int getppid(void);]]
+                declare(ffi, [[int getppid(void);]])
                 local watched = {tostring(processId)}
                 local parent = tonumber(C.getppid())
                 -- Started by init, or a launcher that has already gone, there is no
@@ -1063,11 +1104,11 @@ do
         end
         if (grouping and ffi.os ~= "Windows") or leading then
             pcall(function()
-                ffi.cdef[[
+                declare(ffi, [[
                 int setpgid(int, int);
                 typedef void (*nupp_test_signal_handler)(int);
                 nupp_test_signal_handler signal(int, nupp_test_signal_handler);
-                ]]
+                ]])
                 C.setpgid(0, 0)
                 -- A shell starts a background command with SIGINT and SIGQUIT
                 -- ignored, and every process this one starts would inherit that.

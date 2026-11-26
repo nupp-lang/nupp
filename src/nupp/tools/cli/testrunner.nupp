@@ -29,6 +29,13 @@ export function run(args: any): integer
     -- loaded dynamically below.
     package.loaded["assert"] = require("assert")
 
+    -- The C calls the runner makes for its progress descriptor and process
+    -- groups. LuaJIT has its FFI and the VM its foreign calls; the native core
+    -- has neither, so it is handed these.
+    if rawget(_G, "__nupp_load_image") == nil and package.config:sub(1, 1) ~= "\\" then
+        rawset(_G, "__NUPP_TEST_HOST_CALLS", require("nupp.tools.cli.testhost").calls())
+    end
+
     -- Read through package.loaded, where a test puts a stand-in runner: on the
     -- native core a literal require of a module the program carries is bound
     -- as it is built, and would run the real runner in its place.
