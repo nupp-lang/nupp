@@ -37,7 +37,12 @@ local RUNNER = ROOT .. "/build/nupp-test"
 -- starts a half-written one.
 local function coreRunner()
     local script = ROOT .. "/build/nupp-test-core"
-    local staged = os.tmpname()
+    -- Staged beside it: from a temporary directory on another volume `mv` is
+    -- a copy, which is not atomic, and complains that it cannot keep that
+    -- directory's group.
+    local scratch = os.tmpname()
+    os.remove(scratch)
+    local staged = script .. "." .. scratch:match("[^/\\]+$")
     write(staged, ("#!/bin/sh\nexec %q test --internal-runner \"$@\"\n"):format(NUPP))
     assert(os.execute(("chmod +x %q && mv -f %q %q"):format(staged, staged, script)) == 0, "cannot stage " .. script)
 
