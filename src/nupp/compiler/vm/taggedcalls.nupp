@@ -299,6 +299,17 @@ local function foreigncall(ctx: any, node: any, signature: any, count: integer?,
     if ctx.block == nil or pack == nil then
         return nil
     end
+    -- An owner the function `takes` is the C function's from here, so its
+    -- owner's cleanup no longer runs (`free(p)` frees `p` once).
+    if cleanupGraphs[ctx.g] and node.kind == "call" then
+        local held = ctx.hold(pack)
+        ctx.beforeCall(node)
+        pack = ctx.readHeld(held)
+        ctx.release(held)
+        if ctx.block == nil then
+            return nil
+        end
+    end
     -- Nothing is evaluated between the pack and the call, so neither is held.
     local value = landed(
         ctx,
