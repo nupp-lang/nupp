@@ -114,6 +114,7 @@ export type Definition = {
     requiredModule: string?,
     exactCallExport: any,
     libraryAlias: string?,
+    libraryAliasOf: any,
     scalarIntrinsic: string?,
     namespacePath: string?,
     mutationSummaryKnown: boolean?,

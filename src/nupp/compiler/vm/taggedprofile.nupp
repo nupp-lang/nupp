@@ -359,6 +359,19 @@ local function unsignedText(ctx: any, node: any, arguments: {any}): integer?
     return taggedcalls.unsignedtext(ctx, node, operands[1])
 end
 
+-- Whether `node` calls a callee that can only be the library's tostring
+-- (graphcalls.standsFor) with a checked uint64 first: `alias(x)` and
+-- `(tostring)(x)` write its unsigned text as `tostring(x)` does.
+local function unsignedTostring(node: any): boolean
+    local arguments = node.kind == "call" and node.args and node.args.exprs or {}
+
+    return arguments[1] ~= nil
+        and arguments[#arguments].kind ~= "vararg"
+        and typeKind(arguments[1].inferredType) == "uint64"
+        and graph.coreLibraryCall(node) == nil
+        and graphcalls.standsFor(node.obj) == "tostring"
+end
+
 export function initializeModule(fn: any, options: any): any
     need(options.program and options.program.owners[fn.id + 1] == fn, "checked module owner required")
     return graph.new(0)
@@ -1969,7 +1982,12 @@ export function forVersion(version: integer): any
                         end
                         return nil as any
                     end
-                    join(ctx.emit(child, "LibCall", {corelibrary.id("TOSTRING"), value}, "tagged") as integer)
+                    -- A checked uint64 is written as its unsigned text.
+                    if typeKind(child.inferredType) == "uint64" then
+                        join(taggedcalls.unsignedtext(ctx, child, value))
+                    else
+                        join(ctx.emit(child, "LibCall", {corelibrary.id("TOSTRING"), value}, "tagged") as integer)
+                    end
                 end
             end
             if held == nil then
@@ -2104,7 +2122,7 @@ export function forVersion(version: integer): any
             end
             -- Any other library call gives its one result, and the names
             -- past it nil, as a Lua function with one result does.
-            if graph.coreLibraryCall(node) ~= nil then
+            if graph.coreLibraryCall(node) ~= nil or unsignedTostring(node) then
                 local first = ctx.expression(node, "tagged")
                 if first == nil or ctx.block == nil then
                     return nil
@@ -2403,6 +2421,15 @@ export function forVersion(version: integer): any
             end
             local arguments = node.args.exprs or {}
             if library == "tostring" and arguments[1] and typeKind(arguments[1].inferredType) == "uint64" then
+                return unsignedText(ctx, node, arguments)
+            end
+            -- `alias(x)`, `(tostring)(x)`: a callee that can only be the
+            -- library's tostring writes a uint64 as unsigned text too. The
+            -- callee is still read, as the call would read it.
+            if library == nil and unsignedTostring(node) then
+                if ctx.expression(node.obj, "tagged") == nil then
+                    return nil
+                end
                 return unsignedText(ctx, node, arguments)
             end
             if library == "tostring" or library == "table.concat" then

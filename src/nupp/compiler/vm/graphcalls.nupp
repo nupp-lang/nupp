@@ -1421,6 +1421,32 @@ local function libraryAlias(node: any): string?
     return alias and aliasable[alias] and alias or nil
 end
 
+-- The library function a callee stands for while nothing assigns any local
+-- on the way to it again: the prelude's own name, or a local bound to one
+-- (`definition.libraryAlias`), through parentheses and locals bound to such
+-- a local (`definition.libraryAliasOf`).
+export function standsFor(callee: any): string?
+    while callee and callee.kind == "paren" do
+        callee = callee.expr
+    end
+    if callee == nil or callee.kind ~= "name" then
+        return nil
+    end
+    if preludeName(callee) then
+        return callee.token.text
+    end
+    local definition = callee.token and callee.token.definition
+    local alias = type(definition) == "table" and definition.libraryAlias or nil
+    while type(definition) == "table" do
+        if definition.reassigned then
+            return nil
+        end
+        definition = definition.libraryAliasOf
+    end
+
+    return alias
+end
+
 local function libraryName(call: any): string?
     if dynamicRequire(call) then
         return "require.dynamic"

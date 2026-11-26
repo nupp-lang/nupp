@@ -39,6 +39,160 @@ export function scalar(ctx: any, node: any, identity: string, arguments: any, si
     return taggedvalues.landed(ctx, node, ctx.emit(node, "LibCall", {convert.id, result}, "tagged")) as integer
 end
 
+-- The core holds a uint64 as the int64 of its bits, which is its value
+-- below 2^63 and 2^64 less past it. These are the operators that read the
+-- value rather than the bits: arithmetic giving a float, and comparing
+-- beside another checked number.
+const UNSIGNED_COMPARISON: {
+    [string]: boolean
+} = {["=="] = true, ["~="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
+const UNSIGNED_FLOAT_OPERATION: {
+    [string]: string
+} = {
+    ["+"] = "Add",
+    ["-"] = "Sub",
+    ["*"] = "Mul",
+    ["%"] = "Mod",
+    ["/"] = "DIVIDE",
+    ["//"] = "FLOOR_DIVIDE",
+    ["^"] = "POW"
+}
+-- 2^63, the distance between a uint64 past it and the int64 it is held as.
+const SIGN_MAGNITUDE = 9223372036854775808.0
+const MIN_INTEGER = "-9223372036854775808"
+
+local function floatKind(kind: string): boolean
+    return kind == "float64" or kind == "float32"
+end
+
+-- The kinds of checked number a comparison beside a uint64 reads by value.
+local function staticNumberKind(kind: string): boolean
+    return floatKind(kind) or kind == "int64" or kind == "uint64" or kind == "int32" or kind == "uint32"
+end
+
+-- How a binary operator over a checked uint64 reads it: "compare", "float"
+-- (arithmetic whose result is a float), or nil when its bits are the answer.
+local function unsignedOperation(node: any, operation: string): string?
+    local left, right = typeKind(node.lhs.inferredType), typeKind(node.rhs.inferredType)
+    if left ~= "uint64" and right ~= "uint64" then
+        return nil
+    end
+    if UNSIGNED_COMPARISON[operation] and staticNumberKind(left) and staticNumberKind(right) then
+        return "compare"
+    end
+    if UNSIGNED_FLOAT_OPERATION[operation]
+        and (operation == "/" or operation == "^" or floatKind(typeKind(node.inferredType)))
+    then
+        return "float"
+    end
+
+    return nil
+end
+
+local function integerConstant(ctx: any, node: any, text: string): integer
+    return ctx.emit(node, "K", {pool(ctx, "int64", text)}, "tagged") as integer
+end
+
+local function floatConstant(ctx: any, node: any, value: number): integer
+    return ctx.emit(node, "K", {pool(ctx, "num", graphimage.floatBytes(value))}, "tagged") as integer
+end
+
+local function bits(ctx: any, node: any, name: string, left: integer, right: integer): integer
+    return ctx.emit(node, "LibCall", {corelibrary.id(name), left, right}, "tagged") as integer
+end
+
+-- The float nearest uint64 `operand`: past 2^63, half of it with the bit
+-- shifted out kept as a sticky bit, so doubling rounds as converting would.
+local function unsignedFloat(ctx: any, node: any, operand: integer): integer
+    local value = ctx.hold(operand)
+    local negative = ctx.hold(
+        ctx.emit(node, "Lt", {ctx.readHeld(value), integerConstant(ctx, node, "0")}, "tagged") as integer
+    )
+    local one = integerConstant(ctx, node, "1")
+    local shifted = bits(ctx, node, "SHR", ctx.readHeld(value), one)
+    local half = bits(ctx, node, "BOR", shifted, bits(ctx, node, "BAND", ctx.readHeld(value), one))
+    local high = ctx.emit(node, "Mul", {half, floatConstant(ctx, node, 2.0)}, "tagged") as integer
+    local low = ctx.emit(node, "Add", {ctx.readHeld(value), floatConstant(ctx, node, 0.0)}, "tagged") as integer
+    local result = ctx.select(node, ctx.readHeld(negative), high, low)
+    ctx.release(negative)
+    ctx.release(value)
+
+    return result
+end
+
+-- `a op b` with a checked uint64 among checked numbers. Beside an integer
+-- both are moved by 2^63 (their top bits flipped), which orders the bits as
+-- unsigned. Beside a float, a uint64 past 2^63 and the float are both moved
+-- down by 2^63, which is exact for every float the answer can turn on; one
+-- below 2^63 compares as it is.
+local function unsignedComparison(ctx: any, node: any, operation: string): integer?
+    local operands = ctx.operands({node.lhs, node.rhs}, {"tagged", "tagged"})
+    if operands == nil then
+        return nil
+    end
+    local leftKind, rightKind = typeKind(node.lhs.inferredType), typeKind(node.rhs.inferredType)
+    local left, right = ctx.hold(operands[1]), ctx.hold(operands[2])
+    if floatKind(leftKind) or floatKind(rightKind) then
+        local unsigned, float = left, right
+        if rightKind == "uint64" then
+            unsigned, float = right, left
+        end
+        local negative = ctx.hold(
+            ctx.emit(node, "Lt", {ctx.readHeld(unsigned), integerConstant(ctx, node, "0")}, "tagged") as integer
+        )
+        local moved = bits(ctx, node, "BXOR", ctx.readHeld(unsigned), integerConstant(ctx, node, MIN_INTEGER))
+        ctx.write(unsigned, ctx.select(node, ctx.readHeld(negative), moved, ctx.readHeld(unsigned)))
+        local lowered = ctx.emit(
+            node,
+            "Sub",
+            {ctx.readHeld(float), floatConstant(ctx, node, SIGN_MAGNITUDE)},
+            "tagged"
+        ) as integer
+        ctx.write(float, ctx.select(node, ctx.readHeld(negative), lowered, ctx.readHeld(float)))
+        ctx.release(negative)
+    else
+        for _, handle in ipairs({left, right}) do
+            local moved = bits(ctx, node, "BXOR", ctx.readHeld(handle), integerConstant(ctx, node, MIN_INTEGER))
+            ctx.write(handle, moved)
+        end
+    end
+    local a, b = ctx.readHeld(left), ctx.readHeld(right)
+    ctx.release(left)
+    ctx.release(right)
+    if operation == ">" or operation == ">=" then
+        a, b = b, a
+    end
+    if operation == "~=" then
+        return ctx.emit(node, "Not", {ctx.emit(node, "Eq", {a, b}, "tagged")}, "tagged")
+    end
+
+    return ctx.emit(node, ordering[operation], {a, b}, "tagged")
+end
+
+-- Arithmetic giving a float with a checked uint64 operand: each uint64 is
+-- its value as a float first.
+local function unsignedArithmetic(ctx: any, node: any, operation: string): integer?
+    local operands = ctx.operands({node.lhs, node.rhs}, {"tagged", "tagged"})
+    if operands == nil then
+        return nil
+    end
+    local held = {ctx.hold(operands[1]), ctx.hold(operands[2])}
+    for index, operand in ipairs({node.lhs, node.rhs}) do
+        if typeKind(operand.inferredType) == "uint64" then
+            ctx.write(held[index], unsignedFloat(ctx, node, ctx.readHeld(held[index])))
+        end
+    end
+    local a, b = ctx.readHeld(held[1]), ctx.readHeld(held[2])
+    ctx.release(held[1])
+    ctx.release(held[2])
+    local op = need(UNSIGNED_FLOAT_OPERATION[operation], "unsigned float operator")
+    if arithmetic[operation] then
+        return ctx.emit(node, op, {a, b}, "tagged")
+    end
+
+    return bits(ctx, node, op, a, b)
+end
+
 -- Before v6 only float addition and less-than are admitted. v6 admits the
 -- dynamic numeric operators over checked integer, float or number operands;
 -- `a > b` evaluates both operands in order and then compares as `b < a`.
@@ -66,6 +220,12 @@ export function binary(ctx: any, node: any, expected: string?, version: integer)
                 return scalar(ctx, node, (logical and "u32." or "i32.") .. fixed, {node.lhs, node.rhs}, logical)
             end
         end
+    end
+    local unsigned = version >= 8 and unsignedOperation(node, operation) or nil
+    if unsigned == "compare" then
+        return unsignedComparison(ctx, node, operation)
+    elseif unsigned == "float" then
+        return unsignedArithmetic(ctx, node, operation)
     end
     -- From v8 `..`, `/`, `//` and the bitwise operators are core library
     -- calls (gueststrings, guestnumbers).

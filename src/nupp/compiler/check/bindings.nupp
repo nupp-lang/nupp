@@ -425,6 +425,19 @@ export function install(c: state.Checker): state.StatHandlers
                 end
                 if boundEntry.definition then
                     boundEntry.definition.libraryAlias = preludeLibrary(boundInitializer)
+                    -- `local alias = convert` where `convert` is itself one:
+                    -- the alias holds while neither local is assigned again.
+                    local source = boundInitializer
+                        and boundInitializer.kind == "name"
+                        and boundInitializer.token
+                        and boundInitializer.token.definition
+                    if boundEntry.definition.libraryAlias == nil
+                        and type(source) == "table"
+                        and source.libraryAlias
+                    then
+                        boundEntry.definition.libraryAlias = source.libraryAlias
+                        boundEntry.definition.libraryAliasOf = source
+                    end
                 end
                 boundEntry.annotationNode = stat.types and stat.types[j] or nil
                 c.fixedWidth.setBinding(boundEntry, initNode, fixedResultIndex)
