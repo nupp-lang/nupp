@@ -259,19 +259,40 @@ local function fieldoffset(ctx: voidptr, object: uint64, kind: uint64, offset: u
     return at
 end
 
+-- Where a struct field access lands in `subject`: storage, checked as
+-- fieldoffset checks it, or the integer address of a struct the source
+-- reached through a pointer under `@unsafe`, which nothing bounds.
+local function fieldaddress(ctx: voidptr, subject: uint64, kind: uint64, offset: uint64): uint64
+    if not ints.isInteger(subject) then
+        local object = storageargument(ctx, subject, 1ULL)
+        return corestorage.storagebase(object) + fieldoffset(ctx, object, kind, offset)
+    end
+    local address = ints.bitsOf(subject)
+    if address == 0ULL then
+        error("nupp: a struct field read or written through a null pointer")
+    end
+    if not ints.isInteger(kind)
+        or corestorage.elementwidth(ints.bitsOf(kind)) == 0ULL
+        or corestorage.isblock(ints.bitsOf(kind))
+    then
+        texts.argumentError(ctx, 2ULL, librarytexts.TEXT_NUMBER, 0ULL, kind)
+    end
+
+    return address + ints.bitsOf(offset)
+end
+
 -- A struct field's value read in place (STORAGE_LOAD): the element of
 -- `kind` at byte `offset` of `subject`, with no view of it made. A pointer
 -- field loads as its address.
 export function loadat(ctx: voidptr, subject: uint64, kind: uint64, offset: uint64): uint64
-    local object = storageargument(ctx, subject, 1ULL)
-    local at = fieldoffset(ctx, object, kind, offset)
+    local base = fieldaddress(ctx, subject, kind, offset)
     local code = ints.bitsOf(kind)
     if code == corestorage.POINTER then
         code = corestorage.UINT64
     end
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local value = corestorage.loadelement(h, code, corestorage.storagebase(object) + at, 0ULL)
+        local value = corestorage.loadelement(h, code, base, 0ULL)
         tables.drain(h)
         return value
     end
@@ -281,13 +302,11 @@ end
 -- of `kind` at byte `offset` of `subject`, a pointer kind storing the
 -- address of what it names.
 export function storeat(ctx: voidptr, subject: uint64, kind: uint64, offset: uint64, value: uint64): uint64
-    local object = storageargument(ctx, subject, 1ULL)
-    if not corestorage.iswritable(object) then
+    if not ints.isInteger(subject) and not corestorage.iswritable(storageargument(ctx, subject, 1ULL)) then
         texts.argumentError(ctx, 1ULL, librarytexts.TEXT_WRITABLE_STORAGE, 0ULL, subject)
     end
-    local at = fieldoffset(ctx, object, kind, offset)
+    local base = fieldaddress(ctx, subject, kind, offset)
     local code = ints.bitsOf(kind)
-    local base = corestorage.storagebase(object) + at
     if code == corestorage.POINTER then
         corestorage.storeelement(corestorage.UINT64, base, 0ULL, pointerbits(ctx, value))
         return values.NIL

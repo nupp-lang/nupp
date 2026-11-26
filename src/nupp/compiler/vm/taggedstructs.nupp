@@ -290,16 +290,41 @@ local function present(t: any, optional: boolean): any
     return subject
 end
 
--- The field the access `node` reaches when its receiver is a struct.
+-- The struct a pointer type `t` points at, nullable or not, or nil.
+local function pointee(t: any): any
+    local subject = present(t, true)
+    if subject and subject.tag == "ptr" then
+        return origin(subject.elem)
+    end
+
+    return nil
+end
+
+-- The field the access `node` reaches when its receiver is a struct, or a
+-- pointer to one, whose field is read and written at its address.
 export function access(node: any): any
-    local declared = (node.kind == "dotIndex" or node.kind == "safeIndex")
-        and node.name
-        and origin(present(node.obj.inferredType, node.kind == "safeIndex"))
+    if not (node.kind == "dotIndex" or node.kind == "safeIndex") or not node.name then
+        return nil
+    end
+    local declared = origin(present(node.obj.inferredType, node.kind == "safeIndex"))
+    if declared then
+        return member(declared, node.name.text)
+    end
+    declared = pointee(node.obj.inferredType)
     if not declared then
         return nil
     end
+    local reached = member(declared, node.name.text)
+    need(
+        not (reached.nested or reached.vector or reached.element),
+        "a nested struct, vector or array field through a pointer is not lowered"
+    )
+    local through: any = {addressed = true}
+    for key, value in pairs(reached) do
+        through[key] = value
+    end
 
-    return member(declared, node.name.text)
+    return through
 end
 
 -- The lane runtime's `simd.lane[member]` called with a fixed vector field's
