@@ -1051,13 +1051,15 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
         -- A method's type leaves out its receiver, as its arguments do.
         local t = method and (node.calleeType or node.signatureType) or node.obj.inferredType
         -- A callee of a named function type is called through the function
-        -- type the checker resolved for the call.
+        -- type the checker resolved for the call, and a callable value
+        -- through its `__call` contract.
         if t and t.tag ~= "func" then
-            t = node.calleeType or node.signatureType or t
+            t = node.callContract or node.calleeType or node.signatureType or t
         end
         -- Which parameters take what they are given is the signature's to
-        -- say. A callable value (an interface's __call) has none here; that
-        -- matters only when an argument is an owning temporary.
+        -- say. A callable value with no contract (an interface's __call) has
+        -- none here; that matters only when an argument is an owning
+        -- temporary.
         local modes = t and t.tag == "func" and t.paramPack and (t.paramPack.modes or {}) or nil
         for index, argument in ipairs(node.args.exprs) do
             local source = cleanup.source(argument)

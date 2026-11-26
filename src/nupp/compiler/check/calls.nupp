@@ -2133,7 +2133,10 @@ export function install(c: state.Checker): Ops
             and ops.metamethodOf(calleeT, "__call")
             or nil
         if callContract then
-            return ops.inferCall(node, dropSelf(callContract), argsNode)
+            -- The contract the call is checked against, which lowering
+            -- reads its parameters' ownership from.
+            node.callContract = dropSelf(callContract)
+            return ops.inferCall(node, node.callContract, argsNode)
         end
 
         -- A union of functions is callable when every member accepts the call: the
