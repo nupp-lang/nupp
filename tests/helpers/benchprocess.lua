@@ -157,6 +157,11 @@ local function benchmarkProgram(name)
         file = assert(io.open(directory .. "/nupp.lua", "wb"))
         file:write(("return {include = {\"src\", %q}}\n"):format(NUPP_SRC))
         file:close()
+        -- The native core has no image to load: each child runs the source,
+        -- which `nupp run` compiles once into its build cache.
+        if rawget(_G, "__nupp_load_image") == nil then
+            return "src/" .. name .. ".nupp"
+        end
         -- Compile one image for this fixture and execute it in every real child
         -- process.
         local path = directory .. "/src/" .. name .. ".nupp"
