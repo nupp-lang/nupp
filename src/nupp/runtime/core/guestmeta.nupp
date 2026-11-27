@@ -17,6 +17,7 @@ const gcweak = require("nupp.runtime.vm.gcweak")
 const gcfinal = require("nupp.runtime.vm.gcfinal")
 const coreuserdata = require("nupp.runtime.core.coreuserdata")
 const corestorage = require("nupp.runtime.core.corestorage")
+const ints = require("nupp.runtime.core.coreintegers")
 
 -- tableSet's answer when a __newindex function is to be called instead.
 export const META_PENDING: uint64 = 100ULL
@@ -45,6 +46,17 @@ export const META_POW: uint64 = 17ULL
 -- What the collector reads from a metatable: its finalizer and weak mode.
 export const META_GC: uint64 = 19ULL
 export const META_MODE: uint64 = 20ULL
+
+-- A record declaration's field kinds (nupp.runtime.provider.corerecord):
+-- "__nuppfield", a table of each typed field's kind by name, and at 0 the
+-- function that raises when a store would break one.
+export const META_FIELDS: uint64 = 21ULL
+
+-- The field kinds a record declaration checks a store against: any number,
+-- a boolean, a string.
+const FIELD_NUMBER: uint64 = 1ULL
+const FIELD_BOOLEAN: uint64 = 2ULL
+const FIELD_STRING: uint64 = 3ULL
 
 -- A weak mode's letters, which Lua 5.5 reads only in a short string.
 const LETTER_KEYS: uint64 = 107ULL
@@ -100,6 +112,9 @@ local function makeMetaKey(ctx: voidptr, which: uint64): uint64
             refused = librarytexts.append(h, builder, librarytexts.TEXT_FIELD_GC)
         elseif which == META_MODE then
             refused = librarytexts.append(h, builder, librarytexts.TEXT_FIELD_MODE)
+        elseif which == META_FIELDS then
+            refused = strings.appendWord(h, builder, 0x69667070756e5f5fULL, 8ULL)
+                | strings.appendWord(h, builder, 0x646c65ULL, 3ULL)
         else
             refused = strings.appendWord(h, builder, 0x61746174656d5f5fULL, 8ULL)
                 | strings.appendWord(h, builder, 0x656c62ULL, 3ULL)
@@ -259,6 +274,37 @@ export function tableGet(ctx: voidptr, table: uint64, key: uint64): uint64
     end
 end
 
+-- Whether `value` is of field kind `kind` (FIELD_NUMBER, FIELD_BOOLEAN or
+-- FIELD_STRING); any other kind admits every value.
+local function admits(kind: uint64, value: uint64): boolean
+    if kind == values.TAG_INTEGER | FIELD_NUMBER then
+        return ints.isInteger(value) or value & values.QNAN ~= values.QNAN or value == values.QNAN
+    elseif kind == values.TAG_INTEGER | FIELD_BOOLEAN then
+        return value == values.TRUE or value == values.FALSE
+    elseif kind == values.TAG_INTEGER | FIELD_STRING then
+        return strings.header(value) ~= 0ULL
+    end
+
+    return true
+end
+
+-- The function that refuses storing `value` at `key` of `t`, a record
+-- instance whose declaration types that field otherwise, or 0 when the
+-- store keeps the declaration's types: a typed field's store is checked
+-- however it is written, as the VM's record slots are.
+local function mistyped(ctx: voidptr, t: uint64, key: uint64, value: uint64): uint64
+    local fields = tableOf(metaField(ctx, t, META_FIELDS))
+    if fields == 0ULL then
+        return 0ULL
+    end
+    local kind = tables.get(fields, key)
+    if kind == values.NIL or admits(kind, value) then
+        return 0ULL
+    end
+
+    return tables.get(fields, values.TAG_INTEGER)
+end
+
 -- Lua's t[k] = v: a key the table holds, or one its metatable has no
 -- __newindex for, is stored in place; otherwise in the table __newindex
 -- names. Answers coretables.set's status, META_PENDING when a __newindex
@@ -288,6 +334,13 @@ export function tableSet(ctx: voidptr, table: uint64, key: uint64, value: uint64
         end
         if tables.frozen(t) then
             return READONLY
+        end
+        if tables.meta(t) ~= values.NIL then
+            local refusal = mistyped(ctx, t, key, value)
+            if refusal ~= 0ULL and refusal ~= values.NIL then
+                pend(ctx, refusal, t)
+                return META_PENDING
+            end
         end
         local status = tables.set(h, t, key, value)
         tables.drain(h)

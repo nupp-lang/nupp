@@ -427,6 +427,36 @@ export function verify(p: any, plan: any): nil
     end
 end
 
+-- The kind a store into a field of type `declared` is checked against
+-- (nupp.runtime.core.guestmeta): 1 any number, 2 a boolean, 3 a string, or
+-- nil for a field that takes any value, an optional one among them, as the
+-- VM's record slots are typed.
+local FIELD_KINDS: {
+    [string]: integer
+} = {
+    number = 1,
+    int64 = 1,
+    uint64 = 1,
+    float64 = 1,
+    float32 = 1,
+    int8 = 1,
+    uint8 = 1,
+    int16 = 1,
+    uint16 = 1,
+    int32 = 1,
+    uint32 = 1,
+    boolean = 2,
+    string = 3
+}
+
+local function fieldKind(declared: any): integer?
+    while type(declared) == "table" and declared.tag == "literal" do
+        declared = declared.base
+    end
+
+    return type(declared) == "table" and FIELD_KINDS[declared.tag as string] or nil
+end
+
 local function spec(plan: any): any
     local node = plan.node
     local nominal = node.resolvedType
@@ -442,6 +472,12 @@ local function spec(plan: any): any
         if not (declared and (declared.tag == "func" or declared.tag == "typeobject")) then
             local default = nominal.fieldDefaults and nominal.fieldDefaults[field]
             data.appendField(made, field, position, default)
+            local kind = fieldKind(declared)
+            if kind ~= nil then
+                made.kinds = made.kinds or {}
+                made.kinds[field] = kind
+                made.recordName = nominal.runtimePath or nominal.name
+            end
         end
     end
     local at = 0

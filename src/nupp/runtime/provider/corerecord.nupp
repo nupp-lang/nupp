@@ -110,9 +110,30 @@ local function publish(owner: any, spec: any): nil
     registry[owner] = (spec.workerModule as string) .. "\0" .. (spec.workerPath as string)
 end
 
+-- Gives `owner` the kinds of its typed fields, which the core's table store
+-- checks every store into an instance against however it is written
+-- (nupp.runtime.core.guestmeta), and at 0 what raises when one would break
+-- its field's, as the VM's record slots do. Construction stores raw: what
+-- it stores the checker typed, and a field left out stays absent.
+local function typeFields(owner: any, spec: any): nil
+    if spec.kinds == nil then
+        return
+    end
+    local kinds: any = {}
+    for field, kind in pairs(spec.kinds) do
+        kinds[field] = kind
+    end
+    local name = tostring(spec.recordName)
+    kinds[0] = function(_: any, key: any, _: any): nil
+        error(("value does not match the declared type of field %s of %s"):format(tostring(key), name), 2)
+    end
+    rawset(owner, "__nuppfield", kinds)
+end
+
 export function create(owner: any, spec: any): any
     require("nupp.runtime.provider.corereflection").attach(owner, spec, reflectionNamespace)
     publish(owner, spec)
+    typeFields(owner, spec)
 
     local function construct(_: any, ...: any): any
         local count = select("#", ...)
@@ -148,7 +169,7 @@ export function create(owner: any, spec: any): any
             if (#spec.constructors > 0 or count < position) and spec.defaulted[index] then
                 value = copy(spec.defaults[index])
             end
-            instance[field] = value
+            rawset(instance, field, value)
         end
         if #spec.constructors > 0 then
             owner["\0new" .. tostring(chosen)](instance, ...)
@@ -167,7 +188,7 @@ export function create(owner: any, spec: any): any
             local instance: any = setmetatable({}, owner)
             for position, field in ipairs(spec.fields) do
                 if spec.defaulted[position] then
-                    instance[field] = copy(spec.defaults[position])
+                    rawset(instance, field, copy(spec.defaults[position]))
                 end
             end
             owner[initialize](instance, ...)

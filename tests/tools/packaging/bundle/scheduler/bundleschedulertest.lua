@@ -239,16 +239,12 @@ do local scope = tasks.scope() ;
     const payload = scope:work(jobs.Payload(id = 9, label = "schema", ready = true), jobs.echoPayload)
     local malformed = jobs.Payload(id = 10, label = "fallback", ready = false)
     local dynamicMalformed = malformed as any
-    if rawget(_G, "__nupp_load_image") ~= nil then
-        const wrote, problem = pcall(function(): nil
-            dynamicMalformed.id = "dynamic"
-        end)
-        assert(not wrote, "a dynamic write still preserves the declared record field")
-        assert(tostring(problem):find("value does not match the declared type of field id of Payload", 1, true) ~= nil, tostring(problem))
-        assert(malformed.id == 10, "a refused write leaves the record unchanged")
-    else
+    const wrote, problem = pcall(function(): nil
         dynamicMalformed.id = "dynamic"
-    end
+    end)
+    assert(not wrote, "a dynamic write still preserves the declared record field")
+    assert(tostring(problem):find("value does not match the declared type of field id of Payload", 1, true) ~= nil, tostring(problem))
+    assert(malformed.id == 10, "a refused write leaves the record unchanged")
     const checkedPayload = scope:work(malformed, jobs.echoPayload)
     const anyPayload = scope:work(jobs.Payload(id = 11, label = "any", ready = false), jobs.echoDynamic)
     local spare = jobs.Payload(id = 12, label = "extra", ready = true)
@@ -403,11 +399,7 @@ end
     assert(builtOk, "the native worker binary builds: " .. built)
     local output, ranOk = run(dir, EXECUTABLE)
     assert(ranOk, "the native worker binary runs: " .. output)
-    -- The VM refuses a dynamic write of a string to the record's integer
-    -- field; the core's records, like LuaJIT's, take it, and the program
-    -- writes it only where it is not on the VM (`__nupp_load_image`).
-    local core = os.execute(("test -d '%s/build/app.core'"):format(dir))
-    local checkedId = (core == true or core == 0) and "dynamic" or "10"
+    local checkedId = "10"
     local expected = "36\t36\t49\t10\tdone\t16\t18\ttrue\tkept\t1\t6\tnative string\t9\tschema\ttrue\ttrue\t"
         .. checkedId
         .. "\ttrue\t11\ttrue\tspare\ttrue\t13\ttrue\ttrue\theld\t112\tregion:17:99:true\tregion\n84\ntrue\ttrue\nfalse\ttrue\nfalse\ttrue\n64\t200\n45\nhi!\n"

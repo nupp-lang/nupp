@@ -45,6 +45,55 @@ copied.y = 31
 collectgarbage()
 assert(copy.y == 31 and p.y == 9)
 
+-- A typed field refuses a value of another kind however it is written, as
+-- the VM's record slots do, and keeps what it held; a value of its kind,
+-- an untyped field and an optional one take what they are given.
+local record Typed
+    count: integer
+    ratio: number
+    ready: boolean
+    label: string
+    extra: any
+    note: string?
+end
+
+local typed = Typed(count = 1, ratio = 0.5, ready = true, label = "kept", extra = 1, note = nil)
+local dynamic: any = typed
+local writes: {
+    {any}
+} = {
+    {"count", "one"},
+    {"count", true},
+    {"ratio", "half"},
+    {"ratio", {}},
+    {"ready", 1},
+    {"ready", "yes"},
+    {"label", 7},
+    {"label", false},
+    {"count", nil},
+}
+for _, write in ipairs(writes) do
+    local field = write[1] as string
+    local value: any = write[2]
+    local stored, problem = pcall(function(): nil
+        dynamic[field] = value
+    end)
+    assert(not stored, field .. " took a value of another kind")
+    local expected = "value does not match the declared type of field " .. field .. " of Typed"
+    assert(tostring(problem):find(expected, 1, true) ~= nil, tostring(problem))
+end
+assert(typed.count == 1 and typed.ratio == 0.5 and typed.ready == true and typed.label == "kept")
+dynamic.count = 4
+dynamic.ratio = 3
+dynamic.ratio = 0.25
+dynamic.ready = false
+dynamic.label = "changed"
+dynamic.extra = "anything"
+dynamic.note = "noted"
+dynamic.note = nil
+assert(typed.count == 4 and typed.ratio == 0.25 and typed.ready == false and typed.label == "changed")
+assert(typed.extra == "anything" and typed.note == nil)
+
 -- A retained iterator keeps its table and cursor, including after collection.
 local map: {[string]: integer} = {entry = 37}
 local iterate = pairs(map)
