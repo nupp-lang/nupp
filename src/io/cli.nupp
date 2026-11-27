@@ -139,7 +139,10 @@ end
 
 --- @internal
 function cliModule.derivedfromcli(argv: {string}, entry: Entry): table?, cliModule.DecodeError?
-    return require("nupp.cli.internal.decode").fromCLI(argv, entry) as table?
+    -- Both results: a cast of the call would keep only its first.
+    local value, problem = require("nupp.cli.internal.decode").fromCLI(argv, entry)
+
+    return value as table?, problem
 end
 
 --- @internal
