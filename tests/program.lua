@@ -143,6 +143,14 @@ local function packedReturns(source, returns)
     return "local function " .. PACK .. "(...: any): any return {n = select('#', ...), ...} end " .. source
 end
 
+-- Whether environment `env` is rooted somewhere other than the checkout.
+local function ownProject(env)
+    local fs = require("nupp.compiler.fs")
+    local checkout = fs.canonical(require("helpers.paths").tests .. "/..")
+
+    return type(env.rootDir) == "string" and fs.canonical(env.rootDir) ~= checkout
+end
+
 -- On the native core there is no image to load. The chunk compiler the core
 -- compiler carries compiles the fragment's source as a module instance, as
 -- `nupp run` compiles a program there, and loading that chunk runs it.
@@ -175,10 +183,12 @@ local function coreLoad(result, name, path)
     -- checked tree does.
     local module = result.moduleName or name or "main"
     -- A fragment checked for a declared layout target is checked again for
-    -- it, in the environment that names it, as comptime layout queries need.
+    -- it, in the environment that names it, as comptime layout queries need;
+    -- so is one checked in a project of its own, whose modules the
+    -- checkout's environment does not hold.
     local env = result.fragmentEnv
     local previous = corechunk.environmentInUse()
-    local switched = env ~= nil and env.layoutTarget ~= nil and env ~= previous
+    local switched = env ~= nil and env ~= previous and (env.layoutTarget ~= nil or ownProject(env))
     if switched then
         corechunk.useEnvironment(env)
     end
