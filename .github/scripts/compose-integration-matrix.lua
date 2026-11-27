@@ -19,7 +19,7 @@
 local composer = {}
 
 -- What a platform's lanes leave to the legs that run a group by name.
-local GROUPED = "external-corpus,measurement,native-runtime"
+local GROUPED = "external-corpus,measurement,native-runtime,awaits-core"
 
 --- A lane's legs. `shards` is how many jobs the lane is dealt across; `batch`
 --- bounds how many suites one set of workers lives through (0: all of them),
@@ -64,6 +64,7 @@ composer.platforms = {
             -- subset ran failed, and the full shards were stopped at forty
             -- minutes by the runner's shutdown signal (19 November). A `core`
             -- leg here, as on macOS below, is all it takes once the core runs.
+            {kind = "lane", title = "worker channels", select = "--group=awaits-core", jobs = 1},
             lane("shared", GROUPED, 4, 32),
             lane("isolated", GROUPED, 4),
             lane("shell", GROUPED, 4),
@@ -92,6 +93,9 @@ composer.platforms = {
             -- in slices: run only when the selection names the `core` surface
             -- (classify-changes.lua) or the run is a full one.
             {kind = "core", title = "core guests", shards = 4, jobs = 2, timeout = 330, coreOnly = true},
+            -- The worker-channel suites run on the core in a leg of their
+            -- own, as on the VM platforms, whenever the lanes run.
+            {kind = "lane", title = "worker channels", select = "--group=awaits-core", jobs = 1, fullOnly = true},
             lane("shared", GROUPED, 1, 15, nil, true),
             lane("isolated", GROUPED, 1, nil, nil, true),
             lane("shell", GROUPED, 2, 0, 2, true),
@@ -109,6 +113,7 @@ composer.platforms = {
         -- group runs in the gates leg.
         legs = {
             {kind = "gates", title = "native gates"},
+            {kind = "lane", title = "worker channels", select = "--group=awaits-core", jobs = 1},
             lane("shared", GROUPED .. ",windows-preflight", 3, 32),
             lane("isolated", GROUPED .. ",windows-preflight", 3),
             lane("shell", GROUPED .. ",windows-preflight", 2, 0, 2),

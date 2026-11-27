@@ -78,6 +78,10 @@ local groups = {
 
     ["gpu"] = {"gputest", "gpudevicetest"},
 
+    -- Worker-channel delivery runs in a leg of its own, one suite at a time:
+    -- the suites failed when dealt across the shards (19 November). Every
+    -- platform runs the leg, the VM's and the core's.
+    ["awaits-core"] = {"bundlechanneltest", "bundlededicatedtest"},
     -- Dependency ABI/provisioning only; HTTP/TLS behavior stays in its own suites.
     ["c-library-pins"] = {"opensslpintest", "libcurlpintest"},
 
