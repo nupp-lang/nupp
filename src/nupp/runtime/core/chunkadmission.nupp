@@ -12,9 +12,8 @@ module nupp.runtime.core.chunkadmission
 -- handler would refuse as it ran, ending the program (guestops.INVALID),
 -- is instead a `load` that answers nil and "bad binary format".
 --
--- The program's own artifact is not scanned. It is the checked-source
--- build's, trusted as built, and its handlers check what each instruction
--- names as it runs, which is what keeps a chunk admitted here safe too.
+-- The program catalog shares the operand and instruction window checks
+-- before entry. It has no chunk relocation words to verify or apply.
 const native = require("nupp.runtime.vm.intrinsics")
 const catalog = require("nupp.runtime.core.guestcatalog")
 const frames = require("nupp.runtime.core.frames")
@@ -192,6 +191,33 @@ local function operands(
 
         return target < native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount"))
             and kindOf(d, target) == catalog.INITIALIZER
+    end
+
+    return true
+end
+
+-- Checks the instructions in a structurally validated program catalog
+-- before entry publishes any state.
+export function validateProgram(d: voidptr): boolean
+    local owners = native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount"))
+    local owner: uint64 = 0ULL
+    while owner < owners do
+        local fn = catalog.functionRecord(d, owner)
+        local code = native.load64(fn, native.fieldOffset<catalog.Function>("code"))
+        local size = native.load64(fn, native.fieldOffset<catalog.Function>("instructionCount"))
+        local nv = native.load64(fn, native.fieldOffset<catalog.Function>("valueCount"))
+        local nk = native.load64(fn, native.fieldOffset<catalog.Function>("constantCount"))
+        local pc: uint64 = 0ULL
+        while pc < size do
+            local at = code + pc * INSTRUCTION_BYTES
+            local op = byteAt(d, at, 0ULL)
+            local shape = opcodes.shape(op)
+            if shape == 0ULL or not operands(d, at, pc, size, nv, nk, shape) or not windows(d, op, at, nv) then
+                return false
+            end
+            pc = pc + 1ULL
+        end
+        owner = owner + 1ULL
     end
 
     return true

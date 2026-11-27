@@ -5,6 +5,7 @@ const arena = require("nupp.runtime.core.arena")
 const frames = require("nupp.runtime.core.frames")
 const instances = require("nupp.runtime.core.instances")
 const catalog = require("nupp.runtime.core.guestcatalog")
+const admission = require("nupp.runtime.core.chunkadmission")
 const context = require("nupp.runtime.core.context")
 const servicescope = require("nupp.runtime.core.servicescope")
 const values = require("nupp.runtime.vm.values")
@@ -122,6 +123,7 @@ export function start(binding: voidptr, ordinal: uint64): uint64
     if extent(binding, 1ULL) < native.word(context.SIZE)
         or extent(binding, 2ULL) < native.sizeOf<instances.World>()
         or catalog.validate(data, dataBytes) == 0ULL
+        or not admission.validateProgram(data)
     then
         return 0ULL
     end
