@@ -30,6 +30,10 @@
 #include <unistd.h>
 #endif
 
+#ifdef __APPLE__
+#include <libproc.h>
+#endif
+
 typedef struct Wait {
   struct Wait *next;
   uint64_t poller;
@@ -65,7 +69,8 @@ enum {
   EXITED = 16,
   EVENT_BITS = 5,
   KILL_SIGNAL = 9,
-  TERM_SIGNAL = 15
+  TERM_SIGNAL = 15,
+  STANDARD_STREAMS = 3
 };
 
 static Child *child_at (uint64_t id) {
@@ -253,10 +258,24 @@ static int64_t start (uv_loop_t *loop, uv_process_options_t *options) {
 
   status = uv_spawn_with_job(loop, &child->handle, options, child->job);
 #else
-  int flags[3];
+  int count = options->stdio_count;
+  int local[STANDARD_STREAMS];
+  int *flags = local;
 
-  for (int i = 0; i < 3; i++) {
-    flags[i] = fcntl(options->stdio[i].data.fd, F_GETFL);
+  if (count > STANDARD_STREAMS) {
+    flags = malloc(sizeof(*flags) * (size_t)count);
+
+    if (!flags) {
+      free(child);
+
+      return -ENOMEM;
+    }
+  }
+
+  for (int i = 0; i < count; i++) {
+    flags[i] = (options->stdio[i].flags & UV_INHERIT_FD)
+                   ? fcntl(options->stdio[i].data.fd, F_GETFL)
+                   : -1;
   }
 
   /* uv_spawn does not drive the loop. The owner publishes the identity
@@ -266,7 +285,7 @@ static int64_t start (uv_loop_t *loop, uv_process_options_t *options) {
 
   /* libuv can clear O_NONBLOCK on an inherited description shared with
    * this process. Child pipe ends are already blocking. */
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < count; i++) {
     if (flags[i] < 0 || !(flags[i] & O_NONBLOCK)) {
       continue;
     }
@@ -277,6 +296,10 @@ static int64_t start (uv_loop_t *loop, uv_process_options_t *options) {
     if (current >= 0 && !(current & O_NONBLOCK)) {
       fcntl(fd, F_SETFL, current | O_NONBLOCK);
     }
+  }
+
+  if (flags != local) {
+    free(flags);
   }
 
 #endif
@@ -577,6 +600,87 @@ static int64_t start_shell (uv_loop_t *loop, uv_process_options_t *options) {
 }
 #endif
 
+#ifdef __APPLE__
+
+/* Whether a child is handed descriptor `entry` names: one past the standard
+ * streams, open without FD_CLOEXEC, and not a kqueue, which no child has. */
+static int handed (const struct proc_fdinfo *entry) {
+  int fd = entry->proc_fd;
+
+  if (fd < STANDARD_STREAMS || entry->proc_fdtype == PROX_FDTYPE_KQUEUE) {
+    return 0;
+  }
+
+  int flags = fcntl(fd, F_GETFD);
+
+  return flags >= 0 && !(flags & FD_CLOEXEC);
+}
+
+/* libuv starts a Darwin child with POSIX_SPAWN_CLOEXEC_DEFAULT, which closes
+ * every descriptor it is not handed. This hands it each one open here without
+ * FD_CLOEXEC, as exec leaves them to a child on every other POSIX host: a
+ * descriptor a parent names to its child, as the test runner names its
+ * progress stream. The table, which is `streams` when there is nothing more
+ * to hand on, and its length in `count`; NULL when it cannot be made. */
+static uv_stdio_container_t *inherited (uv_stdio_container_t *streams,
+                                        int *count) {
+  *count = STANDARD_STREAMS;
+  int size = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, NULL, 0);
+
+  if (size <= 0) {
+    return streams;
+  }
+
+  struct proc_fdinfo *open = malloc((size_t)size);
+
+  if (!open) {
+    return NULL;
+  }
+
+  int listed = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, open, size) /
+               (int)sizeof(*open);
+  int highest = STANDARD_STREAMS - 1;
+
+  for (int i = 0; i < listed; i++) {
+    if (handed(&open[i]) && open[i].proc_fd > highest) {
+      highest = open[i].proc_fd;
+    }
+  }
+
+  if (highest < STANDARD_STREAMS) {
+    free(open);
+
+    return streams;
+  }
+
+  uv_stdio_container_t *table = calloc((size_t)highest + 1, sizeof(*table));
+
+  if (!table) {
+    free(open);
+
+    return NULL;
+  }
+
+  memcpy(table, streams, sizeof(*streams) * STANDARD_STREAMS);
+
+  for (int fd = STANDARD_STREAMS; fd <= highest; fd++) {
+    table[fd].flags = UV_IGNORE;
+  }
+
+  for (int i = 0; i < listed; i++) {
+    if (handed(&open[i]) && open[i].proc_fd <= highest) {
+      table[open[i].proc_fd].flags = UV_INHERIT_FD;
+      table[open[i].proc_fd].data.fd = open[i].proc_fd;
+    }
+  }
+
+  free(open);
+  *count = highest + 1;
+
+  return table;
+}
+#endif
+
 int64_t nupp_process_spawn (const char *file, char **args, char **env,
                             const char *cwd, int64_t input, int64_t output,
                             int64_t error, uint64_t mode) {
@@ -599,10 +703,10 @@ int64_t nupp_process_spawn (const char *file, char **args, char **env,
     return -ENOMEM;
   }
 
-  uv_stdio_container_t stdio[3];
+  uv_stdio_container_t stdio[STANDARD_STREAMS];
   int64_t fds[] = {input, output, error};
 
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < STANDARD_STREAMS; i++) {
     stdio[i].flags = UV_INHERIT_FD;
     stdio[i].data.fd = fds[i] < 0 ? i : (int)fds[i];
   }
@@ -622,7 +726,7 @@ int64_t nupp_process_spawn (const char *file, char **args, char **env,
                                                ? 0
                                                : UV_PROCESS_DETACHED,
 #endif
-                                  .stdio_count = 3,
+                                  .stdio_count = STANDARD_STREAMS,
                                   .stdio = stdio};
 
 #ifdef _WIN32
@@ -650,25 +754,41 @@ int64_t nupp_process_spawn (const char *file, char **args, char **env,
 
   return result;
 #else
+#ifdef __APPLE__
+  options.stdio = inherited(stdio, &options.stdio_count);
 
-  if (strchr(file, '/')) {
-    return start(loop, &options);
+  if (!options.stdio) {
+    return -ENOMEM;
   }
 
-  if (!(mode & NUPP_PROCESS_SEARCH)) {
-    return spawn_path(loop, &options, NULL);
-  }
+#endif
+
+  int64_t result;
 
   /* The previous posix_spawnp looked at the parent's PATH even if exec
    * received a different environment. libuv looks at the offered env. */
   const char *parent = getenv("PATH");
   const char *given = env ? path_of(env) : parent;
 
-  if ((!parent && !given) || (parent && given && strcmp(parent, given) == 0)) {
-    return start(loop, &options);
+  int search = (mode & NUPP_PROCESS_SEARCH) != 0;
+  int samepath =
+      (!parent && !given) || (parent && given && strcmp(parent, given) == 0);
+
+  if (strchr(file, '/') || (search && samepath)) {
+    result = start(loop, &options);
+  }
+  else {
+    result = spawn_path(loop, &options,
+                        !search  ? NULL
+                        : parent ? parent
+                                 : "/usr/bin:/bin");
   }
 
-  return spawn_path(loop, &options, parent ? parent : "/usr/bin:/bin");
+  if (options.stdio != stdio) {
+    free(options.stdio);
+  }
+
+  return result;
 #endif
 }
 
