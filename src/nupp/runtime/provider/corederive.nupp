@@ -16,6 +16,16 @@ const heap = require("nupp.runtime.provider.heapstorage")
 local namespace: any = require("nupp.runtime.provider.corenamespace").get()
 derive.install(namespace)
 
+-- Module `name` as the program's `require` answers it, the value of the
+-- global: it looks in package.loaded and then, on the core, for the
+-- module's source where the image does not hold it. A call of the name
+-- itself, `_G.require` included, looks only in the image.
+local function required(name: string): any
+    local loader: any = require
+
+    return loader(name)
+end
+
 -- A constant as main renders it: a fresh table for each evaluation.
 local function copy(value: any): any
     if type(value) ~= "table" then
@@ -29,14 +39,42 @@ local function copy(value: any): any
     return fresh
 end
 
+-- The declaration table a type witness other than the declaring record's
+-- names: another module's member, or one of the member's own module from
+-- the table `locals` holds, given the blueprint it carries unless it has
+-- one, as main's `__reflect.ensure` registers it on first use.
+local function witness(spec: any, locals: any): any
+    local owner: any = nil
+    if spec.localIndex ~= nil then
+        owner = locals[spec.localIndex]
+    else
+        owner = required(spec.module)[spec.member]
+    end
+    if type(owner) == "table" and rawget(owner, "\0nupp:reflection") == nil and spec.blueprintChunks ~= nil then
+        local reflection = require("nupp.runtime.provider.corereflection")
+        -- A frozen declaration (runtime Decision 16) keeps what it has.
+        pcall(
+            reflection.attach,
+            owner,
+            {blueprintChunks = spec.blueprintChunks, references = spec.references},
+            reflection.namespace
+        )
+    end
+
+    return owner
+end
+
 -- One forwarding argument of a call, from the member's own arguments.
-local function argument(spec: any, entry: any, given: any): any
+local function argument(spec: any, entry: any, given: any, locals: any): any
     local kind = spec.kind
     if kind == "receiver" then
         return given[1]
     elseif kind == "entry" then
         return entry
     elseif kind == "witness" then
+        if spec.module ~= nil or spec.localIndex ~= nil then
+            return witness(spec, locals)
+        end
         return entry.mt
     elseif kind == "argument" then
         return given[spec.position]
@@ -47,7 +85,7 @@ local function argument(spec: any, entry: any, given: any): any
     elseif kind == "array" then
         local values: any = {}
         for index, child in ipairs(spec.values) do
-            values[index] = argument(child, entry, given)
+            values[index] = argument(child, entry, given, locals)
         end
         return values
     end
@@ -68,10 +106,12 @@ export function member(entry: any, spec: any): any
         local given: any = {...}
         local values: any = {}
         for index, item in ipairs(spec.arguments) do
-            values[index] = argument(item, entry, given)
+            values[index] = argument(item, entry, given, spec.locals)
         end
 
-        local helper = _G.require(spec.module)[spec.member]
+        -- A helper of the member's own module is read from its table, which
+        -- that module's require cannot answer while it is loading.
+        local helper = (spec.home ?? required(spec.module))[spec.member]
 
         return helper(table.unpack(values, 1, #spec.arguments))
     end

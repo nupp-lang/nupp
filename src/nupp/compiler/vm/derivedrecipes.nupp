@@ -20,8 +20,8 @@ local function need(value: any, message: string): any
     return value
 end
 
--- The forwarding argument kinds the core's factory evaluates. A type witness
--- needs the reflection runtime, which the core does not carry.
+-- The forwarding argument kinds the core's factory evaluates, beside a type
+-- witness, which names a checked record or struct.
 const ARGUMENTS: {
     [string]: boolean
 } = {receiver = true, entry = true, argument = true, field = true, constant = true, array = true}
@@ -29,7 +29,10 @@ const ARGUMENTS: {
 local function checkArgument(argument: any, member: any, node: any): nil
     if argument.kind == "witness" then
         local witness = node.deriveWitnesses and node.deriveWitnesses[argument.witnessIndex]
-        need(witness == node.resolvedType, "a derived witness must name its declaring record")
+        need(
+            witness ~= nil and (witness == node.resolvedType or (witness.origin or witness).deriveDeclaration ~= nil),
+            "a derived witness must name a checked declaration"
+        )
         return
     end
     need(ARGUMENTS[argument.kind], "unsupported forwarding argument " .. tostring(argument.kind))

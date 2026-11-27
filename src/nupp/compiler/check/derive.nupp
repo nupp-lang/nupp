@@ -1142,6 +1142,11 @@ function derive.install(c: state.Checker): derive.Ops
                             recipe.paramNames = callable.paramNames
                             if recipe.helper.module == (c.result.moduleName or "<chunk>") and c.moduleLocal then
                                 recipe.helper.localPath = c.moduleLocal .. "." .. recipe.helper.member
+                                -- The core reads the helper's table through
+                                -- this declaration rather than requiring the
+                                -- module that is still loading.
+                                local home = c.lookupEntry(c.moduleLocal)
+                                item.stat.deriveHelperHome = home and home.definition or nil
                             end
                             local generatedMember = {
                                 name = methodName,

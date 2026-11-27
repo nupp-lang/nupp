@@ -120,10 +120,39 @@ export function appendReflection(spec: any, nominal: any): nil
 end
 
 -- A forwarding argument as the factory evaluates it: an argument by its
--- position among the member's parameters, as main maps it.
-local function argument(spec: any, member: any): any
+-- position among the member's parameters, as main maps it. A type witness
+-- other than the declaring record's (`stat`) is that declaration's table:
+-- another module's by its require, or one of this module's, bound where the
+-- record is declared, which the caller stores in the spec's `locals`.
+local function argument(ctx: any, spec: any, member: any, stat: any, locals: {any}): any
     if spec.kind == "witness" then
-        return {kind = "witness"}
+        local subject = stat.deriveWitnesses and stat.deriveWitnesses[spec.witnessIndex]
+        if subject == nil or subject == stat.resolvedType then
+            return {kind = "witness"}
+        end
+        local origin = subject.origin or subject
+        local found: any = {kind = "witness"}
+        local reflection = require("nupp.compiler.reflection")
+        local codec = require("nupp.compiler.project.plaincodec")
+        local bytes = codec.encode(reflection.describe(subject, subject.runtimePath or subject.name), true)
+        found.blueprintChunks = {}
+        for start = 1, #bytes, BLUEPRINT_CHUNK do
+            found.blueprintChunks[#found.blueprintChunks + 1] = bytes:sub(start, start + BLUEPRINT_CHUNK - 1)
+        end
+        found.references = reflection.runtimeReferences(subject)
+        local declaration = origin.deriveDeclaration
+        local definition = declaration and declaration.name and declaration.name.definition
+        if origin.moduleName and (definition == nil or definition.filename ~= ctx.fn.scope.path) then
+            found.module = origin.moduleName
+            found.member = (origin.name or ""):match("[^.]+$") or origin.name
+        elseif definition and not (declaration.qualifiers and #declaration.qualifiers > 0) then
+            locals[#locals + 1] = definition
+            found.localIndex = #locals
+        else
+            error("derived recipe: a derived witness names a declaration the core cannot reach", 0)
+        end
+
+        return found
     end
     if spec.kind == "argument" then
         for position, name in ipairs(member.paramNames or {}) do
@@ -135,7 +164,7 @@ local function argument(spec: any, member: any): any
     elseif spec.kind == "array" then
         local children = {}
         for index, child in ipairs(spec.values or {}) do
-            children[index] = argument(child, member)
+            children[index] = argument(ctx, child, member, stat, locals)
         end
         return {kind = "array", values = children}
     end
@@ -227,11 +256,44 @@ export function emit(ctx: any, stat: any, owner: any): boolean
     for _, made in ipairs(plan.members) do
         local member = made.member
         local arguments = {}
+        local locals: {any} = {}
         for index, spec in ipairs(member.arguments or {}) do
-            arguments[index] = argument(spec, member)
+            arguments[index] = argument(ctx, spec, member, stat, locals)
         end
-        local spec = {module = member.helper.module, member = member.helper.member, arguments = arguments}
-        local value = make(made, ctx.readHeld(held), data(ctx, stat, spec))
+        local spec: any = {module = member.helper.module, member = member.helper.member, arguments = arguments}
+        if #locals > 0 then
+            spec.locals = {}
+        end
+        local built = ctx.hold(data(ctx, stat, spec))
+        -- A helper of this module, which is still loading, is read from the
+        -- table its declaration binds (`deriveHelperHome`), as main reads
+        -- the helper's local path, where the record is declared beside it.
+        local home = member.helper.localPath and stat.deriveHelperHome and ctx.readname(stat, stat.deriveHelperHome)
+            or nil
+        if home ~= nil then
+            ctx.emit(stat, "SetIdx", {ctx.readHeld(built), constant(ctx, stat, "str", "home"), home}, nil)
+        end
+        if #locals > 0 then
+            local holder = ctx.emit(
+                stat,
+                "GetIdx",
+                {ctx.readHeld(built), constant(ctx, stat, "str", "locals")},
+                "tagged"
+            )
+            local heldLocals = ctx.hold(holder)
+            for index, definition in ipairs(locals) do
+                local value = need(
+                    ctx.readname(stat, definition),
+                    "derived recipe: a derived witness names a declaration not bound where the record is"
+                )
+                local key = constant(ctx, stat, "int64", tostring(index))
+                ctx.emit(stat, "SetIdx", {ctx.readHeld(heldLocals), key, value}, nil)
+            end
+            ctx.release(heldLocals)
+        end
+        local specValue = ctx.readHeld(built)
+        ctx.release(built)
+        local value = make(made, ctx.readHeld(held), specValue)
         if value == nil then
             ctx.release(held)
             ctx.release(module)
