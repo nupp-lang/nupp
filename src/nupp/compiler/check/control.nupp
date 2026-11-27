@@ -2275,12 +2275,18 @@ export function install(c: state.Checker): state.StatHandlers
             end
             doTok.kind, doTok.text, doTok.triviaCount = "do", "do", 0
             endTok.kind, endTok.text, endTok.triviaCount = "end", "end", 0
+            -- The loop node becomes a do statement in place, so it changes
+            -- kind: its fields are replaced raw, past the checks its record
+            -- type puts on a store.
             local wrapper = stat as any
             for key in pairs(wrapper) do
-                wrapper[key] = nil
+                rawset(wrapper, key, nil)
             end
-            wrapper.kind, wrapper.body = "doStmt", headerBlock
-            wrapper[1], wrapper[2], wrapper[3] = doTok, headerBlock, endTok
+            rawset(wrapper, "kind", "doStmt")
+            rawset(wrapper, "body", headerBlock)
+            rawset(wrapper, 1, doTok)
+            rawset(wrapper, 2, headerBlock)
+            rawset(wrapper, 3, endTok)
         end
         c.nosuspend.iterator(iteratorCallNode, iterT)
     end

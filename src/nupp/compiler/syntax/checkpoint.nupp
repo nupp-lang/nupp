@@ -11,12 +11,14 @@ export function restore(result: any): nil
         return
     end
     do
+        -- A node goes back to its saved fields raw: clearing it passes
+        -- through states its record type would refuse a store into.
         for _, entry in ipairs(saved.nodes) do
             for key in pairs(entry.node) do
-                entry.node[key] = nil
+                rawset(entry.node, key, nil)
             end
             for key, value in pairs(entry.fields) do
-                entry.node[key] = value
+                rawset(entry.node, key, value)
             end
         end
         for definition, value in pairs(saved.views) do
