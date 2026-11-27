@@ -179,6 +179,68 @@ function M.runLoadsModulesFromSource()
     os.execute("rm -rf '" .. dir .. "'")
 end
 
+-- A terminal another module exports is registered by the module declaring it,
+-- whichever module is lowered first: a drop here finds it under the key the
+-- importer names it by, as a function export and as a member of a module table.
+function M.runDropsThroughATerminalAnotherModuleExports()
+    local dir = tempProject({
+        ["nupp.lua"] = 'return {include = {"."}}\n',
+        [
+            "handles.nupp"
+        ] = [[
+module handles
+export record Handle
+    id: integer
+end
+local count = {closed = 0}
+export function closed(): integer return count.closed end
+export function release(takes value: Handle): nil
+    count.closed = count.closed + 1
+    @unsafe do
+        local _value = @unsafe own.release(value)
+    end
+end
+]],
+        [
+            "tables.nupp"
+        ] = [[
+module tables
+local resource = {closed = 0}
+record resource.Value
+    id: integer
+end
+function resource.release(takes value: resource.Value): nil
+    resource.closed = resource.closed + 1
+    @unsafe do
+        local _value = @unsafe own.release(value)
+    end
+end
+export = resource
+]],
+        [
+            "main.nupp"
+        ] = [[
+local handles = require("handles")
+local tables = require("tables")
+local function open(): affine(handles.Handle, handles.release)
+    return handles.Handle(id = 1)
+end
+local function make(): affine(tables.Value, tables.release)
+    return {id = 2} as any
+end
+own.drop(open())
+own.drop(make())
+do
+    local _kept = open()
+end
+print(handles.closed(), tables.closed)
+]],
+    })
+    local ran = capture(("cd '%s' && '%s' run main.nupp"):format(dir, NUPP))
+    testAssert.eq(ran, "2\t1\n", "each imported terminal runs once per owner")
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
 function M.buildReportsErrorsInDependencies()
     local dir = tempProject({
         ["nupp.lua"] = 'return {include = {"."}}\n',
