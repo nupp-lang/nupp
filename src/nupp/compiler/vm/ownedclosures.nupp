@@ -71,9 +71,19 @@ export function wrap(ctx: any, node: any, closure: integer): integer
         ctx.emit(node, "SetIdx", {ctx.readHeld(captured), key, ctx.readHeld(value)}, nil)
         ctx.release(value)
     end
-    local module = ctx.emit(node, "Require", {values.pool(ctx, "str", callables.MODULE)}, "tagged")
+    -- A chunk carries no checked factory: what the factory module's require
+    -- answers, called through `any`.
+    local module: integer? = nil
+    local contract: any = nil
+    if p.chunk then
+        local name = literal(ctx, node, "str", callables.MODULE)
+        module = ctx.emit(node, "LibCall", {library.id("MODULE_REQUIRE"), name}, "tagged")
+        contract = calls.dynamicInvokeContract(plan.call, 1)
+    else
+        module = ctx.emit(node, "Require", {values.pool(ctx, "str", callables.MODULE)}, "tagged")
+        contract = calls.invokeContract(plan.target, plan.call)
+    end
     local callee = ctx.emit(node, "GetIdx", {module, literal(ctx, node, "str", callables.MEMBER)}, "tagged")
-    local contract = calls.invokeContract(plan.target, plan.call)
     local answer = values.landed(
         ctx,
         node,

@@ -73,18 +73,48 @@ export function prepare(p: any, node: any, creator: any): any
     need(taking(node), "source has no checked taking captures")
     local owner = need(p.byBody[node.body], "source closure has no checked owner")
     need(owner.node == node and owner.parent == creator.id, "source owner differs")
-    local target = factory(p)
-    local call = factoryCall(target, cst.firstToken(node))
     local captures = {}
     for _, capture in ipairs(owner.body.takenCaptures) do
         captures[#captures + 1] = capture
     end
+    if p.chunk then
+        -- A chunk carries no checked factory: the call is made through what
+        -- the factory module's require answers, as a dynamic call.
+        local args = {{kind = "nil", inferredType = {tag = "any"}}, {kind = "nil", inferredType = {tag = "any"}}}
+        local call = {kind = "call", token = cst.firstToken(node), args = {kind = "args", exprs = args}}
+
+        return {node = node, owner = creator.id, closure = owner, call = call, captures = captures}
+    end
+    local target = factory(p)
+    local call = factoryCall(target, cst.firstToken(node))
 
     return {node = node, owner = creator.id, closure = owner, target = target, call = call, captures = captures}
 end
 
 export function verify(p: any, plan: any): nil
     local node, owner, target, call = plan.node, plan.closure, plan.target, plan.call
+    if p.chunk then
+        local site = p.callByNode[call]
+        need(
+            taking(node)
+            and p.callables[node] == plan
+            and p.byBody[node.body] == owner
+            and owner.node == node
+            and owner.parent == plan.owner
+            and target == nil
+            and plan.loader == nil
+            and call.kind == "call"
+            and call.token == cst.firstToken(node)
+            and #call.args.exprs == 2
+            and site
+            and p.calls[site.id + 1] == site
+            and site.callable == plan
+            and site.owner == plan.owner
+            and site.definition == nil,
+            "chunk factory call lacks its issued callsite"
+        )
+        return
+    end
     need(
         taking(node)
         and p.callables[node] == plan

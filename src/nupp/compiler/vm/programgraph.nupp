@@ -2013,15 +2013,17 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 id = #p.calls,
                 owner = owner.id,
                 node = plan.call,
-                definition = plan.target.definition,
+                definition = plan.target and plan.target.definition,
                 callable = plan
             }
             p.calls[#p.calls + 1], p.callByNode[plan.call] = site, site
-            local load = {kind = "qualifiedLoad", qualifiedModule = ownedcallables.MODULE, cst.firstToken(node)}
-            local module = need(moduleNames[ownedcallables.MODULE], "consuming callable module is missing")
-            local loader = qualifiedload(owner, module, load)
-            loader.callable = plan
-            plan.loader = loader
+            if not p.chunk then
+                local load = {kind = "qualifiedLoad", qualifiedModule = ownedcallables.MODULE, cst.firstToken(node)}
+                local module = need(moduleNames[ownedcallables.MODULE], "consuming callable module is missing")
+                local loader = qualifiedload(owner, module, load)
+                loader.callable = plan
+                plan.loader = loader
+            end
             for _, captured in ipairs(plan.captures) do
                 cleanupToken(node, captured.type, captured.token)
             end
