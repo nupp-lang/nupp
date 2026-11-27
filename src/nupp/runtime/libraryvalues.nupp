@@ -531,6 +531,13 @@ export const functions: {[string]: any} = {
     end,
     ["math.random"] = function(...: any): number
         local count = select("#", ...)
+        -- Each bound is a number, as Lua's are: nil is no bound to read as one.
+        for index = 1, count do
+            local bound: any = select(index, ...)
+            if type(bound) ~= "number" then
+                error(string.format("bad argument #%d to 'random' (number expected, got %s)", index, type(bound)), 2)
+            end
+        end
         if count == 0 then
             return math.random()
         elseif count == 1 then
