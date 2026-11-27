@@ -1765,6 +1765,11 @@ export function expandsResults(expr: any): boolean
     if expr and expr.kind == "safeCall" then
         return true
     end
+    -- An admission (`types.admit(v)`) is its one value, which the core
+    -- lowers in place of a call (taggedprofile).
+    if expr and expr.kind == "call" and expr.admitName ~= nil then
+        return false
+    end
     -- pcall and xpcall give their status and then every result of the
     -- function they call, and select every value from its index on.
     local library = expr ~= nil and expr.kind == "call" and coreLibraryCall(expr) or nil

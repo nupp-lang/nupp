@@ -800,8 +800,43 @@ export function closure(ctx: any, node: any, expected: string?): integer
     return value
 end
 
+-- `types.admit(value)`: what the checker proved costs nothing; what it could
+-- not is tested on the value, read once, and refused when false, as main's
+-- admission does.
+local function admission(ctx: any, node: any): integer?
+    local supplied = need(node.args and node.args.exprs and node.args.exprs[1], "an admission lacks its value")
+    local value = ctx.expression(supplied, "tagged")
+    if value == nil or node.admitPredicate == nil then
+        return value
+    end
+    local subject = ctx.hold(value)
+    local admitted = taggedpredicate.satisfies(ctx, node, subject, node.admitPredicate)
+    if admitted == nil or ctx.block == nil then
+        ctx.release(subject)
+        return nil
+    end
+    local message = ctx.emit(
+        node,
+        "K",
+        {pool(ctx, "str", "value is not established as " .. tostring(node.admitName))},
+        "tagged"
+    )
+    landed(ctx, node, ctx.emit(node, "LibCall", {corelibrary.id("ASSERT"), admitted, message}, "tagged"))
+    if ctx.block == nil then
+        ctx.release(subject)
+        return nil
+    end
+    local result = ctx.readHeld(subject)
+    ctx.release(subject)
+
+    return result
+end
+
 export function call(ctx: any, node: any, expected: string?): integer?
     need(expected == nil or expected == "tagged", "call requires tagged destination")
+    if node.admitName then
+        return admission(ctx, node)
+    end
     if node.runtimeLoader == "require" then
         local projected = qualifiedvalue(ctx, node)
         if projected ~= nil then
@@ -2391,6 +2426,9 @@ export function forVersion(version: integer): any
             return value
         end
         libraryCallOrCall = function(ctx: any, node: any, expected: string?): integer?
+            if node.admitName then
+                return admission(ctx, node)
+            end
             if node.cheaderCdef and catalog(ctx).chunk then
                 return taggedforeign.header(ctx, node)
             end

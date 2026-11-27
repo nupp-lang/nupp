@@ -176,6 +176,13 @@ lower = function(ctx: any, node: any, subject: any, test: any): integer?
 end
 
 -- `node.expr is T` for a T whose test is the refinement `test`.
+
+--- Whether the value held as `subject` meets `test` as written, at `node`:
+--- an admission's test, which says itself what type it needs.
+export function satisfies(ctx: any, node: any, subject: any, test: any): integer?
+    return lower(ctx, node, subject, test)
+end
+
 export function test(ctx: any, node: any, refinement: any): integer?
     local value = ctx.expression(need(node.expr, "a type test lacks its value"), "tagged")
     if value == nil then
