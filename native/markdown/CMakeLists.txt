@@ -54,9 +54,17 @@ foreach(target nupp_markdown nupp_markdown_static)
   endif()
 endforeach()
 
+# dyld expands @loader_path and leaves $ORIGIN, ELF's spelling, a literal
+# relative directory it would search from wherever the program was started.
+if(APPLE)
+  set(markdown_rpath "@loader_path")
+else()
+  set(markdown_rpath "$ORIGIN;@loader_path")
+endif()
+
 set_target_properties(
   nupp_markdown
-  PROPERTIES INSTALL_RPATH "$ORIGIN;@loader_path" C_VISIBILITY_PRESET hidden
+  PROPERTIES INSTALL_RPATH "${markdown_rpath}" C_VISIBILITY_PRESET hidden
 )
 
 install(

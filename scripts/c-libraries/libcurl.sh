@@ -17,8 +17,12 @@ for dependency in "$zLibrary" "$sslLibrary" "$cryptoLibrary"; do
     [ -f "$dependency" ] || die "missing exact dependency library: $dependency"
 done
 apple_sectrust=
+# dyld expands @loader_path and leaves $ORIGIN, ELF's spelling, a literal
+# relative directory it would search from wherever the program was started.
+rpath='@loader_path;$ORIGIN'
 if [ "$SYSTEM" = darwin ]; then
     apple_sectrust=-DUSE_APPLE_SECTRUST=ON
+    rpath=@loader_path
 fi
 # The Windows ARM64 core bridge links libcurl statically (zlib.sh).
 static=OFF
@@ -32,7 +36,7 @@ esac
 cmake "$@" -S "$source" -B "$staged/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$CC" \
     -DCMAKE_OSX_ARCHITECTURES="$architecture" \
     -DCMAKE_INSTALL_PREFIX="$install" -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_NAME_DIR=@rpath \
-    -DCMAKE_INSTALL_RPATH='@loader_path;$ORIGIN' -DBUILD_SHARED_LIBS=ON -DBUILD_STATIC_LIBS="$static" \
+    -DCMAKE_INSTALL_RPATH="$rpath" -DBUILD_SHARED_LIBS=ON -DBUILD_STATIC_LIBS="$static" \
     -DBUILD_CURL_EXE=OFF -DBUILD_TESTING=OFF -DBUILD_LIBCURL_DOCS=OFF -DBUILD_MISC_DOCS=OFF \
     -DCURL_DISABLE_DICT=ON -DCURL_DISABLE_FILE=ON -DCURL_DISABLE_FTP=ON \
     -DCURL_DISABLE_GOPHER=ON -DCURL_DISABLE_IMAP=ON -DCURL_DISABLE_LDAP=ON -DCURL_DISABLE_IPFS=ON \
