@@ -92,8 +92,13 @@ export function wrap(ctx: any, node: any, closure: integer): integer
     ctx.release(captured)
     ctx.release(body)
     for _, capture in ipairs(plan.captures) do
+        -- A capture of a value no owner here holds (a taken parameter, which
+        -- this function does not clean up) has nothing to disarm, as main's
+        -- capture finds no cleanup slot for it.
         local owner = capture.move or capture.outer and capture.outer.automaticOwner
-        ctx.takecapture(node, need(owner, "taking capture lacks its checked move"))
+        if owner ~= nil then
+            ctx.takecapture(node, owner)
+        end
     end
 
     return answer
