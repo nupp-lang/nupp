@@ -5,6 +5,7 @@ module nupp.compiler.vm.taggedcalls
 -- library calls (corelibrary), the ones that step through a function value
 -- included.
 local graph = require("nupp.compiler.vm.graph")
+local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local graphimage = require("nupp.compiler.vm.graphimage")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
@@ -142,6 +143,15 @@ local function callOperands(ctx: any, node: any, first: integer): (any, integer?
         pack = protectedpack(ctx, last)
     else
         pack = openinvoke(ctx, last)
+    end
+    if pack ~= nil and ctx.block ~= nil and functioncleanup.freshOwner(last) then
+        -- The first of a fresh call's spread results owns its cleanup until
+        -- the statement completes, as a fixed argument's does.
+        local spread = ctx.hold(pack)
+        local key = ctx.emit(last, "K", {pool(ctx, "int64", "1")}, "tagged")
+        ctx.trackTemporary(last, ctx.emit(last, "GetIdx", {ctx.readHeld(spread), key}, "tagged"))
+        pack = ctx.readHeld(spread)
+        ctx.release(spread)
     end
     for index, handle in ipairs(held) do
         args[index] = ctx.readHeld(handle)
