@@ -804,6 +804,16 @@ export function install(c: state.Checker): state.StatHandlers
         local params, rets, paramModes, paramNames = {}, {}, {}, {}
         disambiguateBorrowCapture(body)
         local captures = takenCaptures(body)
+        -- A body checked again is checked as written: the statement binding
+        -- its captures, which the first check added, is added back after.
+        local bindingStat = body.captureBindingStat
+        if bindingStat and body.body then
+            for _, list in ipairs({body.body.stats, body.body}) do
+                if list[1] == bindingStat then
+                    table.remove(list, 1)
+                end
+            end
+        end
         local borrows = borrowedCaptures(body)
         -- Inline methods may spell their implicit receiver as the first
         -- parameter. It is still the receiver rather than an ordinary
@@ -1262,18 +1272,29 @@ export function install(c: state.Checker): state.StatHandlers
         end
         c.constructorFieldStack[#c.constructorFieldStack] = nil
         c.closureCaptureStack[#c.closureCaptureStack] = nil
-        if #captures > 0 and body.body and not body.captureBindingStat then
-            local captureStat = {
-                kind = "localStmt",
-                names = {},
-                types = {},
-                exprs = {},
-                automaticOwners = {},
-                syntheticCapture = true,
-            }
+        if #captures > 0 and body.body then
+            -- A function checked again (an argument a call checks against
+            -- each overload, or again with its expected type) takes its
+            -- captures anew, so the binding statement made the first time
+            -- answers to this check's owners rather than a stale run's.
+            local captureStat = body.captureBindingStat
+            if not captureStat then
+                captureStat = {kind = "localStmt", syntheticCapture = true}
+                body.captureBindingStat = captureStat
+            end
+            if body.body.stats[1] ~= captureStat then
+                table.insert(body.body.stats, 1, captureStat)
+            end
+            if body.body[1] ~= captureStat then
+                table.insert(body.body, 1, captureStat)
+            end
+            local previous = captureStat.exprs or {}
+            captureStat.names, captureStat.types, captureStat.exprs, captureStat.automaticOwners = {}, {}, {}, {}
             for j, capture in ipairs(captures) do
-                local value = {kind = "name", token = capture.token, captureValue = true}
-                value[1] = capture.token
+                local value: any = previous[j]
+                if not (value and value.token == capture.token) then
+                    value = {kind = "name", token = capture.token, captureValue = true, capture.token}
+                end
                 captureStat.names[j] = capture.token
                 captureStat.exprs[j] = value
                 captureStat.automaticOwners[j] = capture.automaticOwner
@@ -1284,9 +1305,6 @@ export function install(c: state.Checker): state.StatHandlers
                     capture.automaticOwner.type = capture.type
                 end
             end
-            body.captureBindingStat = captureStat
-            table.insert(body.body.stats, 1, captureStat)
-            table.insert(body.body, 1, captureStat)
         end
         -- A generic input pack may contain affine slots. Its body therefore has to
         -- transfer that complete sequence exactly once: directly to the matching result
