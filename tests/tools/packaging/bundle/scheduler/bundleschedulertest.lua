@@ -403,7 +403,11 @@ end
     assert(builtOk, "the native worker binary builds: " .. built)
     local output, ranOk = run(dir, EXECUTABLE)
     assert(ranOk, "the native worker binary runs: " .. output)
-    local checkedId = "10"
+    -- The VM refuses a dynamic write of a string to the record's integer
+    -- field; the core's records, like LuaJIT's, take it, and the program
+    -- writes it only where it is not on the VM (`__nupp_load_image`).
+    local core = os.execute(("test -d '%s/build/app.core'"):format(dir))
+    local checkedId = (core == true or core == 0) and "dynamic" or "10"
     local expected = "36\t36\t49\t10\tdone\t16\t18\ttrue\tkept\t1\t6\tnative string\t9\tschema\ttrue\ttrue\t"
         .. checkedId
         .. "\ttrue\t11\ttrue\tspare\ttrue\t13\ttrue\ttrue\theld\t112\tregion:17:99:true\tregion\n84\ntrue\ttrue\nfalse\ttrue\nfalse\ttrue\n64\t200\n45\nhi!\n"

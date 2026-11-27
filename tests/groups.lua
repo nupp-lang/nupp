@@ -78,9 +78,6 @@ local groups = {
 
     ["gpu"] = {"gputest", "gpudevicetest"},
 
-    -- Worker-channel delivery runs separately on the VM platforms. The native
-    -- core still needs worker lanes before its platform can run these suites.
-    ["awaits-core"] = {"bundlechanneltest", "bundlededicatedtest"},
     -- Dependency ABI/provisioning only; HTTP/TLS behavior stays in its own suites.
     ["c-library-pins"] = {"opensslpintest", "libcurlpintest"},
 
@@ -922,18 +919,6 @@ bufferapitest/browserLuaJitUsesTheSamePrivateStorage
 requires("vm", "the VM's build tooling: its build-step store, scripts/vm-cli and the bootstrap image loader", [[
 vmbuildstepstest vmclibuildtest
 bootstrapresourcestest/currentNamespaceReaderPreservesPrivatePackageBoundaries
-]])
-requires("vm", "worker channels, which the core's channel provider does not carry yet", [[
-bundlechanneltest bundlededicatedtest
-]])
-requires("vm", "record values on worker lanes: the core publishes no record addresses for valuecodec", [[
-bundleschedulertest/aStampedBinaryRunsStructuredTasksOnTheSharedScheduler
-]])
--- Worker tasks run on the core; this case also needs a moved fixed-width
--- array to cross a lane and `nupp.tasks.__lifecycle` to read the core
--- scheduler's scopes.
-requires("vm", "a fixed-width array moved across a worker lane, and nupp.tasks.__lifecycle on the core's scopes", [[
-bundlelifetimetest/aLongLivedScopeListsOnlyTheWorkerTasksItStillOwes
 ]])
 requires("vm", "the VM runner's job and worker hooks", [[
 runnertest/windowsShellUsesArgumentVectorsForNativePipes
