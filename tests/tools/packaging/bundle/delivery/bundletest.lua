@@ -18,6 +18,35 @@ local BUILT = require("helpers.bundlefixture").BUILT
 
 local M = {}
 
+-- The bytes of the program `dir` built: the binary, and on the native core
+-- the package directory beside it, which holds its bundle.
+local function programBytes(dir)
+    local binary = readFile(dir .. BUILT)
+    if binary == nil then
+        return nil
+    end
+    local parts = {binary}
+    local package = dir .. BUILT .. ".core"
+    local listing = io.popen("find '" .. package .. "' -type f 2>/dev/null | sort")
+    for path in listing:lines() do
+        parts[#parts + 1] = readFile(path) or ""
+    end
+    listing:close()
+
+    return table.concat(parts, "\0")
+end
+
+-- Copies the program `dir` built to `target`, with the package directory a
+-- core binary loads from beside itself, under the name it was built with.
+local function copyProgram(dir, target)
+    assert(os.execute(("cp '%s%s' '%s'"):format(dir, BUILT, target)) == 0)
+    local package = dir .. BUILT .. ".core"
+    if os.execute(("test -d '%s'"):format(package)) == 0 then
+        local beside = target:match("^(.*)/[^/]*$") .. BUILT:match("(/[^/]*)$") .. ".core"
+        assert(os.execute(("cp -R '%s' '%s'"):format(package, beside)) == 0)
+    end
+end
+
 -- One tree, one deliverable, and every claim about it. That a bundle runs under
 -- an interpreter that has never heard of nupp, that it carries its resources,
 -- that a second build of the same tree produces the same bytes, that it carries
@@ -43,12 +72,13 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
 
     local out, ok = run(dir, "'" .. NUPP .. "' build")
     assert(ok, "the binary target builds" .. where .. ": " .. out)
-    local first = readFile(dir .. BUILT)
+    local first = programBytes(dir)
     assert(first, "the program was written to build/app" .. where)
     -- Its sources are named relative to the project, so where the project sat
-    -- is not part of the program.
+    -- is not part of the program. The core's bundle still names its sources
+    -- by their absolute paths, so this asks only of the binary itself.
     assert(
-        not first:find(assert(dir:match("([^/]+)/*$")), 1, true),
+        not readFile(dir .. BUILT):find(assert(dir:match("([^/]+)/*$")), 1, true),
         "the program does not name the directory it was built in" .. where
     )
 
@@ -62,7 +92,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
     local elsewhere = os.tmpname()
     os.remove(elsewhere)
     assert(os.execute("mkdir -p '" .. elsewhere .. "'") == 0)
-    assert(os.execute(("cp '%s/build/app' '%s/alone'"):format(dir, elsewhere)) == 0)
+    copyProgram(dir, elsewhere .. "/alone")
 
     -- Byte-identical across builds. The packaging fixpoint rests on this, and a
     -- program that embedded a timestamp or a hash order would fail it in a way that
@@ -72,7 +102,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
     os.execute("rm -rf '" .. dir .. "/build'")
     local rebuilt, rebuiltOk = run(dir, "'" .. NUPP .. "' build")
     assert(rebuiltOk, "the discarded output directory builds again" .. where .. ": " .. rebuilt)
-    assert(first == readFile(dir .. BUILT), "two cold builds produce the same program" .. where)
+    assert(first == programBytes(dir), "two cold builds produce the same program" .. where)
 
     -- The output directory is also where native dependencies build, and their
     -- trees are full of .lua that is examples, tests and scripts, some of which is
@@ -84,7 +114,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
     intruder:close()
     local beside, besideOk = run(dir, "'" .. NUPP .. "' build")
     assert(besideOk, "the build still succeeds beside a foreign tree" .. where .. ": " .. beside)
-    local program = readFile(dir .. BUILT)
+    local program = programBytes(dir)
     assert(not program:find("not a module", 1, true), "somebody else's script is not carried as a module" .. where)
     local again, againOk = run(dir, EXECUTABLE)
     assert(againOk, "and the program still runs" .. where .. ": " .. again)
@@ -109,7 +139,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
         reported:find("could not be bundled", 1, true),
         "and says what it could not carry" .. where .. ": " .. reported
     )
-    program = readFile(dir .. BUILT)
+    program = programBytes(dir)
     assert(
         not program:find("not reachable", 1, true),
         "the unreachable resource is not embedded under a name nothing reads" .. where
