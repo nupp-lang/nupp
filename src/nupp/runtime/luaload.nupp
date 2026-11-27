@@ -16,6 +16,7 @@ module nupp.runtime.luaload
 const hostcalls = require("nupp.runtime.hostcalls")
 const libraryvalues = require("nupp.runtime.libraryvalues")
 const chunkfiles = require("nupp.runtime.chunkfiles")
+const files = require("nupp.runtime.files")
 const corecallvalues = require("nupp.runtime.corecallvalues")
 const scalarSimd = require("nupp.runtime.provider.coresimd")
 
@@ -281,16 +282,35 @@ local function keptname(path: string): string
     return path
 end
 
--- The text of the file at `path`, or nil and why it does not open.
-local function contents(path: string): (string?, string?)
-    local file, reason = io.open(path, "rb")
-    if file == nil then
-        return nil, tostring(reason)
-    end
-    local text: string = file:read("a") or ""
-    file:close()
+-- How much of a source file one read asks for.
+const READ_BYTES = 65536
 
-    return text, nil
+-- The text of the file at `path`, or nil and why it does not open. Read
+-- through the core's own file calls rather than the program's `io.open`,
+-- which a program may replace or point at a page's storage
+-- (`__nuppBrowser`): a module's source is the checkout's file either way.
+local function contents(path: string): (string?, string?)
+    local opened = files.open(path, files.READING)
+    if opened.code ~= 0 then
+        return nil, path .. ": " .. files.reason(opened.code)
+    end
+    local descriptor: integer = opened.value
+    local pieces: {string} = {}
+    while true do
+        local done = files.read(descriptor, READ_BYTES)
+        if done.code ~= 0 then
+            files.close(descriptor)
+            return nil, path .. ": " .. files.reason(done.code)
+        end
+        local piece: string = done.text or ""
+        if #piece == 0 then
+            break
+        end
+        pieces[#pieces + 1] = piece
+    end
+    files.close(descriptor)
+
+    return table.concat(pieces), nil
 end
 
 -- The binary chunk of source `text` named `chunkname`, the file at `path` when there is
