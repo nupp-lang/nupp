@@ -3474,6 +3474,9 @@ function checkMod.check(
             end
         end
     end
+    if declaredModuleName and not opts.declarationFile then
+        c.own.registerExportedTerminals(c.moduleExports)
+    end
     c.derives.finalize()
     auditScope(c.rootScope)
 

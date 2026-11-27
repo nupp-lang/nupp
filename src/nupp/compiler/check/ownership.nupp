@@ -67,6 +67,10 @@ export type Ops = {
     --- registration. A name that reaches no declaration returns nil.
     cleanupKeyFor: function(name: string): (string?, any),
 
+    --- Marks each function this module exports that could be a terminal for
+    --- runtime registration under the key an importer names it by.
+    registerExportedTerminals: function(exports: any): nil,
+
     --- The resource an owner carries, behind its qualifier and behind an optional.
     resourceBehind: function(t: any): any,
 
@@ -441,6 +445,44 @@ export function install(c: state.Checker): Ops
         end
 
         return key, entry
+    end
+
+    -- Whether `t` has a function terminal's contract: it takes the one value
+    -- and answers nothing.
+    local function terminalShaped(t: any): boolean
+        return t ~= nil
+            and t.tag == "func"
+            and #t.params == 1
+            and t.paramPack.tail == nil
+            and t.paramModes ~= nil
+            and t.paramModes[1] == "takes"
+            and (#t.rets == 0 or #t.rets == 1 and t.rets[1] == T.nil_)
+            and t.retPack.tail == nil
+    end
+
+    -- An importer resolves `affine(T, mod.release)` to the key this module's
+    -- export `release` has, and the runtime finds the terminal by it. Each
+    -- module is lowered from its own check, so the declaration has to be
+    -- marked here, where the module is checked, rather than by whichever
+    -- importer is checked first.
+    function own.registerExportedTerminals(exports)
+        local names: {string} = {}
+        for name in pairs(exports and exports.values or {}) do
+            names[#names + 1] = name
+        end
+        table.sort(names)
+        for _, name in ipairs(names) do
+            local t = exports.values[name]
+            local definition = exports.valueDefs and exports.valueDefs[name] or nil
+            if definition and definition.token and definition.filename == c.filename and terminalShaped(t) then
+                local definitionModule = c.env
+                    and c.env.moduleNameForPath
+                    and c.env.moduleNameForPath(c.env, definition.filename)
+                local origin = stableOrigin(definitionModule or definition.filename)
+                local key = cleanupKey(origin, name, definition)
+                addRegistration(definition.token, T.functionCleanup(key, name, t), false)
+            end
+        end
     end
 
     --- Whether two types are the same value to a terminal: the same type, or one
