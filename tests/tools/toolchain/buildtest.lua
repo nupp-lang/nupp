@@ -158,7 +158,7 @@ return {
         [
             "src/main.nupp"
         ] = [[
-local embedded = (package.preload["nupp.embedded"] as any)()
+local embedded = require("nupp.embedded") as {[string]: string}
 print(embedded["/asset.txt"])
 ]],
     })
