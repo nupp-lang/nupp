@@ -1054,11 +1054,18 @@ export function forVersion(version: integer): any
     end
     profile.qualifiedLoads = function(ctx: any, node: any): nil
         -- A program that requires a computed name has its entry register the
-        -- image's modules by name before anything runs.
+        -- image's modules by name before anything runs, and so has the worker
+        -- entry, which a worker's instance starts in the entry's place.
         local p = catalog(ctx)
         local entry = p.modules[#p.modules]
+        local root = entry and entry.chunk == ctx.fn.id
+        for _, module in ipairs(p.modules) do
+            if module.name == graphcalls.WORKER_ENTRY and module.chunk == ctx.fn.id then
+                root = true
+            end
+        end
         -- A chunk's requires are the running program's, which registered them.
-        if p.dynamicRequires and not p.chunk and entry and entry.chunk == ctx.fn.id then
+        if p.dynamicRequires and not p.chunk and root then
             local names = ctx.hold(ctx.emit(node, "NewTable", {}, "tagged"))
             local registered: {[string]: integer} = {}
             for _, module in ipairs(p.modules) do
