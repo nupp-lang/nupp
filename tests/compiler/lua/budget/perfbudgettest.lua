@@ -273,8 +273,8 @@ function M.theCheckerAllocatesPerModuleNotPerProject()
     assert(
         large <= ALLOCATION_PER_MODULE,
         (
-            "checking allocates %.0f KB a module, over the budget of %.0f KB"
-        ):format(large / 1024, ALLOCATION_PER_MODULE / 1024)
+            "checking allocates %.0f KB a module, over the budget of %.0f KB (%.0f KB in a project of ten)"
+        ):format(large / 1024, ALLOCATION_PER_MODULE / 1024, small / 1024)
     )
     assert(
         large / small <= ALLOCATION_GROWTH,
