@@ -22,6 +22,7 @@
 
 #include "reactor.h"
 #include "transport.h"
+#include "worker.h"
 #include "netbridge.h"
 #include "../httpcurl/uriidna.h"
 
@@ -153,6 +154,10 @@ enum { SYMBOL_TABLE_WORDS = 1024 };
 /* The entry's status when the guest has already reported, on standard
  * error, an error it did not catch (GUEST_ERROR_STATUS in context.nupp). */
 enum { GUEST_ERROR_STATUS = 6 };
+
+/* The bundle the process was started with, which a worker enters again
+ * (nupp_core_run_instance). Set once, before any worker can start. */
+static const char *instancebundle;
 
 /* The directory the bundle was loaded from. The Nupp loader finds it by name
  * through the import table and resolves artifact-relative paths against it. */
@@ -1181,6 +1186,19 @@ static int checkstatus (uint64_t status) {
   return 1;
 }
 
+/* A worker's instance (worker.h): the bundle the process was started with,
+ * entered again with no input words. */
+static int runinstance (void) {
+  uint64_t *answer = NULL, status = 0;
+  size_t length = 0;
+  int result = !instancebundle ||
+               execute(instancebundle, NULL, 0, &answer, &length, &status) ||
+               checkstatus(status);
+  free(answer);
+
+  return result;
+}
+
 static int run (const char *bundle, const char *input, const char *output) {
   char *directory = publishdirectory(bundle);
 
@@ -1188,6 +1206,8 @@ static int run (const char *bundle, const char *input, const char *output) {
     return 1;
   }
 
+  instancebundle = bundle;
+  nupp_worker_set_runner(runinstance);
 
   uint64_t *words = NULL, *answer = NULL, status = 0;
   size_t count = 0, length = 0;

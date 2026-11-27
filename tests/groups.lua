@@ -98,6 +98,7 @@ local groups = {
         "bundlescopetest",
         "bundlesignaturetest",
         "bundletest",
+        "bundlethreadtest",
         "targetmanifesttest",
     },
 
@@ -377,6 +378,7 @@ scopes.benchselectionprocesstest = "integration"
 
 -- Independent packages retain the original suite obligations.
 scopes.bundlefactorytest = "delivery"
+scopes.bundlethreadtest = "delivery"
 scopes.bundlecomponenttest = "delivery"
 scopes.bundlebootstraptest = "delivery"
 scopes.bundleprovidertest = "delivery"
@@ -964,6 +966,9 @@ luaparitytest/aLibraryFunctionAnsweringNothingGivesNoValues
 luaparitytest/tablePackCountsItsValuesNilsIncluded
 luaparitytest/tableUnpackGivesItsRange
 unsignedtexttest
+]])
+requires("core", "worker threads in the core's C bridge (native/corebridge/worker.h)", [[
+bundlethreadtest
 ]])
 requires("core", "serde.yaml's libyaml codec, which writes through the core's C bridge", [[
 yamlbindingtest
