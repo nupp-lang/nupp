@@ -406,7 +406,24 @@ export function instanceLoader(path: string): function(table): any
     const chunk = bytes as string
 
     return function(env: table): any
+        -- A module publishes its exports in the program's package.loaded as it
+        -- starts, so a require cycle re-entering it finds them. An instance is
+        -- not the program's module: whatever that name held before is put back.
+        local registry: {[any]: any} = package.loaded
+        local before: {[any]: any} = {}
+        for name, held in pairs(registry) do
+            before[name] = held
+        end
         local value, problem = started(chunk, chunkname, env)
+        local published: {any} = {}
+        for name, held in pairs(registry) do
+            if held == value and before[name] ~= value then
+                published[#published + 1] = name
+            end
+        end
+        for _, name in ipairs(published) do
+            registry[name] = before[name]
+        end
         if problem ~= nil then
             error(problem, 2)
         end
