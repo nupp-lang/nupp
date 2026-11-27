@@ -7,6 +7,10 @@
  * receiver closes. A subscription holds the subscribing instance's notifier
  * until the next change signals and drops it.
  */
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "channel.h"
 
 #include "worker.h"

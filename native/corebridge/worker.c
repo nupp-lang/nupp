@@ -6,6 +6,10 @@
  * worker's thread owns its instance; the record holds only bytes and flags,
  * so no Nupp value or heap pointer is ever reachable from another thread.
  */
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "worker.h"
 
 #include <errno.h>

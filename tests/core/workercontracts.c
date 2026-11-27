@@ -5,6 +5,10 @@
  *
  * Built and run by `scripts/core-bridge --test`.
  */
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "channel.h"
 #include "worker.h"
 
