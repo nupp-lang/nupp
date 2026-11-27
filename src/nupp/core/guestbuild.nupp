@@ -1285,6 +1285,22 @@ local type ProjectEntry = {
     rocks: {[string]: string}?
 }
 
+-- The chunk name of a project module at `path`: "@" and the path below the
+-- project's root `root`, or the path itself where it lies outside it.
+local function projectChunkname(root: any, path: string): string
+    local fs = require("nupp.compiler.fs")
+    local absolute = fs.absolute(path)
+    if type(root) == "string" then
+        local base = fs.absolute(root)
+        local prefix = base:sub(-1) == "/" and base or base .. "/"
+        if absolute:sub(1, #prefix) == prefix then
+            return "@" .. absolute:sub(#prefix + 1)
+        end
+    end
+
+    return "@" .. absolute
+end
+
 -- The checked program catalog for a case: its entry after every module it carries.
 local function programCatalog(
     caseName: string,
@@ -1448,7 +1464,17 @@ local function programCatalog(
         if named.moduleName == nil and name:sub(-4) == ".lua" then
             named.moduleName = declared
         end
-        local module = {name = declared, path = path, parsed = parsed, diagnostics = diagnostics}
+        local module = {name = declared, path = path, parsed = parsed, diagnostics = diagnostics, chunkname = nil}
+        -- A project binary names its modules by their paths below the
+        -- project, and the libraries it carries by theirs below the
+        -- compiler, as the VM's binaries do, so the program names nothing of
+        -- where it or the compiler was built and builds the same anywhere.
+        if projectEntry ~= nil then
+            module.chunkname = projectChunkname(
+                projectNames[name] ~= nil and projectEntry.inc.env.rootDir or root,
+                path
+            )
+        end
         local unchecked: any = nil
         do
             -- Checked value dependencies are mandatory in every profile. Only

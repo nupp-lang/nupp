@@ -112,7 +112,7 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
             or node == body.captureBindingStat and node.syntheticCapture and node.names[1]
         need(token, "source position required")
         local id = graph.position(g, token.line, token.col)
-        g.positions[id].source = {moduleName = scope.name, path = scope.path}
+        g.positions[id].source = {moduleName = scope.name, path = scope.path, chunkname = scope.chunkname}
 
         return id
     end

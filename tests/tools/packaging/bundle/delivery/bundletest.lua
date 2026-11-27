@@ -75,10 +75,9 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
     local first = programBytes(dir)
     assert(first, "the program was written to build/app" .. where)
     -- Its sources are named relative to the project, so where the project sat
-    -- is not part of the program. The core's bundle still names its sources
-    -- by their absolute paths, so this asks only of the binary itself.
+    -- is not part of the program, the core's bundle included.
     assert(
-        not readFile(dir .. BUILT):find(assert(dir:match("([^/]+)/*$")), 1, true),
+        not first:find(assert(dir:match("([^/]+)/*$")), 1, true),
         "the program does not name the directory it was built in" .. where
     )
 

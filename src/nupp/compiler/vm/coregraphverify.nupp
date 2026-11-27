@@ -166,8 +166,14 @@ export function copyGraph(g: any, version: integer?, fromSource: boolean?): any
         fields(position, "line column source")
         local copied: any = {line = integer(position.line, 4294967295), column = integer(position.column, 4294967295)}
         if position.source ~= nil then
-            fields(position.source, "moduleName path")
-            copied.source = {moduleName = text(position.source.moduleName), path = text(position.source.path)}
+            fields(position.source, "moduleName path chunkname")
+            -- With the name a module's errors give its file, where it has one.
+            local chunkname = position.source.chunkname
+            copied.source = {
+                moduleName = text(position.source.moduleName),
+                path = text(position.source.path),
+                chunkname = chunkname ~= nil and text(chunkname) or nil
+            }
         end
         copy.positions[index] = copied
         need(position.line > 0 and position.column > 0, "source positions are one-based")
