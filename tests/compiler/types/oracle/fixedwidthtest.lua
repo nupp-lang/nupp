@@ -1464,6 +1464,33 @@ return true
     )
 end
 
+function M.unsignedIntegerDivisionAndOrderingReadTheValue()
+    testAssert.eq(
+        run(
+            [[
+local max: uint64 = 18446744073709551615ULL
+local high: uint64 = 9223372036854775808ULL
+local one: uint64 = 1ULL
+assert(not (max < one) and one < max and max > one and not (max <= one), "unsigned ordering")
+assert(high > one and not (high <= one) and high >= high and one <= high, "unsigned ordering past 2^63")
+assert(max // 2ULL == 9223372036854775807ULL, "max // 2")
+assert(max % 10ULL == 5ULL, "max % 10")
+assert(max // high == 1ULL and max % high == 9223372036854775807ULL, "a divisor past 2^63")
+assert(high // max == 0ULL and high % max == high, "a dividend below a wide divisor")
+assert(max // max == 1ULL and max % max == 0ULL, "a value by itself")
+assert(max // 3ULL == 6148914691236517205ULL and max % 3ULL == 0ULL, "an odd divisor")
+assert(high // 10ULL == 922337203685477580ULL and high % 10ULL == 8ULL, "past 2^63 by ten")
+assert(tostring(max // 2) == "9223372036854775807", "an integer divisor")
+assert(not pcall(function(): uint64 return max // (one - one) end), "division by zero raises")
+assert(not pcall(function(): uint64 return max % (one - one) end), "modulo by zero raises")
+return true
+]],
+            "unsigned-integer-division.nupp"
+        ),
+        true
+    )
+end
+
 function M.wideOrderingKeepsOriginalEvaluationOrder()
     local answer, order = run(
         [[

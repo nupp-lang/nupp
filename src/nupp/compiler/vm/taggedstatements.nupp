@@ -70,6 +70,11 @@ local function staticNumberKind(kind: string): boolean
     return floatKind(kind) or kind == "int64" or kind == "uint64" or kind == "int32" or kind == "uint32"
 end
 
+-- The kinds of checked integer a uint64 divides or is divided by as bits.
+local function integerKind(kind: string): boolean
+    return kind == "int64" or kind == "uint64" or kind == "int32" or kind == "uint32"
+end
+
 -- How a binary operator over a checked uint64 reads it: "compare", "float"
 -- (arithmetic whose result is a float), or nil when its bits are the answer.
 local function unsignedOperation(node: any, operation: string): string?
@@ -84,6 +89,9 @@ local function unsignedOperation(node: any, operation: string): string?
         and (operation == "/" or operation == "^" or floatKind(typeKind(node.inferredType)))
     then
         return "float"
+    end
+    if (operation == "//" or operation == "%") and integerKind(left) and integerKind(right) then
+        return "division"
     end
 
     return nil
@@ -169,6 +177,63 @@ local function unsignedComparison(ctx: any, node: any, operation: string): integ
     return ctx.emit(node, ordering[operation], {a, b}, "tagged")
 end
 
+-- `a // b` or `a % b` over the bits of two integers, one a checked uint64,
+-- read as unsigned. A divisor past 2^63 goes into `a` once or not at all.
+-- Otherwise the quotient of `a >> 1`, which is below 2^63, doubled, is the
+-- answer or one short of it, which the remainder it leaves decides.
+local function unsignedDivision(ctx: any, node: any, operation: string): integer?
+    local operands = ctx.operands({node.lhs, node.rhs}, {"tagged", "tagged"})
+    if operands == nil then
+        return nil
+    end
+    local dividend, divisor = operands[1], operands[2]
+    if operation == "%" then
+        -- Lua's own error for an integer modulo by zero.
+        ctx.emit(node, "Mod", {integerConstant(ctx, node, "0"), divisor}, "tagged")
+    end
+
+    local function below(left: integer, right: integer): integer
+        local min = integerConstant(ctx, node, MIN_INTEGER)
+        local moved = bits(ctx, node, "BXOR", left, min)
+
+        return ctx.emit(node, "Lt", {moved, bits(ctx, node, "BXOR", right, min)}, "tagged") as integer
+    end
+
+    -- Every value the choices read is made first, and each choice reads
+    -- them through handles: a choice is a branch.
+    local one = integerConstant(ctx, node, "1")
+    local wide = ctx.emit(node, "Lt", {divisor, integerConstant(ctx, node, "0")}, "tagged") as integer
+    local short = below(dividend, divisor)
+    local half = bits(ctx, node, "SHR", dividend, one)
+    local estimate = bits(ctx, node, "SHL", bits(ctx, node, "FLOOR_DIVIDE", half, divisor), one)
+    local product = ctx.emit(node, "Mul", {estimate, divisor}, "tagged") as integer
+    local exact = below(ctx.emit(node, "Sub", {dividend, product}, "tagged") as integer, divisor)
+    local next = ctx.emit(node, "Add", {estimate, one}, "tagged") as integer
+    local names = {"dividend", "divisor", "wide", "short", "estimate", "exact", "next", "zero", "one"}
+    local values = {dividend, divisor, wide, short, estimate, exact, next, integerConstant(ctx, node, "0"), one}
+    local held = {}
+    for index, name in ipairs(names) do
+        held[name] = ctx.hold(values[index])
+    end
+    local once = ctx.hold(ctx.select(node, ctx.readHeld(held.short), ctx.readHeld(held.zero), ctx.readHeld(held.one)))
+    local narrow = ctx.hold(
+        ctx.select(node, ctx.readHeld(held.exact), ctx.readHeld(held.estimate), ctx.readHeld(held.next))
+    )
+    local quotient = ctx.select(node, ctx.readHeld(held.wide), ctx.readHeld(once), ctx.readHeld(narrow))
+    ctx.release(once)
+    ctx.release(narrow)
+    local result = quotient
+    if operation == "%" then
+        local taken = ctx.emit(node, "Mul", {quotient, ctx.readHeld(held.divisor)}, "tagged") as integer
+        result = ctx.emit(node, "Sub", {ctx.readHeld(held.dividend), taken}, "tagged") as integer
+    end
+    for index = #names, 1, -1 do
+        ctx.release(held[names[index]])
+    end
+
+    return result
+end
+
 -- Arithmetic giving a float with a checked uint64 operand: each uint64 is
 -- its value as a float first.
 local function unsignedArithmetic(ctx: any, node: any, operation: string): integer?
@@ -226,6 +291,8 @@ export function binary(ctx: any, node: any, expected: string?, version: integer)
         return unsignedComparison(ctx, node, operation)
     elseif unsigned == "float" then
         return unsignedArithmetic(ctx, node, operation)
+    elseif unsigned == "division" then
+        return unsignedDivision(ctx, node, operation)
     end
     -- From v8 `..`, `/`, `//` and the bitwise operators are core library
     -- calls (gueststrings, guestnumbers).
