@@ -917,6 +917,19 @@ publicclitest/primitiveLoadingDoesNotPullInHigherLayers
 requires("vm", "LuaJIT's browser storage path", [[
 bufferapitest/browserLuaJitUsesTheSamePrivateStorage
 ]])
+requires("vm", "the VM's build tooling: its build-step store, scripts/vm-cli and the bootstrap image loader", [[
+vmbuildstepstest vmclibuildtest
+bootstrapresourcestest/currentNamespaceReaderPreservesPrivatePackageBoundaries
+]])
+requires("vm", "worker lanes (nupp.workers.native), which the core does not run yet", [[
+bundlechanneltest bundlededicatedtest
+bundleforktest/aSpawnedChildForkingOnAFullScopeDoesNotDeadlock
+bundleschedulertest/aStampedBinaryRunsStructuredTasksOnTheSharedScheduler
+bundlescopetest/taskScopesOwnAndCancelWorkerTasks
+]])
+requires("vm", "a binary's check meeting the task Scope through two staged copies of its type", [[
+bundlelifetimetest/aLongLivedScopeListsOnlyTheWorkerTasksItStillOwes
+]])
 requires("vm", "the VM runner's job and worker hooks", [[
 runnertest/windowsShellUsesArgumentVectorsForNativePipes
 runnertest/workerDurationsIgnoreWallClockAdjustments
