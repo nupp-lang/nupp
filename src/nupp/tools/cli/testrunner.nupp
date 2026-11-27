@@ -8,7 +8,11 @@ local function shellQuote(text: string): string
 end
 
 export function run(args: any): integer
-    local compilerRoot = os.getenv("NUPP_COMPILER_ROOT")
+    -- Read through the library table, where a test stands a reader in: on the
+    -- core a call of `os.getenv` itself is the library's, whatever the
+    -- table holds.
+    local hostOs: any = os
+    local compilerRoot = hostOs.getenv("NUPP_COMPILER_ROOT")
     local executable = compilerRoot and compilerRoot .. "/bin/nupp" or tostring(io.cli.args[0] or "nupp")
     local forwarded = {[0] = executable}
     for index, argument in ipairs(args) do
