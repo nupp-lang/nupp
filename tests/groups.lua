@@ -923,12 +923,12 @@ requires("vm", "the VM's build tooling: its build-step store, scripts/vm-cli and
 vmbuildstepstest vmclibuildtest
 bootstrapresourcestest/currentNamespaceReaderPreservesPrivatePackageBoundaries
 ]])
-requires("vm", "worker lanes (nupp.workers.native), which the core does not run yet", [[
+requires("vm", "worker channels, which the core's channel provider does not carry yet", [[
 bundlechanneltest bundlededicatedtest
-bundleforktest/aSpawnedChildForkingOnAFullScopeDoesNotDeadlock
+]])
+requires("vm", "worker records and arrays (valuecodec's record addresses), not yet carried by the core's lanes", [[
 bundlelifetimetest/aLongLivedScopeListsOnlyTheWorkerTasksItStillOwes
 bundleschedulertest/aStampedBinaryRunsStructuredTasksOnTheSharedScheduler
-bundlescopetest/taskScopesOwnAndCancelWorkerTasks
 ]])
 requires("vm", "the VM runner's job and worker hooks", [[
 runnertest/windowsShellUsesArgumentVectorsForNativePipes

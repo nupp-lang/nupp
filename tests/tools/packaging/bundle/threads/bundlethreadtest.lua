@@ -236,4 +236,71 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
     os.execute("rm -rf '" .. dir .. "'")
 end
 
+-- A closure literal written where a sendable function is taken is outlined
+-- into a member of its module that takes what it captured first
+-- (nupp.compiler.vm.sendableoutline), so a worker runs it with copies of its
+-- captures: scalars, strings and tables. One capturing a value that cannot
+-- be copied is refused as its request is built, in the parent.
+local CLOSURES = [==[
+module closures
+
+const tasks = require("coroutine")
+
+export function run(
+    base: integer,
+    label: string,
+    items: {integer},
+    nested: {[string]: any}
+): (integer, string, integer, string)
+    do local scope = tasks.scope() ;
+        const scalar = scope:work(2, |value: integer| -> base + value)
+        const text = scope:work(|| -> label .. "!")
+        const counted = scope:work(|| -> #items + items[1])
+        const deep = scope:work("?", function(suffix: string): string
+            return (nested.name as string) .. ":" .. tostring((nested.inner as {[string]: any}).flag) .. suffix
+        end)
+        return scalar:await(), text:await(), counted:await(), deep:await()
+    end
+end
+
+export function refused(): (boolean, string)
+    local held: {[string]: any} = {callback = function(): nil end}
+    do local scope = tasks.scope() ;
+        local ok, problem = pcall(function(): nil
+            scope:work(|| -> held.callback ~= nil)
+        end)
+        return ok, tostring(problem)
+    end
+end
+]==]
+
+local CLOSURES_MAIN = [==[
+const closures = require("closures")
+
+local scalar, text, counted, deep = closures.run(40, "lane", {3, 5, 7}, {name = "x", inner = {flag = true}})
+print(scalar, text, counted, deep)
+local ok, problem = closures.refused()
+print(ok, problem:find("cannot copy task captures", 1, true) ~= nil)
+]==]
+
+function M.aStampedBinaryRunsCapturingClosuresOnWorkers()
+    local dir = tempProject({
+        ["nupp.lua"] = [[
+return {include = {"src"}, build = {default = "app", targets = {app = {
+    kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",
+}}}}
+]],
+        ["src/closures.nupp"] = CLOSURES,
+        ["src/main.nupp"] = CLOSURES_MAIN,
+    })
+    local built, builtOk = run(dir, "'" .. NUPP .. "' build")
+    assert(builtOk, "the closure binary builds: " .. built)
+    local output, ranOk = run(dir, EXECUTABLE)
+    assert(
+        ranOk and output == "42\tlane!\t6\tx:true?\nfalse\ttrue\n",
+        "captured closures run on workers and an uncopyable capture is refused: " .. output
+    )
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
 return M

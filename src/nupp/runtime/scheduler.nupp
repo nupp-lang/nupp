@@ -36,6 +36,20 @@ local readiness = require("nupp.suspension.internal.provider")
 local suspensionHost = require("nupp.suspension.host")
 local taskownership = require("nupp.runtime.taskownership")
 
+-- The provider worker tasks run on, which a scope loads by name when it
+-- first starts one: a program that calls `work` carries it
+-- (nupp.core.guestbuild), and one that never does carries none of it.
+const WORKER_PROVIDER = "nupp.runtime.provider.workers"
+
+-- That the provider's require is reached by name, from the constant above,
+-- for nupp.compiler.project.fingerprint's module graph.
+@allow("unused-binding")
+const _DYNAMIC_REQUIRES = "@requires-dynamically nothing"
+
+-- In a worker's instance, 1 once its parent has asked it to stop
+-- (native/corebridge/worker.h); 0 in any other.
+cdef function nupp_worker_cancelled(): int64
+
 -- What a run of a task answers first.
 const RETURNED = 1
 const FAILED = 2
@@ -202,7 +216,9 @@ local function stale(entry: any): boolean
         return record.ticket ~= waiter.ticket
     end
 
-    return entry.scope.closed or (entry.scope.live == 0 and not entry.scope.bodyActive)
+    local scope = entry.scope
+
+    return scope.closed or (scope.live + scope.forks == 0 and not scope.bodyActive)
 end
 
 local deadlinepassed: function(any): nil
@@ -920,6 +936,9 @@ cancelscope = function(scope: any, reason: any, deliberate: boolean): nil
     for index = 1, #children do
         cancelrecord(children[index], scope.cancellation)
     end
+    if scope.workerScope ~= nil then
+        scope.workerScope:_cancelAll(scope.cancellation.reason)
+    end
     if scope.bodyWaiter ~= nil then
         wake(scope.bodyWaiter, nil)
     end
@@ -957,6 +976,10 @@ local function open(limit: integer?, timeoutms: number?): any
             children = {},
             live = 0,
             lent = 0,
+            -- Worker tasks the scope's worker scope has not settled, which
+            -- hold slots as children do.
+            forks = 0,
+            workerScope = nil,
             closers = {},
             slots = {},
             limit = limit,
@@ -983,7 +1006,7 @@ local function open(limit: integer?, timeoutms: number?): any
 end
 
 local function full(scope: any): boolean
-    return scope.limit ~= nil and scope.live - scope.lent >= scope.limit
+    return scope.limit ~= nil and scope.live + scope.forks - scope.lent >= scope.limit
 end
 
 local function parkForSlot(scope: any): nil
@@ -1080,8 +1103,183 @@ ScopeMethods._spawnNamed = function(scope: any, body: any, name: string): any
     return start(scope, name, body, {[0] = 0}, true)
 end
 
-ScopeMethods.work = function(scope: any, ...: any): any
-    error("nupp: worker lanes are not available on the core yet", 2)
+----------------------------------------------------------------------------
+-- Worker tasks
+----------------------------------------------------------------------------
+
+local workerProvider: any = nil
+
+local function workersProvider(): any
+    if workerProvider == nil then
+        workerProvider = _G.require(WORKER_PROVIDER)
+    end
+
+    return workerProvider
+end
+
+-- The worker scope a task scope's worker tasks settle against, opened the
+-- first time it starts one. A worker task holds a slot until it settles,
+-- and its failure is the scope's, as a child's is.
+local function workerScopeOf(scope: any): any
+    if scope.workerScope == nil then
+        local observer = {
+            created = function(_: any, _: any): nil
+                scope.forks = scope.forks + 1
+            end,
+            settled = function(_: any, _: any, status: string, problem: any): nil
+                scope.forks = scope.forks - 1
+                if status == "failed" and not scope.closed then
+                    ownfailure(scope, "nupp: worker task failed: " .. tostring(problem))
+                end
+                local slots = scope.slots
+                scope.slots = {}
+                wakeall(slots)
+            end
+        }
+        scope.workerScope = workersProvider().openscope(scope.deadline, observer)
+        scope.workerScope._channelOwner = scope
+    end
+
+    return scope.workerScope
+end
+
+-- The handle `work` answers: a child's vocabulary over a worker task.
+local WorkMethods: any = {}
+local WorkMT: any = {__index = WorkMethods}
+
+WorkMethods.isdone = function(handle: any): boolean
+    return handle.task:isdone()
+end
+
+WorkMethods.status = function(handle: any): string
+    return handle.task:status()
+end
+
+WorkMethods.cancel = function(handle: any, reason: any): boolean
+    return handle.task:cancel(reason)
+end
+
+WorkMethods.await = function(handle: any): ...any
+    local status, values, count, problem = workersProvider().settle(handle.task)
+    if status == "failed" or status == "cancelled" then
+        error(problem, 0)
+    end
+
+    return table.unpack(values as {any}, 1, count)
+end
+
+-- Waits for room for one more worker task. A task of this scope starting
+-- one on a full scope lends it its slot instead, rather than wait for one
+-- only a sibling doing the same could free: it is answered, to lend once
+-- the worker task is started.
+local function admitWorker(scope: any): any
+    local lender: any = nil
+    while full(scope) do
+        local record = current()
+        if record ~= nil and record.scope == scope and not record.lending then
+            lender = record
+            break
+        end
+        parkForSlot(scope)
+        checkScope(scope)
+    end
+
+    return lender
+end
+
+-- The lender is parked while its slot is lent, so what runs never
+-- outnumbers the limit.
+local function lendSlot(scope: any, lender: any): nil
+    lender.lending = true
+    scope.lent = scope.lent + 1
+    local reclaimed, problem = pcall(function(): nil
+        while full(scope) do
+            parkForSlot(scope)
+        end
+    end)
+    lender.lending = false
+    scope.lent = scope.lent - 1
+    if not reclaimed then
+        error(problem, 0)
+    end
+end
+
+local function startWorker(scope: any, dedicated: boolean, fn: any, ...: any): any
+    if scope.closed then
+        error("nupp: the task scope is closed", 3)
+    end
+    checkScope(scope)
+    local workers = workerScopeOf(scope)
+    local lender = admitWorker(scope)
+    local task = workers:_submit(dedicated, fn, ...)
+    if lender ~= nil then
+        lendSlot(scope, lender)
+    end
+
+    return setmetatable({scope = scope, task = task}, WorkMT)
+end
+
+-- A failed start cleans up the owners among its arguments, which the
+-- provider says it holds.
+local function dispatchWorker(scope: any, dedicated: boolean, fn: any, ...: any): any
+    local provider = workersProvider()
+    if provider.ownsarguments(...) then
+        local started, handle = pcall(startWorker, scope, dedicated, fn, ...)
+        if not started then
+            provider.cleanuparguments(...)
+            error(handle, 0)
+        end
+
+        return handle
+    end
+
+    return startWorker(scope, dedicated, fn, ...)
+end
+
+-- The callable is first at run time: the source order that puts it last is
+-- the checker's view (nupp.compiler.check.surfaces).
+ScopeMethods.work = function(scope: any, fn: any, ...: any): any
+    return dispatchWorker(scope, false, fn, ...)
+end
+
+ScopeMethods.worker = function(scope: any, fn: any, ...: any): any
+    return dispatchWorker(scope, true, fn, ...)
+end
+
+ScopeMethods.channel = function(scope: any, messages: integer, bytes: integer): (any, any)
+    if scope.closed then
+        error("nupp: the task scope is closed", 2)
+    end
+    checkScope(scope)
+    local provider = workersProvider()
+    if provider.channel == nil then
+        error("nupp: no channel provider is available", 2)
+    end
+
+    return provider.channel(scope, messages, bytes)
+end
+
+-- Settles the worker tasks of a scope whose children have all settled:
+-- a cancelled owner cancels them first.
+local function closeWorkers(scope: any, record: any): nil
+    local workers = scope.workerScope
+    if workers == nil then
+        return
+    end
+    if record ~= nil and record.requested and scope.cancellation == nil then
+        cancelscope(scope, record.cancelled.reason, false)
+    end
+    local closed, problem = pcall(workers.close, workers)
+    local provider = workersProvider()
+    if provider.closechannels ~= nil then
+        local released, releaseProblem = pcall(provider.closechannels, scope)
+        if closed and not released then
+            closed, problem = false, releaseProblem
+        end
+    end
+    if not closed then
+        ownfailure(scope, problem)
+    end
 end
 
 ScopeMethods.cancel = function(scope: any, reason: any): nil
@@ -1096,7 +1294,16 @@ ScopeMethods.__lifecycle = function(scope: any): {[string]: integer}
         end
     end
 
-    return {live = scope.live, listed = #scope.children, queued = ready, ready = ready, forks = 0, workers = 0}
+    local workers = scope.workerScope ~= nil and workersProvider().__registered(scope.workerScope) or 0
+
+    return {
+        live = scope.live,
+        listed = #scope.children,
+        queued = ready,
+        ready = ready,
+        forks = scope.forks,
+        workers = workers
+    }
 end
 
 -- Settles the scope: every child has run, been cancelled or unwound when it
@@ -1120,6 +1327,7 @@ ScopeMethods.close = function(scope: any): nil
             true
         )
     end
+    closeWorkers(scope, record)
     scope.closed = true
     local opened = openedScopes(record)
     for index = #opened, 1, -1 do
@@ -1394,6 +1602,11 @@ local methods: any = {
 ----------------------------------------------------------------------------
 
 local function checkpoint(): nil
+    -- A worker whose parent asked it to stop raises the cancellation here,
+    -- which its parent settles its task with.
+    if nupp_worker_cancelled() == 1 then
+        error(cancellation("worker task", nil), 0)
+    end
     local record = current()
     if record == nil then
         -- The main thread's stack lets what is runnable now run once.
@@ -1485,6 +1698,32 @@ local function ownerActiveCall(): boolean
 end
 
 reactor.install(reactor.Parker(waker = iowaker, park = iopark))
+
+--- Waits until the waiter `arm` is handed is woken, with `wakewaiter`, as
+--- the scheduler's own waits do: a task parks, and the main thread's stack
+--- runs the scheduler meanwhile. A cancelled task raises its cancellation
+--- here, unless `shielded`. For providers whose waits end outside it (the
+--- core's worker provider).
+export function waitfor(arm: function(any): nil, shielded: boolean, operation: string): nil
+    park(arm, shielded, operation)
+end
+
+--- Wakes a waiter `waitfor` armed.
+export function wakewaiter(waiter: any): nil
+    wake(waiter, true)
+end
+
+--- Waits `milliseconds`, as `waitfor` waits.
+export function pause(milliseconds: number, shielded: boolean): nil
+    local deadline = (calls.now() as number) + milliseconds
+    park(
+        function(waiter: any): nil
+            addtimer({at = deadline, waiter = waiter})
+        end,
+        shielded
+    )
+end
+
 installOwnerWait(waitOwnerCall, ownerActiveCall)
 
 export const functions: {

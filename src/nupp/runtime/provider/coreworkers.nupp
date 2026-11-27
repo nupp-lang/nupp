@@ -1,0 +1,363 @@
+@!internal
+--[[
+The native core's worker provider: `nupp.runtime.provider.workers` on the
+core (`nupp.compiler.vm.graphcalls`' core modules), over the bridge's worker
+lanes (`nupp.runtime.workerlanes`).
+
+A task is a worker instance of the program, started on a request that names
+a module member, a sendable literal's outline or an export, with copies of
+its captures and arguments. The parent learns that one ended from its wake
+descriptor, which its reactor watches while any task is live, so a wait for
+a task parks in the scheduler (`nupp.runtime.scheduler`) like any other and
+nothing polls. Status, cancellation and settlement answer as the VM's
+provider does (`nupp.runtime.provider.workers`): a task asked to stop
+settles as cancelled with the cancellation it was asked with, whatever its
+body did after.
+
+Every worker has a thread of its own, up to the bridge's limit, beyond which
+it queues, so a dedicated worker is admitted as a pooled one is. A worker
+cannot open a worker scope of its own. Channels are the channel provider's.
+]]
+module nupp.runtime.provider.coreworkers
+
+local lanes = require("nupp.runtime.workerlanes")
+local reactor = require("nupp.runtime.reactor")
+local scheduler = require("nupp.runtime.scheduler")
+local cancellation = require("nupp.suspension.cancellation")
+local support = require("nupp.workers.internal.support")
+
+-- How many bytes one read of the wake descriptor takes.
+const WAKE_READ = 64
+
+-- How long a wait sleeps between looks at its workers where the platform
+-- has no wake descriptor.
+const POLL_MS = 1
+
+-- The tasks started here and not yet settled, of every scope.
+local live: {any} = {}
+
+-- This instance's wake descriptor, -1 where there is none, nil before it is
+-- asked for; and the reactor read waiting on it, while any task is live.
+local wakes: integer? = nil
+local watching: integer? = nil
+
+-- Functions found among the loaded modules' exports, by value.
+local scanned = setmetatable({}, {__mode = "k"}) as {[any]: {string}}
+
+local Task: any = {}
+Task.__index = Task
+
+local function final(state: string): boolean
+    return state == "done" or state == "failed" or state == "cancelled"
+end
+
+local function descriptor(): integer
+    if wakes == nil then
+        local found = lanes.wakedescriptor()
+        if found >= 0 then
+            reactor.watch(found)
+        end
+        wakes = found
+    end
+
+    return wakes as integer
+end
+
+local refresh: function(): nil
+
+-- Keeps a read waiting on the wake descriptor while any task is live, so
+-- the reactor wakes the parent when one ends.
+local function watch(): nil
+    if watching ~= nil or #live == 0 or descriptor() < 0 then
+        return
+    end
+    watching = reactor.submit(reactor.reading(descriptor(), WAKE_READ), function(_: reactor.Completion): nil
+        watching = nil
+        lanes.drainwakes()
+        refresh()
+        watch()
+    end)
+end
+
+local function unwatch(): nil
+    if watching ~= nil and #live == 0 then
+        reactor.cancel(watching as integer)
+        watching = nil
+    end
+end
+
+-- Takes `task`'s outcome from its ended worker: its results, its failure,
+-- or, asked to stop, the cancellation it was asked with.
+local function finish(task: any): nil
+    local outcome = lanes.finish(task.id)
+    for index = #live, 1, -1 do
+        if live[index] == task then
+            table.remove(live, index)
+            break
+        end
+    end
+    if task.requested then
+        task.state = "cancelled"
+        task.problem = task.cancelled
+    elseif outcome.ok then
+        task.state = "done"
+        task.values, task.count = outcome.values.values, outcome.values.count
+    else
+        task.state = "failed"
+        task.problem = outcome.failure
+    end
+    local scope = task.owner
+    scope.registered = scope.registered - 1
+    for index, child in ipairs(scope.tasks) do
+        if child == task then
+            table.remove(scope.tasks, index)
+            break
+        end
+    end
+    scope.observer.settled(scope, task, task.state, task.problem)
+    local waiters = task.waiters
+    task.waiters = {}
+    for _, waiter in ipairs(waiters) do
+        scheduler.wakewaiter(waiter)
+    end
+end
+
+-- Settles every live task whose worker has ended, and notes those that
+-- started.
+refresh = function(): nil
+    local pass: {any} = {}
+    for index, task in ipairs(live) do
+        pass[index] = task
+    end
+    for _, task in ipairs(pass) do
+        if not final(task.state) then
+            local status = lanes.status(task.id)
+            if status == lanes.ENDED then
+                finish(task)
+            elseif status == lanes.RUNNING and task.state == "queued" then
+                task.state = "running"
+            end
+        end
+    end
+    unwatch()
+end
+
+-- Waits until `task` settles. A `shielded` wait goes on through the
+-- waiter's own cancellation, as a scope settling its children does.
+local function waitfor(task: any, shielded: boolean): nil
+    while not final(task.state) do
+        refresh()
+        if final(task.state) then
+            return
+        end
+        if descriptor() < 0 then
+            scheduler.pause(POLL_MS, shielded)
+        else
+            watch()
+            scheduler.waitfor(
+                function(waiter: any): nil
+                    task.waiters[#task.waiters + 1] = waiter
+                end,
+                shielded,
+                "worker task"
+            )
+        end
+    end
+end
+
+function Task.isdone(self: any): boolean
+    if not final(self.state) then
+        refresh()
+    end
+
+    return final(self.state)
+end
+
+function Task.status(self: any): string
+    if not final(self.state) then
+        refresh()
+    end
+
+    return self.state as string
+end
+
+function Task.cancel(self: any, reason: string?): boolean
+    if final(self.state) or self.requested then
+        return false
+    end
+    self.requested = true
+    self.cancelled = cancellation.create("worker task", reason)
+    lanes.cancel(self.id)
+    refresh()
+
+    return true
+end
+
+--- Waits for `task` and answers how it settled: its status, then its
+--- results and their count, or the failure or cancellation it settled with.
+export function settle(task: any): (string, {any}?, integer, any)
+    task.observed = true
+    waitfor(task, false)
+
+    return task.state, task.values, task.count, task.problem
+end
+
+function Task.await(self: any): ...any
+    local status, values, count, problem = settle(self)
+    if status == "failed" or status == "cancelled" then
+        error(problem, 0)
+    end
+
+    return table.unpack(values as {any}, 1, count)
+end
+
+-- The module and member `fn` is, and the values it was bound to: a closure
+-- a sendable literal made, or a function a loaded module exports.
+local function address(fn: any): (string?, string?, support.Packed)
+    local made = lanes.described(fn)
+    if made ~= nil then
+        return made.module, made.member, made.captures
+    end
+    if type(fn) ~= "function" then
+        return nil, nil, support.pack()
+    end
+    local moduleName, member = support.callableAddress(fn, {}, scanned, package.loaded)
+
+    return moduleName, member, support.pack()
+end
+
+-- The core's lanes take no channel endpoint yet: those are the channel
+-- provider's to admit.
+local function submit(self: any, _: boolean, fn: any, ...: any): any
+    if self.closed then
+        error("nupp: the worker scope is closed", 2)
+    end
+    local moduleName, member, captures = address(fn)
+    if moduleName == nil or member == nil then
+        error("nupp: this function has no sendable module outline", 2)
+    end
+    local request = lanes.request(moduleName as string, member as string, support.pack(...), captures)
+    local id = lanes.start(request)
+    local task = setmetatable(
+        {
+            id = id,
+            owner = self,
+            state = "queued" as string,
+            values = nil,
+            count = 0,
+            problem = nil,
+            requested = false,
+            cancelled = nil,
+            observed = false,
+            waiters = {}
+        },
+        Task
+    )
+    if lanes.status(id) == lanes.RUNNING then
+        task.state = "running"
+    end
+    self.tasks[#self.tasks + 1] = task
+    self.registered = self.registered + 1
+    live[#live + 1] = task
+    self.observer.created(self, task)
+    watch()
+
+    return task
+end
+
+local function nothing(): nil
+end
+
+local QUIET: any = {
+    created = function(_: any, _: any): nil
+        nothing()
+    end,
+    settled = function(_: any, _: any, _: string, _: any): nil
+        nothing()
+    end
+}
+
+--- A worker scope: what its tasks settle against, and the deadline they
+--- share, which the task scope that opened it enforces.
+export function openscope(deadline: number?, observer: any): any
+    if lanes.inworker() then
+        error("nupp: a worker task cannot open another worker scope", 2)
+    end
+    local scope: any = {
+        raw = {},
+        registered = 0,
+        observer = observer or QUIET,
+        closed = false,
+        tasks = {},
+        deadline = deadline
+    }
+    -- The VM's scope hands a request to its raw scope's `fork`; here the
+    -- request is built and started in one step.
+    scope.raw.fork = function(_: any, fn: any, ...: any): any
+        return submit(scope, false, fn, ...)
+    end
+    scope._submit = function(self: any, dedicated: boolean, fn: any, ...: any): any
+        if dedicated then
+            return submit(self, true, fn, ...)
+        end
+
+        return self.raw:fork(fn, ...)
+    end
+    scope.spawn = function(self: any, fn: any, ...: any): any
+        return self:_submit(false, fn, ...)
+    end
+    -- Every worker has a thread of its own, up to the bridge's limit, so a
+    -- dedicated one is admitted as a pooled one is.
+    scope.worker = function(self: any, fn: any, ...: any): any
+        return self:_submit(true, fn, ...)
+    end
+    -- A task settled by a cancellation leaves the list: walk a copy.
+    scope._cancelAll = function(self: any, reason: string?): nil
+        local tasks: {any} = {}
+        for index, task in ipairs(self.tasks) do
+            tasks[index] = task
+        end
+        for _, task in ipairs(tasks) do
+            if not final(task.state) then
+                task:cancel(reason)
+            end
+        end
+    end
+    scope._settleOldest = function(self: any): boolean
+        refresh()
+        for _, task in ipairs(self.tasks) do
+            if not final(task.state) then
+                waitfor(task, false)
+                return true
+            end
+        end
+
+        return false
+    end
+    scope.close = function(self: any): nil
+        if self.closed then
+            return
+        end
+        while self.tasks[1] ~= nil do
+            waitfor(self.tasks[1], true)
+        end
+        self.tasks = {}
+        self.closed = true
+    end
+
+    return scope
+end
+
+--- Whether any of a call's arguments is an owner a failed start must clean
+--- up: none yet, as the core's lanes take only copies.
+export function ownsarguments(...: any): boolean
+    return false
+end
+
+export function cleanuparguments(...: any): nil
+    nothing()
+end
+
+export function __registered(scope: any): integer
+    return scope.registered as integer
+end

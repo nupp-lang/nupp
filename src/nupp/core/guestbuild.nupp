@@ -31,6 +31,10 @@ local keptcatalog = require("nupp.core.keptcatalog")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local writer = require("nupp.core.guestartifact")
 require("nupp.compiler.hostservices")
+
+-- The provider a task scope's worker calls reach (nupp.runtime.scheduler).
+const WORKER_PROVIDER = "nupp.runtime.provider.workers"
+
 -- Processor seconds by phase across this process's builds, for the runner's
 -- summary: the runtime's selection, and each program's compile.
 export const timings = {} as {[string]: number}
@@ -920,6 +924,11 @@ local function requiredmodules(root: any, source: string, follow: boolean): ({st
         -- (nupp.compiler.vm.sendableoutline).
         if (node.kind == "funcExpr" or node.kind == "shortfn") and node.sendableMember ~= nil then
             add(sendableoutline.MODULE, false)
+        end
+        -- A task scope's `work`, `worker` and `channel` reach the worker
+        -- provider, which the scheduler loads only then.
+        if node.compilerFeatureEffect == "runtime.workers" then
+            add(WORKER_PROVIDER, false)
         end
         -- A struct's declaration gives its table to the struct provider,
         -- which also answers an `ffi.typeof<T>()` witness.
