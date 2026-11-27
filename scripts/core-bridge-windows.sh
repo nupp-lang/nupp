@@ -63,7 +63,7 @@ compile() {
     "$CC" $flags $defines -iquote "$common" -I"$uv/include" -I"$curl/include" -I"$ssl/include" \
         -I"$stage/icu" "$@"
 }
-sources="$common/uv.c $common/worker.c $common/process.c $common/winpipe.c $common/streamio.c $common/winposix.c
+sources="$common/uv.c $common/worker.c $common/channel.c $common/process.c $common/winpipe.c $common/streamio.c $common/winposix.c
 $common/netbridge.c $common/tcp.c $common/udp.c $common/tlsbio.c $http/transport.c $http/uriidna.c"
 # The system libraries libuv, libcurl and OpenSSL take when linked statically.
 system="-licu -lws2_32 -lcrypt32 -lbcrypt -liphlpapi -luserenv -ldbghelp -lpsapi -lole32 -lshell32 -luser32

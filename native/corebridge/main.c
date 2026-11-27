@@ -127,6 +127,7 @@ enum packetfield {
   PACKET_INPUT,
   PACKET_INPUT_WORDS,
   PACKET_OUTPUT_WORDS,
+  PACKET_WORKER, /* 1 in a worker's instance (worker.h), else 0 */
   PACKET_FIELDS
 };
 
@@ -985,6 +986,7 @@ static int enter (const struct bundle *bundle, const struct regions *regions,
       [PACKET_INPUT] = (uintptr_t)words,
       [PACKET_INPUT_WORDS] = count,
       [PACKET_OUTPUT_WORDS] = bundle->outputwords,
+      [PACKET_WORKER] = nupp_worker_request_bytes() >= 0,
   };
 #ifdef NUPP_CORE_C_RUNTIME
   Entry entry = nupp_c_entry;
@@ -1187,7 +1189,8 @@ static int checkstatus (uint64_t status) {
 }
 
 /* A worker's instance (worker.h): the bundle the process was started with,
- * entered again with no input words. */
+ * entered again with no input words and its packet's worker field set, by
+ * which an entry that carries the worker entry module runs it instead. */
 static int runinstance (void) {
   uint64_t *answer = NULL, status = 0;
   size_t length = 0;
@@ -1211,9 +1214,15 @@ static int run (const char *bundle, const char *input, const char *output) {
 
   uint64_t *words = NULL, *answer = NULL, status = 0;
   size_t count = 0, length = 0;
-  int result = readwords(input, &words, &count) ||
-               execute(bundle, words, count, &answer, &length, &status) ||
-               checkstatus(status) || writewords(output, answer, length);
+  int result = readwords(input, &words, &count);
+
+  if (!result) {
+    result = execute(bundle, words, count, &answer, &length, &status) ||
+             checkstatus(status);
+    nupp_worker_instance_end();
+    result = result || writewords(output, answer, length);
+  }
+
   free(answer);
   free(words);
   free(directory);

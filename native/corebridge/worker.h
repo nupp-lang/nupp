@@ -24,8 +24,14 @@
  * 5. Packaging: a program reaching the workers carries what a worker needs.
  * 6. The suites held back for worker lanes, on every platform.
  *
- * A worker's parent learns that it finished by polling for now; step 3 adds
- * a wakeup through the parent's reactor.
+ * At most NUPP_WORKER_THREADS workers run at once; a worker started beyond
+ * them is queued, and the oldest queued one starts when a running one ends.
+ * An instance's wake descriptor is the read end of a pipe the bridge writes
+ * a byte to when something it may be waiting for happens: a worker it
+ * started ends, a channel it subscribed to changes, or, in a worker, its
+ * parent asks it to stop. The parent's reactor watches it, so nothing polls.
+ * The process's own instance ending cancels every worker and waits a bounded
+ * time for them.
  */
 
 #ifndef NUPP_CORE_WORKER_H
@@ -41,16 +47,20 @@ typedef int (*NuppInstanceRunner)(void);
  * names its entry of the bundle the process was started with. */
 void nupp_worker_set_runner (NuppInstanceRunner runner);
 
-/** The most workers alive at once, and the most bytes a request or reply
- * may hold. */
+/** The most workers known at once, running or queued; the most running at
+ * once; and the most bytes a request or reply may hold. */
 enum {
-  NUPP_WORKER_LIMIT = 256,
+  NUPP_WORKER_LIMIT = 4096,
+  NUPP_WORKER_THREADS = 64,
   NUPP_WORKER_MESSAGE_LIMIT = 64 * 1024 * 1024
 };
 
-/** What nupp_worker_status answers for a worker still running, and for one
- * whose instance has ended. */
-enum { NUPP_WORKER_RUNNING = 0, NUPP_WORKER_ENDED = 1 };
+/** What nupp_worker_status answers for a worker running, ended, or queued
+ * behind the running ones. */
+enum { NUPP_WORKER_RUNNING = 0, NUPP_WORKER_ENDED = 1, NUPP_WORKER_QUEUED = 2 };
+
+/** What nupp_worker_join answers for a worker cancelled before it started. */
+enum { NUPP_WORKER_NEVER_STARTED = 2 };
 
 /** Starts a worker whose request is a copy of `bytes` bytes at `request`:
  * its identity, above 0, or a negated error number. */
@@ -60,10 +70,11 @@ int64_t nupp_worker_start (const void *request, uint64_t bytes);
 int64_t nupp_worker_status (uint64_t id);
 
 /** Waits for worker `id` to end: 0 when its instance succeeded, 1 when it
- * failed, or a negated error number. */
+ * failed, NUPP_WORKER_NEVER_STARTED, or a negated error number. */
 int64_t nupp_worker_join (uint64_t id);
 
-/** Asks worker `id` to stop, which it sees at its next check: 0 or -ESRCH. */
+/** Asks worker `id` to stop, which a running one sees at its next check and
+ * a queued one by never starting: 0 or -ESRCH. */
 int64_t nupp_worker_cancel (uint64_t id);
 
 /** The bytes of the reply ended worker `id` left, or a negated error number:
@@ -91,5 +102,31 @@ int64_t nupp_worker_set_reply (const void *reply, uint64_t bytes);
 
 /** In a worker: 1 once its parent has asked it to stop, else 0. */
 int64_t nupp_worker_cancelled (void);
+
+/** The calling instance's wake descriptor, nonblocking and closed on exec,
+ * which the bridge owns: the descriptor or a negated error number. */
+int64_t nupp_worker_wake_descriptor (void);
+
+/** Reads whatever the calling instance's wake descriptor holds, without
+ * waiting: 0 or a negated error number. */
+int64_t nupp_worker_wake_drain (void);
+
+/** Ends the calling thread's instance's part in worker lanes, after its
+ * entry has returned: in the process's own instance, every worker is
+ * cancelled and waited for, up to a bound. */
+void nupp_worker_instance_end (void);
+
+/** A wake descriptor's shared state. */
+typedef struct NuppNotifier NuppNotifier;
+
+/** The calling instance's notifier, made on first use, which the caller
+ * retains: NULL when it cannot be made. */
+NuppNotifier *nupp_notifier_acquire (void);
+
+/** Drops one hold on `notifier`, which closes with the last. */
+void nupp_notifier_release (NuppNotifier *notifier);
+
+/** Writes a byte to `notifier`'s descriptor unless its instance has ended. */
+void nupp_notifier_signal (NuppNotifier *notifier);
 
 #endif
