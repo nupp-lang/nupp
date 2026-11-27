@@ -1053,8 +1053,13 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
         -- A callee of a named function type is called through the function
         -- type the checker resolved for the call, and a callable value
         -- through its `__call` contract.
+        -- An overloaded callee (an intersection) is called through the
+        -- overload the checker chose for the call, its signature type.
         if t and t.tag ~= "func" then
             t = node.callContract or node.calleeType or node.signatureType or t
+            if t.tag ~= "func" and node.signatureType and node.signatureType.tag == "func" then
+                t = node.signatureType
+            end
         end
         -- Which parameters take what they are given is the signature's to
         -- say. A callable value with no contract (an interface's __call) has
