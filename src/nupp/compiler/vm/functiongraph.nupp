@@ -1784,11 +1784,11 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
     -- lands: that list's frame, while it is lowering the statement holding
     -- the goto. A do expression's or composed helper's body is a boundary,
     -- and so is a loop between the goto and the label.
-    local function forwardLabel(node: any): any
+    local function forwardLabel(node: any, crossing: boolean?): any
         local name = node.name and node.name.text
         for index = #frames, 1, -1 do
             local frame = frames[index]
-            if frame.boundary or frame.loops ~= #loops then
+            if frame.boundary or frame.loops ~= #loops and not crossing then
                 return nil
             end
             local at = name and frame.labels[name]
@@ -1798,6 +1798,17 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
         end
 
         return nil
+    end
+
+    -- Whether `goto name` names the label ending an enclosing loop's body.
+    local function loopLabelled(node: any): boolean
+        for index = #loops, 1, -1 do
+            if node.name ~= nil and loops[index].label == node.name.text then
+                return true
+            end
+        end
+
+        return false
     end
 
     -- `goto name`: the owners declared inside the statement holding it
@@ -2646,6 +2657,10 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
                 and forwardLabel(stat)
             then
                 forwardGoto(stat, forwardLabel(stat))
+            elseif stat.kind == "gotoStmt" and not loopLabelled(stat) and forwardLabel(stat, true) then
+                -- Out of the loops it stands in, to a label after them: the
+                -- owners they hold close as a break's do.
+                forwardGoto(stat, forwardLabel(stat, true))
             elseif stat.kind == "breakStmt" or stat.kind == "continueStmt" or stat.kind == "gotoStmt" then
                 loopTransfer(stat, stat.kind)
             elseif stat.kind == "doStmt" then
