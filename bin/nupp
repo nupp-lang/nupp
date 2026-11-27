@@ -24,15 +24,6 @@ case "$(uname -s 2>/dev/null)" in
         fi
         ;;
 esac
-# Cargo builds the compiler starts (native providers, VM runtimes) share one
-# content-addressed compiler cache across worktrees when sccache is installed.
-if [ "${RUSTC_WRAPPER+x}" != x ] && command -v sccache >/dev/null 2>&1; then
-    case "$(uname -s 2>/dev/null)" in
-        MINGW* | MSYS* | CYGWIN*) RUSTC_WRAPPER=sccache ;;
-        *) RUSTC_WRAPPER="$ROOT/scripts/sccache-wrapper" ;;
-    esac
-    export RUSTC_WRAPPER
-fi
 # The flip. On a host scripts/toolchain.pins lists in STAGE0_CORE_HOSTS
 # (`scripts/stage0-runtime`), every command runs on the native core through
 # scripts/core-cli, and nothing below -- the VM compiler, its rebuild, its
@@ -68,6 +59,17 @@ case "${NUPP_RUNTIME:-vm}" in
         exit 1
         ;;
 esac
+
+# Cargo builds the VM compiler starts (native providers, VM runtimes) share
+# one content-addressed compiler cache across worktrees when sccache is
+# installed. Only the VM builds with Cargo, so a host on the core never looks.
+if [ "${RUSTC_WRAPPER+x}" != x ] && command -v sccache >/dev/null 2>&1; then
+    case "$(uname -s 2>/dev/null)" in
+        MINGW* | MSYS* | CYGWIN*) RUSTC_WRAPPER=sccache ;;
+        *) RUSTC_WRAPPER="$ROOT/scripts/sccache-wrapper" ;;
+    esac
+    export RUSTC_WRAPPER
+fi
 
 # A verified local VM package is an installed compiler snapshot. Publish a new
 # snapshot with scripts/vm-cli install; source edits do not rebuild its workers.
