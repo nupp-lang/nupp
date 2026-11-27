@@ -954,10 +954,27 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     need(p.entry ~= nil, "entry module is missing")
     -- A program that can start workers outlines the sendable literals of the
     -- modules it compiles, so a worker's instance can call them.
+    -- Its exported records publish the addresses a copy of an instance
+    -- names them by in a worker.
     if moduleNames[sendableoutline.MODULE] ~= nil then
+        -- The program's own modules are those outside the compiler's library.
+        local compilerRoot = require("nupp.compiler.project.env").compilerRoot()
+        local library = compilerRoot ~= nil and (compilerRoot as string):gsub("\\", "/") .. "/src/" or nil
+
+        local function own(name: string): boolean
+            local found = moduleNames[name]
+            if found == nil or found.path == nil then
+                return false
+            end
+            local path = (found.path as string):gsub("\\", "/")
+
+            return library == nil or path:sub(1, #(library as string)) ~= library
+        end
+
         for _, module in ipairs(p.modules) do
             if not p.stubs[module.name] then
-                sendableoutline.apply(module.parsed.root)
+                sendableoutline.apply(module.parsed.root, own)
+                recordcallables.markworkeraddresses(module.name, module.parsed.root)
             end
         end
     end

@@ -237,37 +237,57 @@ local function exported(node: any): (string?, string?)
     return nil, nil
 end
 
--- Wraps the export a worker call is handed, under `root`, in an EXPORT node.
-local function nameExports(root: any): nil
-    if type(root) ~= "table" or cst.isToken(root) then
-        return
-    end
-    for _, child in ipairs(root) do
-        nameExports(child)
-    end
-    local args = root.args
-    local exprs = args and args.exprs
-    if root.trailingCallableCall ~= true or root.compilerFeatureEffect ~= "runtime.workers" or exprs == nil then
-        return
-    end
-    local last = exprs[#exprs]
-    local moduleName, member = exported(last)
+local function name(args: any, expr: any): nil
+    local moduleName, member = exported(expr)
     if moduleName == nil then
         return
     end
     local named: any = {
         kind = EXPORT,
-        inferredType = last.inferredType,
+        inferredType = expr.inferredType,
         sendableModule = moduleName,
         sendableMember = member,
-        last
+        expr
     }
-    replace({args}, last, named)
+    replace({args}, expr, named)
 end
 
---- Outlines every sendable literal in module tree `root` not outlined yet.
-export function apply(root: any): nil
-    nameExports(root)
+-- Wraps each export handed to a call under `root` in an EXPORT node: the
+-- callable a worker call is handed, and any function a program's own module
+-- (`own`) exports passed to any other call, which may be a worker scope
+-- reached dynamically. A library never names a program's export, so the
+-- lanes' own modules never load the lanes to name one.
+local function nameExports(root: any, own: function(string): boolean): nil
+    if type(root) ~= "table" or cst.isToken(root) then
+        return
+    end
+    for _, child in ipairs(root) do
+        nameExports(child, own)
+    end
+    local args = root.args
+    local exprs = args and args.exprs
+    if exprs == nil or root.kind ~= "call" and root.kind ~= "methodCall" and root.trailingCallableCall ~= true then
+        return
+    end
+    if root.trailingCallableCall == true and root.compilerFeatureEffect == "runtime.workers" then
+        name(args, exprs[#exprs])
+        return
+    end
+    for index = #exprs, 1, -1 do
+        local expr = exprs[index]
+        local typed = type(expr) == "table" and expr.inferredType
+        local moduleName = exported(expr)
+        if type(typed) == "table" and typed.tag == "func" and moduleName ~= nil and own(moduleName as string) then
+            name(args, expr)
+        end
+    end
+end
+
+--- Outlines every sendable literal in module tree `root` not outlined yet,
+--- and names the exports of the program's own modules, those `own` answers
+--- true for, that its calls are handed.
+export function apply(root: any, own: function(string): boolean): nil
+    nameExports(root, own)
     for _, item in ipairs(find(root)) do
         if item.block ~= nil and item.stat ~= nil then
             outline(item)

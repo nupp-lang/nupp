@@ -84,8 +84,35 @@ local function admits(owner: any, spec: any, domains: any, value: any): boolean
     return false
 end
 
+-- Publishes the address a copy of an instance of `owner` names it by in
+-- another instance (`nupp.workers.internal.valuecodec`): the module that
+-- exports it and its path there, which the compiler gives the exported
+-- records of a program that starts workers. The codec reads the `nupp` of
+-- the program's globals, which is not always the namespace reflection is
+-- installed on.
+local function publish(owner: any, spec: any): nil
+    if spec.workerModule == nil then
+        return
+    end
+    local globals: any = _G
+    local space: any = type(globals) == "table" and rawget(globals, "nupp") or nil
+    if type(globals) == "table" and space == nil then
+        space = {}
+        rawset(globals, "nupp", space)
+    elseif space == nil then
+        space = reflectionNamespace()
+    end
+    local registry: any = rawget(space, "__workerRecords")
+    if type(registry) ~= "table" then
+        registry = setmetatable({}, {__mode = "k"})
+        rawset(space, "__workerRecords", registry)
+    end
+    registry[owner] = (spec.workerModule as string) .. "\0" .. (spec.workerPath as string)
+end
+
 export function create(owner: any, spec: any): any
     require("nupp.runtime.provider.corereflection").attach(owner, spec, reflectionNamespace)
+    publish(owner, spec)
 
     local function construct(_: any, ...: any): any
         local count = select("#", ...)

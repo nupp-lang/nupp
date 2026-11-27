@@ -42,6 +42,37 @@ export function contains(root: any): boolean
     return false
 end
 
+--- Marks each record module `moduleName` exports, and each record nested in
+--- one, with the address a copy of an instance names it by between core
+--- instances (`nupp.workers.internal.valuecodec`): the module, and the path
+--- to the record among its exports, which its factory publishes.
+export function markworkeraddresses(moduleName: string, root: any): nil
+    local function mark(node: any, path: string): nil
+        if node.isAnnotationDefinition then
+            return
+        end
+        node.workerModule, node.workerPath = moduleName, path
+        for _, entry in ipairs(node.entries or {}) do
+            if record(entry) and entry.name then
+                mark(entry, path .. "." .. entry.name.text)
+            end
+        end
+    end
+
+    for _, block in ipairs(root.blocks or {}) do
+        for _, stat in ipairs(block.stats or {}) do
+            local exported = calls.exportedStatement(stat)
+            local declared = exported ~= nil and exported.stat or stat
+            while declared and declared.kind == "pragmaStmt" do
+                declared = declared.stat
+            end
+            if declared and (exported ~= nil or declared.exported) and record(declared) and declared.name then
+                mark(declared, declared.name.text)
+            end
+        end
+    end
+end
+
 local function domains(node: any): {any}
     local found = {}
     if #(node.resolvedType.constructors or {}) > 1 then
@@ -400,6 +431,9 @@ local function spec(plan: any): any
     local node = plan.node
     local nominal = node.resolvedType
     local made: any = {fields = {}, positions = {}, defaulted = {}, defaults = {}, constructors = {}}
+    if node.workerModule ~= nil then
+        made.workerModule, made.workerPath = node.workerModule, node.workerPath
+    end
     if plan.reflected then
         data.appendReflection(made, nominal)
     end
