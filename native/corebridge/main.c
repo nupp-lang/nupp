@@ -50,6 +50,7 @@
 #ifdef NUPP_CORE_HTTP
 #include "../httpcurl/transport.h"
 #include <curl/curl.h>
+#include <uv.h>
 #endif
 
 #ifdef __APPLE__
@@ -152,8 +153,6 @@ enum { SYMBOL_TABLE_WORDS = 1024 };
 /* The entry's status when the guest has already reported, on standard
  * error, an error it did not catch (GUEST_ERROR_STATUS in context.nupp). */
 enum { GUEST_ERROR_STATUS = 6 };
-
-static uint64_t symboltable[SYMBOL_TABLE_WORDS];
 
 /* The directory the bundle was loaded from. The Nupp loader finds it by name
  * through the import table and resolves artifact-relative paths against it. */
@@ -419,7 +418,16 @@ void nuppnetdetach (void *scope) {
 
 #ifdef NUPP_CORE_HTTP
 static _Thread_local void *http_scope;
+
+/* libcurl's global state is the process's: initialized once, by whichever
+ * instance first needs it, and cleaned up when the process's own instance
+ * ends (run), after every worker has. */
+static uv_once_t curl_once = UV_ONCE_INIT;
 static int curl_initialized;
+
+static void initialize_curl (void) {
+  curl_initialized = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
+}
 
 _Static_assert((int)NUPP_UV_OWNER_ACTIVE == (int)NUPP_HTTP_ACTIVE &&
                    (int)NUPP_UV_OWNER_NATIVE_READY ==
@@ -437,12 +445,10 @@ int nupp_http_scope_attach (void *scope) {
     return http_scope == scope ? 0 : -EBUSY;
   }
 
-  if (!curl_initialized) {
-    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
-      return -EIO;
-    }
+  uv_once(&curl_once, initialize_curl);
 
-    curl_initialized = 1;
+  if (!curl_initialized) {
+    return -EIO;
   }
 
   int status = nupp_uv_set_owner_driver(nupp_http_owner_step,
@@ -941,8 +947,8 @@ static int readregions (FILE *file, const struct bundle *bundle,
 
 /** Builds the packet for a loaded bundle and calls its entry. */
 static int enter (const struct bundle *bundle, const struct regions *regions,
-                  const uint64_t *words, size_t count, uint64_t *output,
-                  uint64_t *status) {
+                  const uint64_t *words, size_t count, uint64_t *symbols,
+                  uint64_t *output, uint64_t *status) {
   uint64_t imports[IMPORT_COUNT] = {
       [IMPORT_IO_START] = (uintptr_t)nuppiostart,
       [IMPORT_IO_SUBMIT] = (uintptr_t)nuppiosubmit,
@@ -959,7 +965,7 @@ static int enter (const struct bundle *bundle, const struct regions *regions,
       [IMPORT_DLSYM] = (uintptr_t)dlsym,
       [IMPORT_DLCLOSE] = (uintptr_t)dlclose,
 #endif
-      [IMPORT_SYMBOLS] = (uintptr_t)symboltable,
+      [IMPORT_SYMBOLS] = (uintptr_t)symbols,
   };
   uint64_t packet[PACKET_FIELDS] = {
       [PACKET_VERSION] = PACKET_FORMAT,
@@ -999,9 +1005,19 @@ static int execute (const char *path, const uint64_t *words, size_t count,
   size_t page = 0, highwater = 0;
   uint64_t *output = NULL;
 
+  /* Each instance resolves foreign symbols into a table of its own, so
+   * instances running on other threads never write one another's. */
+  uint64_t *symbols = calloc(SYMBOL_TABLE_WORDS, sizeof(uint64_t));
+
+  if (!symbols) {
+    return error("cannot allocate the symbol table");
+  }
+
   FILE *file = open_path(path, "rb");
 
   if (!file) {
+    free(symbols);
+
     return error("bundle cannot be opened");
   }
 
@@ -1033,7 +1049,7 @@ static int execute (const char *path, const uint64_t *words, size_t count,
   if (readregions(file, &bundle, &regions) ||
       sealcode(regions.code, (size_t)bundle.codebytes) ||
       fencescratch(&regions, page, highwater) ||
-      enter(&bundle, &regions, words, count, output, status) ||
+      enter(&bundle, &regions, words, count, symbols, output, status) ||
       scratchuntouched(&regions, page, highwater)) {
     goto out;
   }
@@ -1053,15 +1069,6 @@ out:
     error("native completion drain failed");
     _exit(1); /* Retain the entry and callback backing until process exit. */
   }
-
-#ifdef NUPP_CORE_HTTP
-
-  if (curl_initialized) {
-    curl_global_cleanup();
-    curl_initialized = 0;
-  }
-
-#endif
 
   if (retain_guest_backing) {
     error("guest backing retained after cleanup refusal");
@@ -1083,6 +1090,7 @@ out:
   }
 
   free(output);
+  free(symbols);
 
   return result;
 }
@@ -1180,6 +1188,7 @@ static int run (const char *bundle, const char *input, const char *output) {
     return 1;
   }
 
+
   uint64_t *words = NULL, *answer = NULL, status = 0;
   size_t count = 0, length = 0;
   int result = readwords(input, &words, &count) ||
@@ -1188,6 +1197,13 @@ static int run (const char *bundle, const char *input, const char *output) {
   free(answer);
   free(words);
   free(directory);
+#ifdef NUPP_CORE_HTTP
+
+  if (curl_initialized) {
+    curl_global_cleanup();
+  }
+
+#endif
 
   return result;
 }

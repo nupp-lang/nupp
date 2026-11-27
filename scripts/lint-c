@@ -197,7 +197,7 @@ flags() {
             fi
             ;;
         native/corebridge/main.c | native/corebridge/guard.c | tests/core/bridgecontracts.c)
-            echo "-pthread -DNUPP_CORE_HTTP -isystem $(libcurl)/include"
+            echo "-pthread -DNUPP_CORE_HTTP -isystem $(libcurl)/include -isystem $(libuv)/include"
             ;;
         native/corebridge/hostposix.h)
             # This header normally sees main.c's feature-test macros.
@@ -217,7 +217,7 @@ flags() {
                 pkg-config --cflags icu-uc
             fi
             ;;
-        native/corebridge/uv.c | native/corebridge/process.c | tests/core/uvcontracts.c)
+        native/corebridge/uv.c | native/corebridge/process.c | native/corebridge/worker.c | tests/core/uvcontracts.c)
             echo "-pthread -DNUPP_CORE_NET -isystem $(libuv)/include"
             ;;
         native/corebridge/netbridge.*)
