@@ -48,6 +48,15 @@ local function run(dir, argv)
     return out
 end
 
+-- A build whose output is only evidence: what it said on either stream.
+local function buildOutput(dir, argv)
+    local pipe = assert(io.popen(("cd '%s' && '%s' %s 2>&1"):format(dir, NUPP, argv)))
+    local out = pipe:read("*a")
+    pipe:close()
+
+    return out
+end
+
 local function readFile(path)
     local file = io.open(path, "rb")
     if not file then
@@ -335,7 +344,7 @@ function M.aStampedHelloWorldStaysSmall()
         .. '   kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",\n}}}}\n'
     )
     writeFile(dir .. "/src/main.nupp", 'print("hello")\n')
-    local out = run(dir, "build")
+    local out = buildOutput(dir, "build")
     local windows = package.config:sub(1, 1) == "\\"
     local binary = readFile(dir .. (windows and "/build/app.exe" or "/build/app"))
     os.execute("rm -rf '" .. dir .. "'")
@@ -389,7 +398,7 @@ own.drop(w)
 print(count(bytes:read(), 7))
 ]]
     )
-    local out = run(dir, "build")
+    local out = buildOutput(dir, "build")
     local windows = package.config:sub(1, 1) == "\\"
     local binary = dir .. (windows and "/build/app.exe" or "/build/app")
     local built = readFile(binary) ~= nil
