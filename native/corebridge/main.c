@@ -160,6 +160,13 @@ enum { GUEST_ERROR_STATUS = 6 };
  * (nupp_core_run_instance). Set once, before any worker can start. */
 static const char *instancebundle;
 
+/* The input words the process was entered with, which a worker's instance
+ * is entered with too, so it runs in the same collection mode (word 2: a
+ * collection at every allocation, or interleaved incremental collection).
+ * Set with the bundle; the process frees them only after its workers end. */
+static const uint64_t *instancewords;
+static size_t instancecount;
+
 /* The directory the bundle was loaded from. The Nupp loader finds it by name
  * through the import table and resolves artifact-relative paths against it. */
 #ifdef _WIN32
@@ -1189,13 +1196,15 @@ static int checkstatus (uint64_t status) {
 }
 
 /* A worker's instance (worker.h): the bundle the process was started with,
- * entered again with no input words and its packet's worker field set, by
- * which an entry that carries the worker entry module runs it instead. */
+ * entered again with the process's input words and its packet's worker
+ * field set, by which an entry that carries the worker entry module runs it
+ * instead. */
 static int runinstance (void) {
   uint64_t *answer = NULL, status = 0;
   size_t length = 0;
   int result = !instancebundle ||
-               execute(instancebundle, NULL, 0, &answer, &length, &status) ||
+               execute(instancebundle, instancewords, instancecount, &answer,
+                       &length, &status) ||
                checkstatus(status);
   free(answer);
 
@@ -1217,6 +1226,8 @@ static int run (const char *bundle, const char *input, const char *output) {
   int result = readwords(input, &words, &count);
 
   if (!result) {
+    instancewords = words;
+    instancecount = count;
     result = execute(bundle, words, count, &answer, &length, &status) ||
              checkstatus(status);
     nupp_worker_instance_end();
