@@ -1,6 +1,6 @@
 -- Lua 5.5 behaviors a plain chunk keeps on every runtime: a goto that ends an
--- outer loop's iteration, table.pack and table.unpack, and the environment a
--- chunk `load` was given.
+-- outer loop's iteration, table.pack and table.unpack, the environment a
+-- chunk `load` was given, and the no values a function answering nil gives.
 local test = require("assert")
 local M = {}
 
@@ -76,6 +76,19 @@ end
 -- and nowhere else, the standard libraries included: a template's sandbox is
 -- such a table. The native core once read `io` and `os` taken as values
 -- straight from the program.
+-- A function that answers nothing gives a Lua caller no values, as a Lua
+-- function with no return does: a Nupp function declared to answer nil is
+-- one, whether it ends or returns bare.
+function M.aFunctionAnsweringNilGivesNoValues()
+    local function nothing() end
+    test.eq(select("#", nothing()), 0)
+    local buffer = require("bytes").Buffer.create("abc")
+    local close = buffer.close
+    test.eq(select("#", buffer:writer():close()), 0, "a Nupp method declared to answer nil")
+    test.eq(select("#", close(buffer)), 0, "the same function as a value")
+    test.eq(#{close(buffer)}, 0, "a table built from its results holds none")
+end
+
 function M.aChunkGivenAnEnvironmentReadsAndWritesOnlyIt()
     local env = {marker = "env"}
     local function run(source)

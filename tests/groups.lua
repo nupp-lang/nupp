@@ -947,9 +947,6 @@ requires("vm", "a blueprint a witness of another module's record gives it where 
 projectmaterializationtest/cachedProducersRetainNestedRuntimeTypeWitnesses
 projectmaterializationtest/foreignWitnessesSurviveCollectionBetweenModuleLoads
 ]])
-requires("vm", "a function declared to answer nil gives a Lua caller no values on the VM; on the core it gives one nil", [[
-stdlibtest/formerResultClosesAnswerNothing
-]])
 requires("vm", "the VM's buffer state fields (`_native`, `_data`) read from Lua; the core's buffer state is a record without them", [[
 stdlibtest/closedBufferReleasesItsAllocationWhileMetadataSurvives
 ]])

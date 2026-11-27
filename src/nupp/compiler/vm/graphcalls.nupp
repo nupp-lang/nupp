@@ -1824,7 +1824,9 @@ export function expandsResults(expr: any): boolean
     end
     local pack = called.retPack
 
-    return pack ~= nil and (pack.tail ~= nil or #pack.head ~= 1)
+    -- One declared to answer nil answers nothing, which a list it ends
+    -- takes as no values (taggedcalls.invoke).
+    return pack ~= nil and (pack.tail ~= nil or #pack.head ~= 1 or pack.head[1].tag == "nil")
 end
 
 -- Whether a call's last argument spreads a pack: `...`, or a call whose
