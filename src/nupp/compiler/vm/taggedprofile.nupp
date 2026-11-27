@@ -2087,7 +2087,7 @@ export function forVersion(version: integer): any
                 return values
             end
             local site = catalog(ctx).callByNode[node]
-            if node.kind == "methodCall" and site and site.method then
+            if node.kind == "methodCall" and site and site.method and not node.formatIntrinsic then
                 return invokeMethod(ctx, node, true, count)
             end
             if graph.coreLibraryCall(node) == "pcall" or graph.coreLibraryCall(node) == "xpcall" then
@@ -2122,7 +2122,7 @@ export function forVersion(version: integer): any
             end
             -- Any other library call gives its one result, and the names
             -- past it nil, as a Lua function with one result does.
-            if graph.coreLibraryCall(node) ~= nil or unsignedTostring(node) then
+            if graph.coreLibraryCall(node) ~= nil or unsignedTostring(node) or node.formatIntrinsic then
                 local first = ctx.expression(node, "tagged")
                 if first == nil or ctx.block == nil then
                     return nil
@@ -2209,7 +2209,7 @@ export function forVersion(version: integer): any
                 and last.runtimeLoader ~= "require"
                 and libraryLast == nil
                 or version >= 8 and last.kind == "safeCall"
-                or last.kind == "methodCall" and lastSite ~= nil and lastSite.method
+                or last.kind == "methodCall" and lastSite ~= nil and lastSite.method and not last.formatIntrinsic
                 or (last.kind == "call" or last.kind == "methodCall") and packSpec(libraryLast) ~= nil
                 or libraryLast == "pcall"
                 or libraryLast == "xpcall"
@@ -2230,7 +2230,7 @@ export function forVersion(version: integer): any
                     and libraryLast == nil
                     and (resultPack.alternatives == nil or lastSite and not lastSite.construct)
                     or version >= 8 and last.kind == "safeCall"
-                    or last.kind == "methodCall" and lastSite and lastSite.method
+                    or last.kind == "methodCall" and lastSite and lastSite.method and not last.formatIntrinsic
                     or graph.packedcall(last)
                     or graphcalls.spreadsLibrary(last)
                     or libraryLast == "pcall"
@@ -2697,6 +2697,11 @@ export function forVersion(version: integer): any
         -- s:format(...) on a checked string.
         profile.methodCall = function(ctx: any, node: any, expected: string?): integer?
             need(expected == nil or expected == "tagged", "method call requires tagged destination")
+            -- `("%?"):format(v)`, which would otherwise call the string's
+            -- format method as it runs.
+            if node.formatIntrinsic then
+                return taggedcalls.debugformat(ctx, node)
+            end
             local site = catalog(ctx).callByNode[node]
             if site and site.method then
                 return invokeMethod(ctx, node, true)
@@ -2718,9 +2723,6 @@ export function forVersion(version: integer): any
             local arguments = {node.obj}
             for _, argument in ipairs(node.args.exprs or {}) do
                 arguments[#arguments + 1] = argument
-            end
-            if library == "string.format" and node.formatIntrinsic then
-                return taggedcalls.debugformat(ctx, node)
             end
             if library == "string.format" then
                 return libraryCall(ctx, node, corelibrary.id("STRING_FORMAT"), arguments)
@@ -2747,6 +2749,8 @@ export function forVersion(version: integer): any
                 profile.call(ctx, node, nil)
             elseif node.runtimeLoader == "require" then
                 statementCall(ctx, node)
+            elseif node.kind == "methodCall" and node.formatIntrinsic then
+                profile.methodCall(ctx, node, nil)
             elseif node.kind == "methodCall" and site and site.method then
                 invokeMethod(ctx, node, false)
             elseif node.kind == "methodCall" and coroutinepacked[graph.coreLibraryCall(node) or ""] then
