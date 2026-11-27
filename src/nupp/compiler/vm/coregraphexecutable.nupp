@@ -878,7 +878,10 @@ export function derive(g: any, catalog: any): any
             case "branch" -> do
                 local taken, other = #edgeMoves(term.edges[1], 0) == 0, #edgeMoves(term.edges[2], 0) == 0
                 local next = following and destination(following) or nil
-                if other and (not taken or destination(term.edges[1].target) == next) then
+                -- JmpIfNot is a v8 handler: an earlier profile's dispatch
+                -- sends it to Invalid (guestbuild's handler table).
+                local inverts = catalog.schema.version >= 8
+                if inverts and other and (not taken or destination(term.edges[1].target) == next) then
                     -- The edge taken when it is false copies nothing: branch
                     -- straight there unless true, and fall into the other.
                     local at = emit({"JmpIfNot", physical(term.value), 0}, position)

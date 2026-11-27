@@ -607,9 +607,11 @@ function M.checkedNumericLessThanFeedsBothBranchEdges()
         for _, instruction in ipairs(body.instructions) do
             if instruction[1] == "Lt" then
                 lessThan = lessThan + 1
-            elseif instruction[1] == "JmpIf" or instruction[1] == "JmpIfNot" then
+            elseif instruction[1] == "JmpIf" then
                 branches = branches + 1
             end
+            -- A v4 program's dispatch has no JmpIfNot (guestbuild).
+            test.eq(instruction[1] == "JmpIfNot", false)
         end
     end
     test.eq(lessThan, 2)
