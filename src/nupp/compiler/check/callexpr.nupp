@@ -2316,6 +2316,10 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                         or entry and c.own.capabilityFacts(entry, nil, false).exclusive
                     c.own.retainConsumedLoans(node, c.own.rootsOf(receiver), rets or {first}, exclusive)
                     c.moveExpression(receiver, ot, "method receiver")
+                    -- The lowering hands a fresh receiver's obligation to the
+                    -- method, as it does a taking argument's.
+                    local taking: any = node
+                    taking.takesReceiver = true
                     if receiver.automaticOwnerMove then
                         node.automaticOwnerMoves = node.automaticOwnerMoves or {}
                         node.automaticOwnerMoves[#node.automaticOwnerMoves + 1] = receiver.automaticOwnerMove

@@ -1062,6 +1062,14 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
         for _, move in ipairs(node.automaticOwnerMoves or {}) do
             transfer(node, move)
         end
+        -- `open():scalar()`: a fresh receiver a taking method consumes is the
+        -- method's from here, as a taking argument is, not its statement's.
+        if method and node.takesReceiver then
+            local receiver = cleanup.source(node.obj)
+            if receiver and freshOwner(receiver) and cleanupOwners[receiver.statementOwner or receiver] ~= nil then
+                transfer(receiver, receiver.statementOwner or receiver)
+            end
+        end
         -- A method's type leaves out its receiver, as its arguments do.
         local t = method and (node.calleeType or node.signatureType) or node.obj.inferredType
         -- A callee of a named function type is called through the function
