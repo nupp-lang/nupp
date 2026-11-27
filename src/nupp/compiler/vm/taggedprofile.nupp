@@ -1752,10 +1752,16 @@ export function forVersion(version: integer): any
                 end
                 local held = ctx.hold(value)
                 local class: integer? = nil
-                if record.chunkRequire then
-                    -- A chunk's record of a module the program does not
-                    -- carry: what the chunk's require answers, then its path.
-                    class = ctx.expression(record.chunkRequire, "tagged")
+                if record.chunkRequire or record.requireModule then
+                    -- A record of a module the program does not carry: what
+                    -- the chunk's require answers, or a module's require of
+                    -- it by name, then the record by its path.
+                    if record.chunkRequire then
+                        class = ctx.expression(record.chunkRequire, "tagged")
+                    else
+                        local name = ctx.emit(node, "K", {pool(ctx, "str", record.requireModule)}, "tagged")
+                        class = ctx.emit(node, "LibCall", {corelibrary.id("MODULE_REQUIRE"), name}, "tagged")
+                    end
                     for _, member in ipairs(record.members) do
                         if class == nil or ctx.block == nil then
                             break

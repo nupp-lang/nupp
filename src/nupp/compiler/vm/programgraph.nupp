@@ -1791,6 +1791,27 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                     chunkRequire = call,
                     members = members
                 }
+            elseif declaration
+                and origin.moduleName
+                and declaration.name.definition
+                and declaration.name.definition.filename ~= owner.scope.path
+            then
+                -- A module's test against a record of a module the program does
+                -- not hold: that module as the running program loads it, by
+                -- name when the test runs, then the record by its path there.
+                local members: {string} = {}
+                for member in (origin.runtimePath or declaration.name.text):gmatch("[%w_]+") do
+                    members[#members + 1] = member
+                end
+                p.recordTests[
+                    node
+                ] = {
+                    owner = owner.id,
+                    origin = origin,
+                    declaration = declaration,
+                    requireModule = origin.moduleName,
+                    members = members
+                }
             end
         end
         -- Checked builtin projections take precedence over legacy library
@@ -3176,13 +3197,17 @@ export function verify(p: any): boolean
             node.kind == "isExpr"
             and taggedvalues.recordOrigin(node.typeTestTarget) == item.origin
             and item.origin.deriveDeclaration == item.declaration
-            and (p.recordDecls[item.declaration] or item.chunkRequire ~= nil and p.chunk)
+            and (
+                p.recordDecls[item.declaration]
+                or item.chunkRequire ~= nil and p.chunk
+                or item.requireModule == item.origin.moduleName
+            )
             and p.owners[item.owner + 1],
             "record test declaration identity mismatch"
         )
-        if item.chunkRequire then
+        if item.chunkRequire or item.requireModule then
             need(
-                item.chunkRequire.kind == "call"
+                (item.requireModule ~= nil or item.chunkRequire.kind == "call")
                 and table.concat(item.members, ".") == (item.origin.runtimePath or item.declaration.name.text),
                 "record test chunk expression mismatch"
             )
