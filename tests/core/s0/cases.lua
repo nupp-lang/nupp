@@ -343,7 +343,10 @@ block4():
             runs = {{args = {1, 2}, result = 3}, {args = {11, 2}, result = 7}, {args = {1, 12}, result = 7}},
             check = function(codes)
                 assert(inspect.count(codes, "checks", inspect.isBranchLink) == 1, "the failing block is selected twice")
-                assert(inspect.count(codes, "checks", inspect.isConditionalCompare) == 1, "the second check is not chained")
+                assert(
+                    inspect.count(codes, "checks", inspect.isConditionalCompare) == 1,
+                    "the second check is not chained"
+                )
             end
         },
         {
@@ -537,7 +540,12 @@ block6():
     return v0
 }
 ]],
-            runs = {{args = {1, 5}, result = 5}, {args = {2, 5}, result = 10}, {args = {3, 5}, result = 8}, {args = {4, 5}, result = 4}},
+            runs = {
+                {args = {1, 5}, result = 5},
+                {args = {2, 5}, result = 10},
+                {args = {3, 5}, result = 8},
+                {args = {4, 5}, result = 4}
+            },
             check = function(codes)
                 assert(inspect.count(codes, "after", inspect.isFrameLoad) <= 2, "a value is reloaded in each block")
             end
@@ -573,9 +581,17 @@ block4():
     return v10
 }
 ]],
-            runs = {{args = {0, 9}, result = 0}, {args = {1, 3}, result = 0}, {args = {1, 300}, result = 0}, {args = {2, 9}, result = 20}},
+            runs = {
+                {args = {0, 9}, result = 0},
+                {args = {1, 3}, result = 0},
+                {args = {1, 300}, result = 0},
+                {args = {2, 9}, result = 20}
+            },
             check = function(codes)
-                assert(inspect.count(codes, "before", inspect.isFrameLoad) <= 2, "a parameter is reloaded before the call")
+                assert(
+                    inspect.count(codes, "before", inspect.isFrameLoad) <= 2,
+                    "a parameter is reloaded before the call"
+                )
             end
         },
         {
@@ -628,8 +644,70 @@ block5():
 ]],
             runs = {{args = {1, 9}, result = 1}, {args = {9, 1}, result = 9}, {args = {9, 9}, result = 9}},
             check = function(codes)
-                assert(inspect.count(codes, "merged", inspect.isMoveWide) == 0, "a literal condition is made and tested")
+                assert(
+                    inspect.count(codes, "merged", inspect.isMoveWide) == 0,
+                    "a literal condition is made and tested"
+                )
             end
+        },
+        {
+            -- A value a reached block reads stays live though a block no
+            -- branch reaches reads it too. The two `and not spread` tests
+            -- merge into one, which leaves the other unreached: its use was
+            -- once taken off a count it never added to, `spread` was
+            -- dropped, and the test read whatever its slot held
+            -- (guestcatalog.valid in spill mode).
+            name = "unreachedreader",
+            text = [[
+function %unreached(i64, i64, i64) -> i64 tail {
+block0(v0: i64, v1: i64, v2: i64):
+    v3 = iconst.i64 1
+    v4 = icmp eq v0, v3
+    v5 = icmp eq v1, v3
+    brif v5, block1(), block2()
+block1():
+    v6 = icmp ult v2, v3
+    v20 = iconst.i8 0
+    brif v6, block3(), block4(v20)
+block2():
+    v7 = icmp ne v2, v3
+    v21 = iconst.i8 0
+    brif v7, block5(), block6(v21)
+block3():
+    v8 = iconst.i8 0
+    v9 = icmp eq v4, v8
+    jump block4(v9)
+block4(v10: i8):
+    brif v10, block7(), block8()
+block5():
+    v11 = iconst.i8 0
+    v12 = icmp eq v4, v11
+    jump block6(v12)
+block6(v13: i8):
+    brif v13, block9(), block10()
+block7():
+    v14 = iconst.i64 0
+    return v14
+block8():
+    jump block11()
+block9():
+    v15 = iconst.i64 0
+    return v15
+block10():
+    jump block11()
+block11():
+    v16 = iconst.i64 1
+    return v16
+}
+]],
+            runs = {
+                {args = {0, 1, 0}, result = 0},
+                {args = {1, 1, 0}, result = 1},
+                {args = {0, 1, 5}, result = 1},
+                {args = {0, 0, 5}, result = 0},
+                {args = {1, 0, 5}, result = 1},
+                {args = {0, 0, 1}, result = 1}
+            }
         },
         {
             -- LR is stored once however many calls follow, and loaded again

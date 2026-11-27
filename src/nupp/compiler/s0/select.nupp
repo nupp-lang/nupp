@@ -364,7 +364,8 @@ local function prepare(
     end
     -- Operations without effects whose results nothing reads, which
     -- simplification leaves behind (allocate.simplify), are not selected.
-    -- Uses of their operands do not count.
+    -- Uses of their operands do not count; one no branch reaches was never
+    -- counted, so dropping it takes nothing off.
     local dead: {[integer]: boolean} = {}
     local changed = true
     while changed do
@@ -374,7 +375,7 @@ local function prepare(
             local pure = op <= IMUL or op >= UMULHI and op <= SELECT or op >= IREDUCE and op <= STACK_ADDR
             if pure and not dead[at] and result ~= 0 and f.result2[at] == 0 and uses[result] == 0 then
                 dead[at], changed = true, true
-                for p = colFirstArg[at], colFirstArg[at] + f.nargs[at] - 1 do
+                for p = colFirstArg[at], reaching[at] and colFirstArg[at] + f.nargs[at] - 1 or colFirstArg[at] - 1 do
                     uses[colArgs[p]] = uses[colArgs[p]] - 1
                 end
             end
