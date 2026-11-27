@@ -2897,6 +2897,28 @@ function M.admissionTestsWhatProofLeaves()
     testAssert.eq(run(alias .. "local function of(): Small\n    return types.admit(7)\nend\nreturn of()", "admit"), 7)
 end
 
+-- A refused admission is raised as `error(message, 2)` raises it: at the call
+-- of the function holding the admission, on every runtime.
+function M.aRefusedAdmissionNamesItsCaller()
+    local problem = run(
+        table.concat(
+            {
+                "local type Small = types.range(integer, 0, 10)",
+                "local function of(v: integer): Small",
+                "    return types.admit(v)",
+                "end",
+                "local ok, problem = pcall(function(): nil",
+                "    of(11)",
+                "end)",
+                "return tostring(problem)",
+            },
+            "\n"
+        ),
+        "admission-caller"
+    )
+    testAssert.eq(problem, "admission-caller.nupp:6: value is not established as Small")
+end
+
 function M.admissionUsesTheTypesBindingAndRejectsRetiredNames()
     clean(
         [[

@@ -815,13 +815,19 @@ local function admission(ctx: any, node: any): integer?
         ctx.release(subject)
         return nil
     end
-    local message = ctx.emit(
-        node,
-        "K",
-        {pool(ctx, "str", "value is not established as " .. tostring(node.admitName))},
-        "tagged"
-    )
-    landed(ctx, node, ctx.emit(node, "LibCall", {corelibrary.id("ASSERT"), admitted, message}, "tagged"))
+    -- Refused as main's `error(message, 2)` refuses it: at the position of
+    -- the call of the function the admission is in.
+    local refused = ctx.emit(node, "Not", {admitted}, "tagged")
+    ctx.when(node, refused, function(c: any, site: any): nil
+        local message = c.emit(
+            site,
+            "K",
+            {pool(c, "str", "value is not established as " .. tostring(node.admitName))},
+            "tagged"
+        )
+        local level = c.emit(site, "K", {pool(c, "int64", "2")}, "tagged")
+        landed(c, site, c.emit(site, "LibCall", {corelibrary.id("ERROR"), message, level}, "tagged"))
+    end)
     if ctx.block == nil then
         ctx.release(subject)
         return nil
