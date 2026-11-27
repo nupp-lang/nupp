@@ -124,9 +124,16 @@ export function install(c: state.Checker): Intrinsic
         -- `lookupEntry`, the one place a read is recorded, so the `local ffi =
         -- require("ffi")` the call depends on looked unread and `unused-binding` said
         -- to delete it. Codegen emits that binding, so taking the advice left the
-        -- program indexing a nil global. Resolve the name for its own sake.
+        -- program indexing a nil global. Resolve the name for its own sake. A
+        -- local of that name is read as any local is: a lowering reads what the
+        -- token was resolved to, and one left unresolved read the global `ffi`,
+        -- nil on the native core, in place of the local `ffi` the chunk had.
         if baseName == "ffi" then
-            c.lookupEntry(baseName)
+            local callee: any = (node as any).obj
+            local base: any = callee and callee.kind == "dotIndex" and callee.obj or nil
+            if c.lookupEntry(baseName) and base and base.kind == "name" then
+                c.infer(base)
+            end
         end
 
         if not typeArg and baseName == "ffi" and operators.ffiTypeFirst[memberName] then

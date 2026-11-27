@@ -326,16 +326,16 @@ local struct Row
 end
 export function entry(): ctype<Row> return ffi.typeof<Row>() end]]
     }
+    -- Each reads the local `ffi` its require bound, a module the program does
+    -- not carry.
     local missing = "unresolved executable reference required checked module ffi (not carried)"
-    local unresolved = "unresolved executable reference ffi at "
-    local failures = {missing, missing, unresolved, unresolved, unresolved, missing}
     for index, body in ipairs(bodies) do
         local module = fixture(body)
         assert(#projection.imports(module.parsed.root) == 0)
         local problem = refused(function()
             validated(module)
         end)
-        assert(problem:find(failures[index], 1, true), "control " .. index .. ": " .. problem)
+        assert(problem:find(missing, 1, true), "control " .. index .. ": " .. problem)
     end
 end
 
