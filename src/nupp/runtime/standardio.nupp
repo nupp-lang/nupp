@@ -382,8 +382,13 @@ local function decorateFile(file: any): any
     return file
 end
 
+-- Whether files are a page's storage: decided once, as the program starts
+-- on its host, so a stand-in for a page host that a program installs later
+-- does not move the files of a compiler running in the same process.
+const BROWSER_FILES = rawget(_G, "__nuppBrowser") ~= nil
+
 local function openFile(path: any, mode: any): ...any
-    if rawget(_G, "__nuppBrowser") ~= nil then
+    if BROWSER_FILES then
         return portableFileImplementation("io.internal.portablefile").open(path, mode)
     end
     local file, reason, code = luaOpen(filename(path), mode)
@@ -395,7 +400,7 @@ local function fileLines(path: any, ...: any): ...any
     if path == nil and processInput ~= nil then
         return processInput:lines(...)
     end
-    if rawget(_G, "__nuppBrowser") ~= nil and path ~= nil then
+    if BROWSER_FILES and path ~= nil then
         local file, reason = openFile(path, "r")
         if file == nil then
             error(reason, 2)

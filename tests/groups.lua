@@ -953,9 +953,6 @@ stdlibtest/closedBufferReleasesItsAllocationWhileMetadataSurvives
 requires("vm", "a module required again after its package.loaded entry is cleared; the core starts an image module once and keeps no package.loaded entry for it", [[
 stdlibtest/theJsonModuleLoadsItsNuppProviderOnRequire
 ]])
-requires("vm", "a browser host stand-in (`__nuppBrowser`) set in the test process: on the core the module is compiled in that process, and io.open then serves the compiler page storage", [[
-uritest/browserHostUrlIsReadBack
-]])
 requires("vm", "a cdef function's out parameters: the core's foreign call has no out-pointer kind and answers one value", [[
 ownershiptest/cdefOwnedOutputsBecomeLuaReturns
 ]])
