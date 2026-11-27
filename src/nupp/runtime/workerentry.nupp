@@ -8,13 +8,21 @@ own entry never runs in a worker.
 a worker's, in a program that carries it, which every program reaching
 `nupp.runtime.workerlanes` does. Anywhere else its body does nothing, and it
 runs at most once in an instance.
+
+Its request may move channel endpoints, arrays and byte regions to it, and
+its reply carry arrays and regions back (`nupp.runtime.provider.corechannels`).
+The endpoints the worker still holds close as it ends, before its parent
+learns it has.
 ]]
 module nupp.runtime.workerentry
 
 local lanes = require("nupp.runtime.workerlanes")
+local channels = require("nupp.runtime.provider.corechannels")
 
 local request = lanes.requested()
 if request ~= nil and rawget(_G, "__nuppWorkerEntered") == nil then
     rawset(_G, "__nuppWorkerEntered", true)
-    lanes.reply(lanes.serve(request as string))
+    local reply = lanes.serve(request as string, channels.REQUEST, channels.MESSAGE)
+    channels.closeinstance()
+    lanes.reply(reply)
 end

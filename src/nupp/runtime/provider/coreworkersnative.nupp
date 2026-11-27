@@ -1,0 +1,51 @@
+@!internal
+--[[
+`nupp.workers.native` on the native core (`nupp.compiler.vm.graphcalls`' core
+modules): the few of the VM's worker primitives that a program reaches past
+the providers, answered from the core's channel provider
+(`nupp.runtime.provider.corechannels`). An endpoint's handle is its
+identity in the bridge, and a pending message is the bytes it queues as.
+]]
+module nupp.runtime.provider.coreworkersnative
+
+local channels = require("nupp.runtime.provider.corechannels")
+
+--- 0 when an operation on endpoint `handle` costing `cost` would not wait,
+--- 1 when it would, or a negated error number.
+export function endpointReady(handle: integer, cost: integer): integer
+    return channels.ready(handle, cost)
+end
+
+--- 1 for an open sender, 0 for an open receiver, -1 for anything else.
+export function endpointDirection(handle: any): integer
+    if type(handle) ~= "number" then
+        return -1
+    end
+
+    return channels.direction(handle as integer)
+end
+
+--- `value` as a message, which moves the owners it holds.
+export function messagePrepare(value: any): any
+    return channels.prepare(value)
+end
+
+--- The value a pending message carries, made again here.
+export function messageValue(pending: any): any
+    return channels.received((pending as channels.Pending).bytes)
+end
+
+--- The bytes a pending message queues as.
+export function messageSize(pending: any): integer?
+    return (pending as channels.Pending).cost
+end
+
+--- Drops a pending message: what it carries is bytes, which nothing else
+--- holds.
+export function messageClose(_: any): nil
+end
+
+--- Whether `value` is a fixed-width array.
+export function isArray(value: any): boolean
+    return channels.isarray(value)
+end

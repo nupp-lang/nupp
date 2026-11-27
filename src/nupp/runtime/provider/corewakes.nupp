@@ -1,0 +1,143 @@
+@!internal
+--[[
+One reactor read on this instance's wake descriptor
+([](nupp.runtime.workerlanes) `wakedescriptor`), shared by everything on the
+core that waits for another instance: the worker provider waiting for a
+worker to end, and channel waits for a send, a receive or a close.
+
+A byte arrives on the descriptor when a worker this instance started ends, a
+channel this instance subscribed to changes, or, in a worker, its parent asks
+it to stop. Two reads of the one descriptor would split its bytes between
+them, so there is one, kept while anything waits: each wake empties the
+descriptor, then tells every listener and wakes every parked waiter, which
+look again at what they wait for. A waiter subscribes to what it waits for
+before it looks and parks, so no change between the look and the park is
+lost.
+
+Where the platform has no wake descriptor (Windows), a park sleeps a
+millisecond instead: a poll, which is what the VM's provider does there too.
+]]
+module nupp.runtime.provider.corewakes
+
+local lanes = require("nupp.runtime.workerlanes")
+local reactor = require("nupp.runtime.reactor")
+local scheduler = require("nupp.runtime.scheduler")
+
+-- How many bytes one read of the wake descriptor takes.
+const WAKE_READ = 64
+
+-- How long a park sleeps where the platform has no wake descriptor.
+const POLL_MS = 1
+
+-- This instance's wake descriptor, -1 where there is none, nil before it is
+-- asked for; and the reactor read waiting on it, while anything waits.
+local wakes: integer? = nil
+local reading: integer? = nil
+
+-- What is told of every wake, while its `active` answers true.
+local type Listener = {
+    active: function(): boolean,
+    woken: function(): nil
+}
+
+local listeners: {Listener} = {}
+
+-- The waiters parked until the next wake.
+local waiters: {any} = {}
+
+--- This instance's wake descriptor, or -1 where the platform has none.
+export function descriptor(): integer
+    if wakes == nil then
+        local found = lanes.wakedescriptor()
+        if found >= 0 then
+            reactor.watch(found)
+        end
+        wakes = found
+    end
+
+    return wakes as integer
+end
+
+local function wanted(): boolean
+    if #waiters > 0 then
+        return true
+    end
+    for _, listener in ipairs(listeners) do
+        if listener.active() then
+            return true
+        end
+    end
+
+    return false
+end
+
+local arm: function(): nil
+
+local function woken(_: reactor.Completion): nil
+    reading = nil
+    lanes.drainwakes()
+    for _, listener in ipairs(listeners) do
+        listener.woken()
+    end
+    local parked = waiters
+    waiters = {}
+    for _, waiter in ipairs(parked) do
+        scheduler.wakewaiter(waiter)
+    end
+    arm()
+end
+
+-- Keeps the read while anything waits, and drops it once nothing does, so
+-- a pending read never holds an instance that has nothing left to wait for.
+arm = function(): nil
+    if not wanted() then
+        if reading ~= nil then
+            reactor.cancel(reading as integer)
+            reading = nil
+        end
+        return
+    end
+    if reading == nil and descriptor() >= 0 then
+        reading = reactor.submit(reactor.reading(descriptor(), WAKE_READ), woken)
+    end
+end
+
+--- Has every wake call `woken` while `active` answers true. `rearm` is to
+--- be called when `active` may have turned true.
+export function listen(active: function(): boolean, onwake: function(): nil): nil
+    listeners[#listeners + 1] = {active = active, woken = onwake}
+end
+
+--- Keeps the read while a listener is active, or drops it once none is.
+export function rearm(): nil
+    arm()
+end
+
+--- Parks the calling task until the next wake. A cancelled task raises its
+--- cancellation here, unless `shielded`.
+export function park(shielded: boolean, operation: string): nil
+    if descriptor() < 0 then
+        scheduler.pause(POLL_MS, shielded)
+        return
+    end
+    local armed: any = nil
+    local parked, problem = pcall(
+        scheduler.waitfor,
+        function(waiter: any): nil
+            armed = waiter
+            waiters[#waiters + 1] = waiter
+            arm()
+        end,
+        shielded,
+        operation
+    )
+    for index = #waiters, 1, -1 do
+        if waiters[index] == armed then
+            table.remove(waiters, index)
+        end
+    end
+    arm()
+    if not parked then
+        error(problem, 0)
+    end
+end

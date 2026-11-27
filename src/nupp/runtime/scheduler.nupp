@@ -1260,16 +1260,20 @@ ScopeMethods.channel = function(scope: any, messages: integer, bytes: integer): 
 end
 
 -- Settles the worker tasks of a scope whose children have all settled:
--- a cancelled owner cancels them first.
+-- a cancelled owner cancels them first. Then its channels close, whether
+-- or not it started any worker task.
 local function closeWorkers(scope: any, record: any): nil
     local workers = scope.workerScope
-    if workers == nil then
+    if workers == nil and scope._channels == nil then
         return
     end
-    if record ~= nil and record.requested and scope.cancellation == nil then
+    if workers ~= nil and record ~= nil and record.requested and scope.cancellation == nil then
         cancelscope(scope, record.cancelled.reason, false)
     end
-    local closed, problem = pcall(workers.close, workers)
+    local closed: boolean, problem: any = true, nil
+    if workers ~= nil then
+        closed, problem = pcall(workers.close, workers)
+    end
     local provider = workersProvider()
     if provider.closechannels ~= nil then
         local released, releaseProblem = pcall(provider.closechannels, scope)

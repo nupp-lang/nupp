@@ -1,0 +1,595 @@
+@!internal
+--[[
+The native core's channel provider: `nupp.runtime.provider.channels` on the
+core (`nupp.compiler.vm.graphcalls`' core modules), over the bridge's
+channels (native/corebridge/channel.h).
+
+A channel is a bounded queue of copied messages in the bridge, which every
+instance of the process reaches by its endpoints' identities, so an endpoint
+moves to a worker as its identity: the instance that moved it holds a closed
+wrapper, the worker a new one. A message is its value in the wire form of
+`nupp.workers.internal.valuecodec`, costing its bytes plus whatever its
+attachments hold besides, which the channel's byte bound counts.
+
+A wait is a subscription to the channel and a park on the instance's wake
+descriptor (`nupp.runtime.provider.corewakes`), never a poll: the bridge
+signals the descriptor once the channel changes.
+
+Values that are not data cross as attachments of the wire form:
+
+- A fixed-width array of scalars crosses as a copy of its elements, and the
+  sending owner is invalidated as it is written: an accepted move transfers
+  the elements once, and a refused one answers a new owner of the same
+  elements. Off-heap backing that a move could hand over without the copy
+  is a later optimization.
+- A byte region (`bytes.SharedBytes`) crosses as a copy of its bytes, and
+  costs its whole backing, as the VM's shared block does. The core's block is
+  a string on the sending instance's heap, which another instance's collector
+  knows nothing of, so a region cannot be shared across instances by
+  reference: it is copied at the boundary.
+- A channel endpoint crosses only as a worker task's argument, which moves
+  it; a channel message or a worker's result holding one is refused.
+
+The endpoints an instance holds and has not moved close when its worker ends
+(`closeinstance`), as the VM's close with the worker that held them. One
+nothing closes, and whose scope never closes, stays open until the process
+ends: the core collects no wrapper into a close.
+]]
+module nupp.runtime.provider.corechannels
+
+local valuecodec = require("nupp.workers.internal.valuecodec")
+local contract = require("nupp.workers.internal.channeltypes")
+local wakes = require("nupp.runtime.provider.corewakes")
+local scheduler = require("nupp.runtime.scheduler")
+const span = require("bytes.span")
+const storage = require("nupp.runtime.storage")
+
+cdef function nupp_channel_create(messages: uint64, bytes: uint64): int64
+cdef function nupp_channel_direction(endpoint: uint64): int64
+cdef function nupp_channel_send(
+    endpoint: uint64,
+    borrows data: const uint8* countedBy(bytes),
+    bytes: uint64,
+    cost: uint64
+): int64
+cdef function nupp_channel_ready(endpoint: uint64, cost: uint64): int64
+cdef function nupp_channel_peek(endpoint: uint64): int64
+cdef function nupp_channel_take(endpoint: uint64, borrows buffer: uint8* countedBy(room), room: uint64): int64
+cdef function nupp_channel_subscribe(endpoint: uint64): int64
+cdef function nupp_channel_close(endpoint: uint64): int64
+cdef function nupp_channel_release(endpoint: uint64): int64
+
+-- What nupp_channel_send answers.
+const SENT = 0
+const FULL = 1
+const CLOSED = 2
+const TOO_LARGE = 3
+
+-- The negated error numbers the bridge answers that a caller tells apart:
+-- a receive from an empty channel whose sender has closed (EPIPE), and an
+-- endpoint that is not open (EBADF). Both are the same on every platform the
+-- core builds for, where EAGAIN, an empty channel, is not.
+const ENDED = -32
+const UNKNOWN = -9
+
+-- An endpoint is its channel's key times this, plus one for the sender.
+const ENDPOINTS = 2
+
+-- The direction digits an endpoint crosses with.
+const SENDING = 1
+const RECEIVING = 0
+
+-- What an attachment holds besides its bytes when it carries an owner, as
+-- the VM counts an allocation's header.
+const OWNER_COST = 24
+
+local INVALID = "nupp: invalid, closed, or moved channel endpoint"
+
+-- Each wrapper this instance made, by wrapper. A table nothing here made is
+-- no endpoint, whatever it holds.
+local endpoints: {[any]: any} = setmetatable({}, {__mode = "k"})
+
+-- The endpoints this instance holds and has neither closed nor moved, by
+-- identity.
+local held: {[integer]: any} = {}
+
+local senderMT = {__index = contract.Sender}
+local receiverMT = {__index = contract.Receiver}
+
+local checkpoint = scheduler.functions["coroutine.checkpoint"] as function(): nil
+
+-- How many owners writing attachments has moved, which tells a refused
+-- send whether its value is still the sender's.
+local moves: integer = 0
+
+local function live(value: any): boolean
+    return not value.closed
+        and not (value.owner ~= nil and value.owner._resourcesClosed)
+        and nupp_channel_direction(value.handle) >= 0
+end
+
+local function state(endpoint: any, direction: string): any
+    local found = endpoints[endpoint]
+    if found == nil or found.direction ~= direction or not live(found) then
+        error(INVALID, 3)
+    end
+
+    return found
+end
+
+----------------------------------------------------------------------------
+-- Attachments
+----------------------------------------------------------------------------
+
+-- The scalar kinds of the core's storage (nupp.runtime.provider.heapstorage),
+-- by kind code: an array of any of them crosses.
+local SCALARS: {string} = {"uint8", "int8", "uint16", "int16", "uint32", "int32", "uint64", "int64", "float", "number"}
+
+local function arrayLike(value: any): boolean
+    return type(rawget(value, "storagekind")) == "string"
+        and type(rawget(value, "count")) == "number"
+        and type(rawget(value, "closed")) == "boolean"
+end
+
+local function regionLike(value: any): boolean
+    local handle = rawget(value, "_handle")
+
+    return type(handle) == "table"
+        and type(rawget(handle, "data")) == "string"
+        and type(rawget(value, "_first")) == "number"
+        and type(rawget(value, "_length")) == "number"
+end
+
+-- The kind `value` crosses as: an array, a byte region or an endpoint.
+local function kind(value: any): string?
+    if type(value) ~= "table" then
+        return nil
+    end
+    if endpoints[value] ~= nil then
+        return "endpoint"
+    end
+    local metatable = getmetatable(value)
+    if metatable == nil then
+        return nil
+    end
+    if arrayLike(value) and metatable == (_G.require("nupp.array") as any).__arrayMetatable then
+        return "array"
+    end
+    if regionLike(value) then
+        return "bytes"
+    end
+
+    return nil
+end
+
+-- The scalar name of `array`'s elements, or nil when they are not scalars.
+local function scalarOf(array: any): string?
+    if rawget(array, "storagekind") ~= "packed" then
+        return nil
+    end
+    local pointer = rawget(array, "pointer")
+    if pointer == nil then
+        return nil
+    end
+    local code = storage.descriptor(pointer).kind
+
+    return type(code) == "number" and SCALARS[code as integer] or nil
+end
+
+local function arrayRefusal(value: any, path: string): string?
+    if rawget(value, "closed") then
+        return ("%s is a closed array"):format(path)
+    elseif scalarOf(value) == nil then
+        return ("%s is an array whose elements cannot cross to another instance of the core"):format(path)
+    end
+
+    return nil
+end
+
+local function writeArray(value: any): (string, integer)
+    local name = scalarOf(value) as string
+    local count = rawget(value, "count") as integer
+    local pointer = rawget(value, "pointer")
+    local width = storage.descriptor(pointer).size as integer
+    local data = storage.string(pointer, count * width)
+    -- The sending owner is invalidated as its elements are written: the
+    -- copy is the only owner from here on.
+    local arrays: any = _G.require("nupp.array")
+    arrays.destroyarray(value)
+    moves = moves + 1
+
+    return ("%s:%d:"):format(name, count) .. data, OWNER_COST
+end
+
+local function readArray(bytes: string): any
+    local name, count, first = bytes:match("^(%w+):(%d+):()")
+    if name == nil then
+        error("nupp: a worker message is malformed", 0)
+    end
+    local data = bytes:sub(first as integer)
+    local arrays: any = _G.require("nupp.array")
+    local made = arrays.alloc(storage.scalar(name as string), tonumber(count) as integer)
+    if #data > 0 then
+        storage.copy(rawget(made, "pointer"), data, #data)
+    end
+
+    return made
+end
+
+local function writeRegion(value: any): (string, integer)
+    local handle = rawget(value, "_handle")
+    local first = rawget(value, "_first") as integer
+    local data = rawget(handle, "data") as string
+
+    return data:sub(first, first + (rawget(value, "_length") as integer) - 1), #data + OWNER_COST
+end
+
+local function readRegion(bytes: string): any
+    return (_G.require("nupp.runtime.provider.coresharedbytes") as any).SharedBytes.copy(bytes)
+end
+
+local function claimed(value: any): (integer, integer)
+    value.closed = true
+    moves = moves + 1
+    held[value.handle as integer] = nil
+
+    return value.handle as integer, value.direction == "sender" and SENDING or RECEIVING
+end
+
+local wrap: function(owner: any, handle: integer, direction: string): any
+
+local function readEndpoint(bytes: string): any
+    local handle, direction = bytes:match("^(%d+):(%d)$")
+    if handle == nil or direction == nil then
+        error("nupp: invalid transferred channel endpoint", 0)
+    end
+    local identity = tonumber(handle) as integer
+    local digit = tonumber(direction) as integer
+    if nupp_channel_direction(identity) ~= digit then
+        error("nupp: invalid transferred channel endpoint", 0)
+    end
+
+    return wrap(nil, identity, digit == SENDING and "sender" or "receiver")
+end
+
+-- The attachments of a worker's request, which may move endpoints, or of a
+-- channel message or a worker's reply, which may not.
+local function attachments(moving: boolean): valuecodec.Attachments
+    return {
+        kind = kind,
+        refusal = function(value: any, attached: string, path: string): string?
+            if attached == "array" then
+                return arrayRefusal(value, path)
+            elseif attached == "endpoint" then
+                if not moving then
+                    return ("%s is a channel endpoint, which crosses only as a worker task's argument"):format(path)
+                end
+                if not live(endpoints[value]) then
+                    return ("%s is an invalid, closed, or moved channel endpoint"):format(path)
+                end
+            end
+
+            return nil
+        end,
+        write = function(value: any, attached: string): (string, integer)
+            if attached == "array" then
+                return writeArray(value)
+            elseif attached == "bytes" then
+                return writeRegion(value)
+            end
+            local handle, direction = claimed(endpoints[value])
+
+            return ("%d:%d"):format(handle, direction), 0
+        end,
+        read = function(attached: string, bytes: string): any
+            if attached == "array" then
+                return readArray(bytes)
+            elseif attached == "bytes" then
+                return readRegion(bytes)
+            elseif attached == "endpoint" and moving then
+                return readEndpoint(bytes)
+            end
+            error("nupp: a worker message is malformed", 0)
+        end
+    }
+end
+
+--- What a worker's request carries besides data: arrays, byte regions and
+--- the endpoints it moves.
+export const REQUEST: valuecodec.Attachments = attachments(true)
+
+--- What a channel message or a worker's reply carries besides data: arrays
+--- and byte regions.
+export const MESSAGE: valuecodec.Attachments = attachments(false)
+
+----------------------------------------------------------------------------
+-- Messages
+----------------------------------------------------------------------------
+
+--- A message, as it is queued: its bytes, what it costs, and whether
+--- writing it moved an owner.
+export type Pending = {
+    bytes: string,
+    cost: integer,
+    moved: boolean
+}
+
+--- Writes `value` as a message, moving the owners it holds.
+--- @raises string where it holds a value no copy could reproduce
+export function prepare(value: any): Pending
+    local packed: valuecodec.Packed = {values = {value}, count = 1}
+    local transfer: valuecodec.TransferState = {seen = {}, records = nil, addresses = nil, attachments = MESSAGE}
+    local rejected = valuecodec.unsendable(packed.values, "message", 0, transfer)
+    if rejected ~= nil then
+        error("nupp: cannot send this channel message: " .. rejected, 0)
+    end
+    local before = moves
+    local bytes, extra = valuecodec.encodecounted(packed, MESSAGE)
+
+    return {bytes = bytes, cost = #bytes + extra, moved = moves ~= before}
+end
+
+--- The value message `bytes` carries, made again in this instance.
+export function received(bytes: string): any
+    local packed = valuecodec.decode(bytes, MESSAGE)
+    if packed.count ~= 1 then
+        error("nupp: invalid channel message", 2)
+    end
+
+    return packed.values[1]
+end
+
+local function failed(status: integer): nil
+    if status == TOO_LARGE then
+        error("nupp: channel payload exceeds its byte limit", 3)
+    end
+    error(INVALID, 3)
+end
+
+-- Waits until an operation on `owner` that `cost` would not wait: a send of
+-- that cost, or with no cost on a receiver, a receive. Subscribing first
+-- means a change after the look still wakes this instance.
+local function wait(owner: any, cost: integer): nil
+    nupp_channel_subscribe(owner.handle)
+    if nupp_channel_ready(owner.handle, cost) ~= 1 then
+        return
+    end
+    wakes.park(false, "worker channel")
+end
+
+-- Drops the owners `value` holds: an owned payload transfers even where
+-- its send raises.
+local dropped: function(value: any): nil
+
+local function offer(owner: any, pending: Pending): integer
+    local status = nupp_channel_send(owner.handle, span.fromstring(pending.bytes), pending.cost)
+    if status ~= SENT and status ~= FULL and status ~= CLOSED then
+        failed(status as integer)
+    end
+
+    return status as integer
+end
+
+local function trySend(endpoint: any, value: any): (string, any)
+    local ok, status, unsent = pcall(function(): (string, any)
+        local owner = state(endpoint, "sender")
+        local pending = prepare(value)
+        local result = offer(owner, pending)
+        if result == SENT then
+            return "sent", nil
+        end
+        -- A refused move answers a new owner of what the old one held.
+        local kept = pending.moved and received(pending.bytes) or value
+
+        return result == FULL and "full" or "closed", kept
+    end)
+    if not ok then
+        dropped(value)
+        error(status, 0)
+    end
+
+    return status as string, unsent
+end
+
+local function send(endpoint: any, value: any): nil
+    local ok, problem = pcall(function(): nil
+        local owner = state(endpoint, "sender")
+        local pending = prepare(value)
+        while true do
+            checkpoint()
+            local status = offer(owner, pending)
+            if status == SENT then
+                return
+            elseif status == CLOSED then
+                error("nupp: channel receiver is closed", 0)
+            end
+            wait(owner, pending.cost)
+            state(endpoint, "sender")
+        end
+    end)
+    if not ok then
+        dropped(value)
+        error(problem, 0)
+    end
+end
+
+local function tryReceive(endpoint: any): (string, any)
+    local owner = state(endpoint, "receiver")
+    local size = nupp_channel_peek(owner.handle)
+    if size == ENDED then
+        return "closed", nil
+    elseif size == UNKNOWN then
+        failed(UNKNOWN)
+    elseif size < 0 then
+        return "empty", nil
+    end
+    local count = size as integer
+    local buffer = storage.allocateBytes(count)
+    local taken: int64 = -1
+    do
+        taken = nupp_channel_take(owner.handle, span.writecarray(buffer, count))
+    end
+    if taken ~= count then
+        failed(UNKNOWN)
+    end
+
+    return "value", received(storage.string(buffer, count))
+end
+
+local function receive(endpoint: any): (string, any)
+    local owner = state(endpoint, "receiver")
+    while true do
+        checkpoint()
+        local status, message = tryReceive(endpoint)
+        if status ~= "empty" then
+            return status, message
+        end
+        wait(owner, 0)
+    end
+end
+
+local function close(value: any): nil
+    if not value.closed then
+        value.closed = true
+        held[value.handle as integer] = nil
+        nupp_channel_close(value.handle)
+    end
+end
+
+wrap = function(owner: any, handle: integer, direction: string): any
+    local value = {handle = handle, direction = direction, closed = false, owner = owner}
+    local endpoint: any
+    if direction == "sender" then
+        endpoint = setmetatable({_state = value, _close = close, send = send, trysend = trySend}, senderMT)
+    else
+        endpoint = setmetatable(
+            {_state = value, _close = close, receive = receive, tryreceive = tryReceive},
+            receiverMT
+        )
+    end
+    endpoints[endpoint] = value
+    held[handle] = value
+
+    return endpoint
+end
+
+----------------------------------------------------------------------------
+-- The provider
+----------------------------------------------------------------------------
+
+--- A channel of `owner`, a scope, holding at most `messages` messages whose
+--- costs add up to at most `bytes`: its sender and its receiver.
+export function create(owner: any, messages: integer, bytes: integer): (any, any)
+    if owner._resourcesClosed then
+        error("nupp: cannot create a channel in a closed scope", 2)
+    end
+    if type(messages) ~= "number"
+        or messages % 1 ~= 0
+        or messages < 1
+        or type(bytes) ~= "number"
+        or bytes % 1 ~= 0
+        or bytes < 1
+    then
+        error("nupp: a channel's message and byte bounds must be positive integers", 2)
+    end
+    local key = nupp_channel_create(messages, bytes)
+    if key <= 0 then
+        error("nupp: cannot create a channel: " .. tostring(key), 2)
+    end
+    local receiving = (key as integer) * ENDPOINTS
+    if owner._channels == nil then
+        owner._channels = {}
+    end
+    owner._channels[#owner._channels + 1] = receiving
+
+    return wrap(owner, receiving + 1, "sender"), wrap(owner, receiving, "receiver")
+end
+
+--- Closes both endpoints of every channel `owner` made, whichever instance
+--- holds them; what they still queue is discarded once.
+export function closeScope(borrows owner: any): nil
+    for _, anchor in ipairs(owner._channels or {}) do
+        nupp_channel_release(anchor)
+    end
+    owner._channels = nil
+    owner._resourcesClosed = true
+end
+
+--- Whether `endpoint` is one: its direction, the scope it belongs to, and
+--- whether it is still open here.
+export function identify(endpoint: any): (string?, any, boolean)
+    local value = endpoints[endpoint]
+    if value == nil then
+        return nil, nil, false
+    end
+
+    return value.direction, value.owner, live(value)
+end
+
+export function contains(...: any): boolean
+    for index = 1, select("#", ...) do
+        if endpoints[(select(index, ...))] ~= nil then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- Closes the endpoints and destroys the arrays `value` holds, `depth`
+--- tables down.
+export function cleanup(value: any, depth: integer): nil
+    if type(value) ~= "table" or depth > 33 then
+        return
+    end
+    local found = endpoints[value]
+    if found ~= nil then
+        close(found)
+        return
+    end
+    local attached = kind(value)
+    if attached == "array" then
+        if not rawget(value, "closed") then
+            local arrays: any = _G.require("nupp.array")
+            arrays.destroyarray(value)
+        end
+        return
+    elseif attached ~= nil then
+        return
+    end
+    for key, item in next, value as {[any]: any} do
+        cleanup(key, depth + 1)
+        cleanup(item, depth + 1)
+    end
+end
+
+dropped = function(value: any): nil
+    cleanup(value, 0)
+end
+
+--- Closes every endpoint this instance holds: a worker's, as it ends.
+export function closeinstance(): nil
+    local open: {any} = {}
+    for _, value in pairs(held) do
+        open[#open + 1] = value
+    end
+    for _, value in ipairs(open) do
+        close(value)
+    end
+end
+
+--- Whether `endpoint` would wait for an operation costing `cost`: 1 when
+--- it would, 0 when it would not, or a negated error number.
+export function ready(handle: integer, cost: integer): integer
+    return nupp_channel_ready(handle, cost) as integer
+end
+
+--- Whether `value` is a fixed-width array.
+export function isarray(value: any): boolean
+    return kind(value) == "array"
+end
+
+--- Whether `handle` is an open sender (1), receiver (0), or neither (-1).
+export function direction(handle: integer): integer
+    return nupp_channel_direction(handle) as integer
+end
