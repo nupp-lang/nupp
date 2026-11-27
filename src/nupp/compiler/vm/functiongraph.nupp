@@ -982,7 +982,20 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
 
     transfer = function(node: any, owner: any): nil
         local moved = cleanup.move(owner)
-        local entry = need(cleanupOwners[moved.owner or moved], "transfer lacks a registered checked owner")
+        local key = moved.owner or moved
+        local entry = cleanupOwners[key]
+        if entry == nil then
+            -- Say which owner, and where it is moved, since a stale checked
+            -- owner and a missing registration read alike.
+            local token = key.token or cst.firstToken(key) or cst.firstToken(node)
+            local name = key.name or key.kind or (token and token.text)
+            need(
+                false,
+                "transfer lacks a registered checked owner: " .. tostring(
+                    name
+                ) .. " at " .. tostring(token and token.line) .. ":" .. tostring(token and token.col)
+            )
+        end
         if moved.field then
             local clear = need(profile.clearOwnedField, "optional owned field transfer is unsupported")
             context()
