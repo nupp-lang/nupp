@@ -298,19 +298,23 @@ end
 -- its text), else the refusal the host kept for it, else what the compiler on the core
 -- makes of it, as a module instance for `module`; or nil and why it does not compile. A
 -- require supplies the module's name when the source declares none. A file's Unix exec
--- line is skipped, as Lua skips it.
+-- line is skipped, as Lua skips it. A `sandboxed` chunk, which `load` was
+-- given an environment for, reads every global from it, so it is compiled
+-- for that alone: no chunk kept for the same text stands in for it, and it is
+-- not kept for one that has none.
 local function compiled(
     text: string,
     chunkname: string,
     path: string?,
     module: boolean,
-    requiredName: string?
+    requiredName: string?,
+    sandboxed: boolean?
 ): (string?, string?)
     if text:byte(1) == BINARY then
         return text, nil
     end
     local key = path and keptname(path)
-    local kept = chunkfiles.lookup(key, text)
+    local kept = not sandboxed and chunkfiles.lookup(key, text) or nil
     if kept ~= nil then
         return kept, nil
     end
@@ -334,14 +338,15 @@ local function compiled(
     local bytes, problem = compile.compile(
         path and chunkfiles.execLineSkipped(text) or text,
         chunkid(chunkname),
-        chunkname
+        chunkname,
+        sandboxed == true
     )
     -- A Lua chunk reads nothing but its text, so the next process may load
     -- this one in its place (chunkfiles.CACHE_VARIABLE): a file's, or text
     -- named as a file is ("@" and a name), as a program's carried Lua source
     -- is. A module instance's check reads its imports too, and other text a
     -- program made as it ran is seldom made again: both compile each time.
-    if bytes ~= nil and (key ~= nil or chunkname:sub(1, 1) == "@") then
+    if bytes ~= nil and not sandboxed and (key ~= nil or chunkname:sub(1, 1) == "@") then
         chunkfiles.keep(key, text, bytes as string)
     end
 
@@ -371,7 +376,7 @@ local function loaded(chunk: any, name: string?, mode: string?, env: table?, pat
                 return value
             end, nil
         end
-        local bytes, problem = compiled(text, chunkname, path, false)
+        local bytes, problem = compiled(text, chunkname, path, false, nil, env ~= nil)
         if bytes == nil then
             return nil, problem
         end

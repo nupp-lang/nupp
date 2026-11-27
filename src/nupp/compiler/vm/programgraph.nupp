@@ -489,6 +489,23 @@ local function chunkGlobal(p: any, node: any): boolean
     return definition == nil or p.byDefinition[definition] == nil
 end
 
+-- Whether `node`, a name or a path of fields from one (`io.open`), starts at
+-- a sandboxed chunk's global: a read of the environment `load` was given,
+-- which no checked module or library table the checker found the name in
+-- stands in for. A chunk with none reads the program's own globals, where
+-- those are what its names mean.
+local function chunkGlobalPath(p: any, node: any): boolean
+    if not p.sandboxed then
+        return false
+    end
+    local root = node
+    while root ~= nil and root.kind == "dotIndex" do
+        root = root.obj
+    end
+
+    return root ~= nil and chunkGlobal(p, root)
+end
+
 -- Whether call `node` is a chunk's call of a global through its value: one
 -- the core does not make itself, or `require`, the program's (which looks
 -- in package.loaded and package.preload first).
@@ -643,6 +660,10 @@ end
 export function describe(modules: {any}, entryModule: string, options: any?): any
     local p: any = {
         chunk = options ~= nil and options.chunk == true,
+        -- A chunk `load` was given an environment for: every global it names
+        -- is that table's, which no library table or checked builtin the
+        -- program holds stands in for.
+        sandboxed = options ~= nil and options.sandboxed == true,
         -- A chunk that is a Nupp module (an instance of it), not a function
         -- of `...`.
         chunkModule = options ~= nil and options.module == true,
@@ -1691,7 +1712,10 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         end
         -- Checked builtin projections take precedence over legacy library
         -- tables. Ordinary qualified paths keep their unbound/module roots.
-        local projection = builtinprojection(node)
+        local fromGlobal = (node.kind == "dotIndex" or node.kind == "name")
+            and not node.environmentRequire
+            and chunkGlobalPath(p, node)
+        local projection = not fromGlobal and builtinprojection(node) or nil
         if p.chunkModule
             and (node.kind == "dotIndex" or node.kind == "name")
             and node.environmentRequire
@@ -1705,12 +1729,18 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             qualifiedSite(owner, node, module, {absent = true, environmentCall = requireCall})
             return
         end
-        local qualified = (projection or node.kind == "dotIndex")
+        local qualified = not fromGlobal
+            and (projection or node.kind == "dotIndex")
             and node.qualifiedModule
             and moduleNames[node.qualifiedModule]
         -- A chunk's qualified path into a module it does not hold is into
         -- the running program's, required by name where it is read.
-        if p.chunk and not qualified and (projection or node.kind == "dotIndex") and node.qualifiedModule then
+        if p.chunk
+            and not fromGlobal
+            and not qualified
+            and (projection or node.kind == "dotIndex")
+            and node.qualifiedModule
+        then
             qualifiedSite(owner, node, graph.coremodule(node.qualifiedModule), {builtin = projection, absent = true})
             return
         end
@@ -1775,7 +1805,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         end
         -- Plain Lua library values retain their legacy implementation when
         -- the checker supplied no extension projection for this read.
-        local libraryValue = graph.libraryValue(node)
+        local libraryValue = not fromGlobal and graph.libraryValue(node) or nil
         local valuesModule = libraryValue and graph.libraryModule(libraryValue)
         local values = valuesModule and moduleNames[valuesModule]
         if libraryValue and values then

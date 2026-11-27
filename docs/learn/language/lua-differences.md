@@ -79,6 +79,30 @@ compile. The compiler builds each loop with one entry and fixed exits, and
 a `goto` to the end of a loop body is one of those exits. A jump to any
 other place in a function is not.
 
+## Environments
+
+### A chunk's `_ENV` can be read, not rebound
+
+A chunk `load` compiles reads and writes its globals in the environment it
+was given, and `_ENV` names that table. Declaring or assigning `_ENV` does
+not move the chunk's globals to another table, as it does in Lua:
+
+```lua
+local chunk = load("local _ENV = {y = 7}; return y", "=chunk", "t", {y = 1})
+print(chunk())   -- 1 here; Lua prints 7
+```
+
+The native runtime resolves each global to the chunk's environment when it
+compiles the chunk, not through whichever `_ENV` is in scope where the name
+is read.
+
+### `pcall` and `xpcall` without an environment entry
+
+A call of `pcall` or `xpcall` in a chunk given an environment is Lua's own,
+even when that environment holds no such function, where Lua raises
+`attempt to call a nil value`. The native runtime builds a protected call
+around the function it is given while it compiles the chunk.
+
 ## The debug library
 
 The native runtime provides `debug.getinfo` and `debug.traceback`. The rest of

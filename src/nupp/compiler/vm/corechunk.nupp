@@ -320,8 +320,10 @@ end
 -- for text that does not parse. What the checker finds does not refuse it:
 -- Lua's loaders refuse only syntax, and a chunk's values are dynamic where
 -- its checking found them wanting. Its Lua source (debug.getinfo's) is
--- `source`, the name the loader was given, or "=" and `display`.
-export function describe(text: string, display: string, source: string?): (any, string?)
+-- `source`, the name the loader was given, or "=" and `display`. A chunk
+-- `load` was given an environment for is `sandboxed`: each of its globals is
+-- that table's, the standard libraries' included.
+export function describe(text: string, display: string, source: string?, sandboxed: boolean?): (any, string?)
     local path = display .. LUA_SUFFIX
     local tree, problem = parsed(OPENING .. text .. CLOSING, path, display)
     if tree == nil then
@@ -342,7 +344,7 @@ export function describe(text: string, display: string, source: string?): (any, 
             }
         },
         MODULE,
-        {chunk = true, environment = ENVIRONMENT, builtins = BUILTINS}
+        {chunk = true, sandboxed = sandboxed == true, environment = ENVIRONMENT, builtins = BUILTINS}
     )
 
     return catalog, nil
@@ -583,8 +585,20 @@ end
 --- errors cite (Lua's chunkid of the chunk's name) and `source` that name
 --- itself, which debug.getinfo answers ("@" and a file for `loadfile`);
 --- without it, "=" and `display`. Answers the chunk, or nil and a message as
---- Lua's loaders do.
-export function compile(text: string, display: string, source: string?): (string?, string?)
+--- Lua's loaders do. A `sandboxed` chunk reads every global from the
+--- environment it is given (describe).
+export function compile(text: string, display: string, source: string?, sandboxed: boolean?): (string?, string?)
+    if sandboxed then
+        return compiled(
+            function(chunkText: string, chunkDisplay: string, chunkSource: string?): (any, string?)
+                return describe(chunkText, chunkDisplay, chunkSource, true)
+            end,
+            text,
+            display,
+            source
+        )
+    end
+
     return compiled(describe, text, display, source)
 end
 

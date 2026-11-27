@@ -244,6 +244,9 @@ export function moduleValue(ctx: any, node: any): integer
     return ctx.emit(node, "GetIdx", {exports, key}, "tagged") as integer
 end
 
+-- The name a chunk reads its environment itself by.
+const ENVIRONMENT_NAME = "_ENV"
+
 -- Whether name `node` is a global of a chunk Lua's `load` compiles: one no
 -- declaration binds, a field of the chunk's environment.
 export function isGlobal(ctx: any, node: any): boolean
@@ -278,11 +281,16 @@ export function guardedOriginal(ctx: any, node: any): integer
     return fieldPath(ctx, node, builtins, {guard.library})
 end
 
--- A chunk's read of global `node`, or nil when it names no global.
+-- A chunk's read of global `node`, or nil when it names no global. `_ENV`
+-- is the environment itself, as Lua 5.5 names it.
 export function globalValue(ctx: any, node: any): integer?
     if not isGlobal(ctx, node) then
         return nil
     end
+    if node.token.text == ENVIRONMENT_NAME then
+        return globalTable(ctx, node)
+    end
+
     return fieldPath(ctx, node, globalTable(ctx, node), {node.token.text})
 end
 
