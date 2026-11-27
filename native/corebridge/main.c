@@ -40,6 +40,7 @@
 #include "hostwin64.h"
 #else
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -603,8 +604,15 @@ static FILE *open_path (const char *path, const char *mode) {
 
   return file;
 #else
+  FILE *file = fopen(path, mode);
 
-  return fopen(path, mode);
+  /* What the runtime opens is no child's to inherit: the bundle stays open
+   * while its program runs and starts children of its own. */
+  if (file) {
+    fcntl(fileno(file), F_SETFD, FD_CLOEXEC);
+  }
+
+  return file;
 #endif
 }
 
