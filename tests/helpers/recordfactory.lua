@@ -29,16 +29,28 @@ local function provider(name)
     return checked[name]
 end
 
+-- The factory modules the core calls in place of a function taking owned
+-- captures (ownedcallables) and of own.manage (managedcalls), each after
+-- what it requires, as `nupp build` carries them (guestbuild).
+local ownedcallables = require("nupp.compiler.vm.ownedcallables")
+local managedcalls = require("nupp.compiler.vm.managedcalls")
+local ownershipProviders = {
+    callable = {ownedcallables.MODULE},
+    managed = {"nupp.runtime.managed", managedcalls.MODULE},
+}
+
 -- Adds the checked factory without moving existing inputs. Piece fixtures
 -- can put it before their entry, whose initializer must remain last.
 function M.inputs(inputs, beforeEntry)
-    local records, carried = false, {}
+    local records, carried, needs = false, {}, {}
 
     local function visit(node)
         if type(node) ~= "table" or node.kind == "name" and node.text then
             return
         end
         records = records or node.kind == "recordDecl" and node.declKind == "record"
+        needs.callable = needs.callable or ownedcallables.taking(node)
+        needs.managed = needs.managed or managedcalls.managing(node)
         for _, child in ipairs(node) do
             visit(child)
         end
@@ -48,7 +60,20 @@ function M.inputs(inputs, beforeEntry)
         carried[input.name] = true
         visit(input.parsed.root)
     end
+    local wanted = {}
     if records or carried[factoryName] then
+        for _, name in ipairs(providers) do
+            wanted[#wanted + 1] = name
+        end
+    end
+    for _, kind in ipairs({"callable", "managed"}) do
+        if needs[kind] then
+            for _, name in ipairs(ownershipProviders[kind]) do
+                wanted[#wanted + 1] = name
+            end
+        end
+    end
+    if #wanted > 0 then
         local expanded = {}
         for _, input in ipairs(inputs) do
             expanded[#expanded + 1] = input
@@ -60,8 +85,9 @@ function M.inputs(inputs, beforeEntry)
                 break
             end
         end
-        for _, name in ipairs(providers) do
+        for _, name in ipairs(wanted) do
             if not carried[name] then
+                carried[name] = true
                 table.insert(expanded, index, provider(name))
                 index = index + 1
             end
