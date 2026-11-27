@@ -180,6 +180,12 @@ function M.aHostThatCannotProvideItFailsTheSameWay()
     shell("rm -rf " .. quote(directory))
 end
 
+-- Why a build did not succeed: `build --json` says it in its document, and
+-- standard error is often empty.
+local function failure(report, errors)
+    return errors:sub(-2000) .. json.encode(report.diagnostics or {}):sub(1, 4000)
+end
+
 function M.stripsAreFoldedIntoTheBuildKey()
     if skipped() then
         return
@@ -188,10 +194,10 @@ function M.stripsAreFoldedIntoTheBuildKey()
     -- changes the build key: the same project rebuilds its modules.
     local directory = project("hello")
     local plain, built, errors = closure.build(directory, "", fixture())
-    assert(built, errors:sub(-2000))
+    assert(built, failure(plain, errors))
     assert(#plain.without == 0)
     local stripped, strippedBuilt, strippedErrors = closure.build(directory, "--without crcfixture", fixture())
-    assert(strippedBuilt, strippedErrors:sub(-2000))
+    assert(strippedBuilt, failure(stripped, strippedErrors))
     assert(#stripped.without == 1 and stripped.without[1] == "crcfixture", json.encode(stripped.without))
     assert(stripped.timing.compiledModules > 0, "the strip is in the build key: " .. json.encode(stripped.timing))
     shell("rm -rf " .. quote(directory))
