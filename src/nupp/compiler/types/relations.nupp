@@ -393,9 +393,33 @@ end
 -- Members
 ----------------------------------------------------------------------------
 
---- The plain form of a negative answer, when no detail helps.
+-- Where nominal `t` is declared, for telling apart two types of one name:
+-- its module and the file and line of its declaration, or nil.
+local function declaredAt(t: Type): string?
+    local origin: any = (t as any).origin or t
+    if origin.tag ~= "nominal" then
+        return nil
+    end
+    local declaration = origin.deriveDeclaration
+    local definition = declaration and declaration.name and declaration.name.definition
+    local place = definition and (" at " .. tostring(definition.filename) .. ":" .. tostring(definition.line)) or ""
+
+    return tostring(origin.moduleName or "?") .. place
+end
+
+--- The plain form of a negative answer, when no detail helps. Two types of
+--- one name are told apart by where each is declared.
 local function fail(a: Type, b: Type): boolean, string?
-    return false, ("%s is not a %s"):format(T.tostring(a), T.tostring(b))
+    local left, right = T.tostring(a), T.tostring(b)
+    if left == right then
+        local here, there = declaredAt(a), declaredAt(b)
+        if here ~= nil and there ~= nil then
+            local same = here == there and ", two copies of one declaration" or ""
+            return false, ("%s is not a %s (%s, and %s%s)"):format(left, right, here, there, same)
+        end
+    end
+
+    return false, ("%s is not a %s"):format(left, right)
 end
 
 --- The intersection whose composed surface a shape is, so the surface's members
