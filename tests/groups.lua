@@ -911,6 +911,13 @@ hotreloadtest/cliWatchCommitsAndKeepsTheLastGoodGeneration
 hotreloadtest/cliWatchPatchesUnderARunningLoop
 hotreloadtest/cliWatchRequiresRestartForMappedNativeReplacement
 ]])
+requires("vm", "a comptime materialization's closure, which the core's graph does not lower yet", [[
+comptimetest/materializesAFactoryWithOrdinaryRuntimeInputs
+]])
+requires("vm", "a blueprint a witness of another module's record gives it where it is used", [[
+projectmaterializationtest/cachedProducersRetainNestedRuntimeTypeWitnesses
+projectmaterializationtest/foreignWitnessesSurviveCollectionBetweenModuleLoads
+]])
 requires("core", "the GPU providers, which bind their libraries only on the core", [[
 gpudevicetest
 ]])
