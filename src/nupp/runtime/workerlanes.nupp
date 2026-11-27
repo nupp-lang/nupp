@@ -21,21 +21,20 @@ module nupp.runtime.workerlanes
 const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.runtime.workerentry"
 
 local valuecodec = require("nupp.workers.internal.valuecodec")
+const span = require("bytes.span")
+const storage = require("nupp.runtime.storage")
 
-cdef function nupp_worker_start(request: string, bytes: uint64): int64
+-- Messages cross as counted bytes, so they carry any byte, NUL included: a
+-- string goes as a span over its own bytes, and what comes back is copied
+-- into storage the size the bridge says it is.
+cdef function nupp_worker_start(borrows request: const uint8* countedBy(bytes), bytes: uint64): int64
 cdef function nupp_worker_join(id: uint64): int64
 cdef function nupp_worker_reply_bytes(id: uint64): int64
-cdef function nupp_worker_reply_copy(id: uint64, exclusive buffer: voidptr, room: uint64): int64
+cdef function nupp_worker_reply_copy(id: uint64, borrows buffer: uint8* countedBy(room), room: uint64): int64
 cdef function nupp_worker_release(id: uint64): int64
 cdef function nupp_worker_request_bytes(): int64
-cdef function nupp_worker_request_copy(exclusive buffer: voidptr, room: uint64): int64
-cdef function nupp_worker_set_reply(reply: string, bytes: uint64): int64
-cdef function calloc(count: uint64, size: uint64): voidptr?
-cdef function free(takes block: voidptr)
--- The empty string is found where a text starts, so this answers the text a
--- NUL-terminated buffer holds: the core's foreign calls make a string of C
--- memory only as a `const char *` (nupp.runtime.core.guestforeign).
-cdef function strstr(borrows text: voidptr, needle: string): cstring?
+cdef function nupp_worker_request_copy(borrows buffer: uint8* countedBy(room), room: uint64): int64
+cdef function nupp_worker_set_reply(borrows reply: const uint8* countedBy(bytes), bytes: uint64): int64
 
 -- What nupp_worker_join answers for an instance that failed, and for a
 -- worker cancelled before it started.
@@ -45,36 +44,24 @@ const JOIN_NEVER_STARTED = 2
 -- The leading values of a request: the module and the member it names.
 const REQUEST_HEAD = 2
 
--- What a sealed message spells a NUL and its escape byte with.
-local SEALED: {[string]: string} = {["\0"] = "\1\2", ["\1"] = "\1\1"}
-local UNSEALED: {[string]: string} = {["\2"] = "\0", ["\1"] = "\1"}
-
--- A message as it crosses the bridge: with no NUL in it, since what crosses
--- back is read as C text (`strstr`).
-local function sealed(bytes: string): string
-    return (bytes:gsub("[\0\1]", SEALED))
-end
-
-local function unsealed(text: string): string
-    return (text:gsub("\1(.)", UNSEALED))
-end
-
--- The `count` bytes `fill` copies into a buffer, which hold no NUL, as a
--- string; nil when they cannot be read.
-local function read(count: integer, fill: function(exclusive buffer: voidptr, room: integer): int64): string?
-    local buffer = calloc(count + 1, 1)
-    if buffer == nil then
-        return nil
+-- The `count` bytes worker `id`'s reply holds, or with no `id` this
+-- worker's request, as a string; nil when fewer were copied.
+local function read(count: integer, id: integer?): string?
+    local buffer = storage.allocateBytes(count)
+    local copied: int64 = -1
+    do
+        local into = span.writecarray(buffer, count)
+        if id ~= nil then
+            copied = nupp_worker_reply_copy(id, into)
+        else
+            copied = nupp_worker_request_copy(into)
+        end
     end
-    local copied = fill(buffer, count)
-    local found = copied == count and strstr(buffer, "") or nil
-    local text = found ~= nil and tostring(found) or nil
-    free(buffer)
-    if text == nil or #text ~= count then
+    if copied ~= count then
         return nil
     end
 
-    return text
+    return storage.string(buffer, count)
 end
 
 --- What a worker's call came to: its results, or the failure it raised as
@@ -204,26 +191,22 @@ export function requested(): string?
     if bytes < 0 then
         return nil
     end
-    local text = read(bytes as integer, function(exclusive buffer: voidptr, room: integer): int64
-        return nupp_worker_request_copy(buffer, room)
-    end)
+    local text = read(bytes as integer, nil)
     assert(text ~= nil, "nupp: a worker request could not be read")
 
-    return unsealed(text as string)
+    return text as string
 end
 
 --- In a worker's instance, leaves `reply` for its parent.
 export function reply(bytes: string): nil
-    local text = sealed(bytes)
-    local status = nupp_worker_set_reply(text, #text)
+    local status = nupp_worker_set_reply(span.fromstring(bytes))
     assert(status == 0, "nupp: a worker reply could not be left: " .. tostring(status))
 end
 
 --- Starts a worker on `bytes`, a request: its identity.
 --- @raises string where the bridge refuses it
 export function start(bytes: string): integer
-    local text = sealed(bytes)
-    local id = nupp_worker_start(text, #text)
+    local id = nupp_worker_start(span.fromstring(bytes))
     if id <= 0 then
         error("nupp: a worker could not be started: " .. tostring(id), 2)
     end
@@ -248,11 +231,9 @@ export function finish(id: integer): Outcome
             failure = "nupp: the worker ended without a result: " .. why
         }
     end
-    local text = read(bytes as integer, function(exclusive buffer: voidptr, room: integer): int64
-        return nupp_worker_reply_copy(id, buffer, room)
-    end)
+    local text = read(bytes as integer, id)
     nupp_worker_release(id)
     assert(text ~= nil, "nupp: a worker reply could not be read")
 
-    return decodeReply(unsealed(text as string))
+    return decodeReply(text as string)
 end

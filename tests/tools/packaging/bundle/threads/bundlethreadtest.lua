@@ -119,6 +119,10 @@ export function nothing(): nil
     return nil
 end
 
+export function echo(bytes: string): (string, integer)
+    return bytes, #bytes
+end
+
 export function fail(why: string): nil
     error("deliberate worker failure: " .. why)
 end
@@ -151,6 +155,12 @@ local empty = started("nothing")
 local failed = started("fail", "on purpose")
 local missing = started("absent")
 local refused = started("unsendable")
+local everybyte: {string} = {}
+for code = 0, 255 do
+    everybyte[#everybyte + 1] = string.char(code)
+end
+local sent = "\0\0\1\1\2" .. table.concat(everybyte) .. "\1\0"
+local echoed = started("echo", sent)
 
 local result = lanes.finish(square)
 print("square", result.ok, result.values.count, result.values.values[1])
@@ -187,6 +197,8 @@ result = lanes.finish(missing)
 print("missing", result.ok, (result.failure as string):find("has no function absent", 1, true) ~= nil)
 result = lanes.finish(refused)
 print("refused", result.ok, (result.failure as string):find("cannot copy worker results", 1, true) ~= nil)
+result = lanes.finish(echoed)
+print("echo", result.ok, result.values.values[1] == sent, result.values.values[2])
 local copied, why = pcall(lanes.request, JOBS, "square", {values = {function(): nil end}, count = 1})
 print("request", copied, tostring(why):find("cannot copy task arguments", 1, true) ~= nil)
 ]==]
@@ -200,6 +212,7 @@ local EXPECTED = table.concat({
     "fail\tfalse\ttrue\ttrue\ttrue",
     "missing\tfalse\ttrue",
     "refused\tfalse\ttrue",
+    "echo\ttrue\ttrue\t263",
     "request\tfalse\ttrue",
     "",
 }, "\n")
