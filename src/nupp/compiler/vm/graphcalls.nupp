@@ -1793,11 +1793,14 @@ export function expandsResults(expr: any): boolean
     if spreadsLibrary(expr) then
         return true
     end
+    -- A callee that can only be tostring, an `any` local bound to it
+    -- included, gives its one result.
     if expr == nil
         or (expr.kind ~= "call" and expr.kind ~= "methodCall")
         or expr.layoutOf ~= nil
         or expr.runtimeLoader ~= nil
         or coreLibraryCall(expr) ~= nil
+        or expr.kind == "call" and standsFor(expr.obj) == "tostring"
     then
         return false
     end

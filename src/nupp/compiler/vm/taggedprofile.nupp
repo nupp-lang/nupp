@@ -2201,7 +2201,9 @@ export function forVersion(version: integer): any
             local lastSite = catalog(ctx).callByNode[last]
             -- A construction or layout query always answers one value.
             local scalarLast = scalarwitness(ctx, last) ~= nil or construction.bare(last) or last.layoutOf ~= nil
-            local libraryLast = graph.coreLibraryCall(last)
+            -- A uint64's text through a tostring alias is one value, as
+            -- tostring's is.
+            local libraryLast = graph.coreLibraryCall(last) or unsignedTostring(last) and "tostring" or nil
             local spreads = last.kind == "call"
                 and not scalarLast
                 and last.runtimeLoader ~= "require"
@@ -2225,7 +2227,7 @@ export function forVersion(version: integer): any
                 and (
                     last.kind == "call"
                     and last.runtimeLoader ~= "require"
-                    and graph.coreLibraryCall(last) == nil
+                    and libraryLast == nil
                     and (resultPack.alternatives == nil or lastSite and not lastSite.construct)
                     or version >= 8 and last.kind == "safeCall"
                     or last.kind == "methodCall" and lastSite and lastSite.method
