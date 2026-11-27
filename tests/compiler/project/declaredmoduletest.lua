@@ -660,11 +660,13 @@ function M.bareBundledModuleRootsKeepCanonicalCachedIdentity()
         local parsed = parser.parse(source, dir .. "/src/app.nupp")
         local problems = check.check(parsed, dir .. "/src/app.nupp", env)
         testAssert.eq(#problems, 0, problems[1] and problems[1].msg)
+        -- Run before the VM image is made: its lowering adds statements to
+        -- the checked tree, which the core's would then find there.
+        local published = program.run(parsed, "app", dir .. "/src/app.nupp")
+        testAssert.eq(published.api, require("serde"), "the cached canonical module instance")
         local image = program.image(parsed, "app", dir .. "/src/app.nupp")
         assert(program.names(image, "serde"), "the bundled root keeps its canonical name")
         assert(not program.names(image, "nupp.serde"), "the retired root is absent")
-        local published = program.run(parsed, "app", dir .. "/src/app.nupp")
-        testAssert.eq(published.api, require("serde"), "the cached canonical module instance")
     end)
 end
 

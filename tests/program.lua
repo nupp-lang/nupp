@@ -264,7 +264,12 @@ function program.load(result, name, path)
         local module = name or "main"
         if checked and result.declaredModuleName == module then
             local ok, chunk = pcall(coreModule, result, module, path or checked.path)
-            return ok and chunk or nil, not ok and tostring(chunk) or nil
+            -- The module lowers alone, so one reading another module's value
+            -- (a bare bundled root, `serde`) runs as a module instance, whose
+            -- requires the running program answers.
+            if ok or not tostring(chunk):find("unresolved executable reference", 1, true) then
+                return ok and chunk or nil, not ok and tostring(chunk) or nil
+            end
         end
         return coreLoad(result, name, path)
     end
