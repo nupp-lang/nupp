@@ -797,6 +797,9 @@ packages[
 packages[
     "tools/packaging/bundle/scope"
 ] = {cache = false, reason = "Runs a toolchain-produced Rust host; external toolchain inputs."}
+packages[
+    "tools/packaging/bundle/threads"
+] = {cache = false, reason = "Runs a stamped core binary through the C bridge's worker threads."}
 packages["tools/repository"] = {cache = false, reason = "Git branches, index and worktree state are test inputs."}
 packages["tools/toolchain"] = {cache = false, reason = "External compiler installations and provisioning state."}
 
