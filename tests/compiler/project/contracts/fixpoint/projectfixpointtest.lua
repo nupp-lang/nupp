@@ -273,10 +273,15 @@ end
 -- A compiler on the core starts a child compiler, a checkout's bin/nupp, on
 -- the pair scripts/core-cli named rather than through the launcher, which
 -- would choose the Rust VM; a compiler off the core still goes through it.
+-- A `bin/nupp` with no scripts/core-cli beside it is no checkout's, and runs
+-- as it is named.
 function M.childCompilersRunOnTheCorePair()
     if package.config:sub(1, 1) == "\\" then
         return
     end
+    local checkout = tempProject({["bin/nupp"] = "", ["scripts/core-cli"] = ""})
+    local standIn = tempProject({["bin/nupp"] = ""})
+    local launcher, other = checkout .. "/bin/nupp", standIn .. "/bin/nupp"
     local childProcess = require("nupp.compiler.process")
     local values = {
         NUPP_CORE_RUNTIME = "/core/runtime",
@@ -296,12 +301,12 @@ function M.childCompilersRunOnTheCorePair()
     end
     local ok, problem = pcall(function()
         testAssert.eq(
-            table.concat(childProcess.isolatedArguments({"/checkout/bin/nupp", "__parallel-check-service"}), " "),
+            table.concat(childProcess.isolatedArguments({launcher, "__parallel-check-service"}), " "),
             "/core/runtime /core/compiler.bundle /dev/null /dev/null __parallel-check-service",
             "an isolated child compiler runs on the core pair"
         )
         testAssert.eq(
-            childProcess.command({"/checkout/bin/nupp", "check", "a b.nupp"}),
+            childProcess.command({launcher, "check", "a b.nupp"}),
             "'/core/runtime' '/core/compiler.bundle' '/dev/null' '/dev/null' 'check' 'a b.nupp'",
             "a child compiler's command line runs on the core pair"
         )
@@ -310,14 +315,21 @@ function M.childCompilersRunOnTheCorePair()
             "/usr/bin/env true",
             "a program other than the compiler is started as it is named"
         )
+        testAssert.eq(
+            table.concat(childProcess.isolatedArguments({other, "check"}), " "),
+            other .. " check",
+            "a stand-in launcher runs as it is named"
+        )
         values.NUPP_CORE_COMPILER = ""
         testAssert.eq(
-            table.concat(childProcess.isolatedArguments({"/checkout/bin/nupp", "check"}), " "),
-            "/checkout/bin/nupp check",
+            table.concat(childProcess.isolatedArguments({launcher, "check"}), " "),
+            launcher .. " check",
             "off the core a child compiler goes through the launcher"
         )
     end)
     childProcess.environment.getenv = getenv
+    remove(checkout)
+    remove(standIn)
     assert(ok, problem)
 end
 
