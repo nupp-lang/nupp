@@ -243,7 +243,9 @@ local function checkerAllocation(count)
     local check = require("nupp.compiler.check")
     local dir = temporary()
     moduleGraph(dir, count)
-    local env = envMod.new(dir, {config = {include = {"src"}}})
+    -- A worker's shared header store can hold entries from unrelated projects.
+    -- Reading it on first use would count their headers against this graph.
+    local env = envMod.new(dir, {config = {include = {"src"}}, cache = false})
     collectgarbage()
     collectgarbage()
     collectgarbage("stop")
