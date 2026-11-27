@@ -202,7 +202,8 @@ export function projectBundle(
     path: string,
     inc: any,
     embedded: string?,
-    inspect: function({any}, string)?
+    inspect: function({any}, string)?,
+    rocks: {[string]: string}?
 ): string
-    return bundleBytes(guestbuild.projectGuest(entry, path, inc, embedded, inspect), 1048576)
+    return bundleBytes(guestbuild.projectGuest(entry, path, inc, embedded, inspect, rocks), 1048576)
 end

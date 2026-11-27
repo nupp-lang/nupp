@@ -1280,7 +1280,9 @@ local type ProjectEntry = {
     module: string,
     inc: any,
     embedded: string?,
-    inspect: function({any}, string)?
+    inspect: function({any}, string)?,
+    -- The Lua modules the target's rock dependencies bundle, by name.
+    rocks: {[string]: string}?
 }
 
 -- The checked program catalog for a case: its entry after every module it carries.
@@ -1460,6 +1462,12 @@ local function programCatalog(
                     sourcePath = projectEntry.inc.modulePath(name)
                     if sourcePath ~= nil and (sourcePath as string):match("%.d%.nupp$") then
                         sourcePath = nil
+                    end
+                    -- A rock's bundled module is carried as the program's
+                    -- own, as a VM bundle carries it, under the name its
+                    -- require finds it by.
+                    if sourcePath == nil and projectEntry.rocks ~= nil then
+                        sourcePath = projectEntry.rocks[name]
                     end
                 end
                 if sourcePath ~= nil then
@@ -1907,7 +1915,8 @@ export function projectGuest(
     path: string,
     inc: any,
     embedded: string?,
-    inspect: function({any}, string)?
+    inspect: function({any}, string)?,
+    rocks: {[string]: string}?
 ): any
     local fixture = require("nupp.compiler.fs").absolute(path)
     local caseName = "project:" .. fixture
@@ -1916,6 +1925,7 @@ export function projectGuest(
         inc = inc,
         embedded = embedded,
         inspect = inspect,
+        rocks = rocks,
     })
     local cache = require("nupp.core.sharedcache").directory("kernels")
     local held = runtime("normal", cache, false)
