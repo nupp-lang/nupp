@@ -693,6 +693,27 @@ function M.targetOutputSourcesStayOutsideTheProjectIndex()
     )
 end
 
+-- A nested project's build stages the compiler's carried sources below its
+-- output, as copies declaring the compiler's module names. Listed with the
+-- outer project, a copy answered for the module the outer project holds, and
+-- for as long as that build left it there.
+function M.anotherProjectsStagedSourcesStayOutsideTheProjectIndex()
+    withProject(
+        {
+            ["src/lib/thing.nupp"] = "module lib.thing\nexport const value: integer = 1\n",
+            ["bench/nupp.lua"] = "return {include = {\"src\"}}\n",
+            ["bench/build/cache/runtime-source/lib/thing.nupp"] = "module lib.thing\nexport const value: integer = 2\n",
+        },
+        function(dir)
+            local env = envMod.new(dir, {config = qualifiedPaths(), cache = false})
+            local files = envMod.listProjectFiles(env)
+            testAssert.eq(#files, 1, "a staged copy is not project source")
+            testAssert.eq(files[1], dir .. "/src/lib/thing.nupp")
+            testAssert.eq(env.ensureProjectIndex(env).modules["lib.thing"], dir .. "/src/lib/thing.nupp")
+        end
+    )
+end
+
 function M.moduleWithChildrenRequiresInitSource()
     withProject(
         {
