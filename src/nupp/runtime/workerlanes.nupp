@@ -35,6 +35,11 @@ cdef function nupp_worker_release(id: uint64): int64
 cdef function nupp_worker_request_bytes(): int64
 cdef function nupp_worker_request_copy(borrows buffer: uint8* countedBy(room), room: uint64): int64
 cdef function nupp_worker_set_reply(borrows reply: const uint8* countedBy(bytes), bytes: uint64): int64
+cdef function nupp_worker_status(id: uint64): int64
+cdef function nupp_worker_cancel(id: uint64): int64
+cdef function nupp_worker_cancelled(): int64
+cdef function nupp_worker_wake_descriptor(): int64
+cdef function nupp_worker_wake_drain(): int64
 
 -- What nupp_worker_join answers for an instance that failed, and for a
 -- worker cancelled before it started.
@@ -73,16 +78,25 @@ export type Outcome = {
 }
 
 --- The request that calls member `member` of module `moduleName` with
---- `arguments`, a closure's captures leading.
+--- `arguments`, after the `captures` a closure was bound to.
 --- @raises string where an argument cannot be copied
-export function request(moduleName: string, member: string, arguments: valuecodec.Packed): string
+export function request(
+    moduleName: string,
+    member: string,
+    arguments: valuecodec.Packed,
+    captures: valuecodec.Packed?
+): string
+    local captured: valuecodec.Packed = captures or {values = {}, count = 0}
+    valuecodec.validate(captured, arguments)
     local values: {any} = {moduleName, member}
-    for index = 1, arguments.count do
-        values[REQUEST_HEAD + index] = arguments.values[index]
+    for index = 1, captured.count do
+        values[REQUEST_HEAD + index] = captured.values[index]
     end
-    valuecodec.validate({values = {}, count = 0}, arguments)
+    for index = 1, arguments.count do
+        values[REQUEST_HEAD + captured.count + index] = arguments.values[index]
+    end
 
-    return valuecodec.encode({values = values, count = REQUEST_HEAD + arguments.count})
+    return valuecodec.encode({values = values, count = REQUEST_HEAD + captured.count + arguments.count})
 end
 
 --- The module, member and arguments a request names.
@@ -150,9 +164,108 @@ local function rendered(problem: any): string
     return table.concat(lines, "\n")
 end
 
--- The module member a request names, required in this instance.
+----------------------------------------------------------------------------
+-- Outlined sendable literals (nupp.compiler.vm.sendableoutline)
+----------------------------------------------------------------------------
+
+-- An outline a module defined as it loaded: the literal, taking what it
+-- captured first, and how many values that is.
+local type Outline = {
+    fn: any,
+    count: integer
+}
+
+--- How a closure an outline made was made: the outline's module and member,
+--- and the values it was bound to.
+export type Description = {
+    module: string,
+    member: string,
+    captures: valuecodec.Packed
+}
+
+-- This instance's outlines, by module and member.
+local outlines: {[string]: Outline} = {}
+
+-- The closures outlines made here, which a worker request names by how they
+-- were made.
+local descriptions = setmetatable({}, {__mode = "k"}) as {[any]: Description}
+
+local function outlineKey(moduleName: string, member: string): string
+    return moduleName .. "\0" .. member
+end
+
+--- Defines member `member` of module `moduleName` as outline `fn`, which
+--- takes `count` captured values before its arguments. The statement the
+--- compiler puts beside a sendable literal makes this call as its module
+--- loads, in every instance.
+export function define(moduleName: string, member: string, count: integer, fn: any): nil
+    outlines[outlineKey(moduleName, member)] = {fn = fn, count = count}
+end
+
+--- The closure a sendable literal makes where it is written: outline
+--- `member` of module `moduleName` bound to the values it captured.
+--- @raises string where the module has not defined the outline yet
+export function outlined(moduleName: string, member: string, ...: any): any
+    local outline = outlines[outlineKey(moduleName, member)]
+    if outline == nil then
+        error(("nupp: sendable function %s.%s is used before its module defines it"):format(moduleName, member), 2)
+    end
+    local fn = outline.fn
+    local captures = table.pack(...)
+    local count = captures.n as integer
+    local closure: any = fn
+    if count > 0 then
+        closure = function(...: any): ...any
+            local supplied = select("#", ...)
+            local arguments: {any} = {}
+            for index = 1, count do
+                arguments[index] = captures[index]
+            end
+            for index = 1, supplied do
+                arguments[count + index] = (select(index, ...))
+            end
+
+            return fn(table.unpack(arguments, 1, count + supplied))
+        end
+    end
+    descriptions[
+        closure
+    ] = {module = moduleName, member = member, captures = {values = captures as {any}, count = count}}
+
+    return closure
+end
+
+--- Function `fn`, which a call hands a worker as member `member` of module
+--- `moduleName` (`scope:work(n, jobs.square)`), remembered by that address:
+--- the core's package.loaded holds only the standard libraries, so a module's
+--- exports cannot be found by looking there.
+export function named(fn: any, moduleName: string, member: string): any
+    if type(fn) == "function" and descriptions[fn] == nil then
+        descriptions[fn] = {module = moduleName, member = member, captures = {values = {}, count = 0}}
+    end
+
+    return fn
+end
+
+--- How closure `fn` was made, when an outline made it here; nil for any
+--- other function.
+export function described(fn: any): Description?
+    return descriptions[fn]
+end
+
+--- Whether this instance is a worker's.
+export function inworker(): boolean
+    return nupp_worker_request_bytes() >= 0
+end
+
+-- The module member a request names, required in this instance: an outline
+-- the module defined as it loaded, or one of its exports.
 local function resolved(moduleName: string, member: string): any
     local loaded: any = _G.require(moduleName)
+    local outline = outlines[outlineKey(moduleName, member)]
+    if outline ~= nil then
+        return outline.fn
+    end
     local callable = type(loaded) == "table" and (loaded as {[string]: any})[member] or nil
     if type(callable) ~= "function" then
         error(("nupp: module %s has no function %s to run on a worker"):format(moduleName, member), 0)
@@ -212,6 +325,49 @@ export function start(bytes: string): integer
     end
 
     return id as integer
+end
+
+--- What `status` answers for a worker running, ended, or queued behind the
+--- running ones.
+export const RUNNING = 0
+
+export const ENDED = 1
+export const QUEUED = 2
+
+--- Whether worker `id` is RUNNING, ENDED or QUEUED.
+--- @raises string where the bridge does not know it
+export function status(id: integer): integer
+    local answer = nupp_worker_status(id)
+    if answer < 0 then
+        error("nupp: no worker " .. tostring(id) .. ": " .. tostring(answer), 2)
+    end
+
+    return answer as integer
+end
+
+--- Asks worker `id` to stop: a running one sees it at its next checkpoint,
+--- and a queued one never starts.
+export function cancel(id: integer): nil
+    nupp_worker_cancel(id)
+end
+
+--- In a worker's instance, whether its parent has asked it to stop.
+export function cancelled(): boolean
+    return nupp_worker_cancelled() == 1
+end
+
+--- This instance's wake descriptor, which a byte arrives on when a worker
+--- it started ends, or -1 where the platform has none. The bridge owns it:
+--- it is never closed here.
+export function wakedescriptor(): integer
+    local descriptor = nupp_worker_wake_descriptor()
+
+    return descriptor < 0 and -1 or descriptor as integer
+end
+
+--- Empties the wake descriptor without waiting.
+export function drainwakes(): nil
+    nupp_worker_wake_drain()
 end
 
 --- Waits for worker `id` to end, forgets it, and answers its outcome.

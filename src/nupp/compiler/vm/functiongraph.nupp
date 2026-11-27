@@ -375,6 +375,10 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
             return value as integer
         elseif node.kind == "funcExpr" or node.kind == "shortfn" then
             return invoke("closure", node, expected)
+        elseif node.kind == "sendableSite" and profile.sendableSite then
+            return invoke("sendableSite", node, expected)
+        elseif node.kind == "sendableExport" and profile.sendableExport then
+            return invoke("sendableExport", node, expected)
         elseif profile.valueLiteral
             and (node.kind == "string" or node.kind == "dedentString" or node.kind == "nilExpr")
         then
@@ -2269,6 +2273,8 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
                 end
             elseif stat.kind == "callStmt" then
                 invoke("statementCall", stat.expr, nil)
+            elseif stat.kind == "sendableOutline" and profile.sendableOutline then
+                invoke("sendableOutline", stat, nil)
             elseif stat.kind == "ifStmt" then
                 -- A condition call can append a temporary held result before
                 -- resuming into a new binding table. Keep only the enclosing

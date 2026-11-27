@@ -280,6 +280,11 @@ local function checkedSignature(owner: any, numeric: boolean, dynamic: boolean):
             result.params[index] = "value"
         end
     end
+    -- An outlined sendable literal takes what it captured before what its
+    -- function type declares.
+    for _ = 1, #(owner.body.coreCaptureParams or {}) do
+        table.insert(result.params, 1, "value")
+    end
     -- A method's receiver is its first parameter on the core, though its
     -- function type leaves it out: a `:` method's implicit one, or the `self`
     -- an instance method in a record body spells.

@@ -23,6 +23,7 @@ local taggedpredicate = require("nupp.compiler.vm.taggedpredicate")
 local scalarcapabilities = require("nupp.compiler.vm.scalarcapabilities")
 local scalarlanes = require("nupp.compiler.vm.scalarlanes")
 local columnaraccess = require("nupp.compiler.vm.columnaraccess")
+local sendableoutline = require("nupp.compiler.vm.sendableoutline")
 export const booleanKind = "tagged"
 local binding = taggedvalues.binding
 local catalog = taggedvalues.catalog
@@ -798,6 +799,80 @@ export function closure(ctx: any, node: any, expected: string?): integer
     end
 
     return value
+end
+
+-- Calls `member` of the worker lanes' module with the values `held` holds,
+-- released here, for an outlined sendable literal (sendableoutline).
+local function lanesCall(ctx: any, node: any, member: string, held: {any}): integer?
+    local lanes = ctx.emit(
+        node,
+        "LibCall",
+        {corelibrary.id("MODULE_REQUIRE"), ctx.emit(node, "K", {pool(ctx, "str", sendableoutline.MODULE)}, "tagged")},
+        "tagged"
+    )
+    local callee = ctx.emit(
+        node,
+        "GetIdx",
+        {lanes, ctx.emit(node, "K", {pool(ctx, "str", member)}, "tagged")},
+        "tagged"
+    )
+    local values = {}
+    for index, handle in ipairs(held) do
+        values[index] = ctx.readHeld(handle)
+    end
+    for _, handle in ipairs(held) do
+        ctx.release(handle)
+    end
+    local contract = graph.dynamicInvokeContract(need(node.call, "an outlined sendable literal lacks its call"), 1)
+
+    return landed(ctx, node, ctx.invoke(node, callee, values, contract, true))
+end
+
+local function heldText(ctx: any, node: any, text: string): any
+    return ctx.hold(ctx.emit(node, "K", {pool(ctx, "str", text)}, "tagged"))
+end
+
+-- Where an outlined sendable literal stood: its outline bound to what it
+-- captured, which is the closure the literal made.
+export function sendableSite(ctx: any, node: any, expected: string?): integer?
+    need(expected == nil or expected == "tagged", "a sendable closure requires a tagged destination")
+    local held = {heldText(ctx, node, node.sendableModule), heldText(ctx, node, node.sendableMember)}
+    for index = 1, node.captureCount do
+        local value = ctx.expression(need(node[index + 1], "an outlined capture lacks its read"), "tagged")
+        if ctx.block == nil or value == nil then
+            for _, handle in ipairs(held) do
+                ctx.release(handle)
+            end
+            return nil
+        end
+        held[#held + 1] = ctx.hold(value)
+    end
+
+    return lanesCall(ctx, node, "outlined", held)
+end
+
+-- A module's export handed to a worker call, remembered by its module and
+-- member.
+export function sendableExport(ctx: any, node: any, expected: string?): integer?
+    need(expected == nil or expected == "tagged", "a sendable export requires a tagged destination")
+    local value = ctx.expression(need(node[1], "a sendable export lacks its read"), "tagged")
+    if ctx.block == nil or value == nil then
+        return nil
+    end
+    local held = {ctx.hold(value), heldText(ctx, node, node.sendableModule), heldText(ctx, node, node.sendableMember)}
+
+    return lanesCall(ctx, node, "named", held)
+end
+
+-- The module-level statement that defines an outlined sendable literal.
+export function sendableOutline(ctx: any, stat: any): nil
+    local held = {
+        heldText(ctx, stat, stat.sendableModule),
+        heldText(ctx, stat, stat.sendableMember),
+        ctx.hold(ctx.emit(stat, "K", {pool(ctx, "int64", tostring(stat.captureCount))}, "tagged"))
+    }
+    held[#held + 1] = ctx.hold(closure(ctx, stat.literal))
+    lanesCall(ctx, stat, "define", held)
 end
 
 -- `types.admit(value)`: what the checker proved costs nothing; what it could

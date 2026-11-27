@@ -17,6 +17,7 @@ local recordcallables = require("nupp.compiler.vm.recordcallables")
 local taggedstructs = require("nupp.compiler.vm.taggedstructs")
 local scalartypeof = require("nupp.compiler.vm.scalartypeof")
 local ownedcallables = require("nupp.compiler.vm.ownedcallables")
+local sendableoutline = require("nupp.compiler.vm.sendableoutline")
 local forwardedexports = require("nupp.compiler.vm.forwardedexports")
 local derivedrecipes = require("nupp.compiler.vm.derivedrecipes")
 local managedcalls = require("nupp.compiler.vm.managedcalls")
@@ -914,6 +915,11 @@ local function requiredmodules(root: any, source: string, follow: boolean): ({st
         end
         if ownedcallables.taking(node) then
             add(ownedcallables.MODULE, false)
+        end
+        -- A sendable literal is outlined through the worker lanes' module
+        -- (nupp.compiler.vm.sendableoutline).
+        if (node.kind == "funcExpr" or node.kind == "shortfn") and node.sendableMember ~= nil then
+            add(sendableoutline.MODULE, false)
         end
         -- A struct's declaration gives its table to the struct provider,
         -- which also answers an `ffi.typeof<T>()` witness.

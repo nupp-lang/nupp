@@ -159,6 +159,11 @@ export function parameters(body: any): {any}
     if body.coreSelfParam then
         params[1] = body.coreSelfParam
     end
+    -- An outlined sendable literal's captures come first
+    -- (nupp.compiler.vm.sendableoutline).
+    for _, parameter in ipairs(body.coreCaptureParams or {}) do
+        params[#params + 1] = parameter
+    end
     for _, parameter in ipairs(body.params or {}) do
         params[#params + 1] = parameter
     end

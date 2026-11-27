@@ -29,6 +29,7 @@ local scalarcapabilities = require("nupp.compiler.vm.scalarcapabilities")
 local scalarlanes = require("nupp.compiler.vm.scalarlanes")
 local structdefaults = require("nupp.compiler.vm.structdefaults")
 local columnaraccess = require("nupp.compiler.vm.columnaraccess")
+local sendableoutline = require("nupp.compiler.vm.sendableoutline")
 
 -- Lua's `f "s"` and `f {...}` as the calls of one argument they are, which
 -- is the only form the core lowers: every call reads its argument list.
@@ -951,6 +952,15 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         end
     end
     need(p.entry ~= nil, "entry module is missing")
+    -- A program that can start workers outlines the sendable literals of the
+    -- modules it compiles, so a worker's instance can call them.
+    if moduleNames[sendableoutline.MODULE] ~= nil then
+        for _, module in ipairs(p.modules) do
+            if not p.stubs[module.name] then
+                sendableoutline.apply(module.parsed.root)
+            end
+        end
+    end
 
     local function binding(token: any, owner: any): nil
         local definition = token.definition
@@ -1078,6 +1088,10 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             local receiver = implicitSelf(node, body)
             if receiver then
                 binding(receiver.name, child)
+            end
+            -- An outlined sendable literal takes what it captured first.
+            for _, parameter in ipairs(body.coreCaptureParams or {}) do
+                binding(parameter.name, child)
             end
             local params = parameters(body)
             for index, parameter in ipairs(params) do
@@ -1586,6 +1600,26 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             owner = bodyOwner
         end
         registerindexed(indexedaccess.prepare(node, owner.id))
+        -- An outlined sendable literal's site and its definition each call
+        -- into the worker lanes' module: with the module, the member and
+        -- what the site captured, or what the definition defines.
+        if node.kind == sendableoutline.SITE
+            or node.kind == sendableoutline.OUTLINE
+            or node.kind == sendableoutline.EXPORT
+        then
+            local anchor = need(cst.firstToken(node), "an outlined sendable literal lacks its source position")
+            local count = node.kind == sendableoutline.SITE and 2 + node.captureCount
+                or node.kind == sendableoutline.EXPORT and 3
+                or 4
+            local exprs = {}
+            for index = 1, count do
+                exprs[index] = {kind = "nil", token = anchor, inferredType = types.any, anchor}
+            end
+            local made = {kind = "call", args = {kind = "args", exprs = exprs}, anchor}
+            local site = {id = #p.calls, owner = owner.id, node = made, dynamic = true, sendableSite = node}
+            p.calls[#p.calls + 1], p.callByNode[made] = site, site
+            node.call = made
+        end
         if node.kind == "assignStmt" then
             for index, target in ipairs(node.targets) do
                 registerindexed(indexedaccess.preparewrite(target, owner.id, node, index))
@@ -3296,6 +3330,15 @@ export function verify(p: any): boolean
                 and item.definition == nil
                 and found,
                 "format site callsite identity mismatch"
+            )
+        elseif item.sendableSite then
+            need(
+                node.kind == "call"
+                and p.callByNode[node] == item
+                and item.dynamic
+                and item.definition == nil
+                and item.sendableSite.call == node,
+                "outlined sendable callsite identity mismatch"
             )
         elseif item.logSite then
             local sites = p.logSites[item.logSite]

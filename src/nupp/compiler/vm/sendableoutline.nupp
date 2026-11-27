@@ -1,0 +1,276 @@
+--[[
+Sendable function literals, outlined for a worker's instance of the program.
+
+The checker gives each literal written where a sendable function is taken
+(`scope:work(2, |value| -> base + value)`) a module member name,
+`__nuppSendable_<offset>`, and the values it captures from the functions
+around it (`check/expr.nupp`). Another instance of the program can call that
+member only if the module defines it as it loads, so the literal moves to its
+module's level, taking what it captured as leading parameters, and a
+statement next to the module-level one it was written in hands it to
+`nupp.runtime.workerlanes` (`define`): in every instance, whenever the module
+loads. Where the literal stood, `workerlanes.outlined` binds the outline to
+the captured values, which is the closure the literal made, and remembers how
+it was made, so a worker request names it by module, member and captures.
+
+A literal inside a function goes after that statement, where everything the
+statement declares is in scope; one at the module's own level, which can
+capture nothing, goes before it, so the closure exists when the statement
+runs. A literal inside another sendable literal is not outlined.
+
+A module's export handed to a worker call (`scope:work(n, jobs.square)`) is
+named by the module and member the checker resolved it to, as it is read
+(`workerlanes.named`): the core's package.loaded holds only the standard
+libraries, so the provider cannot find it there.
+]]
+module nupp.compiler.vm.sendableoutline
+
+local cst = require("nupp.compiler.syntax.cst")
+
+--- The module outlines register with and closures are bound through.
+export const MODULE = "nupp.runtime.workerlanes"
+
+--- The node a literal's site becomes: it makes the closure from the captured
+--- values its name children read.
+export const SITE = "sendableSite"
+
+--- The module-level statement that defines a literal's outline.
+export const OUTLINE = "sendableOutline"
+
+--- A module's export handed to a worker call (`scope:work(n, jobs.square)`):
+--- the value its one child reads, which the worker lanes remember by the
+--- module and member the checker resolved it to, as a worker's instance
+--- finds it.
+export const EXPORT = "sendableExport"
+
+-- How deep in functions an outline's parameters are declared: the outline is
+-- a function of the module's own level.
+const OUTLINE_DEPTH = 1
+
+local function sendable(node: any): boolean
+    return (node.kind == "funcExpr" or node.kind == "shortfn")
+        and node.sendableMember ~= nil
+        and node.sendableModule ~= nil
+        and node.sendableCaptures ~= nil
+end
+
+-- A literal found, with the nodes above it, the module-level block and
+-- statement it was written in, and how many functions enclose it.
+local type Found = {
+    literal: any,
+    ancestors: {any},
+    block: any,
+    stat: any,
+    depth: integer
+}
+
+-- The sendable literals under `root` that no other one contains and none
+-- outlined before: a project shares its checked trees between programs.
+local function find(root: any): {Found}
+    local found: {Found} = {}
+    local path: {any} = {}
+    local walk: function(any, any, any, integer): nil
+    walk = function(node: any, block: any, stat: any, depth: integer): nil
+        if type(node) ~= "table" or cst.isToken(node) then
+            return
+        end
+        if sendable(node) then
+            if not node.sendableOutlined then
+                local ancestors: {any} = {}
+                for index, ancestor in ipairs(path) do
+                    ancestors[index] = ancestor
+                end
+                found[#found + 1] = {literal = node, ancestors = ancestors, block = block, stat = stat, depth = depth}
+            end
+            return
+        end
+        local inner = cst.FUNCTION_DECLARATIONS[node.kind] and depth + 1 or depth
+        path[#path + 1] = node
+        for _, child in ipairs(node) do
+            if node.kind == "block" and depth == 0 then
+                walk(child, node, child, depth)
+            else
+                walk(child, block, stat, inner)
+            end
+        end
+        path[#path] = nil
+    end
+    walk(root, nil, nil, 0)
+
+    return found
+end
+
+-- A name token at `at` that reads `definition`.
+local function nameToken(at: any, text: string, definition: any): any
+    return {
+        kind = "name",
+        text = text,
+        line = at.line,
+        col = at.col,
+        offset = at.offset,
+        trivia = {},
+        definition = definition
+    }
+end
+
+-- Points every token under `node` reading a definition `rebound` names at
+-- what it names instead.
+local function rebind(node: any, rebound: {[any]: any}): nil
+    if type(node) ~= "table" then
+        return
+    end
+    if cst.isToken(node) then
+        local replacement = node.definition and rebound[node.definition]
+        if replacement ~= nil then
+            node.definition = replacement
+        end
+        return
+    end
+    for _, child in ipairs(node) do
+        rebind(child, rebound)
+    end
+end
+
+-- Puts `replacement` wherever an ancestor holds `node`: among its ordered
+-- children and in the named fields that alias them.
+local function replace(ancestors: {any}, node: any, replacement: any): nil
+    for _, ancestor in ipairs(ancestors) do
+        for index, child in ipairs(ancestor) do
+            if child == node then
+                ancestor[index] = replacement
+            end
+        end
+        for key, value in pairs(ancestor) do
+            if value == node and type(key) ~= "number" then
+                ancestor[key] = replacement
+            elseif type(value) == "table" and value.kind == nil and not cst.isToken(value) then
+                for index, item in ipairs(value) do
+                    if item == node then
+                        value[index] = replacement
+                    end
+                end
+            end
+        end
+    end
+end
+
+-- Puts `stat` in `block` before or after `anchor`.
+local function insert(block: any, anchor: any, stat: any, before: boolean): nil
+    for _, list in ipairs({block.stats, block}) do
+        for index, item in ipairs(list) do
+            if item == anchor then
+                table.insert(list, before and index or index + 1, stat)
+                break
+            end
+        end
+    end
+end
+
+local function outline(item: Found): nil
+    local literal = item.literal
+    local at = assert(cst.firstToken(literal), "a sendable literal lacks its source position")
+    local captures = literal.sendableCaptures
+    -- A literal at the module's level captures nothing: what it reads is the
+    -- module's, which each instance makes for itself.
+    if #captures > 0 and item.depth == 0 then
+        return
+    end
+    local site: any = {
+        kind = SITE,
+        inferredType = literal.inferredType,
+        sendableModule = literal.sendableModule,
+        sendableMember = literal.sendableMember,
+        captureCount = #captures,
+        at
+    }
+    local rebound: {[any]: any} = {}
+    local parameters: {any} = {}
+    for index, capture in ipairs(captures) do
+        local read = nameToken(at, capture.name, capture.definition)
+        site[#site + 1] = {kind = "name", token = read, inferredType = capture.type, read}
+        local declared: any = {
+            lexical = true,
+            name = capture.name,
+            functionDepth = OUTLINE_DEPTH,
+            constant = true,
+            filename = capture.definition.filename,
+            sendableCapture = true
+        }
+        declared.token = nameToken(at, capture.name, declared)
+        declared.token.inferredType = capture.type
+        rebound[capture.definition] = declared
+        parameters[index] = {kind = "param", name = declared.token}
+    end
+    rebind(literal, rebound)
+    local body = literal.kind == "shortfn" and literal or literal.body
+    body.coreCaptureParams = #parameters > 0 and parameters or nil
+    replace(item.ancestors, literal, site)
+    local definition: any = {
+        kind = OUTLINE,
+        literal = literal,
+        sendableModule = literal.sendableModule,
+        sendableMember = literal.sendableMember,
+        captureCount = #captures,
+        literal
+    }
+    insert(item.block, item.stat, definition, item.depth == 0 or item.stat.kind == "returnStmt")
+    literal.sendableOutlined = true
+end
+
+-- The module and member `node` reads, where it is a module's export named
+-- through its import or its qualified path: `jobs.square`.
+local function exported(node: any): (string?, string?)
+    if type(node) ~= "table" or node.kind ~= "dotIndex" or node.name == nil then
+        return nil, nil
+    end
+    local members = node.qualifiedMembers
+    if type(node.qualifiedModule) == "string" and type(members) == "table" and #members == 1 then
+        return node.qualifiedModule, members[1]
+    end
+    local base = node.obj
+    local definition = base and base.kind == "name" and base.token and base.token.definition
+    local required = definition and definition.requiredModule
+    if type(required) == "string" then
+        return required, node.name.text
+    end
+
+    return nil, nil
+end
+
+-- Wraps the export a worker call is handed, under `root`, in an EXPORT node.
+local function nameExports(root: any): nil
+    if type(root) ~= "table" or cst.isToken(root) then
+        return
+    end
+    for _, child in ipairs(root) do
+        nameExports(child)
+    end
+    local args = root.args
+    local exprs = args and args.exprs
+    if root.trailingCallableCall ~= true or root.compilerFeatureEffect ~= "runtime.workers" or exprs == nil then
+        return
+    end
+    local last = exprs[#exprs]
+    local moduleName, member = exported(last)
+    if moduleName == nil then
+        return
+    end
+    local named: any = {
+        kind = EXPORT,
+        inferredType = last.inferredType,
+        sendableModule = moduleName,
+        sendableMember = member,
+        last
+    }
+    replace({args}, last, named)
+end
+
+--- Outlines every sendable literal in module tree `root` not outlined yet.
+export function apply(root: any): nil
+    nameExports(root)
+    for _, item in ipairs(find(root)) do
+        if item.block ~= nil and item.stat ~= nil then
+            outline(item)
+        end
+    end
+end
