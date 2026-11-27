@@ -6721,6 +6721,50 @@ function M.anOwnedTemporaryLoanedForOneStatementIsAccepted()
     assertClean(header .. "local flag = true\nuse(switch flag do case true -> open(6) else -> open(7) end)")
 end
 
+-- An owner among the results a call spreads into another call's arguments
+-- belongs to its statement, unless the callee hands it back: assert answers
+-- its first argument, and a function taking its argument may return it.
+function M.aSpreadOwnerPassesToTheResultThatReturnsIt()
+    local path = os.tmpname()
+    local written = assert(io.open(path, "wb"))
+    written:write("contents")
+    written:close()
+    local source = table.concat(
+        {
+            ("local path = %q"):format(path),
+            "local file = assert(io.open(path, 'rb'))",
+            "local text: string = assert(file:read('a'))",
+            "file:close()",
+            "local calls = ''",
+            "local record Res is own.Closeable",
+            "   name: string",
+            "   function close(takes self): nil calls = calls .. self.name end",
+            "end",
+            "local function openPair(name: string): (Res, string) return Res(name = name), 'p' end",
+            "local function same(takes value: Res, label: string): Res",
+            "   calls = calls .. label",
+            "   return value",
+            "end",
+            "local kept = same(openPair('a'))",
+            "calls = calls .. '|'",
+            "kept:close()",
+            "local asserted = assert(openPair('b'))",
+            "calls = calls .. '|'",
+            "asserted:close()",
+            "return text, calls",
+        },
+        "\n"
+    )
+    local result, diags = checked(source)
+    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    local chunk, loadErr = program.load(result, "spread-owner-results")
+    assert(chunk, tostring(loadErr))
+    local text, calls = chunk()
+    os.remove(path)
+    testAssert.eq(text, "contents", "the asserted file is still open")
+    testAssert.eq(calls, "p|a|b", "each returned owner is closed once, by its holder")
+end
+
 function M.statementOwnedTemporariesRunTheirTerminalsAtCompletion()
     local source = table.concat(
         {

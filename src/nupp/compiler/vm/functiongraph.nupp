@@ -715,14 +715,15 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
     ctx.trackTemporary = function(node: any, value: integer): nil
         if cleanupEnabled and block and freshOwner(node) then
             -- assert answers its first argument: a fresh owner given it
-            -- is the one its result now holds. One spreading a call's results
-            -- passes them in a pack, which holds no obligation of its own.
+            -- is the one its result now holds. So is one among the results
+            -- of a call it spreads (`assert(io.open(path))`), which that
+            -- call's statement owned until here (taggedcalls.callOperands).
             local first = node.args and node.args.exprs and node.args.exprs[1]
             local given = first and cleanup.source(first)
             if graphcalls.coreLibraryCall(node) == "assert"
                 and given
                 and freshOwner(given)
-                and not graphcalls.spreadsLast(node)
+                and (not graphcalls.spreadsLast(node) or cleanupOwners[given.statementOwner or given] ~= nil)
             then
                 transfer(given, given.statementOwner or given)
             end
