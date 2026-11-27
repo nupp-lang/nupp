@@ -1698,6 +1698,13 @@ export function forVersion(version: integer): any
         profile.checkLogical = function(ctx: any, node: any): boolean
             return true
         end
+        -- A value's truth as a Boolean, for an operand the graph's kinds
+        -- call a number or a string, which nothing branches on directly.
+        profile.truth = function(ctx: any, node: any, value: integer): integer
+            local falsy = ctx.emit(node, "Not", {value}, "tagged")
+
+            return ctx.emit(node, "Not", {falsy}, "tagged") as integer
+        end
         profile.kind = function(t: any): string
             return "tagged"
         end

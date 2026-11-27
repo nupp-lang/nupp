@@ -296,6 +296,25 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
     local expression: function(any, string?): integer?
     local statements: function(any): nil
     local statementList: function(any, any, boolean): nil
+
+    -- Whether checked type `t` is a number or a string, through its literal,
+    -- const and ownership qualifiers.
+    local function numberOrString(t: any): boolean
+        while t and (t.tag == "literal" or t.tag == "const" or t.tag == "affine" or t.tag == "borrowed") do
+            t = t.tag == "literal" and t.base or t.inner
+        end
+        local tag = t and t.tag
+
+        return tag == "number"
+            or tag == "int64"
+            or tag == "uint64"
+            or tag == "int32"
+            or tag == "uint32"
+            or tag == "float64"
+            or tag == "float32"
+            or tag == "string"
+    end
+
     -- The statement lists being lowered, innermost last (see forwardLabel).
     local frames: {any} = {}
     local exitSuffix: function(any, string?): integer?
@@ -646,6 +665,13 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
                 "owning temporaries in logical expressions require conditional cleanup"
             )
             assert(lhs ~= nil, "function graph: continued logical operand requires a value")
+            -- A left operand checked as a number or a string still branches
+            -- on its truth as it runs (a cast may claim what it is not), but
+            -- through a Boolean: a graph branches on nothing else.
+            local truth = lhs
+            if profile.truth and numberOrString(node.lhs.inferredType) then
+                truth = profile.truth(ctx, node, lhs)
+            end
             local key = {}
             bindings[key], bindingOrder[#bindingOrder + 1] = lhs, key
             local parent = block
@@ -653,7 +679,7 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
             bindings[key], bindingOrder[#bindingOrder] = nil, nil
             parent.term = {
                 kind = "branch",
-                value = lhs,
+                value = truth,
                 edges = operator == "and" and {right.edge, done.edge} or {done.edge, right.edge},
                 pos = position(node)
             }
