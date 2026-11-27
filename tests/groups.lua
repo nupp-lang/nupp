@@ -957,8 +957,10 @@ ownershiptest/cdefOwnedOutputsBecomeLuaReturns
 requires("core", "the GPU providers, which bind their libraries only on the core", [[
 gpudevicetest
 ]])
-requires("core", "table.pack, the failing frame under a handler and unsigned text, which only the core has", [[
+requires("core", "table.pack, warn, load's environment, the failing frame under a handler and unsigned text, which only the core has", [[
 handlerordertest/theHandlerSeesTheFailingFrame
+luaparitytest/aChunkGivenAnEnvironmentReadsAndWritesOnlyIt
+luaparitytest/aLibraryFunctionAnsweringNothingGivesNoValues
 luaparitytest/tablePackCountsItsValuesNilsIncluded
 luaparitytest/tableUnpackGivesItsRange
 unsignedtexttest
