@@ -831,6 +831,22 @@ local function releaseFamily(branches: {function(): any}): (boolean, any)
     return released, releaseProblem
 end
 
+-- Settles `record`, cancelled before it started: its body is never called,
+-- so a consuming one (the core's callable table) releases the captures it
+-- took, and a release that raises fails the task with that error.
+local function cancelUnstarted(record: any, cancelled: any): nil
+    local body = record.body
+    record.body = nil
+    if type(body) == "table" and type((body as any).__nuppRelease) == "function" then
+        local released, problem = pcall(taskownership.release, body)
+        if not released then
+            settle(record, "failed", problem)
+            return
+        end
+    end
+    settle(record, "cancelled", cancelled)
+end
+
 runone = function(record: any): nil
     local value = record.wake
     record.wake = nil
@@ -839,9 +855,10 @@ runone = function(record: any): nil
     end
     -- One cancelled before it started never runs.
     if record.requested and not record.started then
-        settle(record, "cancelled", record.cancelled)
+        cancelUnstarted(record, record.cancelled)
         return
     end
+    record.body = nil
     record.started = true
     record.status = "running"
     local answer = calls.run(record.thread, value)
@@ -879,7 +896,7 @@ local function cancelrecord(record: any, cancelled: any): boolean
         end
     end
     if not record.started then
-        settle(record, "cancelled", cancelled)
+        cancelUnstarted(record, cancelled)
         return true
     end
     if record.status == "parked" then
@@ -1010,6 +1027,8 @@ local function start(scope: any, name: any, body: any, arguments: any, releaseOn
     end
     local record = {
         thread = thread,
+        -- Released if the task is cancelled before it starts.
+        body = body,
         scope = scope,
         name = name,
         status = "queued",
