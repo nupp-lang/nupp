@@ -39,6 +39,27 @@ cleanupItem = function(ctx: any, node: any, cleanup: any): integer
     return made
 end
 
+-- The factory module: its checked load, or in a chunk, which carries no
+-- checked factory, what its require answers.
+local function factoryModule(ctx: any, node: any): integer
+    if values.catalog(ctx).chunk then
+        local name = constant(ctx, node, "str", managedcalls.MODULE)
+        return ctx.emit(node, "LibCall", {corelibrary.id("MODULE_REQUIRE"), name}, "tagged")
+    end
+
+    return ctx.emit(node, "Require", {values.pool(ctx, "str", managedcalls.MODULE)}, "tagged")
+end
+
+-- The contract plan `plan`'s factory call keeps: its checked factory's, or a
+-- chunk's call through `any`.
+local function contractOf(ctx: any, plan: any): any
+    if values.catalog(ctx).chunk then
+        return graphcalls.dynamicInvokeContract(plan.call, managedcalls.results(plan.member))
+    end
+
+    return graphcalls.invokeContract(plan.target, plan.call)
+end
+
 --- The managed cell of `own.manage` call `node`, or nil when the block ended.
 export function make(ctx: any, node: any): integer?
     local p = values.catalog(ctx)
@@ -62,9 +83,9 @@ export function make(ctx: any, node: any): integer?
     end
     field(ctx, node, spec, "cleanups", ctx.readHeld(list))
     ctx.release(list)
-    local module = ctx.emit(node, "Require", {values.pool(ctx, "str", managedcalls.MODULE)}, "tagged")
+    local module = factoryModule(ctx, node)
     local callee = ctx.emit(node, "GetIdx", {module, constant(ctx, node, "str", managedcalls.MEMBER)}, "tagged")
-    local contract = graphcalls.invokeContract(plan.target, plan.call)
+    local contract = contractOf(ctx, plan)
     local answer = ctx.invoke(node, callee, {ctx.readHeld(owned), ctx.readHeld(spec)}, contract, true)
     ctx.release(spec)
     ctx.release(owned)
@@ -83,7 +104,7 @@ export function recover(ctx: any, node: any, keepResult: boolean, count: integer
     local plan = need(p.manages[node], "own.recoveralias lacks its factory plan")
     managedcalls.verify(p, plan)
     need(plan.owner == ctx.fn.id and plan.member == managedcalls.RECOVER, "own.recoveralias plan differs")
-    local module = ctx.emit(node, "Require", {values.pool(ctx, "str", managedcalls.MODULE)}, "tagged")
+    local module = factoryModule(ctx, node)
     local callee = ctx.hold(ctx.emit(node, "GetIdx", {module, constant(ctx, node, "str", plan.member)}, "tagged"))
     local args = node.args and node.args.exprs or {}
     local value = args[1] and ctx.expression(args[1], "tagged")
@@ -97,7 +118,7 @@ export function recover(ctx: any, node: any, keepResult: boolean, count: integer
     value = ctx.readHeld(held)
     ctx.release(held)
     ctx.release(callee)
-    local contract = graphcalls.invokeContract(plan.target, plan.call)
+    local contract = contractOf(ctx, plan)
     if count then
         return values.landed(ctx, node, ctx.invokeMany(node, target, {value, none}, contract, count))
     end

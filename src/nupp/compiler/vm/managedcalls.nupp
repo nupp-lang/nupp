@@ -72,6 +72,17 @@ export function prepare(p: any, node: any, owner: any): any
             checkCleanup(cleanup)
         end
     end
+    if p.chunk then
+        -- A chunk carries no checked factory: the call is made through what
+        -- the factory module's require answers, as a dynamic call.
+        local args = {{kind = "nil", inferredType = {tag = "any"}}, {kind = "nil", inferredType = {tag = "any"}}}
+        return {
+            node = node,
+            owner = owner.id,
+            member = name,
+            call = {kind = "call", token = cst.firstToken(node), args = {kind = "args", exprs = args}}
+        }
+    end
     local target = ownedcallables.checkedFactory(p, MODULE, name, RESULTS[name])
 
     return {
@@ -83,10 +94,32 @@ export function prepare(p: any, node: any, owner: any): any
     }
 end
 
+--- The results factory member `name` answers.
+export function results(name: string): integer
+    return RESULTS[name] ?? 1
+end
+
 --- Whether a plan still answers its checked call.
 export function verify(p: any, plan: any): nil
     local node, call = plan.node, plan.call
     need(p.manages[node] == plan and member(node) == plan.member, "managed call changed")
+    if p.chunk then
+        local site = p.callByNode[call]
+        need(
+            plan.target == nil
+            and plan.loader == nil
+            and call.kind == "call"
+            and call.token == cst.firstToken(node)
+            and #call.args.exprs == 2
+            and site
+            and p.calls[site.id + 1] == site
+            and site.managed == plan
+            and site.owner == plan.owner
+            and site.definition == nil,
+            "managed chunk call lacks its issued callsite"
+        )
+        return
+    end
     need(
         plan.target == ownedcallables.checkedFactory(p, MODULE, plan.member, RESULTS[plan.member]),
         "managed factory changed"
