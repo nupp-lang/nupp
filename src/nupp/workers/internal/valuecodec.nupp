@@ -28,10 +28,31 @@ export type Packed = {
     count: integer
 }
 
+--- Values a host carries in the wire form as its own: a moved array, a byte
+--- region, a channel endpoint. Each crosses as a kind and the bytes the host
+--- writes for it, and is made again from them where it arrives.
+export type Attachments = {
+    --- The kind `value` crosses as, or nil for an ordinary value.
+    kind: function(value: any): string?,
+
+    --- Why `value`, of `kind`, cannot cross, naming it as `path`, or nil.
+    --- Asked before anything is written, so it moves nothing.
+    refusal: function(value: any, kind: string, path: string): string?,
+
+    --- The bytes `value` of `kind` crosses as, and how many bytes it holds
+    --- besides them, which a channel counts against its bound. Writing
+    --- moves what the value owns.
+    write: function(value: any, kind: string): (string, integer),
+
+    --- The value the bytes of `kind` were written for.
+    read: function(kind: string, bytes: string): any
+}
+
 export type TransferState = {
     seen: {[any]: boolean},
     records: {[string]: any}?,
-    addresses: {string}?
+    addresses: {string}?,
+    attachments: Attachments?
 }
 
 --- The stable address code generation publishes for an exported record table.
@@ -50,6 +71,16 @@ export function unsendable(value: any, path: string, depth: integer, state: Tran
     local kind = type(value)
     if SENDABLE[kind] then
         return nil
+    end
+    local attachments = state.attachments
+    local attached = attachments ~= nil and (attachments as Attachments).kind(value) or nil
+    if attached ~= nil then
+        if state.seen[value] then
+            return ("%s repeats a value already present in the message"):format(path)
+        end
+        state.seen[value] = true
+
+        return (attachments as Attachments).refusal(value, attached as string, path)
     end
     @allow("exhaustiveness")
     if kind ~= "table" then
@@ -105,8 +136,8 @@ end
 
 --- Validates the captures and arguments of a submission together.
 --- @raises string where either names a value no copy could reproduce
-export function validate(captures: Packed, arguments: Packed): TransferState
-    local transfer: TransferState = {seen = {}, records = nil, addresses = nil}
+export function validate(captures: Packed, arguments: Packed, attachments: Attachments?): TransferState
+    local transfer: TransferState = {seen = {}, records = nil, addresses = nil, attachments = attachments}
     local rejectedCaptures = unsendable(captures.values, "captures", 0, transfer)
     if rejectedCaptures ~= nil then
         error("nupp: cannot copy task captures: " .. rejectedCaptures, 3)
@@ -178,15 +209,33 @@ local NOT_A_NUMBER = "X"
 local STRING = "S"
 local TABLE = "t"
 local RECORD = "r"
+local ATTACHMENT = "A"
+
+-- What one encoding writes to, and the bytes its attachments hold besides
+-- what they write.
+local type Writer = {
+    out: {string},
+    attachments: Attachments?,
+    held: integer
+}
 
 local function writeString(out: {string}, value: string): nil
     out[#out + 1] = ("%d:"):format(#value)
     out[#out + 1] = value
 end
 
-local function writeValue(out: {string}, value: any): nil
+local function writeValue(writer: Writer, value: any): nil
+    local out = writer.out
     local kind = type(value)
-    if value == nil then
+    local attachments = writer.attachments
+    local attached = attachments ~= nil and value ~= nil and (attachments as Attachments).kind(value) or nil
+    if attached ~= nil then
+        local bytes, held = (attachments as Attachments).write(value, attached as string)
+        out[#out + 1] = ATTACHMENT
+        writeString(out, attached as string)
+        writeString(out, bytes)
+        writer.held = writer.held + held
+    elseif value == nil then
         out[#out + 1] = NIL
     elseif kind == "boolean" then
         out[#out + 1] = value == true and TRUE or FALSE
@@ -223,21 +272,29 @@ local function writeValue(out: {string}, value: any): nil
         end
         out[#out + 1] = ("%d:"):format(count)
         for index = 1, #entries do
-            writeValue(out, entries[index])
+            writeValue(writer, entries[index])
         end
     else
         error("nupp: a worker value of type " .. kind .. " cannot be copied", 0)
     end
 end
 
---- Encodes a value pack, retaining its nil positions, into opaque bytes.
-export function encode(packed: Packed): string
-    local out: {string} = {("%d:"):format(packed.count)}
+--- Encodes a value pack, retaining its nil positions, into opaque bytes,
+--- and answers how many bytes its attachments hold besides them.
+export function encodecounted(packed: Packed, attachments: Attachments?): (string, integer)
+    local writer: Writer = {out = {("%d:"):format(packed.count)}, attachments = attachments, held = 0}
     for index = 1, packed.count do
-        writeValue(out, packed.values[index])
+        writeValue(writer, packed.values[index])
     end
 
-    return table.concat(out)
+    return table.concat(writer.out), writer.held
+end
+
+--- Encodes a value pack, retaining its nil positions, into opaque bytes.
+export function encode(packed: Packed, attachments: Attachments?): string
+    local bytes = encodecounted(packed, attachments)
+
+    return bytes
 end
 
 local type Cursor = {at: integer}
@@ -268,7 +325,7 @@ local function readString(bytes: string, cursor: Cursor): string
     return value
 end
 
-local function readValue(bytes: string, cursor: Cursor, depth: integer): any
+local function readValue(bytes: string, cursor: Cursor, depth: integer, attachments: Attachments?): any
     if depth > MAX_DEPTH then
         error("nupp: a worker message nests too deeply", 0)
     end
@@ -301,6 +358,10 @@ local function readValue(bytes: string, cursor: Cursor, depth: integer): any
         return number
     elseif tag == STRING then
         return readString(bytes, cursor)
+    elseif tag == ATTACHMENT and attachments ~= nil then
+        local attached = readString(bytes, cursor)
+
+        return (attachments as Attachments).read(attached, readString(bytes, cursor))
     elseif tag == TABLE or tag == RECORD then
         if depth >= MAX_DEPTH then
             error("nupp: a worker message nests too deeply", 0)
@@ -312,8 +373,8 @@ local function readValue(bytes: string, cursor: Cursor, depth: integer): any
         local count = readLength(bytes, cursor)
         local value: {[any]: any} = {}
         for _ = 1, count do
-            local key = readValue(bytes, cursor, depth + 1)
-            local item = readValue(bytes, cursor, depth + 1)
+            local key = readValue(bytes, cursor, depth + 1, attachments)
+            local item = readValue(bytes, cursor, depth + 1, attachments)
             local keyKind = type(key)
             if key == nil
                 or (keyKind ~= "boolean" and keyKind ~= "number" and keyKind ~= "string")
@@ -336,12 +397,12 @@ end
 
 --- Decodes a value pack, retaining its nil positions.
 --- @raises string where the bytes are not a pack this codec wrote
-export function decode(bytes: string): Packed
+export function decode(bytes: string, attachments: Attachments?): Packed
     local cursor: Cursor = {at = 1}
     local count = readLength(bytes, cursor)
     local values: {any} = {}
     for index = 1, count do
-        values[index] = readValue(bytes, cursor, 0)
+        values[index] = readValue(bytes, cursor, 0, attachments)
     end
     if cursor.at ~= #bytes + 1 then
         error("nupp: a worker message is malformed", 0)

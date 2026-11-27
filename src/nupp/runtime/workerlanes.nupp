@@ -78,16 +78,18 @@ export type Outcome = {
 }
 
 --- The request that calls member `member` of module `moduleName` with
---- `arguments`, after the `captures` a closure was bound to.
+--- `arguments`, after the `captures` a closure was bound to, carrying the
+--- `attachments` a host adds to the wire form, which writing it moves.
 --- @raises string where an argument cannot be copied
 export function request(
     moduleName: string,
     member: string,
     arguments: valuecodec.Packed,
-    captures: valuecodec.Packed?
+    captures: valuecodec.Packed?,
+    attachments: valuecodec.Attachments?
 ): string
     local captured: valuecodec.Packed = captures or {values = {}, count = 0}
-    valuecodec.validate(captured, arguments)
+    valuecodec.validate(captured, arguments, attachments)
     local values: {any} = {moduleName, member}
     for index = 1, captured.count do
         values[REQUEST_HEAD + index] = captured.values[index]
@@ -96,13 +98,18 @@ export function request(
         values[REQUEST_HEAD + captured.count + index] = arguments.values[index]
     end
 
-    return valuecodec.encode({values = values, count = REQUEST_HEAD + captured.count + arguments.count})
+    local encoded = valuecodec.encode(
+        {values = values, count = REQUEST_HEAD + captured.count + arguments.count},
+        attachments
+    )
+
+    return encoded
 end
 
 --- The module, member and arguments a request names.
 --- @raises string where the bytes are not a request
-export function decodeRequest(bytes: string): (string, string, valuecodec.Packed)
-    local packed = valuecodec.decode(bytes)
+export function decodeRequest(bytes: string, attachments: valuecodec.Attachments?): (string, string, valuecodec.Packed)
+    local packed = valuecodec.decode(bytes, attachments)
     local moduleName, member = packed.values[1], packed.values[2]
     if packed.count < REQUEST_HEAD or type(moduleName) ~= "string" or type(member) ~= "string" then
         error("nupp: a worker request is malformed", 0)
@@ -115,19 +122,20 @@ export function decodeRequest(bytes: string): (string, string, valuecodec.Packed
     return moduleName as string, member as string, {values = arguments, count = packed.count - REQUEST_HEAD}
 end
 
-local function encodeOutcome(ok: boolean, values: valuecodec.Packed): string
+local function encodeOutcome(ok: boolean, values: valuecodec.Packed, attachments: valuecodec.Attachments?): string
     local parts: {any} = {ok}
     for index = 1, values.count do
         parts[index + 1] = values.values[index]
     end
+    local encoded = valuecodec.encode({values = parts, count = values.count + 1}, attachments)
 
-    return valuecodec.encode({values = parts, count = values.count + 1})
+    return encoded
 end
 
 --- The outcome a reply carries.
 --- @raises string where the bytes are not a reply
-export function decodeReply(bytes: string): Outcome
-    local packed = valuecodec.decode(bytes)
+export function decodeReply(bytes: string, attachments: valuecodec.Attachments?): Outcome
+    local packed = valuecodec.decode(bytes, attachments)
     local ok = packed.values[1]
     if packed.count < 1 or type(ok) ~= "boolean" then
         error("nupp: a worker reply is malformed", 0)
@@ -275,12 +283,13 @@ local function resolved(moduleName: string, member: string): any
 end
 
 --- Runs the call `bytes` requests, in this instance, and answers the reply
---- that carries its outcome.
-export function serve(bytes: string): string
+--- that carries its outcome: the request's attachments are `incoming`'s,
+--- and the reply's `outgoing`'s.
+export function serve(bytes: string, incoming: valuecodec.Attachments?, outgoing: valuecodec.Attachments?): string
     local results: valuecodec.Packed = {values = {}, count = 0}
     local ok, problem = xpcall(
         function(): nil
-            local moduleName, member, arguments = decodeRequest(bytes)
+            local moduleName, member, arguments = decodeRequest(bytes, incoming)
             local callable = resolved(moduleName, member)
             local values = table.pack(callable(table.unpack(arguments.values, 1, arguments.count)))
             results = {values = values as {any}, count = values.n as integer}
@@ -290,7 +299,12 @@ export function serve(bytes: string): string
     if not ok then
         return encodeOutcome(false, {values = {problem}, count = 1})
     end
-    local encoded, reply = pcall(encodeOutcome, true, results)
+    local transfer: valuecodec.TransferState = {seen = {}, records = nil, addresses = nil, attachments = outgoing}
+    local refused = valuecodec.unsendable(results.values, "results", 0, transfer)
+    if refused ~= nil then
+        return encodeOutcome(false, {values = {"nupp: cannot copy worker results: " .. refused}, count = 1})
+    end
+    local encoded, reply = pcall(encodeOutcome, true, results, outgoing)
     if not encoded then
         return encodeOutcome(false, {values = {"nupp: cannot copy worker results: " .. tostring(reply)}, count = 1})
     end
@@ -370,8 +384,9 @@ export function drainwakes(): nil
     nupp_worker_wake_drain()
 end
 
---- Waits for worker `id` to end, forgets it, and answers its outcome.
-export function finish(id: integer): Outcome
+--- Waits for worker `id` to end, forgets it, and answers its outcome, whose
+--- reply carries `attachments`'.
+export function finish(id: integer, attachments: valuecodec.Attachments?): Outcome
     local joined = nupp_worker_join(id)
     if joined == JOIN_NEVER_STARTED then
         nupp_worker_release(id)
@@ -391,5 +406,5 @@ export function finish(id: integer): Outcome
     nupp_worker_release(id)
     assert(text ~= nil, "nupp: a worker reply could not be read")
 
-    return decodeReply(text as string)
+    return decodeReply(text as string, attachments)
 end
