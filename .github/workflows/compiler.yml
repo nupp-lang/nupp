@@ -112,6 +112,7 @@ jobs:
       fixpoint: ${{ steps.classify.outputs.fixpoint }}
       proofs: ${{ steps.classify.outputs.proofs }}
       proof-names: ${{ steps.classify.outputs.proof-names }}
+      no-rust: ${{ steps.classify.outputs.no-rust }}
       linux-legs: ${{ steps.matrix.outputs.linux-legs }}
       macos-legs: ${{ steps.matrix.outputs.macos-legs }}
       windows-legs: ${{ steps.matrix.outputs.windows-legs }}
@@ -1091,6 +1092,39 @@ jobs:
           fi
           ./bin/nupp task proofs "${proofs[@]}"
 
+  # A clean macOS ARM64 machine with no Rust toolchain (scripts/test-no-rust):
+  # from an empty cache, the pinned core seed bootstraps the compiler, which
+  # checks, builds, tests and packages programs that then run relocated and
+  # offline, while shims in front of the runner's own Cargo and rustup fail
+  # and record any call. It needs no compiler job: building from nothing is
+  # what it proves. Cold, it is two hours of a runner, so the classifier selects
+  # it only for what a bootstrap runs through, and a push only with
+  # `[ci macos]`; nightly runs it.
+  no-rust-macos:
+    name: No Rust toolchain / macOS arm64
+    needs: classify
+    if: needs.classify.outputs.no-rust == 'true'
+    runs-on: macos-15
+    timeout-minutes: 240
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+
+      - name: Bootstrap, build, test and package without Rust
+        run: ./scripts/test-no-rust --work "$RUNNER_TEMP/no-rust" --keep --jobs 3
+
+      - name: Upload the lane's receipt and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: no-rust-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/no-rust/receipt.txt
+            ${{ runner.temp }}/no-rust/logs
+            ${{ runner.temp }}/no-rust/record
+          if-no-files-found: warn
+          retention-days: 30
+
   # The one status a ruleset should require. Its meaning does not change when
   # the jobs above are reorganized, renamed, or split, and it cannot pass by a
   # job being skipped: a job the classifier selected and that did not succeed
@@ -1119,6 +1153,7 @@ jobs:
       - gpu-conformance
       - gpu-conformance-windows
       - proofs
+      - no-rust-macos
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # The run's queue delay and its per-job durations are only on the API, and

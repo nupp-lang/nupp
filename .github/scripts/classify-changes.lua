@@ -2,7 +2,8 @@
 --
 -- Returns, for a list of changed paths, the jobs that can observe their effects.
 -- An unclassified path selects the general jobs because its reach is unknown.
--- The C proofs require an explicit match to a covered C input.
+-- The C proofs require an explicit match to a covered C input, and the no-Rust
+-- lane one to what a clean machine's bootstrap runs through.
 --
 -- Plain Lua 5.1 with no dependencies, because this runs in the cheap gate before any
 -- toolchain is provisioned, and because
@@ -200,6 +201,28 @@ local rules = {
         }
     },
 
+    -- What a clean machine's setup, build and packaging run through, and what
+    -- could bring a Rust toolchain back into them: the no-Rust lane
+    -- (scripts/test-no-rust) proves these still need none. The launcher stays
+    -- `everything` as well, as it was while no rule claimed it.
+    {"^bin/", {"bootstrap", "everything"}},
+    {"^scripts/test%-no%-rust$", {"bootstrap"}},
+    {"^scripts/toolchain", {"bootstrap"}},
+    {"^scripts/core%-cli$", {"bootstrap"}},
+    {"^scripts/core%-self%-build$", {"bootstrap"}},
+    {"^scripts/core%-bridge", {"bootstrap"}},
+    {"^scripts/stage0%-runtime$", {"bootstrap"}},
+    {"^scripts/host%-machine$", {"bootstrap"}},
+    {"^scripts/native%-libraries$", {"bootstrap"}},
+    {"^scripts/c%-libraries/", {"bootstrap"}},
+    {"^src/nupp/tools/build/package%.nupp$", {"bootstrap"}},
+    {"^src/nupp/core/guestbuild%.nupp$", {"bootstrap"}},
+    {"^tests/norusttoolchaintest%.nupp$", {"bootstrap"}},
+    {"^Cargo%.toml$", {"bootstrap"}},
+    {"^Cargo%.lock$", {"bootstrap"}},
+    {"^rust%-toolchain%.toml$", {"bootstrap"}},
+    {"^%.cargo/", {"bootstrap"}},
+
     -- Everything below decides how the whole tree is built, tested or released,
     -- so it has no smaller blast radius than "all of it".
     {
@@ -235,6 +258,7 @@ classifier.jobs = {
     "gpu-windows",
     "fixpoint",
     "proofs",
+    "no-rust",
 }
 
 --- Which surfaces a path belongs to, and `unclassified` when no rule claims it.
@@ -291,8 +315,9 @@ function classifier.classify(paths)
 
     local function everything(why)
         for _, name in ipairs(classifier.jobs) do
-            -- Proofs require a matching C path even on an otherwise full run.
-            if name ~= "proofs" then
+            -- Proofs require a matching C path even on an otherwise full run,
+            -- and the no-Rust lane a bootstrap path or no diff at all.
+            if name ~= "proofs" and name ~= "no-rust" then
                 select(jobs, name, why, reasons)
             end
         end
@@ -323,6 +348,15 @@ function classifier.classify(paths)
 
     if surfaces.docs then
         select(jobs, "docs-site", "documentation or site sources changed", reasons)
+    end
+
+    -- A clean macOS ARM64 machine, cold: two hours of a runner, so only for what
+    -- its bootstrap, build and packaging run through, and for a run with no
+    -- diff to narrow (the nightly backstop, a dispatch, a tag).
+    if surfaces.bootstrap then
+        select(jobs, "no-rust", "the bootstrap, toolchain or packaging changed", reasons)
+    elseif #paths == 0 then
+        select(jobs, "no-rust", "a run with no diff to narrow", reasons)
     end
 
     -- Every source change gets the fast checker and the in-process suites. That
@@ -371,7 +405,7 @@ function classifier.classify(paths)
 end
 
 -- The jobs that provision a macOS or Windows runner.
-classifier.nonLinuxJobs = {"macos-integration", "windows-integration", "gpu-windows"}
+classifier.nonLinuxJobs = {"macos-integration", "windows-integration", "gpu-windows", "no-rust"}
 
 --- Drop the macOS and Windows jobs from a selection, in place.
 ---
@@ -394,9 +428,11 @@ end
 --- held the trunk's own behind them. A change is tested on a Mac before it is
 --- pushed (AGENTS.md); the nightly run and an explicit request still run it.
 function classifier.withoutMacos(selection)
-    if selection.jobs["macos-integration"] then
-        selection.jobs["macos-integration"] = nil
-        selection.reasons["macos-integration"] = "a push runs macOS only when asked ([ci macos]); nightly runs it"
+    for _, name in ipairs({"macos-integration", "no-rust"}) do
+        if selection.jobs[name] then
+            selection.jobs[name] = nil
+            selection.reasons[name] = "a push runs macOS only when asked ([ci macos]); nightly runs it"
+        end
     end
 
     return selection

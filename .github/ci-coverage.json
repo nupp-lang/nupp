@@ -265,6 +265,21 @@
         }
       ]
     },
+    "no-rust-macos": {
+      "platforms": ["macos"],
+      "selectedBy": "no-rust",
+      "steps": [
+        {
+          "name": "Bootstrap, build, test and package without Rust",
+          "guarantees": [
+            "a clean macOS ARM64 machine bootstraps the compiler from the pinned core seed with no Cargo, rustc, rustup or cargo-c",
+            "setup, check, build, native link, tests, packaging and relocated offline execution invoke no Rust tool and fetch only pinned URLs",
+            "a warm rerun fetches and rebuilds nothing",
+            "a neighboring Rust crate is neither built nor changed"
+          ]
+        }
+      ]
+    },
     "required-ci": {
       "platforms": ["linux"],
       "selectedBy": "always",

@@ -37,7 +37,7 @@ end
 local function broadJobs()
     local jobs = {}
     for _, name in ipairs(classifier().jobs) do
-        if name ~= "proofs" then
+        if name ~= "proofs" and name ~= "no-rust" then
             jobs[#jobs + 1] = name
         end
     end
@@ -62,6 +62,8 @@ function M.linuxOnlyDropsEveryNonLinuxJob()
     for _, name in ipairs({"macos-integration", "windows-integration", "gpu-windows"}) do
         test(not selection.jobs[name], name .. " should be dropped")
     end
+    local bootstrap = classifier().linuxOnly(classifier().classify({"scripts/core-cli"}))
+    test(not bootstrap.jobs["no-rust"], "no-rust runs on macOS and should be dropped")
     for _, name in ipairs({"fast-checks", "linux-integration", "fixpoint", "gpu-linux"}) do
         test(selection.jobs[name], name .. " should stay")
     end
@@ -375,6 +377,43 @@ function M.anEmptyChangeSelectsEverything()
         test(jobs[name], ("an empty change should select %s"):format(name))
     end
     test(not jobs.proofs, "an empty change should skip C proofs")
+end
+
+-- The no-Rust lane is a cold macOS machine, so it runs for what a clean
+-- bootstrap, build and package run through, and for what could bring a Rust
+-- toolchain back into them, rather than for every broad change.
+function M.theNoRustLaneRunsForWhatABootstrapRunsThrough()
+    for _, path in ipairs({
+        "bin/nupp",
+        "scripts/test-no-rust",
+        "scripts/toolchain",
+        "scripts/toolchain.pins",
+        "scripts/core-cli",
+        "scripts/core-bridge",
+        "scripts/native-libraries",
+        "scripts/c-libraries/openssl.sh",
+        "src/nupp/tools/build/package.nupp",
+        "tests/norusttoolchaintest.nupp",
+        "Cargo.lock",
+        "rust-toolchain.toml"
+    }) do
+        selects(path, {"no-rust"})
+    end
+    for _, path in ipairs({
+        "src/nupp/compiler/check/callexpr.nupp",
+        "docs/learn/language/types.md",
+        ".github/workflows/compiler.yml",
+        "nupp.lua",
+        "scripts/format-c",
+        "some/place/nobody/described.txt"
+    }) do
+        doesNotSelect(path, {"no-rust"})
+    end
+    -- The launcher keeps the reach it had while no rule claimed it.
+    selects("bin/nupp", broadJobs())
+    test(classifier().classify({}).jobs["no-rust"], "a run with no diff should run the no-Rust lane")
+    local push = classifier().withoutMacos(classifier().classify({"scripts/core-cli"}))
+    test(not push.jobs["no-rust"], "a push without [ci macos] should leave the no-Rust lane out")
 end
 
 -- A harness proves the C it includes; it does not rebuild the compiler or
