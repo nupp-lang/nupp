@@ -1,0 +1,233 @@
+-- The no-Rust-toolchain lane's machinery (`scripts/test-no-rust`): the shims
+-- that refuse every Rust tool and record the attempt, the downloaders that
+-- record every URL, the audit that holds a run to the pins, and a Nupp
+-- command run beside a user's own crate, which it must neither build nor
+-- change. The lane itself, from an empty machine to a packaged program, is
+-- the script; these cases are the parts of it a suite can hold in seconds.
+local test = require("assert")
+local M = {}
+
+local ROOT = os.getenv("NUPP_COMPILER_ROOT") or "."
+local LANE = ROOT .. "/scripts/test-no-rust"
+
+-- What the shims exit with, so a failure they cause reads as the lane's.
+local REFUSED = 97
+
+-- The Rust tools the lane refuses, as `RUST_TOOLS` in the script names them.
+local RUST_TOOLS: {
+    string
+} = {"cargo", "rustc", "rustup", "rustdoc", "cargo-c", "cargo-cbuild", "rust-gdb", "rust-lldb", "sccache",}
+
+local function quote(text: string): string
+    return "'" .. (text:gsub("'", "'\\''")) .. "'"
+end
+
+-- Runs a shell command, returning its exit status and its output.
+local function shell(command: string): (integer, string)
+    local pipe = assert(io.popen("(" .. command .. ") 2>&1; printf '\\nstatus=%s' $?"))
+    local output = pipe:read("*a") or ""
+    pipe:close()
+    local body, status = output:match("^(.*)\nstatus=(%d+)$")
+    assert(status ~= nil, "no status from: " .. command)
+
+    return tonumber(status) as integer, body as string
+end
+
+local function scratch(): string
+    local status, directory = shell("mktemp -d \"${TMPDIR:-/tmp}/nupp-norust.XXXXXX\"")
+    assert(status == 0, directory)
+
+    return (directory:gsub("%s+$", ""))
+end
+
+local function remove(directory: string): nil
+    shell("rm -rf " .. quote(directory))
+end
+
+local function read(path: string): string
+    local file = io.open(path, "rb")
+    if file == nil then
+        return ""
+    end
+    local text = file:read("*a") or ""
+    file:close()
+
+    return text
+end
+
+local function append(path: string, text: string): nil
+    local file = assert(io.open(path, "ab"))
+    file:write(text)
+    file:close()
+end
+
+local function lines(text: string): {string}
+    local found: {string} = {}
+    for line in text:gmatch("[^\n]+") do
+        found[#found + 1] = line
+    end
+
+    return found
+end
+
+local function posix(): boolean
+    return package.config:sub(1, 1) == "/"
+end
+
+-- A shim directory and its record in a fresh scratch directory.
+local function shimmed(): (string, string, string)
+    local directory = scratch()
+    local shims, record = directory .. "/shims", directory .. "/record"
+    local status, output = shell(("sh %s shims %s %s"):format(LANE, quote(shims), quote(record)))
+    test.eq(status, 0, output)
+
+    return directory, shims, record
+end
+
+function M.everyRustToolIsRefusedAndRecorded(): nil
+    if not posix() then
+        test.suite.skip("the shims are POSIX shell scripts")
+    end
+    local directory, shims, record = shimmed()
+    for _, tool in ipairs(RUST_TOOLS) do
+        local status, output = shell(("PATH=%s:/usr/bin:/bin %s --version"):format(quote(shims), tool))
+        test.eq(status, REFUSED, tool .. ": " .. output)
+        assert(output:find("refused " .. tool, 1, true), output)
+    end
+    -- A build asked of Cargo directly, as a probe would, is caught the same way.
+    local status = shell(("PATH=%s:/usr/bin:/bin cargo build --release"):format(quote(shims)))
+    test.eq(status, REFUSED)
+    local recorded = lines(read(record .. "/rust-invocations"))
+    test.eq(#recorded, #RUST_TOOLS + 1)
+    for index, tool in ipairs(RUST_TOOLS) do
+        test.eq(recorded[index]:match("^([^\t]+)\t"), tool)
+    end
+    assert(recorded[#recorded]:find("^cargo\tbuild %-%-release\t"), recorded[#recorded])
+    remove(directory)
+end
+
+function M.aDownloadIsRecordedBeforeItIsAttempted(): nil
+    if not posix() then
+        test.suite.skip("the shims are POSIX shell scripts")
+    end
+    local directory, shims, record = shimmed()
+    -- Nothing listens on the discard port, so the attempt fails at once.
+    local url = "http://127.0.0.1:9/nupp-no-rust-probe.tar.gz"
+    local status = shell(
+        ("PATH=%s:/usr/bin:/bin curl --silent --max-time 2 --output /dev/null %s"):format(quote(shims), url)
+    )
+    assert(status ~= 0)
+    shell(("PATH=%s:/usr/bin:/bin git ls-remote https://example.invalid/nupp.git"):format(quote(shims)))
+    local downloads = lines(read(record .. "/downloads"))
+    test.eq(downloads[1], url)
+    assert(downloads[2]:find("^git ls%-remote https://example%.invalid/nupp%.git"), downloads[2])
+    remove(directory)
+end
+
+function M.theAuditAcceptsOnlyWhatThePinsName(): nil
+    if not posix() then
+        test.suite.skip("the audit is a POSIX shell script")
+    end
+    local status, allowed = shell(("sh %s allowed-urls"):format(LANE))
+    test.eq(status, 0, allowed)
+    local urls = lines(allowed)
+    local seed: string? = nil
+    for _, url in ipairs(urls) do
+        assert(url:find("^https://"), url)
+        if url:find("/nupp%-core%-seed%-aarch64%-apple%-darwin%-") then
+            seed = url
+        end
+        -- Templates are expanded: no pin's URL reaches the audit as `${...}`.
+        assert(not url:find("${", 1, true), url)
+    end
+    assert(seed ~= nil, "the macOS ARM64 core seed is not among the allowed URLs")
+
+    local directory, _, record = shimmed()
+    append(record .. "/downloads", (seed as string) .. "\n")
+    local passed, output = shell(("sh %s audit %s"):format(LANE, quote(record)))
+    test.eq(passed, 0, output)
+
+    append(record .. "/downloads", "https://static.rust-lang.org/rustup/dist/aarch64-apple-darwin/rustup-init\n")
+    local refused, problem = shell(("sh %s audit %s"):format(LANE, quote(record)))
+    assert(refused ~= 0, problem)
+    assert(problem:find("fetched a URL no pin names: https://static.rust-lang.org/", 1, true), problem)
+    remove(directory)
+end
+
+function M.theAuditFindsRustStateAndAChangedNeighbor(): nil
+    if not posix() then
+        test.suite.skip("the audit is a POSIX shell script")
+    end
+    local directory, _, record = shimmed()
+    local home, consumer = directory .. "/home", directory .. "/neighbor"
+    shell("mkdir -p " .. quote(home))
+    local status, output = shell(("sh %s consumer %s %s"):format(LANE, quote(consumer), quote(record)))
+    test.eq(status, 0, output)
+    assert(read(consumer .. "/Cargo.toml"):find("[package]", 1, true))
+    local audit = ("sh %s audit %s --home %s"):format(LANE, quote(record), quote(home))
+    local clean, report = shell(audit)
+    test.eq(clean, 0, report)
+
+    shell("mkdir -p " .. quote(home .. "/.cargo/registry"))
+    local stateful, found = shell(audit)
+    assert(stateful ~= 0 and found:find("HOME has Rust tool state", 1, true), found)
+    shell("rm -rf " .. quote(home .. "/.cargo"))
+
+    append(consumer .. "/src/main.rs", "// edited\n")
+    local changed, changes = shell(audit)
+    assert(changed ~= 0 and changes:find("the neighboring crate changed", 1, true), changes)
+    remove(directory)
+end
+
+-- A Nupp project beside a user's crate, under a Cargo workspace that names
+-- the crate, with every Rust tool refused: checking and running it reaches
+-- for none of them and leaves the crate as it was. The core runs with no
+-- Rust at all; the VM is built by Cargo, so this holds only on the core.
+function M.nuppRunsBesideACrateWithoutTouchingRust(): nil
+    if not posix() then
+        test.suite.skip("the shims are POSIX shell scripts")
+    end
+    local directory, shims, record = shimmed()
+    local projects = directory .. "/projects"
+    local home = directory .. "/home"
+    shell("mkdir -p " .. quote(projects .. "/app/src") .. " " .. quote(home))
+    local status, output = shell(("sh %s consumer %s %s"):format(LANE, quote(projects .. "/neighbor"), quote(record)))
+    test.eq(status, 0, output)
+    local workspace = assert(io.open(projects .. "/Cargo.toml", "wb"))
+    workspace:write("[workspace]\nmembers = [\"neighbor\", \"app\"]\nresolver = \"2\"\n")
+    workspace:close()
+    local manifest = assert(io.open(projects .. "/app/nupp.lua", "wb"))
+    manifest:write("return { include = { \"src\" } }\n")
+    manifest:close()
+    local main = assert(io.open(projects .. "/app/src/main.nupp", "wb"))
+    main:write("local greeting: string = \"no Rust beside a crate\"\nprint(greeting)\n")
+    main:close()
+
+    -- Nothing of this process's environment but what selects the compiler
+    -- generation reaches the commands.
+    local environment = (
+        "env -i HOME=%s TMPDIR=%s PATH=%s NUPP_CORE_AUTO_REBUILD=%s"
+    ):format(
+        quote(home),
+        quote(directory),
+        quote(shims .. ":" .. ROOT .. "/bin:/usr/bin:/bin:/usr/sbin:/sbin"),
+        quote(os.getenv("NUPP_CORE_AUTO_REBUILD") or "1")
+    )
+    local app = quote(projects .. "/app")
+    local checked, checkOutput = shell(("cd %s && %s nupp check"):format(app, environment))
+    test.eq(checked, 0, checkOutput)
+    local ran, runOutput = shell(("cd %s && %s nupp run src/main.nupp"):format(app, environment))
+    test.eq(ran, 0, runOutput)
+    assert(runOutput:find("no Rust beside a crate", 1, true), runOutput)
+
+    test.eq(read(record .. "/rust-invocations"), "")
+    local audited, report = shell(("sh %s audit %s --home %s"):format(LANE, quote(record), quote(home)))
+    test.eq(audited, 0, report)
+    local untouched = shell(
+        ("test ! -e %s && test ! -e %s"):format(quote(projects .. "/neighbor/target"), quote(projects .. "/Cargo.lock"))
+    )
+    test.eq(untouched, 0)
+    remove(directory)
+end
+
+return M

@@ -300,6 +300,8 @@ end
 scopes.advancestage0test = "delivery"
 scopes.opensslpintest = "delivery"
 scopes.libcurlpintest = "delivery"
+-- The no-Rust-toolchain lane's shims and audit (scripts/test-no-rust).
+scopes.norusttoolchaintest = "delivery"
 -- The builtin registry, what a core package stages of it and the strip switch.
 scopes.builtinregistrytest = "component"
 scopes.clibrarypathstest = "component"
@@ -969,6 +971,9 @@ bundlethreadtest
 ]])
 requires("core", "serde.yaml's libyaml codec, which writes through the core's C bridge", [[
 yamlbindingtest
+]])
+requires("core", "a compiler that runs with no Rust toolchain, which the VM, built by Cargo, is not", [[
+norusttoolchaintest/nuppRunsBesideACrateWithoutTouchingRust
 ]])
 
 return groups, {scopes = scopes, packages = packages, runtimes = runtimes}
