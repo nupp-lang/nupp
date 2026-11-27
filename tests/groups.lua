@@ -937,9 +937,6 @@ projectmaterializationtest/foreignWitnessesSurviveCollectionBetweenModuleLoads
 requires("vm", "a cdef function's out parameters: the core's foreign call has no out-pointer kind and answers one value", [[
 ownershiptest/cdefOwnedOutputsBecomeLuaReturns
 ]])
-requires("vm", "a function terminal declared in another module: the core lowers each module from its own check, so the registration a consumer's check adds to the declaration never runs", [[
-ownershiptest/importedTerminalsRegisterTheirDeclaringModulesLocalName
-]])
 requires("core", "the GPU providers, which bind their libraries only on the core", [[
 gpudevicetest
 ]])
