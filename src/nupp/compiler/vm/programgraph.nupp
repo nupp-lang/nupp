@@ -1632,12 +1632,17 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- A module's scalar witness through its own `ffi` import is that
         -- import's (scalartypeof), and one the import is used for besides
         -- stays an FFI call. Through the implicit `ffi`, which no module
-        -- carries on the core, it is the struct provider's, as in a chunk.
+        -- carries on the core, it is the struct provider's, as in a chunk,
+        -- where the program carries that provider (a binary of the module
+        -- does); a program without it reads the implicit `ffi`, and is
+        -- refused for it.
         if typeWitness and typeWitness.member == "scalar" and not p.chunk then
             local callee = node.obj
             local base = callee and callee.kind == "dotIndex" and callee.obj or nil
             local definition = base and base.kind == "name" and base.token and base.token.definition or nil
-            if type(definition) == "table" and definition.requiredModule == "ffi" then
+            if type(definition) == "table" and definition.requiredModule == "ffi"
+                or moduleNames[columnaraccess.MODULE] == nil
+            then
                 typeWitness = nil
             end
         end
