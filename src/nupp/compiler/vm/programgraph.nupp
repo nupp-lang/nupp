@@ -81,9 +81,11 @@ local function castCall(node: any): any
     return expr
 end
 
--- Replaces the last of `list`, a field of `node` whose items are also its
--- children, with the call it casts (castCall).
-local function uncastLast(node: any, list: any, field: string?): nil
+-- Replaces the last of `list` (or its `field`) with the call it casts
+-- (castCall). The cast stays among its parent's children, so the syntax it
+-- names, a generic function type's declarations among it, is still walked
+-- in order; only what the list lowers changes.
+local function uncastLast(list: any, field: string?): nil
     local count = type(list) == "table" and #list or 0
     local last = count > 0 and list[count] or nil
     local holder = last
@@ -93,12 +95,6 @@ local function uncastLast(node: any, list: any, field: string?): nil
     local call = last ~= nil and castCall(last) or nil
     if call == nil then
         return
-    end
-    local parent = field ~= nil and holder or node
-    for index, child in ipairs(parent) do
-        if child == last then
-            parent[index] = call
-        end
     end
     if field ~= nil then
         holder[field] = call
@@ -116,11 +112,11 @@ local function castTails(node: any): nil
     end
     local kind = node.kind
     if kind == "returnStmt" or kind == "localStmt" or kind == "assignStmt" or kind == "args" then
-        uncastLast(node, node.exprs, nil)
+        uncastLast(node.exprs, nil)
     elseif kind == "tableExpr" then
         local fields = node.fields or {}
         if #fields > 0 and fields[#fields].kind == "fieldItem" then
-            uncastLast(node, fields, "value")
+            uncastLast(fields, "value")
         end
     end
     for _, child in ipairs(node) do
