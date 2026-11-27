@@ -527,6 +527,9 @@ local function sourcemodule(name: string): (any, string?)
     local ok, value, path = pcall(sourcemoduleOnce, name)
     loadingSources[name] = nil
     if not ok then
+        -- A module instance publishes its exports as it starts (early
+        -- publication); one that raised is not loaded.
+        libraryvalues.functions.package.loaded[name] = nil
         error(value, 0)
     end
 
