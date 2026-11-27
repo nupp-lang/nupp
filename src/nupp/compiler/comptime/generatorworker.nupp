@@ -14,6 +14,25 @@ local function contained(root, path)
     return path == root or path:sub(1, #root + 1) == root .. "/"
 end
 
+-- The package table and `require` the provider is loaded through, which
+-- searches package.path as Lua's does. On the native core this module's own
+-- `require` looks only in the image, so it is the running program's
+-- (nupp.runtime.luaload), whose package table is the library values'.
+local function programLoader(): (any, function(string): any)
+    local ambient: any = package
+    local loader: any = require
+    if rawget(_G, "__nupp_load_image") ~= nil then
+        return ambient, loader
+    end
+    local loaded, luaload = pcall(loader, "nupp.runtime.luaload")
+    local found, values = pcall(loader, "nupp.runtime.libraryvalues")
+    if loaded and found and type(luaload) == "table" and type(values) == "table" then
+        return (values as any).functions.package, (luaload as any).functions.require
+    end
+
+    return ambient, loader
+end
+
 export function main(argv: {string}): integer
     local requestPath, resultPath = argv[1], argv[2]
     local text = requestPath and fs.readFile(requestPath)
@@ -24,8 +43,9 @@ export function main(argv: {string}): integer
     if type(wire) ~= "table" or not resultPath then
         return 2
     end
-    package.path = tostring(wire.path or "") .. ";" .. package.path
-    package.cpath = tostring(wire.cpath or "") .. ";" .. package.cpath
+    local ambient, programRequire = programLoader()
+    ambient.path = tostring(wire.path or "") .. ";" .. tostring(ambient.path)
+    ambient.cpath = tostring(wire.cpath or "") .. ";" .. tostring(ambient.cpath)
 
     local inputs = {}
     for _, path in ipairs(wire.inputs or {}) do
@@ -69,7 +89,7 @@ export function main(argv: {string}): integer
 
     local succeeded, failure = xpcall(
         function()
-            local provider = require(wire.entry) as any
+            local provider: any = programRequire(wire.entry)
             local generate = type(provider) == "table" and (provider as any).generate or provider
             if type(generate) ~= "function" then
                 error(wire.entry .. " must return a function or a table with generate", 0)
