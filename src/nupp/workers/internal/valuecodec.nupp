@@ -55,8 +55,25 @@ export type TransferState = {
     attachments: Attachments?
 }
 
---- The stable address code generation publishes for an exported record table.
+-- The addresses record factories published here (`publishrecord`), by
+-- declaration table, weakly so a released module releases its records.
+local published = setmetatable({}, {__mode = "k"}) as {[any]: string}
+
+--- Publishes `address`, the declaring module and the record's path among its
+--- exports, as the address of record declaration `metatable`: the core's
+--- record factory does, for the exported records of a program that starts
+--- workers.
+export function publishrecord(metatable: any, address: string): nil
+    published[metatable] = address
+end
+
+--- The stable address published for an exported record table: by its
+--- factory, or by code generation on `_G.nupp.__workerRecords`.
 local function recordAddress(metatable: any): string?
+    local found = published[metatable]
+    if found ~= nil then
+        return found
+    end
     local namespace = _G.nupp and rawget(_G.nupp, "__workerRecords")
     local address = type(namespace) == "table" and (namespace as {[any]: any})[metatable] or nil
 
@@ -174,8 +191,7 @@ local function resolveRecord(address: string): any
         end
         value = (value as {[string]: any})[member]
     end
-    local namespace = _G.nupp and rawget(_G.nupp, "__workerRecords")
-    if type(value) ~= "table" or type(namespace) ~= "table" or (namespace as {[any]: any})[value] ~= address then
+    if type(value) ~= "table" or recordAddress(value) ~= address then
         error("nupp: a worker value names an unknown record", 0)
     end
 
