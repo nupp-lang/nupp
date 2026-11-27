@@ -238,6 +238,8 @@ export function supports(moduleName: string, host: string?): boolean
         or moduleName:match("^nupp%.runtime%.core%.")
         or moduleName == "nupp.runtime.provider.workers"
         or moduleName == "nupp.runtime.provider.channels"
+        or moduleName == "nupp.runtime.workerlanes"
+        or moduleName == "nupp.runtime.workerentry"
         or moduleName == "nupp.runtime.provider.suspension"
         or moduleName == "nupp.codec.json.aot"
     then

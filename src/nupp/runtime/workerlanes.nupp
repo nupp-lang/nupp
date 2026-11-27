@@ -1,0 +1,258 @@
+@!internal
+--[[
+Requests and replies between core instances on worker lanes, over the C
+bridge's workers (native/corebridge/worker.h).
+
+A request names a sendable function as a module member, with the values it is
+called with: `(module, member, captures..., arguments...)`. A closure literal
+with captures reaches a lane as the module member the compiler outlines it
+into, which takes its captures as leading arguments, so a request never
+carries a function. A reply is the call's results or the failure it raised,
+rendered here as text. Every part crosses as a copy, in the wire form of
+`nupp.workers.internal.valuecodec`.
+
+The instance a worker starts runs `nupp.runtime.workerentry` in place of the
+program's entry module (`nupp.core.guestshim`), which `serve`s its request.
+]]
+module nupp.runtime.workerlanes
+
+-- A program that starts workers carries the entry its workers run.
+@allow("unused-binding")
+const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.runtime.workerentry"
+
+local valuecodec = require("nupp.workers.internal.valuecodec")
+
+cdef function nupp_worker_start(request: string, bytes: uint64): int64
+cdef function nupp_worker_join(id: uint64): int64
+cdef function nupp_worker_reply_bytes(id: uint64): int64
+cdef function nupp_worker_reply_copy(id: uint64, exclusive buffer: voidptr, room: uint64): int64
+cdef function nupp_worker_release(id: uint64): int64
+cdef function nupp_worker_request_bytes(): int64
+cdef function nupp_worker_request_copy(exclusive buffer: voidptr, room: uint64): int64
+cdef function nupp_worker_set_reply(reply: string, bytes: uint64): int64
+cdef function calloc(count: uint64, size: uint64): voidptr?
+cdef function free(takes block: voidptr)
+-- The empty string is found where a text starts, so this answers the text a
+-- NUL-terminated buffer holds: the core's foreign calls make a string of C
+-- memory only as a `const char *` (nupp.runtime.core.guestforeign).
+cdef function strstr(borrows text: voidptr, needle: string): cstring?
+
+-- What nupp_worker_join answers for an instance that failed, and for a
+-- worker cancelled before it started.
+const JOIN_FAILED = 1
+const JOIN_NEVER_STARTED = 2
+
+-- The leading values of a request: the module and the member it names.
+const REQUEST_HEAD = 2
+
+-- What a sealed message spells a NUL and its escape byte with.
+local SEALED: {[string]: string} = {["\0"] = "\1\2", ["\1"] = "\1\1"}
+local UNSEALED: {[string]: string} = {["\2"] = "\0", ["\1"] = "\1"}
+
+-- A message as it crosses the bridge: with no NUL in it, since what crosses
+-- back is read as C text (`strstr`).
+local function sealed(bytes: string): string
+    return (bytes:gsub("[\0\1]", SEALED))
+end
+
+local function unsealed(text: string): string
+    return (text:gsub("\1(.)", UNSEALED))
+end
+
+-- The `count` bytes `fill` copies into a buffer, which hold no NUL, as a
+-- string; nil when they cannot be read.
+local function read(count: integer, fill: function(exclusive buffer: voidptr, room: integer): int64): string?
+    local buffer = calloc(count + 1, 1)
+    if buffer == nil then
+        return nil
+    end
+    local copied = fill(buffer, count)
+    local found = copied == count and strstr(buffer, "") or nil
+    local text = found ~= nil and tostring(found) or nil
+    free(buffer)
+    if text == nil or #text ~= count then
+        return nil
+    end
+
+    return text
+end
+
+--- What a worker's call came to: its results, or the failure it raised as
+--- text with a traceback.
+export type Outcome = {
+    ok: boolean,
+    values: valuecodec.Packed,
+    failure: string?
+}
+
+--- The request that calls member `member` of module `moduleName` with
+--- `arguments`, a closure's captures leading.
+--- @raises string where an argument cannot be copied
+export function request(moduleName: string, member: string, arguments: valuecodec.Packed): string
+    local values: {any} = {moduleName, member}
+    for index = 1, arguments.count do
+        values[REQUEST_HEAD + index] = arguments.values[index]
+    end
+    valuecodec.validate({values = {}, count = 0}, arguments)
+
+    return valuecodec.encode({values = values, count = REQUEST_HEAD + arguments.count})
+end
+
+--- The module, member and arguments a request names.
+--- @raises string where the bytes are not a request
+export function decodeRequest(bytes: string): (string, string, valuecodec.Packed)
+    local packed = valuecodec.decode(bytes)
+    local moduleName, member = packed.values[1], packed.values[2]
+    if packed.count < REQUEST_HEAD or type(moduleName) ~= "string" or type(member) ~= "string" then
+        error("nupp: a worker request is malformed", 0)
+    end
+    local arguments: {any} = {}
+    for index = REQUEST_HEAD + 1, packed.count do
+        arguments[index - REQUEST_HEAD] = packed.values[index]
+    end
+
+    return moduleName as string, member as string, {values = arguments, count = packed.count - REQUEST_HEAD}
+end
+
+local function encodeOutcome(ok: boolean, values: valuecodec.Packed): string
+    local parts: {any} = {ok}
+    for index = 1, values.count do
+        parts[index + 1] = values.values[index]
+    end
+
+    return valuecodec.encode({values = parts, count = values.count + 1})
+end
+
+--- The outcome a reply carries.
+--- @raises string where the bytes are not a reply
+export function decodeReply(bytes: string): Outcome
+    local packed = valuecodec.decode(bytes)
+    local ok = packed.values[1]
+    if packed.count < 1 or type(ok) ~= "boolean" then
+        error("nupp: a worker reply is malformed", 0)
+    end
+    local values: {any} = {}
+    for index = 2, packed.count do
+        values[index - 1] = packed.values[index]
+    end
+    local result: valuecodec.Packed = {values = values, count = packed.count - 1}
+    if ok == false then
+        return {ok = false, values = result, failure = tostring(values[1])}
+    end
+
+    return {ok = true, values = result, failure = nil}
+end
+
+-- A failure as the VM's lanes render one: the error, then the traceback of
+-- where it was raised under a `[nupp-worker]` line.
+local function rendered(problem: any): string
+    local lines: {string} = {}
+    local text = problem == nil and "" or tostring(problem)
+    if text ~= "" then
+        lines[#lines + 1] = text
+    end
+    lines[#lines + 1] = "stack traceback:\n\t[nupp-worker]"
+    local trace = debug.traceback("", 2) as string
+    for line in trace:gmatch("[^\n]+") do
+        local trimmed = line:match("^%s*(.-)$") as string
+        if trimmed ~= "" and trimmed ~= "stack traceback:" then
+            lines[#lines + 1] = "\t" .. trimmed
+        end
+    end
+
+    return table.concat(lines, "\n")
+end
+
+-- The module member a request names, required in this instance.
+local function resolved(moduleName: string, member: string): any
+    local loaded: any = _G.require(moduleName)
+    local callable = type(loaded) == "table" and (loaded as {[string]: any})[member] or nil
+    if type(callable) ~= "function" then
+        error(("nupp: module %s has no function %s to run on a worker"):format(moduleName, member), 0)
+    end
+
+    return callable
+end
+
+--- Runs the call `bytes` requests, in this instance, and answers the reply
+--- that carries its outcome.
+export function serve(bytes: string): string
+    local results: valuecodec.Packed = {values = {}, count = 0}
+    local ok, problem = xpcall(
+        function(): nil
+            local moduleName, member, arguments = decodeRequest(bytes)
+            local callable = resolved(moduleName, member)
+            local values = table.pack(callable(table.unpack(arguments.values, 1, arguments.count)))
+            results = {values = values as {any}, count = values.n as integer}
+        end,
+        rendered
+    )
+    if not ok then
+        return encodeOutcome(false, {values = {problem}, count = 1})
+    end
+    local encoded, reply = pcall(encodeOutcome, true, results)
+    if not encoded then
+        return encodeOutcome(false, {values = {"nupp: cannot copy worker results: " .. tostring(reply)}, count = 1})
+    end
+
+    return reply as string
+end
+
+--- In a worker's instance, its request; nil in any other.
+export function requested(): string?
+    local bytes = nupp_worker_request_bytes()
+    if bytes < 0 then
+        return nil
+    end
+    local text = read(bytes as integer, function(exclusive buffer: voidptr, room: integer): int64
+        return nupp_worker_request_copy(buffer, room)
+    end)
+    assert(text ~= nil, "nupp: a worker request could not be read")
+
+    return unsealed(text as string)
+end
+
+--- In a worker's instance, leaves `reply` for its parent.
+export function reply(bytes: string): nil
+    local text = sealed(bytes)
+    local status = nupp_worker_set_reply(text, #text)
+    assert(status == 0, "nupp: a worker reply could not be left: " .. tostring(status))
+end
+
+--- Starts a worker on `bytes`, a request: its identity.
+--- @raises string where the bridge refuses it
+export function start(bytes: string): integer
+    local text = sealed(bytes)
+    local id = nupp_worker_start(text, #text)
+    if id <= 0 then
+        error("nupp: a worker could not be started: " .. tostring(id), 2)
+    end
+
+    return id as integer
+end
+
+--- Waits for worker `id` to end, forgets it, and answers its outcome.
+export function finish(id: integer): Outcome
+    local joined = nupp_worker_join(id)
+    if joined == JOIN_NEVER_STARTED then
+        nupp_worker_release(id)
+        return {ok = false, values = {values = {}, count = 0}, failure = "nupp: the worker was cancelled"}
+    end
+    local bytes = nupp_worker_reply_bytes(id)
+    if joined < 0 or bytes <= 0 then
+        nupp_worker_release(id)
+        local why = joined == JOIN_FAILED and "its instance failed" or "it left no reply"
+        return {
+            ok = false,
+            values = {values = {}, count = 0},
+            failure = "nupp: the worker ended without a result: " .. why
+        }
+    end
+    local text = read(bytes as integer, function(exclusive buffer: voidptr, room: integer): int64
+        return nupp_worker_reply_copy(id, buffer, room)
+    end)
+    nupp_worker_release(id)
+    assert(text ~= nil, "nupp: a worker reply could not be read")
+
+    return decodeReply(unsealed(text as string))
+end

@@ -1,0 +1,20 @@
+@!internal
+--[[
+What a worker's instance runs in place of the program's entry module: the
+call its request names, whose outcome it leaves as the reply. The program's
+own entry never runs in a worker.
+
+`nupp.core.guestshim` starts this module in an instance the C bridge marks as
+a worker's, in a program that carries it, which every program reaching
+`nupp.runtime.workerlanes` does. Anywhere else its body does nothing, and it
+runs at most once in an instance.
+]]
+module nupp.runtime.workerentry
+
+local lanes = require("nupp.runtime.workerlanes")
+
+local request = lanes.requested()
+if request ~= nil and rawget(_G, "__nuppWorkerEntered") == nil then
+    rawset(_G, "__nuppWorkerEntered", true)
+    lanes.reply(lanes.serve(request as string))
+end
