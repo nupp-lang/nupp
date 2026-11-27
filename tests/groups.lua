@@ -934,6 +934,18 @@ requires("vm", "a blueprint a witness of another module's record gives it where 
 projectmaterializationtest/cachedProducersRetainNestedRuntimeTypeWitnesses
 projectmaterializationtest/foreignWitnessesSurviveCollectionBetweenModuleLoads
 ]])
+requires("vm", "a function declared to answer nil gives a Lua caller no values on the VM; on the core it gives one nil", [[
+stdlibtest/formerResultClosesAnswerNothing
+]])
+requires("vm", "the VM's buffer state fields (`_native`, `_data`) read from Lua; the core's buffer state is a record without them", [[
+stdlibtest/closedBufferReleasesItsAllocationWhileMetadataSurvives
+]])
+requires("vm", "a module required again after its package.loaded entry is cleared; the core starts an image module once and keeps no package.loaded entry for it", [[
+stdlibtest/theJsonModuleLoadsItsNuppProviderOnRequire
+]])
+requires("vm", "a browser host stand-in (`__nuppBrowser`) set in the test process: on the core the module is compiled in that process, and io.open then serves the compiler page storage", [[
+uritest/browserHostUrlIsReadBack
+]])
 requires("vm", "a cdef function's out parameters: the core's foreign call has no out-pointer kind and answers one value", [[
 ownershiptest/cdefOwnedOutputsBecomeLuaReturns
 ]])
