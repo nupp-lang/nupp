@@ -21,7 +21,8 @@ local record processcalls
     --- "0", "1" or "2" the decimal descriptor the child's standard input,
     --- output or error copies. `flags` adds 1 to look the program up on PATH,
     --- and 2 to give the child only the "e" entries for its environment or 4
-    --- to set them over this program's.
+    --- to set them over this program's; 16 keeps the child in this
+    --- program's process group instead of one of its own.
     spawn: function(spec: string, flags: integer): integer
 
     --- Has `poller` report child `process`'s exit once, as an event: 0, or
@@ -36,7 +37,8 @@ local record processcalls
     --- number; 0 while it runs.
     reap: function(process: integer): integer
 
-    --- Sends `signal` to every process in the group child `process` leads: 0.
+    --- Sends `signal` to every process in the group child `process` leads, or
+    --- to the child alone when it stayed in this program's group: 0.
     kill: function(process: integer, signal: integer): integer
 
     -- Sends a signal to the child alone, independently of its process group.

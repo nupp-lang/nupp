@@ -42,6 +42,9 @@ typedef struct Child {
   uint64_t id;
   int64_t result;
   int closed, consumed;
+
+  /* Whether the child leads a process group, which a kill then ends. */
+  int grouped;
 #ifdef _WIN32
   HANDLE job;
   uv_timer_t jobtimer;
@@ -259,6 +262,7 @@ static int64_t start (uv_loop_t *loop, uv_process_options_t *options) {
   /* uv_spawn does not drive the loop. The owner publishes the identity
    * before the next loop turn can report even an immediate exit. */
   int status = uv_spawn(loop, &child->handle, options);
+  child->grouped = (options->flags & UV_PROCESS_DETACHED) != 0;
 
   /* libuv can clear O_NONBLOCK on an inherited description shared with
    * this process. Child pipe ends are already blocking. */
@@ -609,11 +613,14 @@ int64_t nupp_process_spawn (const char *file, char **args, char **env,
                                   .env = env,
                                   .cwd = cwd,
 
-  /* libuv creates a session/group before the child can execute. */
+  /* libuv creates a session/group before the child can execute, unless
+   * the child is to join this process's group. */
 #ifdef _WIN32
                                   .flags = UV_PROCESS_WINDOWS_HIDE,
 #else
-                                  .flags = UV_PROCESS_DETACHED,
+                                  .flags = (mode & NUPP_PROCESS_JOIN)
+                                               ? 0
+                                               : UV_PROCESS_DETACHED,
 #endif
                                   .stdio_count = 3,
                                   .stdio = stdio};
@@ -870,7 +877,9 @@ int64_t nupp_process_kill (uint64_t id, uint64_t signal) {
   return 0;
 #else
 
-  return kill(-child->handle.pid, (int)signal) ? -errno : 0;
+  pid_t target = child->grouped ? -child->handle.pid : child->handle.pid;
+
+  return kill(target, (int)signal) ? -errno : 0;
 #endif
 }
 

@@ -26,8 +26,14 @@ uint64_t nupp_process_cpus (void);
 const char *nupp_process_systemname (uint64_t field);
 
 /** Owner-thread calls. Spawn borrows strings and fds only for the call. The
- * positive result has the watch identity above bit 31 and the OS pid below. */
-enum { NUPP_PROCESS_SEARCH = 1, NUPP_PROCESS_WINDOWS_SHELL = 8 };
+ * positive result has the watch identity above bit 31 and the OS pid below.
+ * A child leads a session and process group of its own, which a kill ends
+ * whole, unless JOIN keeps it in this process's group, as C's system does. */
+enum {
+  NUPP_PROCESS_SEARCH = 1,
+  NUPP_PROCESS_WINDOWS_SHELL = 8,
+  NUPP_PROCESS_JOIN = 16
+};
 
 int64_t nupp_process_spawn (const char *file, char **args, char **env,
                             const char *cwd, int64_t input, int64_t output,

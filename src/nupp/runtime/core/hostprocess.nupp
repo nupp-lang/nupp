@@ -63,6 +63,7 @@ const SEARCH: uint64 = 1ULL
 const ENVIRONMENT_GIVEN: uint64 = 2ULL
 const ENVIRONMENT_OVERLAY: uint64 = 4ULL
 const WINDOWS_SHELL: uint64 = 8ULL
+const JOIN: uint64 = 16ULL
 
 const INT_LIMIT: uint64 = 0x7fffffffULL
 const WORD: uint64 = 8ULL
@@ -266,7 +267,7 @@ export function spawn(h: heap.Heap*, spec: uint64, flags: uint64): int64
             input,
             output,
             errors,
-            flags & (SEARCH | WINDOWS_SHELL)
+            flags & (SEARCH | WINDOWS_SHELL | JOIN)
         )
         free(inherited)
         if child < 0 then

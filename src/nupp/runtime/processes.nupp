@@ -8,6 +8,9 @@ here, under Lua's `os.execute` and `io.popen`.
   directory and standard streams it is given, in a process group of its own
   that it leads, so a kill reaches every process it started. Its signal
   mask is empty and SIGPIPE is back at its default.
+- A shell command `os.execute` runs instead stays in this program's process
+  group, as C's `system` keeps it: nothing can kill it but the group it was
+  started in, and whatever ends that group ends what it started too.
 - A piped stream is a pipe whose child end blocks, as programs expect of
   their standard streams, and whose end here is nonblocking and a readiness
   source of the reactor: a read or write on it parks the calling task, or
@@ -55,6 +58,7 @@ const SEARCH = 1
 const GIVEN = 2
 const OVERLAY = 4
 const WINDOWS_SHELL = 8
+const JOIN = 16
 
 -- Which end of a child's pipe this program keeps (processcalls.pipe).
 const KEEPREAD = 0
@@ -98,6 +102,11 @@ export type Options = {
     environment: {string}?,
 
     overlay: boolean?,
+
+    --- Whether the child stays in this program's process group rather than
+    --- leading one of its own; a kill then reaches the child alone. POSIX
+    --- only.
+    join: boolean?,
 
     --- The directory the child starts in; nil for this program's.
     directory: string?,
@@ -148,6 +157,9 @@ export function spawn(options: Options): (Process?, integer)
     local flags = options.search == false and 0 or SEARCH
     if options.windowsShell then
         flags = flags | WINDOWS_SHELL
+    end
+    if options.join then
+        flags = flags | JOIN
     end
     if options.environment ~= nil then
         flags = flags | (options.overlay == true and OVERLAY or GIVEN)
@@ -249,9 +261,9 @@ export function shellCommand(command: string): ({string}, string, boolean)
     return {"sh", "-c", command}, SHELL, false
 end
 
---- Starts `command` in the shell, as C's system and popen do, its standard
---- input and output as `stdin` and `stdout` say: the process, or nil and the
---- system's error number.
+--- Starts `command` in the shell, as C's system does, its standard input and
+--- output as `stdin` and `stdout` say, in this program's process group: the
+--- process, or nil and the system's error number.
 export function shell(command: string, stdin: integer, stdout: integer): (Process?, integer)
     local arguments, program, windowsShell = shellCommand(command)
 
@@ -260,6 +272,7 @@ export function shell(command: string, stdin: integer, stdout: integer): (Proces
         program = program,
         search = false,
         windowsShell = windowsShell,
+        join = true,
         stdin = stdin,
         stdout = stdout
     })
