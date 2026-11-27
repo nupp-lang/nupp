@@ -1307,15 +1307,31 @@ end
             local facade = parser.parse(readFile(facadePath), facadePath)
             local facadeErrors = check.check(facade, facadePath, env)
             testAssert.eq(#facadeErrors, 0, facadeErrors[1] and facadeErrors[1].msg)
-            local loadImage = assert(rawget(_G, "__nupp_load_image"))
+            local loadImage = rawget(_G, "__nupp_load_image")
             local oldSpan, preloadSpan = package.loaded["bytes.span"], package.preload["bytes.span"]
             local oldMain, preloadMain = package.loaded.main, package.preload.main
+            -- On the native core each module is an instance compiled from its
+            -- source, checked in the project's environment.
+            local removeLoader = function() end
+            local function preload(name, tree, path)
+                if loadImage then
+                    return assert(loadImage(program.image(tree, name, path)))
+                end
+
+                return function()
+                    return require("nupp.runtime.luaload").instance(path, _G)
+                end
+            end
             local ok, problem = pcall(function()
-                program.installSourceModules()
+                if loadImage then
+                    program.installSourceModules()
+                else
+                    removeLoader = installProject(env)
+                end
                 package.loaded["bytes.span"] = nil
-                package.preload["bytes.span"] = assert(loadImage(program.image(facade, "bytes.span", facadePath)))
+                package.preload["bytes.span"] = preload("bytes.span", facade, facadePath)
                 package.loaded.main = nil
-                package.preload.main = assert(loadImage(program.image(parsed, "main", filename)))
+                package.preload.main = preload("main", parsed, filename)
                 local callerPath = dir .. "/src/consumer.nupp"
                 local caller = parser.parse(
                     [[
@@ -1338,6 +1354,7 @@ return result
             end)
             package.loaded["bytes.span"], package.preload["bytes.span"] = oldSpan, preloadSpan
             package.loaded.main, package.preload.main = oldMain, preloadMain
+            removeLoader()
             assert(ok, problem)
             local invalid = parser.parse(
                 [[
