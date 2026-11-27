@@ -644,12 +644,19 @@ export function resultKind(g: any, signature: any, output: any): string
                 need(at > fixed or fits(kinds[id], target.params[at]), "call scalar argument differs")
             end
         elseif term.kind == "branch" then
-            need(
-                kinds[term.value] == "boolean"
-                or kinds[term.value] == "nil"
-                or dynamic and kinds[term.value] == "value",
-                "unsupported branch value"
-            )
+            if not (
+                kinds[term.value] == "boolean" or kinds[term.value] == "nil" or dynamic and kinds[term.value] == "value"
+            ) then
+                local at = g.positions[term.pos]
+                need(
+                    false,
+                    "unsupported branch value (" .. tostring(
+                        kinds[term.value]
+                    ) .. ") at " .. tostring(
+                        g.path
+                    ) .. ":" .. tostring(at and at.line) .. ":" .. tostring(at and at.column)
+                )
+            end
         end
         for _, edge in ipairs(term.edges) do
             local params = g.blocks[edge.target].params
