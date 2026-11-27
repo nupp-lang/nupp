@@ -7,7 +7,8 @@
  * `countedBy(count)` declares them. The test builds this file into a shared
  * library and checks two things through it: that a call passes the length
  * of the span it borrows, and, through the call counter, that a call it
- * should refuse never reaches C at all.
+ * should refuse never reaches C at all. The byte functions show that a
+ * counted byte span carries NUL both ways.
  */
 
 #include <stddef.h>
@@ -54,4 +55,33 @@ void countedindependent (int32_t *output, size_t outcount, const int32_t *input,
   if (outcount > 2 && incount > 0) {
     output[2] = input[0];
   }
+}
+
+/* The multiplier countedbytesdigest folds each byte in with. */
+#define DIGEST_FACTOR 31
+
+/* What countedbytesfill writes, repeated: NUL first, last and in between. */
+static const uint8_t PATTERN[] = {0, 'x', 0, 0, 'y', 1, 0};
+
+/* A digest of every byte of the input, each one more than it is so a NUL
+ * counts too: a call that passed fewer bytes than its count, or stopped at a
+ * NUL, answers another. */
+uint32_t countedbytesdigest (const uint8_t *input, size_t count) {
+  uint32_t digest = 0;
+
+  for (size_t i = 0; i < count; ++i) {
+    digest = digest * DIGEST_FACTOR + input[i] + 1;
+  }
+
+  return digest;
+}
+
+/* Fills the output with the pattern, repeated, and answers the bytes
+ * written: all of them. */
+size_t countedbytesfill (uint8_t *output, size_t count) {
+  for (size_t i = 0; i < count; ++i) {
+    output[i] = PATTERN[i % sizeof(PATTERN)];
+  }
+
+  return count;
 }

@@ -232,6 +232,73 @@ function M.countedPointersExecuteBoundsOffsetsCountsAndSharedDowngrades()
     testAssert.eq(tonumber(unequalCalls), 0, "unequal shared counts never enter C")
 end
 
+-- The digest of `text` the fixture's countedbytesdigest computes.
+local function digestOf(text)
+    local digest = 0
+    for i = 1, #text do
+        digest = (digest * 31 + text:byte(i) + 1) % 4294967296
+    end
+
+    return digest
+end
+
+function M.countedByteSpansCarryNulBothWays()
+    if windows then
+        return
+    end
+    local dir = os.tmpname()
+    os.remove(dir)
+    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    local suffix = darwin and ".dylib" or ".so"
+    local library = dir .. "/libcountedbytes" .. suffix
+    local shared = darwin and "-dynamiclib" or "-shared"
+    local fixture = HERE .. "/fixtures/countedpointer.c"
+    local built = os.execute(
+        ("clang -std=c11 -O2 -Wall -Wextra -Werror -fPIC %s '%s' -o '%s'"):format(shared, fixture, library)
+    )
+    testAssert.eq(built, 0, "build counted-pointer fixture")
+
+    local source = table.concat(
+        {
+            "cdef function countedbytesdigest(",
+            "   borrows input: const uint8* countedBy(count), count: uint64",
+            "): uint32 from\"" .. library .. "\"",
+            "cdef function countedbytesfill(",
+            "   borrows output: uint8* countedBy(count), count: uint64",
+            "): uint64 from\"" .. library .. "\"",
+            "local span = require(\"bytes.span\")",
+            "local sent = \"\\0a\\0\\0b\\1\\0\"",
+            "local digest = countedbytesdigest(span.fromstring(sent))",
+            "local buffer = bytes.Buffer.create()",
+            "do",
+            "   local lease = buffer:reserve(9)",
+            "   local written: uint64 = 0",
+            "   do",
+            "      local into = lease:span()",
+            "      written = countedbytesfill(into)",
+            "   end",
+            "   lease:commit(written as integer)",
+            "end",
+            "local received = buffer:tostring()",
+            "return digest, #sent, received",
+        },
+        "\n"
+    )
+
+    local ok, digest, sentBytes, received = pcall(run, source)
+    os.execute("rm -rf '" .. dir .. "'")
+    if not ok then
+        error(digest, 0)
+    end
+    testAssert.eq(tonumber(sentBytes), 7, "the sent string keeps its NULs")
+    testAssert.eq(
+        tonumber(digest),
+        digestOf("\0a\0\0b\1\0"),
+        "every byte of a counted string argument reaches C, NULs included"
+    )
+    testAssert.eq(received, "\0x\0\0y\1\0\0x", "every byte C writes to a counted span comes back, NULs included")
+end
+
 function M.countedPointersRejectContractsTheyCannotLowerSafely()
     local function one(declaration)
         local got = diagsOf(declaration)

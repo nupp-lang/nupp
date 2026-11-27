@@ -157,13 +157,18 @@ local typeSyntax = {
 }
 
 --- Adds to `found` the definition of each `cdef function` checked tree
---- `root` names anywhere but as the callee of a call: a value the program
---- holds (taggedforeign.declare), as one with a counted ABI or cleanups is.
+--- `root` names anywhere but as the callee of a call, and of each one with a
+--- counted ABI, whose calls pass a span's address and length in place of the
+--- span: a value the program holds (taggedforeign.declare), as one with
+--- cleanups is in a chunk.
 export function foreignValueReferences(root: any, found: {[any]: boolean}): nil
     local visit: function(any, any): nil
     visit = function(node: any, callee: any): nil
         if type(node) ~= "table" or cst.isToken(node) then
             return
+        end
+        if node.kind == "cdefFunc" and node.countedAbi and node.name and node.name.definition then
+            found[node.name.definition] = true
         end
         if node.kind == "name" and node ~= callee and node.token then
             local definition = node.token.definition
@@ -1021,7 +1026,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         if node.kind == "recordDecl" then
             p.recordDecls[node] = true
         end
-        if p.chunk and node.kind == "cdefFunc" and (node.countedAbi or node.name.cleanupRegistrations) then
+        if p.chunk and node.kind == "cdefFunc" and node.name.cleanupRegistrations then
             p.foreignValues[node.name.definition] = true
         end
         local base = node.kind == "funcStmt" and node.name and node.name.base
