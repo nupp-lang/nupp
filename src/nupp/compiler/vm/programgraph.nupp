@@ -1892,13 +1892,32 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
 
         if node.kind == "recordDecl" and node.inheritedDefaultNames and #node.inheritedDefaultNames > 0 then
             local tokens = {}
+            -- The interfaces a default can come from: each written supertype,
+            -- then each a derive provider claimed for the record, under the
+            -- spelling the checker gave its defaults (declare), in name order.
+            local supers: {any} = {}
             for _, super in ipairs(node.supertypes or {}) do
+                supers[#supers + 1] = {interfaceName = super.interfaceName, resolvedSupertype = super.resolvedSupertype}
+            end
+            local claimed: {any} = {}
+            for contract, runtimeName in pairs(node.deriveInterfaceRuntimeNames or {}) do
+                claimed[#claimed + 1] = {interfaceName = runtimeName, resolvedSupertype = contract}
+            end
+            table.sort(claimed, function(left: any, right: any): boolean
+                return left.interfaceName < right.interfaceName
+            end)
+            for _, super in ipairs(claimed) do
+                supers[#supers + 1] = super
+            end
+            for _, super in ipairs(supers) do
                 local resolved = super.resolvedSupertype
                 local origin = resolved and (resolved.origin or resolved)
                 local declaration = origin and origin.deriveDeclaration
                 local definition = declaration and declaration.name and declaration.name.definition
                 local foreign = origin and origin.moduleName and moduleNames[origin.moduleName]
-                if super.interfaceName and definition and definition.filename ~= owner.scope.path and foreign then
+                if super.interfaceName == nil or tokens[super.interfaceName] ~= nil then
+                    continue
+                elseif definition and definition.filename ~= owner.scope.path and foreign then
                     -- Another module's interface: that module, required, and its
                     -- export by the interface's name.
                     tokens[
