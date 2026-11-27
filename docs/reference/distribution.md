@@ -306,6 +306,43 @@ and failure behavior](../learn/projects/build.md#cache-and-failure-behavior).
 `nupp --json` output is not either: its version is the compiler's, and
 `--schema` is its contract.
 
+## Packages on the native core
+
+On macOS ARM64, which runs on the native core, a `binary` target is not a
+stamped VM runtime. It is a package: a launcher at the target's output, and
+beside it a directory of the generation the build wrote, named by the digest of
+everything in it.
+
+```text
+build/hello                           the launcher, a shell script
+build/hello.core/<generation>/
+    runtime                           the core's C bridge
+    hello.bundle                      the program
+    lib/                              the C libraries the program reaches
+    notices/                          their licenses
+```
+
+The launcher finds the generation relative to itself, and the bridge and its
+libraries find each other relative to the bridge, so a package runs wherever
+it is copied to, with no source checkout, cache or network behind it. Nothing
+in it is built by Cargo: the bridge and the libraries are C, built from pinned
+archives, and the program is the compiler's.
+
+### No Rust toolchain
+
+`scripts/test-no-rust` is the acceptance lane that holds macOS ARM64 to that.
+On a machine whose `PATH` refuses every Rust tool and records every download,
+it starts from empty caches, bootstraps the compiler from the digest-verified
+core seed, checks, builds, tests and packages programs that reach zlib, ISA-L,
+SQLite and libyaml, and then runs each package relocated, offline and with the
+checkout's caches moved aside. It fails if any step called Cargo, rustc,
+rustup or cargo-c, if a download was not one `scripts/toolchain.pins` names, if
+a package's libraries load anything from the build machine, or if a warm
+rerun fetched or rebuilt anything; a Rust crate beside the programs must come
+through untouched. [CONTRIBUTING.md](https://github.com/nupp-lang/nupp/blob/main/CONTRIBUTING.md#building-without-rust)
+says how to run it and what its receipt records. Each other target gains the
+same lane as it moves to the core.
+
 ## Limits
 
 A distributed binary is deliberately none of these things.
@@ -322,6 +359,7 @@ A distributed binary is deliberately none of these things.
 - **C dependencies still need a C compiler.** A project C dependency built from
   sources needs a C compiler on the machine; prebuilt target-indexed C archives
   remain usable without one.
-- **It does not make Nupp a C project either.** The runtime and its native
-  facilities are Rust; the complete ownership and support matrix is in [Native
-  runtime and support](native-runtime.md).
+- **It does not make Nupp a C project either.** On hosts still on the VM the
+  runtime and its native facilities are Rust; on macOS ARM64 they are the
+  core's C bridge and pinned C libraries. The complete ownership and support
+  matrix is in [Native runtime and support](native-runtime.md).

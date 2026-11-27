@@ -11,7 +11,8 @@ Nupp is written in Nupp, so the first build starts from a release's compiler
 image, fetched against a digest pinned in the tree. Building the real one takes
 C, C++, and the exact Rust toolchain in `rust-toolchain.toml`: the VM runtime it
 runs on is built from the checkout's own Rust sources, and that first compiler
-and the pinned sources the build needs are fetched by the checkout itself.
+and the pinned sources the build needs are fetched by the checkout itself. On
+macOS ARM64, which runs on the native core, it takes C and no Rust.
 
 ```bash
 git clone https://github.com/nupp-lang/nupp
@@ -27,7 +28,14 @@ neither set, Unix probes `clang`, `cc` and `gcc` in that order. Windows probes
 the MinGW `gcc` pair first because the provisioned dependencies use GNU make;
 the corresponding C++ names are probed beside each C compiler.
 
-**Rust 1.98.0 with Cargo**, selected exactly rather than by a minimum version.
+**CMake**, and a POSIX `perl` and `make`, which build the pinned C libraries
+(zlib, OpenSSL, libcurl, libuv, ISA-L, cmark-gfm, libyaml, SQLite) from their
+archives. On macOS, Xcode's command line tools provide everything but CMake.
+
+**Rust 1.98.0 with Cargo**, on a host that still runs the VM. macOS ARM64 runs
+on the native core and needs no Rust toolchain at all; see [Building without
+Rust](#building-without-rust). Elsewhere it is selected exactly rather than by
+a minimum version.
 Rustup reads the committed toolchain file automatically. `NUPP_RUSTC` and
 `NUPP_CARGO` may name an equivalent toolchain explicitly; the build refuses a
 different release so its content-addressed native artifacts remain reproducible.
@@ -119,6 +127,53 @@ on the core, with its time.
 ```bash
 NUPP_RUNTIME=core ./bin/nupp check    # Linux or Windows ARM64, before their flip
 ```
+
+### Building without Rust
+
+`scripts/test-no-rust` proves that claim on macOS ARM64, the one host the
+pins have flipped, from nothing. It clones this checkout's HEAD into a scratch
+directory, so every Nupp, compiler, toolchain and C-library cache starts
+empty, and runs each command there with a scratch `HOME`, nothing of the
+caller's environment, and a `PATH` of only the system's tools, CMake and the
+checkout's `bin`. In front of those sit shims for `cargo`, `rustc`, `rustup`,
+`rustdoc`, `cargo-c`, `rust-gdb`, `sccache` and the rest, which record any
+call and fail it, and for `curl`, `wget` and `git`, which record every URL.
+Rust installed on the machine is left where it is and never reached.
+
+```bash
+./scripts/test-no-rust --work /some/empty/directory --keep
+```
+
+The lane then runs, once cold and once warm:
+
+- setup: `nupp version`, which fetches the pinned core seed, verifies it
+  against its digest, builds the C libraries from their pinned archives and
+  builds the core compiler with the seed;
+- `nupp check` of a new application, of a program that reaches zlib, ISA-L,
+  SQLite, libyaml and the file system, and of a compiler module;
+- `nupp build` of both, which links each against the core's C bridge and
+  packages it, and each program run through `nupp run` and through its package;
+- the application's own `nupp test`, and the repository suites `--suites`
+  names (by default the lane's own, the builtin package and closure suites and
+  the C library paths);
+- each package's libraries load nothing from the build machine, and each
+  package runs copied elsewhere, with the checkout's build outputs and every
+  cache moved aside and the network denied.
+
+A Rust crate sits beside the programs, under a Cargo workspace that names it,
+as a user's Tecs checkout or third-party crate would: the lane proves Nupp
+neither builds nor changes it. The audit at the end fails the lane if any Rust
+tool was called, any URL was fetched that `scripts/toolchain.pins` does not
+name, `HOME` gained Cargo or rustup state, or the warm pass fetched or rebuilt
+anything. `receipt.txt` in the work directory records the source, seed,
+compiler, C library and toolchain identities and each step's time. A cold run
+takes about two hours on an M-series Mac, an hour and a half of it the
+compiler's first build: the seed builds a first stage and that stage builds the
+compiler installed, so everything it carries is lowered by these sources.
+`--cold-only` skips the warm pass. `tests/norusttoolchaintest.nupp` holds the
+shims and the audit to their contract in the ordinary suite, and CI runs the
+lane nightly and for a change to what a bootstrap runs through when a push asks
+for macOS (`[ci macos]`).
 
 ### Shared toolchain cache
 
