@@ -2028,6 +2028,15 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
                                     exprs[index] == nil and not spread,
                                     live
                                 )
+                            elseif exprs[index] ~= nil and not (spread and index >= #exprs) then
+                                -- `local w = p.w` takes an optional field out of
+                                -- a record that stays ours: the field is cleared,
+                                -- so the record does not close it as well.
+                                local moved = expressionOwner(exprs[index])
+                                if moved and moved.field then
+                                    transfer(stat, moved)
+                                    block = ctx.block
+                                end
                             end
                         end
                         -- A reassigned local never shares a parameter's value: the
