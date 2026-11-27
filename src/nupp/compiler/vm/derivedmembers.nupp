@@ -110,7 +110,11 @@ export function appendReflection(spec: any, nominal: any): nil
             and reflection.portableKey(declaration.runtimeDeclarationKey or declaration.declarationKey)
         if key and key ~= spec.declarationKey and not seen[key] then
             seen[key] = true
-            spec.targets[#spec.targets + 1] = {key = key, module = declaration.moduleName}
+            -- One of this module's own is found once its declaration runs,
+            -- as main's local cell is; requiring the module that is still
+            -- loading would refuse.
+            local foreign = declaration.moduleName ~= (nominal.origin or nominal).moduleName
+            spec.targets[#spec.targets + 1] = {key = key, module = foreign and declaration.moduleName or nil}
         end
     end
 end
