@@ -176,7 +176,9 @@ local executableintrinsics: {[string]: boolean} = {
 local function executable(node: any): boolean
     local operation = node.ownershipIntrinsic
 
-    return executableintrinsics[operation] == true or operation == "drop" and not node.cleanupRegistrations
+    return executableintrinsics[operation] == true
+        or operation == "drop" and not node.cleanupRegistrations
+        or operation == "attemptAll"
 end
 
 local function need(ok: any, message: string): any
@@ -678,6 +680,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- through `any` of each debug argument's `debug` method, by the
         -- argument's position among the formatted values.
         formatSites = {},
+        -- Each `own.attemptall(v, f, g)`, to the protected call of each of
+        -- its operations on the value, in the order it names them.
+        attemptSites = {},
         -- In a chunk, the name of the local its environment is in, and of
         -- the one the library functions as the program started are in.
         environment = options ~= nil and options.environment or nil,
@@ -1914,6 +1919,20 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             end
             p.formatSites[node] = sites
         end
+        if node.kind == "call" and node.ownershipIntrinsic == "attemptAll" then
+            local anchor = need(cst.firstToken(node), "an attemptall call lacks its source position")
+            local sites = {}
+            for index = 2, #(node.args.exprs or {}) do
+                -- pcall(operation, value), checked as a call through `any` is.
+                local operation = {kind = "nil", token = anchor, inferredType = types.any, anchor}
+                local value = {kind = "nil", token = anchor, inferredType = types.any, anchor}
+                local made = {kind = "call", args = {kind = "args", exprs = {operation, value}}, anchor}
+                local site = {id = #p.calls, owner = owner.id, node = made, dynamic = true, attemptSite = node}
+                p.calls[#p.calls + 1], p.callByNode[made] = site, site
+                sites[#sites + 1] = made
+            end
+            p.attemptSites[node] = sites
+        end
         if p.chunk and node.cheaderCdef or node.kind == "cdefFunc" and p.foreignValues[node.name.definition] then
             local call = {kind = "call", args = {kind = "args", exprs = {{kind = "nil", inferredType = types.any}}}}
             local site = {id = #p.calls, owner = owner.id, node = call, foreign = node}
@@ -3142,6 +3161,19 @@ export function verify(p: any): boolean
                 "indexed span callsite identity mismatch"
             )
             indexedaccess.verify(access, access.node, item.owner)
+        elseif item.attemptSite then
+            local found = false
+            for _, made in ipairs(p.attemptSites[item.attemptSite] or {}) do
+                found = found or made == node
+            end
+            need(
+                node.kind == "call"
+                and p.callByNode[node] == item
+                and item.dynamic
+                and item.definition == nil
+                and found,
+                "attemptall site callsite identity mismatch"
+            )
         elseif item.formatSite then
             local found = false
             for _, made in pairs(p.formatSites[item.formatSite] or {}) do

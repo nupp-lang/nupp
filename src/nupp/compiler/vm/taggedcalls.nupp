@@ -912,6 +912,61 @@ export function debugformat(ctx: any, node: any): integer?
 end
 
 -- print(...): its values in a pack, written as one line.
+-- `own.attemptall(value, f, g, ...)`: each operation called on the value in
+-- order, protected, so every one runs whatever an earlier one raised; then
+-- the first error raised again, as it was. Each call is the protected call
+-- programgraph made for its operation (`attemptSites`).
+local function attemptall(ctx: any, node: any): boolean?
+    local sites = need(catalog(ctx).attemptSites[node], "an attemptall call lacks its callsites")
+    local args = node.args.exprs or {}
+    local value = ctx.expression(args[1], "tagged")
+    if value == nil or ctx.block == nil then
+        return nil
+    end
+    local held = ctx.hold(value)
+    -- The value's obligation passes to the operations, which end it.
+    ctx.takeArgument(args[1])
+    local failed = ctx.hold(ctx.emit(node, "K", {pool(ctx, "false", "")}, "tagged") as integer)
+    local failure = ctx.hold(ctx.emit(node, "Nil", {}, "tagged") as integer)
+
+    local function release(): nil
+        ctx.release(failure)
+        ctx.release(failed)
+        ctx.release(held)
+    end
+
+    for index = 2, #args do
+        local operation = ctx.expression(args[index], "tagged")
+        if operation == nil or ctx.block == nil then
+            release()
+            return nil
+        end
+        local contract = graph.protectedInvokeContract(sites[index - 1])
+        local results = landed(ctx, node, ctx.invokeMany(node, operation, {ctx.readHeld(held)}, contract, 2, nil))
+        if results == nil or ctx.block == nil then
+            release()
+            return nil
+        end
+        -- The first failure is kept; a later one is dropped, as the steps
+        -- after it still run.
+        local ok, problem = ctx.hold(results[1]), ctx.hold(results[2])
+        local first = ctx.emit(node, "Not", {ctx.readHeld(failed)}, "tagged") as integer
+        local kept = ctx.select(node, first, ctx.readHeld(problem), ctx.readHeld(failure))
+        ctx.write(failure, ctx.select(node, ctx.readHeld(ok), ctx.readHeld(failure), kept))
+        local raised = ctx.emit(node, "K", {pool(ctx, "true", "")}, "tagged") as integer
+        ctx.write(failed, ctx.select(node, ctx.readHeld(ok), ctx.readHeld(failed), raised))
+        ctx.release(problem)
+        ctx.release(ok)
+    end
+    ctx.when(node, ctx.readHeld(failed), function(c: any, site: any): nil
+        local level = c.emit(site, "K", {pool(c, "int64", "0")}, "tagged")
+        landed(c, site, c.emit(site, "LibCall", {corelibrary.id("ERROR"), c.readHeld(failure), level}, "tagged"))
+    end)
+    release()
+
+    return ctx.block ~= nil
+end
+
 -- An ownership intrinsic's `count` values: a transfer's, the value it
 -- moves; `partition`'s, its two parts. The ownership is the checker's.
 export function ownership(ctx: any, node: any, count: integer): {integer}?
@@ -926,6 +981,15 @@ export function ownership(ctx: any, node: any, count: integer): {integer}?
                 return nil
             end
         elseif args[1] and ctx.expression(args[1], "tagged") == nil then
+            return nil
+        end
+        local results = {}
+        for index = 1, count do
+            results[index] = ctx.emit(node, "Nil", {}, "tagged")
+        end
+        return results
+    elseif operation == "attemptAll" then
+        if attemptall(ctx, node) == nil then
             return nil
         end
         local results = {}
