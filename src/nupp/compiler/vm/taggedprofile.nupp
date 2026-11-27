@@ -1692,7 +1692,21 @@ export function forVersion(version: integer): any
                     return nil as any
                 end
                 local held = ctx.hold(value)
-                local class = ctx.expression(record.expression, "tagged")
+                local class: integer? = nil
+                if record.chunkRequire then
+                    -- A chunk's record of a module the program does not
+                    -- carry: what the chunk's require answers, then its path.
+                    class = ctx.expression(record.chunkRequire, "tagged")
+                    for _, member in ipairs(record.members) do
+                        if class == nil or ctx.block == nil then
+                            break
+                        end
+                        local key = ctx.emit(node, "K", {pool(ctx, "str", member)}, "tagged")
+                        class = ctx.emit(node, "GetIdx", {class, key}, "tagged")
+                    end
+                else
+                    class = ctx.expression(record.expression, "tagged")
+                end
                 if class == nil or ctx.block == nil then
                     ctx.release(held)
                     return nil as any

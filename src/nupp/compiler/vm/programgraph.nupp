@@ -1659,6 +1659,34 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                     expression = expression,
                     token = token
                 }
+            elseif declaration
+                and p.chunk
+                and origin.moduleName
+                and declaration.name.definition
+                and declaration.name.definition.filename ~= owner.scope.path
+            then
+                -- A chunk's test against a record of a module the program does
+                -- not carry: that module as the chunk's `require` answers it,
+                -- and the record by its path there, as main's
+                -- `require(...).Record` is read.
+                local members: {string} = {}
+                for member in (origin.runtimePath or declaration.name.text):gmatch("[%w_]+") do
+                    members[#members + 1] = member
+                end
+                local call = chunkRequire(
+                    origin.moduleName,
+                    need(cst.firstToken(node), "record test lacks its source position")
+                )
+                collect(call, owner)
+                p.recordTests[
+                    node
+                ] = {
+                    owner = owner.id,
+                    origin = origin,
+                    declaration = declaration,
+                    chunkRequire = call,
+                    members = members
+                }
             end
         end
         -- Checked builtin projections take precedence over legacy library
@@ -2999,11 +3027,17 @@ export function verify(p: any): boolean
             node.kind == "isExpr"
             and taggedvalues.recordOrigin(node.typeTestTarget) == item.origin
             and item.origin.deriveDeclaration == item.declaration
-            and p.recordDecls[item.declaration]
+            and (p.recordDecls[item.declaration] or item.chunkRequire ~= nil and p.chunk)
             and p.owners[item.owner + 1],
             "record test declaration identity mismatch"
         )
-        if item.token then
+        if item.chunkRequire then
+            need(
+                item.chunkRequire.kind == "call"
+                and table.concat(item.members, ".") == (item.origin.runtimePath or item.declaration.name.text),
+                "record test chunk expression mismatch"
+            )
+        elseif item.token then
             local base = item.declaration.qualifiers and item.declaration.qualifiers[1] or item.declaration.name
             need(
                 referenceOwners[item.token] == item.owner and item.token.definition == base.definition,
