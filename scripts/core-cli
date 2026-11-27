@@ -484,6 +484,22 @@ bootstrap() {
             tail -n 20 "$CLI/build.log" | sed 's/^/  /' >&2
             die "the core compiler did not build from the pinned seed (see $CLI/build.log)"
         fi
+        # What the first stage carries -- the runtime modules every program
+        # and the compiler itself run on -- the seed lowered, by the lowering
+        # of the older sources it was built from. A first stage the pinned
+        # seed built from these sources builds itself, but cannot check or
+        # run a program. So it builds once more, and that second stage,
+        # lowered entirely by these sources, is the one installed; the first
+        # stays the builder later edits rebuild with, as anchored_build's
+        # second stage leaves it.
+        stage=$(selected)
+        pin=$(seed_pin) || die "the host's core seed digest is unavailable"
+        remember_builder "$pin" "$stage"
+        note "building the core compiler again with itself, so these sources lower all it carries"
+        if ! build_with "$stage/runtime" "$stage/compiler.bundle"; then
+            tail -n 20 "$CLI/build.log" | sed 's/^/  /' >&2
+            die "the core compiler did not build itself after the pinned seed built it (see $CLI/build.log)"
+        fi
     else
         note "no core compiler in this checkout; building one with the VM compiler"
         if ! build_with_vm; then
