@@ -915,8 +915,9 @@ local function requiredmodules(root: any, source: string, follow: boolean): ({st
         if ownedcallables.taking(node) then
             add(ownedcallables.MODULE, false)
         end
-        -- A struct's declaration gives its table to the struct provider.
-        if taggedstructs.declaration(node) then
+        -- A struct's declaration gives its table to the struct provider,
+        -- which also answers an `ffi.typeof<T>()` witness.
+        if taggedstructs.declaration(node) or node.kind == "call" and node.ffiIntrinsic == "typeof" then
             add(taggedstructs.MODULE, false)
         end
         if recordcallables.record(node) then

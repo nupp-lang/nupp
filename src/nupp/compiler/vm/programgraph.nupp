@@ -1628,10 +1628,17 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- callsite of its own, and a view's row and field methods.
         local typeWitness = p.scalartypes.witnesses[node] == nil and columnaraccess.witness(node, p.structDeclarations)
             or nil
-        -- A module's scalar witness names its `ffi` import (scalartypeof);
-        -- only a chunk reads an implicit one, as the running program's.
+        -- A module's scalar witness through its own `ffi` import is that
+        -- import's (scalartypeof), and one the import is used for besides
+        -- stays an FFI call. Through the implicit `ffi`, which no module
+        -- carries on the core, it is the struct provider's, as in a chunk.
         if typeWitness and typeWitness.member == "scalar" and not p.chunk then
-            typeWitness = nil
+            local callee = node.obj
+            local base = callee and callee.kind == "dotIndex" and callee.obj or nil
+            local definition = base and base.kind == "name" and base.token and base.token.definition or nil
+            if type(definition) == "table" and definition.requiredModule == "ffi" then
+                typeWitness = nil
+            end
         end
         local provided = columnaraccess.call(node, typeWitness)
         if provided then
