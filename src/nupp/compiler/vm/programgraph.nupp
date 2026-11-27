@@ -3272,10 +3272,15 @@ export function verify(p: any): boolean
                 "callsite declaration identity mismatch"
             )
             -- A chunk's global is no binding of its own: no owner reads it.
-            need(
-                item.protected or referenceOwners[node.obj.token] == item.owner or chunkGlobal(p, node.obj),
-                "callsite does not belong to its checked owner"
-            )
+            if not (item.protected or referenceOwners[node.obj.token] == item.owner or chunkGlobal(p, node.obj)) then
+                local token = node.obj.token
+                need(
+                    false,
+                    "callsite does not belong to its checked owner: " .. tostring(
+                        token.text
+                    ) .. " at " .. tostring(token.line) .. ":" .. tostring(token.col)
+                )
+            end
         end
     end
     for _, plan in pairs(p.callables) do
