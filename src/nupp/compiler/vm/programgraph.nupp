@@ -1884,8 +1884,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             -- the core's registry holds by their checked keys.
             local methods = declaration ~= nil and declaration.kind == "recordDecl" and declaration.name ~= nil
             for _, item in ipairs(t and t.cleanups or {}) do
-                local record = tostring(item.name):match("^(.-)%.[%w_]+$")
-                methods = methods and record == declaration.name.text
+                methods = methods and taggedvalues.cleanupMethod(declaration, item.name) ~= nil
             end
             if not methods then
                 if t and t.tag == "affine" and #(t.cleanups or {}) > 0 then
@@ -1895,9 +1894,12 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 end
                 return
             end
-            -- Another module's record: its table is the owned instance's
-            -- metatable, which the cleanup reads.
-            if declaration.name.definition and declaration.name.definition.filename ~= owner.scope.path then
+            -- Another module's record, or one stored in a table
+            -- (`record t.R`), which no name binds: its table is the owned
+            -- instance's metatable, which the cleanup reads.
+            if declaration.name.definition and declaration.name.definition.filename ~= owner.scope.path
+                or #(declaration.qualifiers or {}) > 0
+            then
                 p.cleanupTokens[site] = p.cleanupTokens[site] or {}
                 p.cleanupTokens[site][declaration] = {foreign = true, text = declaration.name.text}
                 p.cleanupOwners[owner.id] = true

@@ -530,8 +530,7 @@ export function cleanupProfile(base: any): any
         -- from the core's registry by key.
         local methods = declaration ~= nil and declaration.kind == "recordDecl" and declaration.name ~= nil
         for _, item in ipairs(chain) do
-            local record = tostring(item.name):match("^(.-)%.[%w_]+$")
-            methods = methods and record == declaration.name.text
+            methods = methods and taggedvalues.cleanupMethod(declaration, item.name) ~= nil
         end
         if not methods then
             local keys = {}
@@ -543,9 +542,9 @@ export function cleanupProfile(base: any): any
         local token = need(tokens and declaration and tokens[declaration], "cleanup site lacks its record reference")
         local methods = {}
         for _, item in ipairs(chain) do
-            local record, method = tostring(item.name):match("^(.-)%.([%w_]+)$")
-            need(method and record == declaration.name.text, "only a record's own method cleans it up")
-            methods[#methods + 1] = method
+            methods[
+                #methods + 1
+            ] = need(taggedvalues.cleanupMethod(declaration, item.name), "only a record's own method cleans it up")
         end
 
         return {token = token, methods = methods}

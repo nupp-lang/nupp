@@ -78,6 +78,23 @@ export const typeNames: {
     ["function"] = "function"
 }
 
+--- The method of record `declaration` cleanup `name` names
+--- (`Record.method`, or `t.Record.method` for `record t.Record`), or nil
+--- when the cleanup is not one of the record's own methods.
+export function cleanupMethod(declaration: any, name: any): string?
+    local record, method = tostring(name):match("^(.-)%.([%w_]+)$")
+    if record == nil or declaration == nil or declaration.name == nil then
+        return nil
+    end
+    local qualified = declaration.name.text
+    local qualifiers = declaration.qualifiers or {}
+    for index = #qualifiers, 1, -1 do
+        qualified = qualifiers[index].text .. "." .. qualified
+    end
+
+    return (record == declaration.name.text or record == qualified) and method or nil
+end
+
 -- The nominal record type behind a checked type, or nil.
 export function recordOrigin(t: any): any
     -- Ownership qualifiers (affine, borrowed, pinned) wrap the record type.
