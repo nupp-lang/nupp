@@ -58,6 +58,76 @@ local function positionalArguments(node: any): nil
     end
 end
 
+-- The call a static cast last in a list stands for, when it gives every
+-- result of the call: a cast is erased, and only parentheses close a
+-- call's results, as main's lowering keeps them (multiCall). Nil for any
+-- other expression, or a cast the checker hung ownership on.
+local function castCall(node: any): any
+    local expr = node
+    while type(expr) == "table" and expr.kind == "castExpr" do
+        if expr.automaticOwnerMove or expr.automaticOwnerReinit or expr.statementOwner then
+            return nil
+        end
+        expr = expr.expr
+    end
+    if expr == node or type(expr) ~= "table" then
+        return nil
+    end
+    local call = expr.kind == "call" or expr.kind == "methodCall" or expr.kind == "safeCall"
+    if not call or expr.scalarIntrinsic or expr.ownershipIntrinsic or construction.bare(expr) then
+        return nil
+    end
+
+    return expr
+end
+
+-- Replaces the last of `list`, a field of `node` whose items are also its
+-- children, with the call it casts (castCall).
+local function uncastLast(node: any, list: any, field: string?): nil
+    local count = type(list) == "table" and #list or 0
+    local last = count > 0 and list[count] or nil
+    local holder = last
+    if field ~= nil and last ~= nil then
+        holder, last = last, last[field]
+    end
+    local call = last ~= nil and castCall(last) or nil
+    if call == nil then
+        return
+    end
+    local parent = field ~= nil and holder or node
+    for index, child in ipairs(parent) do
+        if child == last then
+            parent[index] = call
+        end
+    end
+    if field ~= nil then
+        holder[field] = call
+    else
+        list[count] = call
+    end
+end
+
+-- A cast of a call last in a return, an assignment, an argument list or a
+-- table constructor gives every result of the call, as main gives them:
+-- the core lowers the call there in its place.
+local function castTails(node: any): nil
+    if type(node) ~= "table" or cst.isToken(node) then
+        return
+    end
+    local kind = node.kind
+    if kind == "returnStmt" or kind == "localStmt" or kind == "assignStmt" or kind == "args" then
+        uncastLast(node, node.exprs, nil)
+    elseif kind == "tableExpr" then
+        local fields = node.fields or {}
+        if #fields > 0 and fields[#fields].kind == "fieldItem" then
+            uncastLast(node, fields, "value")
+        end
+    end
+    for _, child in ipairs(node) do
+        castTails(child)
+    end
+end
+
 local typeSyntax = {
     tconst = true,
     tkeyof = true,
@@ -813,6 +883,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             p.reflected[witness.node] = true
         end
         positionalArguments(parsed.root)
+        castTails(parsed.root)
         -- Once per check of a tree: a project shares its trees across
         -- programs, and checking one again declares its names anew.
         if parsed.forwardSymbols ~= parsed.symbols then

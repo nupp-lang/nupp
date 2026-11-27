@@ -3060,6 +3060,33 @@ function M.anErasedCastCannotManufactureAConstraint()
     clean(alias .. "local function of(v: Small): Small\n    return v as Small\nend\nprint(of(1))")
 end
 
+-- `as` is erased, so a cast of a call last in a list keeps every result of the
+-- call, on the core as on the VM: only parentheses close a call's results.
+function M.aCastCallLastInAListKeepsEveryResult()
+    local a, b, counted, packed, closed = run(
+        [[
+local function two(): (integer, string)
+    return 1, "two"
+end
+local function forwarded(): (integer, string?)
+    return two() as integer
+end
+local function count(...: any): integer
+    return select("#", ...)
+end
+local first, second = forwarded()
+local packed: {any} = {two() as any}
+return first, second, count(two() as any), #packed, count((two() as any))
+]],
+        "cast-call-tails"
+    )
+    testAssert.eq(a, 1)
+    testAssert.eq(b, "two", "a returned cast keeps the call's second result")
+    testAssert.eq(counted, 2, "a cast argument passes every result")
+    testAssert.eq(packed, 2, "a cast in a table constructor keeps every result")
+    testAssert.eq(closed, 1, "parentheses still close the results")
+end
+
 -- A written admission is a comparison and a raise, so a noraise region forbids one
 -- and a noalloc region does not mind it. A proved admission is erased and so is
 -- neither. Constrained positions a write reaches are refused rather than erased.
