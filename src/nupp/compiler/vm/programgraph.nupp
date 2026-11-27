@@ -1167,6 +1167,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     -- A `cdef function` named as a value is known to be one before its
     -- declaration is discovered, which binds it.
     for _, module in ipairs(p.modules) do
+        graphcalls.markOpenLibraryCalls(module.parsed.root)
         foreignValueReferences(module.parsed.root, p.foreignValues)
         discover(module.parsed.root, p.owners[module.chunk + 1])
         for _, definition in ipairs(module.parsed.symbols) do

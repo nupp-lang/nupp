@@ -1,6 +1,7 @@
 -- Lua 5.5 behaviors a plain chunk keeps on every runtime: a goto that ends an
 -- outer loop's iteration, table.pack and table.unpack, the environment a
--- chunk `load` was given, and the no values a function answering nil gives.
+-- chunk `load` was given, and the no values a function answering nil, or a
+-- library function answering nothing, gives.
 local test = require("assert")
 local M = {}
 
@@ -87,6 +88,20 @@ function M.aFunctionAnsweringNilGivesNoValues()
     test.eq(select("#", buffer:writer():close()), 0, "a Nupp method declared to answer nil")
     test.eq(select("#", close(buffer)), 0, "the same function as a value")
     test.eq(#{close(buffer)}, 0, "a table built from its results holds none")
+end
+
+-- So does a library function that answers nothing, last in a list.
+function M.aLibraryFunctionAnsweringNothingGivesNoValues()
+    local t = {}
+    test.eq(select("#", table.insert(t, "a")), 0, "table.insert")
+    test.eq(#{table.insert(t, "b")}, 0, "table.insert ending a table")
+    test.eq(select("#", print()), 0, "print")
+    test.eq(select("#", warn("@on")), 0, "warn")
+    test.eq(#t, 2, "and each call still did its work")
+    local function relay(...)
+        return ...
+    end
+    test.eq(select("#", relay(table.insert(t, "c"))), 0, "a call given what it answers")
 end
 
 function M.aChunkGivenAnEnvironmentReadsAndWritesOnlyIt()

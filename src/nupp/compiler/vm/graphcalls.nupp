@@ -6,6 +6,7 @@ local corelibrary = require("nupp.compiler.vm.corelibrary")
 
 local scalarintrinsics = require("nupp.compiler.scalarintrinsics")
 local lexer = require("nupp.compiler.syntax.lexer")
+local cst = require("nupp.compiler.syntax.cst")
 
 local RAW_COROUTINE_MODULE = "nupp.runtime.rawcoroutine"
 
@@ -1526,6 +1527,10 @@ export function coreLibraryCall(call: any): string?
     return libraryName(call)
 end
 
+-- The library functions that answer nothing, which a library call's core
+-- form answers one nil for.
+const answersNothing: {[string]: boolean} = {print = true, ["table.insert"] = true, ["table.clear"] = true, warn = true}
+
 -- The library calls with several results, which answer them as a pack.
 local packedlibrary: {
     [string]: boolean
@@ -1785,12 +1790,19 @@ export function expandsResults(expr: any): boolean
             or guarded == "xpcall"
             or guarded == "select" and selectsByIndex(expr)
             or packedlibrary[guarded or ""]
+            or expr.openLibrary and answersNothing[guarded or ""]
         then
             return true
         end
     end
     -- A library call with several results gives them all, as Lua's do.
     if packedcall(expr) then
+        return true
+    end
+    -- So does a chunk's call through a global that holds a library function
+    -- answering nothing (`select("#", print())`): what the global holds is
+    -- called, and gives what it gives.
+    if expr ~= nil and expr.kind == "call" and expr.openLibrary and libraryValue(expr.obj) == nil then
         return true
     end
     -- So does one called through its value (`assert(io.open(path))`): it
@@ -1826,6 +1838,7 @@ export function expandsResults(expr: any): boolean
 
     -- One declared to answer nil answers nothing, which a list it ends
     -- takes as no values (taggedcalls.invoke).
+
     return pack ~= nil and (pack.tail ~= nil or #pack.head ~= 1 or pack.head[1].tag == "nil")
 end
 
@@ -1863,8 +1876,46 @@ export function spreadsLibrary(node: any): boolean
         return false
     end
     local library = coreLibraryCall(node)
+    -- One that answers nothing, last in a list, gives that list what its
+    -- function answers (markOpenLibraryCalls).
+    if node.openLibrary and library ~= nil then
+        return true
+    end
 
     return library ~= nil and (missesArguments(node) or not packsLast[library] and spreadsLast(node))
+end
+
+-- Marks each call of a library function that answers nothing standing last
+-- in a list (a call's arguments, a table's items, a return) to be made
+-- through the function's value (spreadsLibrary), so the list takes what the
+-- function answers, none, as Lua's does: `select("#", print())` is 0.
+export function markOpenLibraryCalls(root: any): nil
+    local function mark(last: any): nil
+        if type(last) == "table" and last.kind == "call" and answersNothing[coreLibraryCall(last) or ""] then
+            last.openLibrary = true
+        end
+    end
+
+    local visit: function(any): nil
+    visit = function(node: any): nil
+        if type(node) ~= "table" or cst.isToken(node) then
+            return
+        end
+        if (node.kind == "call" or node.kind == "methodCall") and node.args and node.args.exprs then
+            mark(node.args.exprs[#node.args.exprs])
+        elseif node.kind == "tableExpr" and node.fields then
+            local last = node.fields[#node.fields]
+            if last and last.kind == "fieldItem" then
+                mark(last.value)
+            end
+        elseif node.kind == "returnStmt" and node.exprs then
+            mark(node.exprs[#node.exprs])
+        end
+        for _, child in ipairs(node) do
+            visit(child)
+        end
+    end
+    visit(root)
 end
 
 -- The argument a library call calls back, by its index among the call's
