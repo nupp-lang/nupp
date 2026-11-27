@@ -719,6 +719,7 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
     local resources, unreachable, resourceErr = carriedResources(root, config, target, name, mainPath, outDir)
     local carried = assert(resources, resourceErr)
     local embedded: string? = nil
+    local embeddedSource: string? = nil
     if #carried > 0 then
         local fields = {"return {\n"}
         for _, resource in ipairs(carried) do
@@ -729,7 +730,7 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
         local path = fs.absolute(join(root, join(outDir, "cache/core-resources/" .. digest(source) .. ".lua")))
         assert(fs.writeFile(path, source))
         inc.stageCarriedDocument("nupp.embedded", path, source)
-        embedded = path
+        embedded, embeddedSource = path, source
     end
     local closure = require("nupp.core.builtinclosure")
     local carried: {any} = {}
@@ -759,7 +760,23 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
     for _, rock in ipairs(deps.rockModules(root, config, target)) do
         rocks[rock.name] = fs.absolute(rock.path)
     end
-    local bytes = require("nupp.core.guestprogramproducer").projectBundle(name, path, inc, embedded, inspect, rocks)
+    -- The program's modules are checked for the core in an environment of
+    -- their own. The build's has staged the compiler's carried sources it
+    -- links, which joins those its index knows nothing of to the project,
+    -- and a module checked again there met copies of its imports' types
+    -- beside the ones it had already met ("Scope is not a Scope").
+    local guestInc = require("nupp.compiler.project.incremental").new(root, {
+        config = inc.env.config,
+        nativeCompilerServices = true,
+        typeRoots = inc.env.typeRoots,
+        ambientTypeRoots = inc.env.ambientTypeRoots,
+    })
+    if embedded ~= nil and embeddedSource ~= nil then
+        guestInc.stageCarriedDocument("nupp.embedded", embedded, embeddedSource)
+    end
+    local bytes = require(
+        "nupp.core.guestprogramproducer"
+    ).projectBundle(name, path, guestInc, embedded, inspect, rocks)
     local bindings = (config as any)._nativeLibraryBindings or {}
     local libraries, notices = require("nupp.core.guestbuild").packagedLibraryFiles(bytes, bindings)
     local staged: {[string]: string} = {}

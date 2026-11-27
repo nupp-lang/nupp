@@ -924,11 +924,9 @@ bootstrapresourcestest/currentNamespaceReaderPreservesPrivatePackageBoundaries
 requires("vm", "worker lanes (nupp.workers.native), which the core does not run yet", [[
 bundlechanneltest bundlededicatedtest
 bundleforktest/aSpawnedChildForkingOnAFullScopeDoesNotDeadlock
+bundlelifetimetest/aLongLivedScopeListsOnlyTheWorkerTasksItStillOwes
 bundleschedulertest/aStampedBinaryRunsStructuredTasksOnTheSharedScheduler
 bundlescopetest/taskScopesOwnAndCancelWorkerTasks
-]])
-requires("vm", "a binary's check meeting the task Scope through two staged copies of its type", [[
-bundlelifetimetest/aLongLivedScopeListsOnlyTheWorkerTasksItStillOwes
 ]])
 requires("vm", "the VM runner's job and worker hooks", [[
 runnertest/windowsShellUsesArgumentVectorsForNativePipes
