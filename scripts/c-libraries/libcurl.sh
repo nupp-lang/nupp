@@ -17,13 +17,12 @@ for dependency in "$zLibrary" "$sslLibrary" "$cryptoLibrary"; do
     [ -f "$dependency" ] || die "missing exact dependency library: $dependency"
 done
 apple_sectrust=
-# dyld expands @loader_path and leaves $ORIGIN, ELF's spelling, a literal
-# relative directory it would search from wherever the program was started.
-rpath='@loader_path;$ORIGIN'
-if [ "$SYSTEM" = darwin ]; then
-    apple_sectrust=-DUSE_APPLE_SECTRUST=ON
-    rpath=@loader_path
-fi
+# Each loader needs its own token to find dependencies beside libcurl.
+rpath=
+case "$SYSTEM" in
+    darwin) apple_sectrust=-DUSE_APPLE_SECTRUST=ON; rpath=@loader_path ;;
+    linux) rpath='$ORIGIN' ;;
+esac
 # The Windows ARM64 core bridge links libcurl statically (zlib.sh).
 static=OFF
 if [ "$TARGET" = aarch64-pc-windows-gnullvm ]; then static=ON; fi

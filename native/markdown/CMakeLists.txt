@@ -54,12 +54,11 @@ foreach(target nupp_markdown nupp_markdown_static)
   endif()
 endforeach()
 
-# dyld expands @loader_path and leaves $ORIGIN, ELF's spelling, a literal
-# relative directory it would search from wherever the program was started.
+# Each loader needs its own token to find dependencies beside Markdown.
 if(APPLE)
   set(markdown_rpath "@loader_path")
-else()
-  set(markdown_rpath "$ORIGIN;@loader_path")
+elseif(UNIX)
+  set(markdown_rpath "$ORIGIN")
 endif()
 
 set_target_properties(
