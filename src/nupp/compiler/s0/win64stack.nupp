@@ -30,6 +30,24 @@ local shifts: {[integer]: string} = {[ir.OP_ISHL] = "shl", [ir.OP_USHR] = "shr",
 local floating: {
     [integer]: string
 } = {[ir.OP_FADD] = "add", [ir.OP_FSUB] = "sub", [ir.OP_FMUL] = "mul", [ir.OP_FDIV] = "div"}
+-- UCOMIS sets ZF, PF and CF together for unordered operands. Keep each
+-- predicate's ordered test and any flag needed to include or exclude NaN.
+local floatCompare: {
+    [integer]: {string}
+} = {
+    [ir.condition("eq")] = {"e", "np", "and"},
+    [ir.condition("ne")] = {"ne", "p", "or"},
+    [ir.condition("ord")] = {"np"},
+    [ir.condition("uno")] = {"p"},
+    [ir.condition("lt")] = {"b", "np", "and"},
+    [ir.condition("le")] = {"be", "np", "and"},
+    [ir.condition("gt")] = {"a"},
+    [ir.condition("ge")] = {"ae"},
+    [ir.condition("ueq")] = {"e"},
+    [ir.condition("one")] = {"ne"},
+    [ir.condition("un")] = {"p"},
+    [ir.condition("ltgt")] = {"ne"},
+}
 
 local type Arguments = {
     registers: {[integer]: string},
@@ -276,6 +294,7 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
                     or op == ir.OP_FNEG
                     or floatArithmetic
                     or op == ir.OP_LOAD
+                    or op == ir.OP_BITCAST
                     or op == ir.OP_SELECT,
                     "x64 stack: unsupported floating-point operation " .. ir.opNames[op]
                 )
@@ -337,6 +356,20 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
                 emit("cmp " .. assert(accumulator[source]) .. "," .. assert(operand[source]))
                 emit("set" .. assert(compare[aux], "Win64 startup: unsupported comparison") .. " al")
                 narrow(8)
+            elseif op == ir.OP_FCMP then
+                local source = assert(floatingWidths[f.valueKinds[x]], "x64 stack: expected a floating-point operand")
+                local predicate = assert(floatCompare[aux], "x64 stack: unsupported floating-point comparison")
+                load(x, "rax")
+                writeFloat("xmm0", source)
+                load(y, "rax")
+                writeFloat("xmm1", source)
+                emit(source == 32 and "ucomiss xmm0,xmm1" or "ucomisd xmm0,xmm1")
+                emit("set" .. predicate[1] .. " al")
+                if predicate[2] then
+                    emit("set" .. predicate[2] .. " dl")
+                    emit(predicate[3] .. " al,dl")
+                end
+                narrow(8)
             elseif op == ir.OP_SELECT then
                 load(x, "r10")
                 load(y, "rax")
@@ -369,6 +402,9 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
                     signed(width(f.valueKinds[x]))
                 end
                 narrow(bits)
+            elseif op == ir.OP_BITCAST then
+                assert(width(f.valueKinds[x]) == bits, "x64 stack: bitcast width")
+                load(x, "rax")
             elseif op == ir.OP_STACK_ADDR then
                 assert(literal >= 0 and literal < f.stackBytes[aux], "Win64 startup: local address outside slot")
                 emit("lea rax,[rbp" .. tostring(slots[aux] + literal) .. "]")

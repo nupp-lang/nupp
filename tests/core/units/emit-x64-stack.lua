@@ -79,6 +79,39 @@ block0(v0:f32):
 }
 ]]
     ):format(signature, signature, table.concat(parameters, ", "), table.concat(operands, ", "))
+elseif arg[3] == "compare" then
+    local predicates = {"eq", "ne", "ord", "uno", "lt", "le", "gt", "ge", "ueq", "one", "un", "ltgt"}
+
+    local function compare(kind, integer, width)
+        local lines = {
+            ("function %%nupp_x64_compare%s(%s, %s) -> i64 tail {"):format(width, kind, kind),
+            ("block0(v0:%s, v1:%s):"):format(kind, kind),
+            "    v2 = iconst.i64 0",
+        }
+        local last = 2
+        for index, predicate in ipairs(predicates) do
+            lines[#lines + 1] = ("    v%d = fcmp %s v0, v1"):format(last + 1, predicate)
+            lines[#lines + 1] = ("    v%d = uextend.i64 v%d"):format(last + 2, last + 1)
+            lines[#lines + 1] = ("    v%d = iconst.i64 %d"):format(last + 3, index - 1)
+            lines[#lines + 1] = ("    v%d = ishl.i64 v%d, v%d"):format(last + 4, last + 2, last + 3)
+            lines[#lines + 1] = ("    v%d = bor.i64 v%d, v%d"):format(last + 5, last, last + 4)
+            last = last + 5
+        end
+        lines[#lines + 1] = ("    return v%d"):format(last)
+        lines[#lines + 1] = "}"
+        lines[#lines + 1] = ("function %%nupp_x64_floatbits%s(%s) -> %s tail {"):format(width, kind, integer)
+        lines[#lines + 1] = ("block0(v0:%s):"):format(kind)
+        lines[#lines + 1] = ("    v1 = bitcast.%s v0"):format(integer)
+        lines[#lines + 1] = "    return v1\n}"
+        lines[#lines + 1] = ("function %%nupp_x64_frombits%s(%s) -> %s tail {"):format(width, integer, kind)
+        lines[#lines + 1] = ("block0(v0:%s):"):format(integer)
+        lines[#lines + 1] = ("    v1 = bitcast.%s v0"):format(kind)
+        lines[#lines + 1] = "    return v1\n}"
+
+        return table.concat(lines, "\n")
+    end
+
+    source = compare("f32", "i32", "32") .. "\n" .. compare("f64", "i64", "64")
 else
     assert(arg[3] == nil, "unexpected x64 stack fixture")
 end
