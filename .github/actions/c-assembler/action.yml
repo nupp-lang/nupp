@@ -12,16 +12,16 @@ runs:
           Linux) sudo apt-get update && sudo apt-get install -y nasm ;;
           macOS) brew install nasm ;;
           Windows)
-            nasm_dir='C:\Program Files\NASM'
-            export PATH="$(cygpath -u "$nasm_dir"):$PATH"
-            for attempt in 1 2 3; do
-              if nasm -v 2>/dev/null || { choco install nasm --no-progress -y && nasm -v; }; then
-                printf '%s\n' "$nasm_dir" >> "$GITHUB_PATH"
-                exit 0
-              fi
-              if [ "$attempt" -lt 3 ]; then sleep 5; fi
-            done
-            echo 'NASM is unavailable after three install attempts' >&2
-            exit 1
+            version=3.02
+            nasm_root=$(mktemp -d "$(cygpath -u "$RUNNER_TEMP")/nupp-nasm.XXXXXX")
+            archive="$nasm_root/nasm.zip"
+            curl --fail --silent --show-error --location --retry 3 --max-time 40 \
+              --output "$archive" "https://www.nasm.us/pub/nasm/releasebuilds/$version/win64/nasm-$version-win64.zip"
+            printf '%s  %s\n' 161d0bfaff53c2f9e9f3e69fd0672323ebabafd1268976a5cec11be92a19aee7 "$archive" \
+              | sha256sum -c -
+            unzip -q "$archive" -d "$nasm_root"
+            nasm_dir="$nasm_root/nasm-$version"
+            "$nasm_dir/nasm.exe" -v
+            cygpath -w "$nasm_dir" >> "$GITHUB_PATH"
             ;;
         esac

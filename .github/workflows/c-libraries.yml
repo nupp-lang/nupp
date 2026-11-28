@@ -4,6 +4,7 @@ on:
   push:
     paths: &inputs
       - '.github/workflows/c-libraries.yml'
+      - '.github/actions/c-assembler/**'
       - '.github/scripts/test-c-libraries.sh'
       - '.github/scripts/test-libuv.sh'
       - '.github/scripts/test-crc-isal.sh'
