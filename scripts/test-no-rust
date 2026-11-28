@@ -1,5 +1,5 @@
 #!/bin/sh
-# The no-Rust-toolchain lane: proves that a clean macOS or Linux ARM64 machine
+# The no-Rust-toolchain lane: proves that a clean macOS, Linux or Windows ARM64 machine
 # bootstraps, builds, tests and packages Nupp, and runs what it packaged,
 # without Cargo, rustc, rustup or cargo-c.
 #
@@ -347,6 +347,13 @@ step() {
 
 # The command after it, in the lane's environment and nothing else.
 lane_env() {
+    if [ "$TARGET" = aarch64-pc-windows-gnullvm ]; then
+        windows_env "$WORK/home" "$LANE_PATH" \
+            NUPP_NO_RUST_RECORD="$(cygpath -m "$RECORD/rust-invocations")" \
+            NUPP_TEST_BASH="$WINDOWS_TEST_BASH" NUPP_TEST_SH="$WINDOWS_TEST_SH" \
+            NUPP_NATIVE_JOBS="$JOBS" NUPP_CC=clang NUPP_LIBCLANG="$WINDOWS_LIBCLANG" "$@"
+        return
+    fi
     env -i \
         HOME="$WORK/home" \
         USER="${USER:-nupp}" \
@@ -360,10 +367,42 @@ lane_env() {
         "$@"
 }
 
+# CreateProcess cannot run the shell shims. Catch native launches with copies
+# of the same Windows executable, named for each Rust tool it refuses.
+install_windows_refusals() {
+    local shim="$WORK/tools/rusttripwire.exe" tool status=0
+    mkdir -p "$WORK/tools"
+    "$WINDOWS_CLANG_BIN/clang" -static -municode -Wall -Wextra -Werror \
+        "$SOURCE/tests/core/rusttripwirewin64.c" -o "$shim" > "$LOGS/windows-shim-build.log" 2>&1 \
+        || die "cannot build the Windows Rust shims; see $LOGS/windows-shim-build.log"
+    for tool in $RUST_TOOLS; do
+        cp "$shim" "$WORK/shims/$tool.exe" || return 1
+    done
+    NUPP_NO_RUST_RECORD="$(cygpath -m "$WORK/tools/refusal-check")" \
+        "$WORK/shims/rustc.exe" --version > "$LOGS/windows-shim-check.log" 2>&1 || status=$?
+    [ "$status" = "$REFUSED" ] && grep -Fxq 'rustc.exe' "$WORK/tools/refusal-check"
+}
+
+# SystemRoot and ComSpec are needed by native Windows tools. The user's
+# profile and temp directories stay in the lane's scratch tree.
+windows_env() {
+    local home=$1 path=$2 profile temp
+    shift 2
+    profile=$(cygpath -m "$home") || return 1
+    temp=$(cygpath -m "$WORK/tmp") || return 1
+    env -i HOME="$home" USERPROFILE="$profile" APPDATA="$profile" LOCALAPPDATA="$profile" \
+        SystemRoot="$WINDOWS_ROOT" WINDIR="$WINDOWS_ROOT" ComSpec="$WINDOWS_ROOT/System32/cmd.exe" \
+        TEMP="$temp" TMP="$temp" TMPDIR="$WORK/tmp" PATH="$path" LANG="${LANG:-en_US.UTF-8}" "$@"
+}
+
 # The lane's PATH: the shims, the checkout's bin, CMake and the system.
 lane_path() {
     cmake=$(command -v cmake 2>/dev/null) \
         || die "cmake is required (CONTRIBUTING.md); install it and run again"
+    if [ "$TARGET" = aarch64-pc-windows-gnullvm ]; then
+        printf '%s\n' "$WORK/shims:$SOURCE/bin:$WINDOWS_CLANG_BIN:${cmake%/*}:$WINDOWS_SYSTEM_PATH:/cmd"
+        return
+    fi
     mkdir -p "$WORK/tools"
     ln -sf "$cmake" "$WORK/tools/cmake"
     printf '%s\n' "$WORK/shims:$SOURCE/bin:$WORK/tools:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -426,10 +465,10 @@ EOF
 # Every library a package's runtime and sidecars load is the system's or
 # beside the runtime: nothing names the build machine's caches or Homebrew.
 check_anchoring() {
-    if [ "$TARGET" = aarch64-unknown-linux-gnu ]; then
-        check_elf_anchoring "$1"
-        return
-    fi
+    case "$TARGET" in
+        aarch64-unknown-linux-gnu) check_elf_anchoring "$1"; return ;;
+        aarch64-pc-windows-gnullvm) check_pe_anchoring "$1"; return ;;
+    esac
     package=$1
     status=0
     for binary in "$package"/runtime "$package"/lib/*; do
@@ -487,6 +526,30 @@ check_elf_anchoring() {
     done
 }
 
+check_pe_anchoring() {
+    local package=$1 binary imports dependency
+    for binary in "$package/runtime" "$package"/lib/*.dll; do
+        if [ ! -f "$binary" ] && [ "$binary" != "$package/runtime" ]; then
+            continue
+        fi
+        imports=$("$WINDOWS_CLANG_BIN/llvm-readobj" --file-headers --coff-imports "$binary") || return 1
+        printf '%s\n' "$imports" | grep -q 'Machine: IMAGE_FILE_MACHINE_ARM64' || return 1
+        printf '%s\n' "$imports" | awk '/^  Name: / {sub(/^  Name: /, ""); print}' | while IFS= read -r dependency; do
+            case "$dependency" in
+                *:* | */* | *\\*) ;;
+                api-ms-win-*.dll | ext-ms-win-*.dll) continue ;;
+                *)
+                    if [ -f "$WINDOWS_SYSTEM32/$dependency" ] || [ -f "$package/lib/$dependency" ]; then
+                        continue
+                    fi
+                    ;;
+            esac
+            printf '%s has an unanchored Windows import: %s\n' "${binary#"$package"/}" "$dependency"
+            exit 1
+        done || return 1
+    done
+}
+
 # Use a fresh network namespace on Linux. When a container disallows user
 # namespaces, the VM can create the network namespace and drop back to our uid.
 prepare_offline() {
@@ -502,6 +565,28 @@ prepare_offline() {
                 OFFLINE_USER_NAMESPACE=0
                 run_offline true 2>/dev/null || die "cannot create a Linux network namespace for the offline package check"
             fi
+            ;;
+        aarch64-pc-windows-gnullvm)
+            local clang bash
+            clang=$(command -v clang 2>/dev/null) || die 'Windows ARM64 requires LLVM MinGW clang on PATH'
+            case "$("$clang" -dumpmachine)" in
+                aarch64-w64-windows-gnu | aarch64-w64-mingw32) ;;
+                *) die 'Windows ARM64 requires LLVM MinGW clang targeting aarch64-w64-windows-gnu' ;;
+            esac
+            WINDOWS_CLANG_BIN=${clang%/*}
+            [ -x "$WINDOWS_CLANG_BIN/llvm-readobj" ] || die 'llvm-readobj is required for the Windows package check'
+            WINDOWS_LIBCLANG=$(cygpath -m "$WINDOWS_CLANG_BIN/libclang.dll") || die 'cannot locate libclang.dll'
+            [ -f "$WINDOWS_LIBCLANG" ] || die "missing $WINDOWS_LIBCLANG"
+            WINDOWS_ROOT=$(cygpath -m "${SYSTEMROOT:-${SystemRoot:-C:\\Windows}}") || die 'cannot locate SystemRoot'
+            WINDOWS_SYSTEM32=$(cygpath -u "$WINDOWS_ROOT/System32") || die 'cannot locate System32'
+            WINDOWS_SYSTEM_PATH="$WINDOWS_SYSTEM32:/usr/bin:/bin"
+            bash=$(command -v bash) || die 'cannot locate the Windows test bash'
+            [ -f "${bash%/*}/sh.exe" ] || die 'cannot locate the Windows test sh'
+            WINDOWS_TEST_BASH=$(cygpath -w "$bash") || die 'cannot locate the Windows test bash'
+            WINDOWS_TEST_SH=$(cygpath -w "${bash%/*}/sh.exe") || die 'cannot locate the Windows test sh'
+            "$WINDOWS_SYSTEM32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive \
+                -ExecutionPolicy Bypass -File "$(cygpath -m "$ROOT/scripts/no-rust-offline.ps1")" \
+                || die 'Windows Firewall is unavailable for the offline package check'
             ;;
     esac
 }
@@ -525,7 +610,7 @@ run_offline() {
 # project's build, the checkout's .nupp and every machine cache moved aside,
 # no network, and an environment of nothing but a PATH.
 run_relocated() {
-    project=$1 name=$2 pattern=$3
+    project=$1 name=$2$EXE_SUFFIX pattern=$3
     relocated="$WORK/relocated/$name"
     rm -rf "$relocated"
     mkdir -p "$relocated/bin"
@@ -537,14 +622,37 @@ run_relocated() {
         hidden="$hidden $moved"
     done
     mkdir -p "$WORK/empty-home"
-    output=$(cd "$WORK/relocated" && run_offline env -i PATH=/usr/bin:/bin HOME="$WORK/empty-home" TMPDIR="$WORK/tmp" \
-        "$relocated/bin/$name" 2>&1)
+    if [ "$TARGET" = aarch64-pc-windows-gnullvm ]; then
+        output=$(cd "$WORK/relocated" && windows_env "$WORK/empty-home" "$WINDOWS_SYSTEM_PATH" \
+            "$WINDOWS_SYSTEM32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass \
+            -File "$(cygpath -m "$ROOT/scripts/no-rust-offline.ps1")" \
+            -Executable "$(cygpath -m "$relocated/bin/$name")" 2>&1)
+    else
+        output=$(cd "$WORK/relocated" && run_offline env -i PATH=/usr/bin:/bin HOME="$WORK/empty-home" TMPDIR="$WORK/tmp" \
+            "$relocated/bin/$name" 2>&1)
+    fi
     status=$?
+    if [ "$TARGET" = aarch64-pc-windows-gnullvm ]; then
+        output=$(printf '%s' "$output" | tr -d '\r')
+    fi
     for moved in $hidden; do
         mv "$moved.hidden" "$moved"
     done
     printf '%s\n' "$output"
     [ "$status" -eq 0 ] && printf '%s\n' "$output" | grep -Eq -- "$pattern"
+}
+
+selected_package() {
+    local directory="$PROJECTS/$1/build/$1$EXE_SUFFIX.core" generation
+    if [ "$TARGET" = aarch64-pc-windows-gnullvm ]; then
+        generation=$(cat "$directory/current" 2>/dev/null) || return 1
+        case "$generation" in '' | *[!0-9a-f]*) return 1 ;; esac
+        [ "${#generation}" -eq 32 ] || return 1
+        [ -d "$directory/$generation" ] || return 1
+        printf '%s\n' "$directory/$generation"
+    else
+        find "$directory" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -n 1
+    fi
 }
 
 # What the cached C libraries and the selected compiler are, so the warm pass
@@ -586,14 +694,14 @@ lane_pass() {
     step build-facilities "$PROJECTS/facilities" '' nupp build
     step run "$PROJECTS/hello" '^Hello, world!$' nupp run src/main.nupp
     step run-facilities "$PROJECTS/facilities" 'SQLite, libyaml and files answered$' nupp run src/main.nupp
-    step packaged "$PROJECTS/hello" '^Hello, world!$' ./build/hello
-    step packaged-facilities "$PROJECTS/facilities" 'answered$' ./build/facilities
+    step packaged "$PROJECTS/hello" '^Hello, world!$' "./build/hello$EXE_SUFFIX"
+    step packaged-facilities "$PROJECTS/facilities" 'answered$' "./build/facilities$EXE_SUFFIX"
     step test "$PROJECTS/hello" 'passed' nupp test
     # shellcheck disable=SC2086 # the suites are a list of names
     step suites "$SOURCE" '' nupp test --jobs="$JOBS" $SUITES
 
     for program in hello facilities; do
-        package=$(find "$PROJECTS/$program/build/$program.core" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -n 1)
+        package=$(selected_package "$program")
         log="$LOGS/$PASS-anchoring-$program.log"
         : > "$log"
         if [ -n "$package" ] && check_anchoring "$package" > "$log" 2>&1; then
@@ -653,8 +761,9 @@ write_identities() {
                 printf 'sdk %s\n' "$(lane_env xcrun --show-sdk-version 2>&1)"
                 ;;
             aarch64-unknown-linux-gnu) printf 'linux %s\n' "$(uname -r)" ;;
+            aarch64-pc-windows-gnullvm) printf 'windows %s\n' "$(uname -r)" ;;
         esac
-        printf 'cc %s\n' "$(lane_env cc --version 2>&1 | head -n 1)"
+        printf 'cc %s\n' "$(lane_env "$LANE_CC" --version 2>&1 | head -n 1)"
         printf 'cmake %s\n' "$(lane_env cmake --version 2>&1 | head -n 1)"
         seed_key=$(printf '%s' "$TARGET" | tr 'a-z-' 'A-Z_')
         seed_url=$(sed -n "s/^STAGE0_CORE_URL_$seed_key=//p" "$SOURCE/scripts/toolchain.pins")
@@ -668,7 +777,7 @@ write_identities() {
         fi
         generation=$(cat "$SOURCE/.nupp/core-cli/current" 2>/dev/null)
         printf 'compiler %s\n' "$generation"
-        printf 'compiler-runtime %s\n' "$(digest_stdin < "$SOURCE/.nupp/core-cli/$generation/runtime" 2>/dev/null)"
+        printf 'compiler-runtime %s\n' "$(digest_stdin < "$SOURCE/.nupp/core-cli/$generation/runtime$EXE_SUFFIX" 2>/dev/null)"
         find "$SOURCE/.nupp-cache/toolchain/c-libraries" -name identity 2>/dev/null | LC_ALL=C sort \
             | while IFS= read -r identity; do
                 component=${identity%/identity}
@@ -676,7 +785,7 @@ write_identities() {
                     "$(head -n 1 "$identity")"
             done
         for program in hello facilities; do
-            package=$(find "$PROJECTS/$program/build/$program.core" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -n 1)
+            package=$(selected_package "$program")
             printf 'package %s %s\n' "$program" "${package##*/}"
         done
     } >> "$RECEIPT"
@@ -698,9 +807,11 @@ run_lane() {
     done
     case "$JOBS" in '' | *[!0-9]* | 0) die "--jobs takes a positive count" ;; esac
     TARGET=$(sh "$ROOT/scripts/stage0-runtime" --host)
+    EXE_SUFFIX= LANE_CC=cc
     case "$TARGET" in
         aarch64-apple-darwin | aarch64-unknown-linux-gnu) ;;
-        *) die "the no-Rust lane supports macOS and Linux ARM64" ;;
+        aarch64-pc-windows-gnullvm) EXE_SUFFIX=.exe LANE_CC=clang ;;
+        *) die "the no-Rust lane supports macOS, Linux and Windows ARM64" ;;
     esac
     [ "$(sh "$ROOT/scripts/stage0-runtime")" = core ] \
         || die "the pins do not flip this host to the core (STAGE0_CORE_HOSTS)"
@@ -739,6 +850,9 @@ run_lane() {
     git -C "$SOURCE" checkout --quiet --detach "$revision" || die "cannot check out $revision"
 
     install_shims "$WORK/shims" "$RECORD"
+    if [ "$TARGET" = aarch64-pc-windows-gnullvm ]; then
+        install_windows_refusals || die "the Windows Rust shim could not record its refusal"
+    fi
     write_consumer "$PROJECTS/neighbor" "$RECORD"
     # A Cargo workspace above the programs, as a mixed repository has.
     printf '[workspace]\nmembers = ["neighbor"]\nresolver = "2"\n' > "$PROJECTS/Cargo.toml"
