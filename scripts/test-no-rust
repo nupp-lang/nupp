@@ -171,6 +171,19 @@ system_tool() {
             return 0
         fi
     done
+    case "$(uname -s)" in
+        MINGW* | MSYS* | CYGWIN*)
+            # Git for Windows and LLVM MinGW install tools in these prefixes.
+            # Check them directly so a shim cannot find itself through PATH.
+            windows=$(cygpath -u "${SYSTEMROOT:-${SystemRoot:-C:\\Windows}}") || return 1
+            for directory in /clangarm64/bin /mingw64/bin /cmd "$windows/System32"; do
+                if [ -x "$directory/$1.exe" ]; then
+                    printf '%s\n' "$directory/$1.exe"
+                    return 0
+                fi
+            done
+            ;;
+    esac
     return 1
 }
 
@@ -190,7 +203,7 @@ install_shims() {
     else
         write_absent_downloader "$shims/wget" "$record"
     fi
-    git=$(system_tool git) || die "no system git; Xcode's command line tools provide it"
+    git=$(system_tool git) || die "no system git in the toolchain directories"
     write_git "$shims/git" "$record" "$git"
     if python=$(system_tool python3); then
         write_recorder "$shims/python3" "$record" "$python"
