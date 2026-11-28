@@ -78,6 +78,19 @@ runs:
           printf '%s %s\n' "$name" "$(printf '%s' "${item#*=}" | $hasher | cut -c1-8)"
         done | LC_ALL=C sort
 
+    # The cold bundle build can consume the runner's physical memory. Give
+    # jobs that have no exact runner cache room to finish it.
+    - if: runner.os == 'Linux' && steps.runner.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        if [ "$(awk '/^SwapTotal:/ { print $2 }' /proc/meminfo)" -lt 8388608 ]; then
+          swapfile="$RUNNER_TEMP/nupp-test-runner.swap"
+          sudo fallocate -l 8G "$swapfile"
+          sudo chmod 600 "$swapfile"
+          sudo mkswap "$swapfile"
+          sudo swapon "$swapfile"
+        fi
+
     # Stream the runner build so its progress survives a hosted runner shutdown.
     # On Linux, log resources even during a phase that has nothing to print.
     - shell: bash
@@ -89,7 +102,7 @@ runs:
             while :; do
               printf 'Runner resources at %s\n' "$(date -u +%FT%TZ)"
               df -h .
-              grep '^MemAvailable:' /proc/meminfo
+              grep -E '^(MemAvailable|SwapFree):' /proc/meminfo
               if [ -r /sys/fs/cgroup/memory.events ]; then
                 cat /sys/fs/cgroup/memory.events
               fi
