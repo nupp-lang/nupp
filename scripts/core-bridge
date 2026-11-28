@@ -126,6 +126,7 @@ case "$platform" in
         ;;
 esac
 
+abi_probe="$ROOT/tests/core/bridgeabi.S"
 case "$platform" in
     Darwin:arm64)
         SDKROOT=${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}
@@ -143,7 +144,11 @@ case "$platform" in
         rpath='@loader_path/lib'
         export_flag=-Wl,-export_dynamic
         ;;
-    Linux:aarch64|Linux:arm64)
+    Linux:aarch64|Linux:arm64|Linux:x86_64)
+        if [ "$platform" = Linux:x86_64 ]; then
+            abi_probe="$ROOT/tests/core/bridgeabisysv64.S"
+            [ -z "$c_runtime" ] || die 'the generated C runtime needs an x64 foreign-call stub'
+        fi
         CC=${NUPP_CC:-cc}
         . "$ROOT/scripts/core-http-linux-sdk.sh"
         uv_name=libuv.so
@@ -151,7 +156,7 @@ case "$platform" in
         rpath='$ORIGIN/lib'
         export_flag=-rdynamic
         ;;
-    *) die 'ARM64 macOS, Linux or Windows is required' ;;
+    *) die 'ARM64 macOS, Linux or Windows, or x64 Linux is required' ;;
 esac
 
 # The deployment floor and SDK above select normal pinned cache entries.
@@ -252,7 +257,7 @@ if [ -n "$c_runtime" ]; then
 else
     link_bridge "$common/main.c" "$common/uv.c" -o "$OUT/nupp-core$pending"
 fi
-link_bridge "$common/guard.c" "$common/uv.c" "$ROOT/tests/core/bridgeabi.S" \
+link_bridge "$common/guard.c" "$common/uv.c" "$abi_probe" \
     -o "$OUT/nupp-core-guard$pending"
 check_floor "$OUT/nupp-core$pending"
 check_floor "$OUT/nupp-core-guard$pending"
@@ -269,7 +274,7 @@ if [ "$test" = 1 ]; then
     link_bridge \
         "$ROOT/tests/core/bridgecontracts.c" "$ROOT/tests/core/uvcontracts.c" \
         "$ROOT/tests/core/processcontracts.c" \
-        "$ROOT/tests/core/bridgeabi.S" -o "$OUT/nupp-core-contracts$pending"
+        "$abi_probe" -o "$OUT/nupp-core-contracts$pending"
     check_floor "$OUT/nupp-core-contracts$pending"
     mv "$OUT/nupp-core-contracts$pending" "$OUT/nupp-core-contracts"
     "$OUT/nupp-core-contracts" >&2

@@ -63,8 +63,8 @@
 
 /* The bundle's instruction set and C ABI. ARM64 code calls C by the base
  * AAPCS64, makes no variadic call and leaves x18 alone, so one bundle runs on
- * macOS, Linux and Windows ARM64. x64 code follows the Windows x64 ABI. */
-enum { BUNDLE_ARM64 = 1, BUNDLE_WIN64 = 2 };
+ * macOS, Linux and Windows ARM64. The two x64 ABIs have distinct bundles. */
+enum { BUNDLE_ARM64 = 1, BUNDLE_WIN64 = 2, BUNDLE_SYSV64 = 3 };
 
 #if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
 #define HOST_SUPPORTED 1
@@ -74,6 +74,10 @@ enum { HOST_ARCH = BUNDLE_WIN64, INSTRUCTION_BYTES = 1 };
 #define HOST_SUPPORTED 1
 
 enum { HOST_ARCH = BUNDLE_ARM64, INSTRUCTION_BYTES = 4 };
+#elif defined(__linux__) && defined(__x86_64__)
+#define HOST_SUPPORTED 1
+
+enum { HOST_ARCH = BUNDLE_SYSV64, INSTRUCTION_BYTES = 1 };
 #else
 #define HOST_SUPPORTED 0
 
@@ -794,9 +798,8 @@ static int sealcode (unsigned char *code, size_t bytes) {
  * from CORE_TEST_HIGH_WATER and defaults to the whole region. */
 enum { CANARY = 0xa5 };
 
-/* tests/core/bridgeabi.S: calls the entry with every callee-saved
- * register set to a known value, and reports the entry's status and a mask
- * of the registers it failed to preserve. */
+/* The platform's ABI probe calls the entry with its callee-saved registers
+ * set to known values and reports the status and any clobbered registers. */
 enum abireport { ABI_REPORT_STATUS, ABI_REPORT_CLOBBERED, ABI_REPORT_WORDS };
 
 extern void nuppabiprobe (Entry entry, const uint64_t *packet, uint64_t *output,
@@ -1010,7 +1013,7 @@ static int execute (const char *path, const uint64_t *words, size_t count,
                     uint64_t **answer, size_t *length, uint64_t *status) {
   if (!HOST_SUPPORTED) {
     return error("standalone bridge requires ARM64 macOS, Linux or Windows, or "
-                 "x64 Windows");
+                 "x64 Linux or Windows");
   }
 
   int result = 1;

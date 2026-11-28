@@ -21,24 +21,29 @@
 #include <signal.h>
 #include <sys/wait.h>
 
-/* tests/core/bridgeabi.S. The probe calls an entry and reports its
- * status and a mask of the callee-saved registers it clobbered: x19 to x29
- * in bits 0 to 10, d8 to d15 in bits 11 to 18. The clobber function is its
- * calibration: it answers 7 and clobbers exactly x19 and d8. */
+/* The ABI probe reports the entry's status and a mask of the callee-saved
+ * registers it clobbered. Its calibration entry answers 7 and clobbers
+ * two registers. */
 extern void nuppabiprobe (Entry entry, const uint64_t *packet, uint64_t *output,
                           uint64_t *report);
 extern uint64_t nuppabiclobber (const uint64_t *packet, uint64_t *output);
 
-enum {
-  CLOBBER_STATUS = 7,
-  CLOBBERED_X19 = 1 << 0,
-  CLOBBERED_D8 = 1 << 11,
-};
+enum { ENTRY_STATUS = 7 };
 
-/* A well-formed bundle of two instructions' code and nothing else. */
-enum { SAMPLE_CODE_BYTES = INSTRUCTION_BYTES * 2 };
+#if defined(__linux__) && defined(__x86_64__)
+enum { CLOBBER_MASK = (1 << 0) | (1 << 2) }; /* rbx and r12 */
 
-enum { SAMPLE_BYTES = HEADER_BYTES + SAMPLE_CODE_BYTES };
+/* mov eax, 7; ret */
+static const unsigned char samplecode[] = {0xb8, 7, 0, 0, 0, 0xc3};
+#else
+enum { CLOBBER_MASK = (1 << 0) | (1 << 11) }; /* x19 and d8 */
+
+/* mov w0, #7; ret */
+static const unsigned char samplecode[] = {0xe0, 0,    0x80, 0x52,
+                                           0xc0, 0x03, 0x5f, 0xd6};
+#endif
+
+enum { SAMPLE_BYTES = HEADER_BYTES + sizeof(samplecode) };
 
 static void putfield (unsigned char *bundle, enum bundlefield field,
                       uint64_t value) {
@@ -59,22 +64,25 @@ static void assertrefused (const char *path) {
   assert(execute(path, NULL, 0, &answer, &length, &status) != 0 && !answer);
 }
 
-/* Every header field out of range, and every truncated header, is refused
- * before anything is mapped or entered. */
-static void malformed (void) {
+/* The valid bundle runs through the same loader that refuses malformed
+ * fields and truncated headers. */
+static void bundleheaders (void) {
   unsigned char sample[SAMPLE_BYTES] = {0};
+  const uint64_t architecture = HOST_ARCH;
   memcpy(sample, BUNDLE_MAGIC, MAGIC_BYTES);
   putfield(sample, BUNDLE_VERSION, BUNDLE_FORMAT);
-  putfield(sample, BUNDLE_ARCHITECTURE, BUNDLE_ARM64);
-  putfield(sample, BUNDLE_CODE_BYTES, SAMPLE_CODE_BYTES);
+  putfield(sample, BUNDLE_ARCHITECTURE, architecture);
+  putfield(sample, BUNDLE_CODE_BYTES, sizeof(samplecode));
+  memcpy(sample + HEADER_BYTES, samplecode, sizeof(samplecode));
 
   const struct {
     enum bundlefield field;
     uint64_t value;
   } faults[] = {
       {BUNDLE_VERSION, BUNDLE_FORMAT + 1},
-      {BUNDLE_ARCHITECTURE, BUNDLE_ARM64 + 1},
-      {BUNDLE_ENTRY, 1},
+      {BUNDLE_ARCHITECTURE,
+       architecture == BUNDLE_ARM64 ? BUNDLE_WIN64 : BUNDLE_ARM64},
+      {BUNDLE_ENTRY, sizeof(samplecode)},
       {BUNDLE_CODE_BYTES, 0},
       {BUNDLE_CODE_BYTES, UINT64_MAX},
       {BUNDLE_DATA_BYTES, UINT64_MAX},
@@ -87,6 +95,20 @@ static void malformed (void) {
   int descriptor = mkstemp(path);
   assert(descriptor >= 0);
   close(descriptor);
+
+  writefile(path, sample, sizeof(sample));
+  uint64_t *answer = NULL, status = 0;
+  size_t length = 0;
+  assert(!execute(path, NULL, 0, &answer, &length, &status));
+  assert(answer && !length && status == ENTRY_STATUS);
+  free(answer);
+
+  if (INSTRUCTION_BYTES > 1) {
+    putfield(sample, BUNDLE_ENTRY, 1);
+    writefile(path, sample, sizeof(sample));
+    assertrefused(path);
+    putfield(sample, BUNDLE_ENTRY, 0);
+  }
 
   for (size_t i = 0; i < ARRAY_LENGTH(faults); ++i) {
     unsigned char faulty[SAMPLE_BYTES];
@@ -128,8 +150,7 @@ static void codereadonly (void) {
 static void abiprobe (void) {
   uint64_t report[2] = {0, 0};
   nuppabiprobe(nuppabiclobber, NULL, NULL, report);
-  assert(report[0] == CLOBBER_STATUS &&
-         report[1] == (CLOBBERED_X19 | CLOBBERED_D8));
+  assert(report[0] == ENTRY_STATUS && report[1] == CLOBBER_MASK);
 }
 
 /* How many appends the growth contract makes, and how many bytes each. */
@@ -192,7 +213,7 @@ void nupp_process_contracts (void);
 
 int main (void) {
   abiprobe();
-  malformed();
+  bundleheaders();
   codereadonly();
   bytesink();
   nupp_test_uv();
