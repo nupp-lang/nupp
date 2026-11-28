@@ -1113,8 +1113,10 @@ function sink.emitWin64Startup(): any
     return {assembly = table.concat(texts), entries = entries, imports = externals}
 end
 
-local function win64Graph(g: any, owner: any, context: any, resolved: any?): sink.Result
-    local target = "x86_64-pc-windows-msvc"
+const X64_WINDOWS = "x86_64-pc-windows-msvc"
+const X64_LINUX = "x86_64-unknown-linux-gnu"
+
+local function x64Graph(g: any, owner: any, context: any, target: string, resolved: any?): sink.Result
     assert(
         context.target == target
         and g.nativePhysical
@@ -1123,25 +1125,27 @@ local function win64Graph(g: any, owner: any, context: any, resolved: any?): sin
         and #g.native.params == 1
         and g.native.params[1] == "uint64"
         and g.native.result == "uint64",
-        "Win64 leaf: checked uint64 entry required"
+        "x64 leaf: checked uint64 entry required"
     )
     for _, block in ipairs(g.blocks) do
         local term = block.term.kind
-        assert(term == "jump" or term == "branch" or term == "return", "Win64 leaf: unsupported terminator " .. term)
+        assert(term == "jump" or term == "branch" or term == "return", "x64 leaf: unsupported terminator " .. term)
     end
 
     return lower({graph = g, body = owner, pc = 0, count = 1}, owner.name, true, resolved, nil, target)
 end
 
 -- An explicit checked scalar entry. It does not issue a final-frame graph.
-function sink.win64Leaf(owner: any): string
+function sink.x64Leaf(owner: any): string
     local unit = require("nupp.compiler.vm.nativeunit")
     local selector = require("nupp.compiler.s0.win64leaf")
     local profile = require("nupp.compiler.vm.nativegraph")
     local context = unit.ownerContext(owner)
+    local target = context.target
+    assert(target == X64_WINDOWS or target == X64_LINUX, "x64 leaf: unsupported target")
     local g = profile.compile(owner, unit.ownerOptions(owner, "leaf"))
 
-    return selector.select(win64Graph(g, owner, context, nil).machine)
+    return selector.select(x64Graph(g, owner, context, target, nil).machine, target == X64_LINUX)
 end
 
 -- Match the exact issued entry and callee before applying the byte fixup.
@@ -1153,8 +1157,8 @@ function sink.win64Call(issued: any): (string, integer, string)
     finalframe.target(entry.graph, entry.owner, callee.graph, callee.owner)
 
     local symbol: string = callee.owner.scope.name .. "." .. callee.owner.name
-    local child = win64Graph(callee.graph, callee.owner, context, nil)
-    local caller = win64Graph(entry.graph, entry.owner, context, {[symbol] = callee})
+    local child = x64Graph(callee.graph, callee.owner, context, X64_WINDOWS, nil)
+    local caller = x64Graph(entry.graph, entry.owner, context, X64_WINDOWS, {[symbol] = callee})
     assert(caller.callees[symbol] == callee, "Win64 call: checked callee missing")
     local selector = require("nupp.compiler.s0.win64leaf")
 
@@ -1166,7 +1170,7 @@ function sink.win64PageSize(issued: any): (string, integer, string)
     local entry, context = issued.entry, issued.context
     finalframe.requireEntry(entry.graph, entry.owner)
     finalframe.requireContext(entry.graph, entry.owner, context)
-    local result = win64Graph(entry.graph, entry.owner, context, nil)
+    local result = x64Graph(entry.graph, entry.owner, context, X64_WINDOWS, nil)
     local selector = require("nupp.compiler.s0.win64leaf")
 
     return selector.selectPageSize(result.machine)

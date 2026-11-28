@@ -1,6 +1,9 @@
 module nupp.core.transportbundle
 
 const WORD_BYTES = 8
+const ARCHITECTURE_TAGS: {
+    [string]: integer
+} = {aarch64 = 1, ["x86_64-pc-windows-msvc"] = 2, ["x86_64-unknown-linux-gnu"] = 3}
 
 local function transportWord(value: integer): string
     local bytes: {string} = {}
@@ -21,8 +24,7 @@ export function encode(
     scratch: integer,
     outputs: integer
 ): string
-    local tag = architecture == "aarch64" and 1 or architecture == "x86_64-pc-windows-msvc" and 2
-    assert(tag, "unsupported core bundle architecture " .. architecture)
+    local tag = assert(ARCHITECTURE_TAGS[architecture], "unsupported core bundle architecture " .. architecture)
 
     return table.concat({
         "NUPPCORE",

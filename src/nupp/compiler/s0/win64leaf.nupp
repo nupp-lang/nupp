@@ -5,9 +5,9 @@ local allocate = require("nupp.compiler.s0.allocate")
 local allocationcheck = require("nupp.compiler.s0.allocationcheck")
 local nativeos = require("nupp.compiler.vm.nativeos")
 
--- A C entry receives the existing packet in RCX and its output in RDX.
--- Use volatile registers only. The allocator numbers them from one.
-const RAX, RCX, RDX, RSP, R8, R9, R10, R11 = 1, 2, 3, 5, 9, 10, 11, 12
+-- Only registers that are volatile in both x64 ABIs go to the allocator.
+-- It numbers them from one.
+const RAX, RCX, RDX, RSP, RSI, RDI, R8, R9, R10, R11 = 1, 2, 3, 5, 7, 8, 9, 10, 11, 12
 const IMPORTS_AT = 7 * 8
 const IMPORT_COUNT_AT = 8 * 8
 const INPUT_AT = 9 * 8
@@ -45,7 +45,8 @@ local function selectBody(
     f: ir.Function,
     packet: boolean,
     direct: Direct?,
-    pageSize: boolean?
+    pageSize: boolean?,
+    systemV: boolean?
 ): (string, integer, string)
     assert(
         f.signature.convention == ir.INTERNAL
@@ -246,9 +247,11 @@ local function selectBody(
     end
 
     local argument = a.location[f.params[f.firstParam[1]]]
+    local packetRegister = systemV and RDI or RCX
+    local outputRegister = systemV and RSI or RDX
     if packet then
         -- Check the extent before reading the packet input pointer.
-        modrm("\x83", 0x40, 8, RCX)
+        modrm("\x83", 0x40, 8, packetRegister)
         emit(string.char(INPUT_WORDS_AT, 1))
         badInput = rel32("\x0f\x85")
         if pageSize then
@@ -261,7 +264,7 @@ local function selectBody(
             modrm("\x89", 0x40, R11, RSP)
             emit(string.char(0x24, importsSpill))
         end
-        modrm("\x8b", 0x40, R11, RCX)
+        modrm("\x8b", 0x40, R11, packetRegister)
         emit(string.char(INPUT_AT))
         modrm("\x8b", 0, argument, R11)
     else
@@ -329,7 +332,7 @@ local function selectBody(
                         modrm("\x8b", 0x40, RDX, RSP)
                         emit(string.char(0x24, HOME_BYTES))
                     end
-                    modrm("\x89", 0, value, RDX)
+                    modrm("\x89", 0, value, outputRegister)
                     emit("\x31\xc0") -- xor eax, eax
                 else
                     move(RAX, value)
@@ -366,8 +369,8 @@ local function selectBody(
     return table.concat(pieces), entryBytes, unwind
 end
 
-export function select(f: ir.Function): string
-    local code = selectBody(f, true, nil)
+export function select(f: ir.Function, systemV: boolean?): string
+    local code = selectBody(f, true, nil, nil, systemV)
 
     return code
 end

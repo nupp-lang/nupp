@@ -9,12 +9,20 @@ const TARGET = "x86_64-pc-windows-msvc"
 
 -- Explicit standalone entry. The build checks the source for this target
 -- before emitting a regular Core bundle. Managed guests use their own shim.
-export function build(root: string, include: {string}, moduleName: string, path: string, name: string): string
-    local checked = unit.session(root, {{moduleName = moduleName, path = path}}, TARGET, include)
-    local owner = assert(checked.module(moduleName).exports[name], "Win64 leaf: expected an exported function")
-    local code = sink.win64Leaf(owner)
+export function build(
+    root: string,
+    include: {string},
+    moduleName: string,
+    path: string,
+    name: string,
+    target: string?
+): string
+    local architecture = target or TARGET
+    local checked = unit.session(root, {{moduleName = moduleName, path = path}}, architecture, include)
+    local owner = assert(checked.module(moduleName).exports[name], "x64 leaf: expected an exported function")
+    local code = sink.x64Leaf(owner)
 
-    return bundle.encode(TARGET, 0, code, "", 0, 1)
+    return bundle.encode(architecture, 0, code, "", 0, 1)
 end
 
 -- The object writer binds this entry extent and unwind to the same code.
