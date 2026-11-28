@@ -1,5 +1,5 @@
 #!/bin/sh
-# The no-Rust-toolchain lane: proves that a clean macOS ARM64 machine
+# The no-Rust-toolchain lane: proves that a clean macOS or Linux ARM64 machine
 # bootstraps, builds, tests and packages Nupp, and runs what it packaged,
 # without Cargo, rustc, rustup or cargo-c.
 #
@@ -10,8 +10,8 @@
 # compiler, toolchain and C-library caches all start empty, and runs every
 # command there with a scratch HOME and TMPDIR and an environment of its own:
 # nothing from the caller's environment but USER and LANG reaches it. Its PATH
-# is the system's (/usr/bin, /bin, /usr/sbin, /sbin: Xcode's command line
-# tools, make, perl, tar, curl, git), the checkout's bin, CMake, and in front
+# is the system's (/usr/bin, /bin, /usr/sbin, /sbin: the C toolchain,
+# make, perl, tar, curl, git), the checkout's bin, CMake, and in front
 # of all of them a directory of shims:
 #
 #   - cargo, rustc, rustup, rustdoc, rustfmt, cargo-c and its cargo-cbuild
@@ -420,6 +420,10 @@ EOF
 # Every library a package's runtime and sidecars load is the system's or
 # beside the runtime: nothing names the build machine's caches or Homebrew.
 check_anchoring() {
+    if [ "$TARGET" = aarch64-unknown-linux-gnu ]; then
+        check_elf_anchoring "$1"
+        return
+    fi
     package=$1
     status=0
     for binary in "$package"/runtime "$package"/lib/*; do
@@ -448,6 +452,69 @@ check_anchoring() {
     return "$status"
 }
 
+check_elf_anchoring() {
+    local package="$1" binary dynamic
+    case "$(file -b "$package/runtime")" in
+        ELF*) ;;
+        *) printf '%s\n' 'package runtime is not ELF'; return 1 ;;
+    esac
+    for binary in "$package"/runtime "$package"/lib/*; do
+        [ -f "$binary" ] || continue
+        case "$(file -b "$binary")" in ELF*) ;; *) continue ;; esac
+        dynamic=$(LC_ALL=C readelf -Wd "$binary") || return 1
+        printf '%s\n' "$dynamic" | awk -v library="${binary#"$package"/}" '
+            /\(NEEDED\)|\(RPATH\)|\(RUNPATH\)/ {
+                path = $0
+                sub(/^[^\[]*\[/, "", path)
+                sub(/\].*$/, "", path)
+                if ($0 ~ /\(NEEDED\)/ && path !~ /\//) next
+                count = split(path, entries, ":")
+                for (i = 1; i <= (count ? count : 1); i++) {
+                    if (entries[i] !~ /^\$ORIGIN(\/[^:]*)?$/) {
+                        print library " carries an unanchored dependency or search path: " entries[i]
+                        failed = 1
+                    }
+                }
+            }
+            END { exit failed }
+        ' || return 1
+    done
+}
+
+# Use a fresh network namespace on Linux. When a container disallows user
+# namespaces, the VM can create the network namespace and drop back to our uid.
+prepare_offline() {
+    case "$TARGET" in
+        aarch64-apple-darwin)
+            command -v sandbox-exec >/dev/null || die "sandbox-exec is required for the offline package check"
+            ;;
+        aarch64-unknown-linux-gnu)
+            command -v readelf >/dev/null || die "readelf is required for the ELF package check"
+            if unshare -Urn -- true 2>/dev/null; then
+                OFFLINE_USER_NAMESPACE=1
+            else
+                OFFLINE_USER_NAMESPACE=0
+                run_offline true 2>/dev/null || die "cannot create a Linux network namespace for the offline package check"
+            fi
+            ;;
+    esac
+}
+
+run_offline() {
+    case "$TARGET" in
+        aarch64-apple-darwin)
+            sandbox-exec -p '(version 1) (allow default) (deny network*)' "$@"
+            ;;
+        aarch64-unknown-linux-gnu)
+            if [ "$OFFLINE_USER_NAMESPACE" = 1 ]; then
+                unshare -Urn -- "$@"
+            else
+                sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- "$@"
+            fi
+            ;;
+    esac
+}
+
 # Runs the package PROJECT/build/NAME copied to WORK/relocated, with the
 # project's build, the checkout's .nupp and every machine cache moved aside,
 # no network, and an environment of nothing but a PATH.
@@ -464,8 +531,8 @@ run_relocated() {
         hidden="$hidden $moved"
     done
     mkdir -p "$WORK/empty-home"
-    output=$(cd "$WORK/relocated" && env -i PATH=/usr/bin:/bin HOME="$WORK/empty-home" TMPDIR="$WORK/tmp" \
-        sandbox-exec -p '(version 1) (allow default) (deny network*)' "$relocated/bin/$name" 2>&1)
+    output=$(cd "$WORK/relocated" && run_offline env -i PATH=/usr/bin:/bin HOME="$WORK/empty-home" TMPDIR="$WORK/tmp" \
+        "$relocated/bin/$name" 2>&1)
     status=$?
     for moved in $hidden; do
         mv "$moved.hidden" "$moved"
@@ -573,13 +640,19 @@ lane_pass() {
 write_identities() {
     {
         printf 'source %s\n' "$(git -C "$SOURCE" rev-parse HEAD)"
-        printf 'target %s\n' "$(sh "$SOURCE/scripts/stage0-runtime" --host)"
-        printf 'macos %s\n' "$(sw_vers -productVersion 2>/dev/null)"
+        printf 'target %s\n' "$TARGET"
+        case "$TARGET" in
+            aarch64-apple-darwin)
+                printf 'macos %s\n' "$(sw_vers -productVersion 2>/dev/null)"
+                printf 'sdk %s\n' "$(lane_env xcrun --show-sdk-version 2>&1)"
+                ;;
+            aarch64-unknown-linux-gnu) printf 'linux %s\n' "$(uname -r)" ;;
+        esac
         printf 'cc %s\n' "$(lane_env cc --version 2>&1 | head -n 1)"
-        printf 'sdk %s\n' "$(lane_env xcrun --show-sdk-version 2>&1)"
         printf 'cmake %s\n' "$(lane_env cmake --version 2>&1 | head -n 1)"
-        seed_url=$(sed -n 's/^STAGE0_CORE_URL_AARCH64_APPLE_DARWIN=//p' "$SOURCE/scripts/toolchain.pins")
-        seed_sha=$(sed -n 's/^STAGE0_CORE_SHA256_AARCH64_APPLE_DARWIN=//p' "$SOURCE/scripts/toolchain.pins")
+        seed_key=$(printf '%s' "$TARGET" | tr 'a-z-' 'A-Z_')
+        seed_url=$(sed -n "s/^STAGE0_CORE_URL_$seed_key=//p" "$SOURCE/scripts/toolchain.pins")
+        seed_sha=$(sed -n "s/^STAGE0_CORE_SHA256_$seed_key=//p" "$SOURCE/scripts/toolchain.pins")
         printf 'seed %s %s\n' "$seed_sha" "$seed_url"
         manifest="$SOURCE/.nupp-cache/toolchain/core-seed/$seed_sha/manifest.json"
         if [ -f "$manifest" ]; then
@@ -618,11 +691,14 @@ run_lane() {
         shift
     done
     case "$JOBS" in '' | *[!0-9]* | 0) die "--jobs takes a positive count" ;; esac
-    # Each other target adds its own lane as it is brought up (nr-platform-list).
-    [ "$(sh "$ROOT/scripts/host-machine")" = Darwin:arm64 ] \
-        || die "this lane is macOS ARM64's; another target adds its own"
+    TARGET=$(sh "$ROOT/scripts/stage0-runtime" --host)
+    case "$TARGET" in
+        aarch64-apple-darwin | aarch64-unknown-linux-gnu) ;;
+        *) die "the no-Rust lane supports macOS and Linux ARM64" ;;
+    esac
     [ "$(sh "$ROOT/scripts/stage0-runtime")" = core ] \
         || die "the pins do not flip this host to the core (STAGE0_CORE_HOSTS)"
+    prepare_offline
     for tool in $RUST_TOOLS; do
         case "$(command -v "$tool" 2>/dev/null)" in
             "" | "$ROOT"/*) ;;
