@@ -43,7 +43,7 @@ local function read(path)
 end
 
 local function capture(command)
-    local pipe = assert(io.popen(command .. " 2>/dev/null"))
+    local pipe = assert(io.popen(command .. " 2>&1"))
     local text = pipe:read("*a")
     local ok, _, code = pipe:close()
 
@@ -58,7 +58,10 @@ local function class(declared)
     text = text:gsub("^const%s+", ""):gsub("%?$", "")
     if text == "" or text == "nil" then
         return "nil"
-    elseif text:find("*", 1, true) or text:match("^function%(") or text == "voidptr" or text == "cstring"
+    elseif text:find("*", 1, true)
+        or text:match("^function%(")
+        or text == "voidptr"
+        or text == "cstring"
         or text == "string"
     then
         return "pointer"
@@ -126,10 +129,12 @@ local function prototypes(text)
 end
 
 local function header()
-    local prefix, ok = capture("sh '" .. ROOT .. "/scripts/toolchain' sqlite")
-    assert(ok, "cannot provision the pinned SQLite library")
+    local output, ok = capture("sh '" .. ROOT .. "/scripts/c-library-paths' NUPP_SQLITE_LIBRARY")
+    assert(ok, "cannot provision the pinned SQLite library:\n" .. output)
+    local library = assert(output:match("NUPP_SQLITE_LIBRARY=([^\r\n]+)"), "SQLite library path missing:\n" .. output)
+    local prefix = assert(library:match("^(.*)/[^/]+/[^/]+$"), "SQLite library has no install prefix: " .. library)
 
-    return prefix:match("([^\r\n]+)%s*$") .. "/include/sqlite3.h"
+    return prefix .. "/include/sqlite3.h"
 end
 
 function M.theCodecsPrototypesMatchThePinnedHeader()
@@ -148,11 +153,9 @@ function M.theCodecsPrototypesMatchThePinnedHeader()
                 problems[#problems + 1] = ("%s answers %s, not %s"):format(name, prototype.result, upstream.result)
             end
             if #prototype.parameters ~= #upstream.parameters then
-                problems[#problems + 1] = ("%s takes %d parameters, not %d"):format(
-                    name,
-                    #prototype.parameters,
-                    #upstream.parameters
-                )
+                problems[
+                    #problems + 1
+                ] = ("%s takes %d parameters, not %d"):format(name, #prototype.parameters, #upstream.parameters)
             end
             for index, wanted in ipairs(upstream.parameters) do
                 local got = prototype.parameters[index]
@@ -172,7 +175,9 @@ end
 -- The comparison above, on a prototype that has drifted.
 function M.aDriftedPrototypeIsReported()
     local header = prototypes('cdef function sqlite3_bind_int64(a: sqlite3_stmt*?, b: int32, c: int64): int32 from "x"')
-    local drifted = prototypes('cdef function sqlite3_bind_int64(borrows a: voidptr, b: int32, c: int32): int32 from"x"')
+    local drifted = prototypes(
+        'cdef function sqlite3_bind_int64(borrows a: voidptr, b: int32, c: int32): int32 from"x"'
+    )
     assert(header.sqlite3_bind_int64.parameters[3] == "int64")
     assert(drifted.sqlite3_bind_int64.parameters[1] == "pointer")
     assert(drifted.sqlite3_bind_int64.parameters[3] == "int32", "a narrowed integer reads as itself")
