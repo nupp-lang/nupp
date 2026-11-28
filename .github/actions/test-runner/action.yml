@@ -78,21 +78,28 @@ runs:
           printf '%s %s\n' "$name" "$(printf '%s' "${item#*=}" | $hasher | cut -c1-8)"
         done | LC_ALL=C sort
 
-    # Builds the runner when it is not current, and answers in seconds when it
-    # is; the summary line says which, and the log is printed in full when the
-    # build fails.
+    # Stream the runner build so its progress survives a hosted runner shutdown.
+    # On Linux, log resources even during a phase that has nothing to print.
     - shell: bash
       env:
         NUPP_PROGRESS: always
       run: |
-        log="$RUNNER_TEMP/test-runner-build.log"
-        status=0
-        ./bin/nupp test --list-groups > "$log" 2>&1 || status=$?
-        if [ "$status" -ne 0 ]; then
-          cat "$log"
-          exit "$status"
+        if [ "$RUNNER_OS" = Linux ]; then
+          (
+            while :; do
+              printf 'Runner resources at %s\n' "$(date -u +%FT%TZ)"
+              df -h .
+              grep '^MemAvailable:' /proc/meminfo
+              if [ -r /sys/fs/cgroup/memory.events ]; then
+                cat /sys/fs/cgroup/memory.events
+              fi
+              sleep 60
+            done
+          ) &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true' EXIT
         fi
-        grep -E '(reused|built) testRunner|^  [a-z:-]+ [0-9.]+m?s' "$log" || true
+        ./bin/nupp test --list-groups
 
     # Cargo's own target directories are most of `build/rust` and none of what
     # a leg reads: the results are copied out to their content keys, and what
