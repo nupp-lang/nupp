@@ -2,14 +2,16 @@ module nupp.compiler.s0.win64stack
 
 local ir = require("nupp.compiler.s0.ir")
 
--- Integer and pointer words have fixed stack slots, including simultaneous
--- block arguments. The two x64 calling conventions share the same slots.
+-- Scalar words have fixed stack slots, including simultaneous block
+-- arguments. Only the entry, calls and returns depend on the x64 ABI.
 const WIN64_HOME_BYTES = 32
 const PAGE_BYTES = 4096
 const FRAME_LIMIT = 16773120
 const WORD_BYTES = 8
 local win64Arguments = {"rcx", "rdx", "r8", "r9"}
 local systemVArguments = {"rdi", "rsi", "rdx", "rcx", "r8", "r9"}
+const SYSTEMV_FLOAT_REGISTERS = 8
+local floatingWidths: {[integer]: integer} = {[ir.F32] = 32, [ir.F64] = 64}
 local widths: {[integer]: integer} = {[ir.I8] = 8, [ir.I16] = 16, [ir.I32] = 32, [ir.I64] = 64}
 local accumulator: {[integer]: string} = {[8] = "al", [16] = "ax", [32] = "eax", [64] = "rax"}
 local operand: {[integer]: string} = {[8] = "r10b", [16] = "r10w", [32] = "r10d", [64] = "r10"}
@@ -25,13 +27,52 @@ local binary: {
     [ir.OP_BXOR] = "xor",
 }
 local shifts: {[integer]: string} = {[ir.OP_ISHL] = "shl", [ir.OP_USHR] = "shr", [ir.OP_SSHR] = "sar"}
+local floating: {
+    [integer]: string
+} = {[ir.OP_FADD] = "add", [ir.OP_FSUB] = "sub", [ir.OP_FMUL] = "mul", [ir.OP_FDIV] = "div"}
+
+local type Arguments = {
+    registers: {[integer]: string},
+    offsets: {[integer]: integer},
+    stackBytes: integer
+}
+
+local function arguments(kinds: {integer}, systemV: boolean?): Arguments
+    local places: Arguments = {registers = {}, offsets = {}, stackBytes = 0}
+    local integerIndex: integer = 0
+    local floatIndex: integer = 0
+    for index, kind in ipairs(kinds) do
+        local register: string? = nil
+        if systemV then
+            if floatingWidths[kind] then
+                floatIndex = floatIndex + 1
+                if floatIndex <= SYSTEMV_FLOAT_REGISTERS then
+                    register = "xmm" .. tostring(floatIndex - 1)
+                end
+            else
+                integerIndex = integerIndex + 1
+                register = systemVArguments[integerIndex]
+            end
+        elseif index <= #win64Arguments then
+            register = floatingWidths[kind] and "xmm" .. tostring(index - 1) or win64Arguments[index]
+        end
+        if register then
+            places.registers[index] = register
+        else
+            places.offsets[index] = places.stackBytes
+            places.stackBytes = places.stackBytes + WORD_BYTES
+        end
+    end
+
+    return places
+end
 
 local function align(bytes: integer, boundary: integer): integer
     return ((bytes + boundary - 1) // boundary) * boundary
 end
 
 local function width(kind: integer): integer
-    return (assert(widths[kind], "Win64 startup: unsupported value kind"))
+    return (assert(widths[kind] or floatingWidths[kind], "Win64 startup: unsupported value kind"))
 end
 
 local function labelName(label: string): string
@@ -55,8 +96,8 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
         end
     end
 
-    local arguments = systemV and systemVArguments or win64Arguments
     local home = systemV and 0 or WIN64_HOME_BYTES
+    local incoming = arguments(f.signature.params, systemV)
     local locals = #f.valueKinds * WORD_BYTES
     local slots: {integer} = {}
     for index, bytes in ipairs(f.stackBytes) do
@@ -71,18 +112,22 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
         edgeWords = math.max(edgeWords, count)
     end
     local outgoing: integer = 0
+    local callArguments: {[integer]: Arguments} = {}
     for at, op in ipairs(f.op) do
         assert(f.result2[at] == 0, "Win64 startup: multiple results")
         if op == ir.OP_CALL then
-            local signature = f.signatures[f.importSignatures[f.aux[at]]]
+            local signatureIndex = f.importSignatures[f.aux[at]]
+            local signature = f.signatures[signatureIndex]
             assert(
                 signature.fixed == nil and #signature.params == f.nargs[at] and #signature.results <= 1,
                 "Win64 startup: unsupported call signature"
             )
-            outgoing = math.max(outgoing, f.nargs[at] - #arguments)
+            local layout = callArguments[signatureIndex] or arguments(signature.params, systemV)
+            callArguments[signatureIndex] = layout
+            outgoing = math.max(outgoing, layout.stackBytes)
         end
     end
-    local frame = align(edgeStorage + (edgeWords + outgoing) * WORD_BYTES + home, 16)
+    local frame = align(edgeStorage + edgeWords * WORD_BYTES + outgoing + home, 16)
     assert(frame <= FRAME_LIMIT, "Win64 startup: stack frame exceeds limit")
 
     local pieces: {string} = {}
@@ -106,6 +151,14 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
 
     local function save(value: integer): nil
         emit("mov " .. location(value) .. ",rax")
+    end
+
+    local function readFloat(register: string, bits: integer): nil
+        emit((bits == 32 and "movd eax," or "movq rax,") .. register)
+    end
+
+    local function writeFloat(register: string, bits: integer): nil
+        emit((bits == 32 and "movd " or "movq ") .. register .. (bits == 32 and ",eax" or ",rax"))
     end
 
     local function narrow(bits: integer): nil
@@ -185,10 +238,14 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
     assert(#f.signature.params == f.nparams[1], "Win64 startup: entry arity")
     for index, kind in ipairs(f.signature.params) do
         local value = f.params[f.firstParam[1] + index - 1]
-        local reg = arguments[index]
+        local reg = incoming.registers[index]
         if not reg then
             -- Saved RBP, return address, then any caller home words.
-            emit("mov rax,[rbp+" .. tostring(16 + home + (index - #arguments - 1) * WORD_BYTES) .. "]")
+            local offset = assert(incoming.offsets[index], "x64 stack: missing incoming argument")
+            emit("mov rax,[rbp+" .. tostring(16 + home + offset) .. "]")
+            reg = "rax"
+        elseif floatingWidths[kind] then
+            readFloat(reg, width(kind))
             reg = "rax"
         end
         if width(kind) < 64 then
@@ -211,9 +268,31 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
             local x, y, z = f.args[first], f.args[first + 1], f.args[first + 2]
             local stem = ".L" .. symbol .. "_op" .. tostring(at)
             local arithmetic, shift = binary[op], shifts[op]
-            if op == ir.OP_ICONST then
+            local floatArithmetic = floating[op]
+            if floatingWidths[f.kind[at]] then
+                assert(
+                    op == ir.OP_CALL
+                    or op == ir.OP_FCONST
+                    or op == ir.OP_FNEG
+                    or floatArithmetic
+                    or op == ir.OP_LOAD
+                    or op == ir.OP_SELECT,
+                    "x64 stack: unsupported floating-point operation " .. ir.opNames[op]
+                )
+            end
+            if op == ir.OP_ICONST or op == ir.OP_FCONST then
                 emit(("movabs rax,0x%016x"):format(literal))
                 narrow(bits)
+            elseif floatArithmetic then
+                load(x, "rax")
+                writeFloat("xmm0", bits)
+                load(y, "rax")
+                writeFloat("xmm1", bits)
+                emit(floatArithmetic .. (bits == 32 and "ss" or "sd") .. " xmm0,xmm1")
+                readFloat("xmm0", bits)
+            elseif op == ir.OP_FNEG then
+                load(x, "rax")
+                emit("btc rax," .. tostring(bits - 1))
             elseif arithmetic then
                 load(x, "rax")
                 load(y, "r10")
@@ -294,19 +373,31 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
                 assert(literal >= 0 and literal < f.stackBytes[aux], "Win64 startup: local address outside slot")
                 emit("lea rax,[rbp" .. tostring(slots[aux] + literal) .. "]")
             elseif op == ir.OP_CALL then
+                local signatureIndex = f.importSignatures[aux]
+                local signature = f.signatures[signatureIndex]
+                local layout = assert(callArguments[signatureIndex], "x64 stack: missing argument layout")
                 for index = 1, count do
                     local value = f.args[first + index - 1]
-                    local reg = arguments[index]
-                    if reg then
-                        load(value, reg)
-                    else
+                    local reg = layout.registers[index]
+                    local floatBits = floatingWidths[signature.params[index]]
+                    if not reg then
                         load(value, "rax")
-                        emit("mov [rsp+" .. tostring(home + (index - #arguments - 1) * WORD_BYTES) .. "],rax")
+                        local offset = assert(layout.offsets[index], "x64 stack: missing outgoing argument")
+                        emit("mov [rsp+" .. tostring(home + offset) .. "],rax")
+                    elseif floatBits then
+                        load(value, "rax")
+                        writeFloat(reg, floatBits)
+                    else
+                        load(value, reg)
                     end
                 end
                 emit("call " .. assert(imports[aux], "Win64 startup: call target is missing"))
                 if f.result[at] ~= 0 then
-                    narrow(bits)
+                    if floatingWidths[signature.results[1]] then
+                        readFloat("xmm0", bits)
+                    else
+                        narrow(bits)
+                    end
                 end
             elseif op == ir.OP_JUMP then
                 branch(f.firstEdge[at])
@@ -321,6 +412,10 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
                 assert(count == #f.signature.results, "Win64 startup: return arity differs")
                 if count == 1 then
                     load(x, "rax")
+                    local floatBits = floatingWidths[f.signature.results[1]]
+                    if floatBits then
+                        writeFloat("xmm0", floatBits)
+                    end
                 end
                 if systemV then
                     emit(".cfi_remember_state")
