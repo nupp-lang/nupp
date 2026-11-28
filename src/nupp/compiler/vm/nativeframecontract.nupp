@@ -167,8 +167,8 @@ local function guestExecutable(): any
 end
 
 local function validateSource(state: any): nil
-    if state.win64Unit then
-        need(state.win64Unit.validate(), "sealed Win64 unit changed")
+    if state.x64Unit then
+        need(state.x64Unit.validate(), "sealed x64 unit changed")
         return
     end
     if state.serviceCatalog then
@@ -528,32 +528,35 @@ local function assemble(returns: boolean): any
     return {resolved = resolved, context = state.context, probe = moduleName .. "." .. entryName, refusals = refusals}
 end
 
--- Win64 scalar entries reuse original graph issuance and callee identity.
-local function buildWin64(entry: any, callee: any): any
+-- x64 scalar entries reuse original graph issuance and callee identity.
+local function buildX64(entry: any, callee: any): any
     need(current == nil, "nested construction")
     local unit = require("nupp.compiler.vm.nativeunit")
     local context = unit.ownerContext(entry)
-    need(context.target == "x86_64-pc-windows-msvc", "Win64 entry requires a checked Win64 target")
+    need(
+        context.target == "x86_64-pc-windows-msvc" or callee and context.target == "x86_64-unknown-linux-gnu",
+        "x64 entry requires a supported checked target"
+    )
     local entryOptions = unit.ownerOptions(entry, "leaf")
     local calleeOptions: any = nil
     if callee then
         need(
             entry ~= callee and entry.scope == callee.scope and unit.ownerContext(callee) == context,
-            "Win64 call requires two owners from one checked target unit"
+            "x64 call requires two owners from one checked target unit"
         )
         calleeOptions = unit.ownerOptions(callee, "leaf")
-        need(entryOptions.nativeUnit == calleeOptions.nativeUnit, "Win64 call unit differs")
+        need(entryOptions.nativeUnit == calleeOptions.nativeUnit, "x64 call unit differs")
     end
     local profileName = "nativegraph"
     local profile: any = require("nupp.compiler.vm." .. profileName)
     local state: any = {
-        win64Unit = entryOptions.nativeUnit,
+        x64Unit = entryOptions.nativeUnit,
         context = context,
         roles = {},
         finalOwners = {},
         resolved = {}
     }
-    need(not owners[entry] and (not callee or not owners[callee]), "Win64 call owner already issued")
+    need(not owners[entry] and (not callee or not owners[callee]), "x64 call owner already issued")
     owners[entry] = state
     if callee then
         owners[callee] = state
@@ -585,14 +588,14 @@ local function buildWin64(entry: any, callee: any): any
     return answer
 end
 
-export function buildWin64Call(entry: any, callee: any): any
-    need(callee, "Win64 call requires a checked callee")
+export function buildX64Call(entry: any, callee: any): any
+    need(callee, "x64 call requires a checked callee")
 
-    return buildWin64(entry, callee)
+    return buildX64(entry, callee)
 end
 
 export function buildWin64Foreign(entry: any): any
-    return buildWin64(entry, nil)
+    return buildX64(entry, nil)
 end
 
 -- Issue the scalar service graphs from the exact reviewed Win64 program and

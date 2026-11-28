@@ -196,17 +196,22 @@ local function selectBody(
         jumps[#jumps + 1] = {site = rel32("\xe9"), block = f.edgeTarget[e]}
     end
 
-    local frame = pageSize and FRAME_BYTES + 16 or direct and FRAME_BYTES or 0
+    local home = systemV and 0 or HOME_BYTES
+    local outputRegister = systemV and RSI or RDX
+    local parameterRegister = systemV and RDI or RCX
+    local frame = pageSize and FRAME_BYTES + 16 or direct and home + 8 or 0
     local importsSpill = FRAME_BYTES
     local unwind = ""
     if frame ~= 0 then
         -- Entry RSP is 8 mod 16. Keep output and imports above home space.
         emit("\x48\x83\xec" .. string.char(frame))
-        local prologueEnd = bytes
-        local alloc = ((frame - 8) // 8) << 4 | ALLOC_SMALL
-        unwind = string.char(1, prologueEnd, 1, 0, prologueEnd, alloc, 0, 0)
-        modrm("\x89", 0x40, RDX, RSP)
-        emit(string.char(0x24, HOME_BYTES)) -- [rsp + disp8]
+        if not systemV then
+            local prologueEnd = bytes
+            local alloc = ((frame - 8) // 8) << 4 | ALLOC_SMALL
+            unwind = string.char(1, prologueEnd, 1, 0, prologueEnd, alloc, 0, 0)
+        end
+        modrm("\x89", 0x40, outputRegister, RSP)
+        emit(string.char(0x24, home)) -- [rsp + disp8]
     end
 
     local function ret(): nil
@@ -247,11 +252,9 @@ local function selectBody(
     end
 
     local argument = a.location[f.params[f.firstParam[1]]]
-    local packetRegister = systemV and RDI or RCX
-    local outputRegister = systemV and RSI or RDX
     if packet then
         -- Check the extent before reading the packet input pointer.
-        modrm("\x83", 0x40, 8, packetRegister)
+        modrm("\x83", 0x40, 8, parameterRegister)
         emit(string.char(INPUT_WORDS_AT, 1))
         badInput = rel32("\x0f\x85")
         if pageSize then
@@ -264,11 +267,11 @@ local function selectBody(
             modrm("\x89", 0x40, R11, RSP)
             emit(string.char(0x24, importsSpill))
         end
-        modrm("\x8b", 0x40, R11, packetRegister)
+        modrm("\x8b", 0x40, R11, parameterRegister)
         emit(string.char(INPUT_AT))
         modrm("\x8b", 0, argument, R11)
     else
-        move(argument, RCX)
+        move(argument, parameterRegister)
     end
 
     for _, block in ipairs(a.blockOrder) do
@@ -321,7 +324,7 @@ local function selectBody(
                 end
                 move(out, RAX)
             elseif op == ir.OP_CALL then
-                move(RCX, a.location[f.args[first]])
+                move(parameterRegister, a.location[f.args[first]])
                 call = rel32("\xe8")
                 move(out, RAX)
             else
@@ -329,8 +332,8 @@ local function selectBody(
                 local value = a.location[f.args[first]]
                 if packet then
                     if frame ~= 0 then
-                        modrm("\x8b", 0x40, RDX, RSP)
-                        emit(string.char(0x24, HOME_BYTES))
+                        modrm("\x8b", 0x40, outputRegister, RSP)
+                        emit(string.char(0x24, home))
                     end
                     modrm("\x89", 0, value, outputRegister)
                     emit("\x31\xc0") -- xor eax, eax
@@ -377,10 +380,15 @@ end
 
 -- The caller and symbol must already have been bound by the checked graph
 -- sink. Only the packet entry allocates a native frame.
-export function selectCall(f: ir.Function, symbol: string, callee: ir.Function): (string, integer, string)
-    local body = selectBody(callee, false, nil)
+export function selectCall(
+    f: ir.Function,
+    symbol: string,
+    callee: ir.Function,
+    systemV: boolean?
+): (string, integer, string)
+    local body = selectBody(callee, false, nil, nil, systemV)
 
-    return selectBody(f, true, {symbol = symbol, code = body})
+    return selectBody(f, true, {symbol = symbol, code = body}, nil, systemV)
 end
 
 export function selectPageSize(f: ir.Function): (string, integer, string)

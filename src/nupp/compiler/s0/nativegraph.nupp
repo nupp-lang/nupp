@@ -1149,20 +1149,22 @@ function sink.x64Leaf(owner: any): string
 end
 
 -- Match the exact issued entry and callee before applying the byte fixup.
-function sink.win64Call(issued: any): (string, integer, string)
+function sink.x64Call(issued: any): (string, integer, string)
     local entry, callee, context = issued.entry, issued.callee, issued.context
-    assert(finalframe.requireOriginal(entry.graph, entry.owner), "Win64 call: original entry required")
+    local target = context.target
+    assert(target == X64_WINDOWS or target == X64_LINUX, "x64 call: unsupported target")
+    assert(finalframe.requireOriginal(entry.graph, entry.owner), "x64 call: original entry required")
     finalframe.requireContext(entry.graph, entry.owner, context)
     finalframe.requireContext(callee.graph, callee.owner, context)
     finalframe.target(entry.graph, entry.owner, callee.graph, callee.owner)
 
     local symbol: string = callee.owner.scope.name .. "." .. callee.owner.name
-    local child = x64Graph(callee.graph, callee.owner, context, X64_WINDOWS, nil)
-    local caller = x64Graph(entry.graph, entry.owner, context, X64_WINDOWS, {[symbol] = callee})
-    assert(caller.callees[symbol] == callee, "Win64 call: checked callee missing")
+    local child = x64Graph(callee.graph, callee.owner, context, target, nil)
+    local caller = x64Graph(entry.graph, entry.owner, context, target, {[symbol] = callee})
+    assert(caller.callees[symbol] == callee, "x64 call: checked callee missing")
     local selector = require("nupp.compiler.s0.win64leaf")
 
-    return selector.selectCall(caller.machine, symbol, child.machine)
+    return selector.selectCall(caller.machine, symbol, child.machine, target == X64_LINUX)
 end
 
 -- The exact startup foreign call uses the same sealed entry and OS call IR.
