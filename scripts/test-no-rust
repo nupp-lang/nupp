@@ -356,12 +356,9 @@ lane_path() {
     printf '%s\n' "$WORK/shims:$SOURCE/bin:$WORK/tools:/usr/bin:/bin:/usr/sbin:/sbin"
 }
 
-# Programs that reach the pinned C libraries through the standard library:
-# zlib (compression), ISA-L (checksums), libyaml and the core's own files over
-# libuv, shared by both entries, and SQLite in the packaged one. `nupp run`
-# runs the entry without SQLite: on the core it refuses the SQLite codec's
-# tostring of a C string (graphcalls: "invoke requires a checked scalar type,
-# got cstring"), which a packaged build compiles.
+# One program reaches the pinned C libraries through the standard library
+# when run directly and from the package. It uses zlib, ISA-L, libyaml,
+# libuv and SQLite.
 write_facilities() {
     cat > "$1/src/facilities.nupp" <<'EOF'
 module facilities
@@ -410,10 +407,6 @@ assert(row.name == "no-rust", "sqlite returned another row")
 database:close()
 
 print("facilities: zlib, ISA-L, SQLite, libyaml and files answered")
-EOF
-    cat > "$1/src/run.nupp" <<'EOF'
-require("facilities").exercise()
-print("facilities: zlib, ISA-L, libyaml and files answered")
 EOF
 }
 
@@ -579,7 +572,7 @@ lane_pass() {
     step build "$PROJECTS/hello" '' nupp build
     step build-facilities "$PROJECTS/facilities" '' nupp build
     step run "$PROJECTS/hello" '^Hello, world!$' nupp run src/main.nupp
-    step run-facilities "$PROJECTS/facilities" 'answered$' nupp run src/run.nupp
+    step run-facilities "$PROJECTS/facilities" 'SQLite, libyaml and files answered$' nupp run src/main.nupp
     step packaged "$PROJECTS/hello" '^Hello, world!$' ./build/hello
     step packaged-facilities "$PROJECTS/facilities" 'answered$' ./build/facilities
     step test "$PROJECTS/hello" 'passed' nupp test

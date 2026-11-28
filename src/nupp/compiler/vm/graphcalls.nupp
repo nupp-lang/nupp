@@ -210,6 +210,8 @@ invokeScalar = function(t: any): nil
         or t.tag == "ctype"
         or t.tag == "intersection"
         or t.tag == "typeobject"
+        -- The tagged foreign call copies a C string into a guest string.
+        or t.tag == "cstring"
         -- A C value, which a plain Lua chunk may name, is a value too.
         or t.tag == "cdata"
         -- A metatable (what `setmetatable` answers its table as) is a table.
