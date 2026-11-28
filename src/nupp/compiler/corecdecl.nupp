@@ -20,6 +20,7 @@ module nupp.compiler.corecdecl
 const json = require("nupp.serde.internal.json.values")
 const paths = require("io.internal.path")
 const hostcalls = require("nupp.runtime.hostcalls")
+const system = require("nupp.runtime.system")
 
 -- libclang's structs, which its API passes and answers by value.
 cdef struct Cursor
@@ -174,10 +175,12 @@ cdef function clang_isFunctionTypeVariadic(t: Type): uint32
 cdef function clang_getEnumDeclIntegerType(cursor: Cursor): Type
 cdef function clang_getEnumConstantDeclValue(cursor: Cursor): int64
 
--- dlopen's RTLD_NOW | RTLD_GLOBAL, and where the VM's service looks for
--- libclang when NUPP_LIBCLANG names none: Xcode's on macOS, and on Windows
--- ARM64 MSYS2's clangarm64 or LLVM's own installer's.
+-- RTLD_NOW | RTLD_GLOBAL, so later default symbol lookups find libclang.
 const OPEN_GLOBAL: int32 = 0xa
+const OPEN_GLOBAL_LINUX: int32 = 0x102
+
+-- The system libclang names, as the VM's declaration service looks for them.
+const LINUX_CANDIDATES = {"libclang.so", "libclang.so.1", "libclang-20.so.1", "libclang-19.so.1", "libclang-18.so.1"}
 const CANDIDATES = {
     "/Library/Developer/CommandLineTools/usr/lib/libclang.dylib",
     "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/libclang.dylib",
@@ -232,7 +235,7 @@ const PRELUDE = "typedef _Bool bool; typedef __SIZE_TYPE__ size_t; typedef __PTR
     .. "typedef __UINT64_TYPE__ uint64_t;\n"
 
 -- The architecture, system and pointer bytes `abi` names after the version.
-const TARGET = "aarch64-macos-8"
+const TARGET = ("%s-%s-%d"):format(system.architecture, system.platform, system.pointerBits // 8)
 
 local loaded = false
 
@@ -242,10 +245,12 @@ local function load(): nil
         return
     end
     local wanted = getenv("NUPP_LIBCLANG")
-    local candidates = wanted and {tostring(wanted)} or CANDIDATES
+    local linux = system.platform == "linux"
+    local candidates = wanted and {tostring(wanted)} or (linux and LINUX_CANDIDATES or CANDIDATES)
+    local flags = linux and OPEN_GLOBAL_LINUX or OPEN_GLOBAL
     local errors: {string} = {}
     for _, path in ipairs(candidates) do
-        if dlopen(path, OPEN_GLOBAL) ~= nil then
+        if dlopen(path, flags) ~= nil then
             loaded = true
             return
         end
