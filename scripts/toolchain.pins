@@ -82,9 +82,9 @@ STAGE0_IMAGE_URL='https://github.com/nupp-lang/nupp/releases/download/${STAGE0_I
 # by their sources (scripts/core-cli), so a fresh worktree or a rebase that
 # changes no compiler source builds nothing; and `nupp test` and `nupp run`
 # work on the core. Until then NUPP_RUNTIME=core opts a command in. macOS
-# ARM64 is listed; Linux ARM64 and Windows ARM64 follow, and x64 hosts keep the
-# VM until the core has an x64 encoder.
-STAGE0_CORE_HOSTS=aarch64-apple-darwin
+# ARM64 and Linux ARM64 are listed. Windows ARM64 and x64 hosts keep the VM
+# until their native core ports are ready.
+STAGE0_CORE_HOSTS='aarch64-apple-darwin aarch64-unknown-linux-gnu'
 
 # The core seed for each host: the compiler and C bridge pair `nupp fixpoint
 # --runtime core --package-seed` packages, as the release that publishes it
