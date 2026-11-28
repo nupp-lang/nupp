@@ -406,9 +406,13 @@ function M.coreCompilerGenerationsAreSharedBySources()
             command, arguments = "bin/nupp", arguments:sub(5)
         end
 
+        -- Count one pass per build in this fixture. The cold bootstrap case
+        -- exercises the mandatory second pass separately.
+
         return capture(
             (
-                "%s NUPP_RUNTIME=core NUPP_CORE_AUTO_REBUILD=1 NUPP_CORE_CLI_STORE='%s/store' sh '%s/%s/%s' %s 2>&1"
+                "%s NUPP_RUNTIME=core NUPP_CORE_AUTO_REBUILD=1 NUPP_CORE_SECOND_STAGE=0 "
+                .. "NUPP_CORE_CLI_STORE='%s/store' sh '%s/%s/%s' %s 2>&1"
             ):format(NO_VM_CLI, dir, dir, checkout, command, arguments)
         )
     end
@@ -419,8 +423,9 @@ function M.coreCompilerGenerationsAreSharedBySources()
 
     local ok, problem = pcall(function()
         cli("a", ("install '%s/runtime' '%s/seed.bundle'"):format(dir, dir))
-        cli("a", "build")
-        assert(builds() == 1, "checkout a built once")
+        local output, builtOK = cli("a", "build")
+        assert(builtOK, output)
+        assert(builds() == 1, ("expected one build for checkout a, got %d\n%s"):format(builds(), output))
         local built = readFile(dir .. "/a/.nupp/core-cli/current")
         assert(
             readFile(dir .. "/store/" .. built:gsub("%s+$", "") .. "/format"),
