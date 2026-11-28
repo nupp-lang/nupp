@@ -4,6 +4,10 @@ case "$TARGET" in aarch64-apple-darwin) architecture=arm64 ;; x86_64-apple-darwi
 set --
 case "$TARGET" in
     x86_64-pc-windows-msvc) set -- -G "Visual Studio 17 2022" -A x64 ;;
+    x86_64-pc-windows-gnu)
+        make=$(command -v gmake || command -v make || command -v mingw32-make) || die 'MinGW SQLite needs GNU make'
+        set -- -G 'Unix Makefiles' "-DCMAKE_MAKE_PROGRAM=$make"
+        ;;
     aarch64-pc-windows-gnullvm) set -- -G Ninja ;;
 esac
 cmake -S "$ROOT/native/sqlite" -B "$staged/build" \
