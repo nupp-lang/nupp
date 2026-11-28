@@ -2258,14 +2258,16 @@ function lower.emit(
                 local admitted = exprAs(f, test, "v")
                 local pass = f:label()
                 f:branch("JmpIf", admitted, pass)
-                local message, level = f:reg(), f:reg()
+                local raise, line, message, level = f:reg(), f:reg(), f:reg(), f:reg()
+                f:op("K", raise, f:const("builtin", "error"))
+                f:op("K", line, f:const("num", nodeLine(node) or 0))
                 f:op(
                     "K",
                     message,
                     f:const("str", "value is not established as " .. (node.admitName or "a constrained type"))
                 )
                 f:op("K", level, f:const("num", 2))
-                builtinRegisters(f, "error", {message, level})
+                builtinRegisters(f, "error.site", {raise, line, message, level})
                 f:place(pass)
                 f:op("Move", dst, subject)
                 f:pop()

@@ -2916,7 +2916,8 @@ function M.aRefusedAdmissionNamesItsCaller()
         ),
         "admission-caller"
     )
-    testAssert.eq(problem, "admission-caller.nupp:6: value is not established as Small")
+    -- The VM can report an absolute source path.
+    testAssert.eq(problem:match("[^/\\]+$"), "admission-caller.nupp:6: value is not established as Small")
 end
 
 function M.admissionUsesTheTypesBindingAndRejectsRetiredNames()
