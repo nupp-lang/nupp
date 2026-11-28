@@ -129,8 +129,11 @@ function closure.build(directory, arguments, fixture)
     end
     local errors = directory .. "/.build-stderr"
     local text, ok = capture(
-        "cd " .. quote(directory) .. " && env " .. environment .. " " .. quote(NUPP) .. " build --json "
-        .. (arguments or "") .. " 2>" .. quote(errors)
+        "cd " .. quote(
+            directory
+        ) .. " && env " .. environment .. " " .. quote(
+            NUPP
+        ) .. " build --json " .. (arguments or "") .. " 2>" .. quote(errors)
     )
     local decoded = text ~= "" and json.decode(text) or {ok = false, diagnostics = {}}
 
@@ -150,6 +153,10 @@ end
 
 -- The generation directory a launcher at `artifact` runs.
 local function generationOf(artifact)
+    local generation = (read(artifact .. ".core/current") or ""):match("^([0-9a-f]+)\n$")
+    if generation and #generation == 32 then
+        return artifact .. ".core/" .. generation
+    end
     local launcher = read(artifact) or ""
     local relative = launcher:match('bundle="%$here"/\'([^\']+)\'') or launcher:match('bundle="%$here"/(%S+)')
     if relative == nil then
@@ -212,7 +219,11 @@ end
 local function binaries(generation)
     local found = {}
     for _, relative in ipairs(generationFiles(generation)) do
-        if relative == "runtime" or relative == "runtime.exe" or relative:match("^lib/") or relative:match("%.dll$") then
+        if relative == "runtime"
+            or relative == "runtime.exe"
+            or relative:match("^lib/")
+            or relative:match("%.dll$")
+        then
             found[#found + 1] = relative
         end
     end

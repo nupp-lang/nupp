@@ -843,17 +843,29 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
         assert(fs.writeFile(payload, bytes))
         outputs[payload] = true
     end
-    local launcher = table.concat(
-        {
-            "#!/bin/sh",
-            'here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1',
-            'bundle="$here"/' .. process.quote(basename(packageDir) .. "/" .. generation),
-            'exec "$bundle/runtime" "$bundle"/' .. process.quote(bundleName) .. ' /dev/null /dev/null "$@"',
-            "",
-        },
-        "\n"
-    )
-    publishExecutable(output, launcher)
+    if os.info().platform == "windows" then
+        -- The Windows bridge reads this selector beside the native executable.
+        -- The selected generation is complete before it becomes visible.
+        local selector = join(packageDir, "current")
+        assert(fs.writeFileIfChanged(selector, generation .. "\n"))
+        outputs[selector] = true
+        local executable = assert(contentByPath.runtime)
+        if fs.readFile(output) ~= executable then
+            publishExecutable(output, executable)
+        end
+    else
+        local launcher = table.concat(
+            {
+                "#!/bin/sh",
+                'here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1',
+                'bundle="$here"/' .. process.quote(basename(packageDir) .. "/" .. generation),
+                'exec "$bundle/runtime" "$bundle"/' .. process.quote(bundleName) .. ' /dev/null /dev/null "$@"',
+                "",
+            },
+            "\n"
+        )
+        publishExecutable(output, launcher)
+    end
     outputs[output] = true
 
     return outputs, bundle, host, unreachable or {}, used, builtinReport(carried, bindings, staged, contentByPath)

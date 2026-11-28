@@ -1249,6 +1249,77 @@ static int run (const char *bundle, const char *input, const char *output) {
 }
 
 #ifdef _WIN32
+
+/* The package selects a generation by its content digest. Read it relative to
+ * the running executable so a moved package carries everything it needs. */
+static int packagebundle (char **bundle) {
+  enum { WINDOWS_PATH_CHARS = 32768, GENERATION_CHARS = 32 };
+
+  wchar_t executable[WINDOWS_PATH_CHARS];
+  DWORD length = GetModuleFileNameW(NULL, executable, ARRAY_LENGTH(executable));
+
+  if (!length || length >= ARRAY_LENGTH(executable)) {
+    return error("cannot locate this executable");
+  }
+
+  char *path = utf8_path(executable);
+
+  if (!path) {
+    return error("invalid executable path");
+  }
+
+  const char *name = path;
+
+  for (const char *at = path; *at; ++at) {
+    if (*at == '\\' || *at == '/') {
+      name = at + 1;
+    }
+  }
+
+  size_t capacity = strlen(path) + GENERATION_CHARS + strlen(name) +
+                    sizeof(".core\\\\.bundle");
+  char *artifact = malloc(capacity);
+
+  if (!artifact) {
+    free(path);
+
+    return error("cannot allocate the package path");
+  }
+
+  snprintf(artifact, capacity, "%s.core\\current", path);
+  FILE *selector = open_path(artifact, "rb");
+
+  if (!selector) {
+    int missing = errno == ENOENT || errno == ENOTDIR;
+    free(artifact);
+    free(path);
+
+    return missing ? 0 : error("cannot open the package selector");
+  }
+
+  char generation[GENERATION_CHARS + 1];
+  size_t count = fread(generation, 1, sizeof(generation), selector);
+  int valid = count == sizeof(generation) &&
+              generation[GENERATION_CHARS] == '\n' && fgetc(selector) == EOF &&
+              !ferror(selector);
+  fclose(selector);
+  generation[GENERATION_CHARS] = '\0';
+
+  if (!valid || strspn(generation, "0123456789abcdef") != GENERATION_CHARS) {
+    free(artifact);
+    free(path);
+
+    return error("invalid package generation");
+  }
+
+  snprintf(artifact, capacity, "%s.core\\%s\\%s.bundle", path, generation,
+           name);
+  free(path);
+  *bundle = artifact;
+
+  return 0;
+}
+
 int wmain (int argc, wchar_t **argv) {
   /* The guest writes bytes, as it does on POSIX: no CRT translates its line
    * endings on the way in or out. */
@@ -1256,29 +1327,51 @@ int wmain (int argc, wchar_t **argv) {
   _setmode(1, _O_BINARY);
   _setmode(2, _O_BINARY);
 
-  if (argc < 4) {
+  char *bundle = NULL;
+
+  if (packagebundle(&bundle)) {
+    return 1;
+  }
+
+  enum { TRANSPORT_ARGUMENTS = 3 };
+
+  if (argc < 1 || argc > INT_MAX - TRANSPORT_ARGUMENTS ||
+      (!bundle && argc < 4)) {
+    free(bundle);
+
     return error("usage: nupp-core BUNDLE INPUT OUTPUT [ARGUMENT...]");
   }
 
-  char **arguments = calloc((size_t)argc, sizeof(*arguments));
+  int prefix = bundle ? TRANSPORT_ARGUMENTS : 0;
+  int count = argc + prefix;
+  char **arguments = calloc((size_t)count, sizeof(*arguments));
 
   if (!arguments) {
+    free(bundle);
+
     return error("cannot allocate arguments");
+  }
+
+  if (bundle) {
+    arguments[1] = bundle;
+    arguments[2] = "/dev/null";
+    arguments[3] = "/dev/null";
   }
 
   int converted = 0;
 
   while (converted < argc) {
-    arguments[converted] = utf8_path(argv[converted]);
+    int at = converted ? converted + prefix : 0;
+    arguments[at] = utf8_path(argv[converted]);
 
-    if (!arguments[converted]) {
+    if (!arguments[at]) {
       break;
     }
 
     ++converted;
   }
 
-  processargumentcount = (uint64_t)converted;
+  processargumentcount = (uint64_t)count;
   processarguments = arguments;
   int result = converted == argc ? run(arguments[1], arguments[2], arguments[3])
                                  : error("invalid argument");
@@ -1286,9 +1379,10 @@ int wmain (int argc, wchar_t **argv) {
   processarguments = NULL;
 
   for (int at = 0; at < converted; ++at) {
-    free(arguments[at]);
+    free(arguments[at ? at + prefix : 0]);
   }
 
+  free(bundle);
   free(arguments);
 
   return result;

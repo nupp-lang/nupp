@@ -92,7 +92,10 @@ function M.aBundleThatBindsTheLibraryStagesItWithItsNotices()
     local at = generation(directory, report)
     local crc = closure.filename("nupp_crc")
     assert(read(at .. "/lib/" .. crc), "the CRC library is staged")
-    assert(read(at .. "/notices/ISA-L-LICENSE.txt") and read(at .. "/notices/ISA-L-CRC-LICENSE.txt"), "with its notices")
+    assert(
+        read(at .. "/notices/ISA-L-LICENSE.txt") and read(at .. "/notices/ISA-L-CRC-LICENSE.txt"),
+        "with its notices"
+    )
     assert(read(at .. "/runtime") or read(at .. "/runtime.exe"), "beside the runtime")
     local text = capture(quote(directory .. "/" .. report.artifact))
     assert(text:find("907060870", 1, true), "the program calls the library: " .. text)
@@ -129,7 +132,12 @@ function M.aBundleThatBindsNothingStagesNoneOfIt()
     -- The runtime's own sidecars still are.
     assert(read(at .. "/runtime") or read(at .. "/runtime.exe"), "the runtime is staged")
     assert(json.isArray(report.builtins) and #report.builtins == 0, json.encode(report.builtins))
-    local text = capture(quote(directory .. "/" .. report.artifact))
+    local artifact = directory .. "/" .. report.artifact
+    if closure.platform() == "windows" then
+        local executable = assert(read(artifact), "the Windows application is staged")
+        assert(executable:sub(1, 2) == "MZ", "the application starts outside Git Bash")
+    end
+    local text = capture(quote(artifact))
     assert(text:find("hello", 1, true), text)
     capture("rm -rf " .. quote(directory))
 end
@@ -181,18 +189,25 @@ function M.theBridgeRefusesToStageABuiltinsLibrary()
     end
     local directory = scratch()
     local registry = directory .. "/builtins.nupp"
-    write(registry, table.concat({
-        "-- A seeded registry for the bridge's refusal.",
-        "export const REGISTRY = {",
-        "    seeded = {",
-        '        modules = {"seeded"},',
-        '        libraries = {{name = "nuppseeded", file = "nupp_seeded", notices = {"seeded-LICENSE.txt"}}},',
-        "    },",
-        "}",
-        "",
-    }, "\n"))
-    local check = "sh " .. quote(ROOT .. "/scripts/core-bridge-builtins") .. " " .. quote(directory .. "/stage") .. " "
-        .. quote(registry) .. " 2>&1"
+    write(
+        registry,
+        table.concat(
+            {
+                "-- A seeded registry for the bridge's refusal.",
+                "export const REGISTRY = {",
+                "    seeded = {",
+                '        modules = {"seeded"},',
+                '        libraries = {{name = "nuppseeded", file = "nupp_seeded", notices = {"seeded-LICENSE.txt"}}},',
+                "    },",
+                "}",
+                "",
+            },
+            "\n"
+        )
+    )
+    local check = "sh " .. quote(
+        ROOT .. "/scripts/core-bridge-builtins"
+    ) .. " " .. quote(directory .. "/stage") .. " " .. quote(registry) .. " 2>&1"
     capture("mkdir -p " .. quote(directory .. "/stage/lib") .. " " .. quote(directory .. "/stage/notices"))
     write(directory .. "/stage/lib/libuv.dylib", "")
     local text, ok = capture(check)
