@@ -98,11 +98,14 @@ uint64_t nupp_c_entry (const uint64_t *packet, uint64_t *output) {
   if (packet[PACKET_WORKER]) {
     uint64_t worker = native_load64((void *)(uintptr_t)packet[PACKET_CODE], 0);
 
-    if (!worker || worker > descriptor->moduleCount) {
+    if (worker > descriptor->moduleCount) {
       return 1;
     }
 
-    ordinal = worker - 1;
+    /* A raw worker reenters the application when there is no worker module. */
+    if (worker != 0) {
+      ordinal = worker - 1;
+    }
   }
 
   /* The shim's layout (guestshim.build), for one lazily loaded module. */
