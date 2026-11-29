@@ -121,6 +121,26 @@ elseif arg[3] == "compare" then
     end
 
     source = compare("f32", "i32", "32") .. "\n" .. compare("f64", "i64", "64")
+elseif arg[3] == "arithmetic" then
+    local functions = {}
+    local operations = {"sdiv", "srem", "udiv", "urem", "smulhi", "umulhi"}
+    for _, kind in ipairs({"i8", "i16", "i32", "i64"}) do
+        for index, operation in ipairs(operations) do
+            if index <= 4 or kind == "i64" then
+                functions[
+                    #functions + 1
+                ] = (
+                    [[
+function %%nupp_x64_%s_%s(%s, %s) -> %s tail {
+block0(v0:%s, v1:%s):
+    v2 = %s.%s v0, v1
+    return v2
+}]]
+                ):format(operation, kind, kind, kind, kind, kind, kind, operation, kind)
+            end
+        end
+    end
+    source = table.concat(functions, "\n")
 else
     assert(arg[3] == nil, "unexpected x64 stack fixture")
 end

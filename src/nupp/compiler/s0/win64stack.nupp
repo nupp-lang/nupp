@@ -324,22 +324,55 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
                 load(y, "r10")
                 emit(arithmetic .. " rax,r10")
                 narrow(bits)
-            elseif op == ir.OP_UDIV or op == ir.OP_UREM then
+            elseif op == ir.OP_UMULHI or op == ir.OP_SMULHI then
+                assert(bits == 64, "x64 stack: narrow multiply-high unsupported")
                 load(x, "rax")
                 load(y, "r10")
-                emit("xor edx,edx")
-                emit("test r10,r10")
-                emit("jne " .. stem .. "_divide")
-                if op == ir.OP_UDIV then
-                    emit("xor eax,eax")
+                emit(op == ir.OP_UMULHI and "mul r10" or "imul r10")
+                emit("mov rax,rdx")
+            elseif op == ir.OP_UDIV or op == ir.OP_UREM or op == ir.OP_SDIV or op == ir.OP_SREM then
+                local signedDivision = op == ir.OP_SDIV or op == ir.OP_SREM
+                if signedDivision then
+                    load(y, "rax")
+                    signed(bits)
+                    emit("mov r10,rax")
+                    load(x, "rax")
+                    signed(bits)
+                else
+                    load(x, "rax")
+                    load(y, "r10")
                 end
-                emit("jmp " .. stem .. "_done")
-                line(stem .. "_divide:")
-                emit("div r10")
-                if op == ir.OP_UREM then
+                emit("test r10,r10")
+                emit("jne " .. stem .. "_nonzero")
+                emit("ud2")
+                line(stem .. "_nonzero:")
+                if signedDivision then
+                    emit("cmp r10,-1")
+                    emit("jne " .. stem .. "_divide")
+                    if op == ir.OP_SREM then
+                        -- IDIV would also compute the unrepresentable quotient
+                        -- for MIN / -1, even when only the remainder is needed.
+                        emit("xor eax,eax")
+                        emit("jmp " .. stem .. "_done")
+                    else
+                        emit(("movabs r11,0x%016x"):format(-1 << (bits - 1)))
+                        emit("cmp rax,r11")
+                        emit("jne " .. stem .. "_divide")
+                        emit("ud2")
+                    end
+                    line(stem .. "_divide:")
+                    emit("cqo")
+                    emit("idiv r10")
+                else
+                    emit("xor edx,edx")
+                    emit("div r10")
+                end
+                if op == ir.OP_UREM or op == ir.OP_SREM then
                     emit("mov rax,rdx")
                 end
-                line(stem .. "_done:")
+                if op == ir.OP_SREM then
+                    line(stem .. "_done:")
+                end
                 narrow(bits)
             elseif op == ir.OP_BNOT then
                 load(x, "rax")
