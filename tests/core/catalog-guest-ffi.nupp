@@ -30,7 +30,7 @@ cdef function free(block: voidptr)
 cdef function strnlen(borrows s: voidptr, room: uint64): uint64
 cdef function snprintf(borrows out: voidptr, room: uint64, format: string, ...): int32
 cdef function nupp_guest_ffi_absent(): int32
-cdef function crc32(crc: uint64, data: string, count: uint32): uint64 from"libz.dylib"
+cdef function crc32(crc: uint64, data: string, count: uint32): uint64 from"nuppzlib"
 cdef function absent_library_call(): int32 from"libnupp-guest-ffi-absent.dylib"
 
 do
