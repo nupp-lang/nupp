@@ -33,6 +33,16 @@ runs:
         echo "corecli=$CORECLI" >> "$GITHUB_OUTPUT"
         echo "runtime=$(sh scripts/stage0-runtime)" >> "$GITHUB_OUTPUT"
 
+    - name: Install the Linux core SDK
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        if ! pkg-config --exists icu-uc; then
+          sudo apt-get update
+          sudo apt-get install -y libicu-dev pkg-config
+        fi
+        pkg-config --print-errors --exists icu-uc
+
     - name: Select the Windows x64 core SDK
       if: runner.os == 'Windows' && runner.arch == 'X64'
       shell: pwsh
