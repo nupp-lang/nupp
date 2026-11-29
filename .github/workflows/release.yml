@@ -156,11 +156,16 @@ jobs:
           test -f "release/verify-$PLATFORM/NOTICE.md"
           (
             cd "release/verify-$PLATFORM"
-            unset NUPP_COMPILER_ROOT NUPP_CORE_RUNTIME NUPP_CORE_COMPILER NUPP_CORE_CHUNK_CACHE
+            unset NUPP_COMPILER_ROOT NUPP_CORE_RUNTIME NUPP_CORE_COMPILER NUPP_CORE_CHUNK_CACHE NUPP_ZLIB_LIBRARY
+            export NUPP_HOST_OFFLINE=1
             "./$executable" --help
             mkdir -p smoke/src
             cd smoke
-            printf 'module main\nprint(40 + 2)\n' > src/main.nupp
+            cat > src/main.nupp <<'PROGRAM'
+          module main
+          local snapshot = require("nupp.snapshot")
+          print(snapshot.loadData(snapshot.saveData({answer = 42})).answer)
+          PROGRAM
             cat > nupp.lua <<'MANIFEST'
           return {include = {"src"}, build = {kind = "binary", stub = "nupp", entries = {"main"}, output = "build/smoke"}}
           MANIFEST

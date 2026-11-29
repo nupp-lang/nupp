@@ -36,10 +36,10 @@ export function filename(name: string, target: string?): string
 end
 
 --- The pinned C libraries the standard library binds by logical name. Each is
---- bound to the shared library its environment variable names, or else, from
---- a source checkout, to the one `scripts/c-library-paths` provisions once per
---- machine: on the first use of the name, so a program that binds neither
---- builds neither. A project's own `libraries` entry for one of these names
+--- bound to the shared library its environment variable names, an installed
+--- copy beside the runtime, or the one `scripts/c-library-paths` provisions
+--- from a source checkout on first use. A project's own `libraries` entry
+--- for one of these names
 --- replaces it, and the compiler's own image (`_standardLibraries = false`)
 --- binds none, so no building machine's path is part of it.
 ---
@@ -208,6 +208,33 @@ export function resolve(root: string, config: any, options: any?): Plan
         return options.packaged and "@lib/" .. fs.basename(path) or path
     end
 
+    local script = options.script or checkoutScript()
+    local runtime = script == nil and (target == nil or target == hostTarget) and getenv("NUPP_CORE_RUNTIME") or nil
+    if runtime ~= nil and runtime ~= "" then
+        local directory = fs.join(fs.dirname(runtime), "lib")
+        for name in pairs(deferred) do
+            if configured[name] == nil then
+                local library = assert(STANDARD[name])
+                local file = filename(library.name, target)
+                local path = rooted(root, fs.join(directory, file))
+                if not regularFile(path) and file:match("%.dll$") then
+                    path = rooted(root, fs.join(directory, "lib" .. file))
+                end
+                if regularFile(path) then
+                    bindings[
+                        name
+                    ] = {
+                        name = name,
+                        path = path,
+                        reference = reference(path),
+                        dependencies = {},
+                        notices = standardNotices(name, path),
+                    }
+                end
+            end
+        end
+    end
+
     for name, library in pairs(configured) do
         local base = library.name or name
         local expected = filename(base, target)
@@ -342,7 +369,6 @@ export function resolve(root: string, config: any, options: any?): Plan
     for name in pairs(config.libraries or {}) do
         deferred[name] = nil
     end
-    local script = options.script or checkoutScript()
     if next(deferred) ~= nil and script ~= nil then
         local pins = fs.readFile(fs.join(fs.dirname(script as string), "toolchain.pins")) or ""
         local prefixes: {string} = {}
