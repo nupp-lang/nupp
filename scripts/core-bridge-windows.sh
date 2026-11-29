@@ -99,7 +99,7 @@ if [ "$test" = 1 ]; then
     uvsystem="-liphlpapi -luserenv -ldbghelp -lpsapi -lole32 -lshell32 -luser32 -ladvapi32 -lsynchronization"
     contract nupp-loader-contracts -DNUPP_WIN64_PROCESS "$tests/bridgeloaderwin64contract.c" "$common/uv.c" \
         "$common/process.c" "$common/winpipe.c" "$common/streamio.c" "$common/winposix.c" "$common/worker.c" \
-        "$uv/lib/libuv.a" -lws2_32 -lbcrypt
+        "$common/channel.c" "$uv/lib/libuv.a" -lws2_32 -lbcrypt
     contract nupp-process-contracts -DNUPP_WIN64_PROCESS "$tests/processwin64contract.c" "$common/process.c" \
         "$common/uv.c" "$common/winpipe.c" "$common/streamio.c" "$uv/lib/libuv.a" -lws2_32
     contract nupp-tcp-contracts "$tests/tcpcontracts.c" "$common/tcp.c" "$common/streamio.c" \

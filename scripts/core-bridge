@@ -99,7 +99,7 @@ if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link 
     compile_win64 "$tests/socketbrokerwin64.c" -o "$stage_native/socket-broker.exe"
     compile_win64 -DNUPP_WIN64_PROCESS -iquote "$common" \
         "$tests/bridgeloaderwin64contract.c" "$common/uv.c" "$common/winposix.c" -lbcrypt \
-        "$common/process.c" "$common/winpipe.c" "$common/streamio.c" "$common/worker.c" \
+        "$common/process.c" "$common/winpipe.c" "$common/streamio.c" "$common/worker.c" "$common/channel.c" \
         -o "$stage_native/bridge-loader.exe"
     compile_win64 "$tests/bridgeabiwin64contract.c" "$tests/bridge-abi-win64.S" -o "$stage_native/bridge-abi.exe"
     compile_win64 -DNUPP_WIN64_PROCESS -iquote "$common" \

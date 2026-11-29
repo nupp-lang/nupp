@@ -76,11 +76,21 @@ static void linked_crt (void *self) {
   assert(find_symbol(self, "strlen") == (void *)(uintptr_t)strlen);
 }
 
+static void linked_workers (void *self) {
+  assert(find_symbol(self, "nupp_worker_request_bytes") ==
+         (void *)(uintptr_t)nupp_worker_request_bytes);
+  assert(find_symbol(self, "nupp_worker_start") ==
+         (void *)(uintptr_t)nupp_worker_start);
+  assert(find_symbol(self, "nupp_channel_create") ==
+         (void *)(uintptr_t)nupp_channel_create);
+}
+
 static void lookup_error (void *self, void *kernel) {
   LoaderError read_error = (LoaderError)find_symbol(self, "dlerror");
   assert(read_error && !read_error());
   assert(!find_symbol(self, "nupp_missing_win64_contract_export"));
   linked_crt(self);
+  linked_workers(self);
   assert(read_error());
   assert(!read_error());
 

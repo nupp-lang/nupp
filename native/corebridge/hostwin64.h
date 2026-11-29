@@ -17,8 +17,10 @@
 #include "process.h"
 #include "winpipe.h"
 #endif
+#include "channel.h"
 #include "netbridge.h"
 #include "winposix.h"
+#include "worker.h"
 
 /** The packet still carries UTF-8 paths, even when the CRT needs UTF-16. */
 static wchar_t *wide_path (const char *utf8) {
@@ -375,6 +377,30 @@ static void *find_symbol (void *library, const char *name) {
         {"nupp_core_release_pages", (void (*)(void))win64_release_pages},
         {"nupp_core_retain_guest_backing",
          (void (*)(void))nupp_core_retain_guest_backing},
+        {"nupp_channel_close", (void (*)(void))nupp_channel_close},
+        {"nupp_channel_create", (void (*)(void))nupp_channel_create},
+        {"nupp_channel_direction", (void (*)(void))nupp_channel_direction},
+        {"nupp_channel_peek", (void (*)(void))nupp_channel_peek},
+        {"nupp_channel_ready", (void (*)(void))nupp_channel_ready},
+        {"nupp_channel_release", (void (*)(void))nupp_channel_release},
+        {"nupp_channel_send", (void (*)(void))nupp_channel_send},
+        {"nupp_channel_subscribe", (void (*)(void))nupp_channel_subscribe},
+        {"nupp_channel_take", (void (*)(void))nupp_channel_take},
+        {"nupp_worker_cancel", (void (*)(void))nupp_worker_cancel},
+        {"nupp_worker_cancelled", (void (*)(void))nupp_worker_cancelled},
+        {"nupp_worker_join", (void (*)(void))nupp_worker_join},
+        {"nupp_worker_release", (void (*)(void))nupp_worker_release},
+        {"nupp_worker_reply_bytes", (void (*)(void))nupp_worker_reply_bytes},
+        {"nupp_worker_reply_copy", (void (*)(void))nupp_worker_reply_copy},
+        {"nupp_worker_request_bytes",
+         (void (*)(void))nupp_worker_request_bytes},
+        {"nupp_worker_request_copy", (void (*)(void))nupp_worker_request_copy},
+        {"nupp_worker_set_reply", (void (*)(void))nupp_worker_set_reply},
+        {"nupp_worker_start", (void (*)(void))nupp_worker_start},
+        {"nupp_worker_status", (void (*)(void))nupp_worker_status},
+        {"nupp_worker_wake_descriptor",
+         (void (*)(void))nupp_worker_wake_descriptor},
+        {"nupp_worker_wake_drain", (void (*)(void))nupp_worker_wake_drain},
 #ifndef NUPP_CORE_HTTP
         {"nupp_http_scope_detach", (void (*)(void))nupp_http_scope_detach},
 #endif
