@@ -579,7 +579,8 @@ prepare_offline() {
             [ -f "$WINDOWS_LIBCLANG" ] || die "missing $WINDOWS_LIBCLANG"
             WINDOWS_ROOT=$(cygpath -m "${SYSTEMROOT:-${SystemRoot:-C:\\Windows}}") || die 'cannot locate SystemRoot'
             WINDOWS_SYSTEM32=$(cygpath -u "$WINDOWS_ROOT/System32") || die 'cannot locate System32'
-            WINDOWS_SYSTEM_PATH="$WINDOWS_SYSTEM32:/usr/bin:/bin"
+            # The shell scripts need the POSIX tar, sort and find from Git Bash.
+            WINDOWS_SYSTEM_PATH="/usr/bin:/bin:$WINDOWS_SYSTEM32"
             bash=$(command -v bash) || die 'cannot locate the Windows test bash'
             [ -f "${bash%/*}/sh.exe" ] || die 'cannot locate the Windows test sh'
             WINDOWS_TEST_BASH=$(cygpath -w "$bash") || die 'cannot locate the Windows test bash'
