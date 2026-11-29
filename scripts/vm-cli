@@ -803,6 +803,8 @@ def main():
     command.add_argument("--reuse", action="store_true", help="reuse a verified native object for identical source and seed bytes")
     args = parser.parse_args()
     try:
+        if args.command in ("build", "link", "glue", "runtime") and not (ROOT / "Cargo.toml").is_file():
+            raise ValueError("the Rust VM was removed from this checkout; use bin/nupp for the native core")
         if args.command == "runtime":
             with build_lock(ROOT / ".nupp/native-runtime-build.lock"):
                 runtime(args)

@@ -3,6 +3,10 @@
 # for first bootstrap and the existing explicit interpreter-only modes.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+[ -f "$ROOT/Cargo.toml" ] || {
+    echo "nupp: the Rust VM was removed from this checkout; use bin/nupp for the native core" >&2
+    exit 1
+}
 serial() {
     remaining=$#
     while [ "$remaining" -gt 0 ]; do

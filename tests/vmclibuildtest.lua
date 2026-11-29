@@ -102,11 +102,10 @@ end
 
 -- What the tree's commands run with: its tools first, and no background link.
 local function environment(dir)
-    return ("PATH=%s/fakebin:\"$PATH\" FIXTURE_RUNTIME=%s/runtime.fixture NUPP_VM_CLI_IMAGE= NUPP_VM_BINARY= "
-        .. "NUPP_VM_RUNTIME_ID= NUPP_VM_AUTO_REBUILD= NUPP_VM_AUTO_LINK=0 RUSTC_WRAPPER="):format(
-        quote(dir),
-        quote(dir)
-    )
+    return (
+        "PATH=%s/fakebin:\"$PATH\" FIXTURE_RUNTIME=%s/runtime.fixture NUPP_VM_CLI_IMAGE= NUPP_VM_BINARY= "
+        .. "NUPP_VM_RUNTIME_ID= NUPP_VM_AUTO_REBUILD= NUPP_VM_AUTO_LINK=0 RUSTC_WRAPPER="
+    ):format(quote(dir), quote(dir))
 end
 
 -- Runs `command` in the tree: its exit status and everything it printed.
@@ -160,6 +159,7 @@ local function plantedTree()
     local resolved = assert(io.popen(("cd %s && pwd -P"):format(quote(dir))))
     dir = assert(resolved:read("*l"))
     resolved:close()
+
     local function plant(path, text, executable)
         assert(os.execute(("mkdir -p %s"):format(quote((dir .. "/" .. path):match("^(.*)/[^/]+$")))) == 0)
         local file = assert(io.open(dir .. "/" .. path, "wb"))
@@ -173,6 +173,7 @@ local function plantedTree()
     assert(os.execute(("mkdir -p %s/bin %s/templates"):format(quote(dir), quote(dir))) == 0)
     assert(os.execute(("cp %s/bin/nupp %s/bin/nupp"):format(quote(ROOT), quote(dir))) == 0)
     assert(os.execute(("cp -R %s/scripts %s/scripts"):format(quote(ROOT), quote(dir))) == 0)
+    plant("Cargo.toml", "[workspace]\n")
     plant("src/compiler.nupp", "-- a compiler source\n")
     plant("src/nupp/tools/vm/project.nupp", 'project.ROOT_EXTRAS = {"fixture.extra"}\n\n')
     plant("runtime.fixture", RUNTIME, true)

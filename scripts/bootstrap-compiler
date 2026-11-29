@@ -4,6 +4,10 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
+[ -f Cargo.toml ] || {
+    echo "nupp: the Rust VM was removed from this checkout; use bin/nupp for the native core" >&2
+    exit 1
+}
 PAIR=$(sh scripts/toolchain stage0-seed)
 python3 scripts/bootstrap-seed verify "$PAIR"
 mkdir -p build/vm-cli
