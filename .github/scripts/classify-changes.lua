@@ -75,7 +75,6 @@ local rules = {
     {"%.md$", {"docs"}},
     {"^about%.toml$", {"docs", "packaging"}},
     {"^scripts/build%-pages%.mjs$", {"docs"}},
-    {"^scripts/pages%-cache%.mjs$", {"docs"}},
     {"^scripts/docs%-serve%.mjs$", {"docs"}},
     {"^scripts/rust%-dependency%-notices", {"docs", "packaging"}},
 
@@ -188,12 +187,12 @@ local rules = {
     {"^tests/stdlib/serde/json/jsonfuseddifferentialtest%.lua$", {"tests", "aot"}},
     {"^tests/integration/simd/", {"tests", "aot"}},
     {"^tests/integration/acceptance/", {"tests"}},
-    {"^tests/tools/packaging/pages%-cache%.test%.mjs$", {"docs"}},
+    {"^tests/tools/packaging/pages%-current%.test%.mjs$", {"docs"}},
     {
         "^tests/",
         {"tests"},
         {
-            ["tests/tools/packaging/pages-cache.test.mjs"] = true,
+            ["tests/tools/packaging/pages-current.test.mjs"] = true,
             ["tests/stdlib/io/gpu/gpudevicetest.lua"] = true,
             ["tests/tools/toolchain/wgpunativepintest.py"] = true,
             ["tests/fixtures/wgpu/abi.c"] = true,
@@ -232,11 +231,7 @@ local rules = {
     },
     {"^%.githooks/", {"everything"}},
     {"^scripts/toolchain", {"everything"}},
-    {
-        "^scripts/",
-        {"everything"},
-        {["scripts/pages-cache.mjs"] = true, ["scripts/wgpu-native"] = true, ["scripts/wgpu-native.pins.json"] = true}
-    },
+    {"^scripts/", {"everything"}, {["scripts/wgpu-native"] = true, ["scripts/wgpu-native.pins.json"] = true}},
     {"^nupp%.lua$", {"everything"}},
     {"^Cargo%.toml$", {"everything"}},
     {"^Cargo%.lock$", {"everything"}},

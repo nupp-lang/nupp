@@ -194,10 +194,9 @@ function M.thePageHostSelectsTheInProcessSuites()
     selects("runtime/wasm/app-runtime.mjs", {"fast-checks", "linux-integration"})
 end
 
-function M.pageArtifactCachesSelectTheSiteJob()
-    selects("scripts/pages-cache.mjs", {"docs-site"})
-    selects("tests/tools/packaging/pages-cache.test.mjs", {"docs-site"})
-    doesNotSelect("scripts/pages-cache.mjs", {"fast-checks", "linux-integration"})
+function M.pageDeploymentGuardSelectsTheSiteJob()
+    selects("tests/tools/packaging/pages-current.test.mjs", {"docs-site"})
+    doesNotSelect("tests/tools/packaging/pages-current.test.mjs", {"fast-checks", "linux-integration"})
 end
 
 function M.gpuChangeSelectsBothAdapters()

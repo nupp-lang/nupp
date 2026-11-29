@@ -53,11 +53,11 @@ jobs:
         # runs keep it.
         include: >-
           ${{ fromJSON(format('[{0},{1}{2}]',
-          '{"name":"Linux x64","os":"ubuntu-24.04","timeout":45,"artifact":"linux-x64"}',
-          '{"name":"Windows x64","os":"windows-2022","timeout":60,"artifact":"windows-x64"}',
+          '{"name":"Linux x64","os":"ubuntu-24.04","timeout":240,"artifact":"linux-x64"}',
+          '{"name":"Windows x64","os":"windows-2022","timeout":240,"artifact":"windows-x64"}',
           (github.event_name != 'pull_request'
           || contains(github.event.pull_request.labels.*.name, 'ci:macos'))
-          && ',{"name":"macOS arm64","os":"macos-15","timeout":60,"artifact":"macos-arm64"}'
+          && ',{"name":"macOS arm64","os":"macos-15","timeout":240,"artifact":"macos-arm64"}'
           || '')) }}
     steps:
       - name: Check out the repository
@@ -71,33 +71,10 @@ jobs:
             nupp-tools-${{ runner.os }}-${{ runner.arch }}-${{
             hashFiles('scripts/toolchain.pins') }}
 
-      - name: Restore the provisioned toolchain
-        uses: actions/cache@v4
+      - name: Prepare the compiler
+        uses: ./.github/actions/prepare
         with:
-          path: .nupp-cache/toolchain
-          key: >-
-            nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
-          restore-keys: |
-            nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Install the ABI-compatible Windows Rust toolchain
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          channel=$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)
-          rustup toolchain install "${channel}-x86_64-pc-windows-gnu" --profile minimal
-
-      # The benchmark's AOT build provisions ISA-L, whose x86 code needs NASM.
-      - uses: ./.github/actions/c-assembler
-
-      - name: Provision the pinned toolchain
-        shell: bash
-        run: ./scripts/toolchain --all
-
-      - name: Bootstrap the compiler
-        shell: bash
-        run: ./bin/nupp version
+          save: "true"
 
       # One immutable, platform-qualified artifact per commit keeps the
       # reification speedup bisectable without pretending hosted runner timing

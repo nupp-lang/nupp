@@ -901,8 +901,8 @@ jobs:
         with:
           node-version: 24
 
-      - name: Validate native Pages artifacts
-        run: node --test tests/tools/packaging/pages-cache.test.mjs
+      - name: Check the deployment guard
+        run: node --test tests/tools/packaging/pages-current.test.mjs
 
       - name: Prepare the compiler
         uses: ./.github/actions/prepare
