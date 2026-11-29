@@ -127,6 +127,9 @@ local function contextLayout(scope: any): any
     return {owner = scope, bytes = bytes, dispatchOffset = offset}
 end
 
+const X64_WINDOWS = "x86_64-pc-windows-msvc"
+const X64_LINUX = "x86_64-unknown-linux-gnu"
+
 -- Prototype: private compiler-result provenance is checked before public data
 -- can be observed. Loader opcode/tag and integer-window authority remain pending.
 -- The returned artifact retains the exact body owner through linking/execution.
@@ -140,6 +143,8 @@ local function lower(
 ): sink.Result
     local g = bound.graph
     graph.verify(g)
+    local x64 = physicalTarget == X64_WINDOWS or physicalTarget == X64_LINUX
+    assert(physicalTarget == nil or x64, "S0 graph: unsupported compiler graph target")
     if g.nativePhysical then
         assert(g.native.abi == "leaf", "S0 graph: physical graphs require leaf ABI")
         assert(
@@ -446,13 +451,8 @@ local function lower(
                     if routine then
                         call.aux = imported(routine, signature)
                     elseif binding then
-                        -- A foreign symbol is resolved once into the bridge's
-                        -- table (nupp.compiler.s0.select); the call itself is the
-                        -- generic foreign call. Arguments that all go in registers are
-                        -- its operands after the function (its fast path);
-                        -- any others are laid in a block in this function's
-                        -- frame where the C convention passes them
-                        -- (nativeos.foreignPlacement).
+                        -- A foreign resolver returns the function address from the
+                        -- bridge's table, resolving it on the first call.
                         local tableSlot, openSlot, symbolSlot = nativeos.foreignImports()
                         local symbol = table.concat(
                             {
@@ -471,57 +471,89 @@ local function lower(
                         )
                         local pointer = fresh()
                         placed(ir.instruction(f, call.op, pointer, ir.I64, {}, 0, resolver))
-                        local placement = nativeos.foreignPlacement(declaration.params, binding.fixed)
                         local passed: {integer} = {pointer}
-                        local routineParams: {integer} = {ir.I64}
-                        if placement.words == 0 then
-                            for at, kind in ipairs(kinds) do
-                                passed[at + 1], routineParams[at + 1] = (args[at + 1] as integer) + 1, kind
-                            end
-                        else
-                            local blockBytes, functionAt = nativeos.foreignBlock()
-                            if foreignSlot == nil then
-                                foreignSlot = #f.stackBytes + 1
-                                f.stackBytes[
-                                    foreignSlot as integer
-                                ], f.stackAlign[foreignSlot as integer] = blockBytes, 16
-                            end
-                            local block = emit("stack_addr", nil, nil, nil, nil, "i64", 0, "0")
-                            f.aux[#f.op] = foreignSlot as integer
-
-                            local function into(value: integer, at: integer, kind: string, bytes: integer): nil
-                                local address = offsetAddress(block, at)
-                                emit("store", 0, value, address, nil, kind, bytes == 8 and 0 or bytes * 8, nil)
-                            end
-
-                            into(pointer, functionAt, "i64", 8)
-                            for at, kind in ipairs(declaration.params) do
-                                local value = (args[at + 1] as integer) + 1
-                                local machine = machineKind(kind)
-                                local place = placement.args[at]
-                                if machine == "i8" then
-                                    -- A Boolean passes extended to a whole word.
-                                    value = emit("uextend", nil, value, nil, nil, "i64", 0, nil)
-                                    machine = "i64"
+                        if x64 then
+                            -- The x64 selector assigns C argument locations for the
+                            -- target.
+                            operands(args, passed)
+                            local fixed = binding.fixed as integer?
+                            if fixed ~= nil then
+                                for index = fixed + 1, #kinds do
+                                    if kinds[index] == ir.F32 then
+                                        -- C promotes a variadic float to double.
+                                        local promoted = fresh()
+                                        placed(
+                                            ir.instruction(
+                                                f,
+                                                ir.OP_FPROMOTE,
+                                                promoted,
+                                                ir.F64,
+                                                {passed[index + 1]},
+                                                0,
+                                                0
+                                            )
+                                        )
+                                        kinds[index], passed[index + 1] = ir.F64, promoted
+                                    end
                                 end
-                                into(value, place.at, machine, place.bytes)
                             end
-                            passed[1] = block
-                        end
-                        local answer = returned == 0 and "v"
-                            or returned == ir.F32 and "s"
-                            or returned == ir.F64 and "d"
-                            or "x"
-                        local routine = imported(
-                            nativeos.foreignRoutine(placement, answer),
-                            ir.Signature(
-                                params = routineParams,
-                                results = returned == 0 and {} or {returned},
-                                convention = ir.C,
-                                fixed = placement.words == 0 and binding.fixed or nil
+                            f.signatures[#f.signatures + 1] = signature
+                            call.op, call.aux = ir.OP_CALL_INDIRECT, #f.signatures
+                            call.values, call.complete = passed, true
+                        else
+                            -- ARM64 takes arguments in registers or through its
+                            -- target-specific call block.
+                            local placement = nativeos.foreignPlacement(declaration.params, binding.fixed)
+                            local routineParams: {integer} = {ir.I64}
+                            if placement.words == 0 then
+                                for at, kind in ipairs(kinds) do
+                                    passed[at + 1], routineParams[at + 1] = (args[at + 1] as integer) + 1, kind
+                                end
+                            else
+                                local blockBytes, functionAt = nativeos.foreignBlock()
+                                if foreignSlot == nil then
+                                    foreignSlot = #f.stackBytes + 1
+                                    f.stackBytes[
+                                        foreignSlot as integer
+                                    ], f.stackAlign[foreignSlot as integer] = blockBytes, 16
+                                end
+                                local block = emit("stack_addr", nil, nil, nil, nil, "i64", 0, "0")
+                                f.aux[#f.op] = foreignSlot as integer
+
+                                local function into(value: integer, at: integer, kind: string, bytes: integer): nil
+                                    local address = offsetAddress(block, at)
+                                    emit("store", 0, value, address, nil, kind, bytes == 8 and 0 or bytes * 8, nil)
+                                end
+
+                                into(pointer, functionAt, "i64", 8)
+                                for at, kind in ipairs(declaration.params) do
+                                    local value = (args[at + 1] as integer) + 1
+                                    local machine = machineKind(kind)
+                                    local place = placement.args[at]
+                                    if machine == "i8" then
+                                        -- A Boolean passes extended to a whole word.
+                                        value = emit("uextend", nil, value, nil, nil, "i64", 0, nil)
+                                        machine = "i64"
+                                    end
+                                    into(value, place.at, machine, place.bytes)
+                                end
+                                passed[1] = block
+                            end
+                            local answer = returned == 0 and "v"
+                                or returned == ir.F32 and "s"
+                                or returned == ir.F64 and "d"
+                                or "x"
+                            local routine = imported(
+                                nativeos.foreignRoutine(placement, answer),
+                                ir.Signature(
+                                    params = routineParams,
+                                    results = returned == 0 and {} or {returned},
+                                    convention = ir.C,
+                                    fixed = placement.words == 0 and binding.fixed or nil
+                                )
                             )
-                        )
-                        call.aux, call.values, call.complete = routine, passed, true
+                            call.aux, call.values, call.complete = routine, passed, true
+                        end
                     else
                         local symbol = "core_os_" .. tostring(nativeos.slot(declaration, bound.body))
                         call.aux = imported(symbol, signature)
@@ -1049,12 +1081,16 @@ local function compilerGraph(
 end
 
 -- Build-time checked compiler graphs only.
-function sink.compilerGraph(g: any, name: string, owner: any, resolved: any?, context: any?): sink.Result
-    return compilerGraph(g, name, owner, resolved, context, nil)
+function sink.compilerGraph(
+    g: any,
+    name: string,
+    owner: any,
+    resolved: any?,
+    context: any?,
+    target: string?
+): sink.Result
+    return compilerGraph(g, name, owner, resolved, context, target)
 end
-
-const X64_WINDOWS = "x86_64-pc-windows-msvc"
-const X64_LINUX = "x86_64-unknown-linux-gnu"
 
 -- This object input keeps native calls and relocations bound
 -- to the verified startup closure. The platform linker supplies the external

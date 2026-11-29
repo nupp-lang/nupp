@@ -3974,7 +3974,7 @@ end
 -- modules, with the given fixture functions as roots. It reviews no snapshot
 -- and is never an executable admission; the core's own code is tested, not
 -- proven (runtime plan, "Direction").
-export function buildUnits(fixtures: any, rootNames: any, handlers: {[string]: boolean}?): any
+export function buildUnits(fixtures: any, rootNames: any, handlers: {[string]: boolean}?, targetTriple: string?): any
     local root = need(os.getenv("NUPP_COMPILER_ROOT"), "build source root required")
     local requested, seen = {}, {}
     for _, fixture in ipairs(fixtures) do
@@ -4016,7 +4016,7 @@ export function buildUnits(fixtures: any, rootNames: any, handlers: {[string]: b
         end
         cursor = cursor + 1
     end
-    local verified = unit.session(root, requested, "aarch64-apple-darwin", include, true)
+    local verified = unit.session(root, requested, targetTriple or "aarch64-apple-darwin", include, true)
     local entries = {}
     for _, item in ipairs(rootNames) do
         local region = verified.module(item[1])
