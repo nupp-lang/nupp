@@ -1420,6 +1420,41 @@ static int packagebundle (char **bundle) {
   return 0;
 }
 
+/**
+ * @brief Selects the compiler package's source tree and execution pair.
+ * @param bundle The package path produced by packagebundle().
+ * @return Zero for an ordinary program or a configured compiler package.
+ */
+static int compilerpackage (const char *bundle) {
+  static const char marker[] = "\\sources\\nupp.lua";
+  size_t directory = (size_t)(strrchr(bundle, '\\') - bundle);
+  char *path = malloc(directory + sizeof(marker));
+
+  if (!path) {
+    return error("cannot allocate the compiler package path");
+  }
+
+  memcpy(path, bundle, directory);
+  memcpy(path + directory, marker, sizeof(marker));
+  FILE *source = open_path(path, "rb");
+
+  if (!source) {
+    free(path);
+
+    return 0;
+  }
+
+  fclose(source);
+  memcpy(path + directory, "\\sources", sizeof("\\sources"));
+  int failed = uv_os_setenv("NUPP_COMPILER_ROOT", path);
+  memcpy(path + directory, "\\runtime.exe", sizeof("\\runtime.exe"));
+  failed = failed || uv_os_setenv("NUPP_CORE_RUNTIME", path) ||
+           uv_os_setenv("NUPP_CORE_COMPILER", bundle);
+  free(path);
+
+  return failed ? error("cannot select the compiler package") : 0;
+}
+
 int wmain (int argc, wchar_t **argv) {
 #ifdef NUPP_CORE_C_RUNTIME
 
@@ -1443,6 +1478,12 @@ int wmain (int argc, wchar_t **argv) {
   char *bundle = NULL;
 
   if (packagebundle(&bundle)) {
+    return 1;
+  }
+
+  if (bundle && compilerpackage(bundle)) {
+    free(bundle);
+
     return 1;
   }
 

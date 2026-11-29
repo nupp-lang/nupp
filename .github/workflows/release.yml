@@ -158,9 +158,18 @@ jobs:
             cd "release/verify-$PLATFORM"
             unset NUPP_COMPILER_ROOT NUPP_CORE_RUNTIME NUPP_CORE_COMPILER NUPP_CORE_CHUNK_CACHE
             "./$executable" --help
-            printf 'print(40 + 2)\n' > smoke.nupp
-            "./$executable" check smoke.nupp
-            test "$("./$executable" run smoke.nupp)" = 42
+            mkdir -p smoke/src
+            cd smoke
+            printf 'module main\nprint(40 + 2)\n' > src/main.nupp
+            cat > nupp.lua <<'MANIFEST'
+          return {include = {"src"}, build = {kind = "binary", stub = "nupp", entries = {"main"}, output = "build/smoke"}}
+          MANIFEST
+            "../$executable" check src/main.nupp
+            test "$("../$executable" run src/main.nupp)" = 42
+            "../$executable" build
+            suffix=
+            [ "$RUNNER_OS" != Windows ] || suffix=.exe
+            test "$("./build/smoke$suffix")" = 42
           )
           # A tag is what a user installs and `nupp --version` is what they are told
           # they installed, and nothing but this makes the two agree: the number is a

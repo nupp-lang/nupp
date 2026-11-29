@@ -712,6 +712,7 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
 }?): ({[string]: boolean}, string, string, {string}, {string}, {any})
     local host = assert(os.getenv("NUPP_CORE_RUNTIME"), "the core runtime path is unavailable")
     local entry = (target.entries or {})[1] or "nupp.tools.main"
+    local compiler = entry == "nupp.tools.main"
     local isPath = entry:find("[/\\]") or entry:match("%.nupp$") or entry:match("%.lua$")
     local path = assert(isPath and join(root, entry) or inc.modulePath(entry), "entry not found: " .. entry) as string
     local checked = inc.checkFile(path)
@@ -831,6 +832,23 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
         end
     end
     libraries.runtime = host
+    if compiler then
+        -- The catalog writer checks its layout against the sources of this
+        -- runtime. A distributed compiler needs the same inputs as a checkout.
+        for _, relative in ipairs({"src", "templates", "native/crates/vm/decls", "native/crates/vm/lib"}) do
+            local directory = join(root, relative)
+            for _, source in ipairs(fs.listFiles(directory)) do
+                local name = source:sub(#directory + 2):gsub("\\", "/")
+                libraries[join("sources", join(relative, name))] = source
+            end
+        end
+        libraries["sources/nupp.lua"] = join(root, "nupp.lua")
+        if windows then
+            -- Children run this copy with the explicit bundle arguments. The
+            -- top-level .exe takes its bundle from the package selector.
+            libraries["runtime.exe"] = host
+        end
+    end
     local contentByPath: {[string]: string} = {}
     local layout: {string} = {}
     for relative, source in pairs(libraries) do
@@ -849,7 +867,7 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
     local outputs: {[string]: boolean} = {}
     for relative, content in pairs(contentByPath) do
         local destination = join(directory, relative)
-        if relative == "runtime" then
+        if relative == "runtime" or relative == "runtime.exe" then
             publishExecutable(destination, content)
         else
             assert(fs.writeFileIfChanged(destination, content))
@@ -886,17 +904,21 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
             publishExecutable(output, executable)
         end
     else
-        local launcher = table.concat(
-            {
-                "#!/bin/sh",
-                'here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1',
-                'bundle="$here"/' .. process.quote(basename(packageDir) .. "/" .. generation),
-                'exec "$bundle/runtime" "$bundle"/' .. process.quote(bundleName) .. ' /dev/null /dev/null "$@"',
-                "",
-            },
-            "\n"
-        )
-        publishExecutable(output, launcher)
+        local launcher = {
+            "#!/bin/sh",
+            'here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1',
+            'bundle="$here"/' .. process.quote(basename(packageDir) .. "/" .. generation),
+        }
+        if compiler then
+            launcher[#launcher + 1] = 'export NUPP_COMPILER_ROOT="$bundle/sources"'
+            launcher[#launcher + 1] = 'export NUPP_CORE_RUNTIME="$bundle/runtime"'
+            launcher[#launcher + 1] = 'export NUPP_CORE_COMPILER="$bundle"/' .. process.quote(bundleName)
+        end
+        launcher[
+            #launcher + 1
+        ] = 'exec "$bundle/runtime" "$bundle"/' .. process.quote(bundleName) .. ' /dev/null /dev/null "$@"'
+        launcher[#launcher + 1] = ""
+        publishExecutable(output, table.concat(launcher, "\n"))
     end
     outputs[output] = true
 
