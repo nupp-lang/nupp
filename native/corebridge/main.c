@@ -1420,6 +1420,12 @@ static int packagebundle (char **bundle) {
   return 0;
 }
 
+/* The core reads the CRT's narrow copy. Child processes inherit Windows'
+ * wide environment, which libuv writes from the same UTF-8 path. */
+static int compilerpackageenv (const char *name, const char *value) {
+  return _putenv_s(name, value) || uv_os_setenv(name, value);
+}
+
 /**
  * @brief Selects the compiler package's source tree and execution pair.
  * @param bundle The package path produced by packagebundle().
@@ -1446,10 +1452,10 @@ static int compilerpackage (const char *bundle) {
 
   fclose(source);
   memcpy(path + directory, "\\sources", sizeof("\\sources"));
-  int failed = uv_os_setenv("NUPP_COMPILER_ROOT", path);
+  int failed = compilerpackageenv("NUPP_COMPILER_ROOT", path);
   memcpy(path + directory, "\\runtime.exe", sizeof("\\runtime.exe"));
-  failed = failed || uv_os_setenv("NUPP_CORE_RUNTIME", path) ||
-           uv_os_setenv("NUPP_CORE_COMPILER", bundle);
+  failed = failed || compilerpackageenv("NUPP_CORE_RUNTIME", path) ||
+           compilerpackageenv("NUPP_CORE_COMPILER", bundle);
   free(path);
 
   return failed ? error("cannot select the compiler package") : 0;
