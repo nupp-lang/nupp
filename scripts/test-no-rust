@@ -1,5 +1,5 @@
 #!/bin/sh
-# The no-Rust-toolchain lane: proves that a clean macOS, Linux or Windows ARM64 machine
+# The no-Rust-toolchain lane: proves that a clean macOS, Linux or Windows machine
 # bootstraps, builds, tests and packages Nupp, and runs what it packaged,
 # without Cargo, rustc, rustup or cargo-c.
 #
@@ -9,7 +9,7 @@
 # The lane clones this checkout's HEAD into a scratch directory, so the Nupp,
 # compiler, toolchain and C-library caches all start empty, and runs every
 # command there with a scratch HOME and TMPDIR and an environment of its own:
-# nothing from the caller's environment but USER and LANG reaches it. Its PATH
+# only USER and LANG and the selected Windows SDK settings reach it. Its PATH
 # is the system's (/usr/bin, /bin, /usr/sbin, /sbin: the C toolchain,
 # make, perl, tar, curl, git), the checkout's bin, CMake, and in front
 # of all of them a directory of shims:
@@ -347,11 +347,19 @@ step() {
 
 # The command after it, in the lane's environment and nothing else.
 lane_env() {
-    if [ "$TARGET" = aarch64-pc-windows-gnullvm ]; then
+    if [ -n "$EXE_SUFFIX" ]; then
+        if [ "$TARGET" = x86_64-pc-windows-msvc ]; then
+            set -- NUPP_NATIVE_TARGET="$TARGET" \
+                INCLUDE="$INCLUDE" LIB="$LIB" LIBPATH="${LIBPATH:-}" \
+                VCToolsInstallDir="$VCToolsInstallDir" VCToolsVersion="${VCToolsVersion:-}" \
+                WindowsSdkDir="${WindowsSdkDir:-}" WindowsSDKVersion="${WindowsSDKVersion:-}" \
+                VSCMD_ARG_TGT_ARCH="$VSCMD_ARG_TGT_ARCH" \
+                NUPP_NATIVE_PERL_BIN="$WINDOWS_NATIVE_PERL" "$@"
+        fi
         windows_env "$WORK/home" "$LANE_PATH" \
             NUPP_NO_RUST_RECORD="$(cygpath -m "$RECORD/rust-invocations")" \
             NUPP_TEST_BASH="$WINDOWS_TEST_BASH" NUPP_TEST_SH="$WINDOWS_TEST_SH" \
-            NUPP_NATIVE_JOBS="$JOBS" NUPP_CC=clang NUPP_LIBCLANG="$WINDOWS_LIBCLANG" "$@"
+            NUPP_NATIVE_JOBS="$JOBS" NUPP_CC="$WINDOWS_CC" NUPP_LIBCLANG="$WINDOWS_LIBCLANG" "$@"
         return
     fi
     env -i \
@@ -372,7 +380,12 @@ lane_env() {
 install_windows_refusals() {
     local shim="$WORK/tools/rusttripwire.exe" tool status=0
     mkdir -p "$WORK/tools"
-    "$WINDOWS_CLANG_BIN/clang" -static -municode -Wall -Wextra -Werror \
+    if [ "$TARGET" = x86_64-pc-windows-msvc ]; then
+        set -- --target=x86_64-pc-windows-msvc -fms-runtime-lib=static -D_CRT_SECURE_NO_WARNINGS
+    else
+        set -- -static -municode
+    fi
+    "$WINDOWS_CLANG_BIN/clang" "$@" -Wall -Wextra -Werror \
         "$SOURCE/tests/core/rusttripwirewin64.c" -o "$shim" > "$LOGS/windows-shim-build.log" 2>&1 \
         || die "cannot build the Windows Rust shims; see $LOGS/windows-shim-build.log"
     for tool in $RUST_TOOLS; do
@@ -399,8 +412,8 @@ windows_env() {
 lane_path() {
     cmake=$(command -v cmake 2>/dev/null) \
         || die "cmake is required (CONTRIBUTING.md); install it and run again"
-    if [ "$TARGET" = aarch64-pc-windows-gnullvm ]; then
-        printf '%s\n' "$WORK/shims:$SOURCE/bin:$WINDOWS_CLANG_BIN:${cmake%/*}:$WINDOWS_SYSTEM_PATH:/cmd"
+    if [ -n "$EXE_SUFFIX" ]; then
+        printf '%s\n' "$WORK/shims:$SOURCE/bin:$WINDOWS_TOOLCHAIN_PATH:${cmake%/*}:$WINDOWS_SYSTEM_PATH:/cmd"
         return
     fi
     mkdir -p "$WORK/tools"
@@ -467,7 +480,7 @@ EOF
 check_anchoring() {
     case "$TARGET" in
         aarch64-unknown-linux-gnu | x86_64-unknown-linux-gnu) check_elf_anchoring "$1"; return ;;
-        aarch64-pc-windows-gnullvm) check_pe_anchoring "$1"; return ;;
+        aarch64-pc-windows-gnullvm | x86_64-pc-windows-msvc) check_pe_anchoring "$1"; return ;;
     esac
     package=$1
     status=0
@@ -528,18 +541,19 @@ check_elf_anchoring() {
 
 check_pe_anchoring() {
     local package=$1 binary imports dependency
-    for binary in "$package/runtime" "$package"/lib/*.dll; do
+    for binary in "$package/runtime" "$package"/*.dll "$package"/lib/*.dll; do
         if [ ! -f "$binary" ] && [ "$binary" != "$package/runtime" ]; then
             continue
         fi
         imports=$("$WINDOWS_CLANG_BIN/llvm-readobj" --file-headers --coff-imports "$binary") || return 1
-        printf '%s\n' "$imports" | grep -q 'Machine: IMAGE_FILE_MACHINE_ARM64' || return 1
+        printf '%s\n' "$imports" | grep -q "Machine: IMAGE_FILE_MACHINE_$WINDOWS_MACHINE" || return 1
         printf '%s\n' "$imports" | awk '/^  Name: / {sub(/^  Name: /, ""); print}' | while IFS= read -r dependency; do
             case "$dependency" in
                 *:* | */* | *\\*) ;;
                 api-ms-win-*.dll | ext-ms-win-*.dll) continue ;;
                 *)
-                    if [ -f "$WINDOWS_SYSTEM32/$dependency" ] || [ -f "$package/lib/$dependency" ]; then
+                    if [ -f "$WINDOWS_SYSTEM32/$dependency" ] || [ -f "$package/$dependency" ] \
+                        || [ -f "$package/lib/$dependency" ]; then
                         continue
                     fi
                     ;;
@@ -568,14 +582,35 @@ prepare_offline() {
                 run_offline true 2>/dev/null || die "cannot create a Linux network namespace for the offline package check"
             fi
             ;;
-        aarch64-pc-windows-gnullvm)
-            local clang bash
-            clang=$(command -v clang 2>/dev/null) || die 'Windows ARM64 requires LLVM MinGW clang on PATH'
-            case "$("$clang" -dumpmachine)" in
-                aarch64-w64-windows-gnu | aarch64-w64-mingw32) ;;
-                *) die 'Windows ARM64 requires LLVM MinGW clang targeting aarch64-w64-windows-gnu' ;;
-            esac
+        aarch64-pc-windows-gnullvm | x86_64-pc-windows-msvc)
+            local clang bash triple perl nasm msvc
+            clang=$(command -v clang 2>/dev/null) || die 'Windows requires clang on PATH'
+            triple=$("$clang" -dumpmachine)
             WINDOWS_CLANG_BIN=${clang%/*}
+            case "$TARGET:$triple" in
+                aarch64-pc-windows-gnullvm:aarch64-w64-windows-gnu | \
+                aarch64-pc-windows-gnullvm:aarch64-w64-mingw32)
+                    WINDOWS_MACHINE=ARM64
+                    WINDOWS_CC=clang
+                    WINDOWS_TOOLCHAIN_PATH=$WINDOWS_CLANG_BIN
+                    ;;
+                x86_64-pc-windows-msvc:x86_64-pc-windows-msvc*)
+                    [ -n "${INCLUDE:-}" ] && [ -n "${LIB:-}" ] && [ -n "${VCToolsInstallDir:-}" ] \
+                        && [ "${VSCMD_ARG_TGT_ARCH:-}" = x64 ] \
+                        || die 'Windows x64 requires the x64 Visual Studio developer environment'
+                    msvc=$(cygpath -u "$VCToolsInstallDir")/bin/Hostx64/x64
+                    [ -x "$msvc/cl.exe" ] || die 'the Windows x64 compiler is missing'
+                    perl=$(command -v perl 2>/dev/null) || die 'Windows x64 requires native Perl on PATH'
+                    "$perl" -MLocale::Maketext::Simple -e 'exit($^O eq "MSWin32" ? 0 : 1)' \
+                        || die 'Windows x64 requires native Perl with Locale::Maketext::Simple'
+                    WINDOWS_NATIVE_PERL=$(cygpath -m "${perl%/*}")
+                    nasm=$(command -v nasm 2>/dev/null) || die 'Windows x64 requires NASM on PATH'
+                    WINDOWS_MACHINE=AMD64
+                    WINDOWS_CC=cl
+                    WINDOWS_TOOLCHAIN_PATH="$msvc:$WINDOWS_CLANG_BIN:${perl%/*}:${nasm%/*}"
+                    ;;
+                *) die "clang target $triple does not match the Windows core $TARGET" ;;
+            esac
             [ -x "$WINDOWS_CLANG_BIN/llvm-readobj" ] || die 'llvm-readobj is required for the Windows package check'
             WINDOWS_LIBCLANG=$(cygpath -m "$WINDOWS_CLANG_BIN/libclang.dll") || die 'cannot locate libclang.dll'
             [ -f "$WINDOWS_LIBCLANG" ] || die "missing $WINDOWS_LIBCLANG"
@@ -619,6 +654,12 @@ run_relocated() {
     rm -rf "$relocated"
     mkdir -p "$relocated/bin"
     cp -RP "$project/build/$name" "$project/build/$name.core" "$relocated/bin/" || return 1
+    if [ -n "$EXE_SUFFIX" ]; then
+        for library in "$project"/build/*.dll; do
+            [ -f "$library" ] || continue
+            cp "$library" "$relocated/bin/" || return 1
+        done
+    fi
     hidden=''
     for moved in "$project/build" "$SOURCE/.nupp" "$SOURCE/build" "$SOURCE/.nupp-cache"; do
         [ -e "$moved" ] || continue
@@ -626,7 +667,7 @@ run_relocated() {
         hidden="$hidden $moved"
     done
     mkdir -p "$WORK/empty-home"
-    if [ "$TARGET" = aarch64-pc-windows-gnullvm ]; then
+    if [ -n "$EXE_SUFFIX" ]; then
         output=$(cd "$WORK/relocated" && windows_env "$WORK/empty-home" "$WINDOWS_SYSTEM_PATH" \
             "$WINDOWS_SYSTEM32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass \
             -File "$(cygpath -m "$ROOT/scripts/no-rust-offline.ps1")" \
@@ -636,7 +677,7 @@ run_relocated() {
             "$relocated/bin/$name" 2>&1)
     fi
     status=$?
-    if [ "$TARGET" = aarch64-pc-windows-gnullvm ]; then
+    if [ -n "$EXE_SUFFIX" ]; then
         output=$(printf '%s' "$output" | tr -d '\r')
     fi
     for moved in $hidden; do
@@ -648,7 +689,7 @@ run_relocated() {
 
 selected_package() {
     local directory="$PROJECTS/$1/build/$1$EXE_SUFFIX.core" generation
-    if [ "$TARGET" = aarch64-pc-windows-gnullvm ]; then
+    if [ -n "$EXE_SUFFIX" ]; then
         generation=$(cat "$directory/current" 2>/dev/null) || return 1
         case "$generation" in '' | *[!0-9a-f]*) return 1 ;; esac
         [ "${#generation}" -eq 32 ] || return 1
@@ -765,7 +806,7 @@ write_identities() {
                 printf 'sdk %s\n' "$(lane_env xcrun --show-sdk-version 2>&1)"
                 ;;
             aarch64-unknown-linux-gnu | x86_64-unknown-linux-gnu) printf 'linux %s\n' "$(uname -r)" ;;
-            aarch64-pc-windows-gnullvm) printf 'windows %s\n' "$(uname -r)" ;;
+            aarch64-pc-windows-gnullvm | x86_64-pc-windows-msvc) printf 'windows %s\n' "$(uname -r)" ;;
         esac
         printf 'cc %s\n' "$(lane_env "$LANE_CC" --version 2>&1 | head -n 1)"
         printf 'cmake %s\n' "$(lane_env cmake --version 2>&1 | head -n 1)"
@@ -781,7 +822,10 @@ write_identities() {
         fi
         generation=$(cat "$SOURCE/.nupp/core-cli/current" 2>/dev/null)
         printf 'compiler %s\n' "$generation"
-        printf 'compiler-runtime %s\n' "$(digest_stdin < "$SOURCE/.nupp/core-cli/$generation/runtime$EXE_SUFFIX" 2>/dev/null)"
+        runtime="$SOURCE/.nupp/core-cli/$generation/runtime$EXE_SUFFIX"
+        if [ -f "$runtime" ]; then
+            printf 'compiler-runtime %s\n' "$(digest_stdin < "$runtime")"
+        fi
         find "$SOURCE/.nupp-cache/toolchain/c-libraries" -name identity 2>/dev/null | LC_ALL=C sort \
             | while IFS= read -r identity; do
                 component=${identity%/identity}
@@ -814,8 +858,8 @@ run_lane() {
     EXE_SUFFIX= LANE_CC=cc
     case "$TARGET" in
         aarch64-apple-darwin | aarch64-unknown-linux-gnu | x86_64-unknown-linux-gnu) ;;
-        aarch64-pc-windows-gnullvm) EXE_SUFFIX=.exe LANE_CC=clang ;;
-        *) die "the no-Rust lane supports macOS ARM64, Linux ARM64 and x64, and Windows ARM64" ;;
+        aarch64-pc-windows-gnullvm | x86_64-pc-windows-msvc) EXE_SUFFIX=.exe LANE_CC=clang ;;
+        *) die "the no-Rust lane supports macOS ARM64, Linux ARM64 and x64, and Windows ARM64 and x64" ;;
     esac
     [ "$(sh "$ROOT/scripts/stage0-runtime")" = core ] \
         || die "this host does not use the native core"
@@ -854,7 +898,7 @@ run_lane() {
     git -C "$SOURCE" checkout --quiet --detach "$revision" || die "cannot check out $revision"
 
     install_shims "$WORK/shims" "$RECORD"
-    if [ "$TARGET" = aarch64-pc-windows-gnullvm ]; then
+    if [ -n "$EXE_SUFFIX" ]; then
         install_windows_refusals || die "the Windows Rust shim could not record its refusal"
     fi
     write_consumer "$PROJECTS/neighbor" "$RECORD"
