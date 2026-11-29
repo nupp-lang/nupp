@@ -257,6 +257,7 @@ scopes.tracebacktest = "component"
 scopes.resultliststest = "integration"
 scopes.handlerordertest = "integration"
 scopes.luaparitytest = "integration"
+scopes.snapshotresourcetest = "integration"
 scopes.unsignedtexttest = "integration"
 scopes.bigbackingstest = "integration"
 scopes.testcachetest = "integration"
@@ -852,42 +853,77 @@ local function requires(runtime, reason, names)
     end
 end
 
-requires("vm", "the VM's image cache, call contracts and standard-root loader", [[
+requires(
+    "vm",
+    "the VM's image cache, call contracts and standard-root loader",
+    [[
 vmimagecachetest vmpredicatecalltest vmsimdbindingtest vmstandardrootloadertest
-]])
-requires("vm", "the Rust VM's CLIF glue (`scripts/vm-cli glue`) and linked runtimes", [[
+]]
+)
+requires(
+    "vm",
+    "the Rust VM's CLIF glue (`scripts/vm-cli glue`) and linked runtimes",
+    [[
 nativeclosurestest nativegraphcliftest nativeheaptest nativejittest nativelowerscalarhelpertest nativelowertest
 nativeruntimetest nativestringstest
-]])
-requires("vm", "the Rust VM's bootstrap seed and the image format it executes (`scripts/bootstrap-seed`)", [[
+]]
+)
+requires(
+    "vm",
+    "the Rust VM's bootstrap seed and the image format it executes (`scripts/bootstrap-seed`)",
+    [[
 rustabitest
-]])
-requires("vm", "a Markdown renderer loaded from NUPP_MARKDOWN_LIBRARY, where the core links its own", [[
+]]
+)
+requires(
+    "vm",
+    "a Markdown renderer loaded from NUPP_MARKDOWN_LIBRARY, where the core links its own",
+    [[
 doctest/htmlSiteNeedsTheCheckoutRenderer
-]])
-requires("vm", "an instruction budget that stops a running chunk, which the core has no hook for", [[
+]]
+)
+requires(
+    "vm",
+    "an instruction budget that stops a running chunk, which the core has no hook for",
+    [[
 templatemanifesttest/aTemplateThatLoopsIsRefusedRatherThanWaitedFor
-]])
-requires("vm", "foreign calls into a project's own C libraries, which the core does not make yet", [[
+]]
+)
+requires(
+    "vm",
+    "foreign calls into a project's own C libraries, which the core does not make yet",
+    [[
 projectnativetest/logicalLibrariesTravelWithVmBinariesAndSurviveBothCaches
-]])
-requires("vm", "the VM binary's test-build stub, refreshed on every build", [[
+]]
+)
+requires(
+    "vm",
+    "the VM binary's test-build stub, refreshed on every build",
+    [[
 projecttestcommandtest/completedTestBuildRefreshesNativeInputsAndRejectsChangesDuringBuild
-]])
+]]
+)
 requires("vm", "LuaJIT's ffi module", [[
 bytestest
 ]])
 requires("vm", "a Cargo crate built as a dependency", [[
 projectcargotest
 ]])
-requires("vm", "programs loaded through the VM's image loader (`__nupp_load_image`)", [[
+requires(
+    "vm",
+    "programs loaded through the VM's image loader (`__nupp_load_image`)",
+    [[
 builtinextensiontest
 cliargtest/theTypedFacadeKeepsProvidersAliasesAndShadowing
-]])
+]]
+)
 requires("vm", "an embedded VM host with no argument table", [[
 cliargtest/embeddedHostsGetAnEmptyArgumentTable
 ]])
-requires("vm", "the VM project loader's package loaders and carried implementations", [[
+requires(
+    "vm",
+    "the VM project loader's package loaders and carried implementations",
+    [[
 runtimetest/carriedImplementationsFollowProjectPreloadAndCompiledModules
 runtimetest/cliRunRefusesALuaDependencyThatBreaksItsContract
 runtimetest/declinesRequiresIssuedWhileCompiling
@@ -896,84 +932,149 @@ runtimetest/loadsLjppFromProjectRoots
 runtimetest/loadsUncompiledCarriedImplementationsOnce
 runtimetest/preservesPreloadAndPlainLuaLoaders
 runtimetest/preservesRequireCycleErrors
-]])
-requires("vm", "a LuaJIT process restoring the prelude cache", [[
+]]
+)
+requires(
+    "vm",
+    "a LuaJIT process restoring the prelude cache",
+    [[
 preludecachetest/aStoredPreludeFromAnotherIdentityIsNotRestored
 preludecachetest/aStoredPreludeIsNotRestoredOverAnotherIdentity
 preludecachetest/theNextCommandReadsWhatThisOneWrote
-]])
-requires("vm", "the VM's frozen provider tables and their standard-table projection", [[
+]]
+)
+requires(
+    "vm",
+    "the VM's frozen provider tables and their standard-table projection",
+    [[
 spirepresentationtest/canonicalStorageBindingRetainsTheFrozenProviderAndOperations
 spirepresentationtest/nativeAllocationConsumersUseCanonicalProviderOperations
-]])
-requires("vm", "a LuaJIT process resolving Lunajson", [[
+]]
+)
+requires(
+    "vm",
+    "a LuaJIT process resolving Lunajson",
+    [[
 jsonfacadedefaulttest/anOrdinaryJsonRequireLoadsLunajsonAndNoAotDecoder
-]])
-requires("vm", "the trace JIT sinking an emission's argument packs", [[
+]]
+)
+requires(
+    "vm",
+    "the trace JIT sinking an emission's argument packs",
+    [[
 eventstest/warmEmissionOfARecordEventAllocatesNothing
 eventstest/warmEmissionOfAStructEventAllocatesNothing
-]])
-requires("vm", "LuaJIT's string.buffer serialization, serde's binary codec", [[
+]]
+)
+requires(
+    "vm",
+    "LuaJIT's string.buffer serialization, serde's binary codec",
+    [[
 serdebindingcontracttest/ordinaryProgramsNeedNoMappingTablesOrPreparation
 serdedocumentcontracttest/nativePersistenceKeepsExactTreesAndRestoresStoresTransactionally
-]])
-requires("vm", "a VM image loader or the VM-built compiler tree", [[
+]]
+)
+requires(
+    "vm",
+    "a VM image loader or the VM-built compiler tree",
+    [[
 apishortnamestest/lowercaseBuilderFunctionsAndLenKeepRuntimeValues
 publicclitest/derivedMetadataNamesInterfacesStably
 publicclitest/primitiveLoadingDoesNotPullInHigherLayers
-]])
+]]
+)
 requires("vm", "LuaJIT's browser storage path", [[
 bufferapitest/browserLuaJitUsesTheSamePrivateStorage
 ]])
-requires("vm", "the VM's build tooling: its build-step store, scripts/vm-cli and the bootstrap image loader", [[
+requires(
+    "vm",
+    "the VM's build tooling: its build-step store, scripts/vm-cli and the bootstrap image loader",
+    [[
 vmbuildstepstest vmclibuildtest
 bootstrapresourcestest/currentNamespaceReaderPreservesPrivatePackageBoundaries
-]])
-requires("vm", "the VM runner's job and worker hooks", [[
+]]
+)
+requires(
+    "vm",
+    "the VM runner's job and worker hooks",
+    [[
 runnertest/windowsShellUsesArgumentVectorsForNativePipes
 runnertest/workerDurationsIgnoreWallClockAdjustments
 runnertest/workerJobsRefillTheCanonicalArgvBetweenRuns
-]])
-requires("vm", "`nupp run --watch`, which patches a running VM program", [[
+]]
+)
+requires(
+    "vm",
+    "`nupp run --watch`, which patches a running VM program",
+    [[
 hotreloadtest/cliWatchCommitsAndKeepsTheLastGoodGeneration
 hotreloadtest/cliWatchPatchesUnderARunningLoop
 hotreloadtest/cliWatchRequiresRestartForMappedNativeReplacement
-]])
-requires("vm", "a comptime materialization's closure, which the core's graph does not lower yet", [[
+]]
+)
+requires(
+    "vm",
+    "a comptime materialization's closure, which the core's graph does not lower yet",
+    [[
 comptimetest/materializesAFactoryWithOrdinaryRuntimeInputs
-]])
-requires("vm", "a blueprint a witness of another module's record gives it where it is used", [[
+]]
+)
+requires(
+    "vm",
+    "a blueprint a witness of another module's record gives it where it is used",
+    [[
 projectmaterializationtest/cachedProducersRetainNestedRuntimeTypeWitnesses
 projectmaterializationtest/foreignWitnessesSurviveCollectionBetweenModuleLoads
-]])
-requires("vm", "the VM's buffer state fields (`_native`, `_data`) read from Lua; the core's buffer state is a record without them", [[
+]]
+)
+requires(
+    "vm",
+    "the VM's buffer state fields (`_native`, `_data`) read from Lua; the core's buffer state is a record without them",
+    [[
 stdlibtest/closedBufferReleasesItsAllocationWhileMetadataSurvives
-]])
-requires("vm", "a module required again after its package.loaded entry is cleared; the core starts an image module once and keeps no package.loaded entry for it", [[
+]]
+)
+requires(
+    "vm",
+    "a module required again after its package.loaded entry is cleared; the core starts an image module once and keeps no package.loaded entry for it",
+    [[
 stdlibtest/theJsonModuleLoadsItsNuppProviderOnRequire
-]])
-requires("vm", "a cdef function's out parameters: the core's foreign call has no out-pointer kind and answers one value", [[
+]]
+)
+requires(
+    "vm",
+    "a cdef function's out parameters: the core's foreign call has no out-pointer kind and answers one value",
+    [[
 ownershiptest/cdefOwnedOutputsBecomeLuaReturns
-]])
+]]
+)
 requires("core", "the GPU providers, which bind their libraries only on the core", [[
 gpudevicetest
 ]])
-requires("core", "table.pack, warn, load's environment, the failing frame under a handler and unsigned text, which only the core has", [[
+requires(
+    "core",
+    "table.pack, warn, load's environment, the failing frame under a handler and unsigned text, which only the core has",
+    [[
 handlerordertest/theHandlerSeesTheFailingFrame
 luaparitytest/aChunkGivenAnEnvironmentReadsAndWritesOnlyIt
 luaparitytest/aLibraryFunctionAnsweringNothingGivesNoValues
 luaparitytest/tablePackCountsItsValuesNilsIncluded
 luaparitytest/tableUnpackGivesItsRange
 unsignedtexttest
-]])
+]]
+)
 requires("core", "worker threads in the core's C bridge (native/corebridge/worker.h)", [[
 bundlethreadtest
 ]])
 requires("core", "serde.yaml's libyaml codec, which writes through the core's C bridge", [[
 yamlbindingtest
 ]])
-requires("core", "a compiler that runs with no Rust toolchain, which the VM, built by Cargo, is not", [[
+requires(
+    "core",
+    "a compiler that runs with no Rust toolchain, which the VM, built by Cargo, is not",
+    [[
 norusttoolchaintest/nuppRunsBesideACrateWithoutTouchingRust
-]])
+]]
+)
 
 return groups, {scopes = scopes, packages = packages, runtimes = runtimes}

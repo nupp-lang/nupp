@@ -34,6 +34,7 @@ local HOST_MODULES: {
     ["nupp.compiler.nativehash"] = true,
     ["nupp.compiler.nativecdecl"] = true,
     ["nupp.vm.files"] = true,
+    ["nupp.vm.snapshot"] = true,
     ["nupp.vm.net"] = true,
     ["nupp.vm.http"] = true,
     ["nupp.vm.uri"] = true,
@@ -610,7 +611,7 @@ end
 --- lane runtime a chunk the core compiles calls by name
 --- (nupp.compiler.vm.scalarlanes).
 project.ROOT_EXTRAS = "nupp.compiler.hostservices,nupp.compiler.fs,nupp.compiler.project.projectconfig,"
-    .. "nupp.runtime.standardos,"
+    .. "nupp.runtime.standardos,nupp.vm.snapshot,"
     .. "nupp.compiler.project.store,nupp.compiler.project.fingerprint,nupp.compiler.hash,"
     .. "nupp.compiler.project.preludecache,nupp.runtime.provider.nativeprocess,"
     .. "nupp.runtime.provider.nativefiles,nupp.runtime.provider.nativegpu,nupp.runtime.provider.nativehost,"
