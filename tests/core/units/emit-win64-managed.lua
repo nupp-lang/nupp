@@ -9,15 +9,17 @@ for _ in pairs(generated.entries) do
     count = count + 1
 end
 assert(count == 12, "Win64 startup entry count changed")
-assert(#generated.imports == 20, "Win64 startup import count changed")
-local detach = {nupp_http_scope_detach = false, nuppnetdetach = false}
+assert(#generated.imports == 25, "Win64 startup import count changed")
+local required = {nupp_http_scope_detach = false, nuppnetdetach = false, calloc = false, getenv = false, write = false}
 for _, import in ipairs(generated.imports) do
     local name = import.name:match("[^%z]+$")
-    if detach[name] ~= nil then
-        detach[name] = true
+    if required[name] ~= nil then
+        required[name] = true
     end
 end
-assert(detach.nupp_http_scope_detach and detach.nuppnetdetach, "Win64 startup is missing a scope detach import")
+for name, present in pairs(required) do
+    assert(present, "Win64 startup import missing: " .. name)
+end
 
 local function write(file, text)
     local output = assert(io.open(out .. "/" .. file, "wb"))

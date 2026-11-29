@@ -3809,6 +3809,7 @@ export function buildWin64Startup(): any
     local requested, permitted = {}, {}
     for _, name in ipairs({
         "nupp.runtime.core.guestscope",
+        "nupp.runtime.core.gcstats",
         "nupp.runtime.vm.arena",
         "nupp.runtime.vm.heap",
         "nupp.runtime.vm.values",
@@ -3845,6 +3846,9 @@ export function buildWin64Startup(): any
         "nupp.runtime.core.coretables",
         "nupp.runtime.vm.valuearray",
         "nupp.runtime.core.guestcatalog",
+        "nupp.runtime.core.chunkadmission",
+        "nupp.runtime.core.chunkopcodes",
+        "nupp.runtime.core.librarylayouts",
         "nupp.runtime.core.frames",
         "nupp.runtime.core.arena",
         "nupp.runtime.core.guestentry",
