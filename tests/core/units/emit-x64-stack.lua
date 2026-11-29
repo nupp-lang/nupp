@@ -88,6 +88,16 @@ block0(v0:f32):
 }
 ]]
     ):format(entrySignature, signature, import, entryParameters, call, table.concat(operands, ", "))
+elseif arg[3] == "collector" then
+    source = [[
+function %nupp_x64_collector() -> i64 tail {
+    sig0 = () -> i64 system_v
+    fn0 = %unlinked_collector sig0
+block0:
+    v0 = call fn0()
+    return v0
+}
+]]
 elseif arg[3] == "atomic" then
     source = [[
 function %nupp_x64_atomic_load(i64, i64) -> i64 tail {
@@ -312,7 +322,7 @@ for _, fn in ipairs(functions) do
     local imports = fn.importNames
     if arg[3] == "variadic" then
         fn.signatures[1].fixed = 2
-    elseif arg[3] == "atomic" then
+    elseif arg[3] == "atomic" or arg[3] == "collector" then
         imports = {fn.importNames[1]}
         fn.importNames[1] = "routine\0" .. assert(imports[1]:match("^unlinked_(%w+)$"))
     end
