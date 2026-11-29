@@ -1,0 +1,190 @@
+module nupp.core.guestlayout
+
+local targetLayout = require("nupp.compiler.targetlayout")
+local opcodes = require("nupp.compiler.vm.opcodes")
+local context = require("nupp.runtime.core.context")
+local WORKER_ENTRY = require("nupp.compiler.vm.graphcalls").WORKER_ENTRY
+
+local function align(value: integer): integer
+    return (value + 15) & -16
+end
+
+-- The most bytes of frames an entry's stack may reach: its catalog's frame
+-- depth (at most coregraphexecutable.depthbound) times its largest frame.
+local POOL_BOUND: integer = 536870912
+-- The most bytes of a mapped pool, the first chunk of an initializer's
+-- stack, unless its largest frame needs more: a stack that recurses deeper
+-- grows in chunks of its own (`stacks`).
+local FIRST_POOL: integer = 262144
+
+export type Plan = {
+    layouts: {[string]: any},
+    moduleCount: integer,
+    lazy: boolean,
+    slots: integer,
+    workerOrdinal: integer?,
+    mappedStorage: boolean,
+    mappedPool: boolean,
+    descriptorLayout: any,
+    storageBytes: integer,
+    maximumFrame: integer,
+    poolBytes: integer,
+    firstBytes: integer,
+    contextBytes: integer,
+    worldOffset: integer,
+    bindingOffset: integer,
+    storageOffset: integer,
+    dispatchOffset: integer,
+    poolOffset: integer,
+    servicesOffset: integer,
+    servicesBytes: integer,
+    spillOffset: integer
+}
+
+-- The entry's mapped and scratch extents. Every runtime record comes from
+-- the checked scopes of the build target.
+export function plan(source: any, scratchBytes: integer, target: string): Plan
+    assert(
+        scratchBytes == 65536 or scratchBytes == 131072 or scratchBytes == 1048576,
+        "explicit guest scratch capacity"
+    )
+    local layouts: {[string]: any} = {}
+    for _, request in ipairs({
+        {"Binding", "guestentry"},
+        {"Storage", "guestentry"},
+        {"Catalog", "guestcatalog"},
+        {"Descriptor", "guestcatalog"},
+        {"DescriptorV1", "guestcatalog"},
+        {"World", "instances"},
+        {"Instance", "instances"},
+        {"Frame", "frames"},
+        {"FunctionInfo", "frames"},
+        {"WindowPlan", "frames"},
+        {"RootControl", "frames"},
+        {"State", "frames"},
+        {"Mark", "arena"},
+        {"Services", "guestscope"}
+    }) do
+        local scope = source.scopes["nupp.runtime.core." .. request[2]]
+        layouts[request[1]] = assert(targetLayout.of(assert(scope.checkedExports.types[request[1]]), target))
+    end
+    local binding = layouts.Binding
+    local stride = binding.offsets.context - binding.offsets.data
+    local width = binding.fields[1].size
+    assert(width == 8 and stride == width * 2 and binding.offsets.data == 0, "Binding pair representation")
+    assert(binding.offsets.dataBytes == width and binding.size == stride * 7, "Binding complete pair extent")
+    for index, name in ipairs({"data", "context", "world", "storage", "pool", "helper", "code"}) do
+        assert(binding.offsets[name] == (index - 1) * stride, "Binding base stride")
+        assert(binding.offsets[name .. "Bytes"] == (index - 1) * stride + width, "Binding extent stride")
+    end
+    for _, field in ipairs(binding.fields) do
+        assert(field.size == width and not field.bitWidth, "Binding word field")
+    end
+    local executable = source.executable
+    local moduleCount = #executable.initializers
+    -- From v8 only the entry module runs; the others run as it requires
+    -- them, so one context, binding and storage serve.
+    local lazy = (executable.version as integer) >= 8
+    local slots = lazy and 1 or moduleCount
+    -- A program that can start workers carries the worker entry, whose
+    -- ordinal a worker's instance starts instead of the entry's.
+    local workerOrdinal: integer? = nil
+    if lazy then
+        for index, module in ipairs(executable.semantic.modules) do
+            if module.name == WORKER_ENTRY then
+                workerOrdinal = index - 1
+            end
+        end
+    end
+    assert(
+        moduleCount >= 1
+        and moduleCount <= (lazy and 65536 or 3)
+        and executable.initializers[moduleCount] == executable.entry
+    )
+    -- From v8 the entry's storage, which grows with the program's functions,
+    -- is mapped as the services open rather than taken from scratch.
+    local mappedStorage = lazy
+    -- From v7, which can recurse, the frame pool is mapped as the services
+    -- open too. Before it a program's pool is its exact depth, in scratch,
+    -- which the lifecycle audits read after the entry has closed.
+    local mappedPool = source.executable.semantic.schema.version >= 7
+    local descriptorLayout = source.executable.semantic.schema.version >= 3 and layouts.Descriptor
+        or moduleCount == 1 and layouts.DescriptorV1
+        or layouts.Descriptor
+    local catalogOffset = align(layouts.Storage.size)
+    local catalogBytes = layouts.Catalog.size + #executable.functions * (
+        layouts.FunctionInfo.size + layouts.WindowPlan.size
+    )
+    local storageBytes = align(
+        (catalogOffset + catalogBytes) as integer
+    ) + (executable.instanceCapacity as integer) * (layouts.Instance.size as integer)
+    local maximumFrame: integer = 0
+    for _, fn in ipairs(executable.functions) do
+        maximumFrame = math.max(
+            maximumFrame,
+            align((align(layouts.Frame.size) + (fn.valueCount as integer) * 8) as integer)
+        ) as integer
+    end
+    -- The frames as deep as the catalog lets calls nest. A mapped pool is
+    -- that much or FIRST_POOL, whichever is less, and its stack grows past
+    -- it only as deep as the program's calls reach.
+    local poolBytes = (executable.frameDepth as integer) * maximumFrame
+    assert(poolBytes > 0 and poolBytes <= (mappedPool and POOL_BOUND or 1048576), "guest frame pool bound")
+    local firstBytes = math.min(poolBytes, math.max(FIRST_POOL, maximumFrame)) as integer
+    local contextBytes = align(context.SIZE)
+    local worldOffset = align(contextBytes * slots)
+    local bindingOffset = align((worldOffset + layouts.World.size) as integer)
+    local storageOffset = align((bindingOffset + slots * layouts.Binding.size) as integer)
+    local dispatchOffset = align((storageOffset + (mappedStorage and 0 or slots * storageBytes)) as integer)
+    local poolOffset = align(dispatchOffset + 256 * 8)
+    -- The entry's services (page ledger, scope, heap handle): see guestscope.
+    local servicesOffset = align((poolOffset + (mappedPool and 0 or poolBytes)) as integer)
+    local servicesBytes: integer = 12288
+    local spillOffset = align(servicesOffset + servicesBytes)
+    assert(spillOffset < scratchBytes, "guest entry metadata/pool exceeds scratch")
+
+    return {
+        layouts = layouts,
+        moduleCount = moduleCount,
+        lazy = lazy,
+        slots = slots,
+        workerOrdinal = workerOrdinal,
+        mappedStorage = mappedStorage,
+        mappedPool = mappedPool,
+        descriptorLayout = descriptorLayout,
+        storageBytes = storageBytes,
+        maximumFrame = maximumFrame,
+        poolBytes = poolBytes,
+        firstBytes = firstBytes,
+        contextBytes = contextBytes,
+        worldOffset = worldOffset,
+        bindingOffset = bindingOffset,
+        storageOffset = storageOffset,
+        dispatchOffset = dispatchOffset,
+        poolOffset = poolOffset,
+        servicesOffset = servicesOffset,
+        servicesBytes = servicesBytes,
+        spillOffset = spillOffset
+    }
+end
+
+-- The invalid entry fills slots for opcodes this runtime does not carry.
+export function dispatch(byName: {[string]: integer}): {integer}
+    local dispatch = {}
+    for index = 1, 256 do
+        dispatch[index] = assert(byName.Invalid)
+    end
+    for index, name in ipairs(opcodes.names()) do
+        if byName[name] then
+            assert(index <= 256)
+            dispatch[index] = byName[name]
+        end
+    end
+    for name, id in pairs(require("nupp.compiler.vm.corebytecode").coreOnly()) do
+        if byName[name] then
+            dispatch[id + 1] = byName[name]
+        end
+    end
+
+    return dispatch
+end
