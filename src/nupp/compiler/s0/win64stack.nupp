@@ -439,6 +439,8 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
         end
     end
 
+    -- The catalog validates every dispatch target on a four-byte boundary.
+    line(".p2align 2")
     line(".globl " .. symbol)
     if systemV then
         line(".type " .. symbol .. ",@function")
