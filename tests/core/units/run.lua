@@ -5,6 +5,7 @@
 --   cd tests/core/units && NUPP_COMPILER_ROOT=$PWD/../../.. ../../../bin/nupp run run.lua [normal|spill|all] [UNIT...]
 --
 -- `run.lua generate` rewrites the generated runtime files from their generators.
+-- `run.lua emit-x64 TARGET OUTPUT` writes the checked runtime for the assembler.
 --
 -- NUPP_CORE_BRIDGE selects a prebuilt bridge; otherwise scripts/core-bridge
 -- builds one.
@@ -39,6 +40,21 @@ local function write(path, bytes)
     local file = assert(io.open(path, "wb"))
     file:write(bytes)
     file:close()
+end
+
+if arg[1] == "emit-x64" then
+    local target = assert(arg[2], "compiler target required")
+    local output = assert(arg[3], "output directory required")
+    local assembly = assert(io.open(output .. "/runtime.s", "wb"))
+    local links = require("nupp.core.x64runtime").emit(ROOT, target, function(text)
+        local written, why = assembly:write(text)
+        if not written then
+            error(why, 0)
+        end
+    end)
+    assert(assembly:close())
+    write(output .. "/links.json", require("serde.json").encodevalue(links))
+    return
 end
 
 local function read(path)

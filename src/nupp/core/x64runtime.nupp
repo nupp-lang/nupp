@@ -1,0 +1,113 @@
+module nupp.core.x64runtime
+
+-- Emits the checked guest runtime for the platform assembler. The platform
+-- link supplies the C bridge imports and the entry wrapper.
+local guestbuild = require("nupp.core.guestbuild")
+local cleanup = require("nupp.compiler.vm.nativecleanup")
+local lower = require("nupp.compiler.vm.lower")
+local nativegraph = require("nupp.compiler.vm.nativegraph")
+local nativeos = require("nupp.compiler.vm.nativeos")
+local service = require("nupp.compiler.vm.nativeservice")
+local unit = require("nupp.compiler.vm.nativeunit")
+local machine = require("nupp.compiler.s0.nativegraph")
+local selector = require("nupp.compiler.s0.win64stack")
+
+const LINUX = "x86_64-unknown-linux-gnu"
+const WINDOWS = "x86_64-pc-windows-msvc"
+
+export type Import = {
+    name: string,
+    symbol: string
+}
+export type Runtime = {
+    functions: {string},
+    symbols: {[string]: string},
+    imports: {Import},
+    slots: {integer}
+}
+
+export function emit(root: string, target: string, write: function(string): nil): Runtime
+    assert(target == LINUX or target == WINDOWS, "unsupported x64 runtime target")
+    local systemV = target == LINUX
+    local fixtures, roots, handlers = guestbuild.runtimeUnits(root, false)
+    local built = service.buildUnits(fixtures, roots, handlers, target)
+    local context = built.session.module("nupp.runtime.core.context")
+    local scoped = cleanup.profile(nativegraph)
+    local names: {string} = {}
+    local resolved: {[string]: any} = {}
+    for _, owner in ipairs(service.owners(built.catalog)) do
+        assert(unit.ownerContext(owner).target == target, "x64 runtime owner target differs")
+        local name = (owner.scope.name .. "." .. owner.name) as string
+        owner.nativeABI = handlers[name] and "handler" or "leaf"
+        local options = service.options(built.catalog, owner)
+        local profile = service.needsCleanup(service.signature(owner, options)) and scoped or nativegraph
+        resolved[name] = {graph = lower.functionGraph(owner, options, profile), owner = owner}
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    local symbols: {[string]: string} = {}
+    for index, name in ipairs(names) do
+        symbols[name] = "nupp_x64_guest_" .. index
+    end
+    for _, entry in ipairs(roots) do
+        local name = (entry[1] .. "." .. entry[2]) as string
+        assert(symbols[name], "x64 runtime root is missing: " .. name)
+        symbols[name] = "nupp_x64_" .. assert(entry[1]:match("[^.]+$")) .. "_" .. entry[2]
+    end
+
+    local imported: {[string]: string} = {}
+    local imports: {Import} = {}
+    local usedSlots: {[integer]: boolean} = {}
+    write(".intel_syntax noprefix\n.text\n")
+    for _, name in ipairs(names) do
+        local item = resolved[name]
+        local result = machine.compilerGraph(
+            item.graph,
+            item.owner.name,
+            item.owner,
+            resolved,
+            handlers[name] and context or nil,
+            target
+        )
+        local links: {string} = {}
+        for index, symbol in ipairs(result.machine.importNames) do
+            if result.callees[symbol] then
+                links[index] = assert(symbols[symbol], "x64 runtime callee is missing: " .. symbol)
+            elseif result.osImports[symbol] then
+                local slot = nativeos.slot(result.osImports[symbol], item.owner)
+                links[index] = "nupp_x64_os_slot_" .. slot
+                usedSlots[slot] = true
+            elseif symbol == "routine\0atomicload"
+                or symbol == "routine\0atomiccas"
+                or symbol == "routine\0collector"
+            then
+                -- The selector emits these routines inline. A relocation to this
+                -- symbol must fail to link.
+                links[index] = "nupp_inline_atomic_must_not_link"
+            else
+                assert(symbol:sub(1, 8) == "foreign\0" or symbol:sub(1, 8) == "routine\0", symbol)
+                if imported[symbol] == nil then
+                    local label = "nupp_x64_pending_foreign_" .. (#imports + 1)
+                    imports[#imports + 1] = {name = symbol, symbol = label}
+                    imported[symbol] = label
+                end
+                links[index] = assert(imported[symbol])
+            end
+        end
+        local ok, assembly = pcall(selector.select, result.machine, assert(symbols[name]), links, systemV)
+        if not ok then
+            error(target .. " " .. name .. ": " .. tostring(assembly), 0)
+        end
+        write(assembly as string)
+    end
+    if systemV then
+        write('.section .note.GNU-stack,"",@progbits\n')
+    end
+    local slots: {integer} = {}
+    for slot in pairs(usedSlots) do
+        slots[#slots + 1] = slot
+    end
+    table.sort(slots)
+
+    return {functions = names, symbols = symbols, imports = imports, slots = slots}
+end
