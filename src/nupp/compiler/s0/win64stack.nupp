@@ -134,8 +134,9 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
     local callArguments: {[integer]: Arguments} = {}
     for at, op in ipairs(f.op) do
         assert(f.result2[at] == 0, "Win64 startup: multiple results")
-        if op == ir.OP_CALL or op == ir.OP_CALL_INDIRECT then
-            local indirect = op == ir.OP_CALL_INDIRECT
+        local tail = op == ir.OP_RETURN_CALL or op == ir.OP_RETURN_CALL_INDIRECT
+        if tail or op == ir.OP_CALL or op == ir.OP_CALL_INDIRECT then
+            local indirect = op == ir.OP_CALL_INDIRECT or op == ir.OP_RETURN_CALL_INDIRECT
             local signatureIndex = indirect and f.aux[at] or f.importSignatures[f.aux[at]]
             local signature = f.signatures[signatureIndex]
             assert(
@@ -148,7 +149,19 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
             callSignatures[at] = signatureIndex
             local layout = callArguments[signatureIndex] or arguments(signature.params, systemV)
             callArguments[signatureIndex] = layout
-            outgoing = math.max(outgoing, layout.stackBytes)
+            if tail then
+                assert(signature.convention == ir.INTERNAL, "x64 stack: tail call requires the internal convention")
+                assert(
+                    f.result[at] == 0 and signature.results[1] == f.signature.results[1],
+                    "x64 stack: tail result kind"
+                )
+                assert(
+                    layout.stackBytes <= incoming.stackBytes,
+                    "x64 stack: tail call exceeds incoming stack arguments"
+                )
+            else
+                outgoing = math.max(outgoing, layout.stackBytes)
+            end
         end
     end
     local frame = align(edgeStorage + edgeWords * WORD_BYTES + outgoing + home, 16)
@@ -295,6 +308,21 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
             save(f.params[f.firstParam[block] + index - 1])
         end
         emit("jmp .L" .. symbol .. "_" .. tostring(block))
+    end
+
+    local function epilogue(transfer: string): nil
+        if systemV then
+            emit(".cfi_remember_state")
+            emit("leave")
+            emit(".cfi_def_cfa rsp,8")
+            emit(".cfi_restore rbp")
+            emit(transfer)
+            emit(".cfi_restore_state")
+        else
+            emit("add rsp," .. tostring(frame))
+            emit("pop rbp")
+            emit(transfer)
+        end
     end
 
     line(".globl " .. symbol)
@@ -546,7 +574,8 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
             elseif signatureIndex then
                 local signature = f.signatures[signatureIndex]
                 local layout = assert(callArguments[signatureIndex], "x64 stack: missing argument layout")
-                local indirect = op == ir.OP_CALL_INDIRECT
+                local tail = op == ir.OP_RETURN_CALL or op == ir.OP_RETURN_CALL_INDIRECT
+                local indirect = op == ir.OP_CALL_INDIRECT or op == ir.OP_RETURN_CALL_INDIRECT
                 local argument = indirect and first + 1 or first
                 for index, kind in ipairs(signature.params) do
                     local value = f.args[argument + index - 1]
@@ -555,7 +584,9 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
                     if not reg then
                         load(value, "rax")
                         local offset = assert(layout.offsets[index], "x64 stack: missing outgoing argument")
-                        emit("mov [rsp+" .. tostring(home + offset) .. "],rax")
+                        local stack = tail and "rbp+" .. tostring(16 + home + offset)
+                            or "rsp+" .. tostring(home + offset)
+                        emit("mov [" .. stack .. "],rax")
                     elseif floatBits then
                         load(value, "rax")
                         writeFloat(reg, floatBits)
@@ -563,7 +594,15 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
                         load(value, reg)
                     end
                 end
-                if indirect then
+                if tail then
+                    if indirect then
+                        load(x, "rax")
+                    else
+                        emit("lea rax,[rip+" .. assert(imports[aux], "x64 stack: tail target is missing") .. "]")
+                    end
+                    -- Win64's unwinder recognizes REX.W on a tail jump.
+                    epilogue(systemV and "jmp rax" or "rex64 jmp rax")
+                elseif indirect then
                     load(x, "r11")
                     emit("call r11")
                 else
@@ -594,18 +633,7 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
                         writeFloat("xmm0", floatBits)
                     end
                 end
-                if systemV then
-                    emit(".cfi_remember_state")
-                    emit("leave")
-                    emit(".cfi_def_cfa rsp,8")
-                    emit(".cfi_restore rbp")
-                    emit("ret")
-                    emit(".cfi_restore_state")
-                else
-                    emit("add rsp," .. tostring(frame))
-                    emit("pop rbp")
-                    emit("ret")
-                end
+                epilogue("ret")
             else
                 error("Win64 startup: unsupported operation " .. ir.opNames[op], 0)
             end

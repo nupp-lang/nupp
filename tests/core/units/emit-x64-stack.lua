@@ -170,6 +170,46 @@ block0(v0:%s):
     conversion("fpromote", "f32", "f64")
     conversion("fdemote", "f64", "f32")
     source = table.concat(functions, "\n")
+elseif arg[3] == "tail" then
+    local function tail(name, indirect)
+        local arguments = "v0, v16, v17, v4, v5, v6, v7, v3, v8"
+        local target = indirect and "return_call_indirect sig0, v0" or "return_call fn0"
+        local import = indirect and "" or "    fn0 = %" .. name .. " sig0\n"
+
+        return (
+            [[
+function %%%s(i64, i64, i64, i64, i64, i64, i64, i64, f64) -> i64 tail {
+    sig0 = (i64, i64, i64, i64, i64, i64, i64, i64, f64) -> i64 tail
+%sblock0(v0:i64, v1:i64, v2:i64, v3:i64, v4:i64, v5:i64, v6:i64, v7:i64, v8:f64):
+    v9 = iconst.i64 0
+    v10 = icmp eq v1, v9
+    brif v10, block1(), block2()
+block1:
+    v13 = bitcast.i64 v8
+    v14 = bxor.i64 v13, v2
+    return v14
+block2:
+    v15 = iconst.i64 1
+    v16 = isub.i64 v1, v15
+    v17 = iadd.i64 v2, v3
+    %s(%s)
+}]]
+        ):format(name, import, target, arguments)
+    end
+
+    source = tail("nupp_x64_tail_direct", false) .. "\n" .. tail("nupp_x64_tail_indirect", true)
+elseif arg[3] == "tail-overflow" then
+    source = [[
+function %nupp_x64_tail_overflow(i64) -> i64 tail {
+    sig0 = (i64, i64, i64, i64, i64, i64, i64, i64) -> i64 tail
+    fn0 = %nupp_x64_tail_wide sig0
+block0(v0:i64):
+    return_call fn0(v0, v0, v0, v0, v0, v0, v0, v0)
+}
+function %nupp_x64_tail_wide(i64, i64, i64, i64, i64, i64, i64, i64) -> i64 tail {
+block0(v0:i64, v1:i64, v2:i64, v3:i64, v4:i64, v5:i64, v6:i64, v7:i64):
+    return v0
+}]]
 else
     assert(arg[3] == nil, "unexpected x64 stack fixture")
 end
