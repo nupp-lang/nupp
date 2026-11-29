@@ -402,7 +402,11 @@ second_stage() {
 anchored_build() {
     anchor=$1 pin=$2
     build_with "$anchor/runtime" "$anchor/compiler.bundle" || return 1
-    if "$anchor/runtime" --catalog-runtime > /dev/null 2>&1; then
+    stage=$(selected)
+    # The first build from an older runtime still carries machine code. When
+    # it installs a catalog runtime, rebuild with it to emit a portable bundle.
+    if "$anchor/runtime" --catalog-runtime > /dev/null 2>&1 ||
+        ! "$stage/runtime" --catalog-runtime > /dev/null 2>&1; then
         [ "$(cat "$anchor/lowering" 2>/dev/null)" != "$(lowering_fingerprint)" ] || return 0
         if ! second_stage; then
             note "modules bundled into this core compiler were lowered by an older builder;" \
@@ -410,7 +414,6 @@ anchored_build() {
             return 0
         fi
     fi
-    stage=$(selected)
     remember_builder "$pin" "$stage"
     note "the compiler's lowering changed since its builder was built; building it again with itself"
     build_with "$stage/runtime" "$stage/compiler.bundle"
