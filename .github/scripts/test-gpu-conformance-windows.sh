@@ -8,5 +8,5 @@ export WGPU_BACKEND=dx12
 export NUPP_REQUIRE_GPU=1
 export NUPP_EXPECT_GPU_BACKEND=dx12
 
-# The verified seed and prebuilt WebGPU C library need no Rust installation.
+# The installed native compiler checks its provider.
 python3 .github/scripts/test-wgpu-conformance.py

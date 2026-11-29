@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Run real WebGPU conformance without compiling Rust or the compiler project."""
+"""Run real WebGPU conformance with the installed native compiler."""
 import argparse
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -20,15 +21,18 @@ def module(name, path):
     loader.exec_module(result)
     return result
 
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--receipt", type=Path, default=ROOT / "build/wgpu-conformance/receipt.json")
-    parser.add_argument("--native-core", action="store_true", help="run the installed native core compiler")
     args = parser.parse_args()
     subprocess.run([sys.executable, str(ROOT / "tests/tools/toolchain/wgpunativepintest.py")], cwd=ROOT, check=True)
     wgpu = module("wgpu_provision", ROOT / "scripts/wgpu-native")
-    bootstrap = module("bootstrap_seed", ROOT / "scripts/bootstrap-seed")
     cache = args.cache or wgpu.cache_home()
     source = os.environ.get("NUPP_HOST_SOURCE_DIR")
     offline = os.environ.get("NUPP_HOST_OFFLINE", "").lower() in {"1", "true", "yes", "on"}
@@ -37,28 +41,16 @@ def main():
     library = wgpu.provision(wgpu.host_target(), cache, Path(source) if source else None, offline)
     times["wgpuProvisionMs"] = (time.perf_counter() - start) * 1000
     start = time.perf_counter()
-    if args.native_core:
-        subprocess.run(["sh", "scripts/core-cli", "current"], cwd=ROOT, check=True)
-        store = ROOT / ".nupp/core-cli"
-        pair = store / (store / "current").read_text().strip()
-        runtime = pair / ("runtime.exe" if os.name == "nt" else "runtime")
-        env = dict(os.environ, NUPP_RUNTIME="core", NUPP_CORE_AUTO_REBUILD="0")
-        command = ["sh", str(ROOT / "bin/nupp"), "run"]
-        execution = {"runtimeSha256": bootstrap.digest(runtime),
-                     "compilerBundleSha256": bootstrap.digest(pair / "compiler.bundle"),
-                     "compiler": "installed native core"}
-        times["compilerSelectionMs"] = (time.perf_counter() - start) * 1000
-    else:
-        fetched = subprocess.run([sys.executable, str(ROOT / "scripts/bootstrap-seed"), "fetch", "--cache", str(cache)],
-                                 cwd=ROOT, check=True, text=True, stdout=subprocess.PIPE)
-        pair = Path(fetched.stdout.strip())
-        bootstrap.verify(pair)
-        env = bootstrap.execution_environment(pair, ROOT)
-        command = [str(pair / "runtime"), "exec", str(pair / "compiler.image"), "nupp.tools.vm.root", "run"]
-        execution = {"runtimeSha256": bootstrap.digest(pair / "runtime"),
-                     "imageSha256": bootstrap.digest(pair / "compiler.image"),
-                     "compiler": "verified pinned execution seed"}
-        times["compilerSeedMs"] = (time.perf_counter() - start) * 1000
+    subprocess.run(["sh", "scripts/core-cli", "current"], cwd=ROOT, check=True)
+    store = ROOT / ".nupp/core-cli"
+    pair = store / (store / "current").read_text().strip()
+    runtime = pair / ("runtime.exe" if os.name == "nt" else "runtime")
+    env = dict(os.environ, NUPP_CORE_AUTO_REBUILD="0")
+    command = ["sh", str(ROOT / "bin/nupp"), "run"]
+    execution = {"runtimeSha256": digest(runtime),
+                 "compilerBundleSha256": digest(pair / "compiler.bundle"),
+                 "compiler": "installed native core"}
+    times["compilerSelectionMs"] = (time.perf_counter() - start) * 1000
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
     output = args.receipt.parent
     probe = output / ("abi.exe" if os.name == "nt" else "abi")

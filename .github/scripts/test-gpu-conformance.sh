@@ -14,4 +14,4 @@ export NUPP_EXPECT_GPU_BACKEND=vulkan
 export NUPP_EXPECT_GPU_ADAPTER=llvmpipe
 
 # The native compiler prepared for this revision checks its provider.
-python3 .github/scripts/test-wgpu-conformance.py --native-core
+python3 .github/scripts/test-wgpu-conformance.py
