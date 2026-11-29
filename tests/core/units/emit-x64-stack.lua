@@ -170,6 +170,23 @@ block0(v0:%s):
     conversion("fpromote", "f32", "f64")
     conversion("fdemote", "f64", "f32")
     source = table.concat(functions, "\n")
+elseif arg[3] == "unary-float" then
+    local functions = {}
+    for _, kind in ipairs({"f32", "f64"}) do
+        for _, operation in ipairs({"fabs", "sqrt", "floor", "ceil"}) do
+            functions[
+                #functions + 1
+            ] = (
+                [[
+function %%nupp_x64_%s_%s(%s) -> %s tail {
+block0(v0:%s):
+    v1 = %s.%s v0
+    return v1
+}]]
+            ):format(operation, kind, kind, kind, kind, operation, kind)
+        end
+    end
+    source = table.concat(functions, "\n")
 elseif arg[3] == "tail" then
     local function tail(name, indirect)
         local arguments = "v0, v16, v17, v4, v5, v6, v7, v3, v8"

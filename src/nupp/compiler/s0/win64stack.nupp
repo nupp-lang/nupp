@@ -10,6 +10,9 @@ const FRAME_LIMIT = 16773120
 const WORD_BYTES = 8
 const MIN_DISPLACEMENT = -2147483648
 const MAX_DISPLACEMENT = 2147483647
+-- Absolute values at or above these floats have no fractional bits.
+const F32_INTEGRAL_BITS: int64 = 0x4b000000
+const F64_INTEGRAL_BITS: int64 = 0x4330000000000000LL
 local win64Arguments = {"rcx", "rdx", "r8", "r9"}
 local systemVArguments = {"rdi", "rsi", "rdx", "rcx", "r8", "r9"}
 const SYSTEMV_FLOAT_REGISTERS = 8
@@ -309,6 +312,36 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
         narrow(bits)
     end
 
+    local function roundIntegral(op: integer, source: integer, bits: integer, stem: string): nil
+        local suffix = bits == 32 and "ss" or "sd"
+        local integral = bits == 32 and F32_INTEGRAL_BITS or F64_INTEGRAL_BITS
+        local floor = op == ir.OP_FLOOR
+        load(source, "rax")
+        emit("mov r11,rax")
+        emit("btr rax," .. tostring(bits - 1))
+        emit(("movabs r10,0x%016x"):format(integral))
+        emit("cmp rax,r10")
+        emit("mov rax,r11")
+        emit("jae " .. stem .. "_done")
+        -- Every remaining input is finite and its truncated integer converts
+        -- back exactly. The comparison decides whether to step one integer.
+        writeFloat("xmm0", bits)
+        emit("cvtt" .. suffix .. "2si rax,xmm0")
+        emit("cvtsi2" .. suffix .. " xmm1,rax")
+        emit("xor r10d,r10d")
+        emit("ucomi" .. suffix .. " xmm0,xmm1")
+        emit(floor and "setb r10b" or "seta r10b")
+        emit(floor and "sub rax,r10" or "add rax,r10")
+        emit("jne " .. stem .. "_number")
+        emit(("movabs rax,0x%016x"):format(1 << (bits - 1)))
+        emit("and rax,r11")
+        emit("jmp " .. stem .. "_done")
+        line(stem .. "_number:")
+        emit("cvtsi2" .. suffix .. " xmm0,rax")
+        readFloat("xmm0", bits)
+        line(stem .. "_done:")
+    end
+
     local function branch(edge: integer): nil
         local block = f.edgeTarget[edge]
         local count = f.edgeNargs[edge]
@@ -420,6 +453,10 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
                     signatureIndex
                     or op == ir.OP_FCONST
                     or op == ir.OP_FNEG
+                    or op == ir.OP_FABS
+                    or op == ir.OP_SQRT
+                    or op == ir.OP_FLOOR
+                    or op == ir.OP_CEIL
                     or op == ir.OP_FPROMOTE
                     or op == ir.OP_FDEMOTE
                     or op == ir.OP_FCVT_FROM_SINT
@@ -441,9 +478,16 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
                 writeFloat("xmm1", bits)
                 emit(floatArithmetic .. (bits == 32 and "ss" or "sd") .. " xmm0,xmm1")
                 readFloat("xmm0", bits)
-            elseif op == ir.OP_FNEG then
+            elseif op == ir.OP_FNEG or op == ir.OP_FABS then
                 load(x, "rax")
-                emit("btc rax," .. tostring(bits - 1))
+                emit((op == ir.OP_FNEG and "btc" or "btr") .. " rax," .. tostring(bits - 1))
+            elseif op == ir.OP_SQRT then
+                load(x, "rax")
+                writeFloat("xmm0", bits)
+                emit((bits == 32 and "sqrtss" or "sqrtsd") .. " xmm0,xmm0")
+                readFloat("xmm0", bits)
+            elseif op == ir.OP_FLOOR or op == ir.OP_CEIL then
+                roundIntegral(op, x, bits, stem)
             elseif op == ir.OP_FPROMOTE or op == ir.OP_FDEMOTE then
                 local promoting = op == ir.OP_FPROMOTE
                 local source = promoting and 32 or 64
