@@ -1,0 +1,28 @@
+/**
+ * @file
+ * @brief Word offsets of the packet shared by the C and machine-code entries.
+ */
+#ifndef NUPP_ENTRY_PACKET_H
+#define NUPP_ENTRY_PACKET_H
+
+enum packetfield {
+  PACKET_VERSION,
+  PACKET_CODE,
+  PACKET_CODE_BYTES,
+  PACKET_DATA,
+  PACKET_DATA_BYTES,
+  PACKET_SCRATCH,
+  PACKET_SCRATCH_BYTES,
+  PACKET_IMPORTS,
+  PACKET_IMPORT_COUNT,
+  PACKET_INPUT,
+  PACKET_INPUT_WORDS,
+  PACKET_OUTPUT_WORDS,
+  PACKET_WORKER,
+  PACKET_CATALOG,
+  PACKET_FIELDS
+};
+
+enum { PACKET_FORMAT = 1 };
+
+#endif

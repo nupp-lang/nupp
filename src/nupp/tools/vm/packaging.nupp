@@ -523,6 +523,15 @@ export function coreSeed(
         end
     end
     local transport = fs.dirname(runtime)
+    if host == "x86_64-pc-windows-msvc" then
+        -- These DLLs are loaded with the executable by Windows.
+        for _, name in ipairs({"uv.dll", "libcurl.dll", "libssl-3-x64.dll", "libcrypto-3-x64.dll", "libz.dll"}) do
+            local path = fs.join(transport, name)
+            if fs.exists(path) then
+                copies[name] = path
+            end
+        end
+    end
     local runtimeLibraries = fs.join(transport, "lib")
     local runtimeNotices = fs.join(transport, "notices")
     local macos = host:match("%-apple%-darwin$") ~= nil

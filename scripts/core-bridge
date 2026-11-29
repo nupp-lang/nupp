@@ -7,12 +7,13 @@ test=0
 # The runtime emitted as C (scripts/core-c), linked in place of the runtime
 # code a bundle carries.
 c_runtime=
+win64_mode=
 for argument in "$@"; do
     case "$argument" in
         --sanitize) sanitize=1 ;;
         --test) test=1 ;;
         --c-runtime=*) c_runtime=${argument#--c-runtime=} ;;
-        --win64-contracts | --win64-http-link) ;;
+        --win64-contracts | --win64-http-link) win64_mode=$argument ;;
         *) printf 'usage: scripts/core-bridge [--sanitize] [--test] [--c-runtime=DIR] | --win64-contracts | --win64-http-link\n' >&2; exit 2 ;;
     esac
 done
@@ -28,15 +29,35 @@ fi
 die() { printf 'core-bridge: %s\n' "$*" >&2; exit 1; }
 platform="$(sh "$ROOT/scripts/host-machine")"
 
-win64_mode=${1:-}
+# Compile the generated runtime's C with the active platform's compiler.
+compile_runtime() {
+    objects=$1
+    shift
+    corec="$ROOT/native/corec"
+    mkdir "$objects"
+    pids=
+    for source in "$c_runtime"/*.c "$corec"/*.c; do
+        object="$objects/$(basename "$source").o"
+        # shellcheck disable=SC2086 # extra flags are a list of words
+        "$CC" "$@" -std=c11 -O2 -g0 -fno-builtin -fwrapv -fno-strict-aliasing -ffp-contract=off \
+            -w ${NUPP_CORE_C_FLAGS:-} -I"$c_runtime" -I"$corec" -c "$source" -o "$object" &
+        pids="$pids $!"
+    done
+    success=1
+    for pid in $pids; do
+        wait "$pid" || success=0
+    done
+    [ "$success" = 1 ] || die "the C runtime did not compile"
+}
+
 case "$win64_mode:$platform:${NUPP_NATIVE_TARGET:-}" in
-    --win64-contracts:* | --win64-http-link:*)
-        [ "$#" -eq 1 ] || die "usage: scripts/core-bridge $win64_mode"
+    --win64-contracts:*)
+        [ "$#" -eq 1 ] || die "usage: scripts/core-bridge --win64-contracts"
         ;;
+    --win64-http-link:*) ;;
     *:MINGW*:x86_64:* | *:MSYS*:x86_64:* | \
     *:MINGW*:aarch64:x86_64-pc-windows-msvc | *:MSYS*:aarch64:x86_64-pc-windows-msvc)
         [ "$sanitize" = 0 ] || die 'the Windows x64 bridge has no sanitizer build'
-        [ -z "$c_runtime" ] || die 'the generated C runtime needs an x64 foreign-call stub'
         win64_mode=--win64-http-link
         ;;
 esac
@@ -102,7 +123,14 @@ if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link 
                 "$curl_lib" "$icu_lib" "$ssl_native/lib/libssl.lib" "$ssl_native/lib/libcrypto.lib" -lcrypt32 -lbcrypt \
                 -Xlinker "-DEF:$common/http-win64.def"
         }
-        link_http "$common/main.c" -o "$stage_native/nupp-core.exe"
+        if [ -n "$c_runtime" ]; then
+            CC=clang
+            compile_runtime "$stage/runtime" --target=x86_64-pc-windows-msvc -fms-runtime-lib=dll
+            link_http -g0 -Xlinker -Brepro -DNUPP_CORE_C_RUNTIME "$common/main.c" "$stage_native"/runtime/*.o \
+                -o "$stage_native/nupp-core.exe"
+        else
+            link_http "$common/main.c" -o "$stage_native/nupp-core.exe"
+        fi
         link_http -D_CRT_NONSTDC_NO_WARNINGS -Dstrtok_r=strtok_s -Dmkstemp=nuppwinmkstemp \
             -Dnupp_core_test_abi=nuppabiprobe "$common/guard.c" "$root_native/tests/core/bridge-abi-win64.S" \
             -o "$stage_native/nupp-core-guard.exe"
@@ -165,9 +193,9 @@ case "$platform" in
     Linux:aarch64|Linux:arm64|Linux:x86_64)
         if [ "$platform" = Linux:x86_64 ]; then
             abi_probe="$ROOT/tests/core/bridgeabisysv64.S"
-            [ -z "$c_runtime" ] || die 'the generated C runtime needs an x64 foreign-call stub'
         fi
         CC=${NUPP_CC:-cc}
+        [ -z "$c_runtime" ] || CC=${NUPP_CC:-clang}
         . "$ROOT/scripts/core-http-linux-sdk.sh"
         uv_name=libuv.so
         shared_suffix=so
@@ -239,39 +267,26 @@ link_bridge() {
         "$icu" "$stage/lib/$uv_name" "$stage/lib/libssl.$shared_suffix" "$stage/lib/libcrypto.$shared_suffix"
 }
 if [ "$platform" = Darwin:arm64 ]; then
-    compile -c "$http/uriidna.c" -o "$stage/uriidna.o"
+    if [ -n "$c_runtime" ]; then
+        compile -g0 -c "$http/uriidna.c" -o "$stage/uriidna.o"
+    else
+        compile -c "$http/uriidna.c" -o "$stage/uriidna.o"
+    fi
 else
     compile -I"$icu_include" -c "$http/uriidna.c" -o "$stage/uriidna.o"
 fi
 if [ -n "$c_runtime" ]; then
-    # Each module of the emitted runtime and the C beside it (native/corec),
-    # compiled at once and optimized across modules when linked. Handlers
-    # tail-call each other, so the emitted C is held to no warning policy of
-    # its own; the compiler checked the Nupp it came from.
-    # Float arithmetic is exactly what the Nupp says: no fused multiply-add,
-    # which would change results from s0's and break bit-exact replay.
-    corec="$ROOT/native/corec"
-    runtime_objects=
-    pids=
-    for source in "$c_runtime"/*.c "$corec"/*.c "$corec/foreigncall.S"; do
-        object="$stage/runtime-$(basename "$source").o"
-        runtime_objects="$runtime_objects $object"
-        if [ "$platform" = Darwin:arm64 ]; then
-            target_flags="-target arm64-apple-macos11.0 -isysroot $SDKROOT"
-        else
-            target_flags=
-        fi
-        # shellcheck disable=SC2086
-        "$CC" $target_flags -std=c11 -O2 -g -fno-builtin -fwrapv -fno-strict-aliasing -ffp-contract=off -flto=thin -w ${NUPP_CORE_C_FLAGS:-} \
-            -I"$c_runtime" -I"$corec" -c "$source" -o "$object" &
-        pids="$pids $!"
-    done
-    for pid in $pids; do
-        wait "$pid" || die "the C runtime did not compile"
-    done
+    if [ "$platform" = Darwin:arm64 ]; then
+        compile_runtime "$stage/runtime" -target arm64-apple-macos11.0 -isysroot "$SDKROOT" -flto=thin
+        set -- -flto=thin
+    else
+        compile_runtime "$stage/runtime" -flto=thin
+        set -- -flto=thin -fuse-ld=lld -lm
+    fi
     # shellcheck disable=SC2086
-    link_bridge -flto=thin ${NUPP_CORE_C_FLAGS:-} -DNUPP_CORE_C_RUNTIME "$common/main.c" "$common/uv.c" $runtime_objects \
-        -o "$OUT/nupp-core$pending"
+    link_bridge -g0 ${NUPP_CORE_C_FLAGS:-} -DNUPP_CORE_C_RUNTIME "$common/main.c" "$common/uv.c" "$stage"/runtime/*.o "$@" \
+        -o "$stage/nupp-core"
+    mv "$stage/nupp-core" "$OUT/nupp-core$pending"
 else
     link_bridge "$common/main.c" "$common/uv.c" -o "$OUT/nupp-core$pending"
 fi

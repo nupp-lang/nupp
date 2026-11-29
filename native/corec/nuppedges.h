@@ -8,8 +8,8 @@
 
 #include "servicescope.h"
 
-/* The bridge's OS import table (the entry packet's seventh word). */
-extern uint64_t *nupp_os_imports;
+/* The bridge's OS import table, borrowed for this thread's core entry. */
+extern _Thread_local const uint64_t *nupp_os_imports;
 
 enum {
   OS_POOL_START,
@@ -21,7 +21,8 @@ enum {
   OS_DLOPEN,
   OS_DLSYM,
   OS_DLCLOSE,
-  OS_FOREIGN_TABLE
+  OS_FOREIGN_TABLE,
+  OS_IMPORT_COUNT
 };
 
 #define NUPP_OS(slot, type) ((type)(uintptr_t)nupp_os_imports[slot])

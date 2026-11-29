@@ -229,42 +229,50 @@ export function header(state: any, m: any): {string}
                 params[index] = types.ctype(state, p)
             end
             local result = sig.rets[1] and types.ctype(state, sig.rets[1]) or "void"
-            local library = d.resolvedLibrary
-            if library == nil or library == "<default>" then
+            local library = d.resolvedLibrary or ""
+            if library == "<default>" then
+                library = ""
+            end
+            local call = "nupp_cdef_" .. symbol
+            if library == "" then
+                foreign[#foreign + 1] = "#ifndef _WIN32"
                 foreign[
                     #foreign + 1
                 ] = types.spell(result, symbol) .. "(" .. (#params > 0 and table.concat(params, ", ") or "void") .. ");"
-            else
-                -- A library the runtime opens itself, as s0's code does: the
-                -- symbol is resolved where the library is, when first called.
-                local declared: {string} = {}
-                local passed: {string} = {}
-                for index, param in ipairs(params) do
-                    local argument = "a" .. tostring(index)
-                    declared[index] = types.spell(param, argument)
-                    passed[index] = argument
-                end
-                local pointer = result .. " (*)(" .. (#params > 0 and table.concat(params, ", ") or "void") .. ")"
-                foreign[
-                    #foreign + 1
-                ] = "static inline " .. types.spell(
-                    result,
-                    symbol
-                ) .. "(" .. (#declared > 0 and table.concat(declared, ", ") or "void") .. ") {"
-                foreign[#foreign + 1] = "    static void *symbol;"
-                foreign[#foreign + 1] = "    if (symbol == NULL) {"
-                foreign[
-                    #foreign + 1
-                ] = "        symbol = nupp_resolve(" .. names.quoted(
-                    library as string
-                ) .. ", " .. names.quoted(symbol) .. ");"
-                foreign[#foreign + 1] = "    }"
-                foreign[
-                    #foreign + 1
-                ] = "    " .. (
-                    result == "void" and "" or "return "
-                ) .. "((" .. pointer .. ")symbol)(" .. table.concat(passed, ", ") .. ");"
-                foreign[#foreign + 1] = "}"
+                foreign[#foreign + 1] = "#define " .. call .. " " .. symbol
+                foreign[#foreign + 1] = "#else"
+            end
+            -- The bridge resolves named libraries and Windows' POSIX aliases.
+            local declared: {string} = {}
+            local passed: {string} = {}
+            for index, param in ipairs(params) do
+                local argument = "a" .. tostring(index)
+                declared[index] = types.spell(param, argument)
+                passed[index] = argument
+            end
+            local pointer = result .. " (*)(" .. (#params > 0 and table.concat(params, ", ") or "void") .. ")"
+            foreign[
+                #foreign + 1
+            ] = "static inline " .. types.spell(
+                result,
+                call
+            ) .. "(" .. (#declared > 0 and table.concat(declared, ", ") or "void") .. ") {"
+            foreign[#foreign + 1] = "    static _Thread_local void *symbol;"
+            foreign[#foreign + 1] = "    if (symbol == NULL) {"
+            foreign[
+                #foreign + 1
+            ] = "        symbol = nupp_resolve(" .. names.quoted(
+                library as string
+            ) .. ", " .. names.quoted(symbol) .. ");"
+            foreign[#foreign + 1] = "    }"
+            foreign[
+                #foreign + 1
+            ] = "    " .. (
+                result == "void" and "" or "return "
+            ) .. "((" .. pointer .. ")symbol)(" .. table.concat(passed, ", ") .. ");"
+            foreign[#foreign + 1] = "}"
+            if library == "" then
+                foreign[#foreign + 1] = "#endif"
             end
         end
     end

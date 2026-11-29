@@ -24,6 +24,7 @@
 #include "transport.h"
 #include "worker.h"
 #include "netbridge.h"
+#include "entrypacket.h"
 #include "../httpcurl/uriidna.h"
 
 #include <errno.h>
@@ -64,7 +65,12 @@
 /* The bundle's instruction set and C ABI. ARM64 code calls C by the base
  * AAPCS64, makes no variadic call and leaves x18 alone, so one bundle runs on
  * macOS, Linux and Windows ARM64. The two x64 ABIs have distinct bundles. */
-enum { BUNDLE_ARM64 = 1, BUNDLE_WIN64 = 2, BUNDLE_SYSV64 = 3 };
+enum {
+  BUNDLE_ARM64 = 1,
+  BUNDLE_WIN64 = 2,
+  BUNDLE_SYSV64 = 3,
+  BUNDLE_CATALOG = 4
+};
 
 #if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
 #define HOST_SUPPORTED 1
@@ -118,27 +124,6 @@ enum {
  * that. Input and output are each at most MAX_WORDS words. */
 static const uint64_t REGION = UINT64_C(1024) * 1024 * 1024;
 static const uint64_t MAX_WORDS = UINT64_C(1024) * 1024;
-
-/* The entry is called with a pointer to this packet and to the output words.
- * The generated entry loads these fields at fixed word offsets. */
-enum packetfield {
-  PACKET_VERSION, /* PACKET_FORMAT */
-  PACKET_CODE,
-  PACKET_CODE_BYTES,
-  PACKET_DATA,
-  PACKET_DATA_BYTES,
-  PACKET_SCRATCH,
-  PACKET_SCRATCH_BYTES,
-  PACKET_IMPORTS,
-  PACKET_IMPORT_COUNT,
-  PACKET_INPUT,
-  PACKET_INPUT_WORDS,
-  PACKET_OUTPUT_WORDS,
-  PACKET_WORKER, /* 1 in a worker's instance (worker.h), else 0 */
-  PACKET_FIELDS
-};
-
-enum { PACKET_FORMAT = 1 };
 
 /* The packet's import table: the addresses of the C the Nupp code calls. The
  * I/O pool's six (reactor.h) come first, then the OS loader, then the
@@ -524,14 +509,14 @@ typedef uint64_t (*Entry)(const uint64_t *packet, uint64_t *output);
 
 #ifdef NUPP_CORE_C_RUNTIME
 
-/* The runtime emitted as C (scripts/core-c), linked into the bridge: it runs
-   a bundle's program in place of the runtime code the bundle carries. */
+/* The runtime emitted as C (scripts/core-c), linked into the bridge. */
 uint64_t nupp_c_entry (const uint64_t *packet, uint64_t *output);
 #endif
 
 /* A bundle's header fields, once read and checked. */
 struct bundle {
   uint64_t entry, codebytes, databytes, scratchbytes, outputwords, unwindbytes;
+  int catalog;
 };
 
 /* Where a bundle's regions are mapped. scratch lies within scratchmap,
@@ -731,12 +716,26 @@ static int readheader (FILE *file, int64_t filebytes, struct bundle *bundle) {
                version == BUNDLE_WIN64_UNWIND && bundle->unwindbytes &&
                bundle->unwindbytes % UNWIND_ENTRY_BYTES == 0;
 
-  if (fields[BUNDLE_ARCHITECTURE] != HOST_ARCH || (!plain && !unwind)) {
+  bundle->catalog = 0;
+
+#ifdef NUPP_CORE_C_RUNTIME
+  bundle->catalog = fields[BUNDLE_ARCHITECTURE] == BUNDLE_CATALOG && plain;
+#endif
+
+  if (!bundle->catalog &&
+      (fields[BUNDLE_ARCHITECTURE] != HOST_ARCH || (!plain && !unwind))) {
     return error("unsupported bundle version, architecture or unwind extent");
   }
 
-  if (!bundle->codebytes || bundle->codebytes % INSTRUCTION_BYTES ||
-      bundle->entry % INSTRUCTION_BYTES || bundle->entry >= bundle->codebytes) {
+  if (bundle->catalog) {
+    if (bundle->codebytes != WORD_BYTES || bundle->entry != 0 ||
+        !bundle->databytes || !bundle->outputwords) {
+      return error("invalid catalog extent");
+    }
+  }
+  else if (!bundle->codebytes || bundle->codebytes % INSTRUCTION_BYTES ||
+           bundle->entry % INSTRUCTION_BYTES ||
+           bundle->entry >= bundle->codebytes) {
     return error("invalid code extent or entry alignment");
   }
 
@@ -1055,11 +1054,16 @@ static int enter (const struct bundle *bundle, const struct regions *regions,
       [PACKET_INPUT_WORDS] = count,
       [PACKET_OUTPUT_WORDS] = bundle->outputwords,
       [PACKET_WORKER] = nupp_worker_request_bytes() >= 0,
+      [PACKET_CATALOG] = bundle->catalog,
   };
-#ifdef NUPP_CORE_C_RUNTIME
-  Entry entry = nupp_c_entry;
-#else
   Entry entry = (Entry)(regions->code + bundle->entry);
+
+#ifdef NUPP_CORE_C_RUNTIME
+
+  if (bundle->catalog) {
+    entry = nupp_c_entry;
+  }
+
 #endif
 
   return callentry(entry, packet, output, status);
@@ -1128,7 +1132,7 @@ static int execute (const char *path, const uint64_t *words, size_t count,
   }
 
   if (readregions(file, &bundle, &regions) ||
-      sealcode(regions.code, (size_t)bundle.codebytes) ||
+      (!bundle.catalog && sealcode(regions.code, (size_t)bundle.codebytes)) ||
       fencescratch(&regions, page, highwater)) {
     goto out;
   }
@@ -1417,6 +1421,19 @@ static int packagebundle (char **bundle) {
 }
 
 int wmain (int argc, wchar_t **argv) {
+#ifdef NUPP_CORE_C_RUNTIME
+
+  if (argc == 2 && wcscmp(argv[1], L"--catalog-runtime") == 0) {
+    return 0;
+  }
+
+  if (getenv("NUPP_CORE_CATALOG") == NULL &&
+      _putenv_s("NUPP_CORE_CATALOG", "1") != 0) {
+    return error("cannot select the checked catalog format");
+  }
+
+#endif
+
   /* The guest writes bytes, as it does on POSIX: no CRT translates its line
    * endings on the way in or out. */
   _setmode(0, _O_BINARY);
@@ -1485,6 +1502,18 @@ int wmain (int argc, wchar_t **argv) {
 }
 #else
 int main (int argc, char **argv) {
+#ifdef NUPP_CORE_C_RUNTIME
+
+  if (argc == 2 && strcmp(argv[1], "--catalog-runtime") == 0) {
+    return 0;
+  }
+
+  if (setenv("NUPP_CORE_CATALOG", "1", 0) != 0) {
+    return error("cannot select the checked catalog format");
+  }
+
+#endif
+
   if (argc < 4) {
     return error("usage: nupp-core BUNDLE INPUT OUTPUT [ARGUMENT...]");
   }

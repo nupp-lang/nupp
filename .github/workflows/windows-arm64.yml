@@ -45,16 +45,20 @@ jobs:
           for file in libnupp_markdown.dll libnupp_crc.dll libz.dll libcrypto-3.dll libssl-3.dll libcurl.dll; do
             : > "$names/$file"
           done
-          NUPP_COMPILER_ROOT=$PWD NUPP_RUNTIME=vm \
+          NUPP_COMPILER_ROOT=$PWD NUPP_CORE_CATALOG=1 \
           NUPP_MARKDOWN_LIBRARY=$names/libnupp_markdown.dll NUPP_CRC_LIBRARY=$names/libnupp_crc.dll \
           NUPP_ZLIB_LIBRARY=$names/libz.dll NUPP_CRYPTO_LIBRARY=$names/libcrypto-3.dll \
           NUPP_SSL_LIBRARY=$names/libssl-3.dll NUPP_CURL_LIBRARY=$names/libcurl.dll \
             ./bin/nupp __core-compiler "$PWD/build/windows-core"
           test "$(head -c 8 build/windows-core/compiler.bundle)" = NUPPCORE
+          mkdir -p build/windows-core/generated
+          NUPP_COMPILER_ROOT=$PWD ./bin/nupp __core-c "$PWD/build/windows-core/generated"
       - uses: actions/upload-artifact@v4
         with:
           name: windows-arm64-core-compiler
-          path: build/windows-core/compiler.bundle
+          path: |
+            build/windows-core/compiler.bundle
+            build/windows-core/generated
           if-no-files-found: error
 
   guests:
@@ -142,7 +146,9 @@ jobs:
           cp "$lib/libnuppffi.dll" build/windows-guests/lib/
           sh tests/core/guests/runbundles.sh build/windows-guests \
             "$PWD/build/c-core-bridge/nupp-core.exe" "$PWD/build/c-core-bridge/nupp-core-guard.exe"
-          sh scripts/core-cli install build/c-core-bridge/nupp-core build/windows-core/compiler.bundle
+          NUPP_CORE_BRIDGE_DIR="$PWD/build/c-core-runtime" \
+            sh scripts/core-bridge --c-runtime="$PWD/build/windows-core/generated"
+          sh scripts/core-cli install build/c-core-runtime/nupp-core build/windows-core/compiler.bundle
           export NUPP_RUNTIME=core NUPP_CORE_AUTO_REBUILD=0
           # The clangarm64 libclang the bridge was built with, whose DLLs sit beside it.
           export NUPP_LIBCLANG=C:/msys64/clangarm64/bin/libclang.dll

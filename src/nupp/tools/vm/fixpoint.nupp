@@ -496,8 +496,14 @@ export function runCore(root: string, outDir: string, say: function(line: string
         local directory = fs.join(outDir, "stage" .. index)
         removeTree(directory)
         fs.mkdir(directory)
+        local executor = fs.join(fs.dirname(previous), "runtime")
+        if fs.exists(executor .. ".exe") then
+            executor = executor .. ".exe"
+        elseif not fs.exists(executor) then
+            executor = recipe.runtime
+        end
         say(("stage %d: stage %d's compiler builds %s on the core"):format(index, index - 1, root))
-        local status = process.run(recipe.command(recipe.runtime, previous, directory), {cwd = root, env = env})
+        local status = process.run(recipe.command(executor, previous, directory), {cwd = root, env = env})
         vm = ranOnVm(log)
         if vm ~= nil then
             return coreFailed(("stage %d ran on the Rust VM: %s"):format(index, tostring(vm)), stages)
@@ -509,7 +515,7 @@ export function runCore(root: string, outDir: string, say: function(line: string
         if not coreBundle(compiler) then
             return coreFailed(("stage %d emitted no core compiler at %s"):format(index, recipe.compiler), stages)
         end
-        stages[index] = stageRecord(index, "core", recipe.runtime, directory, recipe.compiler)
+        stages[index] = stageRecord(index, "core", executor, directory, recipe.compiler)
         previous = compiler
     end
     local third = fs.join(outDir, "stage3")

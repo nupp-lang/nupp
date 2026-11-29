@@ -73,7 +73,13 @@ link_bridge() {
     # shellcheck disable=SC2086 # sources and libraries are lists of paths
     compile -static -Wl,--export-all-symbols "$@" $sources $libraries
 }
-link_bridge -municode "$common/main.c" -o "$OUT/nupp-core$pending.exe"
+if [ -n "$c_runtime" ]; then
+    compile_runtime "$stage/runtime"
+    link_bridge -g0 -municode -Wl,--no-insert-timestamp -DNUPP_CORE_C_RUNTIME "$common/main.c" "$stage"/runtime/*.o \
+        -o "$OUT/nupp-core$pending.exe"
+else
+    link_bridge -municode "$common/main.c" -o "$OUT/nupp-core$pending.exe"
+fi
 link_bridge "$common/guard.c" "$ROOT/tests/core/bridgeabi.S" -o "$OUT/nupp-core-guard$pending.exe"
 mkdir -p "$OUT/notices"
 for file in "$stage"/notices/*.txt; do

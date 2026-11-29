@@ -4,7 +4,7 @@ const WORD_BYTES = 8
 const UNWIND_ENTRY_BYTES = 12
 const ARCHITECTURE_TAGS: {
     [string]: integer
-} = {aarch64 = 1, ["x86_64-pc-windows-msvc"] = 2, ["x86_64-unknown-linux-gnu"] = 3}
+} = {aarch64 = 1, ["x86_64-pc-windows-msvc"] = 2, ["x86_64-unknown-linux-gnu"] = 3, catalog = 4}
 
 local function transportWord(value: integer): string
     local bytes: {string} = {}
@@ -13,6 +13,12 @@ local function transportWord(value: integer): string
     end
 
     return table.concat(bytes)
+end
+
+-- The transport's code region holds one metadata word for a checked catalog.
+-- Zero means no worker initializer, otherwise it is a one-based ordinal.
+export function catalog(data: string, scratch: integer, outputs: integer, worker: integer): string
+    return encode("catalog", 0, transportWord(worker), data, scratch, outputs)
 end
 
 -- Serialize selected machine code. The caller names the code's ABI, which

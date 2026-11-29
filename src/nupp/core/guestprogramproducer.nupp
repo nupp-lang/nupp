@@ -12,6 +12,7 @@ local auditshim = require("nupp.core.guestauditshim")
 local writer = require("nupp.core.guestartifact")
 local sharedcache = require("nupp.core.sharedcache")
 local transport = require("nupp.core.transportbundle")
+const WORKER_ENTRY = require("nupp.compiler.vm.graphcalls").WORKER_ENTRY
 
 -- Bytes are written as hex this many at a time: one format of a byte run
 -- costs about a third of formatting each byte, over the tens of megabytes of
@@ -136,6 +137,24 @@ export function selectUnits(
 end
 
 const BUNDLE_OUTPUT_WORDS = 1
+const CATALOG_METADATA_BYTES = 8
+
+local function catalogBytes(source: any, capacity: integer): string
+    local worker: integer = 0
+    for index, module in ipairs(source.executable.semantic.modules) do
+        if module.name == WORKER_ENTRY then
+            worker = index
+            break
+        end
+    end
+    local dispatch: {integer} = {}
+    for index = 1, 256 do
+        dispatch[index] = 0
+    end
+    local packed = writer.encode(source.executable, source.scopes, dispatch, CATALOG_METADATA_BYTES, source.raises)
+
+    return transport.catalog(packed.bytes, capacity, BUNDLE_OUTPUT_WORDS, worker)
+end
 
 -- `words`, each four little-endian bytes. Each is its own `string.char` of
 -- four: the VM's keeps only the first 128 of a longer argument list.
@@ -164,6 +183,9 @@ end
 --- hex. A case that loads binary chunks has none to load beside a bundle, and
 --- is refused.
 export function bundle(caseName: string, capacity: integer): string
+    if os.getenv("NUPP_CORE_CATALOG") == "1" then
+        return catalogBytes(guestbuild.guest(caseName, "normal", nil, false, true), capacity)
+    end
     local kernels = rawget(_G, "__nupp_load_image") == nil and sharedcache.directory("kernels") or nil
     local source = guestbuild.guest(caseName, "normal", kernels, false)
     assert(#source.chunks == 0, "a bundle carries no binary chunks: " .. caseName)
@@ -179,5 +201,8 @@ export function projectBundle(
     inspect: function({any}, string)?,
     rocks: {[string]: string}?
 ): string
+    if os.getenv("NUPP_CORE_CATALOG") == "1" then
+        return catalogBytes(guestbuild.projectGuest(entry, path, inc, embedded, inspect, rocks, true), 1048576)
+    end
     return bundleBytes(guestbuild.projectGuest(entry, path, inc, embedded, inspect, rocks), 1048576)
 end

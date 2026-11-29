@@ -697,33 +697,7 @@ export function runtimeUnits(root: string, audited: boolean): (any, any, any)
     return fixtures, roots, handlers
 end
 
-local function runtime(mode: string, cacheDirectory: string?, audited: boolean): any
-    local kind = audited and "audited" or "primary"
-    local held = runtimes[kind .. ":" .. mode]
-    if held then
-        return held
-    end
-    local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
-    local fixtures, roots, handlers = runtimeUnits(root, audited)
-    local began = os.time()
-    -- The checked session and catalog serve both modes.
-    sessions[kind] = sessions[kind] or service.buildUnits(fixtures, roots, handlers)
-    local units = sessions[kind]
-    progress(("guest runtime session %ds\n"):format(os.time() - began))
-    memory("runtime session")
-    local phases = {}
-    local started = os.clock()
-    local chosen = runner.select(
-        units,
-        mode,
-        cacheDirectory,
-        handlers,
-        function(name: string): nil
-            phases[#phases + 1] = {name = name, seconds = os.clock() - started}
-            progress(("guest runtime %s %ds\n"):format(name, os.time() - began))
-        end,
-        units.session.module("nupp.runtime.core.context")
-    )
+local function runtimeScopes(units: any, audited: boolean): any
     local scopes = {}
     for _, name in ipairs(RUNTIME) do
         scopes["nupp.runtime.core." .. name] = units.session.module("nupp.runtime.core." .. name)
@@ -742,6 +716,49 @@ local function runtime(mode: string, cacheDirectory: string?, audited: boolean):
     if audited then
         scopes["nupp.runtime.core.guestaudit"] = units.session.module("nupp.runtime.core.guestaudit")
     end
+
+    return scopes
+end
+
+local function checkedRuntime(audited: boolean): (any, any)
+    local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
+    local fixtures, roots, handlers = runtimeUnits(root, audited)
+    local kind = audited and "audited" or "primary"
+    sessions[kind] = sessions[kind] or service.buildUnits(fixtures, roots, handlers)
+
+    return sessions[kind], handlers
+end
+
+local function catalogRuntime(): any
+    local units = checkedRuntime(false)
+    local raises = runner.raiseRows(service.owners(units.catalog))
+
+    return {scopes = runtimeScopes(units, false), raises = raises}
+end
+
+local function runtime(mode: string, cacheDirectory: string?, audited: boolean): any
+    local kind = audited and "audited" or "primary"
+    local held = runtimes[kind .. ":" .. mode]
+    if held then
+        return held
+    end
+    local began = os.time()
+    local units, handlers = checkedRuntime(audited)
+    progress(("guest runtime session %ds\n"):format(os.time() - began))
+    memory("runtime session")
+    local phases = {}
+    local started = os.clock()
+    local chosen = runner.select(
+        units,
+        mode,
+        cacheDirectory,
+        handlers,
+        function(name: string): nil
+            phases[#phases + 1] = {name = name, seconds = os.clock() - started}
+            progress(("guest runtime %s %ds\n"):format(name, os.time() - began))
+        end,
+        units.session.module("nupp.runtime.core.context")
+    )
     local names, metrics = {}, {}
     for name in pairs(chosen.codes) do
         names[#names + 1] = name
@@ -763,7 +780,7 @@ local function runtime(mode: string, cacheDirectory: string?, audited: boolean):
     held = {
         codes = chosen.codes,
         owners = chosen.owners,
-        scopes = scopes,
+        scopes = runtimeScopes(units, audited),
         timings = phases,
         metrics = metrics,
         raises = chosen.raises
@@ -1957,7 +1974,8 @@ export function projectGuest(
     inc: any,
     embedded: string?,
     inspect: function({any}, string)?,
-    rocks: {[string]: string}?
+    rocks: {[string]: string}?,
+    catalog: boolean?
 ): any
     local fixture = require("nupp.compiler.fs").absolute(path)
     local caseName = "project:" .. fixture
@@ -1968,6 +1986,10 @@ export function projectGuest(
         inspect = inspect,
         rocks = rocks,
     })
+    if catalog then
+        local held = catalogRuntime()
+        return {executable = compiled, scopes = held.scopes, raises = held.raises, chunks = {}}
+    end
     local cache = require("nupp.core.sharedcache").directory("kernels")
     local held = runtime("normal", cache, false)
 
@@ -1990,7 +2012,13 @@ end
 -- A guest build in the shape guestshim takes: the program executable, the
 -- runtime's selected code by qualified name, and the scopes whose layouts
 -- the shim and artifact writer read.
-export function guest(caseName: string, mode: string, cacheDirectory: string?, audited: boolean?): any
+export function guest(
+    caseName: string,
+    mode: string,
+    cacheDirectory: string?,
+    audited: boolean?,
+    catalog: boolean?
+): any
     -- Generated oracle programs (tests/core/guests/oracle.lua) live under build.
     local case = CASES[caseName]
     if case == nil and caseName:match("^generated%d+$") then
@@ -2022,6 +2050,11 @@ export function guest(caseName: string, mode: string, cacheDirectory: string?, a
             sharedProject = nil
             memory("program")
         end
+    end
+    if catalog then
+        assert(not audited and not case.chunks and not case.instances, "catalog bundle cannot carry test chunks")
+        local held = catalogRuntime()
+        return {executable = cached, scopes = held.scopes, raises = held.raises, chunks = {}}
     end
     -- Its chunks compile before the runtime's selection, as its program
     -- does: a chunk checked after the runtime's session is refused.

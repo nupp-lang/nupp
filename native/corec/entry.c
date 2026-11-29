@@ -13,26 +13,11 @@
 #include "guestuncaught.h"
 #include "instances.h"
 #include "nuppedges.h"
+#include "../corebridge/entrypacket.h"
 
 extern const nupp_handler nupp_dispatch[256];
 
-uint64_t *nupp_os_imports;
-
-/* The packet the bridge passes. */
-enum {
-  PACKET_VERSION,
-  PACKET_CODE,
-  PACKET_CODE_BYTES,
-  PACKET_DATA,
-  PACKET_DATA_BYTES,
-  PACKET_SCRATCH,
-  PACKET_SCRATCH_BYTES,
-  PACKET_OS_IMPORTS,
-  PACKET_RESERVED,
-  PACKET_LIMITS,
-  PACKET_LIMIT_COUNT,
-  PACKET_MODULES
-};
+_Thread_local const uint64_t *nupp_os_imports;
 
 /* The scratch the shim lays out, and the services' share of it. */
 #define SCRATCH_BYTES 1048576
@@ -87,12 +72,14 @@ static void run (void *ctx, frames_Frame *frame, uint64_t pc) {
 }
 
 uint64_t nupp_c_entry (const uint64_t *packet, uint64_t *output) {
-  const uint64_t *limits = (const uint64_t *)(uintptr_t)packet[PACKET_LIMITS];
-  uint64_t limitCount = packet[PACKET_LIMIT_COUNT];
+  const uint64_t *limits = (const uint64_t *)(uintptr_t)packet[PACKET_INPUT];
+  uint64_t limitCount = packet[PACKET_INPUT_WORDS];
 
-  if (packet[PACKET_VERSION] != 1 ||
+  if (packet[PACKET_VERSION] != PACKET_FORMAT || !packet[PACKET_CATALOG] ||
       packet[PACKET_SCRATCH_BYTES] < SCRATCH_BYTES ||
-      packet[PACKET_MODULES] < 1 ||
+      packet[PACKET_OUTPUT_WORDS] < 1 ||
+      packet[PACKET_IMPORT_COUNT] < OS_IMPORT_COUNT ||
+      packet[PACKET_CODE_BYTES] != sizeof(uint64_t) ||
       packet[PACKET_DATA_BYTES] < sizeof(guestcatalog_Descriptor) ||
       limitCount > 3) {
     return 1;
@@ -101,8 +88,21 @@ uint64_t nupp_c_entry (const uint64_t *packet, uint64_t *output) {
   const guestcatalog_Descriptor *descriptor =
       (const guestcatalog_Descriptor *)(uintptr_t)packet[PACKET_DATA];
 
-  if (descriptor->version < LAZY_VERSION || descriptor->moduleCount < 1) {
+  if (descriptor->version < LAZY_VERSION ||
+      !guestcatalog_validate((void *)descriptor, packet[PACKET_DATA_BYTES])) {
     return 1;
+  }
+
+  uint64_t ordinal = descriptor->moduleCount - 1;
+
+  if (packet[PACKET_WORKER]) {
+    uint64_t worker = native_load64((void *)(uintptr_t)packet[PACKET_CODE], 0);
+
+    if (!worker || worker > descriptor->moduleCount) {
+      return 1;
+    }
+
+    ordinal = worker - 1;
   }
 
   /* The shim's layout (guestshim.build), for one lazily loaded module. */
@@ -124,7 +124,6 @@ uint64_t nupp_c_entry (const uint64_t *packet, uint64_t *output) {
   uint64_t storageBytes =
       guestentry_storageBytes(descriptor->ownerCount, capacity);
 
-  nupp_os_imports = (uint64_t *)(uintptr_t)packet[PACKET_OS_IMPORTS];
   uint64_t scratch = packet[PACKET_SCRATCH];
   void *services = (void *)(uintptr_t)guestscope_prepareOwned(
       at(scratch, servicesAt), SERVICES_BYTES);
@@ -133,7 +132,10 @@ uint64_t nupp_c_entry (const uint64_t *packet, uint64_t *output) {
     return 1;
   }
 
+  const uint64_t *previous = nupp_os_imports;
+  nupp_os_imports = (const uint64_t *)(uintptr_t)packet[PACKET_IMPORTS];
   uint64_t result = 1;
+  uint64_t value = 0;
   servicescope_ServiceScope *scope = (servicescope_ServiceScope *)services;
   guestscope_Services *held = (guestscope_Services *)services;
   uint64_t stress = limitCount >= 3 ? limits[2] : 0;
@@ -175,8 +177,8 @@ uint64_t nupp_c_entry (const uint64_t *packet, uint64_t *output) {
   binding->helper = scratch + helperAt;
   binding->helperBytes = SCRATCH_BYTES - helperAt;
 
-  frames_Frame *root = (frames_Frame *)(uintptr_t)guestentry_start(
-      binding, descriptor->moduleCount - 1);
+  frames_Frame *root =
+      (frames_Frame *)(uintptr_t)guestentry_start(binding, ordinal);
 
   if (root == NULL) {
     goto close;
@@ -212,16 +214,21 @@ uint64_t nupp_c_entry (const uint64_t *packet, uint64_t *output) {
   }
   else if (completed == 1) {
     frames_RootControl *control = native_loadPointer(ctx, CONTEXT_ROOT_CONTROL);
-    output[0] = control->value;
+    value = control->value;
     result = 0;
   }
 
 close:
   guestscope_close(services, scope);
   uint64_t problem = guestscope_finish(services);
+  nupp_os_imports = previous;
 
   if (problem != 0 && result <= 1) {
     result = 256 + problem;
+  }
+
+  if (result == 0) {
+    output[0] = value;
   }
 
   return result;

@@ -3,6 +3,13 @@
 #include "servicescope.h"
 #include "nuppedges.h"
 
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
+
+#include <stdio.h>
+#include <stdlib.h>
+
 /* Appends a walked item's words to the record the walk fills: its userdata
    holds the record's address, the expected self, the item's words and the
    failure flag. */
@@ -41,12 +48,8 @@ void nupp_collector (void *cif, void *ret, void **args, void *userdata) {
 /* The directory the bridge found the runtime's artifact in (main.c). */
 extern const char *nupp_core_artifact_directory;
 
-#include <dlfcn.h>
-#include <stdio.h>
-#include <stdlib.h>
-
 void *nupp_resolve (const char *library, const char *symbol) {
-  void *handle = RTLD_DEFAULT;
+  const char *name = library[0] == '\0' ? NULL : library;
   char path[4096];
 
   if (library[0] == '@') {
@@ -56,15 +59,28 @@ void *nupp_resolve (const char *library, const char *symbol) {
       ++relative;
     }
 
-    snprintf(path, sizeof path, "%s/%s", nupp_core_artifact_directory,
-             relative);
-    handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-  }
-  else if (library[0] != '\0') {
-    handle = dlopen(library, RTLD_NOW | RTLD_LOCAL);
+    int length = snprintf(path, sizeof path, "%s/%s",
+                          nupp_core_artifact_directory, relative);
+
+    if (length < 0 || (size_t)length >= sizeof path) {
+      fprintf(stderr, "nupp-core: library path is too long\n");
+      abort();
+    }
+
+    name = path;
   }
 
-  void *found = handle != NULL ? dlsym(handle, symbol) : NULL;
+#ifdef _WIN32
+  void *handle = NUPP_OS(OS_DLOPEN, void *(*)(const char *, int))(name, 0);
+  void *found =
+      handle != NULL
+          ? NUPP_OS(OS_DLSYM, void *(*)(void *, const char *))(handle, symbol)
+          : NULL;
+#else
+  void *handle =
+      name != NULL ? dlopen(name, RTLD_NOW | RTLD_LOCAL) : RTLD_DEFAULT;
+  void *found = name == NULL || handle != NULL ? dlsym(handle, symbol) : NULL;
+#endif
 
   if (found == NULL) {
     fprintf(stderr, "nupp-core: cannot resolve %s in %s\n", symbol, library);

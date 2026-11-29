@@ -417,7 +417,7 @@ end
 
 -- Block `b`'s statements; `flat` emits them in the enclosing C block.
 block = function(w: any, b: any, flat: boolean?): nil
-    local level = flat and #w.blocks or writer.openBlock(w)
+    local level: integer = flat and (#w.blocks as integer) or writer.openBlock(w)
     local stats = b.stats or {}
     local last: any = nil
     local previous: integer = w.lastLine or 0

@@ -110,7 +110,7 @@ end
 
 local function binary(op: string, l: any, r: any): any
     local p = PREC[op] as integer
-    local both = l.literal and r.literal
+    local both = l.literal == true and r.literal == true
     local lt = E(literalText(l, both or op == "<<"), l.prec)
     lt.op = l.op
     local rt = E(literalText(r, both), r.prec)
@@ -488,7 +488,7 @@ export function call(w: any, n: any): (any, boolean)
         local symbol = n.obj.token.text as string
         state.foreign[symbol] = true
         w.module.usesForeign[symbol] = true
-        return E(symbol .. "(" .. joined(w, a) .. ")"), false
+        return E("nupp_cdef_" .. symbol .. "(" .. joined(w, a) .. ")"), false
     end
     if n.structConstruct or n.constructorCall then
         local t = types.strip(n.inferredType)
