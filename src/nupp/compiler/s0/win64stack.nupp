@@ -21,6 +21,7 @@ local widths: {[integer]: integer} = {[ir.I8] = 8, [ir.I16] = 16, [ir.I32] = 32,
 local accumulator: {[integer]: string} = {[8] = "al", [16] = "ax", [32] = "eax", [64] = "rax"}
 local operand: {[integer]: string} = {[8] = "r10b", [16] = "r10w", [32] = "r10d", [64] = "r10"}
 local compare = {"e", "ne", "l", "le", "g", "ge", "b", "be", "a", "ae"}
+local atomicWords: {[string]: integer} = {["routine\0atomicload"] = 2, ["routine\0atomiccas"] = 4}
 local binary: {
     [integer]: string
 } = {
@@ -450,6 +451,7 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
             local arithmetic, shift = binary[op], shifts[op]
             local floatArithmetic = floating[op]
             local signatureIndex = callSignatures[at]
+            local atomic = op == ir.OP_CALL and atomicWords[f.importNames[aux]] or nil
             if floatingWidths[f.kind[at]] then
                 assert(
                     signatureIndex
@@ -631,6 +633,31 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
             elseif op == ir.OP_STACK_ADDR then
                 assert(literal >= 0 and literal < f.stackBytes[aux], "Win64 startup: local address outside slot")
                 emit("lea rax,[rbp" .. tostring(slots[aux] + literal) .. "]")
+            elseif atomic then
+                local signature = f.signatures[assert(signatureIndex)]
+                assert(
+                    signature.convention == ir.C
+                    and signature.fixed == nil
+                    and #signature.params == atomic
+                    and #signature.results == 1
+                    and signature.results[1] == ir.I64,
+                    "x64 stack: atomic word signature"
+                )
+                for _, kind in ipairs(signature.params) do
+                    assert(kind == ir.I64, "x64 stack: atomic word argument")
+                end
+                load(x, "r10")
+                load(y, "r11")
+                if atomic == 4 then
+                    -- The locked compare-and-swap returns the previous word.
+                    emit("lea r10,[r10+r11]")
+                    load(z, "rax")
+                    load(f.args[first + 3], "r11")
+                    emit("lock cmpxchg [r10],r11")
+                else
+                    -- An aligned x64 word load has acquire ordering.
+                    emit("mov rax,[r10+r11]")
+                end
             elseif signatureIndex then
                 local signature = f.signatures[signatureIndex]
                 local layout = assert(callArguments[signatureIndex], "x64 stack: missing argument layout")

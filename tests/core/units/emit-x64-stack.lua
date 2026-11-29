@@ -88,6 +88,24 @@ block0(v0:f32):
 }
 ]]
     ):format(entrySignature, signature, import, entryParameters, call, table.concat(operands, ", "))
+elseif arg[3] == "atomic" then
+    source = [[
+function %nupp_x64_atomic_load(i64, i64) -> i64 tail {
+    sig0 = (i64, i64) -> i64 system_v
+    fn0 = %unlinked_atomicload sig0
+block0(v0:i64, v1:i64):
+    v2 = call fn0(v0, v1)
+    return v2
+}
+
+function %nupp_x64_atomic_cas(i64, i64, i64, i64) -> i64 tail {
+    sig0 = (i64, i64, i64, i64) -> i64 system_v
+    fn0 = %unlinked_atomiccas sig0
+block0(v0:i64, v1:i64, v2:i64, v3:i64):
+    v4 = call fn0(v0, v1, v2, v3)
+    return v4
+}
+]]
 elseif arg[3] == "variadic" then
     local kinds = {"f64", "i64"}
     for _ = 1, 9 do
@@ -291,10 +309,14 @@ local functions = reader.read(source)
 local output = assert(io.open(destination, "wb"))
 assert(output:write(".intel_syntax noprefix\n.text\n"))
 for _, fn in ipairs(functions) do
+    local imports = fn.importNames
     if arg[3] == "variadic" then
         fn.signatures[1].fixed = 2
+    elseif arg[3] == "atomic" then
+        imports = {fn.importNames[1]}
+        fn.importNames[1] = "routine\0" .. assert(imports[1]:match("^unlinked_(%w+)$"))
     end
-    assert(output:write(selector.select(fn, fn.name, fn.importNames, systemV)))
+    assert(output:write(selector.select(fn, fn.name, imports, systemV)))
 end
 if systemV then
     assert(output:write('.section .note.GNU-stack,"",@progbits\n'))
