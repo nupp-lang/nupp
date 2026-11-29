@@ -30,9 +30,9 @@ platform="$(sh "$ROOT/scripts/host-machine")"
 
 win64_mode=${1:-}
 if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link ]; then
-    case "$platform" in
-        MINGW*:x86_64|MSYS*:x86_64) ;;
-        *) die 'Win64 contracts require a Windows x64 MSVC shell' ;;
+    case "$platform:${VSCMD_ARG_TGT_ARCH:-}" in
+        MINGW*:x86_64:* | MSYS*:x86_64:* | MINGW*:aarch64:x64 | MSYS*:aarch64:x64) ;;
+        *) die 'Win64 contracts require an x64 MSVC build environment' ;;
     esac
     [ "$#" -eq 1 ] || die "usage: scripts/core-bridge $win64_mode"
     [ -n "${INCLUDE:-}" ] && [ -n "${LIB:-}" ] ||
