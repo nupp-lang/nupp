@@ -10,7 +10,7 @@ local literal = require("nupp.compiler.s0.literal")
 local schema = require("nupp.compiler.vm.coregraphschema")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local writer = require("nupp.compiler.vm.coreartifact")
-const TARGET = "aarch64-apple-darwin"
+const DEFAULT_TARGET = "aarch64-apple-darwin"
 const WORD_BYTES = 8
 -- The chunk loader and its admission, whose header and relocation words
 -- only a chunk needs.
@@ -47,7 +47,7 @@ end
 
 -- Holds the writer's words and layouts to `scopes`, the runtime's checked
 -- modules; the loader's words too when it writes a chunk (`loader`).
-local function validate(scopes: any, loader: boolean): nil
+local function validate(scopes: any, loader: boolean, target: string): nil
     local scope = assert(scopes["nupp.runtime.core.guestcatalog"])
     -- The loader's program-size bounds are the schema's.
     local bounds = schema.limits()
@@ -87,8 +87,8 @@ local function validate(scopes: any, loader: boolean): nil
     for name, fields in pairs(writer.fields) do
         local checked = assert(scope.checkedExports.types[name], "checked catalog layout " .. name)
         assert(scope.checkedExports.typeDefs[name], "checked catalog definition " .. name)
-        local layout = assert(targetLayout.of(checked, TARGET))
-        assert(layout.target == TARGET and layout.alignment == WORD_BYTES and layout.size == #fields * WORD_BYTES)
+        local layout = assert(targetLayout.of(checked, target))
+        assert(layout.target == target and layout.alignment == WORD_BYTES and layout.size == #fields * WORD_BYTES)
         assert(#layout.fields == #fields, "catalog layout " .. name .. " differs from the writer's")
         for index, field in ipairs(layout.fields) do
             assert(
@@ -112,15 +112,22 @@ local function validate(scopes: any, loader: boolean): nil
 end
 
 -- The executable artifact (coreartifact.encode), once `scopes` agree with it.
-export function encode(code: any, scopes: any, dispatch: {integer}, codeBytes: integer, raises: {any}?): any
-    validate(scopes, false)
+export function encode(
+    code: any,
+    scopes: any,
+    dispatch: {integer},
+    codeBytes: integer,
+    raises: {any}?,
+    target: string?
+): any
+    validate(scopes, false, target or DEFAULT_TARGET)
 
     return writer.encode(code, dispatch, codeBytes, raises)
 end
 
 -- A binary chunk (coreartifact.chunk), once `scopes` agree with it.
-export function chunk(code: any, scopes: any): string
-    validate(scopes, true)
+export function chunk(code: any, scopes: any, target: string?): string
+    validate(scopes, true, target or DEFAULT_TARGET)
 
     return writer.chunk(code)
 end
