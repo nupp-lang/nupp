@@ -1,6 +1,7 @@
 module nupp.runtime.provider.coresnapshot
 
 local codec = require("nupp.compiler.project.plaincodec")
+local tracked = setmetatable({}, {__mode = "k"}) as {[any]: string}
 
 cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"nuppzlib"
 
@@ -8,6 +9,11 @@ local options: codec.Options = {
     strict = true,
     checksum = function(bytes: string): integer
         return crc32_z(0ULL, bytes, #bytes as uint64)
+    end,
+    capture = function(object: any): (string?, string?)
+        assert(tracked[object] == nil, "plain data cannot contain resources")
+
+        return nil, nil
     end
 }
 
@@ -19,39 +25,129 @@ export function loadData(bytes: string): any
     return codec.decode(bytes, options)
 end
 
-local function plain(policies: any, resources: any): nil
-    if (policies ~= nil and next(policies) ~= nil) or (resources ~= nil and next(resources) ~= nil) then
-        error("snapshot: native record policies and resource codecs are unavailable", 0)
+local function rejectPolicies(policies: any): nil
+    if policies ~= nil and next(policies) ~= nil then
+        error("snapshot: native record policies are unavailable", 0)
     end
+end
+
+local function kindName(kind: any): string
+    assert(type(kind) == "string" and utf8.len(kind) ~= nil, "snapshot: a resource kind must be UTF-8 text")
+    assert(#kind > 0 and kind:sub(1, 5) ~= "nupp.", "snapshot: a resource kind must name the application")
+
+    return kind as string
+end
+
+local function registrations(resources: any): {[string]: any}
+    local byKind: {[string]: any} = {}
+    assert(resources == nil or type(resources) == "table", "snapshot: resources must be a list")
+    for _, resource in ipairs(resources or {}) do
+        assert(type(resource) == "table", "snapshot: a resource description must be a table")
+        local kind = kindName(resource.kind)
+        assert(
+            type(resource.capture) == "function"
+            and type(resource.restore) == "function"
+            and (resource.discard == nil or type(resource.discard) == "function"),
+            "snapshot: resource " .. kind .. " needs capture and restore functions and an optional discard function"
+        )
+        assert(byKind[kind] == nil, "snapshot: duplicate resource kind " .. kind)
+        byKind[kind] = resource
+    end
+
+    return byKind
 end
 
 export function save(value: any, policies: any, resources: any): string
-    plain(policies, resources)
-    return saveData(value)
+    rejectPolicies(policies)
+    local byKind = registrations(resources)
+
+    return codec.encode(value, false, {
+        strict = true,
+        checksum = options.checksum,
+        capture = function(object: any): (string?, string?)
+            local kind = tracked[object]
+            if kind == nil then
+                return nil, nil
+            end
+            local resource = assert(byKind[kind], "snapshot: resource " .. kind .. " has no capture codec")
+            local descriptor = resource.capture(object)
+            assert(type(descriptor) == "string", "snapshot: resource capture must return a string")
+
+            return kind, descriptor
+        end
+    })
+end
+
+local function release(staged: {any}): string?
+    local first: string? = nil
+    for index = #staged, 1, -1 do
+        local entry = staged[index]
+        tracked[entry.object] = nil
+        if entry.discard ~= nil then
+            local ok, problem = pcall(entry.discard, entry.object)
+            if not ok and first == nil then
+                first = tostring(problem)
+            end
+        end
+    end
+
+    return first
 end
 
 export function prepare(bytes: string, shape: string?, policies: any, resources: any): (any, {any})
-    plain(policies, resources)
+    rejectPolicies(policies)
     if shape ~= nil then
         error("snapshot: native record restore is unavailable", 0)
     end
+    local byKind = registrations(resources)
+    local staged: {any} = {}
+    local ok, value = pcall(codec.decode, bytes, {
+        strict = true,
+        checksum = options.checksum,
+        restore = function(object: any, kind: string, descriptor: string): nil
+            local resource = assert(byKind[kind], "snapshot: resource " .. kind .. " has no restore codec")
+            staged[#staged + 1] = {object = object, discard = resource.discard}
+            tracked[object] = kind
+            resource.restore(object, descriptor)
+        end
+    })
+    if not ok then
+        local cleanup = release(staged)
+        if cleanup ~= nil then
+            error(tostring(value) .. " (discarding staged resources also failed: " .. cleanup .. ")", 0)
+        end
+        error(value, 0)
+    end
 
-    return loadData(bytes), {}
+    return value, staged
 end
 
-export function discard(_staged: {any}, _resources: any): nil
+export function discard(staged: {any}, _resources: any): nil
+    local problem = release(staged)
+    if problem ~= nil then
+        error(problem, 0)
+    end
 end
 
 export function loadInto(_bytes: string, _target: any, _policies: any, _resources: any): (any, {any})
     error("snapshot: native record restore is unavailable", 0)
 end
 
-export function track(_object: any, _kind: string): nil
-    error("snapshot: native resource codecs are unavailable", 0)
+export function track(object: any, requested: string): nil
+    local kind = kindName(requested)
+    assert(type(object) == "table", "snapshot: a tracked resource must be a table")
+    local existing = tracked[object]
+    if existing ~= nil then
+        assert(existing == kind, "snapshot: the table is already tracked as " .. existing)
+    else
+        assert(getmetatable(object) == nil, "snapshot: a tracked resource must start as a plain table")
+        tracked[object] = kind
+    end
 end
 
-export function untrack(_object: any): nil
-    error("snapshot: native resource codecs are unavailable", 0)
+export function untrack(object: any): nil
+    assert(type(object) == "table", "snapshot: a tracked resource must be a table")
+    tracked[object] = nil
 end
 
 export function fileStrategy(_path: string?, _strategy: string?): nil
@@ -60,7 +156,8 @@ end
 
 export function durable(value: any, options: any): string
     assert(type(options) == "table", "snapshot: durable options must be a table")
-    plain(options.policies, options.resources)
+    rejectPolicies(options.policies)
+    assert(next(registrations(options.resources)) == nil, "snapshot: durable resource saves need an isolated runtime")
     local application, version = options.application, options.version
     assert(type(application) == "string" and #application > 0, "snapshot: the application name must not be empty")
     assert(

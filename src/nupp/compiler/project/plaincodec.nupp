@@ -35,6 +35,7 @@ const KIND_STR = 1
 const KIND_TABLE = 2
 const KIND_RECORD = 3
 const KIND_SLICE = 9
+const KIND_RESOURCE = 10
 const KIND_INTEGER = 12
 
 -- Reference tags.
@@ -195,7 +196,9 @@ local type Pending = {
     kind: integer,
     value: any,
     array: {any}?,
-    pairs: {any}?
+    pairs: {any}?,
+    resource: string?,
+    descriptor: string?
 }
 
 local keyRanks: {[string]: integer} = {number = 1, string = 2, boolean = 3}
@@ -214,7 +217,9 @@ end
 
 export type Options = {
     strict: boolean,
-    checksum: function(string): integer
+    checksum: function(string): integer,
+    capture: (function(any): (string?, string?))?,
+    restore: (function(any, string, string): nil)?
 }
 
 --- Encodes plain `value` in the VM's plain graph format.
@@ -228,6 +233,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
     -- Strings used as table keys are interned on the VM, which looks keys up
     -- by identity.
     local keyed: {[string]: boolean} = {}
+    local frameKind = PLAIN_GRAPH
 
     local function discover(item: any): nil
         if immediateBits(item) ~= nil or ids[item] ~= nil then
@@ -237,15 +243,25 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
         if kind ~= "string" and kind ~= "table" and kind ~= "number" then
             error("plain data cannot contain a " .. kind, 0)
         end
-        if options ~= nil and options.strict and kind == "table" and getmetatable(item) ~= nil then
-            error("plain data cannot contain records, resources, or metatables", 0)
-        end
         if #objects >= ITEMS then
             error("too many graph objects", 0)
         end
-        objects[
-            #objects + 1
-        ] = {kind = kind == "string" and KIND_STR or kind == "table" and KIND_TABLE or KIND_INTEGER, value = item,}
+        local objectKind = kind == "string" and KIND_STR or kind == "table" and KIND_TABLE or KIND_INTEGER
+        local resource: string? = nil
+        local descriptor: string? = nil
+        local capture = options and options.capture
+        if kind == "table" and capture ~= nil then
+            resource, descriptor = capture(item)
+            if resource ~= nil then
+                assert(descriptor ~= nil, "a resource capture must return a descriptor")
+                objectKind = KIND_RESOURCE
+                frameKind = LEGACY_GRAPH
+            end
+        end
+        if objectKind == KIND_TABLE and options ~= nil and options.strict and getmetatable(item) ~= nil then
+            error("plain data cannot contain records, resources, or metatables", 0)
+        end
+        objects[#objects + 1] = {kind = objectKind, value = item, resource = resource, descriptor = descriptor}
         ids[item] = #objects - 1
     end
 
@@ -347,6 +363,13 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             refs(array, #array)
             refs(list, #list)
             ref(nil)
+        elseif pending.kind == KIND_RESOURCE then
+            local resource = pending.resource as string
+            local descriptor = pending.descriptor as string
+            put(u32bytes(#resource))
+            put(resource)
+            put(u32bytes(#descriptor))
+            put(descriptor)
         else
             put(string.char(0))
             put(u64bytes(pending.value as uint64))
@@ -359,7 +382,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
 
     local checksum = options and options.checksum or crc32
 
-    return MAGIC .. string.char(PLAIN_GRAPH) .. u64bytes(#payload as uint64) .. u32bytes(checksum(payload)) .. payload
+    return MAGIC .. string.char(frameKind) .. u64bytes(#payload as uint64) .. u32bytes(checksum(payload)) .. payload
 end
 
 -- A node read from a graph, before its edges are resolved.
@@ -373,7 +396,8 @@ local type Node = {
     pairs: {any}?,
     source: any,
     offset: integer?,
-    length: integer?
+    length: integer?,
+    resource: string?
 }
 
 -- An unresolved reference: the object it names, or the immediate it holds.
@@ -394,6 +418,7 @@ local type Schema = {
 export function decode(bytes: string, options: Options?): any
     local kind = string.byte(bytes, #MAGIC + 1)
     local legacy = options ~= nil and options.strict and kind == LEGACY_GRAPH
+    local restore = options and options.restore
     if #bytes < FRAME_HEADER or bytes:sub(1, #MAGIC) ~= MAGIC or (kind ~= PLAIN_GRAPH and not legacy) then
         error("unsupported persistence version or kind", 0)
     end
@@ -524,6 +549,8 @@ export function decode(bytes: string, options: Options?): any
             nodes[i] = {kind = kind, integer = value}
         elseif kind == KIND_SLICE then
             nodes[i] = {kind = kind, source = ref(), offset = u32(), length = u32()}
+        elseif kind == KIND_RESOURCE and legacy and restore ~= nil then
+            nodes[i] = {kind = kind, resource = text(), text = text()}
         else
             error("plain data cannot contain resources, closures, or metatables", 0)
         end
@@ -552,7 +579,7 @@ export function decode(bytes: string, options: Options?): any
             values[i] = node.text
         elseif node.kind == KIND_INTEGER then
             values[i] = node.integer
-        elseif node.kind == KIND_TABLE or node.kind == KIND_RECORD then
+        elseif node.kind == KIND_TABLE or node.kind == KIND_RECORD or node.kind == KIND_RESOURCE then
             values[i] = {}
         end
     end
@@ -603,5 +630,14 @@ export function decode(bytes: string, options: Options?): any
         end
     end
 
-    return resolve(roots[1])
+    local root = resolve(roots[1])
+    if restore ~= nil then
+        for i, node in ipairs(nodes) do
+            if node.kind == KIND_RESOURCE then
+                restore(values[i], node.resource as string, node.text as string)
+            end
+        end
+    end
+
+    return root
 end
