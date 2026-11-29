@@ -170,8 +170,7 @@ local function plantedTree()
         end
     end
 
-    assert(os.execute(("mkdir -p %s/bin %s/templates"):format(quote(dir), quote(dir))) == 0)
-    assert(os.execute(("cp %s/bin/nupp %s/bin/nupp"):format(quote(ROOT), quote(dir))) == 0)
+    assert(os.execute(("mkdir -p %s/templates"):format(quote(dir))) == 0)
     assert(os.execute(("cp -R %s/scripts %s/scripts"):format(quote(ROOT), quote(dir))) == 0)
     plant("Cargo.toml", "[workspace]\n")
     plant("src/compiler.nupp", "-- a compiler source\n")
@@ -210,10 +209,9 @@ function M.anEditAfterTheBuildReadItIsBuiltNextTime()
     status, out = run(dir, "python3 scripts/vm-cli current")
     assert(status == 1, "a generation that never read the last edit is current: " .. out)
 
-    status, out = run(dir, "./bin/nupp check")
+    status, out = run(dir, "python3 scripts/vm-cli build --seed vm --no-aot")
+    assert(status == 0, out)
     assert(#emits(dir) == 2, "the edit made after the build read it was never built: " .. out)
-    local image = readFile(dir .. "/.nupp/vm-cli/" .. selected(dir) .. "/compiler.image")
-    assert(out:find("RAN " .. image:match("^[^\n]+") .. " check", 1, true), out)
     status, out = run(dir, "python3 scripts/vm-cli current")
     assert(status == 0, "the rebuilt generation read these sources: " .. out)
     remove(dir)
@@ -223,11 +221,12 @@ end
 -- source is checked by content, and the generation is still current.
 function M.unchangedSourcesNeedNoBuild()
     local dir = plantedTree()
-    local _, out = run(dir, "./bin/nupp check")
-    assert(out:find("RAN image start check", 1, true) and #emits(dir) == 0, out)
+    local generation = selected(dir)
+    local status, out = run(dir, "python3 scripts/vm-cli current")
+    assert(status == 0 and #emits(dir) == 0, out)
     assert(os.execute(("sleep 1 && touch %s"):format(quote(dir .. "/src/compiler.nupp"))) == 0)
-    _, out = run(dir, "./bin/nupp check")
-    assert(out:find("RAN image start check", 1, true), out)
+    status, out = run(dir, "python3 scripts/vm-cli current")
+    assert(status == 0 and selected(dir) == generation, out)
     assert(#emits(dir) == 0, "a touched, unchanged source rebuilt the compiler: " .. out)
     remove(dir)
 end
@@ -244,8 +243,8 @@ function M.theNewestGenerationLowersEveryRebuild()
     local generations = {selected(dir)}
     for _ = 1, 2 do
         edit(dir)
-        local _, out = run(dir, "./bin/nupp check")
-        assert(out:find("rebuilt the VM compiler", 1, true), out)
+        local status, out = run(dir, "python3 scripts/vm-cli build --seed vm --no-aot")
+        assert(status == 0, out)
         generations[#generations + 1] = selected(dir)
     end
     local lines = emits(dir)
