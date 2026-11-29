@@ -648,9 +648,8 @@ jobs:
         shell: bash
         run: ./bin/nupp check
 
-      # The Windows Rust ABI is selected through rustup, then shared by the VM
-      # runtime and its providers. Exercise that contract, and the nested
-      # launcher fixtures, where a failure names its last case rather than
+      # Run the Windows provider and launcher fixtures where a failure
+      # names its last case rather than
       # appearing in a lane as many unrelated unrun suites. The lanes leave
       # this group out rather than running it a second time unchanged.
       - name: Run the Windows native and launcher preflight
@@ -660,22 +659,8 @@ jobs:
           NUPP_TEST_TRACE_CASES: 1
         run: ./bin/nupp test --fresh --scope=all --jobs=1 --group=windows-preflight
 
-      # Name the Rust-native release boundary: each resource owner's stress
-      # and cancellation tests on the retained platform itself.
-      - name: Gate the Rust-native platform artifacts
-        if: matrix.kind == 'gates' && steps.compiler.outputs.runtime == 'vm'
-        shell: bash
-        run: |
-          # Cargo run directly asks for the compiler cache itself.
-          if [ "$RUNNER_OS" = macOS ]; then
-            export RUSTC_WRAPPER="$PWD/scripts/sccache-wrapper"
-          else
-            export RUSTC_WRAPPER=sccache
-          fi
-          .github/scripts/test-rust-native-platform.sh
-
       - name: Run the native platform bridge contracts
-        if: matrix.kind == 'gates' && steps.compiler.outputs.runtime == 'core'
+        if: matrix.kind == 'gates'
         shell: bash
         run: ./scripts/core-bridge --test
 
@@ -940,26 +925,10 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v5
 
-      # The wgpu provider runs on the native core only, through its C bridge
-      # (`nupp.runtime.foreigncalls`); the VM no longer can. On a host the pins
-      # have not flipped (`scripts/stage0-runtime`) the job says so and runs
-      # nothing else.
-      - name: Check the host runs the native core
-        id: runtime
-        shell: bash
-        run: |
-          runtime=$(sh scripts/stage0-runtime)
-          echo "runtime=$runtime" >> "$GITHUB_OUTPUT"
-          if [ "$runtime" != core ]; then
-            echo "::notice::GPU conformance skipped: the wgpu provider runs only on the native core, and this host runs the Rust VM"
-          fi
-
       - name: Prepare the native compiler
-        if: steps.runtime.outputs.runtime == 'core'
         uses: ./.github/actions/prepare
 
       - name: Install the software Vulkan adapter
-        if: steps.runtime.outputs.runtime == 'core'
         run: |
           sudo apt-get update
           sudo apt-get install -y libvulkan1 mesa-vulkan-drivers
@@ -968,7 +937,6 @@ jobs:
           printf 'NUPP_GPU_ICD=%s\n' "$icd" >> "$GITHUB_ENV"
 
       - name: Restore compiled GPU test modules
-        if: steps.runtime.outputs.runtime == 'core'
         uses: actions/cache@v4
         with:
           path: build/cache
@@ -983,12 +951,11 @@ jobs:
             nupp-wgpu-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/bootstrap-seeds.json') }}-
 
       - name: Run exact GPU dispatch and readback
-        if: steps.runtime.outputs.runtime == 'core'
         id: gpu_conformance
         run: .github/scripts/test-gpu-conformance.sh
 
       - name: Upload GPU conformance receipt
-        if: always() && steps.runtime.outputs.runtime == 'core'
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: wgpu-conformance-${{ runner.os }}-${{ runner.arch }}
@@ -1005,22 +972,7 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v5
 
-      # The wgpu provider runs on the native core only, through its C bridge
-      # (`nupp.runtime.foreigncalls`); the VM no longer can. On a host the pins
-      # have not flipped (`scripts/stage0-runtime`) the job says so and runs
-      # nothing else.
-      - name: Check the host runs the native core
-        id: runtime
-        shell: bash
-        run: |
-          runtime=$(sh scripts/stage0-runtime)
-          echo "runtime=$runtime" >> "$GITHUB_OUTPUT"
-          if [ "$runtime" != core ]; then
-            echo "::notice::GPU conformance skipped: the wgpu provider runs only on the native core, and this host runs the Rust VM"
-          fi
-
       - name: Restore the provisioned toolchain
-        if: steps.runtime.outputs.runtime == 'core'
         uses: actions/cache@v4
         with:
           path: .nupp-cache/toolchain
@@ -1033,7 +985,6 @@ jobs:
       # Adapter absence is a failure: Vulkan cannot silently substitute for
       # the retained Windows DX12 contract.
       - name: Restore compiled GPU test modules
-        if: steps.runtime.outputs.runtime == 'core'
         uses: actions/cache@v4
         with:
           path: build/cache
@@ -1048,13 +999,12 @@ jobs:
             nupp-wgpu-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/bootstrap-seeds.json') }}-
 
       - name: Run exact DX12 dispatch and readback
-        if: steps.runtime.outputs.runtime == 'core'
         id: gpu_conformance
         shell: bash
         run: .github/scripts/test-gpu-conformance-windows.sh
 
       - name: Upload GPU conformance receipt
-        if: always() && steps.runtime.outputs.runtime == 'core'
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: wgpu-conformance-${{ runner.os }}-${{ runner.arch }}
@@ -1071,12 +1021,7 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v5
 
-      - name: Select the proof compiler
-        id: runtime
-        run: echo "runtime=$(sh scripts/stage0-runtime)" >> "$GITHUB_OUTPUT"
-
       - name: Prepare the native compiler
-        if: steps.runtime.outputs.runtime == 'core'
         uses: ./.github/actions/prepare
 
       - name: Install CBMC
@@ -1093,10 +1038,6 @@ jobs:
         env:
           PROOF_NAMES: ${{ needs.classify.outputs.proof-names }}
         run: |
-          if [ "$(./scripts/stage0-runtime)" = vm ]; then
-            seed=$(./scripts/toolchain stage0-seed)
-            export NUPP_VM_BINARY="$seed/runtime" NUPP_VM_CLI_IMAGE="$seed/compiler.image"
-          fi
           read -r -a proofs <<< "$PROOF_NAMES"
           if [ "${#proofs[@]}" -eq 0 ]; then
             echo "The classifier selected the proof job without any proofs" >&2

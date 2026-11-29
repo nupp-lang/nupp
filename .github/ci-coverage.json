@@ -137,13 +137,8 @@
           "platforms": ["windows"],
           "groups": ["windows-preflight"],
           "guarantees": [
-            "the Windows Rust host ABI contract",
             "a Windows loader failure names its last case"
           ]
-        },
-        {
-          "name": "Gate the Rust-native platform artifacts",
-          "guarantees": ["resource owner stress and cancellation on hosts running the Rust VM"]
         },
         {
           "name": "Run the native platform bridge contracts",

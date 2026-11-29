@@ -1512,10 +1512,7 @@ case "$1" in
     --all)
         build_luajit
         build_luarocks
-        # A checkout with no compiler needs this before it can build one, and a
-        # warm is the moment to pay for it: an ordinary command in a built tree
-        # never asks.
-        stage0_image >/dev/null
+        core_seed >/dev/null
         exit 0
         ;;
     rust-vendor)
