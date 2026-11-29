@@ -32,6 +32,10 @@ cold = load("native_bootstrap_cold", ROOT / ".github/scripts/native-bootstrap-co
 
 class Delivery(unittest.TestCase):
     def setUp(self):
+        # Each case supplies its own file URL and any offline settings.
+        host = patch.dict(os.environ, {"NUPP_HOST_OFFLINE": "", "NUPP_HOST_SOURCE_DIR": ""})
+        host.start()
+        self.addCleanup(host.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
