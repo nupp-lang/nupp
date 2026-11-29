@@ -727,8 +727,8 @@ static int readheader (FILE *file, int64_t filebytes, struct bundle *bundle) {
 
   uint64_t version = fields[BUNDLE_VERSION];
   int plain = version == BUNDLE_FORMAT && !bundle->unwindbytes;
-  int unwind = HOST_ARCH == BUNDLE_WIN64 && version == BUNDLE_WIN64_UNWIND &&
-               bundle->unwindbytes &&
+  int unwind = fields[BUNDLE_ARCHITECTURE] == BUNDLE_WIN64 &&
+               version == BUNDLE_WIN64_UNWIND && bundle->unwindbytes &&
                bundle->unwindbytes % UNWIND_ENTRY_BYTES == 0;
 
   if (fields[BUNDLE_ARCHITECTURE] != HOST_ARCH || (!plain && !unwind)) {
