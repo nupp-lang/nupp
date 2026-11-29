@@ -28,7 +28,10 @@ elif [ "$TARGET" = x86_64-pc-windows-msvc ]; then
         export PATH="$(cygpath -u "$4"):/usr/bin:$PATH"
         # Git Bash and MSYS2 do not share the MSVC environment automatically.
         export INCLUDE="$6" LIB="$7" LIBPATH="$8"
-        export CPPFLAGS="$9" CFLAGS="${10:--O2}" LDFLAGS="${11}"
+        export CPPFLAGS="$9" CFLAGS="${10:--O2}"
+        # The DLL enters the byte-for-byte seed verification.
+        ldflags=${11}
+        export LDFLAGS="${ldflags:+$ldflags }-Xlinker -Brepro"
         compiler="$source/msvcc.sh -m64"
         CC="$compiler" CXX="$compiler" LD=link CPP="cl -nologo -EP" CXXCPP="cl -nologo -EP" \
             CPPFLAGS="${CPPFLAGS:+$CPPFLAGS }-DFFI_BUILDING_DLL" "$source/configure" \
