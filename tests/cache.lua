@@ -10,6 +10,11 @@ local files = require("io.internal.files")
 local digest = fingerprint.contentDigest()
 local M = {}
 
+-- The modules LuaJIT itself provides, which no source or artifact stands for.
+local LUAJIT_BUILTINS = {ffi = true, bit = true, jit = true, ["jit.util"] = true, ["jit.profile"] = true,
+    ["string.buffer"] = true, table = true, string = true, math = true, io = true, os = true,
+    coroutine = true, debug = true, package = true}
+
 -- `command -v` answers in the shell's spelling. Under Git Bash that is
 -- `/d/a/luajit` for `D:/a/luajit.exe`, which a Windows process cannot open,
 -- so the lookup missed and the cache never opened on Windows. A path inside
@@ -302,6 +307,19 @@ function M.open(options)
                 path = require("nupp.compiler.project.env").findRuntimeModulePath(env, name)
             end
             if not path then
+                -- No project source: a module the toolchain provides. LuaJIT's
+                -- builtins come with the runtime the key already names; Nupp's
+                -- standard library, which a project outside Nupp's own tree reaches
+                -- only compiled, is hashed by the artifact the loader runs.
+                if LUAJIT_BUILTINS[name] or package.preload[name] ~= nil then
+                    return true
+                end
+                for pattern in package.path:gmatch("[^;]+") do
+                    local artifact = pattern:gsub("%?", (name:gsub("%.", "/")))
+                    if fs.readFile(artifact) ~= nil then
+                        return add(artifact) and true or false
+                    end
+                end
                 return false
             end
             -- Hash the artifact the ordinary loader executes as well as source.
@@ -477,16 +495,26 @@ function M.open(options)
                 if node.text == "require" then
                     requires[node] = true
                 end
-                if node.text == "popen"
-                    or node.text == "execute"
-                    or node.text == "loadfile"
-                    or node.text == "dofile"
-                    or node.text == "loadlib"
-                    or node.text == "capture"
+                return
+            end
+            -- Reads and processes the static requires cannot see: the loading globals, and
+            -- the standard library's process and library entries. Matched by what they
+            -- are, not by spelling, so a field or method that shares a name stays
+            -- transparent. Nupp's own process helpers (`capture`, `run`) reach
+            -- `os.execute` in their module, which the dependency walk finds.
+            if node.kind == "name" and node.token
+                and (node.token.text == "dofile" or node.token.text == "loadfile")
+            then
+                opaque = true
+            end
+            if node.kind == "dotIndex" and node.obj and node.obj.kind == "name" and node.obj.token and node.name then
+                local base, member = node.obj.token.text, node.name.text
+                if base == "io" and member == "popen"
+                    or base == "os" and member == "execute"
+                    or base == "package" and member == "loadlib"
                 then
                     opaque = true
                 end
-                return
             end
             if node.kind == "call" and node.obj and node.obj.kind == "name" and node.obj.token.text == "require" then
                 local argument = node.args and node.args.exprs and node.args.exprs[1]

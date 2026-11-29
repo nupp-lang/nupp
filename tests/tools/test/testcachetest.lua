@@ -105,13 +105,50 @@ function M.opaqueInputsStayUncachedAndNestedPackagesAreIndependent()
             'local r = require; r("helper")',
             'os.execute("false")',
             'io.popen("env")',
+            'local p = io.popen; p("env")',
+            'package.loadlib("lib", "open")',
+            'loadfile("another.lua")',
             'dofile("another.lua")'
         }) do
             fs.writeFile(root .. "/tests/one/alphatest.lua", source)
             test.eq(next(assert(cacheModule.open(options)).packages), nil, source)
         end
+        -- The same names as fields and methods of a module's own tables read nothing.
+        for _, source in ipairs({
+            'local storage = {capture = function(v) return v end}\nreturn {passes = function() assert(storage.capture(1)) end}\n',
+            'local job = {}\nfunction job:execute() return true end\nreturn {passes = function() assert(job:execute()) end}\n',
+            'local t = {popen = 1, loadlib = 2, dofile = 3}\nreturn {passes = function() assert(t.popen + t.loadlib + t.dofile == 6) end}\n'
+        }) do
+            fs.writeFile(root .. "/tests/one/alphatest.lua", source)
+            test.eq(assert(cacheModule.open(options)).packages.one ~= nil, true, source)
+        end
         options.policies.one.cache = false
         test.eq(next(assert(cacheModule.open(options)).packages), nil)
+    end)
+end
+
+function M.toolchainModulesWithoutSourceAreHashedByArtifact()
+    -- A project outside Nupp's tree reaches the standard library only compiled, and
+    -- LuaJIT's builtins not at all: neither leaves the package opaque, and a changed
+    -- artifact changes the key.
+    fixture(function(root, options)
+        fs.mkdir(root .. "/lib")
+        fs.writeFile(root .. "/lib/compiledonlymodule.lua", "return 1")
+        local saved = package.path
+        package.path = root .. "/lib/?.lua;" .. saved
+        local ok, problem = pcall(function()
+            fs.writeFile(
+                root .. "/tests/one/alphatest.lua",
+                'local ffi = require("ffi") local c = require("compiledonlymodule") '
+                    .. 'return {passes = function() assert(ffi and c) end}'
+            )
+            local _, first = opened(options)
+            fs.writeFile(root .. "/lib/compiledonlymodule.lua", "return 2")
+            local _, second = opened(options)
+            test.eq(first.key ~= second.key, true)
+        end)
+        package.path = saved
+        assert(ok, problem)
     end)
 end
 
