@@ -890,13 +890,16 @@ def generation(packages, label):
 ]=]
 
 local OPTED_VM_RUNTIME = [=[#!/bin/sh
+if [ "$4" = __core-c ]; then
+    printf 'generated runtime\n' > "$5/generated.c"
+    exit 0
+fi
 if [ "$4" = __core-compiler ]; then
     root=$(cd "$(dirname "$0")/../../.." && pwd)
     echo "corebuild $NUPP_RUNTIME $(cat "$2")" >> "$root/corebuilds.log"
     count=$(wc -l < "$root/corebuilds.log" | tr -d ' ')
     mkdir -p "$5"
     { printf 'NUPPCORE'; head -c 64 /dev/zero; printf 'cg%02d' "$count"; } > "$5/compiler.bundle"
-    cp "$root/core/runtime" "$5/runtime"
     exit 0
 fi
 printf "RAN %s %s\n" "$(cat "$2")" "$4"
@@ -906,6 +909,18 @@ local function optedTree()
     local dir, plant = plantedTree()
     plant("scripts/generation.py", OPTED_GENERATION)
     plant("scripts/vm-runtime.sh", OPTED_VM_RUNTIME)
+    plant(
+        "scripts/core-bridge",
+        [=[
+set -eu
+source=${1#--c-runtime=}
+test -s "$source/generated.c"
+root=$(cd "$(dirname "$0")/.." && pwd)
+mkdir -p "$NUPP_CORE_BRIDGE_DIR"
+cp "$root/core/runtime" "$NUPP_CORE_BRIDGE_DIR/nupp-core"
+printf '%s\n' "$NUPP_CORE_BRIDGE_DIR"
+]=]
+    )
     -- Without a core seed, the VM bootstraps and rebuilds the core compiler.
     local pins = assert(readFile(dir .. "/scripts/toolchain.pins"))
     pins = pins:gsub("\nSTAGE0_CORE_URL_[%w_]+=[^\n]*", ""):gsub("\nSTAGE0_CORE_SHA256_[%w_]+=[^\n]*", "")
@@ -939,7 +954,7 @@ fi
         os.execute(("cd '%s' && " .. GIT_ISOLATED .. "git init -q && git add src templates scripts"):format(dir)) == 0
     )
 
-    return dir
+    return dir, plant
 end
 
 local function coreBuilds(dir)
@@ -987,6 +1002,21 @@ function M.anOptedInEditRebuildsByContentWithACurrentVm()
     assert(ran(dir, "check", "NUPP_RUNTIME=core"):find("CORE cg03 check", 1, true))
     local generations = capture(("ls '%s/.nupp/core-cli' | grep -c '^[0-9a-f]\\{64\\}$'"):format(dir))
     assert(generations == "2\n", "the core compiler generations were not pruned: " .. generations)
+    remove(dir)
+end
+
+function M.anInstalledCatalogIsTheDefaultOnAnUnpinnedHost()
+    local dir, plant = optedTree()
+    plant(
+        "core/runtime",
+        CORE_RUNTIME:gsub("^#!/bin/sh\n", '#!/bin/sh\nif [ "$1" = --catalog-runtime ]; then exit 0; fi\n')
+    )
+    plant("core/compiler.bundle", "NUPPCORE" .. string.rep("\0", 64) .. "core")
+    assert(os.execute(("cd '%s' && sh scripts/core-cli install core/runtime core/compiler.bundle"):format(dir)) == 0)
+    local out = ran(dir, "check", "NUPP_CORE_AUTO_REBUILD=0")
+    assert(out:find("CORE core check", 1, true), out)
+    out = ran(dir, "check", "NUPP_RUNTIME=vm")
+    assert(out:find("RAN gen0 check", 1, true), out)
     remove(dir)
 end
 
