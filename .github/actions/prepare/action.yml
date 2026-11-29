@@ -144,8 +144,15 @@ runs:
           ~/.rustup/update-hashes/${{ steps.rust.outputs.toolchain }}*
         key: nupp-rust-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.toolchain }}
 
-    - shell: bash
+    - if: steps.keys.outputs.runtime == 'vm'
+      shell: bash
       run: ./scripts/toolchain --all
+
+    # The LuaRocks pin also provisions its Lua interpreter. The native
+    # launcher fetches its own compiler seed only when it needs to build.
+    - if: steps.keys.outputs.runtime == 'core'
+      shell: bash
+      run: ./scripts/toolchain luarocks
 
     - shell: bash
       run: ./bin/nupp version
