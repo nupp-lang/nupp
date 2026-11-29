@@ -60,6 +60,9 @@ export function artifactBytes(): integer
     return 1073741824
 end
 
+-- The tagged graph's string literal limit from profile 8.
+export const STRING_CONSTANT_BYTES = 65536
+
 -- IDs and admission policy are versioned here. Operand definitions are copied
 -- from the canonical graph tables; these rows do not define execution behavior.
 local operations = {

@@ -1348,6 +1348,11 @@ local function programCatalog(
     -- A case's other modules come first, so the modules it requires precede it.
     local declared = CASES[caseName]
     local others = declared and declared.modules
+    if projectEntry ~= nil and projectEntry.module == "nupp.tools.main" then
+        -- The distributed compiler needs the same computed imports as the
+        -- compiler installed by the checkout launcher.
+        others = buildextras()
+    end
     if others then
         names = {}
         for _, name in ipairs(others) do

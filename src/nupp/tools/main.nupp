@@ -29,6 +29,11 @@ end
 require("nupp.compiler.syntax.triviaarena").install(require("nupp.compiler.syntax.triviaarena.table"))
 require("nupp.compiler.vm.chunks").install()
 
+local carriesResources, resources = pcall(require, "nupp.embedded")
+if carriesResources and type(resources) == "table" then
+    require("nupp.compiler.bundled").bind(resources as {[string]: string})
+end
+
 local arguments = require("io.cli").args
 local code = require("nupp.tools.cli").main(arguments)
 os.exit(code)

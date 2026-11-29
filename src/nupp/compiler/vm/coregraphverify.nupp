@@ -137,7 +137,7 @@ export function copyGraph(g: any, version: integer?, fromSource: boolean?): any
         need(
             constant.kind == "str"
             and type(value) == "string"
-            and #value <= ((version or 2) >= 8 and 65536 or 256)
+            and #value <= ((version or 2) >= 8 and schema.STRING_CONSTANT_BYTES or 256)
             and (#value > 0 or (version or 2) >= 8)
             or (constant.kind == "num" or kind == "int64") and type(value) == "string" and #value == 8
             or constant.kind ~= "str" and constant.kind ~= "num" and kind ~= "int64" and value == "",

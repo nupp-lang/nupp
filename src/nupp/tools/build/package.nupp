@@ -16,6 +16,7 @@ local fs = require("nupp.compiler.fs")
 local stable = require("nupp.compiler.stable")
 local deps = require("nupp.tools.build.deps")
 local modulesMod = require("nupp.tools.build.modules")
+local coreSchema = require("nupp.compiler.vm.coregraphschema")
 
 local normalize, join = fs.normalize, fs.join
 local dirname, basename = fs.dirname, fs.basename
@@ -723,7 +724,20 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
     if #carried > 0 then
         local fields = {"return {\n"}
         for _, resource in ipairs(carried) do
-            fields[#fields + 1] = interpolate("[%q] = %q,\n", resource.name, resource.text)
+            local text = resource.text
+            local limit = coreSchema.STRING_CONSTANT_BYTES
+            if #text <= limit then
+                fields[#fields + 1] = interpolate("[%q] = %q,\n", resource.name, text)
+            else
+                -- Keep each literal within the checked constant pool's limit.
+                local parts: {string} = {}
+                for start = 1, #text, limit do
+                    parts[#parts + 1] = interpolate("%q", text:sub(start, start + limit - 1))
+                end
+                fields[
+                    #fields + 1
+                ] = interpolate("[%q] = table.concat({%s}),\n", resource.name, table.concat(parts, ","))
+            end
         end
         fields[#fields + 1] = "}\n"
         local source = table.concat(fields)
