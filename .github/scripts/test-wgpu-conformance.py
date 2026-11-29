@@ -24,6 +24,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--receipt", type=Path, default=ROOT / "build/wgpu-conformance/receipt.json")
+    parser.add_argument("--native-core", action="store_true", help="run the installed native core compiler")
     args = parser.parse_args()
     subprocess.run([sys.executable, str(ROOT / "tests/tools/toolchain/wgpunativepintest.py")], cwd=ROOT, check=True)
     wgpu = module("wgpu_provision", ROOT / "scripts/wgpu-native")
@@ -36,11 +37,28 @@ def main():
     library = wgpu.provision(wgpu.host_target(), cache, Path(source) if source else None, offline)
     times["wgpuProvisionMs"] = (time.perf_counter() - start) * 1000
     start = time.perf_counter()
-    fetched = subprocess.run([sys.executable, str(ROOT / "scripts/bootstrap-seed"), "fetch", "--cache", str(cache)],
-                             cwd=ROOT, check=True, text=True, stdout=subprocess.PIPE)
-    pair = Path(fetched.stdout.strip())
-    bootstrap.verify(pair)
-    times["compilerSeedMs"] = (time.perf_counter() - start) * 1000
+    if args.native_core:
+        subprocess.run(["sh", "scripts/core-cli", "current"], cwd=ROOT, check=True)
+        store = ROOT / ".nupp/core-cli"
+        pair = store / (store / "current").read_text().strip()
+        runtime = pair / ("runtime.exe" if os.name == "nt" else "runtime")
+        env = dict(os.environ, NUPP_RUNTIME="core", NUPP_CORE_AUTO_REBUILD="0")
+        command = ["sh", str(ROOT / "bin/nupp"), "run"]
+        execution = {"runtimeSha256": bootstrap.digest(runtime),
+                     "compilerBundleSha256": bootstrap.digest(pair / "compiler.bundle"),
+                     "compiler": "installed native core"}
+        times["compilerSelectionMs"] = (time.perf_counter() - start) * 1000
+    else:
+        fetched = subprocess.run([sys.executable, str(ROOT / "scripts/bootstrap-seed"), "fetch", "--cache", str(cache)],
+                                 cwd=ROOT, check=True, text=True, stdout=subprocess.PIPE)
+        pair = Path(fetched.stdout.strip())
+        bootstrap.verify(pair)
+        env = bootstrap.execution_environment(pair, ROOT)
+        command = [str(pair / "runtime"), "exec", str(pair / "compiler.image"), "nupp.tools.vm.root", "run"]
+        execution = {"runtimeSha256": bootstrap.digest(pair / "runtime"),
+                     "imageSha256": bootstrap.digest(pair / "compiler.image"),
+                     "compiler": "verified pinned execution seed"}
+        times["compilerSeedMs"] = (time.perf_counter() - start) * 1000
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
     output = args.receipt.parent
     probe = output / ("abi.exe" if os.name == "nt" else "abi")
@@ -55,17 +73,14 @@ def main():
     with abi.open("w") as stream:
         subprocess.run([str(probe.resolve())], cwd=ROOT, check=True, stdout=stream)
     times["headerAbiProbeMs"] = (time.perf_counter() - start) * 1000
-    env = bootstrap.execution_environment(pair, ROOT)
     env.update(NUPP_REQUIRE_GPU="1", NUPP_WGPU_LIBRARY=str(library.resolve()), NUPP_WGPU_ABI=str(abi.resolve()))
     start = time.perf_counter()
-    result = subprocess.run([str(pair / "runtime"), "exec", str(pair / "compiler.image"), "nupp.tools.vm.root",
-                             "run", str(ROOT / ".github/scripts/wgpu-conformance.lua")], cwd=ROOT, env=env)
+    result = subprocess.run([*command, str(ROOT / ".github/scripts/wgpu-conformance.lua")], cwd=ROOT, env=env)
     times["conformanceMs"] = (time.perf_counter() - start) * 1000
     pins = json.loads((ROOT / "scripts/wgpu-native.pins.json").read_text())
     receipt = {"schemaVersion": 1, "target": wgpu.host_target(), "backend": env.get("WGPU_BACKEND"),
                "wgpuVersion": pins["version"], "archiveSha256": pins["targets"][wgpu.host_target()]["sha256"],
-               "runtimeSha256": bootstrap.digest(pair / "runtime"), "imageSha256": bootstrap.digest(pair / "compiler.image"),
-               "compiler": "verified pinned execution seed", "productionCWrapper": False,
+               **execution, "productionCWrapper": False,
                "rustCompilation": False, "exitCode": result.returncode, "phases": times}
     args.receipt.write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt))

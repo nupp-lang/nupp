@@ -338,6 +338,8 @@ jobs:
           SELECTED_LINUX_COMPILER: >-
             ${{ steps.classify.outputs.fast-checks == 'true'
             || steps.classify.outputs.docs-site == 'true'
+            || steps.classify.outputs.gpu-linux == 'true'
+            || steps.classify.outputs.proofs == 'true'
             || steps.classify.outputs.fixpoint == 'true' }}
         run: luajit .github/scripts/compose-integration-matrix.lua
 
@@ -371,7 +373,8 @@ jobs:
     if: needs.classify.outputs.build-linux == 'true'
     runs-on: ubuntu-24.04-arm
     # A cold start lowers the compiler twice from the pinned stage zero.
-    timeout-minutes: 75
+    # An empty native-core cache builds the compiler twice from the seed.
+    timeout-minutes: 240
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -386,7 +389,8 @@ jobs:
     needs: classify
     if: needs.classify.outputs.build-macos == 'true'
     runs-on: macos-15
-    timeout-minutes: 75
+    # The measured empty-cache native bootstrap took just under three hours.
+    timeout-minutes: 240
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -882,7 +886,8 @@ jobs:
     needs: [classify, build-linux]
     if: needs.classify.outputs.fixpoint == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 75
+    # The core can need three full source builds even with the CLI restored.
+    timeout-minutes: 330
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -927,7 +932,7 @@ jobs:
 
   gpu-conformance:
     name: GPU conformance / CI Lavapipe Vulkan
-    needs: classify
+    needs: [classify, build-linux]
     if: needs.classify.outputs.gpu-linux == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
@@ -949,16 +954,9 @@ jobs:
             echo "::notice::GPU conformance skipped: the wgpu provider runs only on the native core, and this host runs the Rust VM"
           fi
 
-      - name: Restore the provisioned toolchain
+      - name: Prepare the native compiler
         if: steps.runtime.outputs.runtime == 'core'
-        uses: actions/cache@v4
-        with:
-          path: .nupp-cache/toolchain
-          key: >-
-            nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('scripts/bootstrap-seeds.json', 'scripts/wgpu-native.pins.json') }}
-          restore-keys: |
-            nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
+        uses: ./.github/actions/prepare
 
       - name: Install the software Vulkan adapter
         if: steps.runtime.outputs.runtime == 'core'
@@ -1065,13 +1063,21 @@ jobs:
 
   proofs:
     name: C proofs
-    needs: classify
+    needs: [classify, build-linux]
     if: needs.classify.outputs.proofs == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
+
+      - name: Select the proof compiler
+        id: runtime
+        run: echo "runtime=$(sh scripts/stage0-runtime)" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare the native compiler
+        if: steps.runtime.outputs.runtime == 'core'
+        uses: ./.github/actions/prepare
 
       - name: Install CBMC
         run: |
