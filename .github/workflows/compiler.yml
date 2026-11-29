@@ -614,6 +614,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Prepare the compiler
+        id: compiler
         uses: ./.github/actions/prepare
 
       - name: Restore the test runner
@@ -658,7 +659,7 @@ jobs:
       # Name the Rust-native release boundary: each resource owner's stress
       # and cancellation tests on the retained platform itself.
       - name: Gate the Rust-native platform artifacts
-        if: matrix.kind == 'gates'
+        if: matrix.kind == 'gates' && steps.compiler.outputs.runtime == 'vm'
         shell: bash
         run: |
           # Cargo run directly asks for the compiler cache itself.
@@ -668,6 +669,11 @@ jobs:
             export RUSTC_WRAPPER=sccache
           fi
           .github/scripts/test-rust-native-platform.sh
+
+      - name: Run the native platform bridge contracts
+        if: matrix.kind == 'gates' && steps.compiler.outputs.runtime == 'core'
+        shell: bash
+        run: ./scripts/core-bridge --test
 
       # Keep the external corpus and the C importer explicit. A configured
       # corpus used to be absent and silently skipped, while an import-c failure

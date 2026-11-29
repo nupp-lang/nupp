@@ -1,15 +1,19 @@
 name: Prepare the compiler
 description: >-
-  Everything a job needs before it can run a Nupp command: the provisioned
-  toolchain, a shared Rust compiler cache, and the VM compiler for exactly
-  these sources. The platform's build job runs this with `save` set, so it is
+  The provisioned toolchain and the compiler for exactly these sources.
+  VM hosts also get the Rust toolchain and its shared compiler cache.
+  The platform's build job runs this with `save` set, so it is
   the one job that rebuilds a changed compiler; every job after it restores
   what that one saved and starts in seconds. A job that finds nothing saved
   builds the compiler itself, so a lost cache costs time and not an answer.
 inputs:
   save:
-    description: Save the toolchain and the VM compiler this run built.
+    description: Save the toolchain and the compiler this run built.
     default: "false"
+outputs:
+  runtime:
+    description: The runtime selected by the host's stage-zero pin.
+    value: ${{ steps.keys.outputs.runtime }}
 runs:
   using: composite
   steps:
@@ -76,6 +80,7 @@ runs:
     # first to save decided what every later one restored, and a fresh
     # checkout's file times made Cargo rebuild the workspace crates anyway.
     - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      if: steps.keys.outputs.runtime == 'vm'
       with:
         version: v0.19.0
     # A cache that cannot be reached compiles instead of failing the build.
@@ -85,7 +90,8 @@ runs:
     # if it cannot start, the job compiles without sccache rather than every
     # compile failing. scripts/sccache-wrapper covers the same failure later
     # in a job, but Cargo cannot run that script on Windows.
-    - shell: bash
+    - if: steps.keys.outputs.runtime == 'vm'
+      shell: bash
       run: |
         echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
         echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1" >> "$GITHUB_ENV"
@@ -102,6 +108,7 @@ runs:
     # same toolchain. Restored here instead, and installed in plain view when
     # the restore misses.
     - id: rust
+      if: steps.keys.outputs.runtime == 'vm'
       shell: bash
       run: |
         channel=$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)
@@ -110,6 +117,7 @@ runs:
         echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
 
     - id: rust-cache
+      if: steps.keys.outputs.runtime == 'vm'
       uses: actions/cache/restore@v4
       with:
         # The toolchain, and the manifest hash rustup compares before deciding
@@ -119,12 +127,13 @@ runs:
           ~/.rustup/update-hashes/${{ steps.rust.outputs.toolchain }}*
         key: nupp-rust-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.toolchain }}
 
-    - shell: bash
+    - if: steps.keys.outputs.runtime == 'vm'
+      shell: bash
       env:
         TOOLCHAIN: ${{ steps.rust.outputs.toolchain }}
       run: rustup toolchain install "$TOOLCHAIN" --profile minimal
 
-    - if: inputs.save == 'true' && steps.rust-cache.outputs.cache-hit != 'true'
+    - if: inputs.save == 'true' && steps.keys.outputs.runtime == 'vm' && steps.rust-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       continue-on-error: true
       with:
