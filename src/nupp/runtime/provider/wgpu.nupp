@@ -24,11 +24,13 @@ const WINDOWS = package.config:sub(1, 1) == "\\"
 cdef function dlopen(path: voidptr?, mode: int32): voidptr?
 cdef function dlsym(borrows library: voidptr?, name: string): voidptr?
 cdef function dlerror(): cstring?
-cdef function LoadLibraryA(path: string): voidptr?
-cdef function GetModuleHandleA(name: voidptr?): voidptr?
-cdef function GetProcAddress(borrows library: voidptr?, name: string): voidptr?
-cdef function usleep(microseconds: uint32): int32
-cdef function Sleep(milliseconds: uint32)
+
+cdef struct SleepTime
+    seconds: int64
+    nanos: int64
+end
+
+cdef function nanosleep(borrows wanted: voidptr, borrows left: voidptr?): int32
 
 cdef function wgpuGetVersion(): uint32
 cdef function wgpuCreateInstance(borrows descriptor: voidptr?): voidptr?
@@ -193,13 +195,9 @@ end
 
 -- Opens `path` where declarations that name no library find it.
 local function openGlobal(path: string): nil
-    if WINDOWS then
-        assert(LoadLibraryA(path) ~= nil, "cannot load the wgpu-native library " .. path)
-        return
-    end
-    -- The modes differ, and Darwin's means RTLD_DEEPBIND to glibc, so the
-    -- host is told by a symbol only Darwin's C library has.
-    local darwin = dlsym(dlopen(nil, OPEN_NOW), "mach_absolute_time") ~= nil
+    -- The Windows bridge supports the glibc mode. On POSIX, Darwin's mode
+    -- means RTLD_DEEPBIND to glibc, so identify Darwin by one of its symbols.
+    local darwin = not WINDOWS and dlsym(dlopen(nil, OPEN_NOW), "mach_absolute_time") ~= nil
     local name: any = path
     if dlopen(name, darwin and OPEN_GLOBAL_DARWIN or OPEN_GLOBAL_LINUX) == nil then
         local why: any = dlerror()
@@ -551,12 +549,7 @@ local keepers: {[string]: any}? = nil
 
 -- The address of the bridge's keeper `name`.
 local function keeper(name: string): any
-    local found: any = nil
-    if WINDOWS then
-        found = GetProcAddress(GetModuleHandleA(nil), name)
-    else
-        found = dlsym(dlopen(nil, OPEN_NOW), name)
-    end
+    local found = dlsym(dlopen(nil, OPEN_NOW), name)
 
     assert(found ~= nil, "the core's C bridge has no GPU callback " .. name)
 
@@ -584,13 +577,15 @@ export function view(text: string?): any
     return memory.view(text)
 end
 
+const MILLISECONDS_PER_SECOND = 1000
+const NANOSECONDS_PER_MILLISECOND = 1000000
+
 export function pause(milliseconds: integer): nil
     if milliseconds <= 0 then
         return
     end
-    if WINDOWS then
-        Sleep(milliseconds as uint32)
-    else
-        usleep((milliseconds * 1000) as uint32)
-    end
+    local duration = SleepTime()
+    duration.seconds = (milliseconds // MILLISECONDS_PER_SECOND) as int64
+    duration.nanos = (milliseconds % MILLISECONDS_PER_SECOND * NANOSECONDS_PER_MILLISECOND) as int64
+    nanosleep(duration, nil)
 end
