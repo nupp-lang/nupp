@@ -562,6 +562,9 @@ function M.privateFileProviderRejectsInexactSeekPositions()
     test.eq(overflow, nil)
     assert(isIoError(overflowReason), "a seek beyond the exact integer range returns a reason")
     test.eq(assert(file:position()), 9007199254740991, "a refused seek leaves the cursor unchanged")
+    test.eq(assert(file:seek(0)), 0)
+    test.eq(assert(file:read(1)), "x")
+    test.eq(assert(file:position()), 1)
     file:close()
 end
 
