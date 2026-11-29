@@ -308,6 +308,20 @@ static void file_completions (void *self) {
   free(path);
 }
 
+/* The guest reads getenv and its children inherit the Win32 environment. */
+static void compiler_package_environment (void) {
+  static const char key[] = "NUPP_TEST_COMPILER_PACKAGE_PATH";
+  static const char path[] = "C:\\Programs Ã¼\\runtime.exe";
+  char inherited[sizeof(path)];
+  size_t size = sizeof(inherited);
+  assert(!compilerpackageenv(key, path));
+  const char *runtime = getenv(key);
+  assert(runtime && !strcmp(runtime, path));
+  assert(!uv_os_getenv(key, inherited, &size));
+  assert(!strcmp(inherited, path));
+  assert(!_putenv_s(key, ""));
+}
+
 int main (void) {
   /* The host's own instruction set loads, and the other Windows one does
    * not. */
@@ -315,6 +329,7 @@ int main (void) {
   assert(
       header_refused(HOST_ARCH == BUNDLE_WIN64 ? BUNDLE_ARM64 : BUNDLE_WIN64));
   executable_region();
+  compiler_package_environment();
   void *self = open_library(NULL, 0);
   assert(self && find_symbol(self, "nupp_core_artifact_directory"));
   assert(find_symbol(self, "nupp_core_retain_guest_backing") ==
