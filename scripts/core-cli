@@ -1,7 +1,5 @@
 #!/bin/sh
-# The launcher bin/nupp hands every command to on a host the pins flip to the
-# native core (`scripts/stage0-runtime`), or anywhere under NUPP_RUNTIME=core:
-# the compiler runs on the core through the C bridge, never on the Rust VM.
+# The compiler runs on the native core through the C bridge.
 #
 #   scripts/core-cli run ARGUMENT...           run the installed core compiler
 #   scripts/core-cli build                     rebuild it from these sources
@@ -18,13 +16,8 @@
 # and the compiler that built it (`builder`). Both are in the digest beside the
 # files themselves, so one compiler's work is never taken for another's.
 #
-# A checkout with none builds one from these sources. On a flipped host the
-# pinned core seed builds it (`scripts/toolchain stage0-seed`). An installed
-# generation is kept as the builder on hosts with a pinned core seed,
-# including under NUPP_RUNTIME=core before the flip, so edits keep the same
-# compiler's piece store. The VM bootstraps an opt-in checkout and supplies
-# rebuilds on hosts without a pinned core seed.
-# Either way the build goes through scripts/core-self-build or that command.
+# A checkout with no installed compiler fetches the pinned core seed.
+# Its first generation remains the builder so edits reuse the same pieces.
 # A rebuild that fails leaves the previous generation selected and says so;
 # with no generation at all, the command fails.
 #
@@ -75,12 +68,6 @@ else
     digest_stdin() { sha256sum | cut -d' ' -f1; }
     digest_files() { xargs -0 sha256sum; }
 fi
-
-# Whether this host runs on the core because the pins say so, rather than
-# because NUPP_RUNTIME asked for it.
-flipped() {
-    [ "$(sh "$ROOT/scripts/stage0-runtime")" = core ]
-}
 
 # The digest of the sources a core compiler is built from, as they are now:
 # every file git tracks or would track under SOURCES, by name and content.
@@ -338,35 +325,6 @@ build_with() {
     rm -rf "$output"
 }
 
-# The VM compiler bin/nupp runs before the pin, by what names it: the image
-# NUPP_VM_CLI_IMAGE selects, or the generation `.nupp/vm-cli` installs.
-vm_builder() {
-    if [ -n "${NUPP_VM_CLI_IMAGE:-}" ] && [ -f "$NUPP_VM_CLI_IMAGE" ]; then
-        printf 'vm-image %s\n' "$(digest_stdin < "$NUPP_VM_CLI_IMAGE")"
-    else
-        printf 'vm %s\n' "$(cat "$ROOT/.nupp/vm-cli/current" 2>/dev/null)"
-    fi
-}
-
-# Builds these sources with the VM compiler bin/nupp runs, which brings itself
-# current first, and installs what it built, as build_with does.
-build_with_vm() {
-    mkdir -p "$CLI"
-    output="$CLI/.build.$$"
-    rm -rf "$output"
-    : > "$CLI/.started.$$"
-    source=$(source_fingerprint)
-    if ! sh "$ROOT/scripts/core-self-build" vm "$output" > "$CLI/build.log" 2>&1; then
-        mv -f "$CLI/.started.$$" "$CLI/failed"
-        rm -rf "$output"
-        return 1
-    fi
-    install_built "$output" "$source" "$(vm_builder)"
-    mv -f "$CLI/.started.$$" "$CLI/stamp"
-    rm -f "$CLI/failed"
-    rm -rf "$output"
-}
-
 # Name the host's pinned seed by its digest, without fetching it on an edit.
 seed_pin() {
     host_key=$(sh "$ROOT/scripts/stage0-runtime" --host | tr '[:lower:]-' '[:upper:]_')
@@ -428,12 +386,8 @@ rebuild() {
             build_with "$1/runtime" "$1/compiler.bundle"
             return
         fi
-        if flipped; then
-            note "the host's core seed digest is unavailable"
-            return 1
-        fi
-        build_with_vm
-        return
+        note "the host's core seed digest is unavailable"
+        return 1
     fi
     anchor_generation=
     previous_pin=
@@ -480,38 +434,29 @@ unlock() {
     trap - EXIT INT TERM
 }
 
-# Builds the first generation: from the pinned core seed on a flipped host,
-# and from the VM compiler before the pin.
+# Builds the first generation from the pinned core seed.
 bootstrap() {
-    if flipped; then
-        note "no core compiler in this checkout; building one from the pinned core seed"
-        seed=$(sh "$ROOT/scripts/toolchain" stage0-seed) || die "the pinned core seed is unavailable"
-        if ! build_with "$seed/runtime" "$seed/compiler.bundle"; then
-            tail -n 20 "$CLI/build.log" | sed 's/^/  /' >&2
-            die "the core compiler did not build from the pinned seed (see $CLI/build.log)"
-        fi
-        # What the first stage carries -- the runtime modules every program
-        # and the compiler itself run on -- the seed lowered, by the lowering
-        # of the older sources it was built from. A first stage the pinned
-        # seed built from these sources builds itself, but cannot check or
-        # run a program. So it builds once more, and that second stage,
-        # lowered entirely by these sources, is the one installed; the first
-        # stays the builder later edits rebuild with, as anchored_build's
-        # second stage leaves it.
-        stage=$(selected)
-        pin=$(seed_pin) || die "the host's core seed digest is unavailable"
-        remember_builder "$pin" "$stage"
-        note "building the core compiler again with itself, so these sources lower all it carries"
-        if ! build_with "$stage/runtime" "$stage/compiler.bundle"; then
-            tail -n 20 "$CLI/build.log" | sed 's/^/  /' >&2
-            die "the core compiler did not build itself after the pinned seed built it (see $CLI/build.log)"
-        fi
-    else
-        note "no core compiler in this checkout; building one with the VM compiler"
-        if ! build_with_vm; then
-            tail -n 20 "$CLI/build.log" | sed 's/^/  /' >&2
-            die "the core compiler did not build with the VM compiler (see $CLI/build.log)"
-        fi
+    note "no core compiler in this checkout; building one from the pinned core seed"
+    seed=$(sh "$ROOT/scripts/toolchain" stage0-seed) || die "the pinned core seed is unavailable"
+    if ! build_with "$seed/runtime" "$seed/compiler.bundle"; then
+        tail -n 20 "$CLI/build.log" | sed 's/^/  /' >&2
+        die "the core compiler did not build from the pinned seed (see $CLI/build.log)"
+    fi
+    # What the first stage carries -- the runtime modules every program
+    # and the compiler itself run on -- the seed lowered, by the lowering
+    # of the older sources it was built from. A first stage the pinned
+    # seed built from these sources builds itself, but cannot check or
+    # run a program. So it builds once more, and that second stage,
+    # lowered entirely by these sources, is the one installed; the first
+    # stays the builder later edits rebuild with, as anchored_build's
+    # second stage leaves it.
+    stage=$(selected)
+    pin=$(seed_pin) || die "the host's core seed digest is unavailable"
+    remember_builder "$pin" "$stage"
+    note "building the core compiler again with itself, so these sources lower all it carries"
+    if ! build_with "$stage/runtime" "$stage/compiler.bundle"; then
+        tail -n 20 "$CLI/build.log" | sed 's/^/  /' >&2
+        die "the core compiler did not build itself after the pinned seed built it (see $CLI/build.log)"
     fi
 }
 

@@ -566,10 +566,17 @@ export function compilerRecipe(root: string, pair: string, runtime: string): Cor
             return nil
         end,
         seed = function(directory: string, env: {[string]: string}): string?
-            local command: {string} = {"sh", script, "vm-seed", pair, directory}
-            if kind == "core" then
-                command = {"sh", script, "core", fs.join(pair, "runtime"), fs.join(pair, "compiler.bundle"), directory}
+            if kind ~= "core" then
+                return "stage 1 needs a pinned core seed"
             end
+            local command = {
+                "sh",
+                script,
+                "core",
+                fs.join(pair, "runtime"),
+                fs.join(pair, "compiler.bundle"),
+                directory
+            }
             if process.run(command, {cwd = root, env = env}) ~= 0 then
                 return "the pinned seed did not build stage 1"
             end

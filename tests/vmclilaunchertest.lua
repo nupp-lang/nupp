@@ -1,12 +1,4 @@
--- The launcher keeping an installed VM compiler current.
---
--- `bin/nupp` runs the generation `.nupp/vm-cli/current` selects, and rebuilds it
--- first when a compiler source is newer than the stamp the last build left. These
--- cases plant a tree whose generations are shell scripts that say which image
--- they were handed, and whose `scripts/vm-cli` is a stand-in that installs a new
--- one (or fails to) and logs that it was asked. What they test is the launcher's
--- decisions: when to rebuild, that concurrent commands share one rebuild, that a
--- failed one leaves the previous generation running, and what bypasses it all.
+-- The core checkout launcher and the legacy VM tool's cache receipts.
 local HERE = assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"))
 if not HERE:match("^/") then
     local p = assert(io.popen("pwd"))
@@ -106,12 +98,6 @@ local function plantedTree()
         file:close()
     end
 
-    -- The tree starts before the flip, whichever hosts the real pins list; the
-    -- cases about a flipped host list theirs (`flippedTree`).
-    plant(
-        "scripts/toolchain.pins",
-        (assert(readFile(dir .. "/scripts/toolchain.pins")):gsub("\nSTAGE0_CORE_HOSTS=[^\n]*", "\nSTAGE0_CORE_HOSTS="))
-    )
     plant("scripts/generation.py", GENERATION)
     plant("scripts/vm-cli", FAKE_VM_CLI)
     assert(os.execute(("chmod +x '%s/scripts/vm-cli'"):format(dir)) == 0)
@@ -136,281 +122,8 @@ local function plantedTree()
     return dir, plant
 end
 
--- Run without a selected image, as a person at a terminal would, and without the
--- background link, which would outlive the case.
-local ENV = "NUPP_VM_CLI_IMAGE= NUPP_VM_BINARY= NUPP_VM_AUTO_LINK= NUPP_VM_AUTO_REBUILD="
-    .. " NUPP_VM_AUTO_LINK=0"
-    .. " NUPP_RUNTIME= NUPP_CORE_AUTO_REBUILD="
-
-local function ran(dir, command, env)
-    return capture(("cd '%s' && %s %s ./bin/nupp %s 2>&1"):format(dir, ENV, env or "", command))
-end
-
-local function builds(dir)
-    local count = 0
-    for line in (readFile(dir .. "/builds.log") or ""):gmatch("[^\n]+") do
-        if line:match("^build") then
-            count = count + 1
-        end
-    end
-
-    return count
-end
-
-local function edit(dir)
-    local file = assert(io.open(dir .. "/src/compiler.nupp", "ab"))
-    file:write("-- edited\n")
-    file:close()
-end
-
 local function remove(dir)
     os.execute("rm -rf '" .. dir .. "'")
-end
-
-function M.aCurrentGenerationRunsWithoutABuild()
-    local dir = plantedTree()
-    local out = ran(dir, "check")
-    assert(out:find("RAN gen0 check", 1, true), out)
-    assert(builds(dir) == 0, "nothing changed, and something was built")
-    remove(dir)
-end
-
-function M.aSourceEditRebuildsBeforeTheCommandRuns()
-    local dir = plantedTree()
-    edit(dir)
-    local out = ran(dir, "check")
-    assert(out:find("rebuilding the VM compiler", 1, true), out)
-    assert(out:find("RAN gen1 check", 1, true), "the command did not run the rebuilt generation: " .. out)
-    assert(builds(dir) == 1, "one edit, one build")
-    assert(
-        readFile(dir .. "/builds.log"):find("build --seed vm --no-aot", 1, true),
-        "the rebuild lowers with the installed generation"
-    )
-    out = ran(dir, "check")
-    assert(out:find("RAN gen1 check", 1, true) and builds(dir) == 1, "a current generation was rebuilt: " .. out)
-    remove(dir)
-end
-
-function M.aDefaultRebuildPublishesTheLinkedReplacement()
-    local dir = plantedTree()
-    edit(dir)
-    local out = ran(dir, "check", "NUPP_VM_AUTO_LINK=1")
-    assert(out:find("RAN gen1 check", 1, true), out)
-    -- The stand-in writes its log in Python's text mode: CRLF on Windows.
-    local commands = assert(readFile(dir .. "/builds.log")):gsub("\r\n", "\n")
-    assert(commands:find("build --seed vm\n", 1, true), "the replacement was not built with its compiled code")
-    assert(not commands:find("--no-aot", 1, true), "an interpreter-only generation was published")
-    assert(not commands:find("link\n", 1, true), "linking was deferred until after publication")
-    remove(dir)
-end
-
-function M.concurrentCommandsShareOneRebuild()
-    local dir = plantedTree()
-    edit(dir)
-    local script = (
-        [[
-        cd '%s'
-        for n in 1 2 3; do
-            %s FAKE_BUILD_SECONDS=2 ./bin/nupp check > ran$n.txt 2>&1 &
-        done
-        wait
-    ]]
-    ):format(dir, ENV)
-    capture(script)
-    assert(builds(dir) == 1, "three commands started " .. builds(dir) .. " builds")
-    for n = 1, 3 do
-        local out = readFile(dir .. "/ran" .. n .. ".txt") or ""
-        assert(out:find("RAN gen1 check", 1, true), "command " .. n .. " did not run the shared build: " .. out)
-    end
-    remove(dir)
-end
-
-function M.aFailedRebuildKeepsThePreviousGeneration()
-    local dir, plant = plantedTree()
-    plant("fail-build", "")
-    edit(dir)
-    local out = ran(dir, "check")
-    assert(out:find("did not build", 1, true), out)
-    assert(out:find("fake emit failed", 1, true), "the failure's own words are shown: " .. out)
-    assert(out:find("RAN gen0 check", 1, true), "the previous generation did not run: " .. out)
-
-    -- The same sources would fail the same way: say so, and do not build again.
-    out = ran(dir, "check")
-    assert(builds(dir) == 1, "a failed build was retried without an edit")
-    assert(out:find("did not build from these sources", 1, true) and out:find("RAN gen0", 1, true), out)
-
-    -- The next edit is another chance.
-    os.remove(dir .. "/fail-build")
-    edit(dir)
-    out = ran(dir, "check")
-    assert(builds(dir) == 2 and out:find("RAN gen2 check", 1, true), out)
-    remove(dir)
-end
-
--- An edit made while a build runs is newer than the stamp that build leaves.
-function M.anEditDuringARebuildIsBuiltNextTime()
-    local dir = plantedTree()
-    edit(dir)
-    capture(
-        (
-            [[
-        cd '%s'
-        %s FAKE_BUILD_SECONDS=2 ./bin/nupp check > first.txt 2>&1 &
-        waited=0
-        while [ ! -f build-started ] && [ "$waited" -lt 100 ]; do
-            sleep 0.1
-            waited=$((waited + 1))
-        done
-        test -f build-started || exit 1
-        printf -- '-- during\n' >> src/compiler.nupp
-        wait
-    ]]
-        ):format(dir, ENV)
-    )
-    assert(builds(dir) == 1, readFile(dir .. "/first.txt"))
-    local out = ran(dir, "check")
-    assert(builds(dir) == 2, "the edit made during the first build was never built: " .. out)
-    assert(out:find("RAN gen2 check", 1, true), out)
-    remove(dir)
-end
-
--- A failed rebuild is remembered from the moment it started, so an edit made
--- while it ran is a reason to try again.
-function M.anEditDuringAFailedRebuildIsBuiltNextTime()
-    local dir, plant = plantedTree()
-    plant("fail-build", "")
-    edit(dir)
-    capture(
-        (
-            [[
-        cd '%s'
-        %s FAKE_BUILD_SECONDS=2 ./bin/nupp check > first.txt 2>&1 &
-        waited=0
-        while [ ! -f build-started ] && [ "$waited" -lt 100 ]; do
-            sleep 0.1
-            waited=$((waited + 1))
-        done
-        test -f build-started || exit 1
-        printf -- '-- during\n' >> src/compiler.nupp
-        wait
-    ]]
-        ):format(dir, ENV)
-    )
-    assert(builds(dir) == 1 and readFile(dir .. "/first.txt"):find("did not build", 1, true))
-    os.remove(dir .. "/fail-build")
-    local out = ran(dir, "check")
-    assert(builds(dir) == 2, "the edit made during the failed build was never built: " .. out)
-    assert(out:find("RAN gen2 check", 1, true), out)
-    remove(dir)
-end
-
--- A builder that died leaves its lock behind, and the next command takes it.
-function M.aDeadBuildersLockIsTaken()
-    local dir = plantedTree()
-    assert(os.execute(("mkdir -p '%s/.nupp/vm-cli-build.lock'"):format(dir)) == 0)
-    local pid = capture("sh -c 'echo $$'"):match("%d+")
-    local file = assert(io.open(dir .. "/.nupp/vm-cli-build.lock/pid", "wb"))
-    file:write(pid .. "\n")
-    file:close()
-    edit(dir)
-    local out = ran(dir, "check")
-    assert(builds(dir) == 1 and out:find("RAN gen1", 1, true), out)
-    remove(dir)
-end
-
--- Leaves LOCK claimed under the pid of the shell that then becomes the launcher,
--- by a holder that identified as somebody else: what a container killed while it
--- held the lock leaves for the next one, whose launcher may have the same pid.
--- Taking it for alive is a launcher waiting on itself until its limit runs out.
-local function underReusedPid(dir, lock, env)
-    local started = os.time()
-    local out = capture(
-        (
-            [[cd '%s' && %s %s sh -c '
-            mkdir -p "%s"
-            printf "%%s\n" "$$" > "%s/pid"
-            printf "%%s\n" "a holder in another container" > "%s/identity"
-            exec ./bin/nupp check' 2>&1]]
-        ):format(dir, ENV, env or "", lock, lock, lock)
-    )
-
-    return out, os.time() - started
-end
-
-function M.aLockLeftUnderTheSamePidByAnotherHolderIsTaken()
-    local dir = plantedTree()
-    edit(dir)
-    local out, took = underReusedPid(dir, ".nupp/vm-cli-build.lock", "NUPP_VM_BUILD_LOCK_WAIT=30")
-    assert(builds(dir) == 1 and out:find("RAN gen1 check", 1, true), "the launcher waited on itself: " .. out)
-    assert(took < 20, "the abandoned lock was taken only after " .. took .. "s")
-    remove(dir)
-end
-
--- The first build of a checkout, from the stage zero, has a lock of its own, and
--- a builder that is gone left that build for the next command to finish.
-function M.anAbandonedBootstrapLockIsTakenOver()
-    local dir, plant = plantedTree()
-    assert(os.execute(("rm -rf '%s/.nupp/vm-cli'"):format(dir)) == 0)
-    plant(
-        "scripts/bootstrap-compiler",
-        [[
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
-echo bootstrap >> "$ROOT/builds.log"
-cd "$ROOT" && python3 -c 'import sys; sys.path.insert(0, "scripts"); from generation import generation; generation(".nupp/vm-cli", "boot")'
-]]
-    )
-    local out, took = underReusedPid(dir, ".nupp/vm-cli-bootstrap.lock")
-    assert(out:find("RAN boot check", 1, true), "the abandoned bootstrap was not taken over: " .. out)
-    assert(readFile(dir .. "/builds.log") == "bootstrap\n", "the takeover did not bootstrap once")
-    assert(took < 20, "the abandoned lock was taken only after " .. took .. "s")
-    remove(dir)
-end
-
-function M.anExplicitImageBypassesTheRebuild()
-    local dir = plantedTree()
-    edit(dir)
-    local generation = readFile(dir .. "/.nupp/vm-cli/current"):match("%x+")
-    local package = dir .. "/.nupp/vm-cli/" .. generation
-    local out = capture(
-        (
-            "cd '%s' && %s NUPP_VM_CLI_IMAGE='%s/compiler.image' NUPP_VM_BINARY='%s/runtime' ./bin/nupp check 2>&1"
-        ):format(dir, ENV, package, package)
-    )
-    assert(out:find("RAN gen0 check", 1, true), out)
-    assert(builds(dir) == 0, "an explicitly selected image was rebuilt")
-    remove(dir)
-end
-
-function M.helpWorkersAndTheSwitchNeverRebuild()
-    local dir = plantedTree()
-    edit(dir)
-    assert(ran(dir, "--help"):find("RAN gen0", 1, true))
-    assert(ran(dir, "__comptime-worker"):find("RAN gen0", 1, true))
-    assert(ran(dir, "check", "NUPP_VM_AUTO_REBUILD=0"):find("RAN gen0 check", 1, true))
-    assert(builds(dir) == 0, "a command that asks for no rebuild built")
-    remove(dir)
-end
-
-function M.aRunnerResourceEditRebuildsAndRetriesAfterFailure()
-    local dir, plant = plantedTree()
-    assert(os.execute(("mkdir -p '%s/tests'"):format(dir)) == 0)
-    plant("tests/run.lua", "-- carried runner\n")
-    assert(os.execute(("touch -t 202001010000 '%s/tests/run.lua'"):format(dir)) == 0)
-    assert(ran(dir, "check"):find("RAN gen0 check", 1, true))
-    assert(builds(dir) == 0)
-    plant("fail-build", "")
-    plant("tests/run.lua", "-- edited carried runner\n")
-    assert(ran(dir, "check"):find("RAN gen0 check", 1, true))
-    assert(builds(dir) == 1)
-    assert(ran(dir, "check"):find("did not build from these sources", 1, true))
-    assert(builds(dir) == 1)
-    os.remove(dir .. "/fail-build")
-    plant("tests/run.lua", "-- carried runner changed again\n")
-    assert(ran(dir, "check"):find("RAN gen2 check", 1, true))
-    assert(builds(dir) == 2, "a runner-only edit unlocked a failed rebuild")
-    assert(ran(dir, "check"):find("RAN gen2 check", 1, true))
-    assert(builds(dir) == 2, "the unchanged runner reused its generation")
-    remove(dir)
 end
 
 function M.realSourceFingerprintIncludesRunnerBytesWithoutTimestamps()
@@ -611,8 +324,6 @@ for system, expected in [('Darwin', wrapper), ('Linux', wrapper), ('MINGW64_NT-1
         if explicit is not None:
             env['RUSTC_WRAPPER'] = explicit
         want = expected if explicit is None else explicit
-        result = subprocess.run(['sh', 'bin/nupp', '--help'], env=env, capture_output=True, text=True)
-        assert result.returncode == 0 and same_wrapper(result.stdout.strip(), want), (system, result.stdout, result.stderr)
         # Stop at the version probe: test selection without any Rust build.
         result = subprocess.run(['sh', 'scripts/toolchain', 'vm-runtime'], env=env, capture_output=True, text=True)
         assert result.returncode != 0 and (root / 'wrapper.json').exists(), result.stderr
@@ -781,250 +492,138 @@ print('RUNTIME_CACHE_SCOPE_OK')
     remove(dir)
 end
 
--- The flip: a host scripts/toolchain.pins lists in STAGE0_CORE_HOSTS runs every
--- command on the installed core compiler (scripts/core-cli), and never on the
--- VM generation the tree still holds. The core generation's runtime here is a
--- stand-in that answers as the C bridge does and says what it was handed.
-local CORE_RUNTIME = [=[#!/bin/sh
+-- A C runtime stand-in that identifies the seed or generation that ran, and
+-- emits a test compiler and generated source through the real self-build script.
+local CORE_RUNTIME = [=[
+#!/bin/sh
+if [ "${1:-}" = --catalog-runtime ]; then exit 0; fi
 if [ "$#" -lt 3 ]; then
     echo 'nupp-core: usage: nupp-core BUNDLE INPUT OUTPUT [ARGUMENT...]' >&2
     exit 1
 fi
+root=$NUPP_COMPILER_ROOT
 bundle=$1
 shift 3
-printf 'CORE %s %s\n' "$(tail -c 4 "$bundle")" "$*"
+case "$1" in
+    __core-compiler)
+        printf '%s\n' "$(tail -c 4 "$bundle")" >> "$root/corebuilds.log"
+        [ ! -f "$root/fail-build" ] || exit 1
+        count=$(wc -l < "$root/corebuilds.log" | tr -d ' ')
+        { printf 'NUPPCORE'; head -c 64 /dev/zero; printf 'cg%02d' "$count"; } > "$2/compiler.bundle"
+        ;;
+    __core-c) printf 'generated runtime\n' > "$2/runtime.c" ;;
+    *) printf 'CORE %s %s\n' "$(tail -c 4 "$bundle")" "$*" ;;
+esac
 ]=]
 
-local function flippedTree()
+local function coreTree()
     local dir, plant = plantedTree()
-    local host = capture(("sh '%s/scripts/stage0-runtime' --host"):format(dir)):match("^(%S+)")
-    local pins = assert(readFile(dir .. "/scripts/toolchain.pins"))
-    pins = pins:gsub("\nSTAGE0_CORE_HOSTS=[^\n]*", "\nSTAGE0_CORE_HOSTS=" .. host)
-
-    -- The planted checkout must not download the real host's seed.
-    pins = pins:gsub("\nSTAGE0_CORE_URL_[%w_]+=[^\n]*", ""):gsub("\nSTAGE0_CORE_SHA256_[%w_]+=[^\n]*", "")
-    plant("scripts/toolchain.pins", pins)
-    assert(os.execute(("touch -t 202001010000 '%s/scripts/toolchain.pins'"):format(dir)) == 0)
-    assert(os.execute(("mkdir -p '%s/core'"):format(dir)) == 0)
-    plant("core/runtime", CORE_RUNTIME)
-    plant("core/compiler.bundle", "NUPPCORE" .. string.rep("\0", 64) .. "core")
-    assert(os.execute(("chmod 755 '%s/core/runtime'"):format(dir)) == 0)
-
-    return dir, plant
-end
-
-function M.aFlippedHostRunsTheInstalledCoreCompiler()
-    local dir = flippedTree()
-    assert(capture(("cd '%s' && sh scripts/stage0-runtime"):format(dir)) == "core\n", "the pin flips this host")
-    local installed = capture(
-        ("cd '%s' && sh scripts/core-cli install core/runtime core/compiler.bundle 2>&1"):format(dir)
-    )
-    assert(installed:find("/.nupp/core-cli/", 1, true), installed)
-    local out = ran(dir, "check src")
-    assert(out:find("CORE core check src", 1, true), "the core compiler did not run: " .. out)
-    assert(not out:find("RAN gen0", 1, true), "the VM generation ran on a flipped host: " .. out)
-    edit(dir)
-    out = ran(dir, "check src")
-    assert(not out:find("rebuilding the VM compiler", 1, true), "a flipped host rebuilt the VM compiler: " .. out)
-    assert(builds(dir) == 0, "a flipped host asked scripts/vm-cli to build")
-    remove(dir)
-end
-
-function M.aFlippedHostRefusesAVmCompilerFromTheEnvironment()
-    local dir = flippedTree()
-    os.execute(
-        ("cd '%s' && sh scripts/core-cli install core/runtime core/compiler.bundle > /dev/null 2>&1"):format(dir)
-    )
-    local out = capture(("cd '%s' && NUPP_VM_CLI_IMAGE=some.image ./bin/nupp check 2>&1; echo status=$?"):format(dir))
-    assert(out:find("this host runs on the native core", 1, true), out)
-    assert(out:find("status=1", 1, true), out)
-    assert(not out:find("CORE", 1, true) and not out:find("RAN", 1, true), out)
-    remove(dir)
-end
-
--- With no core compiler installed and no core seed pinned, the command fails:
--- the VM seed and the VM generation are not a fallback.
-function M.aFlippedHostWithNoCoreSeedDoesNotFallBack()
-    local dir = flippedTree()
-    local out = capture(("cd '%s' && %s ./bin/nupp check 2>&1; echo status=$?"):format(dir, ENV))
-    assert(out:find("no core seed is pinned", 1, true), out)
-    assert(out:find("status=1", 1, true), out)
-    assert(not out:find("RAN gen0", 1, true), "the VM generation ran on a flipped host: " .. out)
-    remove(dir)
-end
-
-function M.aFlippedHostRefusesAnotherRuntimeFromTheEnvironment()
-    local dir = flippedTree()
-    os.execute(
-        ("cd '%s' && sh scripts/core-cli install core/runtime core/compiler.bundle > /dev/null 2>&1"):format(dir)
-    )
-    local out = capture(("cd '%s' && %s NUPP_RUNTIME=vm ./bin/nupp check 2>&1; echo status=$?"):format(dir, ENV))
-    assert(out:find("this host runs on the native core", 1, true), out)
-    assert(out:find("status=1", 1, true), out)
-    assert(not out:find("CORE", 1, true) and not out:find("RAN", 1, true), out)
-    remove(dir)
-end
-
--- Before the pin, NUPP_RUNTIME=core runs every command on a core compiler
--- that the VM generation builds (`nupp __core-compiler`). Here the VM
--- generation's runtime writes a stand-in core compiler, named by how many it
--- has written, and the bridge stand-in beside it.
-local OPTED_GENERATION = [=[
-import hashlib, os, shutil
-HERE = os.path.dirname(os.path.abspath(__file__))
-def generation(packages, label):
-    digest = hashlib.sha256(label.encode()).hexdigest()
-    package = os.path.join(packages, digest)
-    os.makedirs(package, exist_ok=True)
-    with open(os.path.join(package, "format"), "w") as f:
-        f.write("nupp-vm-cli-1\n")
-    with open(os.path.join(package, "compiler.image"), "w") as f:
-        f.write(label + "\n")
-    runtime = os.path.join(package, "runtime")
-    shutil.copy(os.path.join(HERE, "vm-runtime.sh"), runtime)
-    os.chmod(runtime, 0o755)
-    pending = os.path.join(packages, ".current-new")
-    with open(pending, "w") as f:
-        f.write(digest + "\n")
-    os.replace(pending, os.path.join(packages, "current"))
+    assert(os.execute(("mkdir -p '%s/seed'"):format(dir)) == 0)
+    plant("seed/runtime", CORE_RUNTIME)
+    plant("seed/compiler.bundle", "NUPPCORE" .. string.rep("\0", 64) .. "seed")
+    plant("scripts/host-machine", "#!/bin/sh\nprintf '%s\\n' Linux:x86_64\n")
+    plant("scripts/toolchain.pins", "\nSTAGE0_CORE_SHA256_X86_64_UNKNOWN_LINUX_GNU=local-seed\n")
+    plant(
+        "scripts/toolchain",
+        [=[
+#!/bin/sh
+root=$(cd "$(dirname "$0")/.." && pwd)
+case "$1" in
+    stage0-seed)
+        if [ -f "$root/seed/compiler.bundle" ]; then
+            printf '%s\n' "$root/seed"
+        else
+            echo 'no core seed is pinned' >&2
+            exit 1
+        fi
+        ;;
+    *) exit 1 ;;
+esac
 ]=]
-
-local OPTED_VM_RUNTIME = [=[#!/bin/sh
-if [ "$4" = __core-c ]; then
-    printf 'generated runtime\n' > "$5/generated.c"
-    exit 0
-fi
-if [ "$4" = __core-compiler ]; then
-    root=$(cd "$(dirname "$0")/../../.." && pwd)
-    echo "corebuild $NUPP_RUNTIME $(cat "$2")" >> "$root/corebuilds.log"
-    count=$(wc -l < "$root/corebuilds.log" | tr -d ' ')
-    mkdir -p "$5"
-    { printf 'NUPPCORE'; head -c 64 /dev/zero; printf 'cg%02d' "$count"; } > "$5/compiler.bundle"
-    exit 0
-fi
-printf "RAN %s %s\n" "$(cat "$2")" "$4"
-]=]
-
-local function optedTree()
-    local dir, plant = plantedTree()
-    plant("scripts/generation.py", OPTED_GENERATION)
-    plant("scripts/vm-runtime.sh", OPTED_VM_RUNTIME)
+    )
     plant(
         "scripts/core-bridge",
         [=[
+#!/bin/sh
 set -eu
 source=${1#--c-runtime=}
-test -s "$source/generated.c"
+test -s "$source/runtime.c"
 root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$NUPP_CORE_BRIDGE_DIR"
-cp "$root/core/runtime" "$NUPP_CORE_BRIDGE_DIR/nupp-core"
+cp "$root/seed/runtime" "$NUPP_CORE_BRIDGE_DIR/nupp-core"
 printf '%s\n' "$NUPP_CORE_BRIDGE_DIR"
 ]=]
     )
-    -- Without a core seed, the VM bootstraps and rebuilds the core compiler.
-    local pins = assert(readFile(dir .. "/scripts/toolchain.pins"))
-    pins = pins:gsub("\nSTAGE0_CORE_URL_[%w_]+=[^\n]*", ""):gsub("\nSTAGE0_CORE_SHA256_[%w_]+=[^\n]*", "")
-    plant("scripts/toolchain.pins", pins)
-    -- The fixture provides its own core runtime, so it can exercise opt-in
-    -- even when the machine running the shell test has no ARM64 core.
-    plant(
-        "scripts/stage0-runtime",
-        [=[
-#!/bin/sh
-if [ "${1:-}" = --host ]; then
-    echo aarch64-apple-darwin
-else
-    echo vm
-fi
-]=]
-    )
-    assert(
-        os.execute(
-            (
-                "cd '%s' && python3 -c 'import sys; sys.path.insert(0, \"scripts\"); "
-                .. "from generation import generation; generation(\".nupp/vm-cli\", \"gen0\")'"
-            ):format(dir)
-        ) == 0
-    )
-    assert(os.execute(("mkdir -p '%s/core'"):format(dir)) == 0)
-    plant("core/runtime", CORE_RUNTIME)
-    assert(os.execute(("chmod 755 '%s/core/runtime'"):format(dir)) == 0)
-    assert(os.execute(("touch -t 202001010000 '%s'/scripts/*"):format(dir)) == 0)
-    assert(
-        os.execute(("cd '%s' && " .. GIT_ISOLATED .. "git init -q && git add src templates scripts"):format(dir)) == 0
-    )
+    assert(os.execute(("chmod 755 '%s/seed/runtime'"):format(dir)) == 0)
+    assert(os.execute(("cd '%s' && " .. GIT_ISOLATED .. "git init -q && git add bin scripts src"):format(dir)) == 0)
 
     return dir, plant
 end
 
-local function coreBuilds(dir)
-    local count = 0
-    for _ in (readFile(dir .. "/corebuilds.log") or ""):gmatch("[^\n]+") do
-        count = count + 1
-    end
+local ENV = "NUPP_VM_CLI_IMAGE= NUPP_VM_BINARY= NUPP_RUNTIME= NUPP_CORE_AUTO_REBUILD=1 NUPP_CORE_SECOND_STAGE=0"
 
-    return count
-end
-
-function M.anOptedInHostBuildsItsCoreCompilerWithTheVm()
-    local dir = optedTree()
-    local out = ran(dir, "check src", "NUPP_RUNTIME=core")
-    assert(out:find("building one with the VM compiler", 1, true), out)
-    assert(out:find("CORE cg01 check src", 1, true), "the core compiler did not run: " .. out)
-    assert(not out:find("RAN gen0 check", 1, true), "the VM ran the command: " .. out)
-    assert(readFile(dir .. "/corebuilds.log") == "corebuild vm gen0\n", "the VM generation did not build it")
-    local selected = readFile(dir .. "/.nupp/core-cli/current"):match("%x+")
-    local builder = readFile(dir .. "/.nupp/core-cli/" .. selected .. "/builder")
-    assert(builder:match("^vm %x+\n$"), "the generation does not name the compiler that built it: " .. builder)
-    out = ran(dir, "check src", "NUPP_RUNTIME=core")
-    assert(out:find("CORE cg01 check src", 1, true) and coreBuilds(dir) == 1, "a current core compiler was rebuilt")
-    -- Unset, the VM runs the command as it did before the opt-in.
-    assert(ran(dir, "check src"):find("RAN gen0 check", 1, true))
-    remove(dir)
-end
-
-function M.anOptedInEditRebuildsByContentWithACurrentVm()
-    local dir = optedTree()
-    assert(ran(dir, "check", "NUPP_RUNTIME=core"):find("CORE cg01 check", 1, true))
-    -- Newer by time and the same by content: the generation is current.
-    assert(os.execute(("touch '%s/src/compiler.nupp'"):format(dir)) == 0)
-    local out = ran(dir, "check", "NUPP_RUNTIME=core")
-    assert(out:find("CORE cg01 check", 1, true) and coreBuilds(dir) == 1, "a touch rebuilt the core compiler: " .. out)
-    -- An edit rebuilds it, with the VM generation brought current first.
-    edit(dir)
-    out = ran(dir, "check", "NUPP_RUNTIME=core")
-    assert(out:find("rebuilding the core compiler", 1, true), out)
-    assert(out:find("CORE cg02 check", 1, true), "the rebuilt core compiler did not run: " .. out)
-    assert(builds(dir) == 1, "the VM generation that built it was not brought current first")
-    assert(readFile(dir .. "/corebuilds.log"):find("corebuild vm gen1\n", 1, true), "the stale VM built it")
-    -- A third generation leaves the one before it and removes the first.
-    edit(dir)
-    assert(ran(dir, "check", "NUPP_RUNTIME=core"):find("CORE cg03 check", 1, true))
-    local generations = capture(("ls '%s/.nupp/core-cli' | grep -c '^[0-9a-f]\\{64\\}$'"):format(dir))
-    assert(generations == "2\n", "the core compiler generations were not pruned: " .. generations)
-    remove(dir)
-end
-
-function M.anInstalledCatalogIsTheDefaultOnAnUnpinnedHost()
-    local dir, plant = optedTree()
-    plant(
-        "core/runtime",
-        CORE_RUNTIME:gsub("^#!/bin/sh\n", '#!/bin/sh\nif [ "$1" = --catalog-runtime ]; then exit 0; fi\n')
+local function ran(dir, command, env)
+    return capture(
+        ("cd '%s' && %s %s ./bin/nupp %s 2>&1; printf 'exit=%%d\\n' $?"):format(dir, ENV, env or "", command)
     )
-    plant("core/compiler.bundle", "NUPPCORE" .. string.rep("\0", 64) .. "core")
-    assert(os.execute(("cd '%s' && sh scripts/core-cli install core/runtime core/compiler.bundle"):format(dir)) == 0)
-    local out = ran(dir, "check", "NUPP_CORE_AUTO_REBUILD=0")
-    assert(out:find("CORE core check", 1, true), out)
-    out = ran(dir, "check", "NUPP_RUNTIME=vm")
-    assert(out:find("RAN gen0 check", 1, true), out)
+end
+
+function M.aFreshX64CheckoutBuildsTwiceFromTheCoreSeed()
+    local dir = coreTree()
+    assert(capture(("cd '%s' && sh scripts/stage0-runtime"):format(dir)) == "core\n")
+    local out = ran(dir, "check src")
+    assert(out:find("CORE cg02 check src", 1, true) and out:find("exit=0", 1, true), out)
+    assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\n")
+    assert(ran(dir, "version"):find("CORE cg02 version", 1, true))
+    assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\n")
+    assert(readFile(dir .. "/builds.log") == nil, "the VM builder ran")
     remove(dir)
 end
 
-function M.anUnknownRuntimeIsRefused()
-    local dir = plantedTree()
-    local out = capture(("cd '%s' && %s NUPP_RUNTIME=luajit ./bin/nupp check 2>&1; echo status=$?"):format(dir, ENV))
-    assert(out:find("NUPP_RUNTIME is vm or core", 1, true), out)
-    assert(out:find("status=1", 1, true) and not out:find("RAN", 1, true), out)
+function M.aMissingCoreSeedDoesNotFallBackToTheVm()
+    local dir = coreTree()
+    assert(os.remove(dir .. "/seed/compiler.bundle"))
+    local out = ran(dir, "check")
+    assert(out:find("no core seed is pinned", 1, true) and out:find("exit=1", 1, true), out)
+    assert(not out:find("RAN", 1, true) and readFile(dir .. "/builds.log") == nil, out)
+    remove(dir)
+end
+
+function M.oldRuntimeSelectionsAreRefused()
+    local dir = coreTree()
+    for _, setting in ipairs({"NUPP_VM_CLI_IMAGE=some.image", "NUPP_RUNTIME=vm", "NUPP_RUNTIME=luajit"}) do
+        local out = ran(dir, "check", setting)
+        assert(out:find("this host runs on the native core", 1, true) and out:find("exit=1", 1, true), out)
+    end
+    assert(readFile(dir .. "/corebuilds.log") == nil and readFile(dir .. "/builds.log") == nil)
+    remove(dir)
+end
+
+function M.aFailedRebuildKeepsThePreviousCoreGeneration()
+    local dir, plant = coreTree()
+    assert(ran(dir, "check"):find("CORE cg02 check", 1, true))
+    plant("src/compiler.nupp", "-- changed compiler source\n")
+    plant("fail-build", "")
+    assert(os.execute(("touch -t 202001010000 '%s/.nupp/core-cli/stamp'"):format(dir)) == 0)
+    local out = ran(dir, "check")
+    assert(out:find("the core compiler did not build", 1, true), out)
+    assert(out:find("CORE cg02 check", 1, true) and out:find("exit=0", 1, true), out)
+    assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\ncg01\n")
+    remove(dir)
+end
+
+function M.concurrentColdCommandsShareOneCoreBuild()
+    local dir = coreTree()
+    local command = (
+        "cd '%s' && export %s && { ./bin/nupp version > first.log 2>&1 & "
+        .. "./bin/nupp version > second.log 2>&1 & wait; }"
+    ):format(dir, ENV)
+    assert(os.execute(command) == 0)
+    for _, logfile in ipairs({"first.log", "second.log"}) do
+        local output = assert(readFile(dir .. "/" .. logfile))
+        assert(output:find("CORE cg02 version", 1, true), output)
+    end
+    assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\n")
     remove(dir)
 end
 

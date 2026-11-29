@@ -1560,16 +1560,7 @@ for component in "$@"; do
         luarocks) build_luarocks; native_path "$PREFIX/luarocks" ;;
         uncrustify) build_uncrustify; cat "$(uncrustify_prefix)/.executable" ;;
         stage0-image) stage0_image ;;
-        # A host the pins flip to the core gets the core seed, and the VM seed
-        # is never fetched for it.
-        stage0-seed)
-            if [ "$(sh "$ROOT/scripts/stage0-runtime")" = core ]; then
-                core_seed
-            else
-                python3 "$ROOT/scripts/bootstrap-seed" fetch --cache "$CACHE"
-            fi
-            ;;
-        core-seed) core_seed ;;
+        stage0-seed | core-seed) core_seed ;;
         xmlts) xmlts ;;
         yaml-test-suite) yaml_test_suite ;;
         *) note "unknown component $component"; usage ;;

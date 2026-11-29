@@ -4,16 +4,11 @@
 #
 #   scripts/core-self-build core RUNTIME COMPILER OUTPUT
 #       the core compiler COMPILER builds it, running on the core runtime RUNTIME
-#   scripts/core-self-build vm-seed PAIR OUTPUT
-#       the pinned VM execution seed PAIR builds it, which only stage one of
-#       `nupp fixpoint --runtime core` does, and only until the flip
-#   scripts/core-self-build vm OUTPUT
-#       builds with the selected VM compiler on a host without a core seed
 #   scripts/core-self-build --ready
 #       whether the switch below is set
 #
-# `nupp fixpoint --runtime core` builds its stages with this, and a host the
-# pins flip to the core installs the compiler it builds (scripts/core-cli).
+# `nupp fixpoint` builds its stages with this. The launcher installs the
+# compiler it builds (scripts/core-cli).
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 
@@ -35,7 +30,7 @@ absolute() {
 }
 
 usage() {
-    echo "usage: scripts/core-self-build core RUNTIME COMPILER OUTPUT | vm-seed PAIR OUTPUT | vm OUTPUT | --ready" >&2
+    echo "usage: scripts/core-self-build core RUNTIME COMPILER OUTPUT | --ready" >&2
     exit 2
 }
 
@@ -100,31 +95,6 @@ case "${1:-}" in
             build_runtime "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
             rm -rf "$output/.seed-bridge"
         fi
-        ;;
-    vm-seed)
-        [ "$#" -eq 3 ] || usage
-        [ -n "$SELF_BUILD" ] || not_ready
-        pair=$2 output=$3
-        mkdir -p "$output"
-        # A VM stage starts its children through the launcher, not on a core.
-        unset NUPP_CORE_RUNTIME NUPP_CORE_COMPILER
-        # The seed lowers these sources into a VM compiler, as the VM fixpoint's
-        # stage one does, and that compiler builds the core one on the seed.
-        python3 "$ROOT/scripts/bootstrap-seed" run "$pair" exec "$pair/compiler.image" nupp.tools.vm.root run \
-            "$ROOT/scripts/bootstrap-compiler.lua" emit "$ROOT" "$output/.seed.image"
-        export NUPP_CORE_CATALOG=1
-        trap 'rm -f "$output/.seed.image"' EXIT
-        python3 "$ROOT/scripts/bootstrap-seed" run "$pair" exec "$output/.seed.image" nupp.tools.vm.root \
-            "$SELF_BUILD" "$output"
-        build_runtime python3 "$ROOT/scripts/bootstrap-seed" run "$pair" exec "$output/.seed.image" nupp.tools.vm.root
-        ;;
-    vm)
-        [ "$#" -eq 2 ] || usage
-        output=$(absolute "$2")
-        mkdir -p "$output"
-        export NUPP_RUNTIME=vm NUPP_CORE_CATALOG=1 NUPP_COMPILER_ROOT="$ROOT"
-        sh "$ROOT/bin/nupp" "$SELF_BUILD" "$output"
-        build_runtime sh "$ROOT/bin/nupp"
         ;;
     *) usage ;;
 esac
