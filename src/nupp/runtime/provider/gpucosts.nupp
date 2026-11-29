@@ -12,15 +12,6 @@ A failed write never fails the GPU work it describes. It is kept and reported by
 ]]
 module nupp.runtime.provider.gpucosts
 
-const WINDOWS = package.config:sub(1, 1) == "\\"
-
-cdef struct GpuCount
-    value: int64
-end
-
-cdef function QueryPerformanceCounter(borrows count: voidptr): int32
-cdef function QueryPerformanceFrequency(borrows frequency: voidptr): int32
-cdef function GetCurrentProcessId(): uint32
 cdef function getpid(): int32
 -- The C bridge's monotonic clock in nanoseconds, and the calling thread's
 -- errno (native/corebridge/main.c).
@@ -35,22 +26,11 @@ cdef function strerror(code: int32): cstring?
 const NANOSECONDS_PER_MILLISECOND = 1000000
 
 -- Milliseconds on a monotonic clock.
-local now: function(): number = do
-    if WINDOWS then
-        local count = GpuCount()
-        local frequency = GpuCount()
-        QueryPerformanceFrequency(frequency)
-        local ticks = tonumber(frequency.value) as number
-        yield function(): number
-            QueryPerformanceCounter(count)
-            return (tonumber(count.value) as number) * 1000 / ticks
-        end
-    end
-    yield function(): number
-        return (tonumber(nupp_core_monotonic_nanos()) as number) / NANOSECONDS_PER_MILLISECOND
-    end
+local function now(): number
+    return (tonumber(nupp_core_monotonic_nanos()) as number) / NANOSECONDS_PER_MILLISECOND
 end
-const processId: integer = WINDOWS and GetCurrentProcessId() as integer or getpid() as integer
+
+const processId: integer = getpid() as integer
 export const NULL: any = require("nupp.codec.json.provider").NULL
 
 -- What the C library says the calling thread's last failure was.
