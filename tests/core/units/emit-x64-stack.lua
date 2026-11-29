@@ -141,6 +141,35 @@ block0(v0:%s, v1:%s):
         end
     end
     source = table.concat(functions, "\n")
+elseif arg[3] == "conversions" then
+    local functions = {}
+
+    local function conversion(operation, from, to)
+        functions[
+            #functions + 1
+        ] = (
+            [[
+function %%nupp_x64_%s_%s_%s(%s) -> %s tail {
+block0(v0:%s):
+    v1 = %s.%s v0
+    return v1
+}]]
+        ):format(operation, from, to, from, to, from, operation, to)
+    end
+
+    for _, float in ipairs({"f32", "f64"}) do
+        for _, integer in ipairs({"i8", "i16", "i32", "i64"}) do
+            conversion("fcvt_from_sint", integer, float)
+            conversion("fcvt_from_uint", integer, float)
+        end
+        for _, integer in ipairs({"i32", "i64"}) do
+            conversion("fcvt_to_sint_sat", float, integer)
+            conversion("fcvt_to_uint_sat", float, integer)
+        end
+    end
+    conversion("fpromote", "f32", "f64")
+    conversion("fdemote", "f64", "f32")
+    source = table.concat(functions, "\n")
 else
     assert(arg[3] == nil, "unexpected x64 stack fixture")
 end

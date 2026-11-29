@@ -203,6 +203,85 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
         end
     end
 
+    local function integerToFloat(op: integer, source: integer, bits: integer, stem: string): nil
+        local sourceBits = width(f.valueKinds[source])
+        local suffix = bits == 32 and "ss" or "sd"
+        local convert = "cvtsi2" .. suffix .. " xmm0,rax"
+        load(source, "rax")
+        if op == ir.OP_FCVT_FROM_SINT then
+            signed(sourceBits)
+            emit(convert)
+        elseif sourceBits == 64 then
+            emit("test rax,rax")
+            emit("jns " .. stem .. "_convert")
+            -- Halve and keep any discarded bit so converting and doubling
+            -- rounds once at the final floating-point precision.
+            emit("mov r10,rax")
+            emit("shr rax,1")
+            emit("and r10d,1")
+            emit("or rax,r10")
+            emit(convert)
+            emit("add" .. suffix .. " xmm0,xmm0")
+            emit("jmp " .. stem .. "_done")
+            line(stem .. "_convert:")
+            emit(convert)
+            line(stem .. "_done:")
+        else
+            emit(convert)
+        end
+        readFloat("xmm0", bits)
+    end
+
+    local function floatToInteger(op: integer, source: integer, bits: integer, stem: string): nil
+        assert(bits == 32 or bits == 64, "x64 stack: narrow saturating conversion unsupported")
+        local floatBits = assert(floatingWidths[f.valueKinds[source]], "x64 stack: expected a floating-point operand")
+        local suffix = floatBits == 32 and "ss" or "sd"
+        local compareFloat = "ucomi" .. suffix .. " xmm0,xmm1"
+        local convert = "cvtt" .. suffix .. "2si rax,xmm0"
+        local unsigned = op == ir.OP_FCVT_TO_UINT_SAT
+        local bias, fraction = 127, 23
+        if floatBits == 64 then
+            bias, fraction = 1023, 52
+        end
+        local lower = unsigned and 0 or ((bias + bits - 1) << fraction) | (1 << (floatBits - 1))
+        local upper = (bias + bits - (unsigned and 0 or 1)) << fraction
+        load(source, "rax")
+        writeFloat("xmm0", floatBits)
+        emit("xor eax,eax")
+        emit("ucomi" .. suffix .. " xmm0,xmm0")
+        emit("jp " .. stem .. "_done")
+        emit(("movabs rax,0x%016x"):format(lower))
+        writeFloat("xmm1", floatBits)
+        emit(compareFloat)
+        emit("jbe " .. stem .. "_low")
+        emit(("movabs rax,0x%016x"):format(upper))
+        writeFloat("xmm1", floatBits)
+        emit(compareFloat)
+        emit("jae " .. stem .. "_high")
+        if unsigned and bits == 64 then
+            emit(("movabs rax,0x%016x"):format(upper - (1 << fraction)))
+            writeFloat("xmm1", floatBits)
+            emit(compareFloat)
+            emit("jb " .. stem .. "_convert")
+            emit("sub" .. suffix .. " xmm0,xmm1")
+            emit(convert)
+            emit("bts rax,63")
+            emit("jmp " .. stem .. "_done")
+            line(stem .. "_convert:")
+        end
+        emit(convert)
+        emit("jmp " .. stem .. "_done")
+        line(stem .. "_low:")
+        local minimum = unsigned and 0 or (-1 << (bits - 1))
+        emit(("movabs rax,0x%016x"):format(minimum))
+        emit("jmp " .. stem .. "_done")
+        line(stem .. "_high:")
+        local maximum = unsigned and -1 or ((1 << (bits - 1)) - 1)
+        emit(("movabs rax,0x%016x"):format(maximum))
+        line(stem .. "_done:")
+        narrow(bits)
+    end
+
     local function branch(edge: integer): nil
         local block = f.edgeTarget[edge]
         local count = f.edgeNargs[edge]
@@ -299,6 +378,10 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
                     signatureIndex
                     or op == ir.OP_FCONST
                     or op == ir.OP_FNEG
+                    or op == ir.OP_FPROMOTE
+                    or op == ir.OP_FDEMOTE
+                    or op == ir.OP_FCVT_FROM_SINT
+                    or op == ir.OP_FCVT_FROM_UINT
                     or floatArithmetic
                     or op == ir.OP_LOAD
                     or op == ir.OP_BITCAST
@@ -319,6 +402,18 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
             elseif op == ir.OP_FNEG then
                 load(x, "rax")
                 emit("btc rax," .. tostring(bits - 1))
+            elseif op == ir.OP_FPROMOTE or op == ir.OP_FDEMOTE then
+                local promoting = op == ir.OP_FPROMOTE
+                local source = promoting and 32 or 64
+                assert(floatingWidths[f.valueKinds[x]] == source and bits ~= source, "x64 stack: float conversion kind")
+                load(x, "rax")
+                writeFloat("xmm0", source)
+                emit(promoting and "cvtss2sd xmm0,xmm0" or "cvtsd2ss xmm0,xmm0")
+                readFloat("xmm0", bits)
+            elseif op == ir.OP_FCVT_FROM_SINT or op == ir.OP_FCVT_FROM_UINT then
+                integerToFloat(op, x, bits, stem)
+            elseif op == ir.OP_FCVT_TO_SINT_SAT or op == ir.OP_FCVT_TO_UINT_SAT then
+                floatToInteger(op, x, bits, stem)
             elseif arithmetic then
                 load(x, "rax")
                 load(y, "r10")
