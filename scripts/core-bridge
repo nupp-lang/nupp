@@ -29,12 +29,22 @@ die() { printf 'core-bridge: %s\n' "$*" >&2; exit 1; }
 platform="$(sh "$ROOT/scripts/host-machine")"
 
 win64_mode=${1:-}
+case "$win64_mode:$platform:${NUPP_NATIVE_TARGET:-}" in
+    --win64-contracts:* | --win64-http-link:*)
+        [ "$#" -eq 1 ] || die "usage: scripts/core-bridge $win64_mode"
+        ;;
+    *:MINGW*:x86_64:* | *:MSYS*:x86_64:* | \
+    *:MINGW*:aarch64:x86_64-pc-windows-msvc | *:MSYS*:aarch64:x86_64-pc-windows-msvc)
+        [ "$sanitize" = 0 ] || die 'the Windows x64 bridge has no sanitizer build'
+        [ -z "$c_runtime" ] || die 'the generated C runtime needs an x64 foreign-call stub'
+        win64_mode=--win64-http-link
+        ;;
+esac
 if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link ]; then
     case "$platform:${VSCMD_ARG_TGT_ARCH:-}" in
         MINGW*:x86_64:* | MSYS*:x86_64:* | MINGW*:aarch64:x64 | MSYS*:aarch64:x64) ;;
         *) die 'Win64 contracts require an x64 MSVC build environment' ;;
     esac
-    [ "$#" -eq 1 ] || die "usage: scripts/core-bridge $win64_mode"
     [ -n "${INCLUDE:-}" ] && [ -n "${LIB:-}" ] ||
         die 'Win64 contracts require the x64 Visual Studio developer environment'
     command -v clang > /dev/null || die 'Win64 contracts require clang'
@@ -83,14 +93,22 @@ if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link 
         icu_lib=$(cygpath -m "$icu_import")
         http="$root_native/native/httpcurl"
         # LINK accepts -DEF, which avoids a slash-prefixed MSYS argument.
-        compile_win64 -DNUPP_CORE_HTTP -DNUPP_WIN64_HTTP_SYSTEM_ICU=1 -DNUPP_WIN64_PROCESS -DNUPP_CORE_NET -DNUPP_CORE_TLS \
-            -iquote "$common" -I"$curl_headers" -I"$icu_headers" -I"$ssl_native/include" \
-            "$common/main.c" "$common/worker.c" "$common/channel.c" "$common/uv.c" "$common/winposix.c" "$http/transport.c" "$http/uriidna.c" \
-            "$common/process.c" "$common/winpipe.c" "$common/streamio.c" \
-            "$common/netbridge.c" "$common/tcp.c" "$common/udp.c" "$common/tlsbio.c" \
-            "$curl_lib" "$icu_lib" "$ssl_native/lib/libssl.lib" "$ssl_native/lib/libcrypto.lib" -lcrypt32 -lbcrypt \
-            -Xlinker "-DEF:$common/http-win64.def" \
-            -o "$stage_native/nupp-core.exe"
+        link_http() {
+            compile_win64 -DNUPP_CORE_HTTP -DNUPP_WIN64_HTTP_SYSTEM_ICU=1 -DNUPP_WIN64_PROCESS -DNUPP_CORE_NET -DNUPP_CORE_TLS \
+                -iquote "$common" -I"$curl_headers" -I"$icu_headers" -I"$ssl_native/include" "$@" \
+                "$common/worker.c" "$common/channel.c" "$common/uv.c" "$common/winposix.c" "$http/transport.c" "$http/uriidna.c" \
+                "$common/process.c" "$common/winpipe.c" "$common/streamio.c" \
+                "$common/netbridge.c" "$common/tcp.c" "$common/udp.c" "$common/tlsbio.c" \
+                "$curl_lib" "$icu_lib" "$ssl_native/lib/libssl.lib" "$ssl_native/lib/libcrypto.lib" -lcrypt32 -lbcrypt \
+                -Xlinker "-DEF:$common/http-win64.def"
+        }
+        link_http "$common/main.c" -o "$stage_native/nupp-core.exe"
+        link_http -D_CRT_NONSTDC_NO_WARNINGS -Dstrtok_r=strtok_s -Dmkstemp=nuppwinmkstemp \
+            -Dnupp_core_test_abi=nuppabiprobe "$common/guard.c" "$root_native/tests/core/bridge-abi-win64.S" \
+            -o "$stage_native/nupp-core-guard.exe"
+        if [ "$test" = 1 ]; then
+            sh "$ROOT/scripts/core-bridge" --win64-contracts >&2
+        fi
         printf '%s\n' "$stage"
         exit 0
     fi

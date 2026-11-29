@@ -161,23 +161,24 @@ static int checkrequested (const char *bundle, const uint64_t *words,
   return *end || !wanted || status != wanted;
 }
 
-/* Reads a whole bundle no larger than the transport accepts. */
-static int readbundle (const char *path, unsigned char **bytes, size_t *size) {
-  FILE *file = fopen(path, "rb");
+/* Reads a whole bundle with the same validated layout as the transport. */
+static int readbundle (const char *path, unsigned char **bytes, size_t *size,
+                       struct bundle *layout) {
+  FILE *file = open_path(path, "rb");
 
   if (!file) {
     return 1;
   }
 
-  struct stat info;
+  int64_t extent = file_size(file);
   int result = 1;
 
-  if (fstat(fileno(file), &info) || info.st_size < HEADER_BYTES ||
-      (uint64_t)info.st_size > REGION * 2 + HEADER_BYTES) {
+  if (extent < 0 || readheader(file, extent, layout) ||
+      fseek(file, 0, SEEK_SET)) {
     goto out;
   }
 
-  *size = (size_t)info.st_size;
+  *size = (size_t)extent;
   *bytes = malloc(*size);
 
   if (*bytes && fread(*bytes, 1, *size, file) == *size) {
@@ -193,6 +194,7 @@ out:
 /* Applies a shortening to a copy of the bundle. A shorter data region
  * shortens the file to match, so the bundle is still well formed. */
 static int shorten (const unsigned char *original, size_t size,
+                    const struct bundle *layout,
                     const struct shortening *shortening,
                     unsigned char *modified, size_t *modifiedsize) {
   memcpy(modified, original, size);
@@ -200,12 +202,19 @@ static int shorten (const unsigned char *original, size_t size,
   *modifiedsize = size;
 
   if (shortening->field == BUNDLE_DATA_BYTES) {
-    uint64_t codebytes = loadle64(original + headeroffset(BUNDLE_CODE_BYTES));
-    *modifiedsize =
-        HEADER_BYTES + (size_t)codebytes + (size_t)shortening->value;
+    if (shortening->value > layout->databytes) {
+      return 1;
+    }
+
+    size_t data = HEADER_BYTES + (size_t)layout->codebytes;
+    size_t before = (size_t)layout->databytes;
+    size_t after = (size_t)shortening->value;
+    memcpy(modified + data + after, original + data + before,
+           (size_t)layout->unwindbytes);
+    *modifiedsize = size - (before - after);
   }
 
-  return *modifiedsize > size;
+  return 0;
 }
 
 /* Writes bytes to a new temporary file, answering its path. */
@@ -271,10 +280,11 @@ static int refused (const char *path, const uint64_t *words, size_t count) {
 static int checkshort (const char *bundle, const uint64_t *words,
                        size_t count) {
   unsigned char *original = NULL, *modified = NULL;
+  struct bundle layout = {0};
   size_t size = 0;
   int result = 1;
 
-  if (readbundle(bundle, &original, &size)) {
+  if (readbundle(bundle, &original, &size, &layout)) {
     goto out;
   }
 
@@ -288,7 +298,8 @@ static int checkshort (const char *bundle, const uint64_t *words,
     size_t modifiedsize;
     char *path = NULL;
 
-    if (shorten(original, size, &shortenings[i], modified, &modifiedsize)) {
+    if (shorten(original, size, &layout, &shortenings[i], modified,
+                &modifiedsize)) {
       goto out;
     }
 
