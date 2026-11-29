@@ -39,6 +39,11 @@ runs:
         echo "corecli=${VMCLI/nupp-vmcli-/nupp-corecli-}" >> "$GITHUB_OUTPUT"
         echo "runtime=$(sh scripts/stage0-runtime)" >> "$GITHUB_OUTPUT"
 
+    - name: Select the Windows x64 core SDK
+      if: steps.keys.outputs.runtime == 'core' && runner.os == 'Windows' && runner.arch == 'X64'
+      shell: pwsh
+      run: ./.github/scripts/select-msvc-x64.ps1
+
     - id: toolchain
       uses: actions/cache/restore@v4
       with:

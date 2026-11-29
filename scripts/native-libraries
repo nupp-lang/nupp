@@ -85,6 +85,11 @@ if [ "$TARGET" = x86_64-pc-windows-msvc ] && "$CC" -dumpmachine 2>/dev/null | gr
     case "$*" in isal|cmark|zlib|libyaml|sqlite) ;; *) die 'GNU Windows is supported here only for ISA-L, zlib, Markdown, libyaml and SQLite' ;; esac
 fi
 [ "${NUPP_NATIVE_TARGET:-$TARGET}" = "$TARGET" ] || die 'cross compilation needs an explicit target toolchain; refusing host output for another target'
+if [ "$TARGET" = x86_64-pc-windows-msvc ] && [ -n "${NUPP_NATIVE_PERL_BIN:-}" ]; then
+    perl_bin=$(cygpath -u "$NUPP_NATIVE_PERL_BIN") || die 'invalid native Perl directory'
+    PATH="$perl_bin:$PATH"
+    export PATH
+fi
 command -v "$CC" >/dev/null 2>&1 || die "missing C compiler: $CC"
 command -v cmake >/dev/null 2>&1 || die 'cmake is required'
 JOBS=${NUPP_NATIVE_JOBS:-4}
