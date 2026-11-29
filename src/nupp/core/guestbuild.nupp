@@ -1192,6 +1192,12 @@ local function checkedProject(root: string): any
         local incremental: any = require("nupp.compiler.project.incremental")
         require("nupp.compiler.project.projectconfig")
         require("nupp.compiler.hash")
+        local markdownSearch = {"build/core-guests/lib"}
+        local runtime = os.getenv("NUPP_CORE_RUNTIME")
+        if runtime ~= nil then
+            local fs = require("nupp.compiler.fs")
+            markdownSearch[#markdownSearch + 1] = fs.join(fs.dirname(runtime), "lib")
+        end
         -- Its output is not the build directory the staged sources sit in,
         -- which the project index would leave out, and a qualified path
         -- resolves only modules the index declares. The test runner's root is
@@ -1200,11 +1206,7 @@ local function checkedProject(root: string): any
             include = {"src", "build/core-guest-programs/source", "tests/tools/test/runner"},
             build = {outDir = "build/core-guest-programs/out"},
             libraries = {
-                nuppmarkdown = {
-                    name = "nupp_markdown",
-                    env = "NUPP_MARKDOWN_LIBRARY",
-                    search = {"build/core-guests/lib"}
-                },
+                nuppmarkdown = {name = "nupp_markdown", env = "NUPP_MARKDOWN_LIBRARY", search = markdownSearch},
                 -- zlib is the standard binding, named by NUPP_ZLIB_LIBRARY or
                 -- provisioned on first use (nupp.compiler.project.libraries).
                 -- OpenSSL is named by its variable or found where the pinned

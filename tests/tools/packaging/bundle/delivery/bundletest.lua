@@ -36,15 +36,27 @@ local function programBytes(dir)
     return table.concat(parts, "\0")
 end
 
--- Copies the program `dir` built to `target`, with the package directory a
--- core binary loads from beside itself, under the name it was built with.
-local function copyProgram(dir, target)
-    assert(os.execute(("cp '%s%s' '%s'"):format(dir, BUILT, target)) == 0)
+-- Moves a built program's executable and sidecars together, preserving the
+-- name the Windows bridge uses to find its package selector.
+local function copyProgram(dir, destination)
+    local executable = assert(BUILT:match("[^/]+$"))
+    assert(os.execute(("cp '%s%s' '%s/'"):format(dir, BUILT, destination)) == 0)
     local package = dir .. BUILT .. ".core"
     if os.execute(("test -d '%s'"):format(package)) == 0 then
-        local beside = target:match("^(.*)/[^/]*$") .. BUILT:match("(/[^/]*)$") .. ".core"
-        assert(os.execute(("cp -R '%s' '%s'"):format(package, beside)) == 0)
+        assert(os.execute(("cp -R '%s' '%s/'"):format(package, destination)) == 0)
     end
+    if executable:match("%.exe$") then
+        local build = assert((dir .. BUILT):match("^(.+)/[^/]+$"))
+        assert(
+            os.execute(
+                (
+                    "for dll in '%s'/*.dll; do [ ! -f \"$dll\" ] || cp \"$dll\" '%s/' || exit 1; done"
+                ):format(build, destination)
+            ) == 0
+        )
+    end
+
+    return "./" .. executable
 end
 
 -- One tree, one deliverable, and every claim about it. That a bundle runs under
@@ -91,7 +103,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
     local elsewhere = os.tmpname()
     os.remove(elsewhere)
     assert(os.execute("mkdir -p '" .. elsewhere .. "'") == 0)
-    copyProgram(dir, elsewhere .. "/alone")
+    local relocated = copyProgram(dir, elsewhere)
 
     -- Byte-identical across builds. The packaging fixpoint rests on this, and a
     -- program that embedded a timestamp or a hash order would fail it in a way that
@@ -148,7 +160,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
     -- Nothing beside it. A program that still needed its build tree would be one
     -- file in name only, and the failure would be somebody else's, later.
     os.execute("rm -rf '" .. dir .. "'")
-    local alone, aloneOk = run(elsewhere, "./alone")
+    local alone, aloneOk = run(elsewhere, relocated)
     assert(aloneOk, "the copy runs with its whole project deleted (copied to " .. elsewhere .. "): " .. alone)
     assert(
         alone:find("hello, world", 1, true) and alone:find("carried along", 1, true),

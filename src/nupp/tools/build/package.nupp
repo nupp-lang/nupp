@@ -796,6 +796,16 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
     end
     table.sort(used)
     local hostDirectory = dirname(host)
+    local windows = os.info().platform == "windows"
+    local loaderLibraries: {string} = {}
+    if windows then
+        for name, kind in fs.children(hostDirectory) do
+            if kind == "file" and name:lower():match("%.dll$") then
+                loaderLibraries[#loaderLibraries + 1] = name
+                libraries[name] = join(hostDirectory, name)
+            end
+        end
+    end
     local owned = bindingOwnedFiles()
     for _, subdirectory in ipairs({"lib", "notices"}) do
         local path = join(hostDirectory, subdirectory)
@@ -843,7 +853,15 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
         assert(fs.writeFile(payload, bytes))
         outputs[payload] = true
     end
-    if os.info().platform == "windows" then
+    if windows then
+        -- Windows loads the executable's imports before the bridge can read
+        -- the selector. Those DLLs must also sit beside the executable.
+        for _, name in ipairs(loaderLibraries) do
+            local destination = join(dirname(output), name)
+            local contents = assert(contentByPath[name])
+            assert(fs.writeFileIfChanged(destination, contents))
+            outputs[destination] = true
+        end
         -- The Windows bridge reads this selector beside the native executable.
         -- The selected generation is complete before it becomes visible.
         local selector = join(packageDir, "current")

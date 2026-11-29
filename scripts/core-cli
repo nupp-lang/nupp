@@ -561,6 +561,11 @@ case "${1:-}" in
         unset NUPP_VM_BINARY NUPP_VM_CLI_IMAGE NUPP_VM_CLI_ENTRY
         NUPP_COMPILER_ROOT=${NUPP_COMPILER_ROOT:-"$ROOT"}
         NUPP_CORE_RUNTIME="$package/runtime"
+        # The shell resolves runtime.exe on Windows, but the packager opens
+        # NUPP_CORE_RUNTIME as a file and needs its full name.
+        if [ -f "$NUPP_CORE_RUNTIME.exe" ]; then
+            NUPP_CORE_RUNTIME="$NUPP_CORE_RUNTIME.exe"
+        fi
         NUPP_CORE_COMPILER="$package/compiler.bundle"
         # A child bin/nupp the compiler starts runs on the core too.
         NUPP_RUNTIME=core
