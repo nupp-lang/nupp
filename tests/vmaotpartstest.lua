@@ -247,22 +247,70 @@ function M.registersGcMapsForEveryReplicatedFunctionAddress()
     test.eq(text:find("out.push((*address,len,maps.clone()))", 1, true) ~= nil, true)
 end
 
+local function withSelectedGeneration(body)
+    local root = os.tmpname()
+    os.remove(root)
+    local packages = root .. "/.nupp/vm-cli"
+    local scripts = root .. "/scripts"
+    local current = packages .. "/current"
+    local status = scripts .. "/vm-cli"
+    assert(fs.mkdir(packages))
+    assert(fs.mkdir(scripts))
+    assert(fs.writeFile(current, DIGEST .. "\n"))
+    assert(fs.writeFile(status, [[
+import sys
+assert sys.argv[1:] == ["status"]
+print('{"sourceNow":{}}')
+]]))
+
+    local ok, problem = pcall(body, root, current)
+    for _, path in ipairs({
+        current,
+        status,
+        root .. "/diagnostics",
+        packages,
+        scripts,
+        root .. "/.nupp",
+        root .. "/build/vm-cli",
+        root .. "/build",
+        root,
+    }) do
+        os.remove(path)
+    end
+    assert(ok, problem)
+end
+
+local function invalidBuild(args, expected)
+    local path = args[1] .. "/diagnostics"
+    local stderr = io.stderr
+    local diagnostics = assert(io.open(path, "wb"))
+    io.stderr = diagnostics
+    local ok, code = pcall(driver.main, args)
+    io.stderr = stderr
+    assert(diagnostics:close())
+    assert(ok, code)
+    test.eq(code, 1)
+    local message = assert(fs.readFile(path))
+    assert(message:find(expected, 1, true), message)
+end
+
 function M.invalidBuildRequestsKeepTheSelectedGeneration()
-    local root = assert(environment.compilerRoot())
-    local current = root .. "/.nupp/vm-cli/current"
-    local before = assert(fs.readFile(current))
-    test.eq(driver.main({root, "invalid"}), 1)
-    test.eq(fs.readFile(current), before)
+    withSelectedGeneration(function(root, current)
+        invalidBuild({root, "invalid"}, "usage: scripts/vm-build")
+        test.eq(fs.readFile(current), DIGEST .. "\n")
+    end)
 end
 
 function M.invalidBuildCompilerChoicesKeepTheSelectedGeneration()
-    local root = assert(environment.compilerRoot())
-    local current = root .. "/.nupp/vm-cli/current"
-    local before = assert(fs.readFile(current))
-    for _, generation in ipairs({"../current", string.rep("a", 63), string.rep("F", 64), string.rep("f", 64)}) do
-        test.eq(driver.main({root, "build", "--compiler-generation", generation}), 1)
-        test.eq(fs.readFile(current), before)
-    end
+    withSelectedGeneration(function(root, current)
+        for _, generation in ipairs({"../current", string.rep("a", 63), string.rep("F", 64)}) do
+            invalidBuild({root, "build", "--compiler-generation", generation}, "invalid build compiler generation")
+            test.eq(fs.readFile(current), DIGEST .. "\n")
+        end
+        local missing = string.rep("f", 64)
+        invalidBuild({root, "build", "--compiler-generation", missing}, missing .. "/receipt.json")
+        test.eq(fs.readFile(current), DIGEST .. "\n")
+    end)
 end
 
 return M
