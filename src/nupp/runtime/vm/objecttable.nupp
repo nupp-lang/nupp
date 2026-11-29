@@ -673,6 +673,18 @@ local function listedRoom(wanted: uint64): uint64
     return room
 end
 
+-- The pool lives in its arena. Borrow the arena itself for allocation,
+-- before returning the address the owning heap will cache.
+local function allocateListedPool(borrows a: arena.Arena*, entries: uint64): uint64
+    local pool = arena.pool(a, entries * 16ULL)
+    if pool == nil then
+        return 0ULL
+    end
+    @unsafe do
+        return native.address(pool as voidptr)
+    end
+end
+
 -- The address of the pool lists of `entries` (a room) come from, made when
 -- first wanted; 0 when the arena is full.
 local function listedPool(owner: uint64, entries: uint64): uint64
@@ -686,11 +698,10 @@ local function listedPool(owner: uint64, entries: uint64): uint64
         local at = native.index(class * native.sizeOf<heap.ArrayPoolSlot>())
         local address = native.load64(native.pointer(h.listedPools), at)
         if address == 0ULL then
-            local pool = arena.pool(h.grayPool.arena, entries * 16ULL)
-            if pool == nil then
+            address = allocateListedPool(h.grayPool.arena, entries)
+            if address == 0ULL then
                 return 0ULL
             end
-            address = native.address(pool as voidptr)
             native.store64(native.pointer(h.listedPools), at, address)
         end
 
