@@ -123,12 +123,7 @@ local function coreFixpoint(
         end
         -- The stage's own runtime when the build emitted one, and otherwise
         -- the bridge stages two and three ran on.
-        local pairRuntime = fs.join(found.directory as string, "runtime")
-        if fs.exists(pairRuntime .. ".exe") then
-            pairRuntime = pairRuntime .. ".exe"
-        elseif not fs.exists(pairRuntime) then
-            pairRuntime = runtime
-        end
+        local pairRuntime = fixpoint.stageRuntime(found.directory as string, runtime)
         local packaged, why = require(
             "nupp.tools.vm.packaging"
         ).coreSeed(root, pairRuntime, found.image as string, (tostring(head):gsub("%s+$", "")), values.packageSeed)

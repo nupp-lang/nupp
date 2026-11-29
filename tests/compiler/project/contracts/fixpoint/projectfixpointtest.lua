@@ -142,9 +142,14 @@ function M.coreFixpointStopsWhenStageTwoRebuildsStageOne()
         return nil
     end
     local lines = {}
-    local found = corefixpoint.runCore(dir, dir .. "/out", function(line)
-        lines[#lines + 1] = line
-    end, recipe)
+    local found = corefixpoint.runCore(
+        dir,
+        dir .. "/out",
+        function(line)
+            lines[#lines + 1] = line
+        end,
+        recipe
+    )
     local third = io.open(dir .. "/out/stage3/compiler.bundle", "rb")
     if third then
         third:close()
@@ -241,27 +246,50 @@ function M.coreSelfBuildRunsTheSwitchOnTheCorePair()
         return
     end
     local root = require("helpers.paths").absoluteTests .. "/.."
-    local dir = tempProject({})
+    local dir = tempProject({
+        ["scripts/core-self-build"] = assert(read(root .. "/scripts/core-self-build")),
+        [
+            "scripts/core-bridge"
+        ] = [[
+set -eu
+source=${1#--c-runtime=}
+test -s "$source/generated.c"
+mkdir -p "$NUPP_CORE_BRIDGE_DIR"
+cp "$NUPP_CORE_RUNTIME" "$NUPP_CORE_BRIDGE_DIR/nupp-core"
+printf '%s\n' "$NUPP_CORE_BRIDGE_DIR"
+]],
+    })
     local runtime = dir .. "/nupp-core"
     write(
         runtime,
-        table.concat({
-            "#!/bin/sh",
-            ("printf '%%s\\n' \"$@\" > '%s/arguments'"):format(dir),
-            ("printf '%%s\\n' \"$NUPP_CORE_RUNTIME\" \"$NUPP_CORE_COMPILER\" > '%s/pair'"):format(dir),
-            "",
-        }, "\n")
+        table.concat(
+            {
+                "#!/bin/sh",
+                'if [ "$1" = --catalog-runtime ]; then exit 0; fi',
+                'test "$NUPP_CORE_CATALOG" = 1 || exit 1',
+                'if [ "$4" = __core-c ]; then',
+                '    printf "generated runtime\\n" > "$5/generated.c"',
+                '    exit 0',
+                'fi',
+                ("printf '%%s\\n' \"$@\" > '%s/arguments'"):format(dir),
+                ("printf '%%s\\n' \"$NUPP_CORE_RUNTIME\" \"$NUPP_CORE_COMPILER\" > '%s/pair'"):format(dir),
+                'printf "NUPPCORE\\n" > "$5/compiler.bundle"',
+                "",
+            },
+            "\n"
+        )
     )
     process.run({"chmod", "755", runtime})
-    local status = process.run(
-        {"sh", root .. "/scripts/core-self-build", "core", "nupp-core", "compiler.bundle", "out"},
-        {cwd = dir}
-    )
+    local status = process.run({"sh", "./scripts/core-self-build", "core", "nupp-core", "compiler.bundle", "out"}, {
+        cwd = dir
+    })
     local arguments, pair = read(dir .. "/arguments"), read(dir .. "/pair")
+    local builtRuntime = read(dir .. "/out/runtime")
     remove(dir)
     testAssert.eq(status, 0, "the stand-in core ran")
+    assert(builtRuntime and builtRuntime:match("^#!/bin/sh"), "the linked runtime travels with the compiler")
     assert(
-        tostring(arguments):match("^/[^\n]*/compiler%.bundle\n/dev/null\n/dev/null\n__core%-compiler\nout\n$"),
+        tostring(arguments):match("^/[^\n]*/compiler%.bundle\n/dev/null\n/dev/null\n__core%-compiler\n/[^\n]*/out\n$"),
         "the compiler emits itself into the stage's directory: " .. tostring(arguments)
     )
     assert(
@@ -301,28 +329,56 @@ function M.childCompilersRunOnTheCorePair()
     end
     local ok, problem = pcall(function()
         testAssert.eq(
-            table.concat(childProcess.isolatedArguments({launcher, "__parallel-check-service"}), " "),
+            table.concat(
+                childProcess.isolatedArguments({
+                    launcher,
+                    "__parallel-check-service"
+                }),
+                " "
+            ),
             "/core/runtime /core/compiler.bundle /dev/null /dev/null __parallel-check-service",
             "an isolated child compiler runs on the core pair"
         )
         testAssert.eq(
-            childProcess.command({launcher, "check", "a b.nupp"}),
+            childProcess.command({
+                launcher,
+                "check",
+                "a b.nupp"
+            }),
             "'/core/runtime' '/core/compiler.bundle' '/dev/null' '/dev/null' 'check' 'a b.nupp'",
             "a child compiler's command line runs on the core pair"
         )
         testAssert.eq(
-            table.concat(childProcess.isolatedArguments({"/usr/bin/env", "true"}), " "),
+            table.concat(
+                childProcess.isolatedArguments({
+                    "/usr/bin/env",
+                    "true"
+                }),
+                " "
+            ),
             "/usr/bin/env true",
             "a program other than the compiler is started as it is named"
         )
         testAssert.eq(
-            table.concat(childProcess.isolatedArguments({other, "check"}), " "),
+            table.concat(
+                childProcess.isolatedArguments({
+                    other,
+                    "check"
+                }),
+                " "
+            ),
             other .. " check",
             "a stand-in launcher runs as it is named"
         )
         values.NUPP_CORE_COMPILER = ""
         testAssert.eq(
-            table.concat(childProcess.isolatedArguments({launcher, "check"}), " "),
+            table.concat(
+                childProcess.isolatedArguments({
+                    launcher,
+                    "check"
+                }),
+                " "
+            ),
             launcher .. " check",
             "off the core a child compiler goes through the launcher"
         )

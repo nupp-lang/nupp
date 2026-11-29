@@ -303,6 +303,19 @@ export function coreRuntime(path: string): boolean
     return status ~= 0 and tostring(output):find(CORE_USAGE, 1, true) ~= nil
 end
 
+export function stageRuntime(directory: string, fallback: string): string
+    local runtime = fs.join(directory, "runtime")
+    local windows = runtime .. ".exe"
+    if fs.exists(windows) and coreRuntime(windows) then
+        return windows
+    end
+    if fs.exists(runtime) and coreRuntime(runtime) then
+        return runtime
+    end
+
+    return fallback
+end
+
 --- Whether `path` holds a core bundle.
 export function coreBundle(path: string): boolean
     local file = io.open(path, "rb")
@@ -496,12 +509,7 @@ export function runCore(root: string, outDir: string, say: function(line: string
         local directory = fs.join(outDir, "stage" .. index)
         removeTree(directory)
         fs.mkdir(directory)
-        local executor = fs.join(fs.dirname(previous), "runtime")
-        if fs.exists(executor .. ".exe") then
-            executor = executor .. ".exe"
-        elseif not fs.exists(executor) then
-            executor = recipe.runtime
-        end
+        local executor = stageRuntime(fs.dirname(previous), recipe.runtime)
         say(("stage %d: stage %d's compiler builds %s on the core"):format(index, index - 1, root))
         local status = process.run(recipe.command(executor, previous, directory), {cwd = root, env = env})
         vm = ranOnVm(log)
