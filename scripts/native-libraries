@@ -57,9 +57,12 @@ if [ "$TARGET" = aarch64-pc-windows-gnullvm ]; then
         aarch64-w64-windows-gnu | aarch64-w64-mingw32) ;;
         *) die 'Windows ARM64 needs an LLVM MinGW clang targeting aarch64-w64-windows-gnu' ;;
     esac
-    # lld stamps each DLL with the time it linked; without the stamp the
-    # same sources link to the same bytes.
-    LDFLAGS="${LDFLAGS:+$LDFLAGS }-Wl,--no-insert-timestamp"
+    # Keep PE links reproducible. A dependency provisioned by another library
+    # inherits this option and must keep the same cache key as a direct build.
+    case " ${LDFLAGS:-} " in
+        *" -Wl,--no-insert-timestamp "*) ;;
+        *) LDFLAGS="${LDFLAGS:+$LDFLAGS }-Wl,--no-insert-timestamp" ;;
+    esac
     export LDFLAGS
 fi
 # Autotools and OpenSSL's Configure need a POSIX perl and make, which Git Bash
