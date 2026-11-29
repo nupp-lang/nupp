@@ -466,7 +466,7 @@ EOF
 # beside the runtime: nothing names the build machine's caches or Homebrew.
 check_anchoring() {
     case "$TARGET" in
-        aarch64-unknown-linux-gnu) check_elf_anchoring "$1"; return ;;
+        aarch64-unknown-linux-gnu | x86_64-unknown-linux-gnu) check_elf_anchoring "$1"; return ;;
         aarch64-pc-windows-gnullvm) check_pe_anchoring "$1"; return ;;
     esac
     package=$1
@@ -557,7 +557,7 @@ prepare_offline() {
         aarch64-apple-darwin)
             command -v sandbox-exec >/dev/null || die "sandbox-exec is required for the offline package check"
             ;;
-        aarch64-unknown-linux-gnu)
+        aarch64-unknown-linux-gnu | x86_64-unknown-linux-gnu)
             command -v readelf >/dev/null || die "readelf is required for the ELF package check"
             if unshare -Urn -- true 2>/dev/null; then
                 OFFLINE_USER_NAMESPACE=1
@@ -598,7 +598,7 @@ run_offline() {
         aarch64-apple-darwin)
             sandbox-exec -p '(version 1) (allow default) (deny network*)' "$@"
             ;;
-        aarch64-unknown-linux-gnu)
+        aarch64-unknown-linux-gnu | x86_64-unknown-linux-gnu)
             if [ "$OFFLINE_USER_NAMESPACE" = 1 ]; then
                 unshare -Urn -- "$@"
             else
@@ -762,7 +762,7 @@ write_identities() {
                 printf 'macos %s\n' "$(sw_vers -productVersion 2>/dev/null)"
                 printf 'sdk %s\n' "$(lane_env xcrun --show-sdk-version 2>&1)"
                 ;;
-            aarch64-unknown-linux-gnu) printf 'linux %s\n' "$(uname -r)" ;;
+            aarch64-unknown-linux-gnu | x86_64-unknown-linux-gnu) printf 'linux %s\n' "$(uname -r)" ;;
             aarch64-pc-windows-gnullvm) printf 'windows %s\n' "$(uname -r)" ;;
         esac
         printf 'cc %s\n' "$(lane_env "$LANE_CC" --version 2>&1 | head -n 1)"
@@ -811,12 +811,12 @@ run_lane() {
     TARGET=$(sh "$ROOT/scripts/stage0-runtime" --host)
     EXE_SUFFIX= LANE_CC=cc
     case "$TARGET" in
-        aarch64-apple-darwin | aarch64-unknown-linux-gnu) ;;
+        aarch64-apple-darwin | aarch64-unknown-linux-gnu | x86_64-unknown-linux-gnu) ;;
         aarch64-pc-windows-gnullvm) EXE_SUFFIX=.exe LANE_CC=clang ;;
-        *) die "the no-Rust lane supports macOS, Linux and Windows ARM64" ;;
+        *) die "the no-Rust lane supports macOS ARM64, Linux ARM64 and x64, and Windows ARM64" ;;
     esac
     [ "$(sh "$ROOT/scripts/stage0-runtime")" = core ] \
-        || die "the pins do not flip this host to the core (STAGE0_CORE_HOSTS)"
+        || die "this host does not use the native core"
     prepare_offline
     for tool in $RUST_TOOLS; do
         case "$(command -v "$tool" 2>/dev/null)" in
