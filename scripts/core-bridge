@@ -70,7 +70,7 @@ if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link 
         clang --target=x86_64-pc-windows-msvc -std=c11 -O2 -Wall -Wextra -Werror \
             -fms-runtime-lib=dll -Xlinker -NODEFAULTLIB:libcmt \
             -D_CRT_SECURE_NO_WARNINGS -DUSING_UV_SHARED=1 -I"$uv_native/include" "$@" \
-            "$uv_native/lib/uv.lib" -lws2_32
+            "$uv_native/lib/uv.lib" -lws2_32 >&2
     }
     common="$root_native/native/corebridge"
     if [ "$win64_mode" = --win64-http-link ]; then
