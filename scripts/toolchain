@@ -23,8 +23,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 . "$ROOT/scripts/toolchain.pins"
 
-# These independent artifacts do not depend on the frozen Rust runtime or
-# LuaRocks toolchain. Their driver validates the exact dependency closure.
+# The C-library driver validates each component's dependency closure.
 case "${1:-}" in
     zlib|openssl|libcurl|libffi|libuv|isal|cmark|libyaml|sqlite) exec sh "$ROOT/scripts/native-libraries" "$@" ;;
 esac
@@ -48,21 +47,15 @@ usage: scripts/toolchain COMPONENT...
 Components: luajit luarocks uncrustify stage0-image stage0-seed core-seed xmlts
             yaml-test-suite
             core-seed-install ARCHIVE SHA256
-            rust-vendor OUTPUT
-            vm-runtime FACILITIES, vm-program FACILITIES PAYLOAD
             archive DIRECTORY OUTPUT
 
 Prints the install prefix of each component named, building it first when it is
-not already cached. --all builds every component and prints nothing. --prefix
-prints the root the components are installed under without building anything.
+not already cached. --all prepares LuaJIT, LuaRocks and the pinned core seed.
+--prefix prints the cache directory without building anything.
 
 Environment:
   NUPP_CC, NUPP_CXX          the compiler pair. Probed when unset.
-  NUPP_CARGO, NUPP_RUSTC     the pinned Rust toolchain. Probed when unset.
-  NUPP_RUST_WINDOWS_ABI      GNU (default) or gnullvm for LLVM-MinGW.
   NUPP_TOOLCHAIN_DIR         where to install. Defaults to the repository cache.
-  NUPP_RUST_BUILD_DIR        Rust outputs. Defaults to build/rust.
-  NUPP_RUST_VENDOR_DIR       cargo-vendor directory required by offline Rust builds.
   NUPP_HOST_SOURCE_DIR       a directory of already-downloaded pinned archives.
   NUPP_HOST_SOURCE_BASE_URL  a flat mirror to fetch archives from.
   NUPP_HOST_OFFLINE          refuse to reach the network.
@@ -114,16 +107,6 @@ case "$PLATFORM" in
         ;;
 esac
 
-RUST_WINDOWS_ABI=${NUPP_RUST_WINDOWS_ABI:-gnu}
-case "$RUST_WINDOWS_ABI" in
-    gnu) ;;
-    gnullvm)
-        [ "$PLATFORM" = windows ] \
-            || die "NUPP_RUST_WINDOWS_ABI=gnullvm is only supported on Windows"
-        ;;
-    *) die "NUPP_RUST_WINDOWS_ABI must be gnu or gnullvm" ;;
-esac
-
 command -v "$CC" >/dev/null 2>&1 || die "NUPP_CC names $CC, which is not on PATH"
 command -v "$CXX" >/dev/null 2>&1 || die "NUPP_CXX names $CXX, which is not on PATH"
 
@@ -144,90 +127,27 @@ native_path() {
     fi
 }
 
-# A directory for Cargo, which hands it to build scripts as OUT_DIR. On Windows
-# that is the backslash spelling: libffi-sys turns a prefix into an MSYS path by
-# replacing ":\", so given D:/a/... it installed to /D:/a/..., and the native
-# ranlib it then ran could not find the archive there.
-cargo_dir() {
-    if [ "$PLATFORM" = windows ] && command -v cygpath >/dev/null 2>&1; then
-        cygpath -w "$1"
-    else
-        printf '%s\n' "$1"
-    fi
-}
-
 # --- digests ----------------------------------------------------------------
 
 # Whichever of these the machine has. All three answer the same question and no
 # platform reliably carries a particular one.
 if command -v shasum >/dev/null 2>&1; then
     sha256_stdin() { shasum -a 256 | cut -d' ' -f1; }
-    sha256_files() { tr '\n' '\0' | xargs -0 shasum -a 256 --; }
 elif command -v sha256sum >/dev/null 2>&1; then
     sha256_stdin() { sha256sum | cut -d' ' -f1; }
-    sha256_files() { tr '\n' '\0' | xargs -0 sha256sum --; }
 elif command -v openssl >/dev/null 2>&1; then
     sha256_stdin() { openssl dgst -sha256 | sed 's/.*= *//'; }
-    sha256_files() { sha256_files_one_by_one; }
 else
     die "no sha256 tool found; install one of shasum, sha256sum or openssl"
 fi
 sha256() { sha256_stdin < "$1"; }
-sha256_files_one_by_one() {
-    while IFS= read -r file; do
-        printf '%s  %s\n' "$(sha256 "$file")" "$file"
-    done
-}
-
-# `PATH DIGEST` for each path on standard input, in the order given, from as few
-# hashing processes as the tool allows: one per file cost seconds every time a
-# runtime was asked for, and a test build asks once per case. Run from the
-# directory the paths are relative to.
-sha256_listed() {
-    sha256_files | sed 's/^\([0-9a-f]*\) [ *]\(.*\)$/\2 \1/'
-}
-
-# The pins that decide a native artifact, which is every pin but the stage-zero
-# one. That one names a Nupp release and a bundle of Lua; no C compiler ever
-# sees it, and keying LuaJIT and every Rust crate on it would make the
-# one-line pin bump a stage-zero move asks for a from-scratch native rebuild on
-# machine that pulls it. Assignments only, so a comment is documentation rather
-# than a cache generation. A mirror list says where else the same bytes may be
-# found, which changes no artifact either.
+# Stage-zero pins identify compiler bundles independently of the C toolchain.
 pins_digest() {
     grep '^[A-Z][A-Z0-9_]*=' "$ROOT/scripts/toolchain.pins" \
         | grep -v -e '^STAGE0_' -e '^[A-Z0-9_]*_MIRRORS=' \
         | sha256_stdin
 }
 
-# Rust inputs have their own content key: every workspace or lock-file change
-# rebuilds the Rust artifact.
-# Hashing every native source costs seconds on a loaded machine; a run that
-# asks for several components computes it once (by setting `RUST_SOURCES_DIGEST`).
-rust_sources_digest() {
-    if [ -n "${RUST_SOURCES_DIGEST:-}" ]; then
-        printf '%s\n' "$RUST_SOURCES_DIGEST"
-        return 0
-    fi
-    {
-        # `scripts/toolchain.pins` is not in this list because it is folded in
-        # below through `pins_digest`, which leaves out the stage-zero pin.
-        for file in Cargo.toml Cargo.lock rust-toolchain.toml .cargo/config.toml \
-            scripts/toolchain scripts/patches/luajit.patch \
-            scripts/native-libraries scripts/c-libraries/isal.sh \
-            native/crc/CMakeLists.txt \
-            notices/ISA-L-LICENSE.txt notices/ISA-L-CRC-LICENSE.txt; do
-            [ -f "$ROOT/$file" ] && printf '%s\n' "$file"
-        done
-        (cd "$ROOT" && find native/crates native/crc -type f \
-            \( -name '*.rs' -o -name '*.c' -o -name '*.cpp' -o -name '*.h' \
-                -o -name 'Cargo.toml' -o -name 'build.rs' \) \
-            2>/dev/null) || true
-    } | LC_ALL=C sort | {
-        (cd "$ROOT" && sha256_listed)
-        printf 'scripts/toolchain.pins %s\n' "$(pins_digest)"
-    } | sha256_stdin | cut -c1-16
-}
 # --- where things go --------------------------------------------------------
 
 # Beside the repository's common git directory, so every worktree of this
@@ -265,7 +185,6 @@ key_material() {
 }
 KEY=$(key_material | sha256_stdin | cut -c1-16)
 PREFIX="$CACHE/$KEY"
-RUST_BUILD_ROOT=${NUPP_RUST_BUILD_DIR:-"$ROOT/build/rust"}
 
 # --- fetching ---------------------------------------------------------------
 
@@ -721,530 +640,6 @@ take_lock() {
 
 # --- components -------------------------------------------------------------
 
-# Rust is a deliberate native prerequisite, not another ambient implementation
-# detail. The exact release in rust-toolchain.toml is accepted; a newer stable
-# is not silently substituted, because compiler and Cargo versions participate
-# in the artifact identity and can change code generation or feature solving.
-select_rust_tools() {
-    CARGO=${NUPP_CARGO:-cargo}
-    RUSTC=${NUPP_RUSTC:-rustc}
-    # A content-addressed compiler cache shared by every checkout and worktree on
-    # the machine, when one is installed: parallel worktrees then compile each
-    # dependency once. It changes no output, so it is not part of any cache key.
-    if [ "${RUSTC_WRAPPER+x}" != x ] && command -v sccache >/dev/null 2>&1; then
-        case "$(uname -s 2>/dev/null)" in
-            MINGW* | MSYS* | CYGWIN*) RUSTC_WRAPPER=sccache ;;
-            *) RUSTC_WRAPPER="$ROOT/scripts/sccache-wrapper" ;;
-        esac
-        export RUSTC_WRAPPER
-    fi
-    # Asked for before reading it, so a tree without one is reported by the line
-    # below rather than by `sed` naming a path on standard error. Every caller
-    # here captures only standard output, so that stray line arrives wherever
-    # the caller's own output was going.
-    [ -f "$ROOT/rust-toolchain.toml" ] || die "rust-toolchain.toml is missing; nothing pins the Rust toolchain"
-    expected=$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' "$ROOT/rust-toolchain.toml")
-    [ -n "$expected" ] || die "rust-toolchain.toml names no exact channel"
-    rustup_toolchain=$expected
-    # x64 on every Windows: Windows on ARM runs it under emulation, and every
-    # Windows seed and native object is x64.
-    [ "$PLATFORM" != windows ] \
-        || rustup_toolchain="$expected-x86_64-pc-windows-$RUST_WINDOWS_ABI"
-    rustup_which() {
-        RUSTUP_TOOLCHAIN="$rustup_toolchain" RUSTUP_SKIP_UPDATE_CHECK=1 \
-            rustup which "$1" 2>/dev/null
-    }
-    # The pinned toolchain is provisioned like every other pin: a machine
-    # with rustup but not this channel gets it rather than a failure.
-    if [ -z "${NUPP_CARGO:-}${NUPP_RUSTC:-}" ] && command -v rustup >/dev/null 2>&1 \
-        && ! rustup_which cargo >/dev/null; then
-        note "installing the pinned Rust toolchain $rustup_toolchain"
-        rustup toolchain install "$rustup_toolchain" --profile minimal >&2 \
-            || die "rustup could not install $rustup_toolchain"
-    fi
-    if [ -z "${NUPP_CARGO:-}" ] && command -v rustup >/dev/null 2>&1; then
-        CARGO=$(rustup_which cargo || printf cargo)
-    fi
-    if [ -z "${NUPP_RUSTC:-}" ] && command -v rustup >/dev/null 2>&1; then
-        RUSTC=$(rustup_which rustc || printf rustc)
-    fi
-    command -v "$CARGO" >/dev/null 2>&1 \
-        || die "no Cargo found. Install the toolchain pinned by rust-toolchain.toml or name it with NUPP_CARGO"
-    command -v "$RUSTC" >/dev/null 2>&1 \
-        || die "no rustc found. Install the toolchain pinned by rust-toolchain.toml or name it with NUPP_RUSTC"
-
-    # Resolve rustup's proxy once above, then execute the exact tool binary.
-    # Running an ambient proxy here can synchronize a channel and mix its
-    # progress into the version identity or select a different host ABI.
-    cargo_version=$("$CARGO" --version) \
-        || die "cannot run Cargo named by NUPP_CARGO"
-    rustc_version=$("$RUSTC" --version) \
-        || die "cannot run rustc named by NUPP_RUSTC"
-    # A release reports its own number; a dated nightly reports the next
-    # release's number with `-nightly` and its commit date, which is not the
-    # channel's date, so the channel is what rustup selected above.
-    case "$expected" in
-        nightly-*)
-            case "$cargo_version" in
-                cargo\ *-nightly\ *) ;;
-                *) die "Cargo is $cargo_version; rust-toolchain.toml requires cargo $expected" ;;
-            esac
-            case "$rustc_version" in
-                rustc\ *-nightly\ *) ;;
-                *) die "rustc is $rustc_version; rust-toolchain.toml requires rustc $expected" ;;
-            esac
-            ;;
-        *)
-            case "$cargo_version" in
-                "cargo $expected "*) ;;
-                *) die "Cargo is $cargo_version; rust-toolchain.toml requires cargo $expected" ;;
-            esac
-            case "$rustc_version" in
-                "rustc $expected "*) ;;
-                *) die "rustc is $rustc_version; rust-toolchain.toml requires rustc $expected" ;;
-            esac
-            ;;
-    esac
-    rustc_verbose=$("$RUSTC" -vV) \
-        || die "cannot inspect rustc named by NUPP_RUSTC"
-    rust_host=$(printf '%s\n' "$rustc_verbose" | sed -n 's/^host: //p')
-    rust_commit=$(printf '%s\n' "$rustc_verbose" | sed -n 's/^commit-hash: //p')
-    rust_sysroot=$("$RUSTC" --print sysroot) \
-        || die "cannot locate the sysroot for rustc named by NUPP_RUSTC"
-    if [ "$PLATFORM" = darwin ]; then
-        rust_runtime="$rust_sysroot/lib"
-        case ":${DYLD_FALLBACK_LIBRARY_PATH:-}:" in
-            *":$rust_runtime:"*) ;;
-            *)
-                DYLD_FALLBACK_LIBRARY_PATH="$rust_runtime${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"
-                export DYLD_FALLBACK_LIBRARY_PATH
-                ;;
-        esac
-    fi
-    if [ "$PLATFORM" = windows ]; then
-        case "$RUST_WINDOWS_ABI:$rust_host" in
-            gnu:x86_64-pc-windows-gnu|gnullvm:x86_64-pc-windows-gnullvm) ;;
-            *) die "Rust host $rust_host does not match NUPP_RUST_WINDOWS_ABI=$RUST_WINDOWS_ABI; install rustup toolchain $rustup_toolchain or name an equivalent toolchain" ;;
-        esac
-        case "$RUST_WINDOWS_ABI" in
-            gnu)
-                unset CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER
-                export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$CC"
-                ;;
-            gnullvm)
-                unset CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER
-                export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER="$CC"
-                ;;
-        esac
-    fi
-    RUST_TOOL_MATERIAL=$(printf '%s\n%s\n' "$cargo_version" "$rustc_verbose")
-}
-
-normalize_rust_features() {
-    raw=${1:-}
-    case "$raw" in
-        *[!A-Za-z0-9_,-]*) die "invalid Rust feature list $raw" ;;
-    esac
-    features=$(printf '%s' "$raw" | tr ',' ' ')
-    for feature in $features; do
-        case "$feature" in
-            *[!A-Za-z0-9_-]*) die "invalid Rust feature $feature" ;;
-        esac
-    done
-    printf '%s\n' $features | sed '/^$/d' | LC_ALL=C sort -u \
-        | tr '\n' ',' | sed 's/,$//'
-}
-
-rust_library_filename() {
-    case "$PLATFORM" in
-        darwin)  printf '%s\n' libnupp_native.dylib ;;
-        windows) printf '%s\n' nupp_native.dll ;;
-        *)       printf '%s\n' libnupp_native.so ;;
-    esac
-}
-
-# Cargo accepts ambient knobs that materially alter a binary without changing
-# its source or lock file. Keep supported codegen/profile overrides, and the
-# C flags build scripts compile with, in the content key, and reject the
-# implicit target override because the artifact path and platform filename
-# below deliberately describe the host target.
-rust_environment_material() {
-    [ -z "${CARGO_BUILD_TARGET:-}" ] \
-        || die "CARGO_BUILD_TARGET is unsupported; Rust host builds require an explicit toolchain target design"
-    env | LC_ALL=C sort | sed -n \
-        -e '/^RUSTFLAGS=/p' \
-        -e '/^CARGO_ENCODED_RUSTFLAGS=/p' \
-        -e '/^CARGO_PROFILE_/p' \
-        -e '/^CARGO_TARGET_.*_RUSTFLAGS=/p' \
-        -e '/^MACOSX_DEPLOYMENT_TARGET=/p' \
-        -e '/^IPHONEOS_DEPLOYMENT_TARGET=/p' \
-        -e '/^CFLAGS=/p' \
-        -e '/^CFLAGS_/p' \
-        -e '/^HOST_CFLAGS=/p' \
-        -e '/^TARGET_CFLAGS=/p'
-}
-
-# Rust writes the path of every source a panic can be reported from into the
-# binary: about 675 under the building user's CARGO_HOME, and about 122 under
-# rustup's copy of the standard library, which rustc substitutes for the
-# `/rustc/<commit>` path the release was built with whenever rust-src is
-# installed. Both name a home directory, so two users' builds of one tree
-# differed. The registry goes to `/cargo`, a vendor directory to `/vendor`, and
-# the standard library back to the path the release itself records, so a build
-# on a machine without rust-src is the same build.
-#
-# Through build.rustflags, so every crate in the graph is remapped rather than
-# only the final one `cargo rustc --` reaches. What it maps from is left out of
-# the artifact key on purpose: the point is that the answer does not depend on
-# it. An ambient RUSTFLAGS replaces build.rustflags in Cargo, and is already
-# part of the key.
-rust_remap_arguments() {
-    cargo_home=${CARGO_HOME:-$HOME/.cargo}
-    vendor=${NUPP_RUST_VENDOR_DIR:-}
-    if [ "$PLATFORM" = windows ] && command -v cygpath >/dev/null 2>&1; then
-        cargo_home=$(cygpath -w "$cargo_home")
-        [ -z "$vendor" ] || vendor=$(cygpath -w "$vendor")
-    fi
-    # Later mappings win in rustc, so the more specific ones go last.
-    flags="$(toml_string "--remap-path-prefix=$cargo_home=/cargo")"
-    [ -z "$vendor" ] || flags="$flags, $(toml_string "--remap-path-prefix=$vendor=/vendor")"
-    [ -z "$rust_commit" ] || flags="$flags, $(toml_string \
-        "--remap-path-prefix=$rust_sysroot/lib/rustlib/src/rust=/rustc/$rust_commit")"
-    printf 'build.rustflags=[%s]\n' "$flags"
-}
-
-# A TOML basic string, for a value handed to `cargo --config`. Windows paths are
-# full of backslashes, and a path may hold a quote.
-toml_string() {
-    printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
-}
-
-rust_vendor_arguments() {
-    vendor=${NUPP_RUST_VENDOR_DIR:-}
-    if [ -z "$vendor" ]; then
-        offline && die "offline Rust builds require NUPP_RUST_VENDOR_DIR; provision it with scripts/toolchain rust-vendor OUTPUT"
-        return 0
-    fi
-    [ -d "$vendor" ] || die "NUPP_RUST_VENDOR_DIR is not a directory: $vendor"
-    printf '%s\n' \
-        "source.crates-io.replace-with='nupp-vendored-sources'" \
-        "source.nupp-vendored-sources.directory='$vendor'"
-}
-
-provision_rust_vendor() {
-    destination=$1
-    [ -n "$destination" ] || die "rust-vendor needs an output directory"
-    [ ! -e "$destination" ] || die "rust-vendor refuses to replace $destination"
-    select_rust_tools
-    note "provisioning locked Rust sources in $destination"
-    set -- "$CARGO" vendor --locked "$destination"
-    offline && set -- "$@" --offline
-    RUSTC="$RUSTC" "$@" >&2
-}
-
-# The runtime a VM program binary is stamped onto: the interpreter with linked
-# entry support and native C calls, and of the facilities a program may reach
-# (compression, net, http, c-headers, the C declaration reader
-# a compiler reaches, and jit, used by the Windows vector fallback) the ones it names. Every source
-# state of one facility set shares a target directory, so an edit to the VM is
-# an incremental rebuild rather than a cold one beside every earlier result;
-# each result is copied out to its content key, which is the file a build reads.
-build_native_core_object() {
-    # The writer is kept under the digest of what it is built from, as the
-    # object emitter and the program archive are: a checkout that restored it,
-    # as every CI leg does, has no Cargo target directory to find it fresh in,
-    # and asking Cargo spent most of three minutes rebuilding a tool that was
-    # already there.
-    rust_environment=$(rust_environment_material)
-    digest=$({
-        printf '%s|%s|%s|%s\n' nupp-vm-object-writer "$RUST_TOOL_MATERIAL" "$(rust_sources_digest)" "$KEY"
-        printf '%s\n' "$rust_environment"
-    } | sha256_stdin | cut -c1-16)
-    executable=nupp-vm
-    [ "$PLATFORM" = windows ] && executable=nupp-vm.exe
-    out="$RUST_BUILD_ROOT/native-core-object/$digest"
-    object_tool="$out/$executable"
-    if ! { [ -f "$out/.complete" ] && [ -f "$object_tool" ]; } \
-        && take_lock "rust-vm-object-writer" "$out/.complete" test -f "$object_tool"; then
-        if ! { [ -f "$out/.complete" ] && [ -f "$object_tool" ]; }; then
-            object_target="$RUST_BUILD_ROOT/native-core-object/target"
-            set -- "$CARGO" build --manifest-path "$ROOT/Cargo.toml" --package nupp-vm \
-                --bin nupp-vm --release --locked --features aot --target-dir "$(cargo_dir "$object_target")"
-            offline && set -- "$@" --offline
-            vendor_arguments=$(rust_vendor_arguments)
-            if [ -n "$vendor_arguments" ]; then
-                while IFS= read -r config; do
-                    set -- "$@" --config "$config"
-                done <<EOF
-$vendor_arguments
-EOF
-            fi
-            set -- "$@" --config "$(rust_remap_arguments)"
-            (unset NUPP_AOT_OBJECT NUPP_NATIVE_RUNTIME_OBJECT; CC="$CC" CXX="$CXX" RUSTC="$RUSTC" "$@" >&2) \
-                || die "Cargo could not build the native object writer"
-            mkdir -p "$out"
-            cp "$object_target/release/$executable" "$object_tool.partial" \
-                && mv "$object_tool.partial" "$object_tool" \
-                || die "cannot stage the native object writer in $out"
-            printf 'done\n' > "$out/.complete"
-        fi
-        release_lock
-    fi
-    [ -f "$object_tool" ] || die "the native object writer is missing from $out"
-    # Run from the compiler image. A compiler older than that command runs the
-    # same module as a script, which checks its whole closure from source first.
-    # On Windows ROOT is the MSYS path /d/a/..., which native git and the VM's
-    # file calls cannot open, so the build is handed the native spelling.
-    compiler_root=$(native_path "$ROOT")
-    NUPP_VM_AUTO_REBUILD=0 NUPP_COMPILER_ROOT="$compiler_root" "$ROOT/bin/nupp" __native-core "$object_tool" \
-        || NUPP_VM_AUTO_REBUILD=0 NUPP_COMPILER_ROOT="$compiler_root" \
-            "$ROOT/bin/nupp" run "$ROOT/scripts/native-runtime-build.lua" "$object_tool" \
-        || die "cannot build the Nupp execution core"
-}
-
-build_rust_vm_runtime() {
-    facilities=$(normalize_rust_features "${1:-}")
-    for facility in $(printf '%s' "$facilities" | tr ',' ' '); do
-        case "$facility" in
-            compression|net|http|jit|c-headers) ;;
-            *) die "unknown VM runtime facility $facility" ;;
-        esac
-    done
-    select_rust_tools
-    # The execution core is built before this runtime is linked; Cargo's
-    # machine tool never supplies an interpreter during bootstrap.
-    native_core_output=$(build_native_core_object) \
-        || die "cannot build the Nupp execution core"
-    core=$(printf '%s\n' "$native_core_output" | tail -n 1)
-    [ -f "$core" ] || die "native core builder named no object"
-    vm_features=aot-linked,native-ffi,native-runtime${facilities:+,$facilities}
-    rust_environment=$(rust_environment_material)
-    digest=$({
-        printf '%s|%s|%s|%s|%s\n' \
-            nupp-vm-runtime "$vm_features" "$RUST_TOOL_MATERIAL" "$(rust_sources_digest)" "$KEY"
-        printf '%s\n' "$rust_environment"
-        printf 'native-core %s\n' "$(sha256 "$core")"
-    } | sha256_stdin | cut -c1-16)
-    executable=nupp-vm
-    [ "$PLATFORM" = windows ] && executable=nupp-vm.exe
-    out="$RUST_BUILD_ROOT/vm-runtime/$digest"
-    target="$RUST_BUILD_ROOT/vm-runtime/target-${facilities:-base}"
-    RUST_VM_RUNTIME_OUT="$out/$executable"
-    [ -f "$out/.complete" ] && [ -f "$RUST_VM_RUNTIME_OUT" ] && return 0
-
-    # One lock per target directory, because that is what two builds share.
-    take_lock "rust-vm-runtime-$(printf '%s' "$target" | sha256_stdin | cut -c1-16)" "$out/.complete" \
-        || return 0
-    [ -f "$out/.complete" ] && [ -f "$RUST_VM_RUNTIME_OUT" ] \
-        && { release_lock; return 0; }
-
-    note "building the VM program runtime with $RUSTC"
-    set -- "$CARGO" build \
-        --manifest-path "$ROOT/Cargo.toml" \
-        --package nupp-vm \
-        --bin nupp-vm \
-        --release \
-        --locked \
-        --no-default-features \
-        --features "$vm_features" \
-        --target-dir "$(cargo_dir "$target")" \
-        --config 'profile.release.lto="fat"' \
-        --config 'profile.release.codegen-units=1' \
-        --config 'profile.release.strip=true'
-    offline && set -- "$@" --offline
-    vendor_arguments=$(rust_vendor_arguments)
-    if [ -n "$vendor_arguments" ]; then
-        while IFS= read -r config; do
-            set -- "$@" --config "$config"
-        done <<EOF
-$vendor_arguments
-EOF
-    fi
-    set -- "$@" --config "$(rust_remap_arguments)"
-    # A linked compiler object belongs to the compiler's runtime, never to a
-    # program's: an object for one image refuses every other at startup.
-    (unset NUPP_AOT_OBJECT; NUPP_NATIVE_RUNTIME_OBJECT="$core" CC="$CC" CXX="$CXX" RUSTC="$RUSTC" "$@" >&2) \
-        || die "Cargo could not build the VM program runtime"
-    built="$target/release/$executable"
-    [ -f "$built" ] || die "Cargo built nupp-vm but did not write $built"
-    mkdir -p "$out"
-    cp "$built" "$out/$executable.partial" && mv "$out/$executable.partial" "$RUST_VM_RUNTIME_OUT" \
-        || die "cannot stage the VM program runtime in $out"
-    printf 'done\n' > "$out/.complete"
-    release_lock
-}
-
-# The object emitter a program with vector code is compiled by: `nupp-vm` with
-# the code generator and its object writer. A build tool, never shipped, so it
-# is built once per source state without the program runtime's LTO.
-build_rust_vm_aot_tool() {
-    select_rust_tools
-    native_core_output=$(build_native_core_object) \
-        || die "cannot build the Nupp object core"
-    core=$(printf '%s\n' "$native_core_output" | tail -n 1)
-    [ -f "$core" ] || die "native core builder named no object"
-    rust_environment=$(rust_environment_material)
-    digest=$({
-        printf '%s|%s|%s|%s\n' nupp-vm-aot-tool "$RUST_TOOL_MATERIAL" "$(rust_sources_digest)" "$KEY"
-        printf '%s\n' "$rust_environment"
-        printf 'native-core %s\n' "$(sha256 "$core")"
-    } | sha256_stdin | cut -c1-16)
-    executable=nupp-vm
-    [ "$PLATFORM" = windows ] && executable=nupp-vm.exe
-    out="$RUST_BUILD_ROOT/vm-aot-tool/$digest"
-    target="$RUST_BUILD_ROOT/vm-aot-tool/target"
-    RUST_VM_AOT_TOOL_OUT="$out/$executable"
-    [ -f "$out/.complete" ] && [ -f "$RUST_VM_AOT_TOOL_OUT" ] && return 0
-    take_lock "rust-vm-aot-tool" "$out/.complete" test -f "$RUST_VM_AOT_TOOL_OUT" || return 0
-    [ -f "$out/.complete" ] && [ -f "$RUST_VM_AOT_TOOL_OUT" ] && { release_lock; return 0; }
-    note "building the VM object emitter with $RUSTC"
-    set -- "$CARGO" build --manifest-path "$ROOT/Cargo.toml" --package nupp-vm --bin nupp-vm \
-        --release --locked --features aot,native-runtime --target-dir "$(cargo_dir "$target")"
-    offline && set -- "$@" --offline
-    vendor_arguments=$(rust_vendor_arguments)
-    if [ -n "$vendor_arguments" ]; then
-        while IFS= read -r config; do
-            set -- "$@" --config "$config"
-        done <<EOF
-$vendor_arguments
-EOF
-    fi
-    (unset NUPP_AOT_OBJECT; NUPP_NATIVE_RUNTIME_OBJECT="$core" CC="$CC" CXX="$CXX" RUSTC="$RUSTC" "$@" >&2) \
-        || die "Cargo could not build the VM object emitter"
-    mkdir -p "$out"
-    cp "$target/release/$executable" "$out/$executable.partial" \
-        && mv "$out/$executable.partial" "$RUST_VM_AOT_TOOL_OUT" \
-        || die "cannot stage the VM object emitter in $out"
-    printf 'done\n' > "$out/.complete"
-    release_lock
-}
-
-# The runner as a static archive (`native/crates/vm-program`) with the
-# facilities a program names, and the native libraries its final link needs.
-# Built once per facility set and source state, with the program runtime's
-# LTO, so a program's own link is the archive and its object.
-vm_program_archive_ready() {
-    [ -f "$RUST_VM_PROGRAM_ARCHIVE" ] && [ -s "$RUST_VM_PROGRAM_LIBRARIES" ]
-}
-
-build_rust_vm_program_archive() {
-    facilities=$1
-    select_rust_tools
-    native_core_output=$(build_native_core_object) \
-        || die "cannot build the Nupp execution core"
-    core=$(printf '%s\n' "$native_core_output" | tail -n 1)
-    [ -f "$core" ] || die "native core builder named no object"
-    features=native-ffi,native-runtime${facilities:+,$facilities}
-    rust_environment=$(rust_environment_material)
-    digest=$({
-        printf '%s|%s|%s|%s|%s\n' \
-            nupp-vm-program "$features" "$RUST_TOOL_MATERIAL" "$(rust_sources_digest)" "$KEY"
-        printf '%s\n' "$rust_environment"
-        printf 'native-core %s\n' "$(sha256 "$core")"
-    } | sha256_stdin | cut -c1-16)
-    out="$RUST_BUILD_ROOT/vm-program/$digest"
-    target="$RUST_BUILD_ROOT/vm-program/target-${facilities:-base}"
-    RUST_VM_PROGRAM_ARCHIVE="$out/libnupp_vm_program.a"
-    RUST_VM_PROGRAM_LIBRARIES="$out/link-libraries"
-    [ -f "$out/.complete" ] && [ -f "$RUST_VM_PROGRAM_ARCHIVE" ] && [ -s "$RUST_VM_PROGRAM_LIBRARIES" ] && return 0
-    take_lock "rust-vm-program-$(printf '%s' "$target" | sha256_stdin | cut -c1-16)" "$out/.complete" vm_program_archive_ready \
-        || return 0
-    [ -f "$out/.complete" ] && [ -f "$RUST_VM_PROGRAM_ARCHIVE" ] && [ -s "$RUST_VM_PROGRAM_LIBRARIES" ] && { release_lock; return 0; }
-    note "building the VM program archive with $RUSTC"
-    # A source/environment key also names rustc's metadata, so the archive
-    # emits its library list without deleting Cargo fingerprint state.
-    set -- "$CARGO" rustc --manifest-path "$ROOT/Cargo.toml" --package nupp-vm-program --lib \
-        --release --locked --no-default-features --features "aot-linked,compiled-runtime,$features" \
-        --target-dir "$(cargo_dir "$target")" \
-        --config 'profile.release.lto="fat"' \
-        --config 'profile.release.codegen-units=1'
-    offline && set -- "$@" --offline
-    vendor_arguments=$(rust_vendor_arguments)
-    if [ -n "$vendor_arguments" ]; then
-        while IFS= read -r config; do
-            set -- "$@" --config "$config"
-        done <<EOF
-$vendor_arguments
-EOF
-    fi
-    set -- "$@" --config "$(rust_remap_arguments)" -- -C "metadata=$digest" --print native-static-libs
-    mkdir -p "$out"
-    (unset NUPP_AOT_OBJECT; NUPP_NATIVE_RUNTIME_OBJECT="$core" CC="$CC" CXX="$CXX" RUSTC="$RUSTC" "$@" 2>"$out/cargo.log") \
-        || { cat "$out/cargo.log" >&2; die "Cargo could not build the VM program archive"; }
-    libraries=$(sed -n 's/.*native-static-libs: //p' "$out/cargo.log" | tail -n 1)
-    [ -n "$libraries" ] || die "rustc did not name the VM program archive's native libraries"
-    printf '%s\n' "$libraries" > "$RUST_VM_PROGRAM_LIBRARIES"
-    cp "$target/release/libnupp_vm_program.a" "$RUST_VM_PROGRAM_ARCHIVE.partial" \
-        && mv "$RUST_VM_PROGRAM_ARCHIVE.partial" "$RUST_VM_PROGRAM_ARCHIVE" \
-        || die "cannot stage the VM program archive in $out"
-    printf 'done\n' > "$out/.complete"
-    release_lock
-}
-
-# The runtime of one program with vector code: the functions holding vector
-# instructions, which only run compiled, compiled ahead of time into an object
-# and linked with the program archive, so the binary carries no code generator
-# and allocates no executable memory. Everything else stays on the
-# interpreter: compiling it too made the compiler's own binary 155 MB larger
-# to run it a fifth faster. PAYLOAD is the program payload (entry module,
-# newline, image); the object is built for exactly that image, which the
-# runtime checks at startup. Windows links the code generator instead until
-# its link line is validated.
-build_vm_program() {
-    facilities=$(normalize_rust_features "${1:-}")
-    payload=${2:-}
-    [ -f "$payload" ] || die "usage: scripts/toolchain vm-program FACILITIES PAYLOAD"
-    for facility in $(printf '%s' "$facilities" | tr ',' ' '); do
-        case "$facility" in
-            compression|net|http|c-headers) ;;
-            *) die "unknown VM program facility $facility" ;;
-        esac
-    done
-    if [ "$PLATFORM" = windows ]; then
-        build_rust_vm_runtime "${facilities:+$facilities,}jit"
-        VM_PROGRAM_OUT=$RUST_VM_RUNTIME_OUT
-        return 0
-    fi
-    RUST_SOURCES_DIGEST=$(rust_sources_digest)
-    build_rust_vm_aot_tool
-    build_rust_vm_program_archive "$facilities"
-    image_digest=$(tail -n +2 "$payload" | sha256_stdin)
-    # The archive and the tool are named under the build root by their own
-    # digests, so their paths below it say which they are; the root itself
-    # differs from one worktree to the next, and a program linked in another
-    # worktree of the same sources is this one.
-    archive=${RUST_VM_PROGRAM_ARCHIVE#"$RUST_BUILD_ROOT"/}
-    tool=${RUST_VM_AOT_TOOL_OUT#"$RUST_BUILD_ROOT"/}
-    digest=$(printf '%s|%s|%s|%s\n' "$image_digest" "$archive" "$tool" "$KEY" \
-        | sha256_stdin | cut -c1-16)
-    out="$RUST_BUILD_ROOT/vm-program/programs/$digest"
-    VM_PROGRAM_OUT="$out/nupp-vm"
-    [ -f "$out/.complete" ] && [ -f "$VM_PROGRAM_OUT" ] && return 0
-    take_lock "vm-program-$digest" "$out/.complete" test -f "$VM_PROGRAM_OUT" || return 0
-    [ -f "$out/.complete" ] && [ -f "$VM_PROGRAM_OUT" ] && { release_lock; return 0; }
-    mkdir -p "$(dirname "$out")"
-    work=$(mktemp -d "$out.work.XXXXXX") || die "cannot create program link workspace"
-    tail -n +2 "$payload" > "$work/program.image"
-    "$RUST_VM_AOT_TOOL_OUT" aot "$work/program.image" "$work/program.o" --frames --vector-only 2>"$work/emit.log" \
-        || { cat "$work/emit.log" >&2; die "cannot compile the program's functions ahead of time"; }
-    "$CC" -c "$ROOT/native/crates/vm-program/src/main.c" -o "$work/main.o" \
-        || die "cannot compile the program entry"
-    case "$PLATFORM" in
-        darwin) strip_unused=-Wl,-dead_strip ;;
-        *) strip_unused=-Wl,--gc-sections ;;
-    esac
-    # shellcheck disable=SC2046 # rustc's library list is words for the linker.
-    "$CC" "$strip_unused" "$work/main.o" "$work/program.o" "$core" "$RUST_VM_PROGRAM_ARCHIVE" \
-        $(cat "$RUST_VM_PROGRAM_LIBRARIES") -o "$work/nupp-vm" 2>"$work/link.log" \
-        || { cat "$work/link.log" >&2; die "cannot link the program runtime"; }
-    strip "$work/nupp-vm" || die "cannot strip the program runtime"
-    mkdir -p "$out"
-    mv "$work/nupp-vm" "$VM_PROGRAM_OUT" || die "cannot stage the program runtime in $out"
-    # Preserve the exact image/object/maps and logs beside this completed link.
-    printf 'done\n' > "$out/.complete"
-    release_lock
-}
-
 # The receipt the install leaves beside the interpreter. `scripts/luajit.sh`
 # reads the same one to decide whether a LuaJIT on the PATH is this one.
 luajit_receipt() {
@@ -1513,23 +908,6 @@ case "$1" in
         build_luajit
         build_luarocks
         core_seed >/dev/null
-        exit 0
-        ;;
-    rust-vendor)
-        provision_rust_vendor "${2:-}"
-        native_path "${2:-}"
-        exit 0
-        ;;
-    vm-runtime)
-        # The core object and the runtime are both keyed by it.
-        RUST_SOURCES_DIGEST=$(rust_sources_digest)
-        build_rust_vm_runtime "${2:-}"
-        native_path "$RUST_VM_RUNTIME_OUT"
-        exit 0
-        ;;
-    vm-program)
-        build_vm_program "${2:-}" "${3:-}"
-        native_path "$VM_PROGRAM_OUT"
         exit 0
         ;;
     core-seed-install)

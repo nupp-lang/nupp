@@ -22,8 +22,8 @@ runs:
       env:
         RUNNER: >-
           nupp-testrunner-${{ runner.os }}-${{ runner.arch }}-${{
-          hashFiles('src/**', 'native/crates/**/*.rs', 'native/crates/**/Cargo.toml', 'Cargo.lock',
-          'nupp.lua', 'scripts/vm-cli', 'scripts/toolchain', 'scripts/toolchain.pins',
+          hashFiles('src/**', 'native/corebridge/**', 'native/corec/**',
+          'nupp.lua', 'scripts/core-cli', 'scripts/core-self-build', 'scripts/toolchain', 'scripts/toolchain.pins',
           'tests/run.lua', 'tests/cache.lua', 'tests/tools/test/runner/**') }}
       run: echo "runner=$RUNNER" >> "$GITHUB_OUTPUT"
 
@@ -38,7 +38,6 @@ runs:
           build/test-runner
           build/nupp-test
           build/nupp-test.exe
-          build/rust
           build/native-runtime
           ~/.cache/nupp/build-steps
         key: ${{ steps.keys.outputs.runner }}
@@ -114,21 +113,6 @@ runs:
         fi
         ./bin/nupp test --list-groups
 
-    # Cargo's own target directories are most of `build/rust` and none of what
-    # a leg reads: the results are copied out to their content keys, and what
-    # Cargo needs again it has from sccache. Programs other than the runner
-    # are whatever an older restored cache still held.
-    - if: inputs.save == 'true' && steps.runner.outputs.cache-hit != 'true'
-      shell: bash
-      run: |
-        rm -rf build/rust/target build/rust/*-target build/rust/*/target build/rust/*/target-*
-        rm -rf build/rust/vm-program/programs/*.work.*
-        cd build/rust/vm-program/programs 2>/dev/null || exit 0
-        newest=$(ls -t | head -n 1)
-        for entry in *; do
-          [ "$entry" = "$newest" ] || rm -rf "$entry"
-        done
-
     - if: inputs.save == 'true' && steps.runner.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       continue-on-error: true
@@ -137,7 +121,6 @@ runs:
           build/test-runner
           build/nupp-test
           build/nupp-test.exe
-          build/rust
           build/native-runtime
           ~/.cache/nupp/build-steps
         key: ${{ steps.keys.outputs.runner }}

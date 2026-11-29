@@ -20,8 +20,7 @@ TASK_ROOT=$(git -C "$TASK_PATH" rev-parse --show-toplevel)
 
 mkdir -p "$TASK_ROOT/build"
 
-# build/rust runs to a hundred gigabytes, so a plain copy per worktree fills a disk
-# in two or three. Clone where the filesystem can, and copy only where it cannot.
+# Clone caches where possible and copy only where the filesystem cannot.
 # A failed clone leaves a partial tree, which is removed before the next attempt;
 # the destination did not exist before this call.
 copy_tree() {
@@ -46,7 +45,6 @@ copy_if_absent() {
 # These stores validate their own content keys. A stale entry is a miss, so copying
 # them can save work but cannot change an answer.
 copy_if_absent "$ROOT/build/cache" "$TASK_ROOT/build/cache"
-copy_if_absent "$ROOT/build/rust" "$TASK_ROOT/build/rust"
 copy_if_absent "$ROOT/build/.nupp-test-times.json" "$TASK_ROOT/build/.nupp-test-times.json"
 
 # Generated compiler output is reusable only when it represents this exact revision
@@ -64,7 +62,7 @@ if [ -f "$ORIGIN_STAMP" ]; then
     fi
 fi
 ORIGIN_SOURCE_CHANGES=$(git -C "$ROOT" status --porcelain --untracked-files=normal -- \
-    src nupp.lua native Cargo.toml Cargo.lock rust-toolchain.toml .cargo/config.toml)
+    src nupp.lua native)
 if [ "$ORIGIN_HEAD" = "$TASK_HEAD" ] && [ -f "$ORIGIN_STAMP" ] \
     && [ -f "$ORIGIN_BUILT" ] && [ -z "$NEWER_SOURCE" ] \
     && [ -z "$ORIGIN_SOURCE_CHANGES" ]; then
@@ -103,28 +101,6 @@ if [ "$ORIGIN_HEAD" = "$TASK_HEAD" ] && [ -f "$RUNNER_STATE" ] \
     copy_if_absent "$ROOT/build/lib" "$TASK_ROOT/build/lib"
 fi
 
-# The VM compiler. A checkout with no installed VM CLI falls back to the LuaJIT
-# path, which rebuilds the compiler from stage zero (an hour and more), so seed
-# the new worktree from a checkout that has one: this one, or else the worktree
-# that has the start point checked out. The generations are immutable; each is
-# also kept in the machine's shared store (scripts/shared-cache), where any
-# checkout's build of the same inputs finds it instead of building it again.
-#
-# The emit cache is not copied: what it keeps names the checkout's own paths,
-# so another checkout's misses every entry and lowers everything regardless.
-VM_ORIGIN=""
-if [ -e "$ROOT/.nupp/vm-cli/current" ]; then
-    VM_ORIGIN=$ROOT
-else
-    VM_ORIGIN=$(git -C "$ROOT" worktree list --porcelain | awk -v ref="refs/heads/$START_POINT" '
-        /^worktree /{path=substr($0, 10)} $0 == "branch " ref {print path; exit}')
-    [ -n "$VM_ORIGIN" ] && [ -e "$VM_ORIGIN/.nupp/vm-cli/current" ] || VM_ORIGIN=""
-fi
-if [ -n "$VM_ORIGIN" ] && [ "$VM_ORIGIN" != "$TASK_ROOT" ]; then
-    copy_if_absent "$VM_ORIGIN/.nupp/vm-cli" "$TASK_ROOT/.nupp/vm-cli"
-    "$ROOT/scripts/shared-cache" publish "$VM_ORIGIN" all || true
-fi
-
 # The core compiler. Every generation built is also kept in a store the
 # repository's worktrees share, by the compiler sources it was built from
 # (scripts/core-cli), so a worktree whose sources one was built from selects it
@@ -157,6 +133,6 @@ if [ "$(git -C "$TASK_ROOT" config core.hooksPath || true)" != ".githooks" ]; th
 fi
 
 echo "created $TASK_ROOT"
-echo "seeded compiler, VM CLI, core CLI, test scheduling, and native build caches where available"
+echo "seeded compiler, core CLI, test scheduling, and native build caches where available"
 echo "shared store: $("$ROOT/scripts/shared-cache" home)"
 echo "hooks: .githooks (pre-push checks formatting; --no-verify skips it)"
