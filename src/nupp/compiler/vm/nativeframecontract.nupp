@@ -598,18 +598,18 @@ export function buildWin64Foreign(entry: any): any
     return buildX64(entry, nil)
 end
 
--- Issue the scalar service graphs from the exact reviewed Win64 program and
+-- Issue the scalar service graphs from the exact reviewed x64 program and
 -- its service catalogue. The startup packet and executable use separate
 -- entry checks, so none of these graphs is an executable root on its own.
-export function buildWin64Startup(): any
+local function buildX64Startup(systemV: boolean): any
     need(current == nil, "nested construction")
-    local build = service.buildWin64Startup()
+    local build = systemV and service.buildLinuxX64Startup() or service.buildWin64Startup()
     local unit = require("nupp.compiler.vm.nativeunit")
     local prepare = build.entries[1]
     local context = unit.ownerContext(prepare)
     build.checkedProgram(prepare, context)
     local state = {
-        win64Startup = true,
+        x64Startup = context.target,
         serviceCatalog = build.catalog,
         roles = {},
         resolved = {},
@@ -618,8 +618,8 @@ export function buildWin64Startup(): any
     }
     local all = service.owners(build.catalog)
     for _, owner in ipairs(all) do
-        need(not owners[owner], "Win64 startup service owner already issued")
-        need(unit.ownerContext(owner) == context, "Win64 startup service context differs")
+        need(not owners[owner], "x64 startup service owner already issued")
+        need(unit.ownerContext(owner) == context, "x64 startup service context differs")
         owners[owner], owner.nativeABI = state, "leaf"
     end
     local lowerName, profileName, cleanupName = "lower", "nativegraph", "nativecleanup"
@@ -646,17 +646,28 @@ export function buildWin64Startup(): any
         for _, owner in ipairs(all) do
             owners[owner] = nil
         end
-        error("native final frame: Win64 startup service " .. name .. ": " .. tostring(problem), 0)
+        error("native final frame: x64 startup service " .. name .. ": " .. tostring(problem), 0)
     end
     validateSource(state)
 
     return {resolved = resolved, entries = build.entries, context = context}
 end
 
-export function requireWin64StartupService(g: any, owner: any, context: any): nil
-    need(requireOriginal(g, owner), "Win64 startup requires its issued service graph")
+export function buildWin64Startup(): any
+    return buildX64Startup(false)
+end
+
+export function buildLinuxX64Startup(): any
+    return buildX64Startup(true)
+end
+
+export function requireX64StartupService(g: any, owner: any, context: any): nil
+    need(requireOriginal(g, owner), "x64 startup requires its issued service graph")
     local held = graphs[g]
-    need(held.state.win64Startup and held.state.resolved[owner] == g, "graph is outside the Win64 startup catalogue")
+    need(
+        held.state.x64Startup ~= nil and held.state.x64Startup == context.target and held.state.resolved[owner] == g,
+        "graph is outside the x64 startup catalogue"
+    )
     requireContext(g, owner, context)
 end
 

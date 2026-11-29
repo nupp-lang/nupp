@@ -1053,20 +1053,18 @@ function sink.compilerGraph(g: any, name: string, owner: any, resolved: any?, co
     return compilerGraph(g, name, owner, resolved, context, nil)
 end
 
-function sink.win64StartupGraph(g: any, owner: any, resolved: any, context: any): sink.Result
-    local target = "x86_64-pc-windows-msvc"
-    finalframe.requireWin64StartupService(g, owner, context)
-    assert(context.target == target, "S0 graph: Win64 startup target differs")
+const X64_WINDOWS = "x86_64-pc-windows-msvc"
+const X64_LINUX = "x86_64-unknown-linux-gnu"
 
-    return compilerGraph(g, owner.scope.name .. "." .. owner.name, owner, resolved, context, target)
-end
-
--- This target-specific object input keeps native calls and relocations bound
+-- This object input keeps native calls and relocations bound
 -- to the verified startup closure. The platform linker supplies the external
 -- imports and their relocations separately.
-function sink.emitWin64Startup(): any
-    local build = finalframe.buildWin64Startup()
+local function emitX64Startup(systemV: boolean): any
+    local build = systemV and finalframe.buildLinuxX64Startup() or finalframe.buildWin64Startup()
+    local target = systemV and X64_LINUX or X64_WINDOWS
+    assert(build.context.target == target, "S0 graph: x64 startup target differs")
     local selector = require("nupp.compiler.s0.win64stack")
+    local prefix = systemV and "nupp_linux_x64_" or "nupp_win64_"
     local symbols: {[string]: string} = {}
     local names: {string} = {}
     for name in pairs(build.resolved) do
@@ -1074,7 +1072,7 @@ function sink.emitWin64Startup(): any
     end
     table.sort(names)
     for index, name in ipairs(names) do
-        symbols[name] = "nupp_win64_service_" .. tostring(index)
+        symbols[name] = prefix .. "service_" .. tostring(index)
     end
 
     local texts: {string} = {".intel_syntax noprefix\n.text\n"}
@@ -1085,36 +1083,45 @@ function sink.emitWin64Startup(): any
     }} = {}
     for _, name in ipairs(names) do
         local item = build.resolved[name]
-        local result = sink.win64StartupGraph(item.graph, item.owner, build.resolved, build.context)
+        finalframe.requireX64StartupService(item.graph, item.owner, build.context)
+        local result = compilerGraph(item.graph, name, item.owner, build.resolved, build.context, target)
         local held = issuedResults[result]
-        assert(unchanged(result.machine, held.machine), "S0 graph: Win64 Result changed")
+        assert(unchanged(result.machine, held.machine), "S0 graph: x64 startup result changed")
         local imports: {string} = {}
         for index, import in ipairs(result.machine.importNames) do
             local callee = held.callees[import]
             if callee then
-                imports[index] = (assert(symbols[import], "S0 graph: Win64 callee missing"))
+                imports[index] = (assert(symbols[import], "S0 graph: x64 startup callee missing"))
             else
                 if imported[import] == nil then
-                    local label = "nupp_win64_import_" .. tostring(#externals + 1)
+                    local label = prefix .. "import_" .. tostring(#externals + 1)
                     externals[#externals + 1] = {name = import, symbol = label}
                     imported[import] = label
                 end
                 imports[index] = (assert(imported[import]))
             end
         end
-        texts[#texts + 1] = selector.select(result.machine, (assert(symbols[name])), imports)
+        texts[#texts + 1] = selector.select(result.machine, (assert(symbols[name])), imports, systemV)
+    end
+    if systemV then
+        texts[#texts + 1] = '.section .note.GNU-stack,"",@progbits\n'
     end
     local entries: {[string]: string} = {}
     for _, owner in ipairs(build.entries) do
         local name = owner.scope.name .. "." .. owner.name
-        entries[name] = (assert(symbols[name], "S0 graph: Win64 startup root missing"))
+        entries[name] = (assert(symbols[name], "S0 graph: x64 startup root missing"))
     end
 
     return {assembly = table.concat(texts), entries = entries, imports = externals}
 end
 
-const X64_WINDOWS = "x86_64-pc-windows-msvc"
-const X64_LINUX = "x86_64-unknown-linux-gnu"
+function sink.emitWin64Startup(): any
+    return emitX64Startup(false)
+end
+
+function sink.emitLinuxX64Startup(): any
+    return emitX64Startup(true)
+end
 
 local function x64Graph(g: any, owner: any, context: any, target: string, resolved: any?): sink.Result
     assert(

@@ -191,8 +191,8 @@ end
 -- module never walks syntax or lowers an expression.
 local function catalog(entry: any, roots: any, review: any): any
     local function permits(name: string): boolean
-        if review.win64Startup then
-            return review.win64Startup[name] == true
+        if review.x64Startup then
+            return review.x64Startup[name] == true
         end
 
         return allowed[name] == true or unitModules[name] == true
@@ -3797,15 +3797,16 @@ export function build(): any
     return {catalog = result, entries = entries}
 end
 
--- This fixed target is a private startup graph preflight. It accepts no
--- caller roots, target, owner or service options.
-export function buildWin64Startup(): any
+-- Each fixed target has a private startup graph preflight. Its target,
+-- roots, and service options are selected here.
+local function buildX64Startup(systemV: boolean): any
     local root = need(os.getenv("NUPP_COMPILER_ROOT"), "build source root required")
-    local path = root .. "/build/core-win64-startup/snapshot.json"
+    local name = systemV and "linux-x64" or "win64"
+    local path = root .. "/build/core-" .. name .. "-startup/snapshot.json"
     local text = read(path)
     local snapshot = require("nupp.serde.internal.json.values").decode(text)
-    local targetTriple = "x86_64-pc-windows-msvc"
-    need(snapshot.version == 1 and snapshot.target == targetTriple, "Win64 startup snapshot version/target")
+    local targetTriple = systemV and "x86_64-unknown-linux-gnu" or "x86_64-pc-windows-msvc"
+    need(snapshot.version == 1 and snapshot.target == targetTriple, "x64 startup snapshot version/target")
     local requested, permitted = {}, {}
     for _, name in ipairs({
         "nupp.runtime.core.guestscope",
@@ -3857,28 +3858,33 @@ export function buildWin64Startup(): any
         "nupp.runtime.core.foreignabi",
     }) do
         local source = "src/" .. name:gsub("%.", "/") .. ".nupp"
-        need(snapshot.sources[source] == read(root .. "/" .. source), "Win64 startup source differs: " .. name)
+        need(snapshot.sources[source] == read(root .. "/" .. source), "x64 startup source differs: " .. name)
         requested[#requested + 1] = {moduleName = name, path = root .. "/" .. source}
         permitted[name] = true
     end
-    for _, source in ipairs({
+    local policy = {
         "src/nupp/runtime/vm/intrinsics.d.nupp",
         "src/nupp/runtime/vm/os.d.nupp",
         "src/nupp/compiler/vm/nativeservice.nupp",
         "src/nupp/compiler/vm/nativeos.nupp",
-        "native/corebridge/hostpages-win64.nupp",
-        "native/corebridge/hostwin64.h",
         "native/corebridge/main.c"
-    }) do
-        need(snapshot.sources[source] == read(root .. "/" .. source), "Win64 startup policy differs: " .. source)
+    }
+    if systemV then
+        policy[#policy + 1] = "native/corebridge/hostposix.h"
+    else
+        policy[#policy + 1] = "native/corebridge/hostpages-win64.nupp"
+        policy[#policy + 1] = "native/corebridge/hostwin64.h"
+        need(
+            snapshot.sources[
+                "src/nupp/runtime/core/hostpages.nupp"
+            ] == snapshot.sources["native/corebridge/hostpages-win64.nupp"],
+            "Win64 startup page hooks differ"
+        )
     end
-    need(
-        snapshot.sources[
-            "src/nupp/runtime/core/hostpages.nupp"
-        ] == snapshot.sources["native/corebridge/hostpages-win64.nupp"],
-        "Win64 startup page hooks differ"
-    )
-    local programRoot = "tests/core/win64-startup-program"
+    for _, source in ipairs(policy) do
+        need(snapshot.sources[source] == read(root .. "/" .. source), "x64 startup policy differs: " .. source)
+    end
+    local programRoot = "tests/core/" .. name .. "-startup-program"
     local programPath = programRoot .. "/nupp/core/catalogboolean.nupp"
     local programSource = read(root .. "/" .. programPath)
     need(
@@ -3886,10 +3892,10 @@ export function buildWin64Startup(): any
         and require(
             "nupp.compiler.hash"
         ).sha256(programSource) == "cdc7d726a54046cb29ec47643a00b0ee0c69b44e7530cc99926e4be3759badf4",
-        "Win64 startup program source differs"
+        "x64 startup program source differs"
     )
     requested[#requested + 1] = {moduleName = "nupp.core.catalogboolean", path = root .. "/" .. programPath}
-    local review = {root = root, path = path, text = text, snapshot = snapshot, win64Startup = permitted}
+    local review = {root = root, path = path, text = text, snapshot = snapshot, x64Startup = permitted}
     reviewUnchanged(review)
     local verified = unit.session(root, requested, targetTriple, {"src", programRoot}, true)
     local entries = {}
@@ -3901,7 +3907,7 @@ export function buildWin64Startup(): any
     }) do
         local region = verified.module("nupp.runtime.core." .. row[1])
         for index = 2, #row do
-            entries[#entries + 1] = need(region.exports[row[index]], "Win64 startup owner missing")
+            entries[#entries + 1] = need(region.exports[row[index]], "x64 startup owner missing")
         end
     end
     local startupOwner = entries[1]
@@ -3909,7 +3915,7 @@ export function buildWin64Startup(): any
     local prepareSignature = signature(startupOwner, options(result, startupOwner))
     local context = unit.ownerContext(startupOwner)
     local physical = require("nupp.compiler.vm.nativephysical")
-    local input = unit.win64StartupProgram(startupOwner, context)
+    local input = unit.x64StartupProgram(startupOwner, context)
     local rootNode = input.parsed.root
     local programName, taggedName, executableName = "programgraph", "taggedprofile", "coregraphexecutable"
     local program: any = require("nupp.compiler.vm." .. programName)
@@ -3920,30 +3926,38 @@ export function buildWin64Startup(): any
         8
     )
     local entry = executable.checkedOwner(programGraph, programGraph.semantic.entry)
-    need(entry.node == rootNode, "Win64 startup checked program entry differs")
+    need(entry.node == rootNode, "x64 startup checked program entry differs")
     reviewUnchanged(review)
 
     -- Checked graph evidence only. No native entry or service call is issued.
     local function checkedProgram(requestOwner: any, requestContext: any): any
-        need(requestOwner == startupOwner, "Win64 startup program owner differs")
+        need(requestOwner == startupOwner, "x64 startup program owner differs")
         need(
             requestContext == context
             and unit.ownerContext(startupOwner) == context
             and physical.validateContext(context),
-            "Win64 startup program context differs"
+            "x64 startup program context differs"
         )
         reviewUnchanged(review)
         unit.finish(startupOwner)
         held(prepareSignature)
         need(
             executable.checkedOwner(programGraph, programGraph.semantic.entry) == entry and entry.node == rootNode,
-            "Win64 startup program entry changed"
+            "x64 startup program entry changed"
         )
 
         return programGraph
     end
 
     return {catalog = result, entries = entries, session = verified, checkedProgram = checkedProgram}
+end
+
+export function buildWin64Startup(): any
+    return buildX64Startup(false)
+end
+
+export function buildLinuxX64Startup(): any
+    return buildX64Startup(true)
 end
 
 local function sourceExists(path: string): boolean
