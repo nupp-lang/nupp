@@ -1445,8 +1445,8 @@ char *nuppwinrealpath (const char *path, char *out) {
   char *text = narrow(name);
   free(name);
 
-  /* POSIX's PATH_MAX, which a caller's buffer must hold. */
-  return answer(text, out, PATH_MAX);
+  /* A caller-provided Windows buffer holds MAX_PATH bytes. */
+  return answer(text, out, MAX_PATH);
 }
 
 int64_t nuppwinexecutablepath (char *out, uint64_t room) {
