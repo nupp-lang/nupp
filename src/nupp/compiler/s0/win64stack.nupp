@@ -57,11 +57,12 @@ local floatCompare: {
 local type Arguments = {
     registers: {[integer]: string},
     offsets: {[integer]: integer},
-    stackBytes: integer
+    stackBytes: integer,
+    floatRegisters: integer
 }
 
 local function arguments(kinds: {integer}, systemV: boolean?): Arguments
-    local places: Arguments = {registers = {}, offsets = {}, stackBytes = 0}
+    local places: Arguments = {registers = {}, offsets = {}, stackBytes = 0, floatRegisters = 0}
     local integerIndex: integer = 0
     local floatIndex: integer = 0
     for index, kind in ipairs(kinds) do
@@ -71,6 +72,7 @@ local function arguments(kinds: {integer}, systemV: boolean?): Arguments
                 floatIndex = floatIndex + 1
                 if floatIndex <= SYSTEMV_FLOAT_REGISTERS then
                     register = "xmm" .. tostring(floatIndex - 1)
+                    places.floatRegisters = floatIndex
                 end
             else
                 integerIndex = integerIndex + 1
@@ -145,7 +147,7 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
             local signatureIndex = indirect and f.aux[at] or f.importSignatures[f.aux[at]]
             local signature = f.signatures[signatureIndex]
             assert(
-                signature.fixed == nil
+                (signature.fixed == nil or signature.convention == ir.C and not tail)
                 and #signature.params + (indirect and 1 or 0) == f.nargs[at]
                 and #signature.results <= 1,
                 "Win64 startup: unsupported call signature"
@@ -648,9 +650,19 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
                     elseif floatBits then
                         load(value, "rax")
                         writeFloat(reg, floatBits)
+                        -- Win64 variadic callees can read this argument through its
+                        -- integer slot.
+                        if signature.fixed ~= nil and not systemV then
+                            emit("mov " .. win64Arguments[index] .. ",rax")
+                        end
                     else
                         load(value, reg)
                     end
+                end
+                if signature.fixed ~= nil and systemV then
+                    -- SysV passes the number of occupied vector argument registers in
+                    -- al.
+                    emit("mov eax," .. tostring(layout.floatRegisters))
                 end
                 if tail then
                     if indirect then

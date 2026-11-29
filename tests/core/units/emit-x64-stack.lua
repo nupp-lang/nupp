@@ -88,6 +88,38 @@ block0(v0:f32):
 }
 ]]
     ):format(entrySignature, signature, import, entryParameters, call, table.concat(operands, ", "))
+elseif arg[3] == "variadic" then
+    local kinds = {"f64", "i64"}
+    for _ = 1, 9 do
+        kinds[#kinds + 1] = "f64"
+        kinds[#kinds + 1] = "i64"
+    end
+    local params, operands = {}, {}
+    for index, kind in ipairs(kinds) do
+        local value = "v" .. (index - 1)
+        params[index], operands[index] = value .. ":" .. kind, value
+    end
+    local signature = table.concat(kinds, ", ")
+    local parameters = table.concat(params, ", ")
+    local arguments = table.concat(operands, ", ")
+    source = (
+        [[
+function %%nupp_x64_variadic_direct(%s) -> i64 tail {
+    sig0 = (%s) -> i64 system_v
+    fn0 = %%checkvariadic sig0
+block0(%s):
+    v20 = call fn0(%s)
+    return v20
+}
+
+function %%nupp_x64_variadic_indirect(i64, %s) -> i64 tail {
+    sig0 = (%s) -> i64 system_v
+block0(v21:i64, %s):
+    v20 = call_indirect sig0, v21(%s)
+    return v20
+}
+]]
+    ):format(signature, signature, parameters, arguments, signature, signature, parameters, arguments)
 elseif arg[3] == "compare" then
     local predicates = {"eq", "ne", "ord", "uno", "lt", "le", "gt", "ge", "ueq", "one", "un", "ltgt"}
 
@@ -259,6 +291,9 @@ local functions = reader.read(source)
 local output = assert(io.open(destination, "wb"))
 assert(output:write(".intel_syntax noprefix\n.text\n"))
 for _, fn in ipairs(functions) do
+    if arg[3] == "variadic" then
+        fn.signatures[1].fixed = 2
+    end
     assert(output:write(selector.select(fn, fn.name, fn.importNames, systemV)))
 end
 if systemV then
