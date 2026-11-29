@@ -391,7 +391,7 @@ windows_env() {
     profile=$(cygpath -m "$home") || return 1
     temp=$(cygpath -m "$WORK/tmp") || return 1
     env -i HOME="$home" USERPROFILE="$profile" APPDATA="$profile" LOCALAPPDATA="$profile" \
-        SystemRoot="$WINDOWS_ROOT" WINDIR="$WINDOWS_ROOT" ComSpec="$WINDOWS_ROOT/System32/cmd.exe" \
+        SystemRoot="$WINDOWS_ROOT" WINDIR="$WINDOWS_ROOT" ComSpec="$WINDOWS_COMSPEC" \
         TEMP="$temp" TMP="$temp" TMPDIR="$WORK/tmp" PATH="$path" LANG="${LANG:-en_US.UTF-8}" "$@"
 }
 
@@ -581,6 +581,7 @@ prepare_offline() {
             WINDOWS_SYSTEM32=$(cygpath -u "$WINDOWS_ROOT/System32") || die 'cannot locate System32'
             # The shell scripts need the POSIX tar, sort and find from Git Bash.
             WINDOWS_SYSTEM_PATH="/usr/bin:/bin:$WINDOWS_SYSTEM32"
+            WINDOWS_COMSPEC=$(cygpath -w "$WINDOWS_SYSTEM32/cmd.exe") || die 'cannot locate cmd.exe'
             bash=$(command -v bash) || die 'cannot locate the Windows test bash'
             [ -f "${bash%/*}/sh.exe" ] || die 'cannot locate the Windows test sh'
             WINDOWS_TEST_BASH=$(cygpath -w "$bash") || die 'cannot locate the Windows test bash'
