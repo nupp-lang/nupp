@@ -87,10 +87,18 @@ case "${1:-}" in
             build_runtime "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
         else
             # A previously published seed can still build the first compiler.
-            # The new compiler emits C, then the next stage emits its catalog.
+            # Its older bridge cannot run every bundle built from these sources.
+            # Use the current bridge to run the compiler that emits C.
             export NUPP_CORE_CATALOG=0
             "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null "$SELF_BUILD" "$output"
-            build_runtime "$NUPP_CORE_RUNTIME" "$output/compiler.bundle" /dev/null /dev/null
+            bridge=$(NUPP_CORE_BRIDGE_DIR="$output/.seed-bridge" sh "$ROOT/scripts/core-bridge")
+            NUPP_CORE_RUNTIME="$bridge/nupp-core"
+            if [ -f "$NUPP_CORE_RUNTIME.exe" ]; then
+                NUPP_CORE_RUNTIME="$NUPP_CORE_RUNTIME.exe"
+            fi
+            NUPP_CORE_COMPILER="$output/compiler.bundle"
+            build_runtime "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
+            rm -rf "$output/.seed-bridge"
         fi
         ;;
     vm-seed)
