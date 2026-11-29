@@ -723,8 +723,8 @@ return {
 
     tasks = {
         runtime = {
-            description = "Build the native interpreter core object from the handler sources",
-            argv = {"python3", "scripts/vm-cli", "runtime"},
+            description = "Generate C from the runtime sources and build the core bridge",
+            argv = {"sh", "scripts/core-c", "--no-format"},
         },
         proofs = {
             description = "Run all CBMC proofs or the named proofs",
