@@ -288,7 +288,8 @@ are rebuilt with the toolchain that reads them.
 | --- | --- | --- | --- |
 | Native provider ABI | 2 | exact major | `native/include/nuppnative.h` `NUPP_NATIVE_ABI_VERSION` |
 | Native extension ABI | 1 | exact | `native/include/nuppextension.h` `NUPP_EXTENSION_ABI_VERSION` |
-| Payload trailer | 1 | exact | `native/crates/vm/src/payload.rs` `FORMAT_VERSION` |
+| Legacy payload trailer | 1 | exact | `src/nupp/tools/build/package.nupp` `PAYLOAD_VERSION` |
+| Catalog bundle transport | 1 | exact | `native/corebridge/main.c` `BUNDLE_FORMAT` |
 | Documentation model | 3 | read by consumers | `src/nupp/tools/doc/init.nupp` `schemaVersion` |
 | Coverage report | 1 | exact | `src/nupp/tools/coverage.nupp` `SCHEMA_VERSION` |
 | Test report | 1 | exact, for `--rerun` | `src/nupp/tools/cli/test.nupp` `schemaVersion` |

@@ -7039,7 +7039,8 @@ end
 local VERSION_SOURCES = {
     ["Native provider ABI"] = {"native/include/nuppnative.h", "#define NUPP_NATIVE_ABI_VERSION (%d+)u"},
     ["Native extension ABI"] = {"native/include/nuppextension.h", "#define NUPP_EXTENSION_ABI_VERSION (%d+)u"},
-    ["Payload trailer"] = {"native/crates/vm/src/payload.rs", "const FORMAT_VERSION: u32 = (%d+);"},
+    ["Legacy payload trailer"] = {"src/nupp/tools/build/package.nupp", "local PAYLOAD_VERSION = (%d+)"},
+    ["Catalog bundle transport"] = {"native/corebridge/main.c", "BUNDLE_FORMAT = (%d+),"},
     ["Documentation model"] = {"src/nupp/tools/doc/init.nupp", "schemaVersion = (%d+), modules = model"},
     ["Coverage report"] = {"src/nupp/tools/coverage.nupp", "export const SCHEMA_VERSION = (%d+)"},
     ["Test report"] = {"src/nupp/tools/cli/test.nupp", "schemaVersion = {%s*type = \"integer\",%s*enum = {(%d+)}"},

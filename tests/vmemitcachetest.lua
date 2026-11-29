@@ -536,7 +536,8 @@ export function stamp(takes frame: affine(table.Array<uint8>, table.Array.destro
 end
 ]],
         function(n)
-            return ([[
+            return (
+                [[
 module consumer
 local provider = require("provider")
 export function run(): integer
@@ -544,7 +545,8 @@ export function run(): integer
     table.Array.destroy(provider.stamp(frame, %d))
     return 0
 end
-]]):format(n)
+]]
+            ):format(n)
         end,
         "aliased cleanup"
     )
@@ -713,32 +715,21 @@ function M.aDamagedFragmentIsLoweredAgain()
     remove(dir)
 end
 
--- What a kept function names that the rest of the image numbers is found by
--- opcode: the operands the VM's image loader relocates. An opcode the loader
--- relocates and the linker does not know would be replayed with another
--- emit's number in it, so the two lists are held to each other here.
-function M.relinkRelocatesWhatTheImageLoaderRelocates()
+-- These are the operand positions of the retained image format. A misplaced
+-- relocation would replay a kept function with another emit's number in it.
+function M.relinkRelocatesFrozenImageOperands()
     local relink = require("nupp.compiler.vm.relink")
-    local HERE = assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"))
-    local loader = assert(read(HERE .. "/../native/crates/vm/src/image.rs"), "the image loader is readable")
-    local functions, shapes = {}, {}
-    local cases = {}
-    for at, opcode in loader:gmatch('()"(%w+)" => Op::') do
-        cases[#cases + 1] = {at = at, opcode = opcode}
-    end
-    for i, case in ipairs(cases) do
-        local finish = cases[i + 1] and cases[i + 1].at or #loader
-        local text = loader:sub(case.at, finish):match("^[^\n]*")
-        local fid = text:match("base %+ a%((%d+)%)")
-        local shape = text:match("shape_ids%[a%((%d+)%)")
-        if fid then
-            functions[case.opcode] = tonumber(fid)
-        end
-        if shape then
-            shapes[case.opcode] = tonumber(shape)
-        end
-    end
-    assert(next(functions) and next(shapes), "found no relocated operands; the loader's spelling moved")
+    local functions = {Call = 1, CallT = 1, CallK = 1, NewClosure = 2}
+    local shapes = {
+        NewRecord = 2,
+        GetSlot = 4,
+        SetSlot = 4,
+        TagCheckRec = 3,
+        IsRec = 3,
+        SetMethod = 1,
+        GetSlotF = 4,
+        SetSlotF = 4
+    }
 
     local function same(expected, actual, what)
         for opcode, position in pairs(expected) do

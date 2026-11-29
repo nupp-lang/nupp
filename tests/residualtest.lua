@@ -85,16 +85,11 @@ local function checked(source)
     return functions, {modules = {[scope.name] = scope, ["nupp.runtime.vm.values"] = {exportedConstants = constants}}}
 end
 
+-- These instruction bytes are the input to the residual optimizer fixtures.
+local fixtureOpcodes = {IK = 17, IAdd = 18, ISub = 19, IAnd = 20, IOr = 21, IMov = 30, IAddK = 31, IMaskU32 = 32}
+
 local function opcode(name)
-    local catalog = assert(read(ROOT .. "/native/crates/vm/src/threaded.rs"):match("codes!%s*{(.-)\n}"))
-    local index = 0
-    for entry in catalog:gmatch("[%a_][%w_]*") do
-        if entry == name then
-            return index
-        end
-        index = index + 1
-    end
-    error("handler missing from canonical runtime catalog: " .. name)
+    return assert(fixtureOpcodes[name], "no fixture opcode for " .. name)
 end
 
 local cached
