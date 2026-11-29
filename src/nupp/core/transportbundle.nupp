@@ -1,6 +1,7 @@
 module nupp.core.transportbundle
 
 const WORD_BYTES = 8
+const UNWIND_ENTRY_BYTES = 12
 const ARCHITECTURE_TAGS: {
     [string]: integer
 } = {aarch64 = 1, ["x86_64-pc-windows-msvc"] = 2, ["x86_64-unknown-linux-gnu"] = 3}
@@ -22,21 +23,29 @@ export function encode(
     code: string,
     data: string,
     scratch: integer,
-    outputs: integer
+    outputs: integer,
+    unwind: string?
 ): string
     local tag = assert(ARCHITECTURE_TAGS[architecture], "unsupported core bundle architecture " .. architecture)
+    if unwind ~= nil then
+        assert(
+            architecture == "x86_64-pc-windows-msvc" and #unwind > 0 and #unwind % UNWIND_ENTRY_BYTES == 0,
+            "invalid Win64 function table"
+        )
+    end
 
     return table.concat({
         "NUPPCORE",
-        transportWord(1),
+        transportWord(unwind and 2 or 1),
         transportWord(tag),
         transportWord(entry),
         transportWord(#code),
         transportWord(#data),
         transportWord(scratch),
         transportWord(outputs),
-        transportWord(0),
+        transportWord(unwind and #unwind or 0),
         code,
-        data
+        data,
+        unwind or ""
     })
 end

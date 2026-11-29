@@ -68,6 +68,7 @@ enum { BUNDLE_ARM64 = 1, BUNDLE_WIN64 = 2, BUNDLE_SYSV64 = 3 };
 
 #if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
 #define HOST_SUPPORTED 1
+#define HOST_WIN64_UNWIND 1
 
 enum { HOST_ARCH = BUNDLE_WIN64, INSTRUCTION_BYTES = 1 };
 #elif defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64)
@@ -88,8 +89,8 @@ enum { HOST_ARCH = 0, INSTRUCTION_BYTES = 1 };
 enum { WORD_BYTES = 8 };
 
 /* A bundle is BUNDLE_MAGIC, then BUNDLE_FIELDS header words, then the code
- * and data regions back to back. Scratch is not stored: it is mapped zeroed.
- * The guest and unit runners write this layout. */
+ * and data regions and, on Win64 format 2, the function table. Scratch is
+ * not stored: it is mapped zeroed. */
 #define BUNDLE_MAGIC "NUPPCORE"
 
 enum { MAGIC_BYTES = 8 };
@@ -102,12 +103,14 @@ enum bundlefield {
   BUNDLE_DATA_BYTES,
   BUNDLE_SCRATCH_BYTES,
   BUNDLE_OUTPUT_WORDS, /* how many words the entry answers */
-  BUNDLE_RESERVED, /* zero */
+  BUNDLE_UNWIND_BYTES, /* zero in format 1 */
   BUNDLE_FIELDS
 };
 
 enum {
   BUNDLE_FORMAT = 1,
+  BUNDLE_WIN64_UNWIND = 2,
+  UNWIND_ENTRY_BYTES = 12,
   HEADER_BYTES = MAGIC_BYTES + BUNDLE_FIELDS * WORD_BYTES,
 };
 
@@ -528,13 +531,13 @@ uint64_t nupp_c_entry (const uint64_t *packet, uint64_t *output);
 
 /* A bundle's header fields, once read and checked. */
 struct bundle {
-  uint64_t entry, codebytes, databytes, scratchbytes, outputwords;
+  uint64_t entry, codebytes, databytes, scratchbytes, outputwords, unwindbytes;
 };
 
 /* Where a bundle's regions are mapped. scratch lies within scratchmap,
  * which under the guard is larger than the region the bundle declares. */
 struct regions {
-  unsigned char *code, *data, *scratchmap, *scratch;
+  unsigned char *code, *data, *scratchmap, *scratch, *unwind;
   size_t scratchmapbytes;
 };
 
@@ -720,10 +723,16 @@ static int readheader (FILE *file, int64_t filebytes, struct bundle *bundle) {
   bundle->databytes = fields[BUNDLE_DATA_BYTES];
   bundle->scratchbytes = fields[BUNDLE_SCRATCH_BYTES];
   bundle->outputwords = fields[BUNDLE_OUTPUT_WORDS];
+  bundle->unwindbytes = fields[BUNDLE_UNWIND_BYTES];
 
-  if (fields[BUNDLE_VERSION] != BUNDLE_FORMAT ||
-      fields[BUNDLE_ARCHITECTURE] != HOST_ARCH || fields[BUNDLE_RESERVED]) {
-    return error("unsupported bundle version, architecture or reserved field");
+  uint64_t version = fields[BUNDLE_VERSION];
+  int plain = version == BUNDLE_FORMAT && !bundle->unwindbytes;
+  int unwind = HOST_ARCH == BUNDLE_WIN64 && version == BUNDLE_WIN64_UNWIND &&
+               bundle->unwindbytes &&
+               bundle->unwindbytes % UNWIND_ENTRY_BYTES == 0;
+
+  if (fields[BUNDLE_ARCHITECTURE] != HOST_ARCH || (!plain && !unwind)) {
+    return error("unsupported bundle version, architecture or unwind extent");
   }
 
   if (!bundle->codebytes || bundle->codebytes % INSTRUCTION_BYTES ||
@@ -732,16 +741,18 @@ static int readheader (FILE *file, int64_t filebytes, struct bundle *bundle) {
   }
 
   if (bundle->codebytes > REGION || bundle->databytes > REGION ||
-      bundle->scratchbytes > REGION || bundle->outputwords > MAX_WORDS) {
+      bundle->scratchbytes > REGION || bundle->outputwords > MAX_WORDS ||
+      bundle->unwindbytes > REGION) {
     return error("bundle region exceeds transport limit");
   }
 
   /* Each region is bounded by now, so neither sum can overflow. */
-  uint64_t mappedbytes =
-      bundle->codebytes + bundle->databytes + bundle->scratchbytes;
-  uint64_t storedbytes = HEADER_BYTES + bundle->codebytes + bundle->databytes;
+  uint64_t storedbytes =
+      bundle->codebytes + bundle->databytes + bundle->unwindbytes;
+  uint64_t mappedbytes = storedbytes + bundle->scratchbytes;
 
-  if (mappedbytes > REGION * 2 || storedbytes != (uint64_t)filebytes) {
+  if (mappedbytes > REGION * 2 ||
+      HEADER_BYTES + storedbytes != (uint64_t)filebytes) {
     return error("bundle extent differs from file or exceeds total limit");
   }
 
@@ -946,20 +957,67 @@ static int callentry (Entry entry, const uint64_t *packet, uint64_t *output,
 
 #endif
 
-/** Reads the code and data regions, which must end the file. */
+/** Reads the stored regions, which must end the file. */
 static int readregions (FILE *file, const struct bundle *bundle,
                         const struct regions *regions) {
   size_t codebytes = (size_t)bundle->codebytes;
   size_t databytes = (size_t)bundle->databytes;
+  size_t unwindbytes = (size_t)bundle->unwindbytes;
 
   if (fread(regions->code, 1, codebytes, file) != codebytes ||
       (databytes && fread(regions->data, 1, databytes, file) != databytes) ||
+      (unwindbytes &&
+       fread(regions->unwind, 1, unwindbytes, file) != unwindbytes) ||
       fgetc(file) != EOF || ferror(file)) {
     return error("bundle changed while reading");
   }
 
   return 0;
 }
+
+#ifdef HOST_WIN64_UNWIND
+
+/** The linked table has sorted nonoverlapping code ranges. Its unwind records
+ * describe compiler frames and carry no exception handler or chained entry. */
+static int registerunwind (const struct bundle *bundle,
+                           const struct regions *regions) {
+  _Static_assert(sizeof(RUNTIME_FUNCTION) == UNWIND_ENTRY_BYTES,
+                 "the stored table uses Win64 RUNTIME_FUNCTION records");
+  RUNTIME_FUNCTION *table = (RUNTIME_FUNCTION *)regions->unwind;
+  DWORD entries = (DWORD)(bundle->unwindbytes / UNWIND_ENTRY_BYTES);
+  DWORD previous = 0;
+
+  for (DWORD index = 0; index < entries; ++index) {
+    RUNTIME_FUNCTION function = table[index];
+    DWORD offset = function.UnwindData;
+
+    if (function.BeginAddress < previous ||
+        function.EndAddress <= function.BeginAddress ||
+        function.EndAddress > bundle->codebytes || offset % 4 ||
+        offset > bundle->codebytes || bundle->codebytes - offset < 4) {
+      return error("invalid Win64 function table");
+    }
+
+    const unsigned char *info = regions->code + offset;
+    unsigned slots = info[2];
+    unsigned bytes = 4 + (slots + slots % 2) * 2;
+
+    if (info[0] != 1 || info[1] > function.EndAddress - function.BeginAddress ||
+        bytes > bundle->codebytes - offset) {
+      return error("invalid Win64 unwind record");
+    }
+
+    previous = function.EndAddress;
+  }
+
+  if (!RtlAddFunctionTable(table, entries, (DWORD64)(uintptr_t)regions->code)) {
+    return error("could not register Win64 function table");
+  }
+
+  return 0;
+}
+
+#endif
 
 /** Builds the packet for a loaded bundle and calls its entry. */
 static int enter (const struct bundle *bundle, const struct regions *regions,
@@ -1022,6 +1080,10 @@ static int execute (const char *path, const uint64_t *words, size_t count,
   size_t page = 0, highwater = 0;
   uint64_t *output = NULL;
 
+#ifdef HOST_WIN64_UNWIND
+  int unwindregistered = 0;
+#endif
+
   /* Each instance resolves foreign symbols into a table of its own, so
    * instances running on other threads never write one another's. */
   uint64_t *symbols = calloc(SYMBOL_TABLE_WORDS, sizeof(uint64_t));
@@ -1054,19 +1116,36 @@ static int execute (const char *path, const uint64_t *words, size_t count,
   regions.code = mapregion((size_t)bundle.codebytes);
   regions.data = mapregion((size_t)bundle.databytes);
   regions.scratchmap = mapregion(regions.scratchmapbytes);
+  regions.unwind = mapregion((size_t)bundle.unwindbytes);
   output = calloc(bundle.outputwords ? (size_t)bundle.outputwords : 1,
                   sizeof(uint64_t));
 
   if (!regions.code || (bundle.databytes && !regions.data) ||
-      (regions.scratchmapbytes && !regions.scratchmap) || !output) {
+      (regions.scratchmapbytes && !regions.scratchmap) ||
+      (bundle.unwindbytes && !regions.unwind) || !output) {
     error("map failed");
     goto out;
   }
 
   if (readregions(file, &bundle, &regions) ||
       sealcode(regions.code, (size_t)bundle.codebytes) ||
-      fencescratch(&regions, page, highwater) ||
-      enter(&bundle, &regions, words, count, symbols, output, status) ||
+      fencescratch(&regions, page, highwater)) {
+    goto out;
+  }
+
+#ifdef HOST_WIN64_UNWIND
+
+  if (bundle.unwindbytes) {
+    if (registerunwind(&bundle, &regions)) {
+      goto out;
+    }
+
+    unwindregistered = 1;
+  }
+
+#endif
+
+  if (enter(&bundle, &regions, words, count, symbols, output, status) ||
       scratchuntouched(&regions, page, highwater)) {
     goto out;
   }
@@ -1093,6 +1172,20 @@ out:
   }
 
   fclose(file);
+
+#ifdef HOST_WIN64_UNWIND
+
+  if (unwindregistered &&
+      !RtlDeleteFunctionTable((RUNTIME_FUNCTION *)regions.unwind)) {
+    error("could not unregister Win64 function table");
+    _exit(1); /* The registered table still names the code mapping. */
+  }
+
+#endif
+
+  if (regions.unwind) {
+    unmap_region(regions.unwind, (size_t)bundle.unwindbytes);
+  }
 
   if (regions.code) {
     unmap_region(regions.code, (size_t)bundle.codebytes);

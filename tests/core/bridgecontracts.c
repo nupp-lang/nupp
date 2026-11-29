@@ -88,7 +88,7 @@ static void bundleheaders (void) {
       {BUNDLE_DATA_BYTES, UINT64_MAX},
       {BUNDLE_SCRATCH_BYTES, UINT64_MAX},
       {BUNDLE_OUTPUT_WORDS, UINT64_MAX},
-      {BUNDLE_RESERVED, 1},
+      {BUNDLE_UNWIND_BYTES, 1},
   };
 
   char path[] = "/tmp/nupp-core-contract-XXXXXX";

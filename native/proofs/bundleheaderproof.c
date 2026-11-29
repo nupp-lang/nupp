@@ -77,6 +77,8 @@ static void provesymbolicheaders (void) {
                      "accepted individual region sizes fit the region limit");
     __CPROVER_assert(decoded.outputwords <= MAX_WORDS,
                      "accepted output fits the word limit");
+    __CPROVER_assert(decoded.unwindbytes == 0,
+                     "ARM64 has no stored function table");
     __CPROVER_assert((__uint128_t)decoded.codebytes + decoded.databytes +
                              decoded.scratchbytes <=
                          (__uint128_t)REGION * 2,
