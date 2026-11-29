@@ -607,8 +607,23 @@ core_seed_install() {
     esac
     core_seed_runs "$seed_staged" || die "the core seed does not run on this host"
     printf 'done\n' > "$seed_staged/.complete"
-    if ! mv "$seed_staged" "$seed_out" 2>/dev/null; then
-        core_seed_verify "$seed_out" || die "cannot install the core seed at $seed_out"
+    if [ "$PLATFORM" = windows ]; then
+        # Windows can briefly deny renaming a directory whose DLLs just ran.
+        # Treat a competing install as the destination, never as a parent.
+        seed_attempt=0
+        until mv -T "$seed_staged" "$seed_out" 2>/dev/null; do
+            if [ -f "$seed_out/.complete" ] || [ "$seed_attempt" -eq 5 ]; then
+                break
+            fi
+            seed_attempt=$((seed_attempt + 1))
+            sleep 1
+        done
+    else
+        mv "$seed_staged" "$seed_out" 2>/dev/null || true
+    fi
+    if [ -d "$seed_staged" ]; then
+        [ -f "$seed_out/.complete" ] && core_seed_verify "$seed_out" \
+            || die "cannot install the core seed at $seed_out"
         rm -rf "$seed_staged"
     fi
     trap - EXIT HUP INT TERM
