@@ -7,6 +7,7 @@
 #   scripts/core-cli build                     rebuild it from these sources
 #   scripts/core-cli install RUNTIME COMPILER  install a pair and select it
 #   scripts/core-cli current                   exit 0 when it is current
+#   scripts/core-cli installed-catalog         exit 0 for an installed generated runtime
 #   scripts/core-cli select                    select a stored generation built
 #                                              from these sources, if any
 #
@@ -420,6 +421,10 @@ anchored_build() {
 # and a lowering change a new one (anchored_build).
 rebuild() {
     if ! anchor_pin=$(seed_pin); then
+        if "$1/runtime" --catalog-runtime > /dev/null 2>&1; then
+            build_with "$1/runtime" "$1/compiler.bundle"
+            return
+        fi
         if flipped; then
             note "the host's core seed digest is unavailable"
             return 1
@@ -576,6 +581,10 @@ case "${1:-}" in
         package=$(selected) || exit 1
         generation_current "$package"
         ;;
+    installed-catalog)
+        package=$(selected) || exit 1
+        "$package/runtime" --catalog-runtime > /dev/null 2>&1
+        ;;
     install)
         [ "$#" -eq 3 ] || die "usage: scripts/core-cli install RUNTIME COMPILER"
         lock
@@ -589,5 +598,5 @@ case "${1:-}" in
         unlock
         selected
         ;;
-    *) die "usage: scripts/core-cli run ARGUMENT... | build | current | install RUNTIME COMPILER | select" ;;
+    *) die "usage: scripts/core-cli run ARGUMENT... | build | current | installed-catalog | install RUNTIME COMPILER | select" ;;
 esac

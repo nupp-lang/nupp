@@ -63,6 +63,13 @@ if [ "$(sh "$ROOT/scripts/stage0-runtime")" = core ]; then
     fi
     exec sh "$ROOT/scripts/core-cli" run "$@"
 fi
+# An installed generated runtime can also be used on a host whose first
+# checkout cannot yet fetch a pinned core seed.
+if [ -z "${NUPP_RUNTIME:-}" ] && [ -z "${NUPP_VM_CLI_IMAGE:-}" ] &&
+    [ -f "$ROOT/.nupp/core-cli/current" ] &&
+    sh "$ROOT/scripts/core-cli" installed-catalog; then
+    exec sh "$ROOT/scripts/core-cli" run "$@"
+fi
 case "${NUPP_RUNTIME:-vm}" in
     vm) ;;
     core)
