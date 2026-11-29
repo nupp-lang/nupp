@@ -583,7 +583,7 @@ prepare_offline() {
             fi
             ;;
         aarch64-pc-windows-gnullvm | x86_64-pc-windows-msvc)
-            local clang bash triple perl nasm msvc
+            local clang bash triple perl nasm msvc sdk
             clang=$(command -v clang 2>/dev/null) || die 'Windows requires clang on PATH'
             triple=$("$clang" -dumpmachine)
             WINDOWS_CLANG_BIN=${clang%/*}
@@ -600,6 +600,10 @@ prepare_offline() {
                         || die 'Windows x64 requires the x64 Visual Studio developer environment'
                     msvc=$(cygpath -u "$VCToolsInstallDir")/bin/Hostx64/x64
                     [ -x "$msvc/cl.exe" ] || die 'the Windows x64 compiler is missing'
+                    [ -n "${WindowsSdkVerBinPath:-}" ] || die 'the Windows SDK tools are unavailable'
+                    sdk=$(cygpath -u "$WindowsSdkVerBinPath")/x64
+                    [ -x "$sdk/rc.exe" ] && [ -x "$sdk/mt.exe" ] \
+                        || die 'the Windows x64 SDK needs rc.exe and mt.exe'
                     perl=$(command -v perl 2>/dev/null) || die 'Windows x64 requires native Perl on PATH'
                     "$perl" -MLocale::Maketext::Simple -e 'exit($^O eq "MSWin32" ? 0 : 1)' \
                         || die 'Windows x64 requires native Perl with Locale::Maketext::Simple'
@@ -607,7 +611,7 @@ prepare_offline() {
                     nasm=$(command -v nasm 2>/dev/null) || die 'Windows x64 requires NASM on PATH'
                     WINDOWS_MACHINE=AMD64
                     WINDOWS_CC=cl
-                    WINDOWS_TOOLCHAIN_PATH="$msvc:$WINDOWS_CLANG_BIN:${perl%/*}:${nasm%/*}"
+                    WINDOWS_TOOLCHAIN_PATH="$msvc:$sdk:$WINDOWS_CLANG_BIN:${perl%/*}:${nasm%/*}"
                     ;;
                 *) die "clang target $triple does not match the Windows core $TARGET" ;;
             esac

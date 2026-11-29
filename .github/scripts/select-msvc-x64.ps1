@@ -7,15 +7,22 @@ $setup = Join-Path $installation 'Common7/Tools/VsDevCmd.bat'
 $values = & cmd.exe /d /c "`"$setup`" -arch=amd64 -host_arch=amd64 >nul && set"
 if ($LASTEXITCODE) { throw 'MSVC SDK setup failed' }
 $compilerBin = $null
+$sdkBin = $null
 foreach ($line in $values) {
-    if ($line -match '^(INCLUDE|LIB|LIBPATH|WindowsSdkDir|WindowsSDKVersion|VCToolsInstallDir|VCToolsVersion|VSCMD_ARG_TGT_ARCH)=(.*)$') {
+    if ($line -match '^(INCLUDE|LIB|LIBPATH|WindowsSdkDir|WindowsSDKVersion|WindowsSdkVerBinPath|VCToolsInstallDir|VCToolsVersion|VSCMD_ARG_TGT_ARCH)=(.*)$') {
         Add-Content -LiteralPath $env:GITHUB_ENV "$($Matches[1])=$($Matches[2])"
     }
     if ($line -match '^VCToolsInstallDir=(.*)$') {
         $compilerBin = [IO.Path]::Combine($Matches[1], 'bin', 'Hostx64', 'x64')
     }
+    if ($line -match '^WindowsSdkVerBinPath=(.*)$') {
+        $sdkBin = Join-Path $Matches[1] 'x64'
+    }
 }
 if (!$compilerBin) { throw 'MSVC SDK setup did not locate the x64 compiler' }
+if (!$sdkBin -or !(Test-Path (Join-Path $sdkBin 'rc.exe')) -or !(Test-Path (Join-Path $sdkBin 'mt.exe'))) {
+    throw 'The Windows x64 SDK resource compiler and manifest tool are required'
+}
 
 $nativePerl = $null
 foreach ($candidate in (Get-Command perl.exe -All -ErrorAction SilentlyContinue)) {
@@ -28,4 +35,5 @@ $perlBin = [IO.Path]::GetDirectoryName($nativePerl)
 Add-Content -LiteralPath $env:GITHUB_ENV "NUPP_NATIVE_MSVC_BIN=$compilerBin"
 Add-Content -LiteralPath $env:GITHUB_ENV "NUPP_NATIVE_PERL_BIN=$perlBin"
 Add-Content -LiteralPath $env:GITHUB_PATH $compilerBin
+Add-Content -LiteralPath $env:GITHUB_PATH $sdkBin
 Add-Content -LiteralPath $env:GITHUB_PATH $perlBin
