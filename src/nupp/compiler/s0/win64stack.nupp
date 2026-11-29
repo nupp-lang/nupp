@@ -130,16 +130,22 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
         edgeWords = math.max(edgeWords, count)
     end
     local outgoing: integer = 0
+    local callSignatures: {[integer]: integer} = {}
     local callArguments: {[integer]: Arguments} = {}
     for at, op in ipairs(f.op) do
         assert(f.result2[at] == 0, "Win64 startup: multiple results")
-        if op == ir.OP_CALL then
-            local signatureIndex = f.importSignatures[f.aux[at]]
+        if op == ir.OP_CALL or op == ir.OP_CALL_INDIRECT then
+            local indirect = op == ir.OP_CALL_INDIRECT
+            local signatureIndex = indirect and f.aux[at] or f.importSignatures[f.aux[at]]
             local signature = f.signatures[signatureIndex]
             assert(
-                signature.fixed == nil and #signature.params == f.nargs[at] and #signature.results <= 1,
+                signature.fixed == nil
+                and #signature.params + (indirect and 1 or 0) == f.nargs[at]
+                and #signature.results <= 1,
                 "Win64 startup: unsupported call signature"
             )
+            assert(not indirect or f.valueKinds[f.args[f.firstArg[at]]] == ir.I64, "x64 stack: invalid call address")
+            callSignatures[at] = signatureIndex
             local layout = callArguments[signatureIndex] or arguments(signature.params, systemV)
             callArguments[signatureIndex] = layout
             outgoing = math.max(outgoing, layout.stackBytes)
@@ -287,9 +293,10 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
             local stem = ".L" .. symbol .. "_op" .. tostring(at)
             local arithmetic, shift = binary[op], shifts[op]
             local floatArithmetic = floating[op]
+            local signatureIndex = callSignatures[at]
             if floatingWidths[f.kind[at]] then
                 assert(
-                    op == ir.OP_CALL
+                    signatureIndex
                     or op == ir.OP_FCONST
                     or op == ir.OP_FNEG
                     or floatArithmetic
@@ -408,14 +415,15 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
             elseif op == ir.OP_STACK_ADDR then
                 assert(literal >= 0 and literal < f.stackBytes[aux], "Win64 startup: local address outside slot")
                 emit("lea rax,[rbp" .. tostring(slots[aux] + literal) .. "]")
-            elseif op == ir.OP_CALL then
-                local signatureIndex = f.importSignatures[aux]
+            elseif signatureIndex then
                 local signature = f.signatures[signatureIndex]
                 local layout = assert(callArguments[signatureIndex], "x64 stack: missing argument layout")
-                for index = 1, count do
-                    local value = f.args[first + index - 1]
+                local indirect = op == ir.OP_CALL_INDIRECT
+                local argument = indirect and first + 1 or first
+                for index, kind in ipairs(signature.params) do
+                    local value = f.args[argument + index - 1]
                     local reg = layout.registers[index]
-                    local floatBits = floatingWidths[signature.params[index]]
+                    local floatBits = floatingWidths[kind]
                     if not reg then
                         load(value, "rax")
                         local offset = assert(layout.offsets[index], "x64 stack: missing outgoing argument")
@@ -427,7 +435,12 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
                         load(value, reg)
                     end
                 end
-                emit("call " .. assert(imports[aux], "Win64 startup: call target is missing"))
+                if indirect then
+                    load(x, "r11")
+                    emit("call r11")
+                else
+                    emit("call " .. assert(imports[aux], "Win64 startup: call target is missing"))
+                end
                 if f.result[at] ~= 0 then
                     if floatingWidths[signature.results[1]] then
                         readFloat("xmm0", bits)
