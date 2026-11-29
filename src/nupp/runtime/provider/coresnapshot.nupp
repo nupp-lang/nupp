@@ -1,0 +1,82 @@
+module nupp.runtime.provider.coresnapshot
+
+local codec = require("nupp.compiler.project.plaincodec")
+
+cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"nuppzlib"
+
+local options: codec.Options = {
+    strict = true,
+    checksum = function(bytes: string): integer
+        return crc32_z(0ULL, bytes, #bytes as uint64)
+    end
+}
+
+export function saveData(value: any): string
+    return codec.encode(value, false, options)
+end
+
+export function loadData(bytes: string): any
+    return codec.decode(bytes, options)
+end
+
+local function plain(policies: any, resources: any): nil
+    if (policies ~= nil and next(policies) ~= nil) or (resources ~= nil and next(resources) ~= nil) then
+        error("snapshot: native record policies and resource codecs are unavailable", 0)
+    end
+end
+
+export function save(value: any, policies: any, resources: any): string
+    plain(policies, resources)
+    return saveData(value)
+end
+
+export function prepare(bytes: string, shape: string?, policies: any, resources: any): (any, {any})
+    plain(policies, resources)
+    if shape ~= nil then
+        error("snapshot: native record restore is unavailable", 0)
+    end
+
+    return loadData(bytes), {}
+end
+
+export function discard(_staged: {any}, _resources: any): nil
+end
+
+export function loadInto(_bytes: string, _target: any, _policies: any, _resources: any): (any, {any})
+    error("snapshot: native record restore is unavailable", 0)
+end
+
+export function track(_object: any, _kind: string): nil
+    error("snapshot: native resource codecs are unavailable", 0)
+end
+
+export function untrack(_object: any): nil
+    error("snapshot: native resource codecs are unavailable", 0)
+end
+
+export function fileStrategy(_path: string?, _strategy: string?): nil
+    error("snapshot: native whole-runtime checkpoints are unavailable", 0)
+end
+
+export function durable(value: any, options: any): string
+    assert(type(options) == "table", "snapshot: durable options must be a table")
+    plain(options.policies, options.resources)
+    local application, version = options.application, options.version
+    assert(type(application) == "string" and #application > 0, "snapshot: the application name must not be empty")
+    assert(
+        type(version) == "number" and version >= 0 and math.tointeger(version),
+        "snapshot: the version must be a whole number"
+    )
+    if options.select ~= nil or options.metadata ~= nil or options.sections ~= nil then
+        error("snapshot: native durable save hooks require an isolated runtime", 0)
+    end
+
+    return saveData({
+        format = "nupp.snapshot.durable",
+        formatVersion = 1,
+        application = application,
+        version = version,
+        root = saveData(value),
+        sections = {}
+    })
+end

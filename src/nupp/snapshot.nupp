@@ -42,13 +42,13 @@ and version; migrating an older version is not yet supported and is refused.
 ]]
 
 const host = require("nupp.vm.snapshot")
-const persist = require("nupp.vm.persist")
+const {type Policy as PersistPolicy} = require("nupp.vm.persist")
 const files = require("nupp.vm.files")
 
 --- Per-operation policy for one record shape: `shape` is a record value or its
 --- runtime shape name, `name` its durable name, `transient` the fields saved as
 --- nil. Hooks cannot suspend; `afterLoad` sees every reference relocated.
-export type Policy = persist.Policy
+export type Policy = PersistPolicy
 
 --- How an application kind of resource is saved and rebuilt.
 ---

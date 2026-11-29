@@ -408,6 +408,7 @@ local RESOURCES = {
     },
     {source = "src/nupp/runtime/browser/crc.nupp", output = "nupp/compiler/nupp/runtime/browser/crc.nupp"},
     {source = "src/nupp/compression.nupp", output = "nupp/compiler/nupp/compression.nupp"},
+    {source = "src/nupp/snapshot.nupp", output = "nupp/compiler/nupp/snapshot.nupp"},
     {source = "src/nupp/compression/contracts.nupp", output = "nupp/compiler/nupp/compression/contracts.nupp"},
     {
         source = "src/nupp/runtime/provider/nativecompression.nupp",
@@ -520,6 +521,7 @@ for _, resource in ipairs({
     "src/nupp/runtime/filepaths.nupp",
     "src/nupp/runtime/temporaryhooks.nupp",
     "src/nupp/runtime/provider/corefiles.nupp",
+    "src/nupp/runtime/provider/coresnapshot.nupp",
     "src/nupp/runtime/provider/coretemporary.nupp",
     "src/nupp/runtime/provider/coretaskownership.nupp",
     "src/nupp/runtime/filesystemcalls.d.nupp",

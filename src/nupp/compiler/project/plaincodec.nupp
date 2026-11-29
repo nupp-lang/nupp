@@ -20,6 +20,7 @@ local imagebytes = require("nupp.compiler.vm.imagebytes")
 
 -- The frame: magic, kind, payload length, payload checksum, payload.
 const MAGIC = "NUPPSAV1"
+const LEGACY_GRAPH = 0
 const PLAIN_GRAPH = 3
 const FRAME_HEADER = 21
 -- The payload opens with the code flag and the code digest, which plain data
@@ -211,12 +212,17 @@ local function keyBefore(left: any, right: any): boolean
     return left < right
 end
 
+export type Options = {
+    strict: boolean,
+    checksum: function(string): integer
+}
+
 --- Encodes plain `value` in the VM's plain graph format.
 --- `ordered` gives identical bytes for the same graph regardless of key
 --- insertion order. Ordered graphs require scalar keys.
 --- @raises string when the value holds a function, a thread, a userdata, or
 --- more than the format allows.
-export function encode(value: any, ordered: boolean?): string
+export function encode(value: any, ordered: boolean?, options: Options?): string
     local ids: {[any]: integer} = {}
     local objects: {Pending} = {}
     -- Strings used as table keys are interned on the VM, which looks keys up
@@ -230,6 +236,9 @@ export function encode(value: any, ordered: boolean?): string
         local kind = type(item)
         if kind ~= "string" and kind ~= "table" and kind ~= "number" then
             error("plain data cannot contain a " .. kind, 0)
+        end
+        if options ~= nil and options.strict and kind == "table" and getmetatable(item) ~= nil then
+            error("plain data cannot contain records, resources, or metatables", 0)
         end
         if #objects >= ITEMS then
             error("too many graph objects", 0)
@@ -348,7 +357,9 @@ export function encode(value: any, ordered: boolean?): string
         error("persistence data exceeds 256 MiB limit", 0)
     end
 
-    return MAGIC .. string.char(PLAIN_GRAPH) .. u64bytes(#payload as uint64) .. u32bytes(crc32(payload)) .. payload
+    local checksum = options and options.checksum or crc32
+
+    return MAGIC .. string.char(PLAIN_GRAPH) .. u64bytes(#payload as uint64) .. u32bytes(checksum(payload)) .. payload
 end
 
 -- A node read from a graph, before its edges are resolved.
@@ -380,8 +391,10 @@ local type Schema = {
 --- Decodes `bytes`, which `encode` or the VM's plain codec wrote, into plain
 --- tables and scalars.
 --- @raises string when the bytes are not an intact plain graph.
-export function decode(bytes: string): any
-    if #bytes < FRAME_HEADER or bytes:sub(1, #MAGIC) ~= MAGIC or string.byte(bytes, #MAGIC + 1) ~= PLAIN_GRAPH then
+export function decode(bytes: string, options: Options?): any
+    local kind = string.byte(bytes, #MAGIC + 1)
+    local legacy = options ~= nil and options.strict and kind == LEGACY_GRAPH
+    if #bytes < FRAME_HEADER or bytes:sub(1, #MAGIC) ~= MAGIC or (kind ~= PLAIN_GRAPH and not legacy) then
         error("unsupported persistence version or kind", 0)
     end
     local length = u64at(bytes, #MAGIC + 2) as integer
@@ -389,7 +402,8 @@ export function decode(bytes: string): any
         error("persistence length does not match its frame", 0)
     end
     local payload = bytes:sub(FRAME_HEADER + 1)
-    if crc32(payload) ~= u32at(bytes, #MAGIC + 2 + WIDE_BYTES) then
+    local checksum = options and options.checksum or crc32
+    if checksum(payload) ~= u32at(bytes, #MAGIC + 2 + WIDE_BYTES) then
         error("persistence checksum mismatch", 0)
     end
 
@@ -456,7 +470,9 @@ export function decode(bytes: string): any
     take(CODE_DIGEST_BYTES)
     local schemas: {Schema} = {}
     for i = 1, count() do
-        u32()
+        if kind == PLAIN_GRAPH then
+            u32()
+        end
         text()
         local structural = byte()
         if structural > 1 then
