@@ -210,6 +210,29 @@ function %nupp_x64_tail_wide(i64, i64, i64, i64, i64, i64, i64, i64) -> i64 tail
 block0(v0:i64, v1:i64, v2:i64, v3:i64, v4:i64, v5:i64, v6:i64, v7:i64):
     return v0
 }]]
+elseif arg[3] == "displacements" then
+    local functions = {}
+    local offsets = {"+5", "-3", "+2147483647", "-2147483648", "+6442450944", "-6442450944"}
+    for index, offset in ipairs(offsets) do
+        functions[
+            index
+        ] = (
+            [[
+function %%nupp_x64_signed_at_%d(i64, i64) -> i64 tail {
+block0(v0:i64, v1:i64):
+    istore16 v1, v0%s
+    v2 = sload16.i64 v0%s
+    return v2
+}
+function %%nupp_x64_float_at_%d(i64, f64) -> f64 tail {
+block0(v0:i64, v1:f64):
+    store v1, v0%s
+    v2 = load.f64 v0%s
+    return v2
+}]]
+        ):format(index, offset, offset, index, offset, offset)
+    end
+    source = table.concat(functions, "\n")
 else
     assert(arg[3] == nil, "unexpected x64 stack fixture")
 end

@@ -8,6 +8,8 @@ const WIN64_HOME_BYTES = 32
 const PAGE_BYTES = 4096
 const FRAME_LIMIT = 16773120
 const WORD_BYTES = 8
+const MIN_DISPLACEMENT = -2147483648
+const MAX_DISPLACEMENT = 2147483647
 local win64Arguments = {"rcx", "rdx", "r8", "r9"}
 local systemVArguments = {"rdi", "rsi", "rdx", "rcx", "r8", "r9"}
 const SYSTEMV_FLOAT_REGISTERS = 8
@@ -214,6 +216,18 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
             emit("shl rax," .. count)
             emit("sar rax," .. count)
         end
+    end
+
+    local function memory(offset: int64): string
+        if offset == 0 then
+            return "[r10]"
+        elseif offset >= MIN_DISPLACEMENT and offset <= MAX_DISPLACEMENT then
+            local sign = offset > 0 and "+" or ""
+            return "[r10" .. sign .. tostring(offset) .. "]"
+        end
+        emit(("movabs r11,0x%016x"):format(offset))
+
+        return "[r10+r11]"
     end
 
     local function integerToFloat(op: integer, source: integer, bits: integer, stem: string): nil
@@ -540,25 +554,25 @@ export function select(f: ir.Function, symbol: string, imports: {string}, system
                 emit("test r10,r10")
                 emit("cmove rax,r11")
             elseif op == ir.OP_LOAD or op == ir.OP_SLOAD then
-                assert(literal == 0, "Win64 startup: unexpected load displacement")
                 load(x, "r10")
+                local address = memory(literal)
                 local access = aux == 0 and bits or aux
                 if access == 64 then
-                    emit("mov rax,[r10]")
+                    emit("mov rax," .. address)
                 elseif access == 32 then
-                    emit(op == ir.OP_LOAD and "mov eax,[r10]" or "movsxd rax,dword ptr [r10]")
+                    emit((op == ir.OP_LOAD and "mov eax," or "movsxd rax,dword ptr ") .. address)
                 else
                     assert(access == 8 or access == 16, "Win64 startup: unsupported load width")
                     local instruction = op == ir.OP_LOAD and "movzx" or "movsx"
-                    emit(instruction .. " rax," .. (access == 8 and "byte" or "word") .. " ptr [r10]")
+                    emit(instruction .. " rax," .. (access == 8 and "byte" or "word") .. " ptr " .. address)
                 end
                 narrow(bits)
             elseif op == ir.OP_STORE then
-                assert(literal == 0, "Win64 startup: unexpected store displacement")
                 load(x, "rax")
                 load(y, "r10")
+                local address = memory(literal)
                 local access = aux == 0 and width(f.valueKinds[x]) or aux
-                emit("mov [r10]," .. assert(accumulator[access], "Win64 startup: unsupported store width"))
+                emit("mov " .. address .. "," .. assert(accumulator[access], "Win64 startup: unsupported store width"))
             elseif op == ir.OP_IREDUCE or op == ir.OP_UEXTEND or op == ir.OP_SEXTEND then
                 load(x, "rax")
                 if op == ir.OP_SEXTEND then
