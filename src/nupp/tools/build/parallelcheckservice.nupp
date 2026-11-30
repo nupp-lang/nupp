@@ -254,7 +254,19 @@ local function coreRecord(context: any, source: any, module: any): any
     local previous = assert(source.previous)
     if context.coreInterface == nil then
         local checkinputs = require("nupp.compiler.project.checkinputs")
-        local _, interface = checkinputs.readers(inc)
+
+        local function compareImage(_: string, image: any): nil
+            local pending = context.compareInterface
+            if pending ~= nil then
+                local piecestore = require("nupp.core.piecestore")
+                local old = piecestore.recallInterface(pending.key)
+                local interfacetext = require("nupp.compiler.project.interfacetext")
+                pending.same = old ~= nil
+                    and interfacetext.text(old, pending.path, true) == interfacetext.text(image, pending.path, true)
+            end
+        end
+
+        local _, interface = checkinputs.readers(inc, nil, nil, compareImage)
         context.coreInterface = interface
     end
     local reached = guestbuild.retainedRequests(
@@ -265,9 +277,17 @@ local function coreRecord(context: any, source: any, module: any): any
         program.staging,
         source.syntaxRequests
     )
-    local record = keptcatalog.moduleRecord(inc, module, previous.request, reached, context.coreInterface(name))
+    local comparison = previous.source ~= source.hash
+        and previous.interfaceKey ~= nil
+        and {key = previous.interfaceKey, path = module.path, same = false}
+        or nil
+    context.compareInterface = comparison
+    local interface = context.coreInterface(name)
+    context.compareInterface = nil
+    local record = keptcatalog.moduleRecord(inc, module, previous.request, reached, interface)
     if record.source == source.hash and keptcatalog.replaces(inc, previous, record, source.facts or {}) then
         record.dynamicRequires = previous.dynamicRequires
+        record.cacheCompatible = record.source == previous.source or comparison ~= nil and comparison.same
 
         return record
     end
@@ -343,35 +363,28 @@ local function checkBatch(request: any): any
         end
     end
     if context.coreProgram ~= nil then
-        local program = context.coreProgram
-        local keptcatalog = require("nupp.core.keptcatalog")
         local piecestore = require("nupp.core.piecestore")
-        for _, source in ipairs(request.sources or {}) do
-            keptcatalog.inputModules(source.previous, function(name: string): nil
-                local saved = program.interfaces[name]
-                if saved == nil or context.imports[name] or session.inc.modulePath(name) ~= saved.path then
-                    return
-                end
+        for _, saved in ipairs(request.coreInterfaces or {}) do
+            local name = saved.name
+            if not context.imports[name] and session.inc.modulePath(name) == saved.path then
                 local bytes = session.inc.fileText(saved.path)
-                if bytes == nil or contentDigest(bytes) ~= saved.source then
-                    return
+                local image = bytes ~= nil
+                    and contentDigest(bytes) == saved.source
+                    and piecestore.recallInterface(saved.key)
+                    or nil
+                if image ~= nil then
+                    -- Standalone images stay private to this worker. Its
+                    -- peers need only arenas delivered by the coordinator.
+                    local semantics = interfaceimage.decode(image, {nominals = context.nominals})
+                    local imported = semantics and semantics[name]
+                    if imported ~= nil then
+                        imported.path = saved.path
+                        newlyImported[name] = imported
+                        context.imports[name] = true
+                        cachedInterfaces += 1
+                    end
                 end
-                local image = piecestore.recallInterface(saved.key)
-                if image == nil then
-                    return
-                end
-                -- Standalone cached images are private to this worker. When
-                -- it publishes a new interface, encode these types directly
-                -- so its peers need only the arenas sent by the coordinator.
-                local semantics = interfaceimage.decode(image, {nominals = context.nominals})
-                local imported = semantics and semantics[name]
-                if imported ~= nil then
-                    imported.path = saved.path
-                    newlyImported[name] = imported
-                    context.imports[name] = true
-                    cachedInterfaces += 1
-                end
-            end)
+            end
         end
     end
     session.inc.importModules(newlyImported)

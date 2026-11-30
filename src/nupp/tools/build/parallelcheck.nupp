@@ -80,6 +80,7 @@ function parallelcheck.run(input: any): (any?, string?)
     local root, outDir = input.root as string, input.outDir as string
     local onlyHeaders = input.onlyHeaders == true
     local coreProgram = input.coreProgram
+    local keptcatalog: any = coreProgram and require("nupp.core.keptcatalog") or nil
 
     local function declined(reason: string): (any?, string?)
         report:parallelCounted(serialFacts(reason))
@@ -454,7 +455,6 @@ function parallelcheck.run(input: any): (any?, string?)
     end
 
     if input.coreCatalog ~= nil then
-        local keptcatalog = require("nupp.core.keptcatalog")
         keptcatalog.addCheckedDependencies(input.coreCatalog, objects, declarations)
     end
 
@@ -604,6 +604,7 @@ function parallelcheck.run(input: any): (any?, string?)
     local bundleOf: {[integer]: any} = {}
     local bundleByFingerprint: {[string]: any} = {}
     local initializerKinds: {[string]: string} = {}
+    local compatibleInterfaces: {[string]: boolean} = {}
 
     local function requestFor(worker: integer, component: integer): any
         local resident = state.resident[worker]
@@ -665,6 +666,8 @@ function parallelcheck.run(input: any): (any?, string?)
 
         local paths = components[component]
         local checkSources: {any} = {}
+        local cached: {any} = {}
+        local considered: {[string]: boolean} = {}
         for _, path in ipairs(paths) do
             local source = sources[path]
             local assigned: any = {
@@ -676,11 +679,21 @@ function parallelcheck.run(input: any): (any?, string?)
             if coreProgram ~= nil then
                 assigned.previous = input.coreRecords[source.name]
                 assigned.facts = input.coreFacts[source.name]
+                keptcatalog.inputModules(assigned.previous, function(name: string): nil
+                    if not considered[name] then
+                        considered[name] = true
+                        local saved = input.coreInterfaceFor(name, compatibleInterfaces)
+                        if saved ~= nil then
+                            cached[#cached + 1] = saved
+                        end
+                    end
+                end)
             end
             checkSources[#checkSources + 1] = assigned
         end
         local request = {kind = "check", sources = checkSources, imports = imports,}
         if coreProgram ~= nil then
+            request.coreInterfaces = cached
             local kinds: {[string]: string} = {}
             for dependency in pairs(reached) do
                 if dependency ~= component then
@@ -774,12 +787,13 @@ function parallelcheck.run(input: any): (any?, string?)
                     "the worker returned another module's piece"
                 )
                 corePieces[source.name] = piece
-                coreRecords[
-                    source.name
-                ] = assert(
+                local record = assert(
                     answer.coreRecords and answer.coreRecords[source.name],
                     "the worker did not return its module record"
                 )
+                compatibleInterfaces[source.name] = record.cacheCompatible == true
+                record.cacheCompatible = nil
+                coreRecords[source.name] = record
                 initializerKinds[source.name] = corepiece.initializerResult(piece)
             end
         end

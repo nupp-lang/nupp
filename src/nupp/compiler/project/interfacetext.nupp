@@ -27,7 +27,8 @@ end
 --- offsets in identities this module declares (`path NUL offset NUL kind`, a binder's
 --- `path:offset:name`) replaced by their order. An edit that moves declarations
 --- without adding, removing or reordering any leaves this text alone.
-export function text(image: any, path: string): string
+--- Pass `keepPositions` when a retained reader must see the same declaration ranges.
+export function text(image: any, path: string, keepPositions: boolean?): string
     -- A live self binder can include its environment's nominal id to avoid
     -- rebinding another check's declaration. Compare that binder by its proven
     -- semantic owner, without changing the binder or the serialized image.
@@ -87,7 +88,9 @@ export function text(image: any, path: string): string
         end
     end
 
-    collect(image)
+    if not keepPositions then
+        collect(image)
+    end
     local sorted: {string} = {}
     for digits in pairs(offsets) do
         sorted[#sorted + 1] = digits
@@ -104,9 +107,12 @@ export function text(image: any, path: string): string
     local function write(value: any): nil
         local kind = type(value)
         if kind == "string" then
-            local text = (value as string):gsub(pattern, function(before: string, digits: string, after: string): string
-                return before .. (ordinal[digits] or digits) .. after
-            end)
+            local text = value as string
+            if not keepPositions then
+                text = text:gsub(pattern, function(before: string, digits: string, after: string): string
+                    return before .. (ordinal[digits] or digits) .. after
+                end)
+            end
             out[#out + 1] = "s" .. tostring(#text) .. ":" .. text
         elseif kind == "number" then
             out[#out + 1] = "n" .. ("%.17g"):format(value as number)
@@ -116,7 +122,10 @@ export function text(image: any, path: string): string
             local token = type((value as table).text) == "string"
             local keys: {any} = {}
             for key in pairs(value as table) do
-                local positional = token and type(key) == "string" and POSITION_KEYS[key as string]
+                local positional = not keepPositions
+                    and token
+                    and type(key) == "string"
+                    and POSITION_KEYS[key as string]
                 if key ~= "fingerprint" and not positional then
                     keys[#keys + 1] = key
                 end

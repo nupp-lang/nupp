@@ -1501,13 +1501,14 @@ local function compileRetained(
         return nil
     end
     local queued = #queue
-    local interfaces = keptcatalog.reusableInterfaces(kept, previous)
+    local interfaceFor = keptcatalog.interfaceReader(kept, previous)
     if #queue == 1 then
         -- A single changed module can skip checking its dependencies when
         -- the worker has a checked interface to import.
         local canImport = false
+        local compatible: {[string]: boolean} = {}
         keptcatalog.inputModules(previous[queue[1].name], function(name: string): nil
-            canImport = canImport or interfaces[name] ~= nil
+            canImport = canImport or interfaceFor(name, compatible) ~= nil
         end)
         if not canImport then
             return nil
@@ -1528,7 +1529,7 @@ local function compileRetained(
         end
     end
     if #queue ~= queued then
-        interfaces = keptcatalog.reusableInterfaces(kept, previous)
+        interfaceFor = keptcatalog.interfaceReader(kept, previous)
     end
     local entry = modules[#modules].name
     local parallelcheck = require("nupp.tools.build.parallelcheck")
@@ -1546,12 +1547,12 @@ local function compileRetained(
         coreCatalog = record,
         coreRecords = previous,
         coreFacts = keptcatalog.observedFacts(kept, previous),
+        coreInterfaceFor = interfaceFor,
         coreProgram = {
             version = version,
             modules = modules,
             entry = entry,
             ready = ready,
-            interfaces = interfaces,
             follow = follow,
             staging = staging,
         },

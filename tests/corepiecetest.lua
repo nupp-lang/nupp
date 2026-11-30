@@ -492,7 +492,7 @@ end
     same(corelink.link({built[1], partial[2]}, entry), corelink.link(built, entry))
 end
 
-function M.retainedInterfacesExcludeTheRebuildsReaders()
+function M.retainedInterfacesWaitForTheRebuildsTheyRead()
     local keptcatalog = require("nupp.core.keptcatalog")
 
     local function entry(name, reads, deps)
@@ -514,12 +514,25 @@ function M.retainedInterfacesExcludeTheRebuildsReaders()
         },
         record = {outside = {outside = entry("outside", {})}},
     }
-    local available = keptcatalog.reusableInterfaces(kept, {edited = true})
-    test.eq(available.left, nil)
-    test.eq(available.right, nil)
-    test.eq(available.edited, nil)
-    test.eq(available.reused.key, "reused")
-    test.eq(available.outside.key, "outside")
+    local available = keptcatalog.interfaceReader(kept, {edited = true})
+    test.eq(available("left", {}), nil)
+    test.eq(available("right", {}), nil)
+    test.eq(available("left", {edited = true}).key, "left")
+    test.eq(available("right", {edited = true}).key, "right")
+    test.eq(available("edited", {edited = true}), nil)
+    test.eq(available("reused", {}).key, "reused")
+    test.eq(available("outside", {}).key, "outside")
+end
+
+function M.retainedInterfaceComparisonKeepsDeclarationPositions()
+    local interfacetext = require("nupp.compiler.project.interfacetext")
+    local path = "example.nupp"
+    local before = {fingerprint = "worker1", token = {text = "f", line = 9, col = 2, offset = 42}}
+    local after = {fingerprint = "worker2", token = {text = "f", line = 10, col = 2, offset = 43}}
+    test.eq(interfacetext.text(before, path), interfacetext.text(after, path))
+    assert(interfacetext.text(before, path, true) ~= interfacetext.text(after, path, true))
+    after.token = before.token
+    test.eq(interfacetext.text(before, path, true), interfacetext.text(after, path, true))
 end
 
 function M.manualCatalogsDoNotRecordUnverifiableProjects()
@@ -628,7 +641,8 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
                 names[#names + 1] = name
             end
             table.sort(names)
-            same(entry.initializers, names)
+            local found = difference(entry.initializers, names, "initializer prerequisites")
+            assert(found == nil, found)
         end
         local changed = ALPHA:gsub("value %* 2", "value + value")
         texts[paths["pieces.alpha"]] = changed

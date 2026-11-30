@@ -202,9 +202,9 @@ export function addCheckedDependencies(record: any, objects: {any}, dependencyOn
     end
 end
 
--- Only offer interfaces whose entire checked closure is outside the rebuild.
--- Mark readers of changed modules even when a dependency cycle reaches them.
-export function reusableInterfaces(kept: any, rebuilding: {[string]: any}): {[string]: any}
+-- A retained interface may be imported once every queued module it reads,
+-- even through other retained modules, has preserved its checked interface.
+export function interfaceReader(kept: any, rebuilding: {[string]: any}): function(string, {[string]: boolean}): any
     local byName: {[string]: any} = {}
     for name, entry in pairs(kept.record.outside) do
         byName[name] = entry
@@ -212,46 +212,54 @@ export function reusableInterfaces(kept: any, rebuilding: {[string]: any}): {[st
     for name, entry in pairs(kept.byName) do
         byName[name] = entry
     end
-    local readers: {[string]: {string}} = {}
-    local excluded: {[string]: boolean} = {}
-    local pending: {string} = {}
+    local needed: {[string]: any} = {}
 
-    local function exclude(name: string): nil
-        if not excluded[name] then
-            excluded[name] = true
-            pending[#pending + 1] = name
-        end
-    end
-
-    for name, entry in pairs(byName) do
-        if rebuilding[name] ~= nil then
-            exclude(name)
-        end
-        inputModules(entry, function(read: string): nil
-            if byName[read] == nil then
-                exclude(name)
-            else
-                local readersOf = readers[read] or {}
-                readersOf[#readersOf + 1] = name
-                readers[read] = readersOf
+    local function prerequisites(name: string): any
+        local pending: {string} = {name}
+        local seen: {[string]: boolean} = {[name] = true}
+        local rebuilt: {string} = {}
+        local at: integer = 1
+        while at <= #pending do
+            local current = pending[at]
+            local entry = byName[current]
+            if entry == nil then
+                return false
             end
-        end)
-    end
-    local at: integer = 1
-    while at <= #pending do
-        for _, reader in ipairs(readers[pending[at]] or {}) do
-            exclude(reader)
+            if rebuilding[current] ~= nil then
+                rebuilt[#rebuilt + 1] = current
+            end
+            inputModules(entry, function(read: string): nil
+                if not seen[read] then
+                    seen[read] = true
+                    pending[#pending + 1] = read
+                end
+            end)
+            at += 1
         end
-        at += 1
-    end
-    local available: {[string]: any} = {}
-    for name, entry in pairs(byName) do
-        if not excluded[name] and entry.interfaceKey ~= nil and entry.path:sub(-5) == ".nupp" then
-            available[name] = {key = entry.interfaceKey, path = entry.path, source = entry.source}
-        end
+
+        return rebuilt
     end
 
-    return available
+    return function(name: string, compatible: {[string]: boolean}): any
+        local entry = byName[name]
+        if entry == nil or rebuilding[name] ~= nil or entry.interfaceKey == nil or entry.path:sub(-5) ~= ".nupp" then
+            return nil
+        end
+        if needed[name] == nil then
+            needed[name] = prerequisites(name)
+        end
+        local depends = needed[name]
+        if depends == false then
+            return nil
+        end
+        for _, dependency in ipairs(depends) do
+            if not compatible[dependency] then
+                return nil
+            end
+        end
+
+        return {name = name, key = entry.interfaceKey, path = entry.path, source = entry.source}
+    end
 end
 
 -- The catalog of `kept` checked in `project`. `step` checks a request and
