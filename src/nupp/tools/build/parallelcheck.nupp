@@ -321,6 +321,7 @@ function parallelcheck.run(input: any): (any?, string?)
     local scanStarted = os.monotonic()
     local objects: {any} = {}
     local declarations: {[string]: boolean} = {}
+    local scanBatchLimit = math.min(SCAN_BATCH_FILES, math.ceil(#ordered / jobCount))
     for _, filename in ipairs(onlyHeaders and {} or envMod.listSourceFiles(inc.env, true)) do
         local path = fs.normalize(filename)
         if sources[path] == nil and path:match("%.d%.nupp$") then
@@ -343,6 +344,10 @@ function parallelcheck.run(input: any): (any?, string?)
         end
     end
     table.sort(ordered, function(left, right)
+        local leftDeclaration, rightDeclaration = declarations[left.path] == true, declarations[right.path] == true
+        if leftDeclaration ~= rightDeclaration then
+            return not leftDeclaration
+        end
         if left.bytes ~= right.bytes then
             return left.bytes > right.bytes
         end
@@ -351,18 +356,24 @@ function parallelcheck.run(input: any): (any?, string?)
     end)
     local nextSource: integer = 1
     local scannedBy: {[string]: integer} = {}
-    local scanBatchLimit = math.min(SCAN_BATCH_FILES, math.ceil(#ordered / jobCount))
 
     local function scanWorker(index: integer): nil
         while nextSource <= #ordered do
             local batch: {any} = {}
             local bytes: integer = 0
+            -- Let lanes retain the trees they will check before scanning the
+            -- declaration files that only supply dependency edges.
+            local declarationBatch = declarations[ordered[nextSource].path] == true
+            local limit = declarationBatch and SCAN_BATCH_FILES or scanBatchLimit
             repeat
                 local source = ordered[nextSource]
                 batch[#batch + 1] = source
                 bytes += source.bytes as integer
                 nextSource += 1
-            until nextSource > #ordered or #batch >= scanBatchLimit or bytes >= SCAN_BATCH_BYTES
+            until nextSource > #ordered
+                or #batch >= limit
+                or bytes >= SCAN_BATCH_BYTES
+                or (declarations[ordered[nextSource].path] == true) ~= declarationBatch
             local answer = requestWorker(index, {
                 kind = "scan",
                 sources = batch,
@@ -421,6 +432,13 @@ function parallelcheck.run(input: any): (any?, string?)
         if source ~= nil then
             source.hash = object.sourceHash
             source.syntaxRequests = object.syntaxRequests
+            if coreProgram ~= nil then
+                -- A retained project's checked reads also cover dependencies
+                -- the syntax scan cannot name.
+                for _, dependency in ipairs(coreProgram.previous[source.name].reads) do
+                    object.dependencies[#object.dependencies + 1] = dependency
+                end
+            end
         end
         headers[#headers + 1] = {header = object.header, sourceHash = object.sourceHash}
     end

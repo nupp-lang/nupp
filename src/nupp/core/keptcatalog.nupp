@@ -228,14 +228,15 @@ export function reuse(kept: any, project: any, step: function(string, any?): (an
 end
 
 -- The callable facts that users of dirty modules need to hold after checking.
-export function observedFacts(kept: any): {[string]: {any}}
+export function observedFacts(kept: any, rebuilding: {[string]: any}?): {[string]: {any}}
     local observed: {[string]: {any}} = {}
+    local wanted = rebuilding or kept.dirty
 
     local function gather(entries: any): nil
         for _, entry in pairs(entries) do
             for _, dependency in ipairs(entry.deps) do
                 local module = FACTS[dependency.name] and factModule(dependency.key)
-                if module and kept.dirty[module] then
+                if module and wanted[module] then
                     local facts = observed[module] or {} as {any}
                     facts[#facts + 1] = dependency
                     observed[module] = facts

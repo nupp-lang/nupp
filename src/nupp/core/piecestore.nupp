@@ -272,6 +272,12 @@ local function storeOf(root: string, made: string, p: any, project: any?): any
         return (interfaceOf as function(string): string)(name)
     end
 
+    -- A cheap probe before deciding whether to schedule workers. Lookup still
+    -- verifies the key, seal and format before a piece is used.
+    function store.present(key: string): boolean
+        return fs.exists(sharedcache.directory(KIND) .. "/" .. key)
+    end
+
     -- The piece kept under `key`, or nil.
     function store.lookup(key: string): any
         local piece = unsealed(key, sharedcache.get(sharedcache.directory(KIND), key))

@@ -1452,8 +1452,6 @@ local function compileRetained(
     for _, name in ipairs(record.cyclic) do
         cyclic[name] = true
     end
-    local queue: {any} = {}
-    local previous: {[string]: any} = {}
     local modules: {any} = {}
     for index, entry in ipairs(record.modules) do
         modules[
@@ -1466,32 +1464,44 @@ local function compileRetained(
             exported = entry.exported,
             dynamicRequires = entry.dynamicRequires,
         }
-        if kept.dirty[entry.name] then
-            if entry.path:sub(-5) ~= NUPP_SUFFIX then
-                return nil
-            end
-            queue[#queue + 1] = {name = entry.name, path = entry.path}
-            previous[entry.name] = entry
-        end
-    end
-    if #queue < 2 then
-        return nil
     end
     local store = piecestore.open(root, {modules = modules, entry = #modules - 1, cyclic = cyclic}, nil)
     if store == nil then
         return nil
     end
+    local queue: {any} = {}
+    local previous: {[string]: any} = {}
+
+    local function enqueue(entry: any): boolean
+        if entry.path:sub(-#NUPP_SUFFIX) ~= NUPP_SUFFIX then
+            return false
+        end
+        queue[#queue + 1] = {name = entry.name, path = entry.path}
+        previous[entry.name] = entry
+
+        return true
+    end
+
+    for _, entry in ipairs(record.modules) do
+        if (kept.dirty[entry.name] or not store.present(entry.key)) and not enqueue(entry) then
+            return nil
+        end
+    end
+    if #queue < 2 then
+        return nil
+    end
     local pieces: {any} = {}
     local ready: {[string]: string} = {}
     for index, entry in ipairs(record.modules) do
-        if not kept.dirty[entry.name] then
+        if previous[entry.name] == nil then
             local piece = store.lookup(entry.key)
-            if piece == nil then
+            if piece ~= nil then
+                pieces[index], ready[entry.name] = piece, corepiece.initializerResult(piece)
+            elseif not enqueue(entry) then
                 store.close()
 
                 return nil
             end
-            pieces[index], ready[entry.name] = piece, corepiece.initializerResult(piece)
         end
     end
     local entry = modules[#modules].name
@@ -1513,7 +1523,7 @@ local function compileRetained(
             entry = entry,
             ready = ready,
             previous = previous,
-            observed = keptcatalog.observedFacts(kept),
+            observed = keptcatalog.observedFacts(kept, previous),
             follow = follow,
             staging = staging,
         },
@@ -1525,7 +1535,7 @@ local function compileRetained(
         return nil
     end
     for index, module in ipairs(modules) do
-        if kept.dirty[module.name] then
+        if previous[module.name] ~= nil then
             pieces[index] = result.corePieces[module.name]
         end
     end
