@@ -5,7 +5,8 @@ set --
 if [ "$SYSTEM" = windows ]; then
     # Attach Nupp's owned Job Object at child creation. Assigning it after
     # uv_spawn returns would allow the child to start a detached descendant.
-    patch -d "$source" -p1 < "$ROOT/scripts/c-libraries/libuv-win64-job.patch" >&2
+    # Git Bash's patch takes precedence over the one bundled with Perl.
+    PATH="/usr/bin:$PATH" patch -d "$source" -p1 < "$ROOT/scripts/c-libraries/libuv-win64-job.patch" >&2
 fi
 case "$TARGET" in
     x86_64-pc-windows-msvc | aarch64-pc-windows-gnullvm) set -- -G Ninja ;;

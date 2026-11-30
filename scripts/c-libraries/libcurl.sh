@@ -1,7 +1,9 @@
 # Sourced by native-libraries with verified inputs and an owned staging tree.
 # The bridge opts in for streaming uploads. Curl still validates and drains
 # the response before reporting completion.
-patch -f -F 0 -p1 -d "$source" < "$ROOT/scripts/c-libraries/libcurl-early-response.patch" >&2
+patch_path=$PATH
+if [ "$SYSTEM" = windows ]; then patch_path="/usr/bin:$PATH"; fi
+PATH="$patch_path" patch -f -F 0 -p1 -d "$source" < "$ROOT/scripts/c-libraries/libcurl-early-response.patch" >&2
 architecture=''
 case "$TARGET" in aarch64-apple-darwin) architecture=arm64 ;; x86_64-apple-darwin) architecture=x86_64 ;; esac
 case "$SYSTEM" in
