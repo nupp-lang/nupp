@@ -446,16 +446,22 @@ function providers.lower(envelope: any, expected: any, env: any): any, providers
             tag = "function",
             params = {1},
             body = {
+                {tag = "let", id = 2, value = {tag = "field", object = {tag = "local", id = 1}, name = "value"},},
                 {
                     tag = "return",
                     value = {
-                        tag = "table",
-                        fields = {
+                        tag = "iife",
+                        body = {
                             {
-                                name = "value",
-                                value = {tag = "field", object = {tag = "local", id = 1}, name = "value",}
+                                tag = "return",
+                                value = {
+                                    tag = "table",
+                                    fields = {
+                                        {name = "value", value = {tag = "local", id = 2}},
+                                        {name = "nodes", value = {tag = "literal", value = 1}},
+                                    },
+                                },
                             },
-                            {name = "nodes", value = {tag = "literal", value = 1}},
                         },
                     },
                 }

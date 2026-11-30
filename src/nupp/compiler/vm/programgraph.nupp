@@ -3,6 +3,7 @@ module nupp.compiler.vm.programgraph
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local types = require("nupp.compiler.types")
+local analysis = require("nupp.compiler.analysis")
 local graph = require("nupp.compiler.vm.graph")
 local construction = require("nupp.compiler.vm.construction")
 local functioncleanup = require("nupp.compiler.vm.functioncleanup")
@@ -1043,15 +1044,19 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         local function closure(item: any): any
             local scope = node.materializedScope
             local params, paramTypes = {}, {}
-            local signature = item == node.materializedIR and node.materializationExpected or nil
-            for index, id in ipairs(item.params or {}) do
-                local valueType = signature and signature.tag == "func" and signature.params[index] or types.any
+            local slots = item.params or {}
+            local expected = item.tag == "function" and item == node.materializedIR and node.materializationExpected
+                or nil
+            local signature = expected ~= nil and expected.tag == "func" and #expected.params == #slots and expected
+                or nil
+            for index, id in ipairs(slots) do
+                local valueType = signature and signature.params[index] or types.any
                 local name = declaration(id, valueType)
                 local parameter = {kind = "param", name = name, name}
                 params[index], paramTypes[index] = parameter, valueType
                 scope = {id = id, token = name, previous = scope}
             end
-            if signature == nil or signature.tag ~= "func" or #signature.params ~= #params then
+            if signature == nil then
                 signature = types.func(paramTypes, {types.any})
             end
             local block: any = {kind = "block", stats = {}}
@@ -1076,7 +1081,17 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 end
                 block.stats[#block.stats + 1], block[#block + 1] = stat, stat
             end
-            local body: any = {kind = "funcbody", params = params, signatureType = signature, anchor}
+            -- The checker analyzed the source before this body existed.
+            -- Its calls are dynamic, so carry the unknown-effect summary.
+            local effects = analysis.summary()
+            effects.top = true
+            local body: any = {
+                kind = "funcbody",
+                params = params,
+                signatureType = signature,
+                effectSummary = effects,
+                anchor
+            }
             for _, parameter in ipairs(params) do
                 body[#body + 1] = parameter
             end
