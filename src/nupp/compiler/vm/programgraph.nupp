@@ -215,6 +215,12 @@ local function recordValues(p: any): {[any]: boolean}
         end
     end
 
+    for declaration in pairs(p.reflected) do
+        if declaration.name and p.byDefinition[declaration.name.definition] then
+            found[declaration] = true
+        end
+    end
+
     return found
 end
 
@@ -862,6 +868,8 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         cyclic = {}
     }
     local moduleNames, topLevel, sourcePaths = {}, {}, {}
+    local neededWitnesses: {[string]: boolean} = {}
+    local witnessDeclarations: {[string]: any} = {}
     -- Function statements' own names, which name the locals they assign.
     local forwardNames: {[any]: any} = {}
     for _, input in ipairs(modules) do
@@ -886,8 +894,18 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- record it exports would grow as their square (the 274 records of
         -- nupp.compiler.syntax.cst give its initializer 127,093 constants).
         local publishing = {publishing = p.chunk}
-        for _, witness in ipairs(typewitness.collect(parsed.root, parsed.moduleExports, publishing).ordered) do
+        local witnesses = typewitness.collect(parsed.root, parsed.moduleExports, publishing)
+        for _, witness in ipairs(witnesses.ordered) do
             p.reflected[witness.node] = true
+        end
+        for key in pairs(witnesses.needed) do
+            neededWitnesses[key] = true
+        end
+        for nominal, witness in pairs(witnesses.inventory) do
+            local key = nominal.runtimeDeclarationKey or nominal.declarationKey
+            if key ~= nil then
+                witnessDeclarations[key] = witness.node
+            end
         end
         positionalArguments(parsed.root)
         castTails(parsed.root)
@@ -954,6 +972,14 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         end
         if input.name == entryModule then
             p.entry = owner.id
+        end
+    end
+    -- A checked consumer may witness a declaration from a cached producer.
+    -- Match the checked identity even when their nominal objects differ.
+    for key in pairs(neededWitnesses) do
+        local declaration = witnessDeclarations[key]
+        if declaration ~= nil then
+            p.reflected[declaration] = true
         end
     end
     need(p.entry ~= nil, "entry module is missing")

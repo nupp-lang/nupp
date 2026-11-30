@@ -12,6 +12,7 @@ local types = require("nupp.compiler.types")
 -- they reach, are.
 export function collect(root: any, exports: any?, options: any?): any
     local values, declarations, blocks, wanted = {}, {}, {}, {}
+    local needed: {[string]: boolean} = {}
     local publish = options == nil or options.publishing ~= false
     local moduleBlocks = {}
     for _, block in ipairs(root.blocks or {}) do
@@ -75,7 +76,12 @@ export function collect(root: any, exports: any?, options: any?): any
         elseif tag == "typeobject" or tag == "ctype" then
             mark(t.of)
         elseif tag == "nominal" then
-            local declared = declarations[origin(t)]
+            local source = origin(t)
+            local key = source.runtimeDeclarationKey or source.declarationKey
+            if key ~= nil and (source.declKind == "record" or source.declKind == "struct") then
+                needed[key] = true
+            end
+            local declared = declarations[source]
             if declared then
                 wanted[declared.node] = declared
             end
@@ -325,5 +331,12 @@ export function collect(root: any, exports: any?, options: any?): any
         end
     end
 
-    return {values = values, declarations = wanted, blocks = blocks, ordered = ordered}
+    return {
+        values = values,
+        declarations = wanted,
+        blocks = blocks,
+        ordered = ordered,
+        needed = needed,
+        inventory = declarations
+    }
 end

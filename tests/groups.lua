@@ -999,14 +999,6 @@ hotreloadtest/cliWatchRequiresRestartForMappedNativeReplacement
 )
 requires(
     "vm",
-    "a blueprint a witness of another module's record gives it where it is used",
-    [[
-projectmaterializationtest/cachedProducersRetainNestedRuntimeTypeWitnesses
-projectmaterializationtest/foreignWitnessesSurviveCollectionBetweenModuleLoads
-]]
-)
-requires(
-    "vm",
     "the VM's buffer state fields (`_native`, `_data`) read from Lua; the core's buffer state is a record without them",
     [[
 stdlibtest/closedBufferReleasesItsAllocationWhileMetadataSurvives
