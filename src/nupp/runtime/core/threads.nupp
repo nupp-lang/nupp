@@ -771,11 +771,8 @@ end
 
 local function checkpointRoot(thread: uint64): uint64
     local slow, fast = thread, thread
-    while true do
-        local parent = checkpointParent(slow)
-        if parent == values.NIL then
-            return slow
-        end
+    local parent = checkpointParent(slow)
+    while parent ~= values.NIL do
         slow = parent
         if fast ~= values.NIL then
             fast = checkpointParent(fast)
@@ -786,7 +783,10 @@ local function checkpointRoot(thread: uint64): uint64
         if slow == fast then
             error("snapshot: paused coroutine resumers form a cycle")
         end
+        parent = checkpointParent(slow)
     end
+
+    return slow
 end
 
 -- No process addresses are encoded. The code identity in the enclosing
