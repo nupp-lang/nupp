@@ -371,6 +371,28 @@ local function calculate(): integer
     return count + 1
 end
 
+local function busy(): integer
+    local sum = 0
+    for i = 1, 10000 do
+        sum = sum + (i % 17)
+    end
+    return sum
+end
+
+local function drive(thread: thread): integer
+    local pauses = 0
+    while true do
+        local status = snapshot.stepThread(thread, 1000)
+        if status[1] == 1 then
+            assert(pauses > 1)
+            return status[2] as integer
+        end
+        assert(status[1] == 5 and coroutine.status(thread) == "suspended")
+        pauses = pauses + 1
+        assert(pauses < 500)
+    end
+end
+
 local input = io.open("continuation.bin", "rb")
 if input == nil then
     local original = coroutine.create(calculate)
@@ -384,6 +406,20 @@ if input == nil then
     file:close()
     local finished, result = coroutine.resume(original, 10)
     assert(finished and result == 51)
+    local live = coroutine.create(busy)
+    assert(not pcall(snapshot.stepThread, live, 0))
+    assert(snapshot.stepThread(live, 24)[1] == 5)
+    local planned = assert(io.open("paused.bin", "wb"))
+    planned:write(snapshot.saveThread(live))
+    planned:close()
+    assert(drive(live) == 79978)
+    local nested = coroutine.create(function(): integer
+        local child = coroutine.create(busy)
+        local ok, result = coroutine.resume(child)
+        assert(ok)
+        return result as integer
+    end)
+    assert(drive(nested) == 79978)
     print("saved continuation")
 else
     local bytes = input:read("*a") as string
@@ -392,6 +428,12 @@ else
     local finished, result = coroutine.resume(copy, 1)
     assert(finished and result == 42)
     assert(coroutine.status(copy) == "dead")
+    local paused = assert(io.open("paused.bin", "rb"))
+    local pausedBytes = paused:read("*a") as string
+    paused:close()
+    assert(drive(snapshot.loadThread(pausedBytes)) == 79978)
+    local resumed, answer = coroutine.resume(snapshot.loadThread(pausedBytes))
+    assert(resumed and answer == 79978)
     print("restored continuation")
 end
 ]]

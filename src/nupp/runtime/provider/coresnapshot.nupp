@@ -518,6 +518,12 @@ export function saveThread(value: thread): string
     return saveGraph(value, nil, nil, true, nil, nil, true)
 end
 
+-- Outcome tags match the coroutine driver's result pack: returned,
+-- failed, yielded, or paused. Values, when present, follow the tag.
+export function stepThread(value: thread, instructions: integer): {[integer]: any}
+    return hostcalls.snapshotstepthread(value, instructions)
+end
+
 export function loadThread(bytes: string): thread
     local restored = prepareGraph(bytes, nil, nil, nil, nil, true, nil, nil, true)
     assert(type(restored) == "thread", "snapshot: checkpoint has no coroutine")

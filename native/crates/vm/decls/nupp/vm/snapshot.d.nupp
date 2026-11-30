@@ -4,6 +4,7 @@ local record Host
     -- Private to the core's portable continuation tests and checkpoint provider.
     saveThread: function(value: thread): string
     loadThread: function(bytes: string): thread
+    stepThread: function(value: thread, instructions: integer): {[integer]: any}
     save: function(value: any, policies: any, resources: any): string
     prepare: function(bytes: string, shape: string?, policies: any, resources: any, executable: boolean?): (any, {any})
     loadInto: function(bytes: string, target: any, policies: any, resources: any): (any, {any})

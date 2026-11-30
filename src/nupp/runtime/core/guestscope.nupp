@@ -170,6 +170,9 @@ export struct Services
     boundedPrior: uint64
     boundedLimit: uint64
     boundedUnissued: uint64
+    -- The coroutine executing a supervised instruction slice and its stopped PC.
+    quantumOwner: uint64
+    quantumPC: uint64
     -- 1 while coroutine.close unwinds a suspended thread: its error lands at
     -- every frame that owns affine values, and no protected call takes it.
     closing: uint64
@@ -991,6 +994,10 @@ export function exhaustedBudget(ctx: voidptr): uint64
             end
             native.store64(services, native.fieldOffset<Services>("boundedUnissued"), unissued - next)
         elseif cancellation == 0ULL then
+            if native.load64(services, native.fieldOffset<Services>("quantumOwner")) ~= 0ULL then
+                return context.QUANTUM_STATUS
+            end
+
             return context.BUDGET_STATUS
         end
         native.store64(ctx, context.REMAINING, next - 1ULL)

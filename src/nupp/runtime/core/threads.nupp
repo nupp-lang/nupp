@@ -20,6 +20,7 @@ const values = require("nupp.runtime.vm.values")
 const collector = require("nupp.runtime.vm.collector")
 const arena = require("nupp.runtime.core.arena")
 const frames = require("nupp.runtime.core.frames")
+const access = require("nupp.runtime.core.frameaccess")
 const context = require("nupp.runtime.core.context")
 const catalog = require("nupp.runtime.core.guestcatalog")
 const guestscope = require("nupp.runtime.core.guestscope")
@@ -82,6 +83,8 @@ export const MAIN: uint64 = 6ULL
 -- Parked: waiting on its scheduler, with every thread between it and its
 -- task (Decision 18). Only the task's driver runs it again.
 export const PARKED: uint64 = 7ULL
+-- A supervisor stopped the thread before its next instruction.
+const QUANTUM_PAUSED: uint64 = 8ULL
 
 -- A task: the scheduler drives it, and coroutine.resume refuses it.
 export const FLAG_TASK: uint64 = 1ULL
@@ -104,11 +107,13 @@ export const MODE_CLOSE: uint64 = 4ULL
 -- what happened, DRIVE_RETURNED and the results, DRIVE_FAILED and the
 -- error, DRIVE_PARKED, or DRIVE_YIELDED and the values.
 export const MODE_DRIVE: uint64 = 5ULL
+const MODE_STEP: uint64 = 6ULL
 
 export const DRIVE_RETURNED: uint64 = 1ULL
 export const DRIVE_FAILED: uint64 = 2ULL
 export const DRIVE_PARKED: uint64 = 3ULL
 export const DRIVE_YIELDED: uint64 = 4ULL
+const DRIVE_PAUSED: uint64 = 5ULL
 
 -- What resume answers: the thread runs; it cannot, and the resumer has its
 -- reason; it cannot, and its reason is raised; the frames are not as
@@ -370,7 +375,7 @@ export function status(ctx: voidptr, value: uint64): uint64
     end
     local state = native.load64(native.pointer(t), native.fieldOffset<Thread>("status"))
     local text = librarytexts.TEXT_DEAD
-    if state == FRESH or state == SUSPENDED then
+    if state == FRESH or state == SUSPENDED or state == QUANTUM_PAUSED then
         text = librarytexts.TEXT_SUSPENDED
     elseif state == RUNNING then
         text = librarytexts.TEXT_RUNNING
@@ -439,6 +444,11 @@ end
 local function switchout(ctx: voidptr, thread: uint64, t: voidptr, after: uint64): nil
     @unsafe do
         local h = native.pointer(heapof(ctx)) as heap.Heap*
+        local scope = services(ctx)
+        if native.load64(scope, native.fieldOffset<guestscope.Services>("quantumOwner")) == thread then
+            native.store64(scope, native.fieldOffset<guestscope.Services>("quantumOwner"), 0ULL)
+            native.store64(ctx, context.REMAINING, context.UNLIMITED)
+        end
         -- Its frame range was the last registered: the threads running nest.
         heap.wordsPop(h.ranges)
         heap.wordsPop(h.ranges)
@@ -461,7 +471,7 @@ end
 -- or its first `wanted` values from `slot` on, nil past its end.
 local function place(frame: voidptr, mode: uint64, slot: uint64, wanted: uint64, result: uint64, truth: uint64): nil
     local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("values")))
-    if mode == MODE_PACK or mode == MODE_CLOSE or mode == MODE_DRIVE or wanted == 0ULL then
+    if mode == MODE_PACK or mode == MODE_CLOSE or mode == MODE_DRIVE or mode == MODE_STEP or wanted == 0ULL then
         native.store64(window, native.index(slot * 8ULL), result)
         return
     end
@@ -717,7 +727,8 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
     local t = native.pointer(address)
     local savedStatus = native.load64(t, native.fieldOffset<Thread>("status"))
     local flags = native.load64(t, native.fieldOffset<Thread>("flags"))
-    if (savedStatus ~= FRESH and savedStatus ~= SUSPENDED and savedStatus ~= DEAD)
+    local paused = savedStatus == QUANTUM_PAUSED
+    if (savedStatus ~= FRESH and savedStatus ~= SUSPENDED and savedStatus ~= DEAD and not paused)
         or flags & FLAG_TASK ~= 0ULL
         or native.load64(t, native.fieldOffset<Thread>("resumer")) ~= values.NIL
     then
@@ -727,7 +738,11 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
     local depth = native.load64(state, native.fieldOffset<frames.State>("depth"))
     local yielding = native.load64(t, native.fieldOffset<Thread>("yieldslot"))
     local activeFrame = native.load64(state, native.fieldOffset<frames.State>("active"))
-    if savedStatus == SUSPENDED then
+    if paused then
+        if activeFrame == 0ULL or native.load64(t, native.fieldOffset<Thread>("inner")) ~= value then
+            error("snapshot: the checkpoint needs a single paused coroutine")
+        end
+    elseif savedStatus == SUSPENDED then
         local frame = native.pointer(activeFrame)
         if activeFrame == 0ULL
             or not yieldAt(
@@ -833,6 +848,7 @@ end
 local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yielding: uint64, body: uint64): nil
     local parent = native.pointer(0ULL)
     local parentResume: uint64 = 0ULL
+    local paused = wordAt(pack, SAVED_STATUS) == QUANTUM_PAUSED
     local index: uint64 = 1ULL
     while index <= depth do
         local image = tableAt(pack, SAVED_DEPTH + index)
@@ -845,7 +861,7 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
         local n = native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
         if target(closure) ~= id + 1ULL
             or (index == 1ULL and closure ~= body)
-            or pc == 0ULL
+            or (pc == 0ULL and (index ~= depth or not paused))
             or pc >= n
             or wordAt(
                 image,
@@ -875,6 +891,7 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
             end
         end
         if index == depth
+            and not paused
             and not yieldAt(native.load64(info, native.fieldOffset<frames.FunctionInfo>("code")), pc, yielding, n)
         then
             error("snapshot: coroutine checkpoint does not resume from a yield")
@@ -965,10 +982,12 @@ export function restoreCheckpoint(ctx: voidptr, restored: uint64, value: uint64)
     local depth = wordAt(pack, SAVED_DEPTH)
     local state = native.loadPointer(ctx, context.STATE)
     local c = native.loadPointer(ctx, context.CATALOG)
+    local paused = savedStatus == QUANTUM_PAUSED
     if target(body) == 0ULL
         or flags & ~FLAG_BOUND ~= 0ULL
-        or (savedStatus ~= FRESH and savedStatus ~= SUSPENDED and savedStatus ~= DEAD)
-        or (depth > 0ULL) ~= (savedStatus == SUSPENDED)
+        or (savedStatus ~= FRESH and savedStatus ~= SUSPENDED and savedStatus ~= DEAD and not paused)
+        or (depth > 0ULL) ~= (savedStatus == SUSPENDED or paused)
+        or (paused and yielding ~= 0ULL)
         or depth > native.load64(state, native.fieldOffset<frames.State>("limit"))
         or (flags ~= 0ULL and (savedStatus ~= FRESH or guestvalues.objkind(transfer) ~= heap.KIND_TABLE))
     then
@@ -987,6 +1006,9 @@ export function restoreCheckpoint(ctx: voidptr, restored: uint64, value: uint64)
         native.store64(t, native.fieldOffset<Thread>("status"), savedStatus)
         native.store64(t, native.fieldOffset<Thread>("flags"), flags)
         native.store64(t, native.fieldOffset<Thread>("yieldslot"), yielding)
+        if paused then
+            native.store64(t, native.fieldOffset<Thread>("inner"), restored)
+        end
         native.store64(t, native.fieldOffset<Thread>("transfer"), transfer)
         native.store64(t, native.fieldOffset<Thread>("data"), data)
         collector.rescan(h, native.pointer(restored & values.PAYLOAD) as heap.Header*)
@@ -1012,7 +1034,15 @@ end
 -- again: the threads its park left run as they were, the task's resumed by
 -- the driver now and each the next one's resumer still, and the innermost
 -- one's park answers `value`.
-local function rewind(ctx: voidptr, frame: voidptr, pc: voidptr, task: uint64, t: voidptr, value: uint64): uint64
+local function rewind(
+    ctx: voidptr,
+    frame: voidptr,
+    pc: voidptr,
+    task: uint64,
+    t: voidptr,
+    value: uint64,
+    fromQuantum: boolean
+): uint64
     local inner = native.load64(t, native.fieldOffset<Thread>("inner"))
     native.store64(t, native.fieldOffset<Thread>("inner"), 0ULL)
     if bodyof(inner) == 0ULL then
@@ -1044,16 +1074,18 @@ local function rewind(ctx: voidptr, frame: voidptr, pc: voidptr, task: uint64, t
             native.store64(ctx, context.STATE, native.address(native.offset(body, native.fieldOffset<Thread>("state"))))
         end
     end
-    -- The park answers the driver's value.
-    local body = native.pointer(bodyof(inner))
-    local parked = native.pointer(
-        native.load64(body, native.fieldOffset<Thread>("state") + native.fieldOffset<frames.State>("active"))
-    )
-    native.store64(
-        native.pointer(native.load64(parked, native.fieldOffset<frames.Frame>("values"))),
-        native.index(native.load64(body, native.fieldOffset<Thread>("yieldslot")) * 8ULL),
-        value
-    )
+    if not fromQuantum then
+        -- An explicit park answers the driver's value.
+        local body = native.pointer(bodyof(inner))
+        local parked = native.pointer(
+            native.load64(body, native.fieldOffset<Thread>("state") + native.fieldOffset<frames.State>("active"))
+        )
+        native.store64(
+            native.pointer(native.load64(parked, native.fieldOffset<frames.Frame>("values"))),
+            native.index(native.load64(body, native.fieldOffset<Thread>("yieldslot")) * 8ULL),
+            value
+        )
+    end
 
     return SWITCHED
 end
@@ -1071,6 +1103,30 @@ export function currenttask(ctx: voidptr): uint64
     end
 
     return 0ULL
+end
+
+-- Detaches the threads between the innermost frame and the driver's thread.
+-- Their resumer links are kept so rewind can register their stacks again.
+local function parkChain(ctx: voidptr, outer: uint64, inner: uint64, parkedState: uint64): voidptr
+    @unsafe do
+        local h = native.pointer(heapof(ctx)) as heap.Heap*
+        local at = inner
+        while at ~= outer do
+            local body = native.pointer(bodyof(at))
+            stacks.trim(native.offset(body, native.fieldOffset<Thread>("state")))
+            heap.wordsPop(h.ranges)
+            heap.wordsPop(h.ranges)
+            collector.rescan(h, native.pointer(at & values.PAYLOAD) as heap.Header*)
+            native.store64(body, native.fieldOffset<Thread>("status"), PARKED)
+            at = native.load64(body, native.fieldOffset<Thread>("resumer"))
+        end
+    end
+    local t = native.pointer(bodyof(outer))
+    native.store64(t, native.fieldOffset<Thread>("inner"), inner)
+    stacks.trim(native.offset(t, native.fieldOffset<Thread>("state")))
+    switchout(ctx, outer, t, parkedState)
+
+    return t
 end
 
 -- Parks the running task at `pc` in `frame`, what its driver runs it again
@@ -1094,24 +1150,7 @@ export function park(ctx: voidptr, frame: voidptr, pc: voidptr, slot: uint64): u
     native.store64(innerbody, native.fieldOffset<Thread>("yieldslot"), slot)
     local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
     native.store64(frame, native.fieldOffset<frames.Frame>("resumePC"), (native.address(pc) - code) // 16ULL + 1ULL)
-    @unsafe do
-        local h = native.pointer(heapof(ctx)) as heap.Heap*
-        local at = inner
-        while at ~= task do
-            local body = native.pointer(bodyof(at))
-            stacks.trim(native.offset(body, native.fieldOffset<Thread>("state")))
-            heap.wordsPop(h.ranges)
-            heap.wordsPop(h.ranges)
-            collector.rescan(h, native.pointer(at & values.PAYLOAD) as heap.Header*)
-            native.store64(body, native.fieldOffset<Thread>("status"), PARKED)
-            -- Its resumer stays: the task's driver runs them all again.
-            at = native.load64(body, native.fieldOffset<Thread>("resumer"))
-        end
-    end
-    local t = native.pointer(bodyof(task))
-    native.store64(t, native.fieldOffset<Thread>("inner"), inner)
-    stacks.trim(native.offset(t, native.fieldOffset<Thread>("state")))
-    switchout(ctx, task, t, PARKED)
+    local t = parkChain(ctx, task, inner, PARKED)
     deliver(t, packed(ctx, 1ULL, values.TAG_INTEGER | DRIVE_PARKED, 0ULL, 0ULL))
 
     return SWITCHED
@@ -1148,14 +1187,22 @@ export function resume(
         guestscope.raise(ctx, texts.textvalue(ctx, librarytexts.TEXT_RESUME_TASK), 1ULL)
         return RAISED
     end
-    if state ~= FRESH and state ~= SUSPENDED and (state ~= PARKED or mode ~= MODE_DRIVE) then
+    if state ~= FRESH
+        and state ~= SUSPENDED
+        and state ~= QUANTUM_PAUSED
+        and (state ~= PARKED or mode ~= MODE_DRIVE)
+    then
         local text = librarytexts.TEXT_RESUME_ACTIVE
         if state == DEAD then
             text = librarytexts.TEXT_RESUME_DEAD
         end
         local reason = texts.textvalue(ctx, text)
         if mode ~= MODE_CALL then
-            place(frame, mode, slot, wanted, failure(ctx, reason), 0ULL)
+            local result = failure(ctx, reason)
+            if mode == MODE_STEP then
+                result = packed(ctx, 2ULL, values.TAG_INTEGER | DRIVE_FAILED, reason, 0ULL)
+            end
+            place(frame, mode, slot, wanted, result, 0ULL)
             return REFUSED
         end
         -- Positioned at the call, as a wrapped thread's errors are.
@@ -1167,8 +1214,8 @@ export function resume(
     native.store64(body, native.fieldOffset<Thread>("resumerwanted"), wanted)
     native.store64(body, native.fieldOffset<Thread>("resumertruth"), truth)
     native.store64(body, native.fieldOffset<Thread>("resumerlibrary"), 0ULL)
-    if state == PARKED then
-        return rewind(ctx, frame, pc, value, body, args)
+    if state == PARKED or state == QUANTUM_PAUSED then
+        return rewind(ctx, frame, pc, value, body, args, state == QUANTUM_PAUSED)
     end
     if state == FRESH then
         -- Bound start arguments are the body's; the first resume's values,
@@ -1206,6 +1253,28 @@ export function resume(
     return SWITCHED
 end
 
+-- Runs a coroutine for one instruction slice. A step uses the ordinary
+-- counter when no enclosing host, worker or protected-chunk limit owns it.
+export function step(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64, limit: uint64, slot: uint64): uint64
+    local scope = services(ctx)
+    if not ints.isInteger(limit) or native.index(ints.bitsOf(limit)) <= 0 then
+        error("snapshot: a step needs a positive instruction count")
+    end
+    if native.load64(ctx, context.REMAINING) ~= context.UNLIMITED
+        or native.load64(scope, native.fieldOffset<guestscope.Services>("quantumOwner")) ~= 0ULL
+        or native.load64(scope, native.fieldOffset<guestscope.Services>("boundedError")) ~= 0ULL
+    then
+        error("snapshot: cannot step inside an active instruction limit")
+    end
+    local answer = resume(ctx, frame, pc, value, packed(ctx, 0ULL, 0ULL, 0ULL, 0ULL), MODE_STEP, slot | (1ULL << 32ULL))
+    if answer == SWITCHED then
+        native.store64(scope, native.fieldOffset<guestscope.Services>("quantumOwner"), value)
+        native.store64(ctx, context.REMAINING, ints.bitsOf(limit))
+    end
+
+    return answer
+end
+
 -- coroutine.yield: the running thread suspends at `pc` in `frame`, its
 -- results to land in `slot` when it is resumed, and its resumer takes the
 -- values of the pack `args`. Answers 1, or 0 having raised the error on the
@@ -1218,7 +1287,13 @@ export function yield(ctx: voidptr, frame: voidptr, pc: voidptr, slot: uint64, a
     end
     -- A metamethod a library call waits on cannot yield, as one a C
     -- function calls cannot in Lua.
-    if guestreplay.crossing(ctx) then
+    local scope = services(ctx)
+    if guestreplay.crossing(ctx)
+        or (
+            native.load64(scope, native.fieldOffset<guestscope.Services>("quantumOwner")) == thread
+            and native.load64(scope, native.fieldOffset<guestscope.Services>("boundedError")) ~= 0ULL
+        )
+    then
         guestscope.raise(ctx, texts.textvalue(ctx, librarytexts.TEXT_YIELD_ACROSS), 0ULL)
         return 0ULL
     end
@@ -1228,8 +1303,8 @@ export function yield(ctx: voidptr, frame: voidptr, pc: voidptr, slot: uint64, a
     native.store64(frame, native.fieldOffset<frames.Frame>("resumePC"), (native.address(pc) - code) // 16ULL + 1ULL)
     local result = args
     local mode = native.load64(t, native.fieldOffset<Thread>("mode"))
-    if mode == MODE_DRIVE then
-        -- A task yielding to its driver gives up its turn.
+    if mode == MODE_DRIVE or mode == MODE_STEP then
+        -- Return an explicit yield to the driver.
         result = packed(ctx, 1ULL, values.TAG_INTEGER | DRIVE_YIELDED, 0ULL, args & values.PAYLOAD)
     elseif mode ~= MODE_CALL then
         result = packed(ctx, 1ULL, values.TRUE, 0ULL, args & values.PAYLOAD)
@@ -1270,7 +1345,7 @@ export function finish(ctx: voidptr, frame: voidptr, results: uint64): uint64
     local mode = native.load64(t, native.fieldOffset<Thread>("mode"))
     if mode ~= MODE_CALL then
         local lead = values.TRUE
-        if mode == MODE_DRIVE then
+        if mode == MODE_DRIVE or mode == MODE_STEP then
             lead = values.TAG_INTEGER | DRIVE_RETURNED
         end
         @unsafe do
@@ -1311,8 +1386,8 @@ export function fail(ctx: voidptr, value: uint64): uint64
     elseif mode == MODE_CLOSE then
         -- A cleanup raised another error.
         result = failure(ctx, value)
-    elseif mode == MODE_DRIVE then
-        -- The task's driver takes its error.
+    elseif mode == MODE_DRIVE or mode == MODE_STEP then
+        -- The driver takes its error.
         @unsafe do
             local h = native.pointer(heapof(ctx)) as heap.Heap*
             local mark = collector.scopeOpen(h)
@@ -1349,11 +1424,44 @@ export function inthread(ctx: voidptr): uint64
     return 0ULL
 end
 
+-- Stops before the charged instruction executes. Error recovery and
+-- metamethod replay still own their active services until they return.
+local function pause(ctx: voidptr): uint64
+    local scope = services(ctx)
+    local root = native.load64(scope, native.fieldOffset<guestscope.Services>("quantumOwner"))
+    local pc = native.load64(scope, native.fieldOffset<guestscope.Services>("quantumPC"))
+    local inner = running(ctx)
+    native.store64(ctx, context.STATUS, 0ULL)
+    if guestreplay.crossing(ctx)
+        or native.load64(scope, native.fieldOffset<guestscope.Services>("landed")) ~= 0ULL
+        or native.load64(scope, native.fieldOffset<guestscope.Services>("rethrown")) ~= 0ULL
+        or native.load64(scope, native.fieldOffset<guestscope.Services>("handled")) ~= 0ULL
+        or native.load64(scope, native.fieldOffset<guestscope.Services>("closing")) ~= 0ULL
+    then
+        native.store64(ctx, context.REMAINING, 1ULL)
+        return pc
+    end
+    local state = native.loadPointer(ctx, context.STATE)
+    local frame = native.pointer(access.active(state))
+    native.store64(frame, native.fieldOffset<frames.Frame>("resumePC"), (pc - access.code(state, frame)) // INSTRUCTION)
+    native.store64(native.pointer(bodyof(root)), native.fieldOffset<Thread>("yieldslot"), 0ULL)
+    local stopped = parkChain(ctx, root, inner, QUANTUM_PAUSED)
+    deliver(stopped, packed(ctx, 1ULL, values.TAG_INTEGER | DRIVE_PAUSED, 0ULL, 0ULL))
+    local driver = native.loadPointer(ctx, context.STATE)
+    local active = native.pointer(access.active(driver))
+    access.refresh(driver, active, ctx)
+
+    return access.pc(driver, active)
+end
+
 -- The entry's recovery: guestscope's, and when nothing in the running
 -- thread takes the error, the thread dies and its resumer takes it, as
 -- resume's false and the error or raised again for a wrapped thread's call.
 -- Answers the pc to continue at, or 0 when the error ends the entry.
 export function recover(ctx: voidptr): uint64
+    if native.load64(ctx, context.STATUS) == context.QUANTUM_STATUS then
+        return pause(ctx)
+    end
     local at = guestlanding.recoverEntry(ctx)
     while at == 0ULL and running(ctx) ~= 0ULL and guestlanding.failing(ctx) == 1ULL do
         local value = guestscope.lastError(ctx)
@@ -1435,11 +1543,17 @@ export function close(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64, 
     -- Nothing to unwind unless a frame owns affine values.
     local owners: uint64 = 0ULL
     local at = active
-    while state == SUSPENDED and at ~= 0ULL do
+    local suspended = state == SUSPENDED or state == QUANTUM_PAUSED
+    while suspended and at ~= 0ULL do
         owners = owners | guestlanding.ownsaffine(ctx, at)
         at = native.load64(native.pointer(at), native.fieldOffset<frames.Frame>("previous"))
     end
-    if state ~= SUSPENDED or owners == 0ULL then
+    if state == QUANTUM_PAUSED
+        and (owners ~= 0ULL or native.load64(body, native.fieldOffset<Thread>("inner")) ~= value)
+    then
+        error("snapshot: resume the stepped coroutine before closing it")
+    end
+    if not suspended or owners == 0ULL then
         local result: uint64 = 0ULL
         local ended = native.load64(body, native.fieldOffset<Thread>("transfer"))
         if state == DEAD and ended ~= values.NIL then
@@ -1448,7 +1562,8 @@ export function close(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64, 
         else
             result = packed(ctx, 1ULL, values.TRUE, 0ULL, 0ULL)
         end
-        if state == SUSPENDED then
+        if suspended then
+            native.store64(body, native.fieldOffset<Thread>("inner"), 0ULL)
             if frames.endthread(threadstate, native.offset(body, native.fieldOffset<Thread>("mark"))) ~= 1ULL then
                 return BROKEN
             end

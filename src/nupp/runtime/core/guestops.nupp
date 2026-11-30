@@ -77,7 +77,15 @@ export function charge(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     local remaining = native.load64(ctx, context.REMAINING)
     if remaining == 0ULL then
         local status = guestscope.exhaustedBudget(ctx)
-        if status ~= 0ULL then
+        if status == context.QUANTUM_STATUS then
+            native.store64(
+                guestscope.scopeof(ctx),
+                native.fieldOffset<guestscope.Services>("quantumPC"),
+                native.address(pc)
+            )
+            native.store64(ctx, context.STATUS, status)
+            return 0ULL
+        elseif status ~= 0ULL then
             fail(ctx, frame, pc, status)
             return 0ULL
         end

@@ -28,6 +28,7 @@ local record hostcalls
     snapshotnewthread: function(unused: nil): thread
     snapshotrestorethread: function(value: any): thread
     snapshotfillthread: function(value: thread, state: any): nil
+    snapshotstepthread: function(value: thread, instructions: integer): {[integer]: any}
     snapshotinspectstorage: function(value: any): {any}?
     snapshotnewstorage: function(kind: integer, bytes: string): any
     snapshotnewview: function(owner: any, kind: integer, offset: integer, count: integer): any

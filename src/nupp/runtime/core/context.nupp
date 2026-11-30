@@ -12,6 +12,7 @@ export const CANCELLED_STATUS: uint64 = 3ULL
 -- program has reported it on standard error (guestreport). ERROR_OWNER and
 -- ERROR_PC identify the raise.
 export const GUEST_ERROR_STATUS: uint64 = 6ULL
+export const QUANTUM_STATUS: uint64 = 7ULL
 
 -- The entry owns this mapped extent; dispatch remains immutable while active.
 export const SIZE: int64 = 128

@@ -16,6 +16,7 @@ const tables = require("nupp.runtime.core.coretables")
 const heap = require("nupp.runtime.vm.heap")
 const wide = require("nupp.runtime.core.coreintegers")
 const threads = require("nupp.runtime.core.threads")
+const snapshotlibrary = require("nupp.runtime.core.snapshotlibrary")
 const tasks = require("nupp.runtime.core.tasks")
 const guestio = require("nupp.runtime.core.guestio")
 const basics = require("nupp.runtime.core.guestbasics")
@@ -1320,6 +1321,7 @@ export function LibCall(
     -- then runs the other thread, from its active frame.
     if libraryId >= librarycalls.COROUTINES_FIRST and libraryId <= librarycalls.COROUTINES_LAST
         or libraryId == librarycalls.TASKS
+        or libraryId == snapshotlibrary.SNAPSHOT_STEP_THREAD
     then
         guestscope.nameLibrary(ctx, librarycalls.libraryname(libraryId))
         local switched = true
@@ -1333,6 +1335,16 @@ export function LibCall(
             if ops.metaCall(ctx, frame, pc, 1ULL, native.word(dst), 0ULL) ~= 1ULL then
                 return native.fail()
             end
+        elseif libraryId == snapshotlibrary.SNAPSHOT_STEP_THREAD then
+            local answer = threads.step(ctx, frame, pc, a, b, native.word(dst))
+            if answer == threads.RAISED then
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return native.fail()
+            elseif answer == threads.BROKEN then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+            switched = answer == threads.SWITCHED
         elseif libraryId == librarycalls.TASKS then
             -- The scheduler's primitives: running and parking switch threads.
             local op = wide.bitsOf(a)
