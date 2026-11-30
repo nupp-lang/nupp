@@ -35,7 +35,7 @@ end
 
 -- The key the project index gives the first module-visible record `name` in `path`.
 local function indexKey(path, name)
-    return path .. "\0" .. name .. "\0record\0module\01"
+    return path .. "\0" .. name .. "\0record\0module\0" .. "1"
 end
 
 local function indexed(name, path, kind)
@@ -570,6 +570,22 @@ function M.referencesAnotherFilesIndexedDeclarationByKey()
     for _, node in ipairs(owned.descriptor.types) do
         if node.nominal then
             assert(not node.external, "an image describes its own declarations")
+        end
+    end
+
+    -- A worker can import the owner before its own index encounters the file.
+    local receivedNominals = {}
+    local received = assert(interfaceimage.decode(owned, {nominals = receivedNominals})).producer.exports.types.Value
+    local parser = require("nupp.compiler.syntax.parser")
+    local header = require("nupp.compiler.project.header")
+    local env = require("nupp.compiler.project.env")
+    local parsed = parser.parse("module producer\nexport record Shared end\n", producerPath)
+    local index = env.buildProjectIndex({header.of(producerPath, "producer", parsed)}, receivedNominals)
+    testAssert.eq(index.byPath[producerPath][1].type, received, "index uses the imported declaration")
+    local reexported = assert(encode({consumer = semantic("consumer", received)}))
+    for _, node in ipairs(reexported.descriptor.types) do
+        if node.nominal then
+            assert(node.external, "the indexed import needs only its declaration key")
         end
     end
 end
