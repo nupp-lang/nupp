@@ -947,6 +947,11 @@ static int scratchuntouched (const struct regions *regions, size_t page,
   return 0;
 }
 
+/* The generated entry has no Clang function type descriptor before its code. */
+#if defined(__clang__)
+__attribute__((no_sanitize("function")))
+#endif
+
 static int callentry (Entry entry, const uint64_t *packet, uint64_t *output,
                       uint64_t *status) {
   *status = entry(packet, output);
