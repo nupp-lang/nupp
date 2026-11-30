@@ -20,6 +20,7 @@ module nupp.runtime.luastreams
 const files = require("nupp.runtime.files")
 const luaargs = require("nupp.runtime.luaargs")
 const hostcalls = require("nupp.runtime.hostcalls")
+const transfers = require("nupp.runtime.filetransfers")
 
 -- The bytes a read asks the file for at a time, as stdio's buffer holds.
 const BUFFER = 4096
@@ -43,6 +44,9 @@ const UNOPENED = 9
 -- One open file: its descriptor and its read-ahead.
 export record Stream
     descriptor: integer
+
+    -- In a supervised worker this is a logical open-file identity.
+    checkpointed: boolean = false
 
     --- A standard file, which `close` refuses.
     standard: boolean = false
@@ -135,8 +139,14 @@ end
 
 --- A new file handle over `descriptor`, with metatable `m` (a plain file's
 --- by default).
-export function newhandle(descriptor: integer, standard: boolean, mode: string, m: {[string]: any}?): any
-    local s = Stream(descriptor = descriptor, standard = standard, mode = mode)
+export function newhandle(
+    descriptor: integer,
+    standard: boolean,
+    mode: string,
+    m: {[string]: any}?,
+    checkpointed: boolean?
+): any
+    local s = Stream(descriptor = descriptor, standard = standard, mode = mode, checkpointed = checkpointed == true)
 
     return hostcalls.userdata(m or meta, {stream = s})
 end
@@ -144,6 +154,82 @@ end
 --- A file handle over stream `s`, with metatable `m`.
 export function wrap(s: Stream, m: {[string]: any}): any
     return hostcalls.userdata(m, {stream = s})
+end
+
+local checkpointFiles = false
+
+export function enableCheckpointFiles(): nil
+    checkpointFiles = true
+end
+
+export function openFile(path: string, mode: string, access: integer): (integer?, integer?, boolean)
+    if checkpointFiles then
+        local handle, why = transfers.openStream(path, mode, access)
+        return handle, why, true
+    end
+    local opened = files.open(path, access)
+
+    return opened.code == 0 and opened.value or nil, opened.code, false
+end
+
+local function descriptorOf(stream: Stream, take: boolean?): integer
+    if stream.checkpointed then
+        return transfers.streamDescriptor(stream.descriptor, take)
+    end
+
+    return stream.descriptor
+end
+
+export function checkpointStream(value: any): any
+    if type(value) ~= "userdata" or getmetatable(value) ~= meta then
+        return nil
+    end
+    local s = state(value).stream
+    assert(s.checkpointed, "snapshot: this Lua stream cannot be captured")
+
+    return {
+        handle = s.descriptor,
+        closed = s.closed,
+        input = s.input,
+        at = s.at,
+        mode = s.mode,
+        size = s.size,
+        failure = s.failure
+    }
+end
+
+export function restoreStream(saved: any): any
+    assert(
+        type(saved) == "table"
+        and math.tointeger(saved.handle) ~= nil
+        and saved.handle > 0
+        and type(saved.closed) == "boolean"
+        and type(saved.input) == "string"
+        and math.tointeger(saved.at) ~= nil
+        and saved.at >= 1
+        and saved.at <= #saved.input + 1
+        and (saved.mode == "no" or saved.mode == "full" or saved.mode == "line")
+        and math.tointeger(saved.size) ~= nil
+        and saved.size > 0
+        and math.tointeger(saved.failure) ~= nil
+        and saved.failure >= 0,
+        "snapshot: invalid Lua stream descriptor"
+    )
+    if not saved.closed then
+        local _ = transfers.streamDescriptor(saved.handle)
+    end
+    local s = Stream(
+        descriptor = saved.handle,
+        checkpointed = true,
+        closed = saved.closed,
+        input = saved.input,
+        at = saved.at,
+        mode = saved.mode,
+        size = saved.size,
+        failure = saved.failure
+    )
+
+    return hostcalls.userdata(meta, {stream = s})
 end
 
 --- Lua's failure results for error number `code`, its text after `prefix`.
@@ -173,7 +259,7 @@ local function fill(s: Stream, wanted: integer?): boolean
     end
     -- An unbuffered file reads a byte at a time, as C's does.
     local size = s.mode == "no" and 1 or wanted or s.size
-    local done = files.read(s.descriptor, size)
+    local done = files.read(descriptorOf(s), size)
     s.input, s.at = "", 1
     if done.code ~= 0 then
         s.failure = done.code
@@ -396,7 +482,7 @@ export function unread(s: Stream): nil
     local pending = #s.input - s.at + 1
     s.input, s.at = "", 1
     if pending > 0 then
-        files.seek(s.descriptor, -pending, files.FROMHERE)
+        files.seek(descriptorOf(s), -pending, files.FROMHERE)
     end
 end
 
@@ -408,7 +494,7 @@ export function emit(s: Stream, text: string): (integer, integer)
     end
     local first: integer = 1
     while first <= #text do
-        local done = files.write(s.descriptor, text, first)
+        local done = files.write(descriptorOf(s), text, first)
         if done.code ~= 0 then
             return first - 1, done.code
         end
@@ -486,7 +572,7 @@ export function closestream(s: Stream): (boolean?, string?, integer?)
     end
     s.closed = true
     s.input, s.at = "", 1
-    local done = files.close(s.descriptor)
+    local done = files.close(descriptorOf(s, true))
     if done.code ~= 0 then
         return failure(done.code)
     end
@@ -582,7 +668,7 @@ export function seekstream(
     local at = offset == nil and 0 or integerarg(offset, position + 1, name, level + 1)
     local pending = #s.input - s.at + 1
     local move = origin == files.FROMHERE and at - pending or at
-    local done = files.seek(s.descriptor, move, origin as integer)
+    local done = files.seek(descriptorOf(s), move, origin as integer)
     if done.code ~= 0 then
         return failure(done.code)
     end

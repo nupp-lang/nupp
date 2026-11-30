@@ -18,6 +18,7 @@ const START = "set"
 const END = "end"
 const TEMPORARY_ATTEMPTS = 64
 const ALREADY_EXISTS = -17
+const TOO_MANY_OPEN_FILES = 24
 
 local record FileCursor
     descriptor: integer
@@ -26,6 +27,7 @@ local record FileCursor
     position: integer
     appending: boolean
     needsSeek: boolean
+    direct: boolean = false
 end
 
 local type Strategy = "refuse" | "reopen" | "verify"
@@ -36,7 +38,8 @@ local type SavedFile = {
     position: integer,
     strategy: Strategy,
     size: integer?,
-    digest: string?
+    digest: string?,
+    direct: boolean?
 }
 export type FileCheckpoint = {
     nextHandle: integer,
@@ -80,6 +83,24 @@ local function systemPath(path: string): string
     return path
 end
 
+local function track(descriptor: integer, path: string, mode: string, flags: integer, direct: boolean): integer
+    local handle = nextHandle
+    nextHandle = nextHandle + 1
+    cursors[
+        handle
+    ] = FileCursor(
+        descriptor = descriptor,
+        systemPath = systemPath(path),
+        mode = mode,
+        position = 0,
+        appending = flags & descriptors.APPENDING ~= 0,
+        needsSeek = false,
+        direct = direct
+    )
+
+    return handle
+end
+
 export function open(path: string, mode: string): (integer?, string?)
     local flags = MODES[mode]
     if flags == nil then
@@ -92,21 +113,33 @@ export function open(path: string, mode: string): (integer?, string?)
     if owner == nil then
         return nil, why
     end
-    local handle = nextHandle
-    nextHandle = nextHandle + 1
-    cursors[
-        handle
-    ] = FileCursor(
-        descriptor = descriptors.value(owner),
-        systemPath = systemPath(path),
-        mode = mode,
-        position = 0,
-        appending = flags & descriptors.APPENDING ~= 0,
-        needsSeek = false
-    )
+    local handle = track(descriptors.value(owner), path, mode, flags, false)
     local _ = descriptors.take(owner)
 
     return handle, nil
+end
+
+-- Lua streams retain their own buffer and drive the descriptor directly.
+export function openStream(path: string, mode: string, flags: integer): (integer?, integer?)
+    if nextHandle >= MAX_EXACT_INTEGER then
+        return nil, TOO_MANY_OPEN_FILES
+    end
+    local opened = files.open(path, flags)
+    if opened.code ~= 0 then
+        return nil, opened.code
+    end
+
+    return track(opened.value, path, mode, flags, true), nil
+end
+
+export function streamDescriptor(handle: integer, take: boolean?): integer
+    local cursor = cursors[handle]
+    assert(cursor ~= nil and cursor.direct, "snapshot: missing stream descriptor")
+    if take then
+        cursors[handle] = nil
+    end
+
+    return cursor.descriptor
 end
 
 local function readChunk(descriptor: integer, count: integer): (string?, string?)
@@ -326,6 +359,37 @@ local function fingerprintPath(path: string): (integer, string)
     return fingerprint(descriptors.value(owner), path)
 end
 
+local function streamPosition(cursor: FileCursor): integer
+    local at = files.seek(cursor.descriptor, 0, files.FROMHERE)
+    assert(
+        at.code == 0 and at.value >= 0 and at.value <= MAX_EXACT_INTEGER,
+        "snapshot: cannot locate the stream cursor for " .. cursor.systemPath
+    )
+
+    return at.value
+end
+
+local function fingerprintCursor(cursor: FileCursor, position: integer): (integer, string)
+    local path = cursor.systemPath
+    if not cursor.direct then
+        cursor.needsSeek = true
+    end
+    if files.seek(cursor.descriptor, 0, files.FROMSTART).code ~= 0 then
+        error("snapshot: verifying " .. path .. ": cannot seek to the start")
+    end
+    if not cursor.direct then
+        return fingerprint(cursor.descriptor, path)
+    end
+    local ok, size, digest = pcall(fingerprint, cursor.descriptor, path)
+    local reset = files.seek(cursor.descriptor, position, files.FROMSTART)
+    assert(reset.code == 0 and reset.value == position, "snapshot: cannot reset the stream cursor for " .. path)
+    if not ok then
+        error(size, 0)
+    end
+
+    return size as integer, digest as string
+end
+
 export function checkpointFiles(): FileCheckpoint
     local saved: {SavedFile} = {}
     local rules: {[string]: Strategy} = {}
@@ -344,19 +408,14 @@ export function checkpointFiles(): FileCheckpoint
                 .. ") has a refuse strategy; close it or set snapshot.fileStrategy"
             )
         end
+        local position = cursor.direct and streamPosition(cursor) or cursor.position
         local size: integer?
         local digest: string?
         if strategy == "verify" then
             if assert(MODES[cursor.mode]) & descriptors.READING == 0 then
                 size, digest = fingerprintPath(path)
             else
-                -- The logical cursor remains where the user left it, even
-                -- if hashing the descriptor raises part way through.
-                cursor.needsSeek = true
-                if files.seek(cursor.descriptor, 0, files.FROMSTART).code ~= 0 then
-                    error("snapshot: verifying " .. path .. ": cannot seek to the start")
-                end
-                size, digest = fingerprint(cursor.descriptor, path)
+                size, digest = fingerprintCursor(cursor, position)
             end
         end
         saved[
@@ -365,10 +424,11 @@ export function checkpointFiles(): FileCheckpoint
             handle = handle,
             path = path,
             mode = cursor.mode,
-            position = cursor.position,
+            position = position,
             strategy = strategy as Strategy,
             size = size,
-            digest = digest
+            digest = digest,
+            direct = cursor.direct or nil
         }
     end
     table.sort(saved, function(left: SavedFile, right: SavedFile): boolean
@@ -419,7 +479,8 @@ local function openCheckpoint(file: SavedFile, merged: {[integer]: FileCursor}, 
         mode = file.mode,
         position = file.position,
         appending = flags & descriptors.APPENDING ~= 0,
-        needsSeek = false
+        needsSeek = false,
+        direct = file.direct == true
     )
     pending[file.handle] = restored
     merged[file.handle] = restored
@@ -462,6 +523,7 @@ export function restoreFiles(saved: FileCheckpoint): nil
                 and file.path ~= ""
                 and not file.path:find("\0", 1, true)
                 and checkpointNumber(file.position, 0, MAX_EXACT_INTEGER)
+                and (file.direct == nil or type(file.direct) == "boolean")
                 and (
                     file.strategy == "reopen"
                     or (

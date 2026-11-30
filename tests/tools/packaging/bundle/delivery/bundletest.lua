@@ -710,72 +710,80 @@ print("supervised file checkpoint")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
-function M.packagedCheckpointDistinguishesSameNamedRecords()
+function M.supervisedCoreRestoresABufferedLuaFile()
     local dir = snapshotProject(
         [[
 module nupp.internal.snapshotapp
-const snapshots = require("nupp.vm.snapshot")
-const first = require("nupp.internal.recordsone")
-const second = require("nupp.internal.recordstwo")
+local vm = require("nupp.vm")
+local snapshot = require("nupp.snapshot")
 
-local function body(left: first.Source, right: second.Source): string
-    coroutine.yield()
-
-    return left:label() .. right:label()
-end
-
-local input = io.open("records.bin", "rb")
-if input == nil then
-    local thread = coroutine.create(body, first.Source(name = "one"), second.Source(count = 2))
-    assert(coroutine.resume(thread))
-    local output = assert(io.open("records.bin", "wb"))
-    output:write(snapshots.saveThread(thread))
-    output:close()
-    print("saved two record declarations")
-else
-    local bytes = input:read("*a") as string
-    input:close()
-    local thread = snapshots.loadThread(bytes)
-    local ok, label = coroutine.resume(thread)
-    assert(ok and label == "one2", label)
-    print("restored two record declarations")
-end
-]]
-    )
-    local first = assert(io.open(dir .. "/src/nupp/internal/recordsone.nupp", "wb"))
-    first:write(
-        [[
-module nupp.internal.recordsone
-export record Source
-    name: string
-
-    function label(self): string
-        return self.name
+local function reader(path: string): string
+    local file = assert(io.open(path, "rb"))
+    local first = assert(file:read(4))
+    assert(file:seek() == 4)
+    local n: integer = 0
+    for i = 1, 16000 do
+        n = n + ((i % 5) as integer)
     end
-end
-]]
-    )
-    first:close()
-    local second = assert(io.open(dir .. "/src/nupp/internal/recordstwo.nupp", "wb"))
-    second:write(
-        [[
-module nupp.internal.recordstwo
-export record Source
-    count: integer
+    assert(n == 32000 and file:seek() == 4)
+    local rest = assert(file:read(4))
+    file:close()
 
-    function label(self): string
-        return tostring(self.count)
-    end
+    return first .. rest
 end
+
+local function write(text: string): nil
+    local file = assert(io.open("asset.txt", "wb"))
+    file:write(text)
+    file:close()
+end
+
+local function finish(turn: function(): (string?, string?)): string
+    for _ = 1, 200 do
+        local status, payload = turn()
+        if status == "done" then
+            return snapshot.loadData(payload as string) as string
+        end
+        assert(status == "active", payload and tostring(snapshot.loadData(payload)) or status)
+    end
+    error("the reader did not finish")
+end
+
+write("abcdefgh")
+do
+    local game = vm.spawn(reader, "asset.txt")
+    local original = game:generation()
+    for _ = 1, 6 do
+        game:step(original, 0)
+        local status, payload = game:poll(original)
+        assert(status == "active", payload and tostring(snapshot.loadData(payload)) or status)
+    end
+    local checkpoint = game:capture()
+    assert(finish(function(): (string?, string?)
+        game:step(original, 0)
+        return game:poll(original)
+    end) == "abcdefgh")
+    local candidate = game:prepareRestore(checkpoint)
+    local current, retirement = game:replace(candidate)
+    assert(current ~= original and retirement == nil)
+    assert(finish(function(): (string?, string?)
+        game:step(current, 0)
+        return game:poll(current)
+    end) == "abcdefgh")
+    write("abcdWXYZ")
+    local accepted, problem = pcall(function(): nil
+        local _candidate = game:prepareRestore(checkpoint)
+    end)
+    assert(not accepted and tostring(problem):find("contents changed", 1, true), tostring(problem))
+    assert(game:generation() == current)
+end
+print("supervised buffered file checkpoint")
 ]]
     )
-    second:close()
     local built, builtOk = run(dir, "'" .. NUPP .. "' build")
-    assert(builtOk, "the checkpoint binary builds: " .. built)
-    local saved, savedOk = run(dir, EXECUTABLE)
-    assert(savedOk and saved == "saved two record declarations\n", saved)
-    local restored, restoredOk = run(dir, EXECUTABLE)
-    assert(restoredOk and restored == "restored two record declarations\n", restored)
+    assert(builtOk, "the supervised buffered file binary builds: " .. built)
+    local output, ran = run(dir, EXECUTABLE)
+    assert(ran and output == "supervised buffered file checkpoint\n", output)
     os.execute("rm -rf '" .. dir .. "'")
 end
 

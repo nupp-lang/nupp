@@ -8,6 +8,7 @@ const channels = require("nupp.runtime.provider.corechannels")
 const raw = require("nupp.runtime.rawcoroutine")
 const hostcalls = require("nupp.runtime.hostcalls")
 const fileState = require("nupp.vm.files")
+const streams = require("nupp.runtime.luastreams")
 
 -- The worker entry resolves the private command handler through this name.
 @allow("unused-binding")
@@ -256,16 +257,17 @@ export function _serve(inbound: any, outbound: any, checkpoint: string): nil
     -- The driver has its own slices and a close command. Its control loop
     -- runs without the normal one-shot job's worker cancellation counter.
     hostcalls.workercancellation(nil)
+    local _ = require("nupp.runtime.luaio")
+    streams.enableCheckpointFiles()
     local opened, root, outcome = pcall(function(): (thread, Event?)
         local saved = data.loadData(checkpoint)
         assert(type(saved) == "table" and type(saved.continuation) == "string", "invalid game checkpoint")
 
-        local restored = snapshots.loadThread(saved.continuation)
         if saved.files ~= nil then
             fileState.restoreFiles(saved.files)
         end
 
-        return restored, saved.terminal
+        return snapshots.loadThread(saved.continuation), saved.terminal
     end)
     outbound:send({ok = opened, value = not opened and tostring(root) or nil})
     if not opened then

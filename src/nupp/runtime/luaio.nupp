@@ -55,13 +55,13 @@ local ACCESS: {
 
 -- Opens `filename` in Lua `mode`: the handle, or Lua's failure results.
 local function openfile(filename: string, mode: string): (any, string?, integer?)
-    local access = ACCESS[(string.gsub(mode, "b", ""))] as integer
-    local done = files.open(filename, access)
-    if done.code ~= 0 then
-        return failure(done.code, filename)
+    local normalized = (string.gsub(mode, "b", ""))
+    local descriptor, code, checkpointed = streams.openFile(filename, normalized, ACCESS[normalized] as integer)
+    if descriptor == nil then
+        return failure(assert(code), filename)
     end
 
-    return newhandle(done.value, false, "full")
+    return newhandle(descriptor, false, "full", nil, checkpointed)
 end
 
 -- Opens `filename` or raises Lua's error for it, at `level` past the

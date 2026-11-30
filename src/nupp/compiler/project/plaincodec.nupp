@@ -899,7 +899,10 @@ export function decode(bytes: string, options: Options?): any
             if node.kind == KIND_RESOURCE and bindResource ~= nil then
                 bound = bindResource(node.resource as string, node.text as string)
                 if bound ~= nil then
-                    assert(type(bound) == "table" or type(bound) == "function", "snapshot: invalid runtime binding")
+                    assert(
+                        type(bound) == "table" or type(bound) == "function" or type(bound) == "userdata",
+                        "snapshot: invalid runtime binding"
+                    )
                     if boundResources == nil then
                         boundResources = {}
                     end

@@ -8,6 +8,7 @@ local lanes = require("nupp.runtime.workerlanes")
 local raw = require("nupp.runtime.rawcoroutine")
 local libraries = require("nupp.runtime.libraryvalues")
 local filetransfers = require("nupp.runtime.filetransfers")
+local streams = require("nupp.runtime.luastreams")
 local tracked = setmetatable({}, {__mode = "k"}) as {[any]: string}
 
 local function tableMetatable(object: any): any
@@ -374,6 +375,25 @@ local function bindScratchResource(kind: string, descriptor: string): any
     return loader
 end
 
+const STREAM_BINDING = "nupp.checkpoint.stream"
+
+local function captureCheckpointBinding(value: any): (string?, string?)
+    local stream = streams.checkpointStream(value)
+    if stream ~= nil then
+        return STREAM_BINDING, saveData(stream)
+    end
+
+    return nil, nil
+end
+
+local function bindCheckpointResource(kind: string, descriptor: string): any
+    if kind == STREAM_BINDING then
+        return streams.restoreStream(loadData(descriptor))
+    end
+
+    return nil
+end
+
 local function saveGraph(
     value: any,
     policies: any,
@@ -393,7 +413,9 @@ local function saveGraph(
         captureSlots = record and record.captureSlots,
         tableMetatable = tableMetatable,
         copyTableField = copyTableField,
-        captureBinding = copyTableField ~= nil and captureScratchBinding or nil,
+        captureBinding = checkpoint and captureCheckpointBinding
+        or copyTableField ~= nil and captureScratchBinding
+        or nil,
         callables = executable and callables or nil,
         threads = checkpoint and threadBindings or nil,
         storage = storage,
@@ -479,7 +501,7 @@ local function prepareGraph(
         bindRecord = record.bindRecord,
         tableMetatable = tableMetatable,
         prepareTables = prepareTables,
-        bindResource = prepareTables ~= nil and bindScratchResource or nil,
+        bindResource = checkpoint and bindCheckpointResource or prepareTables ~= nil and bindScratchResource or nil,
         callables = executable and callables or nil,
         threads = checkpoint and threadBindings or nil,
         storage = storage,
