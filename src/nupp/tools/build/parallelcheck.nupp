@@ -500,7 +500,9 @@ function parallelcheck.run(input: any): (any?, string?)
     local remaining: integer = #components
     local waiting: {integer} = {}
     local ready: {integer} = {}
+    local busy: {[integer]: boolean} = {}
     local queueWaiters: {function(boolean)} = {}
+    local queueEpoch: integer = 0
     local randomSeed = tonumber(os.getenv("NUPP_TEST_PARALLEL_CHECK_RANDOM_SEED") or "")
     local randomState = randomSeed and math.tointeger(randomSeed) or nil
     for index = 1, #components do
@@ -511,6 +513,7 @@ function parallelcheck.run(input: any): (any?, string?)
     end
 
     local function wakeQueue(): nil
+        queueEpoch += 1
         local waking = queueWaiters
         queueWaiters = {}
         for _, wake in ipairs(waking) do
@@ -518,9 +521,9 @@ function parallelcheck.run(input: any): (any?, string?)
         end
     end
 
-    local function waitForQueue(): nil
+    local function waitForQueue(epoch: integer): nil
         suspension.suspend("parallel check ready queue", function(resume: function(boolean)): function()
-            if #ready > 0 or remaining == 0 then
+            if queueEpoch ~= epoch or remaining == 0 then
                 resume(true)
 
                 return function(): nil
@@ -539,30 +542,55 @@ function parallelcheck.run(input: any): (any?, string?)
         end)
     end
 
-    --- The next ready component, weighted toward long checks and local parses.
-    local function takeComponent(worker: integer): integer?
-        while #ready == 0 and remaining > 0 do
-            waitForQueue()
-        end
-        if remaining == 0 then
+    -- Prefer a component's scanned trees while their worker is idle. A busy
+    -- owner can be stolen from so a lane has other work while it waits.
+    local function pickReady(worker: integer): integer?
+        if #ready == 0 then
             return nil
         end
-        local selected: integer = 1
         if randomState ~= nil then
             randomState = (randomState % 2147483647 * 48271) % 2147483647
-            selected = randomState % #ready + 1
-        else
-            for position = 2, #ready do
-                local candidate, best = ready[position], ready[selected]
-                local score = weights[candidate] + (localWeights[candidate][worker] or 0)
-                local highest = weights[best] + (localWeights[best][worker] or 0)
-                if score > highest or score == highest and candidate < best then
-                    selected = position
+
+            return randomState % #ready + 1
+        end
+        local selected: integer? = nil
+        local highest: integer = 0
+        for position, component in ipairs(ready) do
+            local present = localWeights[component]
+            local here = present[worker] or 0
+            local reserved = false
+            for owner, weight in pairs(present) do
+                if not busy[owner] and weight > here then
+                    reserved = true
+                    break
                 end
+            end
+            local score = weights[component] + here
+            if not reserved
+                and (selected == nil or score > highest or score == highest and component < ready[selected])
+            then
+                selected, highest = position, score
             end
         end
 
-        return table.remove(ready, selected)
+        return selected
+    end
+
+    local function takeComponent(worker: integer): integer?
+        while remaining > 0 do
+            local epoch = queueEpoch
+            local selected = pickReady(worker)
+            if selected ~= nil then
+                local component = table.remove(ready, selected)
+                busy[worker] = true
+                wakeQueue()
+
+                return component
+            end
+            waitForQueue(epoch)
+        end
+
+        return nil
     end
 
     -- Completed interface bundles: by the component that produced them, and by
@@ -750,6 +778,7 @@ function parallelcheck.run(input: any): (any?, string?)
             resident[produced.fingerprint] = true
         end
         remaining = remaining - 1
+        busy[worker] = nil
         for _, dependent in ipairs(componentDependents[component]) do
             waiting[dependent] = waiting[dependent] - 1
             if waiting[dependent] == 0 then
@@ -778,6 +807,9 @@ function parallelcheck.run(input: any): (any?, string?)
                 -- the request is rebuilt for a worker holding nothing.
                 state.retries = state.retries + 1
                 startChild(worker)
+                for _, present in ipairs(localWeights) do
+                    present[worker] = nil
+                end
                 request = requestFor(worker, component)
                 answered, answer = pcall(requestWorker, worker, request)
             end
