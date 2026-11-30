@@ -906,17 +906,20 @@ export function workercancellation(ctx: voidptr, value: uint64): uint64
     return values.NIL
 end
 
-local function finishBound(ctx: voidptr, services: Services*): nil
+local function finishBound(ctx: voidptr, services: voidptr): nil
     @unsafe do
-        if services.boundedError == 0ULL then
+        if native.load64(services, native.fieldOffset<Services>("boundedError")) == 0ULL then
             return
         end
-        services.boundedError = 0ULL
-        local prior = services.boundedPrior
-        if services.workerCancellation ~= 0ULL then
+        native.store64(services, native.fieldOffset<Services>("boundedError"), 0ULL)
+        local prior = native.load64(services, native.fieldOffset<Services>("boundedPrior"))
+        if native.load64(services, native.fieldOffset<Services>("workerCancellation")) ~= 0ULL then
             prior = 0ULL
         elseif prior ~= context.UNLIMITED then
-            local spent = services.boundedLimit - native.load64(ctx, context.REMAINING)
+            local spent = native.load64(
+                services,
+                native.fieldOffset<Services>("boundedLimit")
+            ) - native.load64(ctx, context.REMAINING)
             prior = prior - spent
         end
         native.store64(ctx, context.REMAINING, prior)
@@ -927,12 +930,12 @@ end
 -- host limit remains authoritative and is debited by the instructions used.
 export function instructionbudget(ctx: voidptr, requested: uint64, problem: uint64): uint64
     @unsafe do
-        local services = scopeof(ctx) as Services*
+        local services = scopeof(ctx)
         if problem == values.NIL then
             finishBound(ctx, services)
             return values.NIL
         end
-        if services.boundedError ~= 0ULL then
+        if native.load64(services, native.fieldOffset<Services>("boundedError")) ~= 0ULL then
             error("a source chunk instruction budget is already active")
         end
         if not ints.isInteger(requested) or native.index(ints.bitsOf(requested)) <= 0 then
@@ -940,17 +943,17 @@ export function instructionbudget(ctx: voidptr, requested: uint64, problem: uint
         end
         local limit = ints.bitsOf(requested)
         local remaining = native.load64(ctx, context.REMAINING)
-        if services.workerCancellation ~= 0ULL then
-            services.boundedError = problem
-            services.boundedPrior = context.UNLIMITED
-            services.boundedLimit = limit
-            services.boundedUnissued = limit
+        if native.load64(services, native.fieldOffset<Services>("workerCancellation")) ~= 0ULL then
+            native.store64(services, native.fieldOffset<Services>("boundedError"), problem)
+            native.store64(services, native.fieldOffset<Services>("boundedPrior"), context.UNLIMITED)
+            native.store64(services, native.fieldOffset<Services>("boundedLimit"), limit)
+            native.store64(services, native.fieldOffset<Services>("boundedUnissued"), limit)
             native.store64(ctx, context.REMAINING, 0ULL)
         elseif remaining > limit then
-            services.boundedError = problem
-            services.boundedPrior = remaining
-            services.boundedLimit = limit
-            services.boundedUnissued = 0ULL
+            native.store64(services, native.fieldOffset<Services>("boundedError"), problem)
+            native.store64(services, native.fieldOffset<Services>("boundedPrior"), remaining)
+            native.store64(services, native.fieldOffset<Services>("boundedLimit"), limit)
+            native.store64(services, native.fieldOffset<Services>("boundedUnissued"), 0ULL)
             native.store64(ctx, context.REMAINING, limit)
         end
 
@@ -962,23 +965,22 @@ end
 -- chunk or worker may refill it or raise through ordinary guest recovery.
 export function exhaustedBudget(ctx: voidptr): uint64
     @unsafe do
-        local address = scopeof(ctx)
-        if native.address(address) == 0ULL then
+        local services = scopeof(ctx)
+        if native.address(services) == 0ULL then
             return context.BUDGET_STATUS
         end
-        local services = address as Services*
-        local cancellation = services.workerCancellation
+        local cancellation = native.load64(services, native.fieldOffset<Services>("workerCancellation"))
         if cancellation ~= 0ULL and nupp_worker_cancelled() ~= 0 then
             raise(ctx, cancellation, 0ULL)
-            services.workerCancellation = 0ULL
-            services.boundedError = 0ULL
+            native.store64(services, native.fieldOffset<Services>("workerCancellation"), 0ULL)
+            native.store64(services, native.fieldOffset<Services>("boundedError"), 0ULL)
             native.store64(ctx, context.REMAINING, context.UNLIMITED)
             return context.GUEST_ERROR_STATUS
         end
-        local problem = services.boundedError
+        local problem = native.load64(services, native.fieldOffset<Services>("boundedError"))
         local next = WORKER_POLL_INTERVAL
         if problem ~= 0ULL then
-            local unissued = services.boundedUnissued
+            local unissued = native.load64(services, native.fieldOffset<Services>("boundedUnissued"))
             if unissued == 0ULL then
                 raise(ctx, problem, 0ULL)
                 finishBound(ctx, services)
@@ -987,7 +989,7 @@ export function exhaustedBudget(ctx: voidptr): uint64
             if unissued < next then
                 next = unissued
             end
-            services.boundedUnissued = unissued - next
+            native.store64(services, native.fieldOffset<Services>("boundedUnissued"), unissued - next)
         elseif cancellation == 0ULL then
             return context.BUDGET_STATUS
         end
