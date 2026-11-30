@@ -103,7 +103,7 @@ selected() {
 # Installs RUNTIME and COMPILER as a generation and selects it, with the
 # libraries the compiler loads relative to itself (`lib` beside it). SOURCE and
 # BUILDER say what it was built from; a pair installed by hand says neither.
-install_pair() {
+install_pair() (
     runtime=$1 compiler=$2 source=${3:-} builder=${4:-} lowering=${5:-}
     libraries=$(dirname "$compiler")/lib
     runtime_dir=$(dirname "$runtime")
@@ -118,7 +118,7 @@ install_pair() {
     "$runtime" 2>&1 | grep -q '^nupp-core: usage: nupp-core BUNDLE INPUT OUTPUT' \
         || die "$runtime is not the core's C bridge"
     [ "$(head -c 8 "$compiler")" = NUPPCORE ] || die "$compiler is not a core compiler"
-    mkdir -p "$CLI"
+    mkdir -p "$CLI" || return 1
     key=$({
         digest_stdin < "$runtime"
         digest_stdin < "$compiler"
@@ -136,32 +136,35 @@ install_pair() {
         printf 'source %s\nbuilder %s\n' "$source" "$builder"
     } | digest_stdin)
     destination="$CLI/$key"
-    if [ ! -d "$destination" ]; then
+    if [ "$(cat "$destination/format" 2>/dev/null)" != "$FORMAT" ]; then
         staged="$CLI/.install.$$"
-        rm -rf "$staged"
-        mkdir -p "$staged"
-        cp "$runtime" "$staged/runtime$suffix"
-        chmod 755 "$staged/runtime$suffix"
-        cp "$compiler" "$staged/compiler.bundle"
-        [ ! -d "$libraries" ] || cp -RP "$libraries" "$staged/lib"
+        rm -rf "$staged" "$destination" && mkdir -p "$staged" \
+            && cp "$runtime" "$staged/runtime$suffix" \
+            && chmod 755 "$staged/runtime$suffix" \
+            && cp "$compiler" "$staged/compiler.bundle" || return 1
+        if [ -d "$libraries" ]; then
+            cp -RP "$libraries" "$staged/lib" || return 1
+        fi
         for file in "$runtime_dir"/lib/*.dylib "$runtime_dir"/lib/*.so "$runtime_dir"/lib/*.so.* "$runtime_dir"/*.dll "$runtime_dir"/notices/*.txt; do
             [ -f "$file" ] || continue
             relative=${file#"$runtime_dir"/}
-            case "$relative" in */*) mkdir -p "$staged/${relative%/*}" ;; esac
-            cp -P "$file" "$staged/$relative"
+            case "$relative" in */*) mkdir -p "$staged/${relative%/*}" || return 1 ;; esac
+            cp -P "$file" "$staged/$relative" || return 1
         done
-        "$staged/runtime" 2>&1 | grep -q '^nupp-core: usage: nupp-core BUNDLE INPUT OUTPUT' \
+        printf '%s\n' "$source" > "$staged/source" \
+            && printf '%s\n' "$builder" > "$staged/builder" \
+            && printf '%s\n' "$lowering" > "$staged/lowering" || return 1
+        # Windows can hold open the executable and its DLLs after launch.
+        # Move the directory first, then validate it before selecting it.
+        mv "$staged" "$destination" || return 1
+        "$destination/runtime$suffix" 2>&1 | grep -q '^nupp-core: usage: nupp-core BUNDLE INPUT OUTPUT' \
             || die "$runtime could not load from its installed location"
-        printf '%s\n' "$source" > "$staged/source"
-        printf '%s\n' "$builder" > "$staged/builder"
-        printf '%s\n' "$lowering" > "$staged/lowering"
-        printf '%s\n' "$FORMAT" > "$staged/format"
-        mv "$staged" "$destination" 2>/dev/null || rm -rf "$staged"
+        printf '%s\n' "$FORMAT" > "$destination/format" || return 1
     fi
-    printf '%s\n' "$key" > "$CLI/current.$$"
-    mv -f "$CLI/current.$$" "$CLI/current"
+    printf '%s\n' "$key" > "$CLI/current.$$" \
+        && mv -f "$CLI/current.$$" "$CLI/current" || return 1
     printf '%s\n' "$destination"
-}
+)
 
 # A directory's timestamp changes when an input is removed. When an input
 # root itself is missing, look at its nearest existing parent instead.
@@ -224,7 +227,7 @@ install_built() {
     built="$1/runtime"
     [ -f "$built" ] || [ -f "$built.exe" ] || die "the generated core executor is missing"
     previous=$(cat "$CLI/current" 2>/dev/null || true)
-    install_pair "$built" "$1/compiler.bundle" "$2" "$3" "${4:-}" > /dev/null
+    install_pair "$built" "$1/compiler.bundle" "$2" "$3" "${4:-}" > /dev/null || return 1
     prune "$(cat "$CLI/current")" "$previous"
     publish
 }
@@ -277,6 +280,10 @@ reuse() {
         return 1
     fi
     [ -d "$CLI/$key" ] || copy_generation "$STORE/$key" "$CLI/$key"
+    if [ "$(cat "$CLI/$key/format" 2>/dev/null)" != "$FORMAT" ]; then
+        rm -f "$CLI/.stamp.$$"
+        return 1
+    fi
     previous=$(cat "$CLI/current" 2>/dev/null || true)
     printf '%s\n' "$key" > "$CLI/current.$$"
     mv -f "$CLI/current.$$" "$CLI/current"
@@ -319,7 +326,11 @@ build_with() {
         rm -rf "$output"
         return 1
     fi
-    install_built "$output" "$source" "$builder" "$lowering"
+    if ! install_built "$output" "$source" "$builder" "$lowering" >> "$CLI/build.log" 2>&1; then
+        mv -f "$CLI/.started.$$" "$CLI/failed"
+        rm -rf "$output"
+        return 1
+    fi
     mv -f "$CLI/.started.$$" "$CLI/stamp"
     rm -f "$CLI/failed"
     rm -rf "$output"
