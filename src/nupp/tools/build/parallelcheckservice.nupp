@@ -105,7 +105,8 @@ local function openContext(init: any): any
 
     local function checkGuard(path: string): nil
         local normalized = normalize(path)
-        if context.declared[normalized] and not context.assigned[normalized] then
+        local support = context.coreProgram ~= nil and context.coreProgram.savedInitializers and context.checkingSupport
+        if context.declared[normalized] and not context.assigned[normalized] and not support then
             context.checkedOutside = normalized
             error("parallel worker recursively checked " .. normalized, 0)
         end
@@ -206,7 +207,9 @@ local function lowerCoreGroup(
                     end
                     local assigned = context.assigned[path]
                     context.assigned[path] = true
+                    context.checkingSupport = true
                     local result = inc.checkReadyFile(path)
+                    context.checkingSupport = nil
                     context.assigned[path] = assigned
                     if result.result == nil then
                         return false
@@ -249,7 +252,7 @@ local function lowerCoreGroup(
 end
 
 -- Checks that a live tree still fits the retained program before lowering it.
-local function coreRecord(context: any, source: any, module: any): any
+local function coreRecord(context: any, source: any, module: any): (any?, string?)
     local guestbuild = require("nupp.core.guestbuild")
     local keptcatalog = require("nupp.core.keptcatalog")
     local inc = context.session.inc
@@ -289,15 +292,16 @@ local function coreRecord(context: any, source: any, module: any): any
     local interface = context.coreInterface(name)
     context.compareInterface = nil
     local record = keptcatalog.moduleRecord(inc, module, previous.request, reached, interface)
-    if record.source == source.hash and keptcatalog.replaces(inc, previous, record, source.facts or {}) then
-        record.dynamicRequires = previous.dynamicRequires
-        record.witnesses = previous.witnesses
-        record.cacheCompatible = record.source == previous.source or comparison ~= nil and comparison.same
-
-        return record
+    local problem = record.source ~= source.hash and "source"
+        or keptcatalog.replacementProblem(inc, previous, record, source.facts or {})
+    if problem ~= nil then
+        return nil, problem
     end
+    record.dynamicRequires = previous.dynamicRequires
+    record.witnesses = previous.witnesses
+    record.cacheCompatible = record.source == previous.source or comparison ~= nil and comparison.same
 
-    return nil
+    return record, nil
 end
 
 --- Checks a dependency-ready component in this worker's session.
@@ -431,11 +435,11 @@ local function checkBatch(request: any): any
             end
             if context.coreProgram ~= nil then
                 local module = catalogModule(name, path, result)
-                local record = coreRecord(context, source, module)
+                local record, why = coreRecord(context, source, module)
                 if record == nil then
                     return {
                         ok = false,
-                        problem = "checked inputs changed for core module " .. name,
+                        problem = "checked inputs changed for core module " .. name .. " (" .. tostring(why) .. ")",
                         diagnostics = result.diags
                     }
                 end

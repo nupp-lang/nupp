@@ -27,9 +27,10 @@ local stubmodules = require("nupp.compiler.vm.stubmodules")
 local forwardedexports = require("nupp.compiler.vm.forwardedexports")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 local fs = require("nupp.compiler.fs")
+local corepiece = require("nupp.compiler.vm.corepiece")
 
 -- Bumped when a record's shape or meaning changes.
-const FORMAT = "guest-catalog/6"
+const FORMAT = "guest-catalog/7"
 -- The project answers that are another module's callable facts: they hold
 -- while that module is clean, and are read again once it is checked.
 const FACTS: {[string]: boolean} = {moduleCallGuarantees = true, moduleCallGuarantee = true, moduleCallableFact = true}
@@ -138,6 +139,22 @@ export function plan(root: string, case: string, version: integer, project: any,
     return {record = record, dirty = dirty, byName = byName}
 end
 
+-- An intact catalog can provide initializer kinds even when pieces are missing.
+export function initializerResults(kept: any): {[string]: string}?
+    if next(kept.dirty) ~= nil then
+        return nil
+    end
+    local results: {[string]: string} = {}
+    for _, entry in ipairs(kept.record.modules) do
+        if type(entry.initializerResult) ~= "string" then
+            return nil
+        end
+        results[entry.name] = entry.initializerResult
+    end
+
+    return results
+end
+
 -- Describes a catalog, asking for checked trees only where lowering reads
 -- more from a module than its retained declaration summary can supply.
 export function describeRetained(
@@ -175,7 +192,12 @@ end
 
 -- A queued module can reach another queued module through retained sources.
 -- Include those reads in the linker's dependency-only entries.
-export function addCheckedDependencies(record: any, objects: {any}, dependencyOnly: {[string]: boolean}): nil
+export function addCheckedDependencies(
+    record: any,
+    objects: {any},
+    dependencyOnly: {[string]: boolean},
+    savedInitializers: boolean?
+): nil
     local byPath: {[string]: any} = {}
     for _, object in ipairs(objects) do
         byPath[object.path] = object
@@ -193,7 +215,7 @@ export function addCheckedDependencies(record: any, objects: {any}, dependencyOn
             inputModules(entry, function(dependency: string): nil
                 object.dependencies[#object.dependencies + 1] = dependency
             end)
-            if not dependencyOnly[path] then
+            if not savedInitializers and not dependencyOnly[path] then
                 for _, dependency in ipairs(entry.initializers or {}) do
                     object.dependencies[#object.dependencies + 1] = dependency
                 end
@@ -401,15 +423,22 @@ end
 -- A worker may replace a module while the retained parts of its catalog
 -- still stand. A change to program discovery or its semantic inputs goes
 -- through the ordinary whole-program build.
-export function replaces(project: any, before: any, after: any, observed: {any}): boolean
-    return after.name == before.name
-        and after.path == before.path
-        and after.interface == before.interface
-        and after.exported == before.exported
-        and same(after.reached, before.reached)
-        and same(after.reads, before.reads)
-        and same(after.loads, before.loads)
-        and sameFacts(project, observed)
+export function replacementProblem(project: any, before: any, after: any, observed: {any}): string?
+    for _, field in ipairs({"name", "path", "interface", "exported"}) do
+        if after[field] ~= before[field] then
+            return field
+        end
+    end
+    for _, field in ipairs({"reached", "reads", "loads"}) do
+        if not same(after[field], before[field]) then
+            return field
+        end
+    end
+    if not sameFacts(project, observed) then
+        return "callable facts"
+    end
+
+    return nil
 end
 
 -- A piece in another module may publish a reflection descriptor for this request.
@@ -435,6 +464,7 @@ export function replace(
             updated.inputs = previous.inputs
             updated.key = store.keyFor(updated, updated.source, updated.inputs, updated.deps, updated.externals)
             updated.initializers = sorted(pieces[index].observed)
+            updated.initializerResult = corepiece.initializerResult(pieces[index])
             if not store.keep(updated.key, pieces[index]) then
                 return
             end
@@ -522,6 +552,7 @@ export function remember(
             -- Lowering also needs initializer results for synthetic loads,
             -- such as a record's factory, that the checker never imported.
             entry.initializers = sorted(pieces[index].observed)
+            entry.initializerResult = corepiece.initializerResult(pieces[index])
             for _, read in ipairs(entry.reads) do
                 pending[#pending + 1] = read
             end

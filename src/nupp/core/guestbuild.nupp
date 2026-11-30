@@ -1516,12 +1516,19 @@ local function compileRetained(
         end
     end
     local pieces: {any} = {}
-    local ready: {[string]: string} = {}
+    local saved = keptcatalog.initializerResults(kept)
+    local ready: {[string]: string} = saved or {}
     for index, entry in ipairs(record.modules) do
         if previous[entry.name] == nil then
             local piece = store.lookup(entry.key)
             if piece ~= nil then
-                pieces[index], ready[entry.name] = piece, corepiece.initializerResult(piece)
+                local result = corepiece.initializerResult(piece)
+                if saved ~= nil and ready[entry.name] ~= result then
+                    store.close()
+
+                    return nil
+                end
+                pieces[index], ready[entry.name] = piece, result
             elseif not enqueue(entry) then
                 store.close()
 
@@ -1554,6 +1561,7 @@ local function compileRetained(
             modules = modules,
             entry = entry,
             ready = ready,
+            savedInitializers = saved ~= nil,
             follow = follow,
             staging = staging,
         },

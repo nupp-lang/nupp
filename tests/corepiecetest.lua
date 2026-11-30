@@ -680,6 +680,7 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
         keptcatalog.remember(".", "fixture", 8, original, store, keys, pieces)
         assert(record and #record.modules == #original.modules, "kept record contains every module")
         for index, entry in ipairs(record.modules) do
+            test.eq(entry.initializerResult, corepiece.initializerResult(pieces[index]))
             local names = {}
             for name in pairs(pieces[index].observed) do
                 names[#names + 1] = name

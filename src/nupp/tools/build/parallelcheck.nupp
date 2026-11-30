@@ -457,7 +457,7 @@ function parallelcheck.run(input: any): (any?, string?)
     end
 
     if input.coreCatalog ~= nil then
-        keptcatalog.addCheckedDependencies(input.coreCatalog, objects, declarations)
+        keptcatalog.addCheckedDependencies(input.coreCatalog, objects, declarations, coreProgram.savedInitializers)
     end
 
     -- Linking is plain data, but a malformed object must still end in the serial
@@ -796,7 +796,12 @@ function parallelcheck.run(input: any): (any?, string?)
                 compatibleInterfaces[source.name] = record.cacheCompatible == true
                 record.cacheCompatible = nil
                 coreRecords[source.name] = record
-                initializerKinds[source.name] = corepiece.initializerResult(piece)
+                local result = corepiece.initializerResult(piece)
+                assert(
+                    not coreProgram.savedInitializers or coreProgram.ready[source.name] == result,
+                    "initializer result changed for core module " .. source.name
+                )
+                initializerKinds[source.name] = result
             end
         end
         local produced = answer.interface
