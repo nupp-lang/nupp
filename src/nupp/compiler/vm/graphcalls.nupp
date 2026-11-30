@@ -747,6 +747,7 @@ local coreLibrary: {[string]: boolean} = {
     ["hostcalls.snapshotguard"] = true,
     ["hostcalls.snapshotmetatable"] = true,
     ["hostcalls.snapshotcode"] = true,
+    ["hostcalls.snapshotchunk"] = true,
     ["hostcalls.snapshotfunctionid"] = true,
     ["hostcalls.snapshotnewobject"] = true,
     ["hostcalls.snapshotcapture"] = true,

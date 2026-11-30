@@ -6,6 +6,7 @@ local hostcalls = require("nupp.runtime.hostcalls")
 local storagecalls = require("nupp.runtime.storagecalls")
 local lanes = require("nupp.runtime.workerlanes")
 local raw = require("nupp.runtime.rawcoroutine")
+local libraries = require("nupp.runtime.libraryvalues")
 local tracked = setmetatable({}, {__mode = "k"}) as {[any]: string}
 
 local function tableMetatable(object: any): any
@@ -290,6 +291,23 @@ end
 
 local type ResourceDescriptors = {[any]: string}
 
+-- Loaded closures can capture the default environment and the original
+-- builtin functions used by guarded calls. The scratch instance has its own
+-- copies, with no application globals written into them.
+local AMBIENT = "nupp.scratch.environment"
+
+local function bindScratchResource(kind: string, descriptor: string): any
+    if kind ~= AMBIENT then
+        return nil
+    end
+    if descriptor == "globals" then
+        return libraries.functions._G
+    end
+    assert(descriptor == "originals", "snapshot: invalid scratch environment binding")
+
+    return libraries.originals
+end
+
 local function saveGraph(
     value: any,
     policies: any,
@@ -311,6 +329,13 @@ local function saveGraph(
         callables = executable and callables or nil,
         storage = storage,
         capture = function(object: any): (string?, string?)
+            if copyTableField ~= nil then
+                if object == libraries.functions._G then
+                    return AMBIENT, "globals"
+                elseif object == libraries.originals then
+                    return AMBIENT, "originals"
+                end
+            end
             local kind = tracked[object]
             if kind == nil then
                 return nil, nil
@@ -391,6 +416,7 @@ local function prepareGraph(
         bindRecord = record.bindRecord,
         tableMetatable = tableMetatable,
         prepareTables = prepareTables,
+        bindResource = prepareTables ~= nil and bindScratchResource or nil,
         callables = executable and callables or nil,
         storage = storage,
         checkRoot = function(root: any): nil

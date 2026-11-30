@@ -271,6 +271,7 @@ export type Options = {
     checksum: function(string): integer,
     capture: (function(any): (string?, string?))?,
     restore: (function(any, string, string): nil)?,
+    bindResource: (function(string, string): any)?,
     recordSchema: (function(any): RecordSchema?)?,
     captureSlots: (function(any, RecordSchema): {any})?,
     bindRecord: (function(RecordSchema): RecordBinding)?,
@@ -611,6 +612,7 @@ export function decode(bytes: string, options: Options?): any
     local kind = string.byte(bytes, #MAGIC + 1)
     local legacy = options ~= nil and options.strict and kind == LEGACY_GRAPH
     local restore = options and options.restore
+    local bindResource = options and options.bindResource
     local bindRecord = options and options.bindRecord
     local tableMetatable = options and options.tableMetatable
     local callables = options and options.callables
@@ -805,6 +807,7 @@ export function decode(bytes: string, options: Options?): any
     -- Scalars first, tables after: a table's edges may point anywhere.
     local values: {[integer]: any} = {}
     local bindings: {[integer]: RecordBinding} = {}
+    local boundResources: {[integer]: boolean}? = nil
     local type BoundRecord = {
         value: any,
         binding: RecordBinding
@@ -837,7 +840,18 @@ export function decode(bytes: string, options: Options?): any
         elseif node.kind == KIND_CLOSURE or node.kind == KIND_CELL then
             values[i] = assert(callables).newObject(assert(node.functionId), #assert(node.slots))
         elseif node.kind == KIND_TABLE or node.kind == KIND_RECORD or node.kind == KIND_RESOURCE then
-            values[i] = {}
+            local bound: any = nil
+            if node.kind == KIND_RESOURCE and bindResource ~= nil then
+                bound = bindResource(node.resource as string, node.text as string)
+                if bound ~= nil then
+                    assert(type(bound) == "table", "snapshot: resource binding must be a table")
+                    if boundResources == nil then
+                        boundResources = {}
+                    end
+                    boundResources[i] = true
+                end
+            end
+            values[i] = bound or {}
             if node.kind == KIND_RECORD then
                 local shape = (node.shape as integer) + 1
                 local schema = schemas[shape]
@@ -983,7 +997,7 @@ export function decode(bytes: string, options: Options?): any
     end
     if restore ~= nil then
         for i, node in ipairs(nodes) do
-            if node.kind == KIND_RESOURCE then
+            if node.kind == KIND_RESOURCE and (boundResources == nil or not boundResources[i]) then
                 restore(values[i], node.resource as string, node.text as string)
             end
         end
