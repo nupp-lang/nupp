@@ -32,6 +32,8 @@ local record Host
     fileSize: function(file: integer): (integer?, string?)
     fileFlush: function(file: integer): (boolean, string?)
     fileClose: function(file: integer): nil
+    checkpointFiles: function(): any
+    restoreFiles: function(saved: any): nil
     currentDirectory: function(): (string?, string?)
     canonicalize: function(path: string): (string?, string?)
     userFolder: function(which: integer): (string?, string?)

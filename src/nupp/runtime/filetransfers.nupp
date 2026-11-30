@@ -7,6 +7,7 @@ const descriptors = require("nupp.runtime.filesystemfd")
 const filesystem = require("nupp.runtime.filesystem")
 const errors = require("nupp.runtime.filesystemerror")
 const temporary = require("nupp.runtime.provider.coretemporary")
+const digests = require("nupp.digest.digest")
 
 const READ_BYTES = 65536
 const MAX_EXACT_INTEGER = 9007199254740991
@@ -20,28 +21,67 @@ const ALREADY_EXISTS = -17
 
 local record FileCursor
     descriptor: integer
+    systemPath: string
+    mode: string
     position: integer
     appending: boolean
     needsSeek: boolean
 end
 
+local type Strategy = "refuse" | "reopen" | "verify"
+local type SavedFile = {
+    handle: integer,
+    path: string,
+    mode: string,
+    position: integer,
+    strategy: Strategy,
+    size: integer?,
+    digest: string?
+}
+export type FileCheckpoint = {
+    nextHandle: integer,
+    rules: {[string]: Strategy},
+    writable: Strategy?,
+    files: {SavedFile}
+}
+
 -- A file owns a logical handle and cursor. A host descriptor can be reused
 -- after close and does not name the same file in a restored core instance.
 local cursors: {[integer]: FileCursor} = {}
 local nextHandle: integer = 1
+local strategies: {[string]: Strategy} = {}
+local writable: Strategy?
+
+const MODES: {
+    [string]: integer
+} = {
+    r = descriptors.READING,
+    w = descriptors.WRITING + descriptors.CREATING + descriptors.TRUNCATING,
+    a = descriptors.WRITING + descriptors.CREATING + descriptors.APPENDING,
+    ["r+"] = descriptors.READING + descriptors.WRITING,
+    ["w+"] = descriptors.READING + descriptors.WRITING + descriptors.CREATING + descriptors.TRUNCATING,
+    ["a+"] = descriptors.READING + descriptors.WRITING + descriptors.CREATING + descriptors.APPENDING
+}
+
+-- A future file may not resolve yet. Resolve its directory with the same
+-- filesystem operation we use once the file is open.
+local function systemPath(path: string): string
+    local canonical = filesystem.canonicalize(path)
+    if canonical ~= nil then
+        return canonical
+    end
+    local pattern = package.config:sub(1, 1) == "\\" and "^(.*[/\\])([^/\\]+)$" or "^(.*/)([^/]+)$"
+    local parent, name = path:match(pattern)
+    local base = filesystem.canonicalize(parent or ".")
+    if base ~= nil then
+        return filesystem.join(base, name or path)
+    end
+
+    return path
+end
 
 export function open(path: string, mode: string): (integer?, string?)
-    local modes: {
-        [string]: integer
-    } = {
-        r = descriptors.READING,
-        w = descriptors.WRITING + descriptors.CREATING + descriptors.TRUNCATING,
-        a = descriptors.WRITING + descriptors.CREATING + descriptors.APPENDING,
-        ["r+"] = descriptors.READING + descriptors.WRITING,
-        ["w+"] = descriptors.READING + descriptors.WRITING + descriptors.CREATING + descriptors.TRUNCATING,
-        ["a+"] = descriptors.READING + descriptors.WRITING + descriptors.CREATING + descriptors.APPENDING
-    }
-    local flags = modes[mode]
+    local flags = MODES[mode]
     if flags == nil then
         return nil, "invalid file mode"
     end
@@ -58,6 +98,8 @@ export function open(path: string, mode: string): (integer?, string?)
         handle
     ] = FileCursor(
         descriptor = descriptors.value(owner),
+        systemPath = systemPath(path),
+        mode = mode,
         position = 0,
         appending = flags & descriptors.APPENDING ~= 0,
         needsSeek = false
@@ -221,6 +263,232 @@ export function fileclose(handle: integer): nil
     if cursor ~= nil then
         cursors[handle] = nil
         calls.close(cursor.descriptor)
+    end
+end
+
+local function validStrategy(strategy: any): boolean
+    return strategy == "refuse" or strategy == "reopen" or strategy == "verify"
+end
+
+export function fileStrategy(path: string?, strategy: string?): nil
+    assert(strategy == nil or validStrategy(strategy), "snapshot: invalid file strategy")
+    if path == nil then
+        writable = strategy as Strategy?
+    else
+        assert(path ~= "" and not path:find("\0", 1, true), "snapshot: invalid path for file strategy")
+        local key = systemPath(path)
+        if strategy == nil then
+            rawset(strategies, key, nil)
+        else
+            strategies[key] = strategy as Strategy
+        end
+    end
+end
+
+local function fingerprint(fd: integer, path: string): (integer, string)
+    local info = filesystem.status(fd)
+    if info == nil or info.kind ~= "file" then
+        error("snapshot: " .. path .. " is not a regular file")
+    end
+    local hash = digests.digest("sha256"):create()
+    local count: integer = 0
+    while true do
+        local bytes, failure = readChunk(fd, READ_BYTES)
+        if bytes == nil then
+            error("snapshot: verifying " .. path .. ": " .. tostring(failure))
+        end
+        if #bytes == 0 then
+            local after = filesystem.status(fd)
+            if after == nil or count ~= info.size or after.size ~= count or after.modified ~= info.modified then
+                error("snapshot: " .. path .. " changed during verification")
+            end
+
+            return count, hash:digest()
+        end
+        local ok, problem = hash:write(bytes)
+        if not ok then
+            error("snapshot: hashing " .. path .. ": " .. tostring(problem))
+        end
+        count = count + #bytes
+    end
+end
+
+local function fingerprintPath(path: string): (integer, string)
+    local info = filesystem.info(path, true)
+    if info == nil or info.kind ~= "file" then
+        error("snapshot: verifying " .. path .. ": expected a regular file")
+    end
+    local owner, why = descriptors.open(path, descriptors.READING)
+    if owner == nil then
+        error("snapshot: verifying " .. path .. ": " .. tostring(why))
+    end
+
+    return fingerprint(descriptors.value(owner), path)
+end
+
+export function checkpointFiles(): FileCheckpoint
+    local saved: {SavedFile} = {}
+    local rules: {[string]: Strategy} = {}
+    for path, strategy in pairs(strategies) do
+        rules[path] = strategy
+    end
+    for handle, cursor in pairs(cursors) do
+        local path = cursor.systemPath
+        local strategy: string = strategies[path] or (cursor.mode == "r" and "verify" or writable or "refuse")
+        if strategy == "refuse" then
+            error(
+                "snapshot: "
+                .. path
+                .. " (mode "
+                .. cursor.mode
+                .. ") has a refuse strategy; close it or set snapshot.fileStrategy"
+            )
+        end
+        local size: integer?
+        local digest: string?
+        if strategy == "verify" then
+            if assert(MODES[cursor.mode]) & descriptors.READING == 0 then
+                size, digest = fingerprintPath(path)
+            else
+                -- The logical cursor remains where the user left it, even
+                -- if hashing the descriptor raises part way through.
+                cursor.needsSeek = true
+                if files.seek(cursor.descriptor, 0, files.FROMSTART).code ~= 0 then
+                    error("snapshot: verifying " .. path .. ": cannot seek to the start")
+                end
+                size, digest = fingerprint(cursor.descriptor, path)
+            end
+        end
+        saved[
+            #saved + 1
+        ] = {
+            handle = handle,
+            path = path,
+            mode = cursor.mode,
+            position = cursor.position,
+            strategy = strategy as Strategy,
+            size = size,
+            digest = digest
+        }
+    end
+    table.sort(saved, function(left: SavedFile, right: SavedFile): boolean
+        return left.handle < right.handle
+    end)
+
+    return {nextHandle = nextHandle, rules = rules, writable = writable, files = saved}
+end
+
+local function checkpointNumber(value: any, first: integer, last: integer): boolean
+    return type(value) == "number" and value % 1 == 0 and value >= first and value <= last
+end
+
+local function openCheckpoint(file: SavedFile, merged: {[integer]: FileCursor}, pending: {[integer]: FileCursor}): nil
+    local flags = assert(MODES[file.mode]) & ~(descriptors.CREATING | descriptors.TRUNCATING)
+    local named = filesystem.info(file.path, true)
+    if named == nil or named.kind ~= "file" then
+        error("snapshot: restoring " .. file.path .. ": expected a regular file")
+    end
+    local owner, why = descriptors.open(file.path, flags)
+    if owner == nil then
+        error("snapshot: restoring " .. file.path .. ": " .. tostring(why))
+    end
+    local fd = descriptors.value(owner)
+    local info = filesystem.status(fd)
+    if info == nil or info.kind ~= "file" then
+        error("snapshot: restoring " .. file.path .. ": expected a regular file")
+    end
+    if file.strategy == "verify" then
+        local size: integer
+        local digest: string
+        if flags & descriptors.READING ~= 0 then
+            size, digest = fingerprint(fd, file.path)
+        else
+            size, digest = fingerprintPath(file.path)
+        end
+        if size ~= file.size or digest ~= file.digest then
+            error("snapshot: restoring " .. file.path .. ": its contents changed since the capture")
+        end
+    end
+    local at = files.seek(fd, file.position, files.FROMSTART)
+    if at.code ~= 0 or at.value ~= file.position then
+        error("snapshot: restoring " .. file.path .. ": cannot reach the saved cursor")
+    end
+    local restored = FileCursor(
+        descriptor = -1,
+        systemPath = file.path,
+        mode = file.mode,
+        position = file.position,
+        appending = flags & descriptors.APPENDING ~= 0,
+        needsSeek = false
+    )
+    pending[file.handle] = restored
+    merged[file.handle] = restored
+    restored.descriptor = descriptors.take(owner)
+end
+
+-- The candidate acquires every descriptor before the live handle table is
+-- published. A failed verification or open releases every staged owner.
+export function restoreFiles(saved: FileCheckpoint): nil
+    assert(
+        type(saved) == "table"
+        and checkpointNumber(saved.nextHandle, 1, MAX_EXACT_INTEGER)
+        and type(saved.rules) == "table"
+        and type(saved.files) == "table"
+        and (saved.writable == nil or validStrategy(saved.writable)),
+        "snapshot: invalid file checkpoint"
+    )
+    local rules: {[string]: Strategy} = {}
+    for path, strategy in pairs(saved.rules) do
+        assert(
+            type(path) == "string" and path ~= "" and not path:find("\0", 1, true) and validStrategy(strategy),
+            "snapshot: invalid file checkpoint rule"
+        )
+        rules[path] = strategy
+    end
+    local merged: {[integer]: FileCursor} = {}
+    for handle, cursor in pairs(cursors) do
+        merged[handle] = cursor
+    end
+    local pending: {[integer]: FileCursor} = {}
+    local ok, failure = pcall(function(): nil
+        for _, file in ipairs(saved.files) do
+            assert(
+                type(file) == "table"
+                and checkpointNumber(file.handle, 1, saved.nextHandle - 1)
+                and merged[file.handle] == nil
+                and type(file.mode) == "string"
+                and MODES[file.mode] ~= nil
+                and type(file.path) == "string"
+                and file.path ~= ""
+                and not file.path:find("\0", 1, true)
+                and checkpointNumber(file.position, 0, MAX_EXACT_INTEGER)
+                and (
+                    file.strategy == "reopen"
+                    or (
+                        file.strategy == "verify"
+                        and checkpointNumber(file.size, 0, MAX_EXACT_INTEGER)
+                        and type(file.digest) == "string"
+                        and #(file.digest as string) == 32
+                    )
+                ),
+                "snapshot: invalid saved file"
+            )
+            openCheckpoint(file, merged, pending)
+        end
+    end)
+    if not ok then
+        for _, cursor in pairs(pending) do
+            if cursor.descriptor >= 0 then
+                calls.close(cursor.descriptor)
+            end
+        end
+        error(failure, 0)
+    end
+    cursors = merged
+    strategies = rules
+    writable = saved.writable
+    if nextHandle < saved.nextHandle then
+        nextHandle = saved.nextHandle
     end
 end
 

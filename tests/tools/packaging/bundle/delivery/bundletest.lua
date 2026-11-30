@@ -407,6 +407,80 @@ function M.runDurableSnapshotHooksReplayLoadedCodeInTheScratchInstance()
     os.execute("rm -rf '" .. dir .. "'")
 end
 
+function M.aFileCheckpointReopensWithoutTruncatingAndRefusesChangedContents()
+    local dir = snapshotProject(
+        [[
+module nupp.internal.snapshotapp
+local snapshot = require("nupp.snapshot")
+local files = require("nupp.vm.files")
+
+local checkpoint = io.open("files.bin", "rb")
+if checkpoint == nil then
+    local writable = assert(files.open("writes.txt", "w+"))
+    assert(files.fileWrite(writable, "original writer") == 15)
+    assert(files.fileSeek(writable, 3, "set") == 3)
+    local plain = assert(io.open("verified.txt", "wb"))
+    plain:write("abcdef")
+    plain:close()
+    local readable = assert(files.open("verified.txt", "r"))
+    assert(files.fileRead(readable, 3) == "abc")
+    local ok, why = pcall(files.checkpointFiles)
+    assert(not ok and tostring(why):find("refuse strategy", 1, true))
+    snapshot.fileStrategy("writes.txt", "reopen")
+    snapshot.fileStrategy("future.txt", "verify")
+    local state = files.checkpointFiles()
+    local data = assert(io.open("files.bin", "wb"))
+    data:write(snapshot.saveData(state))
+    data:close()
+    files.fileClose(readable)
+    files.fileClose(writable)
+    local later = assert(files.open("verified.txt", "r"))
+    assert(later > readable)
+    files.fileClose(later)
+    print("captured native files")
+else
+    local bytes = checkpoint:read("*a") as string
+    checkpoint:close()
+    local state = snapshot.loadData(bytes)
+    local ok, why = pcall(files.restoreFiles, state)
+    if not ok then
+        assert(tostring(why):find("contents changed since the capture", 1, true))
+        assert(files.filePosition(1) == nil)
+        local opened = assert(files.open("writes.txt", "r"))
+        assert(opened == 1 and files.fileRead(opened, 15) == "original writer")
+        files.fileClose(opened)
+        print("refused changed file")
+    else
+        assert(files.filePosition(1) == 3 and files.fileSize(1) == 15)
+        assert(files.fileRead(1, 12) == "ginal writer")
+        assert(files.fileRead(2, 3) == "def")
+        local recaptured = files.checkpointFiles()
+        local number = 0
+        for _ in pairs(recaptured.rules) do
+            number = number + 1
+        end
+        assert(number == 2 and recaptured.nextHandle == state.nextHandle)
+        files.fileClose(1)
+        files.fileClose(2)
+        print("restored native files")
+    end
+end
+]]
+    )
+    local built, builtOk = run(dir, "'" .. NUPP .. "' build")
+    assert(builtOk, "the file checkpoint binary builds: " .. built)
+    local saved, savedOk = run(dir, EXECUTABLE)
+    assert(savedOk and saved == "captured native files\n", saved)
+    local restored, restoredOk = run(dir, EXECUTABLE)
+    assert(restoredOk and restored == "restored native files\n", restored)
+    local changed = assert(io.open(dir .. "/verified.txt", "wb"))
+    changed:write("uvwxzy")
+    changed:close()
+    local refused, refusedOk = run(dir, EXECUTABLE)
+    assert(refusedOk and refused == "refused changed file\n", refused)
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
 function M.runSnapshotsRestoreLoadedClosuresOnlyWithTheSameCode()
     local dir = snapshotProject()
     local command = "'" .. NUPP .. "' run " .. SNAPSHOT_PATH
