@@ -27,6 +27,7 @@ local record Lane
     sender: any
     receiver: any
     worker: integer
+    pending: boolean = false
 end
 
 local record State
@@ -68,9 +69,7 @@ local function receive(receiver: any): any
     return message
 end
 
-local function ask(lane: Lane, command: any): any
-    lane.sender:send(command)
-    local reply = receive(lane.receiver)
+local function answer(reply: any): any
     if not reply.ok then
         error(reply.value, 0)
     end
@@ -78,10 +77,29 @@ local function ask(lane: Lane, command: any): any
     return reply.value
 end
 
+local function ask(lane: Lane, command: any): any
+    lane.sender:send(command)
+
+    return answer(receive(lane.receiver))
+end
+
+-- A pending step owns the next reply. A boundary command waits for it and
+-- retains its event so the supervisor can still poll it afterwards.
+local function settle(state: State, lane: Lane): nil
+    if lane.pending then
+        lane.pending = false
+        state.event = answer(receive(lane.receiver)) as Event
+    end
+end
+
 local function exchange(state: State, command: any): any
     local lane = active(state)
     state.exchanging = true
-    local ok, reply = pcall(ask, lane, command)
+    local ok, reply = pcall(function(): any
+        settle(state, lane)
+
+        return ask(lane, command)
+    end)
     state.exchanging = false
     if not ok then
         error(reply, 0)
@@ -91,7 +109,13 @@ local function exchange(state: State, command: any): any
 end
 
 local function retire(lane: Lane): string?
-    local ok, reason = pcall(ask, lane, {kind = "close"})
+    local ok, reason = pcall(function(): nil
+        if lane.pending then
+            lane.pending = false
+            local _ = receive(lane.receiver)
+        end
+        local _ = ask(lane, {kind = "close"})
+    end)
     if not ok then
         lanes.cancel(lane.worker)
     end
@@ -163,15 +187,30 @@ end
 function Game.step(borrows self, generation: string, now: number): nil
     local state = self._state
     assert(generation == token(state), "retired VM routing generation")
-    state.event = exchange(state, {kind = "step", now = now}) as Event
+    local lane = active(state)
+    if lane.pending or state.event ~= nil then
+        return
+    end
+    local status = lane.sender:trysend({kind = "step", now = now})
+    assert(status == "sent", "supervised core instance could not start a step")
+    lane.pending = true
 end
 
 function Game.poll(borrows self, generation: string): (string?, string?)
     local state = self._state
     assert(generation == token(state), "retired VM routing generation")
-    local _ = active(state)
+    local lane = active(state)
     local event = state.event
-    state.event = nil
+    if event ~= nil then
+        state.event = nil
+    elseif lane.pending then
+        local status, message = lane.receiver:tryreceive()
+        if status ~= "empty" then
+            lane.pending = false
+            assert(status == "value", "supervised core instance ended without a reply")
+            event = answer(message) as Event
+        end
+    end
     if event == nil then
         return nil, nil
     end
@@ -191,10 +230,14 @@ end
 
 function Game.prepareRestore(borrows self, checkpoint: string): affine(PreparedVm)
     local state = self._state
-    local _ = active(state)
+    local lane = active(state)
     local prepared: affine(PreparedVm) = PreparedVm(_state = state)
     state.exchanging = true
-    local ok, staged = pcall(candidate, checkpoint)
+    local ok, staged = pcall(function(): Lane
+        settle(state, lane)
+
+        return candidate(checkpoint)
+    end)
     state.exchanging = false
     if not ok then
         error(staged, 0)

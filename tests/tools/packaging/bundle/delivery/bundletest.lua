@@ -555,6 +555,7 @@ function M.supervisedCoreReplacesAndForksAProgressingGame()
 module nupp.internal.snapshotapp
 local vm = require("nupp.vm")
 local snapshot = require("nupp.snapshot")
+local clock = require("nupp.vm.clock")
 
 local function counter(start: integer): integer
     local total = start
@@ -565,12 +566,15 @@ local function counter(start: integer): integer
 end
 
 local function finish(turn: function(): (string?, string?)): integer
-    for _ = 1, 200 do
+    for _ = 1, 2000 do
         local status, payload = turn()
         if status == "done" then
             return snapshot.loadData(payload as string) as integer
         end
-        assert(status == "active", status)
+        assert(status == nil or status == "active", status)
+        if status == nil then
+            clock.sleep(1)
+        end
     end
     error("the game did not finish")
 end
@@ -579,8 +583,10 @@ do
     local game = vm.spawn(counter, 40)
     local original = game:generation()
     game:step(original, 0)
-    assert(game:poll(original) == "active")
+    game:step(original, 0)
     local checkpoint = game:capture()
+    assert(game:poll(original) == "active")
+    assert(game:poll(original) == nil)
     do
         local fork = game:fork(checkpoint)
         local forkToken = fork:generation()
@@ -631,6 +637,7 @@ function M.supervisedCoreReopensAFileWhenReplacingItsGame()
 module nupp.internal.snapshotapp
 local vm = require("nupp.vm")
 local snapshot = require("nupp.snapshot")
+local clock = require("nupp.vm.clock")
 
 local function openAsset(path: string): (integer, string)
     local files = require("nupp.vm.files")
@@ -661,9 +668,21 @@ local function write(text: string): nil
     file:close()
 end
 
-local function finish(turn: function(): (string?, string?)): string
+local function awaitSlice(borrows game: any, generation: string): (string, string?)
+    game:step(generation, 0)
+    for _ = 1, 2000 do
+        local status, payload = game:poll(generation)
+        if status ~= nil then
+            return status, payload
+        end
+        clock.sleep(1)
+    end
+    error("the reader did not finish its slice")
+end
+
+local function finish(borrows game: any, generation: string): string
     for _ = 1, 200 do
-        local status, payload = turn()
+        local status, payload = awaitSlice(game, generation)
         if status == "done" then
             return snapshot.loadData(payload as string) as string
         end
@@ -677,22 +696,15 @@ do
     local game = vm.spawn(reader, "asset.txt")
     local original = game:generation()
     for _ = 1, 6 do
-        game:step(original, 0)
-        local status, payload = game:poll(original)
+        local status, payload = awaitSlice(game, original)
         assert(status == "active", payload and tostring(snapshot.loadData(payload)) or status)
     end
     local checkpoint = game:capture()
-    assert(finish(function(): (string?, string?)
-        game:step(original, 0)
-        return game:poll(original)
-    end) == "abcdefgh")
+    assert(finish(game, original) == "abcdefgh")
     local candidate = game:prepareRestore(checkpoint)
     local current, retirement = game:replace(candidate)
     assert(current ~= original and retirement == nil)
-    assert(finish(function(): (string?, string?)
-        game:step(current, 0)
-        return game:poll(current)
-    end) == "abcdefgh")
+    assert(finish(game, current) == "abcdefgh")
     write("abcdWXYZ")
     local accepted, problem = pcall(function(): nil
         local _candidate = game:prepareRestore(checkpoint)
@@ -716,6 +728,7 @@ function M.supervisedCoreRestoresABufferedLuaFile()
 module nupp.internal.snapshotapp
 local vm = require("nupp.vm")
 local snapshot = require("nupp.snapshot")
+local clock = require("nupp.vm.clock")
 
 local function reader(path: string): string
     local file = assert(io.open(path, "rb"))
@@ -738,9 +751,21 @@ local function write(text: string): nil
     file:close()
 end
 
-local function finish(turn: function(): (string?, string?)): string
+local function awaitSlice(borrows game: any, generation: string): (string, string?)
+    game:step(generation, 0)
+    for _ = 1, 2000 do
+        local status, payload = game:poll(generation)
+        if status ~= nil then
+            return status, payload
+        end
+        clock.sleep(1)
+    end
+    error("the reader did not finish its slice")
+end
+
+local function finish(borrows game: any, generation: string): string
     for _ = 1, 200 do
-        local status, payload = turn()
+        local status, payload = awaitSlice(game, generation)
         if status == "done" then
             return snapshot.loadData(payload as string) as string
         end
@@ -754,22 +779,15 @@ do
     local game = vm.spawn(reader, "asset.txt")
     local original = game:generation()
     for _ = 1, 6 do
-        game:step(original, 0)
-        local status, payload = game:poll(original)
+        local status, payload = awaitSlice(game, original)
         assert(status == "active", payload and tostring(snapshot.loadData(payload)) or status)
     end
     local checkpoint = game:capture()
-    assert(finish(function(): (string?, string?)
-        game:step(original, 0)
-        return game:poll(original)
-    end) == "abcdefgh")
+    assert(finish(game, original) == "abcdefgh")
     local candidate = game:prepareRestore(checkpoint)
     local current, retirement = game:replace(candidate)
     assert(current ~= original and retirement == nil)
-    assert(finish(function(): (string?, string?)
-        game:step(current, 0)
-        return game:poll(current)
-    end) == "abcdefgh")
+    assert(finish(game, current) == "abcdefgh")
     write("abcdWXYZ")
     local accepted, problem = pcall(function(): nil
         local _candidate = game:prepareRestore(checkpoint)
