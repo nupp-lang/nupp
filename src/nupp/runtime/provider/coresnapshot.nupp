@@ -190,13 +190,40 @@ local function runHook(name: string, hook: any, value: any): any
     return result
 end
 
-local function recordCodec(policies: any, isolated: boolean?): any
+local CHECKPOINT_RECORD_PREFIX = "declaration:"
+
+local function recordCodec(policies: any, isolated: boolean?, checkpoint: boolean?): any
     local shapes = reflection.snapshotShapes()
     local byOwner, byName = recordPolicies(shapes, policies)
     local schemas: {[any]: codec.RecordSchema} = {}
     local targets: {[any]: any} = {}
 
+    local function nameOf(owner: any): string
+        local policy = byOwner[owner]
+        if policy ~= nil then
+            return policy.name
+        end
+        local shape = shapes[owner]
+        if checkpoint and shape.key ~= nil then
+            return CHECKPOINT_RECORD_PREFIX .. shape.key
+        end
+
+        return shape.name
+    end
+
     local function ownerNamed(name: string): any
+        if checkpoint and name:sub(1, #CHECKPOINT_RECORD_PREFIX) == CHECKPOINT_RECORD_PREFIX then
+            local found: any = nil
+            local key = name:sub(#CHECKPOINT_RECORD_PREFIX + 1)
+            for owner, shape in pairs(shapes) do
+                if shape.key == key then
+                    assert(found == nil, "snapshot: ambiguous record declaration " .. key)
+                    found = owner
+                end
+            end
+
+            return found
+        end
         local owner = byName[name] or namedRecord(shapes, name, nil)
         if owner ~= nil and (byOwner[owner] == nil or byOwner[owner].name == name) then
             return owner
@@ -211,8 +238,7 @@ local function recordCodec(policies: any, isolated: boolean?): any
             return schema
         end
         local shape = shapes[owner]
-        local policy = byOwner[owner]
-        local name = policy ~= nil and policy.name or shape.name
+        local name = nameOf(owner)
         assert(ownerNamed(name) == owner, "snapshot: duplicate record name " .. name)
         local fields: {string} = {}
         local types: {string} = {}
@@ -225,9 +251,8 @@ local function recordCodec(policies: any, isolated: boolean?): any
                     namedRecord(shapes, tag:sub(5), slot.key),
                     "snapshot: unknown record " .. tag:sub(5)
                 )
-                local alias = byOwner[target]
                 referenced[index] = target
-                tag = "rec:" .. (alias ~= nil and alias.name or shapes[target].name)
+                tag = "rec:" .. nameOf(target)
             end
             types[index] = tag
         end
@@ -358,7 +383,7 @@ local function saveGraph(
     copyTableField: (function(any): (any, any))?,
     checkpoint: boolean?
 ): string
-    local record = copyTableField == nil and recordCodec(policies, carried ~= nil) or nil
+    local record = copyTableField == nil and recordCodec(policies, carried ~= nil, checkpoint) or nil
     local byKind = registrations(resources)
 
     return codec.encode(value, false, {
@@ -440,7 +465,7 @@ local function prepareGraph(
     prepareTables: (function(any, {[integer]: any}): nil)?,
     checkpoint: boolean?
 ): (any, {any})
-    local record = recordCodec(policies)
+    local record = recordCodec(policies, nil, checkpoint)
     local expected: any = nil
     if shape ~= nil then
         expected = assert(record.expectedOwner(shape), "snapshot: unknown shape " .. shape)
