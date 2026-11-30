@@ -30,10 +30,8 @@ Values that are not data cross as attachments of the wire form:
 - A channel endpoint crosses only as a worker task's argument, which moves
   it; a channel message or a worker's result holding one is refused.
 
-The endpoints an instance holds and has not moved close when its worker ends
-(`closeinstance`), as the VM's close with the worker that held them. One
-nothing closes, and whose scope never closes, stays open until the process
-ends: the core collects no wrapper into a close.
+An endpoint closes when its wrapper is collected. The endpoints an instance
+still holds close when its worker ends (`closeinstance`).
 ]]
 module nupp.runtime.provider.corechannels
 
@@ -92,9 +90,6 @@ local endpoints: {[any]: any} = setmetatable({}, {__mode = "k"})
 -- The endpoints this instance holds and has neither closed nor moved, by
 -- identity.
 local held: {[integer]: any} = {}
-
-local senderMT = {__index = contract.Sender}
-local receiverMT = {__index = contract.Receiver}
 
 local checkpoint = scheduler.functions["coroutine.checkpoint"] as function(): nil
 
@@ -455,6 +450,16 @@ local function close(value: any): nil
         nupp_channel_close(value.handle)
     end
 end
+
+local function finalize(endpoint: any): nil
+    local value = endpoints[endpoint]
+    if value ~= nil then
+        close(value)
+    end
+end
+
+local senderMT = {__index = contract.Sender, __gc = finalize}
+local receiverMT = {__index = contract.Receiver, __gc = finalize}
 
 wrap = function(owner: any, handle: integer, direction: string): any
     local value = {handle = handle, direction = direction, closed = false, owner = owner}

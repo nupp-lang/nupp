@@ -51,6 +51,34 @@ do
     receiver:close()
 end
 
+-- Without a scope, collection closes each abandoned endpoint.
+do
+    local function abandonedSender(): any
+        local sender, receiver = channels.create({}, 2, 64)
+        assert(sender:trysend("queued") == "sent")
+        return receiver
+    end
+
+    local function abandonedReceiver(): any
+        local sender, receiver = channels.create({}, 2, 64)
+        assert(sender:trysend("queued") == "sent")
+        assert(receiver ~= nil)
+        return sender
+    end
+
+    local receiver = abandonedSender()
+    local sender = abandonedReceiver()
+    collectgarbage()
+    collectgarbage()
+    local kind, value = receiver:tryreceive()
+    assert(kind == "value" and value == "queued")
+    assert(receiver:tryreceive() == "closed")
+    local status, unsent = sender:trysend("unsent")
+    assert(status == "closed" and unsent == "unsent")
+    receiver:close()
+    sender:close()
+end
+
 -- A refused move returns a usable owner; acceptance transfers it exactly once.
 do
     local sender, receiver = channels.create({}, 1, 128)
