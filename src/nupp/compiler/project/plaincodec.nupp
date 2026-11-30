@@ -198,7 +198,9 @@ local type Pending = {
     array: {any}?,
     pairs: {any}?,
     resource: string?,
-    descriptor: string?
+    descriptor: string?,
+    shape: integer?,
+    slots: {any}?
 }
 
 local keyRanks: {[string]: integer} = {number = 1, string = 2, boolean = 3}
@@ -215,11 +217,28 @@ local function keyBefore(left: any, right: any): boolean
     return left < right
 end
 
+export type RecordSchema = {
+    name: string,
+    fields: {string},
+    types: {string},
+    structural: boolean
+}
+
+export type RecordBinding = {
+    owner: table,
+    check: function(any, boolean): nil,
+    afterLoad: (function(any): nil)?
+}
+
 export type Options = {
     strict: boolean,
     checksum: function(string): integer,
     capture: (function(any): (string?, string?))?,
-    restore: (function(any, string, string): nil)?
+    restore: (function(any, string, string): nil)?,
+    recordSchema: (function(any): RecordSchema?)?,
+    captureSlots: (function(any, RecordSchema): {any})?,
+    bindRecord: (function(RecordSchema): RecordBinding)?,
+    checkRoot: (function(any): nil)?
 }
 
 --- Encodes plain `value` in the VM's plain graph format.
@@ -234,6 +253,10 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
     -- by identity.
     local keyed: {[string]: boolean} = {}
     local frameKind = PLAIN_GRAPH
+    local schemas: {RecordSchema} = {}
+    local shapeIds: {[any]: integer} = {}
+    local recordSchema = options and options.recordSchema
+    local captureSlots = options and options.captureSlots
 
     local function discover(item: any): nil
         if immediateBits(item) ~= nil or ids[item] ~= nil then
@@ -258,10 +281,23 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
                 frameKind = LEGACY_GRAPH
             end
         end
+        local shape: integer? = nil
         if objectKind == KIND_TABLE and options ~= nil and options.strict and getmetatable(item) ~= nil then
-            error("plain data cannot contain records, resources, or metatables", 0)
+            local schema = recordSchema ~= nil and recordSchema(item) or nil
+            if schema == nil then
+                error("plain data cannot contain records, resources, or metatables", 0)
+            end
+            shape = shapeIds[schema]
+            if shape == nil then
+                shape = #schemas
+                schemas[shape + 1] = schema
+                shapeIds[schema] = shape
+            end
+            objectKind, frameKind = KIND_RECORD, LEGACY_GRAPH
         end
-        objects[#objects + 1] = {kind = objectKind, value = item, resource = resource, descriptor = descriptor}
+        objects[
+            #objects + 1
+        ] = {kind = objectKind, value = item, resource = resource, descriptor = descriptor, shape = shape}
         ids[item] = #objects - 1
     end
 
@@ -269,7 +305,18 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
     local index: integer = 1
     while index <= #objects do
         local pending = objects[index]
-        if pending.kind == KIND_TABLE then
+        if pending.kind == KIND_TABLE or pending.kind == KIND_RECORD then
+            local slotNames: {[any]: boolean}? = nil
+            if pending.kind == KIND_RECORD then
+                local schema = schemas[(pending.shape as integer) + 1]
+                local slots = assert(captureSlots)(pending.value, schema)
+                slotNames = {}
+                for index, name in ipairs(schema.fields) do
+                    slotNames[name] = true
+                    discover(slots[index])
+                end
+                pending.slots = slots
+            end
             local tableValue = pending.value as {[any]: any}
             -- The sequence goes in the array part, where the VM's length and
             -- index reads look first; everything else is a pair.
@@ -284,7 +331,9 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             local sorted: {any}? = ordered and {} or nil
             local key, item = next(tableValue)
             while key ~= nil do
-                if not (math.type(key) == "integer" and (key as integer) >= 1 and (key as integer) <= length) then
+                if (slotNames == nil or not slotNames[key])
+                    and not (math.type(key) == "integer" and (key as integer) >= 1 and (key as integer) <= length)
+                then
                     if sorted == nil then
                         list[#list + 1] = key
                         list[#list + 1] = item
@@ -345,9 +394,23 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
         end
     end
 
-    -- No code, no digest, no schemas: plain tables need none.
+    local function text(value: string): nil
+        put(u32bytes(#value))
+        put(value)
+    end
+
+    -- The graph carries declaration layouts and no executable code.
     put(string.rep("\0", 1 + CODE_DIGEST_BYTES))
-    put(u32bytes(0))
+    put(u32bytes(#schemas))
+    for _, schema in ipairs(schemas) do
+        text(schema.name)
+        put(string.char(schema.structural and 1 or 0))
+        put(u32bytes(#schema.fields))
+        for index, field in ipairs(schema.fields) do
+            text(field)
+            text(schema.types[index])
+        end
+    end
     refs({value}, 1)
     put(u32bytes(#objects))
     for _, pending in ipairs(objects) do
@@ -363,13 +426,17 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             refs(array, #array)
             refs(list, #list)
             ref(nil)
+        elseif pending.kind == KIND_RECORD then
+            local shape = pending.shape as integer
+            local array = pending.array as {any}
+            local list = pending.pairs as {any}
+            put(u32bytes(shape))
+            refs(pending.slots as {any}, #schemas[shape + 1].fields)
+            refs(array, #array)
+            refs(list, #list)
         elseif pending.kind == KIND_RESOURCE then
-            local resource = pending.resource as string
-            local descriptor = pending.descriptor as string
-            put(u32bytes(#resource))
-            put(resource)
-            put(u32bytes(#descriptor))
-            put(descriptor)
+            text(pending.resource as string)
+            text(pending.descriptor as string)
         else
             put(string.char(0))
             put(u64bytes(pending.value as uint64))
@@ -406,12 +473,6 @@ local type Ref = {
     bits: uint64?
 }
 
--- A structural record's declaration: its field names, in slot order.
-local type Schema = {
-    fields: {string},
-    structural: boolean
-}
-
 --- Decodes `bytes`, which `encode` or the VM's plain codec wrote, into plain
 --- tables and scalars.
 --- @raises string when the bytes are not an intact plain graph.
@@ -419,6 +480,7 @@ export function decode(bytes: string, options: Options?): any
     local kind = string.byte(bytes, #MAGIC + 1)
     local legacy = options ~= nil and options.strict and kind == LEGACY_GRAPH
     local restore = options and options.restore
+    local bindRecord = options and options.bindRecord
     if #bytes < FRAME_HEADER or bytes:sub(1, #MAGIC) ~= MAGIC or (kind ~= PLAIN_GRAPH and not legacy) then
         error("unsupported persistence version or kind", 0)
     end
@@ -493,22 +555,23 @@ export function decode(bytes: string, options: Options?): any
         error("plain data must contain one non-executable root", 0)
     end
     take(CODE_DIGEST_BYTES)
-    local schemas: {Schema} = {}
+    local schemas: {RecordSchema} = {}
     for i = 1, count() do
         if kind == PLAIN_GRAPH then
             u32()
         end
-        text()
+        local name = text()
         local structural = byte()
         if structural > 1 then
             error("invalid structural flag", 0)
         end
         local fields: {string} = {}
+        local types: {string} = {}
         for f = 1, count() do
             fields[f] = text()
-            text()
+            types[f] = text()
         end
-        schemas[i] = {fields = fields, structural = structural == 1}
+        schemas[i] = {name = name, fields = fields, types = types, structural = structural == 1}
     end
     local roots = refs()
     if #roots ~= 1 then
@@ -536,7 +599,7 @@ export function decode(bytes: string, options: Options?): any
             if schema == nil then
                 error("unknown shape in plain data", 0)
             end
-            if not schema.structural then
+            if not schema.structural and (not legacy or bindRecord == nil) then
                 error("plain data with a nominal record has no table form here", 0)
             end
             nodes[i] = {kind = kind, shape = shape, slots = refs(), array = refs(), pairs = refs()}
@@ -561,6 +624,11 @@ export function decode(bytes: string, options: Options?): any
 
     -- Scalars first, tables after: a table's edges may point anywhere.
     local values: {[integer]: any} = {}
+    local bindings: {[integer]: RecordBinding} = {}
+    local records: {{
+        value: any,
+        binding: RecordBinding
+    }} = {}
 
     local function resolve(item: Ref): any
         if item.object == nil then
@@ -581,6 +649,19 @@ export function decode(bytes: string, options: Options?): any
             values[i] = node.integer
         elseif node.kind == KIND_TABLE or node.kind == KIND_RECORD or node.kind == KIND_RESOURCE then
             values[i] = {}
+            if node.kind == KIND_RECORD then
+                local shape = (node.shape as integer) + 1
+                local schema = schemas[shape]
+                if not schema.structural and bindRecord ~= nil then
+                    local binding = bindings[shape]
+                    if binding == nil then
+                        binding = bindRecord(schema)
+                        bindings[shape] = binding
+                    end
+                    setmetatable(values[i], binding.owner)
+                    records[#records + 1] = {value = values[i], binding = binding}
+                end
+            end
         end
     end
     for i, node in ipairs(nodes) do
@@ -601,42 +682,71 @@ export function decode(bytes: string, options: Options?): any
         if key == nil or key ~= key then
             error("plain data has an invalid table key", 0)
         end
-        target[key] = item
+        rawset(target, key, item)
     end
 
     for i, node in ipairs(nodes) do
         if node.kind == KIND_TABLE or node.kind == KIND_RECORD then
             local target = values[i] as {[any]: any}
+            local protected: {[string]: boolean}? = nil
             if node.kind == KIND_RECORD then
-                local fields = schemas[(node.shape as integer) + 1].fields
+                local shape = (node.shape as integer) + 1
+                local fields = schemas[shape].fields
+                if bindings[shape] ~= nil then
+                    protected = {}
+                end
                 local slots = node.slots as {Ref}
                 if #slots ~= #fields then
                     error("record slots do not match their shape", 0)
                 end
                 for f, name in ipairs(fields) do
-                    target[name] = resolve(slots[f])
+                    rawset(target, name, resolve(slots[f]))
+                    if protected ~= nil then
+                        protected[name] = true
+                    end
                 end
             end
             for index, item in ipairs(node.array as {Ref}) do
-                target[index] = resolve(item)
+                rawset(target, index, resolve(item))
             end
             local list = node.pairs as {Ref}
             if #list % 2 ~= 0 then
                 error("unpaired table entry", 0)
             end
             for p = 1, #list, 2 do
-                store(target, resolve(list[p]), resolve(list[p + 1]))
+                local key = resolve(list[p])
+                if protected ~= nil and protected[key] then
+                    error("extra record field duplicates a slot", 0)
+                end
+                store(target, key, resolve(list[p + 1]))
             end
         end
     end
 
     local root = resolve(roots[1])
+    local checkRoot = options and options.checkRoot
+    if checkRoot ~= nil then
+        checkRoot(root)
+    end
+    for _, record in ipairs(records) do
+        record.binding.check(record.value, true)
+    end
     if restore ~= nil then
         for i, node in ipairs(nodes) do
             if node.kind == KIND_RESOURCE then
                 restore(values[i], node.resource as string, node.text as string)
             end
         end
+    end
+
+    for _, record in ipairs(records) do
+        local afterLoad = record.binding.afterLoad
+        if afterLoad ~= nil then
+            afterLoad(record.value)
+        end
+    end
+    for _, record in ipairs(records) do
+        record.binding.check(record.value, false)
     end
 
     return root

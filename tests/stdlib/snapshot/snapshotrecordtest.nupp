@@ -1,0 +1,149 @@
+local snapshot = require("nupp.snapshot")
+local M = {}
+
+cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"nuppzlib"
+
+local record Voice
+    name: string
+
+    function label(self): string
+        return "voice " .. self.name
+    end
+end
+
+local record Track
+    voice: Voice
+    loop: any
+    gain: number
+    cache: string
+    bus: any
+end
+
+local function fails(mention: string, body: function(): nil): nil
+    local ok, problem = pcall(body)
+    assert(not ok and tostring(problem):find(mention, 1, true), tostring(problem))
+end
+
+function M.recordGraphsKeepMethodsTypedReferencesAndCycles(): nil
+    local voice = Voice(name = "alto")
+    local track = Track(voice = voice, loop = nil, gain = 3, cache = "old", bus = nil)
+    track.loop = {track, voice, [voice] = track}
+    local options: snapshot.Options = {shape = "Track"}
+    local bytes = snapshot.save(track)
+    local copy = snapshot.load(bytes, options)
+    assert(getmetatable(copy) == getmetatable(track))
+    assert(copy ~= track and copy.voice ~= voice and copy.voice:label() == "voice alto")
+    assert(copy.loop[1] == copy and copy.loop[2] == copy.voice and copy.loop[copy.voice] == copy)
+    fails("nominal record", function(): nil
+        snapshot.loadData(bytes)
+    end)
+    fails("records", function(): nil
+        snapshot.saveData(track)
+    end)
+    fails("requested type", function(): nil
+        snapshot.load(bytes, {shape = "Voice"})
+    end)
+end
+
+function M.policiesRestoreTransientFieldsAfterResources(): nil
+    local bus = {}
+    snapshot.track(bus, "test.bus")
+    local track = Track(voice = Voice(name = "alto"), loop = nil, gain = 3, cache = "old", bus = bus)
+    local before, after, discarded = 0, 0, 0
+    local options: snapshot.Options = {
+        shape = "Track",
+        policies = {
+            {shape = track.voice, name = "test.Voice.v1"},
+            {
+                shape = track,
+                name = "test.Track.v1",
+                transient = {"cache"},
+                beforeSave = function(value: any): nil
+                    before = before + 1
+                    value.gain = 4
+                end,
+                afterLoad = function(value: any): nil
+                    after = after + 1
+                    assert(rawget(value, "cache") == nil)
+                    assert(value.bus.descriptor == "bus")
+                    value.cache = tostring(value.gain)
+                end
+            }
+        },
+        resources = {
+            {
+                kind = "test.bus",
+                capture = function(_: any): string
+                    return "bus"
+                end,
+                restore = function(value: any, descriptor: string): nil
+                    value.descriptor = descriptor
+                end,
+                discard = function(_: any): nil
+                    discarded = discarded + 1
+                end
+            }
+        }
+    }
+    local bytes = snapshot.save(track, options)
+    assert(before == 1 and after == 0 and track.cache == "old")
+    do
+        local prepared = snapshot.prepare(bytes, options)
+        local value = prepared:value()
+        assert(value.gain == 4 and value.cache == "4" and value.voice:label() == "voice alto")
+        prepared:close()
+    end
+    assert(after == 1 and discarded == 1)
+    local policies = assert(options.policies)
+    policies[2].afterLoad = function(_: any): nil
+        error("record hook failed")
+    end
+    fails("record hook failed", function(): nil
+        snapshot.load(bytes, options)
+    end)
+    assert(discarded == 2)
+end
+
+function M.invalidSlotsFailBeforeAnyRestore(): nil
+    local resource = {}
+    snapshot.track(resource, "test.bus")
+    local resources: {snapshot.Resource} = {
+        {
+            kind = "test.bus",
+            capture = function(_: any): string
+                return "bus"
+            end,
+            restore = function(_: any, _descriptor: string): nil
+            end
+        }
+    }
+    local original = snapshot.save({resource, Voice(name = "alto")}, {resources = resources})
+    local payload = original:sub(22)
+    -- Change the four-byte string object to an integer of the same wire length.
+    local stringNode = string.char(1, 0, 4, 0, 0, 0) .. "alto"
+    local at = assert(payload:find(stringNode, 1, true))
+    local integerNode = string.char(12, 0, 42, 0, 0, 0, 0, 0, 0, 0)
+    payload = payload:sub(1, at - 1) .. integerNode .. payload:sub(at + #stringNode)
+    local crc = crc32_z(0ULL, payload, #payload as uint64) as integer
+    local checksum = string.char(crc & 255, (crc >> 8) & 255, (crc >> 16) & 255, (crc >> 24) & 255)
+    local bytes = original:sub(1, 17) .. checksum .. payload
+    local restored = false
+    fails("invalid typed field Voice.name", function(): nil
+        snapshot.load(bytes, {
+            resources = {
+                {
+                    kind = "test.bus",
+                    capture = function(_: any): string
+                        return ""
+                    end,
+                    restore = function(_: any, _descriptor: string): nil
+                        restored = true
+                    end
+                }
+            }
+        })
+    end)
+    assert(not restored)
+end
+
+return M

@@ -952,6 +952,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         end
     end
     need(p.entry ~= nil, "entry module is missing")
+    p.snapshotRecords = p.chunk or moduleNames[graph.coremodule("nupp.vm.snapshot")] ~= nil
     -- A program that can start workers outlines the sendable literals of the
     -- modules it compiles, so a worker's instance can call them.
     -- Its exported records publish the addresses a copy of an instance

@@ -259,6 +259,7 @@ export function prepare(p: any, node: any, owner: any, reference: any): any
         target = selected,
         call = ownedcallables.factoryCall(selected, cst.firstToken(node)),
         witnesses = {},
+        snapshot = p.snapshotRecords,
         reflected = p.reflected[node] or node.resolvedType.runtimeReflectionNeeded,
     }
     if p.localRecordFactory then
@@ -457,6 +458,52 @@ local function fieldKind(declared: any): integer?
     return type(declared) == "table" and FIELD_KINDS[declared.tag as string] or nil
 end
 
+-- The slot order and scalar tags used by the original graph format.
+local function snapshotSlots(node: any): {any}
+    local nominal = node.resolvedType
+    local fields: {string} = {}
+    local seen: {[string]: boolean} = {}
+    for _, entry in ipairs(node.entries) do
+        if entry.kind == "fieldDecl" then
+            fields[#fields + 1] = entry.name.text
+            seen[entry.name.text] = true
+        elseif entry.kind == "inlineMethod" then
+            seen[entry.name.text] = true
+        end
+    end
+    local inherited: {string} = {}
+    for name, declared in pairs(nominal.byname or {}) do
+        local tag = declared.tag
+        if type(name) == "string"
+            and not seen[name]
+            and tag ~= "any"
+            and tag ~= "unknown"
+            and tag ~= "nil"
+            and not (tag == "union" and declared.hasNil)
+        then
+            inherited[#inherited + 1] = name
+        end
+    end
+    table.sort(inherited)
+    for _, name in ipairs(inherited) do
+        fields[#fields + 1] = name
+    end
+    local slots: {any} = {}
+    for _, name in ipairs(fields) do
+        local declared = nominal.byname[name]
+        local kind = fieldKind(declared)
+        local tag = kind == 1 and "num" or kind == 2 and "bool" or kind == 3 and "str" or "any"
+        local key: string? = nil
+        if declared ~= nil and declared.tag == "nominal" and declared.declKind == "record" then
+            tag = "rec:" .. (declared.name:match("([%w_]+)$") or declared.name)
+            key = declared.declarationKey
+        end
+        slots[#slots + 1] = {name = name, tag = tag, key = key}
+    end
+
+    return slots
+end
+
 local function spec(plan: any): any
     local node = plan.node
     local nominal = node.resolvedType
@@ -466,6 +513,11 @@ local function spec(plan: any): any
     end
     if plan.reflected then
         data.appendReflection(made, nominal)
+    end
+    if plan.snapshot then
+        made.snapshotName = node.name.text
+        made.snapshotSlots = snapshotSlots(node)
+        made.snapshotKey = nominal.declarationKey
     end
     for position, field in ipairs(nominal.fieldOrder or {}) do
         local declared = nominal.byname and nominal.byname[field]

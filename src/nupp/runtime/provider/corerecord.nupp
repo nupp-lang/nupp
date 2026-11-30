@@ -119,7 +119,12 @@ local function typeFields(owner: any, spec: any): nil
 end
 
 export function create(owner: any, spec: any): any
-    require("nupp.runtime.provider.corereflection").attach(owner, spec, reflectionNamespace)
+    local reflection = require("nupp.runtime.provider.corereflection")
+    if spec.snapshotName ~= nil then
+        local shapes = reflection.snapshotShapes(reflection.namespace())
+        shapes[owner] = {name = spec.snapshotName, slots = spec.snapshotSlots, key = spec.snapshotKey}
+    end
+    reflection.attach(owner, spec, reflectionNamespace)
     publish(owner, spec)
     typeFields(owner, spec)
 

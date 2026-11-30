@@ -43,6 +43,17 @@ export function namespaceThrough(loader: any): any
     return globalNamespace(globals)
 end
 
+-- Snapshot schemas for record factories in this program, including chunks.
+export function snapshotShapes(space: any): {[any]: any}
+    local shapes = rawget(space, "__snapshotShapes")
+    if shapes == nil then
+        shapes = setmetatable({}, {__mode = "k"})
+        rawset(space, "__snapshotShapes", shapes)
+    end
+
+    return shapes
+end
+
 -- Gives declaration table `owner` the blueprint `spec` carries, whole or in
 -- encoded chunks, and its `reflect` member, which answers its descriptor as
 -- the VM's witness registration gives it one (typewitness), unless the

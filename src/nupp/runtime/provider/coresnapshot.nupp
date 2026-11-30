@@ -1,6 +1,7 @@
 module nupp.runtime.provider.coresnapshot
 
 local codec = require("nupp.compiler.project.plaincodec")
+local reflection = require("nupp.runtime.provider.corereflection")
 local tracked = setmetatable({}, {__mode = "k"}) as {[any]: string}
 
 cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"nuppzlib"
@@ -57,13 +58,180 @@ local function registrations(resources: any): {[string]: any}
     return byKind
 end
 
+local primitive: {[string]: string} = {num = "number", str = "string", bool = "boolean"}
+
+local function namedRecord(shapes: {[any]: any}, name: string, key: string?): any
+    local found: any = nil
+    for owner, shape in pairs(shapes) do
+        if shape.name == name and (key == nil or shape.key == key) then
+            assert(found == nil, "snapshot: ambiguous record " .. name)
+            found = owner
+        end
+    end
+
+    return found
+end
+
+local function recordPolicies(shapes: {[any]: any}, policies: any): ({[any]: any}, {[string]: any})
+    local byOwner: {[any]: any} = {}
+    local byName: {[string]: any} = {}
+    assert(policies == nil or type(policies) == "table", "snapshot: policies must be a list")
+    for _, policy in ipairs(policies or {}) do
+        assert(type(policy) == "table", "snapshot: a record policy must be a table")
+        local example = policy.shape
+        local owner = type(example) == "string" and namedRecord(shapes, example, nil)
+            or type(example) == "table" and getmetatable(example)
+        local shape = shapes[owner]
+        assert(shape ~= nil, "snapshot: unknown policy shape")
+        local name = policy.name == nil and shape.name or policy.name
+        assert(type(name) == "string" and utf8.len(name) ~= nil, "snapshot: a record name must be UTF-8 text")
+        assert(byOwner[owner] == nil and byName[name] == nil, "snapshot: duplicate policy for " .. name)
+        local before, after = policy.beforeSave, policy.afterLoad
+        assert(before == nil or type(before) == "function", "snapshot: beforeSave must be a function")
+        assert(after == nil or type(after) == "function", "snapshot: afterLoad must be a function")
+        local transient: {[string]: boolean} = {}
+        assert(policy.transient == nil or type(policy.transient) == "table", "snapshot: transient must be a list")
+        for _, field in ipairs(policy.transient or {}) do
+            local known = false
+            for _, slot in ipairs(shape.slots) do
+                if slot.name == field then
+                    known = true
+                    break
+                end
+            end
+            assert(known, "snapshot: unknown transient field " .. tostring(field))
+            transient[field] = true
+        end
+        byOwner[owner] = {name = name, transient = transient, beforeSave = before, afterLoad = after}
+        byName[name] = owner
+    end
+
+    return byOwner, byName
+end
+
+local function recordCodec(policies: any): any
+    local shapes = reflection.snapshotShapes(reflection.namespace())
+    local byOwner, byName = recordPolicies(shapes, policies)
+    local schemas: {[any]: codec.RecordSchema} = {}
+    local targets: {[any]: any} = {}
+
+    local function ownerNamed(name: string): any
+        local owner = byName[name] or namedRecord(shapes, name, nil)
+        if owner ~= nil and (byOwner[owner] == nil or byOwner[owner].name == name) then
+            return owner
+        end
+
+        return nil
+    end
+
+    local function schemaFor(owner: any): codec.RecordSchema
+        local schema = schemas[owner]
+        if schema ~= nil then
+            return schema
+        end
+        local shape = shapes[owner]
+        local policy = byOwner[owner]
+        local name = policy ~= nil and policy.name or shape.name
+        assert(ownerNamed(name) == owner, "snapshot: duplicate record name " .. name)
+        local fields: {string} = {}
+        local types: {string} = {}
+        local referenced: {[integer]: any} = {}
+        for index, slot in ipairs(shape.slots) do
+            local tag = slot.tag as string
+            fields[index] = slot.name
+            if tag:sub(1, 4) == "rec:" then
+                local target = assert(
+                    namedRecord(shapes, tag:sub(5), slot.key),
+                    "snapshot: unknown record " .. tag:sub(5)
+                )
+                local alias = byOwner[target]
+                referenced[index] = target
+                tag = "rec:" .. (alias ~= nil and alias.name or shapes[target].name)
+            end
+            types[index] = tag
+        end
+        schema = {name = name, fields = fields, types = types, structural = false}
+        schemas[owner], targets[owner] = schema, referenced
+
+        return schema
+    end
+
+    local function check(owner: any, value: any, deferred: boolean): nil
+        local schema = schemaFor(owner)
+        local policy = byOwner[owner]
+        assert(getmetatable(value) == owner, "snapshot: record metatable changed")
+        for index, field in ipairs(schema.fields) do
+            local slot = rawget(value, field)
+            local tag = schema.types[index]
+            local target = targets[owner][index]
+            if not (deferred and slot == nil and policy ~= nil and policy.transient[field] and policy.afterLoad ~= nil)
+                and tag ~= "any"
+            then
+                local matches = target ~= nil and type(slot) == "table" and getmetatable(slot) == target
+                    or target == nil and type(slot) == primitive[tag]
+                assert(matches, "snapshot: invalid typed field " .. schema.name .. "." .. field)
+            end
+        end
+    end
+
+    return {
+        expectedOwner = function(name: string): any
+            return namedRecord(shapes, name, nil) or ownerNamed(name)
+        end,
+        recordSchema = function(value: any): codec.RecordSchema?
+            local owner = getmetatable(value)
+            if shapes[owner] ~= nil then
+                return schemaFor(owner)
+            end
+
+            return nil
+        end,
+        captureSlots = function(value: any, schema: codec.RecordSchema): {any}
+            local owner = getmetatable(value)
+            local policy = byOwner[owner]
+            if policy ~= nil and policy.beforeSave ~= nil then
+                policy.beforeSave(value)
+            end
+            check(owner, value, false)
+            local fields: {any} = {}
+            for index, field in ipairs(schema.fields) do
+                if policy == nil or not policy.transient[field] then
+                    fields[index] = rawget(value, field)
+                end
+            end
+
+            return fields
+        end,
+        bindRecord = function(saved: codec.RecordSchema): codec.RecordBinding
+            local owner = assert(ownerNamed(saved.name), "snapshot: unknown shape " .. saved.name)
+            local schema = schemaFor(owner)
+            local problem = "snapshot: shape schema changed: " .. saved.name
+            assert(#schema.fields == #saved.fields, problem)
+            for index, field in ipairs(schema.fields) do
+                assert(saved.fields[index] == field and saved.types[index] == schema.types[index], problem)
+            end
+            local policy = byOwner[owner]
+
+            return {
+                owner = owner,
+                check = function(value: any, deferred: boolean): nil
+                    check(owner, value, deferred)
+                end,
+                afterLoad = policy ~= nil and policy.afterLoad or nil
+            }
+        end
+    }
+end
+
 export function save(value: any, policies: any, resources: any): string
-    rejectPolicies(policies)
+    local record = recordCodec(policies)
     local byKind = registrations(resources)
 
     return codec.encode(value, false, {
         strict = true,
         checksum = options.checksum,
+        recordSchema = record.recordSchema,
+        captureSlots = record.captureSlots,
         capture = function(object: any): (string?, string?)
             local kind = tracked[object]
             if kind == nil then
@@ -95,15 +263,22 @@ local function release(staged: {any}): string?
 end
 
 export function prepare(bytes: string, shape: string?, policies: any, resources: any): (any, {any})
-    rejectPolicies(policies)
+    local record = recordCodec(policies)
+    local expected: any = nil
     if shape ~= nil then
-        error("snapshot: native record restore is unavailable", 0)
+        expected = assert(record.expectedOwner(shape), "snapshot: unknown shape " .. shape)
     end
     local byKind = registrations(resources)
     local staged: {any} = {}
     local ok, value = pcall(codec.decode, bytes, {
         strict = true,
         checksum = options.checksum,
+        bindRecord = record.bindRecord,
+        checkRoot = function(root: any): nil
+            if expected ~= nil then
+                assert(getmetatable(root) == expected, "snapshot: loaded root does not match requested type")
+            end
+        end,
         restore = function(object: any, kind: string, descriptor: string): nil
             local resource = assert(byKind[kind], "snapshot: resource " .. kind .. " has no restore codec")
             staged[#staged + 1] = {object = object, discard = resource.discard}
