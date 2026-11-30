@@ -967,6 +967,18 @@ int64_t nuppnetcall (void *scope, uint64_t op, uint64_t key, void *bytes,
     return UV_EINVAL;
   }
 
+  if (op == NUPP_NET_CHECKPOINT_COUNT) {
+    int64_t live = 0;
+
+    for (Endpoint *at = endpoints; at; at = at->next) {
+      if (at->scope == scope) {
+        live++;
+      }
+    }
+
+    return live;
+  }
+
   if (op == NUPP_NET_ERROR) {
     const char *message = uv_strerror((int)(int64_t)key);
     int written = snprintf(bytes, (size_t)size, "%s", message);

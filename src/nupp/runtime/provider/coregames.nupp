@@ -10,6 +10,7 @@ const hostcalls = require("nupp.runtime.hostcalls")
 const fileState = require("nupp.vm.files")
 const streams = require("nupp.runtime.luastreams")
 const taskcalls = require("nupp.runtime.taskcalls")
+const netcalls = require("nupp.runtime.netcalls")
 
 -- The worker entry resolves the private command handler through this name.
 @allow("unused-binding")
@@ -19,6 +20,7 @@ const CHANNEL_BYTES = 256 * 1024 * 1024
 const SLICE = 1024
 const TIMER_WAIT = 6
 const MAX_EXACT_TIME = 9007199254740991
+const LIVE_SOCKETS = 37
 
 local type Event = {
     status: string,
@@ -355,6 +357,9 @@ export function _serve(inbound: any, outbound: any, checkpoint: string): nil
         end
         local ok, value = pcall(function(): any
             if request.kind == "capture" then
+                local sockets = netcalls.number(LIVE_SOCKETS, 0, 0)
+                assert(sockets == 0, "snapshot: cannot capture " .. tostring(sockets) .. " live socket endpoints")
+
                 return capture(thread, terminal, fileState.checkpointFiles(), now, wakeAt)
             elseif request.kind == "step" then
                 local nextTime = request.now as number

@@ -953,6 +953,72 @@ print("supervised clock checkpoint")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
+function M.supervisedCoreRefusesAnOpenSocket()
+    local dir = snapshotProject(
+        [[
+module nupp.internal.snapshotapp
+const vm = require("nupp.vm")
+const data = require("nupp.snapshot")
+const net = require("nupp.vm.net")
+const clock = require("nupp.vm.clock")
+
+local function server(): integer
+    local listener = assert(net.listen("127.0.0.1", 0, 4, false))
+    local total: integer = 0
+    for i = 1, 16000 do
+        total = total + ((i % 5) as integer)
+    end
+    net.closeListener(listener)
+
+    return total
+end
+
+local function awaitSlice(borrows game: any, generation: string): (string, string?)
+    game:step(generation, 0)
+    for _ = 1, 2000 do
+        local status, payload = game:poll(generation)
+        if status ~= nil then
+            return status, payload
+        end
+        clock.sleep(1)
+    end
+    error("the socket test did not finish its slice")
+end
+
+do
+    local game = vm.spawn(server)
+    local generation = game:generation()
+    for _ = 1, 6 do
+        local status, payload = awaitSlice(game, generation)
+        assert(status == "active", payload and tostring(data.loadData(payload)) or status)
+    end
+    local saved, problem = pcall(function(): string
+        return game:capture()
+    end)
+    assert(not saved and tostring(problem):find("1 live socket endpoints", 1, true), tostring(problem))
+    assert(game:generation() == generation)
+    local result: integer? = nil
+    for _ = 1, 200 do
+        local status, payload = awaitSlice(game, generation)
+        if status == "done" then
+            result = data.loadData(payload as string) as integer
+            break
+        end
+        assert(status == "active", payload and tostring(data.loadData(payload)) or status)
+    end
+    assert(result == 32000)
+    assert(#game:capture() > 0)
+end
+print("live socket refused")
+]]
+    )
+    local built, builtOk = run(dir, "'" .. NUPP .. "' build")
+    assert(builtOk, "the supervised socket binary builds: " .. built)
+    local output, ran = run(dir, EXECUTABLE)
+    assert(ran and output == "live socket refused\n", output)
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
 function M.runSnapshotsRestoreLoadedClosuresOnlyWithTheSameCode()
     local dir = snapshotProject()
     local command = "'" .. NUPP .. "' run " .. SNAPSHOT_PATH

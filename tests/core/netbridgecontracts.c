@@ -173,6 +173,8 @@ int main (void) {
   int64_t listener = nuppnetcall(&server, NUPP_NET_LISTEN, 0, "127.0.0.1", 9,
                                  UINT64_C(8) << 16);
   assert(listener > 0);
+  assert(call(&server, NUPP_NET_CHECKPOINT_COUNT, 0, 0) == 1);
+  assert(call(&client, NUPP_NET_CHECKPOINT_COUNT, 0, 0) == 0);
   assert(call(&client, NUPP_NET_ACCEPT, listener, 0) == UV_EBADF);
   assert(call(&server, NUPP_NET_ACCEPT, listener, 0) == NUPP_NET_AGAIN);
   char address[64];
@@ -242,6 +244,7 @@ int main (void) {
   assert(nuppnetcall(&client, NUPP_NET_CONNECT, 0, "localhost", 9, options) >
          0);
   nuppnetdetach(&client);
+  assert(call(&client, NUPP_NET_CHECKPOINT_COUNT, 0, 0) == 0);
   assert(call(&client, NUPP_NET_PENDING, from, 0) == UV_EBADF);
   nuppnetdetach(&server);
   assert(call(&server, NUPP_NET_ACCEPT, listener, 0) == UV_EBADF);
