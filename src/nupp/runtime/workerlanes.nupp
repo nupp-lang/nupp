@@ -30,6 +30,8 @@ const storage = require("nupp.runtime.storage")
 -- string goes as a span over its own bytes, and what comes back is copied
 -- into storage the size the bridge says it is.
 cdef function nupp_worker_start(borrows request: const uint8* countedBy(bytes), bytes: uint64): int64
+cdef function nupp_worker_start_isolated(borrows request: const uint8* countedBy(bytes), bytes: uint64): int64
+cdef function nupp_worker_is_isolated(): int64
 cdef function nupp_worker_join(id: uint64): int64
 cdef function nupp_worker_reply_bytes(id: uint64): int64
 cdef function nupp_worker_reply_copy(id: uint64, borrows buffer: uint8* countedBy(room), room: uint64): int64
@@ -329,6 +331,10 @@ export function requested(): string?
     return text as string
 end
 
+export function isolated(): boolean
+    return nupp_worker_is_isolated() == 1
+end
+
 --- In a worker's instance, leaves `reply` for its parent.
 export function reply(bytes: string): nil
     local status = nupp_worker_set_reply(span.fromstring(bytes))
@@ -389,27 +395,42 @@ export function drainwakes(): nil
     nupp_worker_wake_drain()
 end
 
---- Waits for worker `id` to end, forgets it, and answers its outcome, whose
---- reply carries `attachments`'.
-export function finish(id: integer, attachments: valuecodec.Attachments?): Outcome
+local function joinedReply(id: integer): (string?, string?)
     local joined = nupp_worker_join(id)
     if joined == JOIN_NEVER_STARTED then
         nupp_worker_release(id)
-        return {ok = false, values = {values = {}, count = 0}, failure = "nupp: the worker was cancelled"}
+        return nil, "nupp: the worker was cancelled"
     end
     local bytes = nupp_worker_reply_bytes(id)
     if joined < 0 or bytes <= 0 then
         nupp_worker_release(id)
         local why = joined == JOIN_FAILED and "its instance failed" or "it left no reply"
-        return {
-            ok = false,
-            values = {values = {}, count = 0},
-            failure = "nupp: the worker ended without a result: " .. why
-        }
+        return nil, "nupp: the worker ended without a result: " .. why
     end
     local text = read(bytes as integer, id)
     nupp_worker_release(id)
     assert(text ~= nil, "nupp: a worker reply could not be read")
 
-    return decodeReply(text as string, attachments)
+    return text, nil
+end
+
+-- A synchronous private request must never join a queued pool worker.
+export function isolate(bytes: string): string
+    local id = nupp_worker_start_isolated(span.fromstring(bytes))
+    assert(id > 0, "nupp: an isolated worker could not be started: " .. tostring(id))
+    local text, problem = joinedReply(id as integer)
+    assert(text ~= nil, problem)
+
+    return text
+end
+
+--- Waits for worker `id` to end, forgets it, and answers its outcome, whose
+--- reply carries `attachments`'.
+export function finish(id: integer, attachments: valuecodec.Attachments?): Outcome
+    local text, failure = joinedReply(id)
+    if text == nil then
+        return {ok = false, values = {values = {}, count = 0}, failure = failure}
+    end
+
+    return decodeReply(text, attachments)
 end

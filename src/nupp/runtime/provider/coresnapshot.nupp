@@ -4,6 +4,8 @@ local codec = require("nupp.compiler.project.plaincodec")
 local reflection = require("nupp.runtime.provider.corereflection")
 local hostcalls = require("nupp.runtime.hostcalls")
 local storagecalls = require("nupp.runtime.storagecalls")
+local lanes = require("nupp.runtime.workerlanes")
+local raw = require("nupp.runtime.rawcoroutine")
 local tracked = setmetatable({}, {__mode = "k"}) as {[any]: string}
 
 local function tableMetatable(object: any): any
@@ -447,6 +449,66 @@ export function fileStrategy(_path: string?, _strategy: string?): nil
     error("snapshot: native whole-runtime checkpoints are unavailable", 0)
 end
 
+local function runHook(name: string, hook: any, value: any): any
+    local thread = raw.create(hook)
+    local ok, result = coroutine.resume(thread, value)
+    if not ok then
+        error("snapshot " .. name .. ": " .. tostring(result), 0)
+    end
+    if coroutine.status(thread) ~= "dead" then
+        coroutine.close(thread)
+        error("snapshot " .. name .. ": a hook cannot suspend", 0)
+    end
+
+    return result
+end
+
+local function durableBytes(value: any, options: any): string
+    local selected = value
+    if options.select ~= nil then
+        selected = runHook("select", options.select, selected)
+    end
+    local metadata: any = nil
+    if options.metadata ~= nil then
+        metadata = runHook("metadata", options.metadata, selected)
+    end
+    local sections: {[string]: string} = {}
+    if options.sections ~= nil then
+        local values = runHook("sections", options.sections, selected)
+        if values ~= nil then
+            assert(type(values) == "table", "snapshot: sections must return a table of named values")
+            local names: {string} = {}
+            for name in pairs(values) do
+                assert(type(name) == "string" and utf8.len(name) ~= nil, "snapshot: a section name must be UTF-8 text")
+                names[#names + 1] = name
+            end
+            table.sort(names)
+            for _, name in ipairs(names) do
+                sections[name] = saveGraph(values[name], options.policies, nil, false)
+            end
+        end
+    end
+
+    return saveData({
+        format = "nupp.snapshot.durable",
+        formatVersion = 1,
+        application = options.application,
+        version = options.version,
+        metadata = metadata,
+        root = saveGraph(selected, options.policies, nil, false),
+        sections = sections
+    })
+end
+
+-- The worker entry invokes this in the isolated runtime without entering the
+-- application.
+export function durableScratch(bytes: string): string
+    assert(lanes.isolated(), "snapshot: scratch save needs an isolated worker")
+    local request = prepareGraph(bytes, nil, nil, nil, nil, true)
+
+    return durableBytes(request.value, request.options)
+end
+
 export function durable(value: any, options: any): string
     assert(type(options) == "table", "snapshot: durable options must be a table")
     assert(next(registrations(options.resources)) == nil, "snapshot: durable resource saves need an isolated runtime")
@@ -456,10 +518,14 @@ export function durable(value: any, options: any): string
         type(version) == "number" and version >= 0 and math.tointeger(version),
         "snapshot: the version must be a whole number"
     )
-    if options.select ~= nil or options.metadata ~= nil or options.sections ~= nil then
-        error("snapshot: native durable save hooks require an isolated runtime", 0)
+    local hooks = false
+    for _, name in ipairs({"select", "metadata", "sections"}) do
+        local hook = options[name]
+        if hook ~= nil then
+            assert(type(hook) == "function", "snapshot: " .. name .. " must be a function")
+            hooks = true
+        end
     end
-
     for _, policy in ipairs(options.policies or {}) do
         assert(
             type(policy) == "table" and policy.beforeSave == nil,
@@ -467,12 +533,16 @@ export function durable(value: any, options: any): string
         )
     end
 
-    return saveData({
-        format = "nupp.snapshot.durable",
-        formatVersion = 1,
-        application = application,
-        version = version,
-        root = saveGraph(value, options.policies, nil, false),
-        sections = {}
-    })
+    if hooks then
+        local request = saveGraph({value = value, options = options}, nil, nil, true)
+        local reply = lanes.isolate(request)
+        local result = reply:sub(2)
+        if reply:byte(1) ~= 1 then
+            error(result, 0)
+        end
+
+        return result
+    end
+
+    return durableBytes(value, options)
 end

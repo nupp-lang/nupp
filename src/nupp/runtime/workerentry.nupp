@@ -22,7 +22,17 @@ local channels = require("nupp.runtime.provider.corechannels")
 local request = lanes.requested()
 if request ~= nil and rawget(_G, "__nuppWorkerEntered") == nil then
     rawset(_G, "__nuppWorkerEntered", true)
-    local reply = lanes.serve(request as string, channels.REQUEST, channels.MESSAGE)
+    local reply: string
+    if lanes.isolated() then
+        local ok, result = pcall(function(): string
+            -- Only an application using snapshots carries this provider.
+            local name = "nupp.vm.snapshot"
+            return _G.require(name).durableScratch(request)
+        end)
+        reply = (ok and "\1" or "\0") .. tostring(result)
+    else
+        reply = lanes.serve(request as string, channels.REQUEST, channels.MESSAGE)
+    end
     channels.closeinstance()
     lanes.reply(reply)
 end

@@ -249,7 +249,7 @@ else
 end
 ]]
 
-local function snapshotProject()
+local function snapshotProject(program)
     return tempProject({
         [
             "nupp.lua"
@@ -258,7 +258,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
     kind = "binary", stub = "nupp", entries = {"nupp.internal.snapshotapp"}, outDir = "build",
 }}}}
 ]],
-        [SNAPSHOT_PATH] = SNAPSHOT_PROGRAM
+        [SNAPSHOT_PATH] = program or SNAPSHOT_PROGRAM
     })
 end
 
@@ -270,6 +270,58 @@ function M.packagedSnapshotsRestoreClosureIdentityInAnotherProcess()
     assert(savedOk and saved == "saved closure\n", "the first process saved a closure: " .. saved)
     local restored, restoredOk = run(dir, EXECUTABLE)
     assert(restoredOk and restored == "restored closure\n", "the next process restored it: " .. restored)
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
+function M.packagedDurableSnapshotHooksRunOnAnIsolatedCopy()
+    local dir = snapshotProject(
+        [[
+module nupp.internal.snapshotapp
+local snapshot = require("nupp.snapshot")
+
+local entered = "__durable_snapshot_application_entered"
+rawset(_G, entered, true)
+local state = {count = 7}
+local function select(copy: any): any
+    assert(rawget(_G, entered) == nil)
+    assert(copy == state)
+    state.count = state.count + 5
+    return copy
+end
+local function metadata(copy: any): any
+    return {count = copy.count}
+end
+local function sections(copy: any): {[string]: any}
+    return {earlier = {count = copy.count - 1}}
+end
+local bytes = snapshot.durable(state, {
+    application = "durable", version = 1, path = "save.bin",
+    select = select, metadata = metadata, sections = sections
+})
+assert(state.count == 7)
+local header = snapshot.inspect(bytes)
+assert(header.metadata.count == 12 and header.sections[1] == "earlier")
+assert(snapshot.loadDurable(bytes, {application = "durable"}).count == 12)
+assert(snapshot.section(bytes, "earlier", {application = "durable"}).count == 11)
+
+local ok, problem = pcall(snapshot.durable, state, {
+    application = "durable", version = 2, path = "save.bin",
+    select = function(copy: any): any
+        coroutine.yield()
+        return copy
+    end
+})
+assert(not ok and tostring(problem):find("a hook cannot suspend", 1, true))
+local file = assert(io.open("save.bin", "rb"))
+assert(file:read("*a") == bytes)
+file:close()
+print("isolated durable save")
+]]
+    )
+    local built, builtOk = run(dir, "'" .. NUPP .. "' build")
+    assert(builtOk, "the durable snapshot binary builds: " .. built)
+    local saved, savedOk = run(dir, EXECUTABLE)
+    assert(savedOk and saved == "isolated durable save\n", saved)
     os.execute("rm -rf '" .. dir .. "'")
 end
 

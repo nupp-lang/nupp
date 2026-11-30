@@ -24,8 +24,9 @@
  * 5. Packaging: a program reaching the workers carries what a worker needs.
  * 6. The suites held back for worker lanes, on every platform.
  *
- * At most NUPP_WORKER_THREADS workers run at once; a worker started beyond
- * them is queued, and the oldest queued one starts when a running one ends.
+ * At most NUPP_WORKER_THREADS pool workers run at once; a pool worker started
+ * beyond them is queued, and the oldest queued one starts when a pool worker
+ * ends. Isolated workers have their own limit and do not queue.
  * An instance's wake descriptor is the read end of a pipe the bridge writes
  * a byte to when something it may be waiting for happens: a worker it
  * started ends, a channel it subscribed to changes, or, in a worker, its
@@ -65,6 +66,14 @@ enum { NUPP_WORKER_NEVER_STARTED = 2 };
 /** Starts a worker whose request is a copy of `bytes` bytes at `request`:
  * its identity, above 0, or a negated error number. */
 int64_t nupp_worker_start (const void *request, uint64_t bytes);
+
+/** Starts a fresh instance outside the asynchronous worker pool. Its caller
+ * can join it even when every pool thread is busy. The request and reply
+ * may carry a full framed snapshot. */
+int64_t nupp_worker_start_isolated (const void *request, uint64_t bytes);
+
+/** Whether this thread is serving an isolated request. */
+int64_t nupp_worker_is_isolated (void);
 
 /** Whether worker `id` is running or has ended, or -ESRCH. */
 int64_t nupp_worker_status (uint64_t id);

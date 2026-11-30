@@ -34,6 +34,12 @@ enum { SHUTDOWN_WAIT_MS = 5000, DRAIN_BYTES = 256 };
 
 enum { NANOSECONDS_PER_MILLISECOND = 1000000 };
 
+/* A graph's maximum payload plus its frame and the reply status byte. */
+enum { ISOLATED_MESSAGE_LIMIT = 256 * 1024 * 1024 + 22 };
+
+/* One save per running pool worker, plus the main instance. */
+enum { ISOLATED_WORKER_LIMIT = NUPP_WORKER_THREADS + 1 };
+
 enum state { QUEUED, RUNNING, ENDED };
 
 struct NuppNotifier {
@@ -64,6 +70,7 @@ typedef struct Worker {
   enum state state;
   int started;
   int joined;
+  int isolated;
 } Worker;
 
 static uv_once_t once = UV_ONCE_INIT;
@@ -72,8 +79,9 @@ static uv_cond_t changed;
 static NuppInstanceRunner runner;
 static Worker *workers;
 static uint64_t issued;
-static int live;
+static int live[2];
 static int running;
+static int poolrunning;
 
 /* The worker the calling thread's instance is, or NULL in the process's own,
  * and the notifier of the calling thread's instance. */
@@ -273,7 +281,7 @@ static int launch (Worker *worker);
 
 /* Starts the oldest queued worker while a thread is free, under the lock. */
 static void admit (void) {
-  while (running < NUPP_WORKER_THREADS) {
+  while (poolrunning < NUPP_WORKER_THREADS) {
     Worker *oldest = NULL;
 
     for (Worker *worker = workers; worker; worker = worker->next) {
@@ -304,6 +312,7 @@ static void body (void *argument) {
   nupp_notifier_release(worker->own);
   worker->own = NULL;
   running--;
+  poolrunning -= !worker->isolated;
   finish(worker);
   admit();
   uv_mutex_unlock(&lock);
@@ -322,12 +331,16 @@ static int launch (Worker *worker) {
 
   worker->started = 1;
   running++;
+  poolrunning += !worker->isolated;
 
   return 0;
 }
 
-int64_t nupp_worker_start (const void *request, uint64_t bytes) {
-  if ((bytes && !request) || bytes > NUPP_WORKER_MESSAGE_LIMIT) {
+static int64_t startworker (const void *request, uint64_t bytes, int isolated) {
+  uint64_t limit =
+      isolated ? ISOLATED_MESSAGE_LIMIT : NUPP_WORKER_MESSAGE_LIMIT;
+
+  if ((bytes && !request) || bytes > limit) {
     return -EINVAL;
   }
 
@@ -354,11 +367,14 @@ int64_t nupp_worker_start (const void *request, uint64_t bytes) {
   }
 
   worker->requestbytes = bytes;
+  worker->isolated = isolated;
   worker->parent = nupp_notifier_acquire();
   ensure();
   uv_mutex_lock(&lock);
 
-  if (live >= NUPP_WORKER_LIMIT) {
+  int maxlive = isolated ? ISOLATED_WORKER_LIMIT : NUPP_WORKER_LIMIT;
+
+  if (live[isolated] >= maxlive) {
     uv_mutex_unlock(&lock);
     dispose(worker);
 
@@ -368,7 +384,7 @@ int64_t nupp_worker_start (const void *request, uint64_t bytes) {
   worker->id = ++issued;
   worker->state = QUEUED;
 
-  if (running < NUPP_WORKER_THREADS) {
+  if (isolated || poolrunning < NUPP_WORKER_THREADS) {
     int status = launch(worker);
 
     if (status) {
@@ -381,10 +397,22 @@ int64_t nupp_worker_start (const void *request, uint64_t bytes) {
 
   worker->next = workers;
   workers = worker;
-  live++;
+  live[isolated]++;
   uv_mutex_unlock(&lock);
 
   return (int64_t)worker->id;
+}
+
+int64_t nupp_worker_start (const void *request, uint64_t bytes) {
+  return startworker(request, bytes, 0);
+}
+
+int64_t nupp_worker_start_isolated (const void *request, uint64_t bytes) {
+  return startworker(request, bytes, 1);
+}
+
+int64_t nupp_worker_is_isolated (void) {
+  return current && current->isolated;
 }
 
 int64_t nupp_worker_status (uint64_t id) {
@@ -512,7 +540,7 @@ int64_t nupp_worker_release (uint64_t id) {
   }
 
   *link = worker->next;
-  live--;
+  live[worker->isolated]--;
   uv_mutex_unlock(&lock);
   dispose(worker);
 
@@ -544,7 +572,10 @@ int64_t nupp_worker_set_reply (const void *reply, uint64_t bytes) {
     return -ESRCH;
   }
 
-  if ((bytes && !reply) || bytes > NUPP_WORKER_MESSAGE_LIMIT) {
+  uint64_t limit =
+      current->isolated ? ISOLATED_MESSAGE_LIMIT : NUPP_WORKER_MESSAGE_LIMIT;
+
+  if ((bytes && !reply) || bytes > limit) {
     return -EINVAL;
   }
 
