@@ -384,6 +384,64 @@ function M.parallelChecksMatchSerialRecordsAndDiagnosticsAcrossSchedules()
     assert(os.remove(directory, true))
 end
 
+function M.builtinReadsOrderTheirImplementations()
+    local parser = require("nupp.compiler.syntax.parser")
+    local header = require("nupp.compiler.project.header")
+    local moduleobject = require("nupp.tools.build.moduleobject")
+    local path = "builtins.nupp"
+    local parsed = parser.parse(
+        [[
+module builtins
+local checked = assert(true)
+local values: table.Array<integer>?
+local os = require("os")
+]],
+        path
+    )
+    assert(#parsed.errors == 0)
+    local supported = {["nupp.runtime.standardos"] = false}
+    local emitted = moduleobject.emit(path, parsed, header.of(path, "builtins", parsed), {supportedModules = supported})
+    local dependencies = {}
+    for _, name in ipairs(emitted.dependencies) do
+        dependencies[name] = true
+    end
+    assert(dependencies.assert, "an ordinary assert can check the module implementing the builtin")
+    assert(dependencies["nupp.runtime.standardtable"], "a qualified builtin type can check its implementation")
+    assert(dependencies["nupp.array.internal.api"], "the implementation can check its projected namespace")
+    assert(not dependencies["nupp.runtime.standardos"], "an unsupported implementation must be omitted")
+end
+
+function M.projectAnnotationUsesOrderTheirDefinitions()
+    local parser = require("nupp.compiler.syntax.parser")
+    local header = require("nupp.compiler.project.header")
+    local moduleobject = require("nupp.tools.build.moduleobject")
+    local definitions = [[
+@annotation(targets = {"field"})
+export record observed
+    enabled: boolean
+end
+]]
+    local reader = [[
+export record Reader
+    @observed(enabled = true)
+    value: string
+end
+]]
+
+    local function emit(name, source)
+        local path = name .. ".nupp"
+        local parsed = parser.parse("module " .. name .. "\n" .. source, path)
+        assert(#parsed.errors == 0)
+
+        return moduleobject.emit(path, parsed, header.of(path, name, parsed), {})
+    end
+
+    local linked = moduleobject.link({emit("reader", reader), emit("schema", definitions)})
+    assert(table.concat(linked.components[1], ",") == "schema.nupp")
+    assert(table.concat(linked.components[2], ",") == "reader.nupp")
+    assert(linked.dependencies[2][1] == 1)
+end
+
 function M.documentedRaiseDependenciesFollowParsedAdjacentTags()
     local parser = require("nupp.compiler.syntax.parser")
     local header = require("nupp.compiler.project.header")
@@ -625,11 +683,12 @@ end
 ]]
     )
     for index = 1, 6 do
+        local explicit = index % 2 == 0
         write(
             directory .. ("/src/use%d.nupp"):format(index),
             (
                 [[
-const ann = require("lib.ann")
+%s
 
 @tag(name = "x")
 local record Marked%d
@@ -637,14 +696,14 @@ local record Marked%d
 end
 
 local function make(): number
-    ann.noop()
+    %s
     local marked = Marked%d(value = 1)
     return marked.value
 end
 
 return {make = make}
 ]]
-            ):format(index, index)
+            ):format(explicit and 'const ann = require("lib.ann")' or "", index, explicit and "ann.noop()" or "", index)
         )
     end
 

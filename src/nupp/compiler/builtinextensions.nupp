@@ -107,6 +107,17 @@ function extensions.has(root: string): boolean
     return ROOTS[root] ~= nil
 end
 
+-- The sources a check can read when it resolves the builtin root.
+function extensions.dependencies(root: string, visit: function(string): nil): nil
+    local specification = ROOTS[root]
+    if specification ~= nil then
+        visit(specification.module)
+        for _, name in pairs(specification.namespaces or {}) do
+            visit(name)
+        end
+    end
+end
+
 function extensions.member(root: string, name: string): boolean
     local specification = ROOTS[root]
     return specification ~= nil and (specification.direct == true or specification.members[name] == true)

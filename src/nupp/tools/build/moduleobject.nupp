@@ -7,6 +7,7 @@ module nupp.tools.build.moduleobject
 local cst = require("nupp.compiler.syntax.cst")
 local docblock = require("nupp.compiler.syntax.docblock")
 local receiverIntrinsics = require("nupp.compiler.check.receiverintrinsics")
+local builtinExtensions = require("nupp.compiler.builtinextensions")
 
 local function dottedPath(node): {string}?
     local parts = {}
@@ -89,9 +90,24 @@ end
 export function emit(path: string, parsed: any, header: any, index: any): any
     local supported = index.supportedModules
     local dependencySet: {[string]: boolean} = {}
-    for _, name in ipairs(header.dependencies or {}) do
+    local annotationDefinitions: {string} = {}
+    local annotationUses: {[string]: boolean} = {}
+
+    local function depend(name: string): nil
         if not supported or supported[name] ~= false then
             dependencySet[name] = true
+        end
+    end
+
+    for _, name in ipairs(header.dependencies or {}) do
+        depend(name)
+        builtinExtensions.dependencies(name, depend)
+    end
+    if not supported or supported[header.moduleName] ~= false then
+        for _, declaration in ipairs(header.declarations or {}) do
+            if declaration.isAnnotation then
+                annotationDefinitions[#annotationDefinitions + 1] = declaration.name
+            end
         end
     end
 
@@ -103,6 +119,14 @@ export function emit(path: string, parsed: any, header: any, index: any): any
     local function walk(node, insideDot)
         if node == nil or cst.isToken(node) then
             return
+        end
+        if node.kind == "name" and node.token then
+            builtinExtensions.dependencies(node.token.text, depend)
+        elseif node.kind == "tname" and node.base and node[2] and node[2].kind == "." then
+            builtinExtensions.dependencies(node.base.text, depend)
+        end
+        if (node.kind == "pragmaStmt" or node.kind == "annotationApply") and node.name then
+            annotationUses[node.name.text] = true
         end
         if node.kind == "localFuncStmt" and node.body and node.body.generics then
             for _, isConst in pairs(node.body.generics.consts or {}) do
@@ -116,7 +140,8 @@ export function emit(path: string, parsed: any, header: any, index: any): any
             end
             local required = globalRequire(node)
             if required and index.declaredModules and index.declaredModules[required] then
-                dependencySet[required as string] = true
+                depend(required as string)
+                builtinExtensions.dependencies(required as string, depend)
             end
         end
         if node.kind == "dotIndex" and not insideDot then
@@ -173,6 +198,8 @@ export function emit(path: string, parsed: any, header: any, index: any): any
         path = path,
         moduleName = header.moduleName,
         dependencies = dependencies,
+        annotationDefinitions = annotationDefinitions,
+        annotationUses = annotationUses,
         constGenerics = constGenerics or nil,
     }
 end
@@ -185,12 +212,18 @@ end
 --- overflows the Lua stack at about a thousand modules.
 export function link(objects: {any}): any
     local byName: {[string]: any} = {}
+    local byAnnotation: {[string]: {string}} = {}
     local paths: {string} = {}
     for _, object in ipairs(objects) do
         if object.moduleName then
             byName[object.moduleName] = object
         end
         paths[#paths + 1] = object.path
+        for _, name in ipairs(object.annotationDefinitions or {}) do
+            local definitions = byAnnotation[name] or {} as {string}
+            definitions[#definitions + 1] = object.path
+            byAnnotation[name] = definitions
+        end
     end
     table.sort(paths)
 
@@ -198,11 +231,24 @@ export function link(objects: {any}): any
     for _, object in ipairs(objects) do
         local targets: {string} = {}
         local seen: {[string]: boolean} = {}
+
+        local function edge(target: string): nil
+            if not seen[target] then
+                seen[target] = true
+                targets[#targets + 1] = target
+            end
+        end
+
         for _, dependency in ipairs(object.dependencies or {}) do
             local target = byName[dependency]
-            if target and not seen[target.path] then
-                seen[target.path] = true
-                targets[#targets + 1] = target.path
+            if target then
+                edge(target.path)
+            end
+        end
+        -- Project annotations are resolved by name, even without a require.
+        for name in pairs(object.annotationUses or {}) do
+            for _, definition in ipairs(byAnnotation[name] or {}) do
+                edge(definition)
             end
         end
         table.sort(targets)
