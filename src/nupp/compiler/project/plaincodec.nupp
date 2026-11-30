@@ -275,6 +275,8 @@ export type Options = {
     captureSlots: (function(any, RecordSchema): {any})?,
     bindRecord: (function(RecordSchema): RecordBinding)?,
     tableMetatable: (function(any): any)?,
+    copyTableField: (function(any): (any, any))?,
+    prepareTables: (function(any, {[integer]: any}): nil)?,
     callables: CallableBindings?,
     storage: StorageBindings?,
     checkRoot: (function(any): nil)?,
@@ -301,6 +303,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
     local recordSchema = options and options.recordSchema
     local captureSlots = options and options.captureSlots
     local tableMetatable = options and options.tableMetatable
+    local copyTableField = options and options.copyTableField
     local callables = options and options.callables
     local storage = options and options.storage
     local executable = false
@@ -430,6 +433,17 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
                 for _, key in ipairs(sorted) do
                     list[#list + 1] = key
                     list[#list + 1] = rawget(tableValue, key)
+                end
+            end
+            if pending.kind == KIND_TABLE and copyTableField ~= nil then
+                local key, value = copyTableField(tableValue)
+                if key ~= nil then
+                    assert(
+                        sorted == nil and value ~= nil and rawget(tableValue, key) == nil,
+                        "snapshot: invalid extra table field"
+                    )
+                    list[#list + 1] = key
+                    list[#list + 1] = value
                 end
             end
             for offset = 1, #list, 2 do
@@ -921,6 +935,11 @@ export function decode(bytes: string, options: Options?): any
                 store(target, key, resolve(list[p + 1]))
             end
         end
+    end
+
+    local prepareTables = options and options.prepareTables
+    if prepareTables ~= nil then
+        prepareTables(resolve(roots[1]), values)
     end
 
     -- Attaching a metatable freezes it. Attach each table's own metatable

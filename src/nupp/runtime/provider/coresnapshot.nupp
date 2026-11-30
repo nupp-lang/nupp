@@ -156,7 +156,21 @@ local function recordPolicies(shapes: {[any]: any}, policies: any): ({[any]: any
     return byOwner, byName
 end
 
-local function recordCodec(policies: any): any
+local function runHook(name: string, hook: any, value: any): any
+    local thread = raw.create(hook)
+    local ok, result = coroutine.resume(thread, value)
+    if not ok then
+        error("snapshot " .. name .. ": " .. tostring(result), 0)
+    end
+    if coroutine.status(thread) ~= "dead" then
+        coroutine.close(thread)
+        error("snapshot " .. name .. ": a hook cannot suspend", 0)
+    end
+
+    return result
+end
+
+local function recordCodec(policies: any, isolated: boolean?): any
     local shapes = reflection.snapshotShapes()
     local byOwner, byName = recordPolicies(shapes, policies)
     local schemas: {[any]: codec.RecordSchema} = {}
@@ -237,7 +251,11 @@ local function recordCodec(policies: any): any
             local owner = getmetatable(value)
             local policy = byOwner[owner]
             if policy ~= nil and policy.beforeSave ~= nil then
-                policy.beforeSave(value)
+                if isolated then
+                    runHook("beforeSave", policy.beforeSave, value)
+                else
+                    policy.beforeSave(value)
+                end
             end
             check(owner, value, false)
             local fields: {any} = {}
@@ -277,17 +295,19 @@ local function saveGraph(
     policies: any,
     resources: any,
     executable: boolean,
-    carried: ResourceDescriptors?
+    carried: ResourceDescriptors?,
+    copyTableField: (function(any): (any, any))?
 ): string
-    local record = recordCodec(policies)
+    local record = copyTableField == nil and recordCodec(policies, carried ~= nil) or nil
     local byKind = registrations(resources)
 
     return codec.encode(value, false, {
         strict = true,
         checksum = options.checksum,
-        recordSchema = record.recordSchema,
-        captureSlots = record.captureSlots,
+        recordSchema = record and record.recordSchema,
+        captureSlots = record and record.captureSlots,
         tableMetatable = tableMetatable,
+        copyTableField = copyTableField,
         callables = executable and callables or nil,
         storage = storage,
         capture = function(object: any): (string?, string?)
@@ -354,7 +374,8 @@ local function prepareGraph(
     resources: any,
     target: any,
     executable: boolean,
-    carried: ResourceDescriptors?
+    carried: ResourceDescriptors?,
+    prepareTables: (function(any, {[integer]: any}): nil)?
 ): (any, {any})
     local record = recordCodec(policies)
     local expected: any = nil
@@ -369,6 +390,7 @@ local function prepareGraph(
         checksum = options.checksum,
         bindRecord = record.bindRecord,
         tableMetatable = tableMetatable,
+        prepareTables = prepareTables,
         callables = executable and callables or nil,
         storage = storage,
         checkRoot = function(root: any): nil
@@ -480,20 +502,6 @@ export function fileStrategy(_path: string?, _strategy: string?): nil
     error("snapshot: native whole-runtime checkpoints are unavailable", 0)
 end
 
-local function runHook(name: string, hook: any, value: any): any
-    local thread = raw.create(hook)
-    local ok, result = coroutine.resume(thread, value)
-    if not ok then
-        error("snapshot " .. name .. ": " .. tostring(result), 0)
-    end
-    if coroutine.status(thread) ~= "dead" then
-        coroutine.close(thread)
-        error("snapshot " .. name .. ": a hook cannot suspend", 0)
-    end
-
-    return result
-end
-
 local function durableBytes(value: any, options: any, carried: ResourceDescriptors?): string
     local selected = value
     if options.select ~= nil then
@@ -569,6 +577,43 @@ local function scratchGraph(bytes: string): string
     return request.graph
 end
 
+-- Copy prototypes as tables, along with their methods and the closure graph.
+-- A fresh key carries their schema only on the wire. The decoder removes it
+-- before attaching the metatables, which freezes the prototypes.
+local function cloneForScratch(value: any, options: any, shapes: {[any]: any}, owners: {any}): string
+    local marker = {}
+    return saveGraph(
+        {value = value, options = options, marker = marker, owners = owners},
+        nil,
+        options.resources,
+        true,
+        nil,
+        function(object: any): (any, any)
+            local shape = shapes[object]
+            if shape ~= nil then
+                return marker, shape
+            end
+
+            return nil, nil
+        end
+    )
+end
+
+local function registerCopiedShapes(root: any, objects: {[integer]: any}): nil
+    local marker = root.marker
+    assert(type(marker) == "table", "snapshot: invalid copied shape marker")
+    local shapes = reflection.snapshotShapes()
+    for _, object in pairs(objects) do
+        if type(object) == "table" then
+            local shape = rawget(object, marker)
+            if shape ~= nil then
+                rawset(object, marker, nil)
+                shapes[object] = shape
+            end
+        end
+    end
+end
+
 -- The worker entry invokes this in the isolated runtime without entering the
 -- application.
 export function durableScratch(bytes: string): string
@@ -576,7 +621,7 @@ export function durableScratch(bytes: string): string
     -- The live instance captured each descriptor. Hooks see only relocated
     -- placeholders, which keep their identity in every section that uses them.
     local carried: ResourceDescriptors = {}
-    local request = prepareGraph(scratchGraph(bytes), nil, nil, nil, nil, true, carried)
+    local request = prepareGraph(scratchGraph(bytes), nil, nil, nil, nil, true, carried, registerCopiedShapes)
 
     return durableBytes(request.value, request.options, carried)
 end
@@ -597,16 +642,17 @@ export function durable(value: any, options: any): string
             hooks = true
         end
     end
-    for _, policy in ipairs(options.policies or {}) do
-        assert(
-            type(policy) == "table" and policy.beforeSave == nil,
-            "snapshot: native durable save hooks require an isolated runtime"
-        )
+    local shapes = reflection.snapshotShapes()
+    local byOwner = recordPolicies(shapes, options.policies)
+    local owners: {any} = {}
+    for owner, policy in pairs(byOwner) do
+        owners[#owners + 1] = owner
+        hooks = hooks or policy.beforeSave ~= nil
     end
 
     local hasResources = next(registrations(options.resources)) ~= nil
     if hooks or hasResources then
-        local request = saveGraph({value = value, options = options}, nil, options.resources, true)
+        local request = cloneForScratch(value, options, shapes, owners)
         local reply = lanes.isolate(scratchRequest(request))
         local result = reply:sub(2)
         if reply:byte(1) ~= 1 then

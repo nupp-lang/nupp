@@ -302,22 +302,24 @@ function M.durableSnapshotsPreserveRecordsAndCheckVersion(): nil
     assert(copy.cache == "3" and track.cache == "old")
 end
 
-function M.durableRefusesBeforeSaveWithoutCallingIt(): nil
+function M.durableBeforeSaveRunsOnCopiedNominalRecords(): nil
     local voice = Voice(name = "alto")
-    fails("isolated runtime", function(): nil
-        snapshot.durable(voice, {
-            application = "test.voices",
-            version = 1,
-            policies = {
-                {
-                    shape = voice,
-                    beforeSave = function(value: any): nil
-                        value.name = "changed"
-                    end
-                }
-            }
-        })
-    end)
+    local policies: {snapshot.Policy} = {
+        {
+            shape = voice,
+            beforeSave = function(value: any): nil
+                assert(value:label() == "voice alto")
+                value.name = "changed"
+            end
+        }
+    }
+    local bytes = snapshot.durable({voice = voice, alias = voice}, {
+        application = "test.voices",
+        version = 1,
+        policies = policies
+    })
+    local copy = snapshot.loadDurable(bytes, {application = "test.voices", policies = policies})
+    assert(copy.voice == copy.alias and copy.voice:label() == "voice changed")
     assert(voice.name == "alto")
 end
 
