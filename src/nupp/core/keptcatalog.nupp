@@ -115,14 +115,15 @@ end
 -- The catalog of `case` at profile `version`, checked in `project`, from the
 -- record its last build kept, or nil when it cannot be reused: `names` are the
 -- requests the program opens with and `step` checks one, answering its
--- catalog input and the requests it makes.
+-- catalog input and the requests it makes. A clean module's record can
+-- supply its requests while `step` still builds the current checked tree.
 export function reuse(
     root: string,
     case: string,
     version: integer,
     project: any,
     names: {string},
-    step: function(string): (any, {string})
+    step: function(string, any?): (any, {string})
 ): any
     local record = piecestore.recall(root, recordName(case, version))
     if type(record) ~= "table" or record.format ~= FORMAT or type(record.modules) ~= "table" then
@@ -163,7 +164,7 @@ export function reuse(
         end
         for _, entry in ipairs(record.modules) do
             if wanted[entry.name] and checked[entry.name] == nil then
-                local module, reached = step(entry.request)
+                local module, reached = step(entry.request, not dirty[entry.name] and entry or nil)
                 if module.name ~= entry.name or dirty[entry.name] and not same(reached, entry.reached) then
                     return refuse(entry.name .. " now carries other modules")
                 end

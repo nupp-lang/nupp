@@ -1445,7 +1445,7 @@ local function programCatalog(
 
     -- The module request `name` names, checked: its catalog input, and the
     -- requests for the modules it carries, in the order it names them.
-    local function step(name: string): (any, {string})
+    local function step(name: string, recorded: any?): (any, {string})
         local reached: {string} = {}
 
         local function reach(request: string): nil
@@ -1453,11 +1453,25 @@ local function programCatalog(
         end
 
         local path = modulePath(root, name)
-        local source = read(path)
-        local parsed = parser.parse(source, path)
-        assert(#parsed.errors == 0, "guest source parse failed: " .. name)
-        -- A library module may be named by its path alone.
-        local named = cst.declaredModule(parsed.root) or projectNames[name]
+        -- A kept library's request and source were validated at this path.
+        -- Its current checked tree is still needed for lowering and can see
+        -- changed dependencies, as it would without the kept catalog.
+        local useRequests = recorded ~= nil
+            and project ~= nil
+            and projectEntry == nil
+            and libraryModule(name)
+            and recorded.path == path
+        local source = useRequests and "" or read(path)
+        local parsed: any = nil
+        local named: string? = nil
+        if useRequests then
+            named = recorded.name
+        else
+            parsed = parser.parse(source, path)
+            assert(#parsed.errors == 0, "guest source parse failed: " .. name)
+            -- A library module may be named by its path alone.
+            named = cst.declaredModule(parsed.root) or projectNames[name]
+        end
         local rooted = name == fixture and declared ~= nil and declared.rooted == true
         if named == nil and rooted then
             named = assert(declared).module
@@ -1504,6 +1518,9 @@ local function programCatalog(
             named.moduleName = declared
         end
         local module = {name = declared, path = path, parsed = parsed, diagnostics = diagnostics, chunkname = nil}
+        if useRequests then
+            return module, recorded.reached
+        end
         -- A project binary names its modules by their paths below the
         -- project, and the libraries it carries by theirs below the
         -- compiler, as the VM's binaries do, so the program names nothing of
