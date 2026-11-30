@@ -1223,7 +1223,7 @@ export function install(c: state.Checker): nil
                         end
                         local declaration = T.unwrapOwnership(declared)
                         if declaration.tag == "nominal" and declaration.declKind == "struct" then
-                            node.reified = declaration.runtimePath or key
+                            node.reified = key
                         elseif declaration.tag == "nominal" and declaration.declKind == "record" then
                             node.recordName = recordRuntimeName(declaration, c.result.moduleName)
                         elseif declaration.tag == "nominal" and declaration.declKind == "interface" then

@@ -1891,7 +1891,8 @@ function checkMod.check(
         local key = c.declKey(stat)
         -- The runtime table lives at M.Point, which is what `is` compares and
         -- construction stamps for references from inside this file.
-        if t and t.tag == "nominal" and c.qualifierOf(stat) then
+        -- Aliases bind an existing type that other modules can already be using.
+        if stat.kind == "recordDecl" and t and t.tag == "nominal" and c.qualifierOf(stat) then
             t.runtimePath = key
         end
         -- The table a declaration attaches to reads as a namespace, the same as any

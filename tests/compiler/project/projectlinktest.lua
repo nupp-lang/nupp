@@ -117,6 +117,38 @@ end
 
 local M = {}
 
+function M.qualifiedAliasLeavesTheDefiningInterfaceUnchanged()
+    withProject(
+        {
+            ["src/model.nupp"] = [[
+module model
+export record Item
+    value: integer
+end
+]],
+            [
+                "src/facade.nupp"
+            ] = [[
+module facade
+local model = require("model")
+local api = {}
+type api.Alias = model.Item
+api.Alias = model.Item
+export = api
+]],
+        },
+        function(dir)
+            local env = projectEnv(dir)
+            local model = assert(env.resolveModuleExports(env, "model"))
+            local item = assert(model.types.Item)
+            testAssert.eq(item.runtimePath, nil, "unqualified declaration")
+            local facade = assert(env.resolveModuleExports(env, "facade"))
+            testAssert.eq(facade.types.Alias, item, "facade re-exports the same nominal")
+            testAssert.eq(item.runtimePath, nil, "re-export cannot change the declaration's path")
+        end
+    )
+end
+
 function M.ambiguousGlobalsCarryBothDeclarationLocations()
     withProject(
         {
