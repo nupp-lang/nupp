@@ -1436,6 +1436,16 @@ export function retainedRequests(
     )
 end
 
+-- Plain Lua has no module declaration. Its catalog name is the name by
+-- which the program requires the file.
+export function catalogModule(name: string, path: string, parsed: any, diagnostics: {any}): any
+    if parsed.moduleName == nil and path:sub(-4) == ".lua" then
+        parsed.moduleName = name
+    end
+
+    return {name = name, path = path, parsed = parsed, diagnostics = diagnostics}
+end
+
 -- Relinks a retained program using newly checked pieces returned by workers.
 local function compileRetained(
     root: string,
@@ -1473,7 +1483,7 @@ local function compileRetained(
     local previous: {[string]: any} = {}
 
     local function enqueue(entry: any): boolean
-        if entry.path:sub(-#NUPP_SUFFIX) ~= NUPP_SUFFIX then
+        if entry.path:sub(-#NUPP_SUFFIX) ~= NUPP_SUFFIX and entry.path:sub(-4) ~= ".lua" then
             return false
         end
         queue[#queue + 1] = {name = entry.name, path = entry.path}
@@ -1745,12 +1755,7 @@ local function programCatalog(
         for _, diagnostic in ipairs(diagnostics) do
             assert(diagnostic.severity ~= "error", path .. ":" .. tostring(diagnostic.line) .. ": " .. diagnostic.msg)
         end
-        -- A plain Lua module is named by its path, as `require` finds it.
-        local named: any = parsed
-        if named.moduleName == nil and name:sub(-4) == ".lua" then
-            named.moduleName = declared
-        end
-        local module = {name = declared, path = path, parsed = parsed, diagnostics = diagnostics, chunkname = nil}
+        local module = catalogModule(declared, path, parsed, diagnostics)
         if useRequests then
             return module, recorded.reached
         end

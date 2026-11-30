@@ -18,6 +18,18 @@ local workerchannel = require("nupp.compiler.workerchannel")
 local normalize, join = fs.normalize, fs.join
 local readFile = fs.readFile
 
+-- Required lazily so ordinary check workers need no core lowering modules.
+local function catalogModule(name: string, path: string, result: any): any
+    local guestbuild = require("nupp.core.guestbuild")
+
+    return guestbuild.catalogModule(
+        name,
+        path,
+        assert(result.result, "a checked tree is required to lower a core module"),
+        result.diags
+    )
+end
+
 -- Workers never run under an ahead-of-time policy, so lowering refuses nothing.
 local function noRefusals(_: string, _: string, _: any): ({any}, boolean)
     return {}, false
@@ -196,11 +208,14 @@ local function lowerCoreGroup(
                     context.assigned[path] = true
                     local result = inc.checkReadyFile(path)
                     context.assigned[path] = assigned
-                    local parsed = result.result
-                    if parsed == nil or parsed.moduleName ~= name then
+                    if result.result == nil then
                         return false
                     end
-                    support[name] = {name = name, path = path, parsed = parsed, diagnostics = result.diags}
+                    local checkedModule = catalogModule(name, path, result)
+                    if checkedModule.parsed.moduleName ~= name then
+                        return false
+                    end
+                    support[name] = checkedModule
 
                     return true
                 end
@@ -395,12 +410,7 @@ local function checkBatch(request: any): any
                 diagnostics[#diagnostics + 1] = diagnostic
             end
             if context.coreProgram ~= nil then
-                local module = {
-                    name = name,
-                    path = path,
-                    parsed = assert(result.result, "a checked tree is required to lower a core module"),
-                    diagnostics = result.diags,
-                }
+                local module = catalogModule(name, path, result)
                 local record = coreRecord(context, source, module)
                 if record == nil then
                     return {
