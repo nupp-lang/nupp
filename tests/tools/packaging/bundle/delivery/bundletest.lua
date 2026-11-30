@@ -273,9 +273,7 @@ function M.packagedSnapshotsRestoreClosureIdentityInAnotherProcess()
     os.execute("rm -rf '" .. dir .. "'")
 end
 
-function M.packagedDurableSnapshotHooksRunOnAnIsolatedCopy()
-    local dir = snapshotProject(
-        [[
+local DURABLE_SNAPSHOT_PROGRAM = [[
 module nupp.internal.snapshotapp
 local snapshot = require("nupp.snapshot")
 
@@ -344,7 +342,9 @@ assert(result.first == result.alias and result.first.name == "resource" and rest
 
 print("isolated durable save")
 ]]
-    )
+
+function M.packagedDurableSnapshotHooksRunOnAnIsolatedCopy()
+    local dir = snapshotProject(DURABLE_SNAPSHOT_PROGRAM)
     local built, builtOk = run(dir, "'" .. NUPP .. "' build")
     assert(builtOk, "the durable snapshot binary builds: " .. built)
     local saved, savedOk = run(dir, EXECUTABLE)
