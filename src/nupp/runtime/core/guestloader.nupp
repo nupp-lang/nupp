@@ -31,6 +31,8 @@ const context = require("nupp.runtime.core.context")
 const strings = require("nupp.runtime.core.corestrings")
 const admission = require("nupp.runtime.core.chunkadmission")
 const hash = require("nupp.runtime.core.guesthash")
+const scope = require("nupp.runtime.core.guestscope")
+const values = require("nupp.runtime.vm.values")
 
 -- A binary chunk: this header, the chunk's artifact of `bytes`, then a word
 -- per relocation (chunkadmission), each its kind over the artifact offset
@@ -39,6 +41,15 @@ export struct Header
     magic: uint64
     bytes: uint64
     relocations: uint64
+end
+
+-- The installed artifact keeps the original header and relocation words.
+-- A snapshot can undo the relocation into a copy using only these counts.
+local struct Recipe
+    functions: uint64
+    signatures: uint64
+    calls: uint64
+    header: Header
 end
 
 -- "\27Nupp", a zero, the format's version and a zero, little-endian.
@@ -237,14 +248,15 @@ local function chunkDiagnostics(d: voidptr): uint64
     return native.address(d) + native.load64(d, native.fieldOffset<catalog.DescriptorV3>("diagnostics"))
 end
 
--- Renumbers the chunk's rows after the program's `functions`, `signatures`
--- and `calls`, and rebases the offsets they name by `delta`.
-local function renumber(d: voidptr, functions: uint64, signatures: uint64, calls: uint64, delta: uint64): nil
+-- Shifts the chunk's row ids and offsets by the amounts the program adds
+-- during admission or subtracts while reconstructing its original bytes.
+local function shiftRows(d: voidptr, functions: uint64, signatures: uint64, calls: uint64, delta: uint64): nil
     local owners = native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount"))
     local i: uint64 = 0ULL
     while i < owners do
         local fn = catalog.functionRecord(d, i)
-        native.store64(fn, native.fieldOffset<catalog.Function>("id"), functions + i)
+        local id = native.fieldOffset<catalog.Function>("id")
+        native.store64(fn, id, native.load64(fn, id) + functions)
         local parent = native.load64(fn, native.fieldOffset<catalog.Function>("parentPlusOne"))
         if parent ~= 0ULL then
             native.store64(fn, native.fieldOffset<catalog.Function>("parentPlusOne"), parent + functions)
@@ -292,7 +304,8 @@ local function renumber(d: voidptr, functions: uint64, signatures: uint64, calls
     i = 0ULL
     while i < count do
         local site = native.offset(d, native.index(rows + i * native.sizeOf<catalog.Callsite>()))
-        native.store64(site, native.fieldOffset<catalog.Callsite>("id"), calls + i)
+        local id = native.fieldOffset<catalog.Callsite>("id")
+        native.store64(site, id, native.load64(site, id) + calls)
         native.store64(
             site,
             native.fieldOffset<catalog.Callsite>("owner"),
@@ -480,7 +493,7 @@ local function admit(ctx: voidptr, data: uint64, bytes: uint64, relocations: uin
     if admitted == 0ULL then
         return 0ULL
     end
-    renumber(
+    shiftRows(
         d,
         functions,
         native.load64(c, native.fieldOffset<catalog.Catalog>("signatureCount")),
@@ -518,25 +531,98 @@ export function install(ctx: voidptr, chunk: uint64): uint64
         return 0ULL
     end
     local c = native.loadPointer(ctx, context.CATALOG)
-    local data = place(c, bytes)
-    if data == 0ULL then
+    local recipeHeader = native.fieldOffset<Recipe>("header")
+    local recipeBytes = native.sizeOf<Recipe>()
+    local start = place(c, recipeBytes + bytes + count * WORD)
+    if start == 0ULL then
         return 0ULL
     end
-    copy(data, source + headerBytes, bytes)
-    local installed = admit(ctx, data, bytes, source + headerBytes + bytes, count)
+    local recipe = native.pointer(start)
+    native.store64(
+        recipe,
+        native.fieldOffset<Recipe>("functions"),
+        native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
+    )
+    native.store64(
+        recipe,
+        native.fieldOffset<Recipe>("signatures"),
+        native.load64(c, native.fieldOffset<catalog.Catalog>("signatureCount"))
+    )
+    native.store64(
+        recipe,
+        native.fieldOffset<Recipe>("calls"),
+        native.load64(c, native.fieldOffset<catalog.Catalog>("contractCount"))
+    )
+    copy(start + native.word(recipeHeader), source, length)
+    local data = start + recipeBytes
+    local installed = admit(ctx, data, bytes, data + bytes, count)
     if installed == 0ULL then
-        native.store64(c, native.fieldOffset<catalog.Catalog>("region"), data)
+        native.store64(c, native.fieldOffset<catalog.Catalog>("region"), start)
     else
         -- Use the caller's original bytes. The installed copy carries
         -- addresses and indices derived from this runtime's layout.
         local previous = native.offset(c, native.fieldOffset<catalog.Catalog>("chunkCodeDigest"))
-        local recipe = native.stackBytes(64)
-        copy(native.address(recipe), native.address(previous), native.word(hash.SHA_BYTES))
-        hash.sha256Raw(native.pointer(source), length, native.offset(recipe, hash.SHA_BYTES))
-        hash.sha256Raw(recipe, 2ULL * native.word(hash.SHA_BYTES), previous)
+        local digest = native.stackBytes(64)
+        copy(native.address(digest), native.address(previous), native.word(hash.SHA_BYTES))
+        hash.sha256Raw(native.pointer(source), length, native.offset(digest, hash.SHA_BYTES))
+        hash.sha256Raw(digest, 2ULL * native.word(hash.SHA_BYTES), previous)
     end
 
     return installed
+end
+
+-- An original chunk preceded by the next function id. A nil cursor asks for
+-- the first chunk. Only the head id of an admitted chunk can name a recipe.
+export function snapshotChunk(ctx: voidptr, cursor: uint64): uint64
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local program = native.load64(c, native.fieldOffset<catalog.Catalog>("data"))
+    local initial = native.load64(native.pointer(program), native.fieldOffset<catalog.Descriptor>("ownerCount"))
+    local first = initial
+    if cursor ~= values.NIL then
+        if cursor & values.TAG_MASK ~= values.TAG_INTEGER then
+            error("snapshot: invalid code recipe cursor")
+        end
+        first = cursor & values.PAYLOAD
+    end
+    local functions = native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
+    if first == functions then
+        return values.NIL
+    end
+    if first < initial or first > functions then
+        error("snapshot: invalid code recipe cursor")
+    end
+    local data = catalog.base(c, first)
+    local recipe = native.pointer(data - native.sizeOf<Recipe>())
+    if native.load64(recipe, native.fieldOffset<Recipe>("functions")) ~= first then
+        error("snapshot: invalid code recipe cursor")
+    end
+    local header = native.offset(recipe, native.fieldOffset<Recipe>("header"))
+    local bytes = native.load64(header, native.fieldOffset<Header>("bytes"))
+    local count = native.load64(header, native.fieldOffset<Header>("relocations"))
+    local length = WORD + native.sizeOf<Header>() + bytes + count * WORD
+    local scratch = map(length)
+    if scratch == 0ULL then
+        error("snapshot: cannot copy the admitted chunk")
+    end
+    local next = first + native.load64(native.pointer(data), native.fieldOffset<catalog.Descriptor>("ownerCount"))
+    native.store64(native.pointer(scratch), 0, next)
+    copy(scratch + WORD, native.address(header), length - WORD)
+    local artifact = native.pointer(scratch + WORD + native.sizeOf<Header>())
+    shiftRows(
+        artifact,
+        0ULL - first,
+        0ULL - native.load64(recipe, native.fieldOffset<Recipe>("signatures")),
+        0ULL - native.load64(recipe, native.fieldOffset<Recipe>("calls")),
+        program - data
+    )
+    admission.shiftOperands(artifact, native.offset(artifact, native.index(bytes)), count, 0ULL - first)
+    local made = scope.makeString(ctx, scratch, length)
+    os.unmapPages(native.pointer(scratch), length)
+    if made == 0ULL then
+        error("snapshot: cannot copy the admitted chunk")
+    end
+
+    return values.TAG_OBJ | made
 end
 
 -- Whether function `id` is one a chunk installed: past the program's own.

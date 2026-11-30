@@ -221,6 +221,7 @@ local subjectrows: {Subject} = {
             {name = "SNAPSHOT_INSPECT_STORAGE", id = 244, call = "hostcalls.snapshotinspectstorage", min = 1, max = 1},
             {name = "SNAPSHOT_NEW_STORAGE", id = 245, call = "hostcalls.snapshotnewstorage", min = 2, max = 2},
             {name = "SNAPSHOT_NEW_VIEW", id = 246, call = "hostcalls.snapshotnewview", min = 4, max = 4},
+            {name = "SNAPSHOT_CHUNK", id = 247, call = "hostcalls.snapshotchunk", min = 1, max = 1},
             {name = "SNAPSHOT_THREAD_STATE", id = 248, call = "hostcalls.snapshotthreadstate", min = 1, max = 1},
             {name = "SNAPSHOT_RESTORE_THREAD", id = 249, call = "hostcalls.snapshotrestorethread", min = 1, max = 1}
         }

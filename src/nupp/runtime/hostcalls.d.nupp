@@ -19,6 +19,7 @@ local record hostcalls
 
     -- The digest and closure identities of the packaged program.
     snapshotcode: function(unused: nil): string
+    snapshotchunk: function(cursor: integer?): string?
     snapshotfunctionid: function(value: any): integer?
     snapshotnewobject: function(id: integer, captures: integer): any
     snapshotcapture: function(value: any, slot: integer): any

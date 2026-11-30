@@ -400,6 +400,13 @@ end
     os.execute("rm -rf '" .. dir .. "'")
 end
 
+function M.runDurableSnapshotHooksReplayLoadedCodeInTheScratchInstance()
+    local dir = snapshotProject(DURABLE_SNAPSHOT_PROGRAM)
+    local saved, ok = run(dir, "'" .. NUPP .. "' run " .. SNAPSHOT_PATH)
+    assert(ok and saved == "isolated durable save\n", saved)
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
 function M.runSnapshotsRestoreLoadedClosuresOnlyWithTheSameCode()
     local dir = snapshotProject()
     local command = "'" .. NUPP .. "' run " .. SNAPSHOT_PATH

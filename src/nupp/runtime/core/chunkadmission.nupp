@@ -309,7 +309,7 @@ end
 
 -- Moves the chunk's operands onto ids from `first`, the checked relocations
 -- having named exactly them.
-local function relocate(d: voidptr, words: voidptr, count: uint64, first: uint64): nil
+export function shiftOperands(d: voidptr, words: voidptr, count: uint64, first: uint64): nil
     local i: uint64 = 0ULL
     while i < count do
         local word = native.load64(words, native.index(i * WORD))
@@ -360,7 +360,7 @@ export function admit(d: voidptr, relocations: uint64, count: uint64, first: uin
         end
         phase = phase + 1ULL
     end
-    relocate(d, words, count, first)
+    shiftOperands(d, words, count, first)
 
     return 1ULL
 end

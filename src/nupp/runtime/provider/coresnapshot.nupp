@@ -531,6 +531,44 @@ local function durableBytes(value: any, options: any, carried: ResourceDescripto
     })
 end
 
+-- Copy the code recipe before the graph is decoded in the scratch instance.
+-- Packaged applications need only the bundle the worker already entered.
+local function scratchRequest(graph: string): string
+    local chunks: {string} = {}
+    local cursor: integer? = nil
+    while true do
+        local event = hostcalls.snapshotchunk(cursor)
+        if event == nil then
+            break
+        end
+        local nextId: integer = 0
+        for index = 8, 1, -1 do
+            nextId = nextId * 256 + (event:byte(index) as integer)
+        end
+        cursor = nextId
+        chunks[#chunks + 1] = event:sub(9)
+    end
+    if #chunks == 0 then
+        return "\0" .. graph
+    end
+
+    return "\1" .. saveData({chunks = chunks, graph = graph})
+end
+
+local function scratchGraph(bytes: string): string
+    local kind = bytes:byte(1)
+    if kind == 0 then
+        return bytes:sub(2)
+    end
+    assert(kind == 1, "snapshot: invalid scratch request")
+    local request = loadData(bytes:sub(2))
+    for _, chunk in ipairs(request.chunks) do
+        assert(hostcalls.install(chunk) ~= nil, "snapshot: cannot replay an admitted chunk")
+    end
+
+    return request.graph
+end
+
 -- The worker entry invokes this in the isolated runtime without entering the
 -- application.
 export function durableScratch(bytes: string): string
@@ -538,7 +576,7 @@ export function durableScratch(bytes: string): string
     -- The live instance captured each descriptor. Hooks see only relocated
     -- placeholders, which keep their identity in every section that uses them.
     local carried: ResourceDescriptors = {}
-    local request = prepareGraph(bytes, nil, nil, nil, nil, true, carried)
+    local request = prepareGraph(scratchGraph(bytes), nil, nil, nil, nil, true, carried)
 
     return durableBytes(request.value, request.options, carried)
 end
@@ -569,7 +607,7 @@ export function durable(value: any, options: any): string
     local hasResources = next(registrations(options.resources)) ~= nil
     if hooks or hasResources then
         local request = saveGraph({value = value, options = options}, nil, options.resources, true)
-        local reply = lanes.isolate(request)
+        local reply = lanes.isolate(scratchRequest(request))
         local result = reply:sub(2)
         if reply:byte(1) ~= 1 then
             error(result, 0)

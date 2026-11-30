@@ -445,6 +445,8 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return guestmeta.snapshotMetatable(a)
     elseif id == snapshotlibrary.SNAPSHOT_CODE_IDENTITY then
         return guestsnapshot.codeIdentity(ctx)
+    elseif id == snapshotlibrary.SNAPSHOT_CHUNK then
+        return loader.snapshotChunk(ctx, a)
     elseif id == snapshotlibrary.SNAPSHOT_FUNCTION_ID then
         return guestsnapshot.functionId(ctx, a)
     elseif id == snapshotlibrary.SNAPSHOT_NEW_OBJECT then
