@@ -11,6 +11,9 @@ local record hostcalls
     -- Installs the rooted builtin string metatable, without user-table attachment.
     stringmeta: function(meta: {[string]: any}): nil
 
+    -- Keeps a record's metatable and frozen state stable during in-place restore.
+    snapshotguard: function(target: any, active: boolean): nil
+
     -- A string iterator's managed state and its next exact result pack.
     gmatchstate: function(subject: string, pattern: string): {[integer]: any}
     gmatchvalues: function(state: {[integer]: any}): {any}

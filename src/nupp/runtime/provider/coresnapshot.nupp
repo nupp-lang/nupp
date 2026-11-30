@@ -2,7 +2,7 @@ module nupp.runtime.provider.coresnapshot
 
 local codec = require("nupp.compiler.project.plaincodec")
 local reflection = require("nupp.runtime.provider.corereflection")
-local snapshotcalls = require("nupp.runtime.snapshotcalls")
+local hostcalls = require("nupp.runtime.hostcalls")
 local tracked = setmetatable({}, {__mode = "k"}) as {[any]: string}
 
 cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"nuppzlib"
@@ -297,7 +297,7 @@ local function prepareGraph(bytes: string, shape: string?, policies: any, resour
             apply = function(root: any): nil
                 local old = {}
                 copyFields(target, old)
-                snapshotcalls.guard(target, true)
+                hostcalls.snapshotguard(target, true)
                 saved = old
                 replaceFields(target, root)
             end
@@ -317,7 +317,7 @@ local function prepareGraph(bytes: string, shape: string?, policies: any, resour
                 rollback = tostring(problem)
             end
         end
-        snapshotcalls.guard(target, false)
+        hostcalls.snapshotguard(target, false)
     end
     if not ok then
         if rollback ~= nil then
