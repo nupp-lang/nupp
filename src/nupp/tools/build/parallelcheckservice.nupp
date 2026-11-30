@@ -348,7 +348,8 @@ local function checkBatch(request: any): any
                 -- so its peers need only the arenas sent by the coordinator.
                 local semantics = interfaceimage.decode(image, {nominals = context.nominals})
                 local imported = semantics and semantics[name]
-                if imported ~= nil and imported.path == saved.path then
+                if imported ~= nil then
+                    imported.path = saved.path
                     newlyImported[name] = imported
                     context.imports[name] = true
                     cachedInterfaces += 1
