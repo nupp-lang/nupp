@@ -5,3 +5,4 @@ module nupp.runtime.core.loadlibrary
 -- loading
 export const MODULE_INSTALL: uint64 = 205ULL
 export const MODULE_START: uint64 = 206ULL
+export const WORKER_CANCELLATION: uint64 = 236ULL

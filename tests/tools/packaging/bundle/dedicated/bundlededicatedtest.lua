@@ -57,6 +57,18 @@ export function produce(takes outgoing: Sender<integer>): nil
     end
 end
 
+export function spin(takes outgoing: Sender<integer>, steps: integer): integer
+    local events = outgoing
+    events:send(1)
+    local sum: integer = 0
+    for index = 1, steps do
+        sum += index % 97
+    end
+    print("worker continued after cancellation", sum)
+
+    return sum
+end
+
 export function returnEndpoint(takes commands: Receiver<integer>): affine(Receiver<integer>)
     return commands
 end
@@ -161,6 +173,21 @@ do
     events:close()
     services:close()
     assert(provider.__registered(services) == 0 and services.closed)
+end
+
+-- Cancellation reaches a worker inside a loop with no explicit checkpoint.
+do
+    local scope = coroutine.scope()
+    local sender, receiver = scope:channel<integer>(1, 64)
+    local child = scope:worker(sender, 30000000, jobs.spin)
+    local status, value = receiver:receive()
+    assert(status == "value" and value == 1)
+    assert(child:cancel("test finished"))
+    local ok, problem = pcall(function(): nil
+        child:await()
+    end)
+    assert(not ok and coroutine.iscancelled(problem))
+    assert(receiver:receive() == "closed")
 end
 
 -- The public guard also owns arguments when admission fails before handoff.

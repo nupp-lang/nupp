@@ -41,8 +41,14 @@ const foreignabi = require("nupp.runtime.core.foreignabi")
 const gcstats = require("nupp.runtime.core.gcstats")
 
 -- The Services fields the collector roots, from `running` through
--- `results`.
-const ROOTED_FIELDS: uint64 = 17ULL
+-- `workerCancellation`.
+const ROOTED_FIELDS: uint64 = 18ULL
+
+cdef function nupp_worker_request_bytes(): int64
+cdef function nupp_worker_cancelled(): int64
+
+-- How many charged instructions run between polls for a worker cancellation.
+const WORKER_POLL_INTERVAL: uint64 = 1024ULL
 
 -- The scope comes first, so a Services address is also its scope's address.
 export struct Services
@@ -155,6 +161,8 @@ export struct Services
     results: uint64
     -- The records whose in-place snapshot restore may still roll back.
     snapshotTargets: uint64
+    -- The cancellation value a worker can raise while its job is running.
+    workerCancellation: uint64
     -- 1 while coroutine.close unwinds a suspended thread: its error lands at
     -- every frame that owns affine values, and no protected call takes it.
     closing: uint64
@@ -384,6 +392,7 @@ local function initializeHeap(
         native.store64(services, native.fieldOffset<Services>("structtypes"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("results"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("snapshotTargets"), 0ULL)
+        native.store64(services, native.fieldOffset<Services>("workerCancellation"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("closing"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("replay"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("replaycursor"), 0ULL)
@@ -869,6 +878,47 @@ export function raise(ctx: voidptr, value: uint64, level: uint64): nil
         native.store64(services, native.fieldOffset<Services>("raised"), value)
         native.store64(services, native.fieldOffset<Services>("raisedLevel"), level)
     end
+end
+
+-- Arms the worker's automatic cancellation checks for its protected job
+-- call. A finite caller-supplied instruction budget still takes precedence.
+export function workercancellation(ctx: voidptr, value: uint64): uint64
+    local services = scopeof(ctx)
+    local field = native.fieldOffset<Services>("workerCancellation")
+    if value == values.NIL then
+        if native.load64(services, field) ~= 0ULL then
+            native.store64(services, field, 0ULL)
+            native.store64(ctx, context.REMAINING, context.UNLIMITED)
+        end
+    elseif native.load64(ctx, context.REMAINING) == context.UNLIMITED and nupp_worker_request_bytes() >= 0 then
+        native.store64(services, field, value)
+        native.store64(ctx, context.REMAINING, 0ULL)
+    end
+
+    return values.NIL
+end
+
+-- The status of an exhausted instruction counter. A worker that armed the
+-- counter can refill it, or raise through normal recovery to unwind its job.
+export function exhaustedBudget(ctx: voidptr): uint64
+    local services = scopeof(ctx)
+    if native.address(services) == 0ULL then
+        return context.BUDGET_STATUS
+    end
+    local field = native.fieldOffset<Services>("workerCancellation")
+    local cancellation = native.load64(services, field)
+    if cancellation == 0ULL then
+        return context.BUDGET_STATUS
+    end
+    if nupp_worker_cancelled() ~= 0 then
+        raise(ctx, cancellation, 0ULL)
+        native.store64(services, field, 0ULL)
+        native.store64(ctx, context.REMAINING, context.UNLIMITED)
+        return context.GUEST_ERROR_STATUS
+    end
+    native.store64(ctx, context.REMAINING, WORKER_POLL_INTERVAL - 1ULL)
+
+    return 0ULL
 end
 
 -- Before a library call: which call it is and where, for its errors.

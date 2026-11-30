@@ -76,8 +76,12 @@ export function charge(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     end
     local remaining = native.load64(ctx, context.REMAINING)
     if remaining == 0ULL then
-        fail(ctx, frame, pc, context.BUDGET_STATUS)
-        return 0ULL
+        local status = guestscope.exhaustedBudget(ctx)
+        if status ~= 0ULL then
+            fail(ctx, frame, pc, status)
+            return 0ULL
+        end
+        return 1ULL
     end
     if remaining ~= context.UNLIMITED then
         native.store64(ctx, context.REMAINING, remaining - 1ULL)

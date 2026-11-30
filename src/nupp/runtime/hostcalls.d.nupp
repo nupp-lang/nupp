@@ -17,6 +17,9 @@ local record hostcalls
     -- The metatable attached to a table the snapshot codec is visiting.
     snapshotmetatable: function(object: any): any
 
+    -- Registers the running worker's cancellation error; nil clears it.
+    workercancellation: function(value: any): nil
+
     -- A string iterator's managed state and its next exact result pack.
     gmatchstate: function(subject: string, pattern: string): {[integer]: any}
     gmatchvalues: function(state: {[integer]: any}): {any}

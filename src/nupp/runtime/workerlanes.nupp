@@ -21,6 +21,8 @@ module nupp.runtime.workerlanes
 const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.runtime.workerentry"
 
 local valuecodec = require("nupp.workers.internal.valuecodec")
+local cancellation = require("nupp.suspension.cancellation")
+local hostcalls = require("nupp.runtime.hostcalls")
 const span = require("bytes.span")
 const storage = require("nupp.runtime.storage")
 
@@ -155,6 +157,7 @@ end
 -- A failure as the VM's lanes render one: the error, then the traceback of
 -- where it was raised under a `[nupp-worker]` line.
 local function rendered(problem: any): string
+    hostcalls.workercancellation(nil)
     local lines: {string} = {}
     local text = problem == nil and "" or tostring(problem)
     if text ~= "" then
@@ -291,7 +294,9 @@ export function serve(bytes: string, incoming: valuecodec.Attachments?, outgoing
         function(): nil
             local moduleName, member, arguments = decodeRequest(bytes, incoming)
             local callable = resolved(moduleName, member)
+            hostcalls.workercancellation(cancellation.create("worker task", nil))
             local values = table.pack(callable(table.unpack(arguments.values, 1, arguments.count)))
+            hostcalls.workercancellation(nil)
             results = {values = values as {any}, count = values.n as integer}
         end,
         rendered
