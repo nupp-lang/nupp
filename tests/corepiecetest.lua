@@ -365,6 +365,22 @@ function M.keptPiecesLinkAsTheyWereBuilt()
     same(corelink.link(copyPieces(before, after[1]), "pieces.main"), whole(edited))
 end
 
+function M.onlyExportersInRequireCyclesNeedForwarders()
+    local forwardedexports = require("nupp.compiler.vm.forwardedexports")
+    local cyclic = forwardedexports.cyclic({
+        {stub = true, name = "pieces.inbound", loads = {"pieces.left"}, exported = 1},
+        {stub = true, name = "pieces.left", loads = {"pieces.right", "pieces.leaf"}, exported = 1},
+        {stub = true, name = "pieces.right", loads = {"pieces.left"}, exported = 0},
+        {stub = true, name = "pieces.leaf", loads = {"pieces.absent"}, exported = 1},
+        {stub = true, name = "pieces.self", loads = {"pieces.self"}, exported = 1},
+    })
+    test.eq(cyclic["pieces.left"], true)
+    test.eq(cyclic["pieces.self"], true)
+    test.eq(cyclic["pieces.inbound"], nil)
+    test.eq(cyclic["pieces.right"], nil)
+    test.eq(cyclic["pieces.leaf"], nil)
+end
+
 -- A catalog holding a module as a stub (nupp.compiler.vm.stubmodules)
 -- describes the others as the whole program does: their pieces, beside the
 -- stub's kept one, link to the whole program's executable. A checked module

@@ -4,6 +4,7 @@ module nupp.tools.build.moduleobject
 -- project modules it depends on. Workers emit these without checker identities, and
 -- the coordinator links them into the components it schedules.
 
+local componentsOf = require("nupp.compiler.components")
 local cst = require("nupp.compiler.syntax.cst")
 local docblock = require("nupp.compiler.syntax.docblock")
 local receiverIntrinsics = require("nupp.compiler.check.receiverintrinsics")
@@ -282,61 +283,12 @@ export function link(objects: {any}, declarations: {[string]: boolean}?): any
         edges[path] = targets
     end
 
-    -- Tarjan's components, with an explicit stack of frames in place of recursion.
-    local counter: integer = 0
-    local indices: {[string]: integer} = {}
-    local low: {[string]: integer} = {}
-    local open: {string} = {}
-    local onOpen: {[string]: boolean} = {}
-    local components: {{string}} = {}
+    local components = componentsOf.find(paths, edges)
     local componentOf: {[string]: integer} = {}
-
-    for _, start in ipairs(paths) do
-        if indices[start] == nil then
-            local frames: {any} = {}
-            counter = counter + 1
-            indices[start], low[start] = counter, counter
-            open[#open + 1] = start
-            onOpen[start] = true
-            frames[1] = {node = start, at = 0}
-            while #frames > 0 do
-                local frame = frames[#frames]
-                local node = frame.node as string
-                frame.at = frame.at + 1
-                local target = (edges[node] as {string})[frame.at as integer]
-                if target ~= nil then
-                    if indices[target] == nil then
-                        counter = counter + 1
-                        indices[target], low[target] = counter, counter
-                        open[#open + 1] = target
-                        onOpen[target] = true
-                        frames[#frames + 1] = {node = target, at = 0}
-                    elseif onOpen[target] then
-                        low[node] = math.min(low[node] as integer, indices[target] as integer)
-                    end
-                else
-                    frames[#frames] = nil
-                    local parent = frames[#frames]
-                    if parent ~= nil then
-                        local parentNode = parent.node as string
-                        low[parentNode] = math.min(low[parentNode] as integer, low[node] as integer)
-                    end
-                    if low[node] == indices[node] then
-                        local component: {string} = {}
-                        repeat
-                            local member = open[#open]
-                            open[#open] = nil
-                            onOpen[member] = nil
-                            component[#component + 1] = member
-                        until member == node
-                        table.sort(component)
-                        components[#components + 1] = component
-                        for _, member in ipairs(component) do
-                            componentOf[member] = #components
-                        end
-                    end
-                end
-            end
+    for index, component in ipairs(components) do
+        table.sort(component)
+        for _, member in ipairs(component) do
+            componentOf[member] = index
         end
     end
 

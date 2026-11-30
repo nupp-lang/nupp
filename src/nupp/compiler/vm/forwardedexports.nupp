@@ -10,6 +10,7 @@ factory's declaration and never written into the checked tree.
 ]]
 module nupp.compiler.vm.forwardedexports
 
+local componentsOf = require("nupp.compiler.components")
 local cst = require("nupp.compiler.syntax.cst")
 local graph = require("nupp.compiler.vm.graph")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
@@ -94,44 +95,39 @@ end
 --- back.
 export function cyclic(modules: {any}): {[string]: boolean}
     local canonical: {[string]: string} = {}
+    local names: {string} = {}
     for _, input in ipairs(modules) do
-        canonical[input.name] = input.name
-        for _, alias in ipairs(graph.coremodulenames(input.name)) do
-            canonical[alias] = canonical[alias] or input.name
+        local name = input.name as string
+        names[#names + 1] = name
+        canonical[name] = name
+        for _, alias in ipairs(graph.coremodulenames(name)) do
+            canonical[alias] = canonical[alias] or name
         end
     end
     local edges: {[string]: {string}} = {}
     local exporting: {[string]: boolean} = {}
+    local selfLoads: {[string]: boolean} = {}
     for _, input in ipairs(modules) do
+        local name = input.name as string
         local targets: {string} = {}
         local loaded, exported = summary(input)
-        exporting[input.name] = exported > 0
-        for _, name in ipairs(loaded) do
-            local target = canonical[name]
+        exporting[name] = exported > 0
+        for _, request in ipairs(loaded) do
+            local target = canonical[request]
             if target then
                 targets[#targets + 1] = target
+                if target == name then
+                    selfLoads[name] = true
+                end
             end
         end
-        edges[input.name] = targets
+        edges[name] = targets
     end
     local found: {[string]: boolean} = {}
-    for _, input in ipairs(modules) do
-        if exporting[input.name] then
-            local seen: {[string]: boolean} = {}
-            local pending: {string} = {}
-            for _, target in ipairs(edges[input.name] or {}) do
-                pending[#pending + 1] = target
-            end
-            while #pending > 0 and not found[input.name] do
-                local current = table.remove(pending) as string
-                if current == input.name then
-                    found[input.name] = true
-                elseif not seen[current] then
-                    seen[current] = true
-                    for _, target in ipairs(edges[current] or {}) do
-                        pending[#pending + 1] = target
-                    end
-                end
+    for _, component in ipairs(componentsOf.find(names, edges)) do
+        for _, name in ipairs(component) do
+            if exporting[name] and (#component > 1 or selfLoads[name]) then
+                found[name] = true
             end
         end
     end

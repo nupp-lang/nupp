@@ -1,0 +1,61 @@
+module nupp.compiler.components
+
+-- The strongly connected components of a closed directed graph, returned
+-- before the components that depend on them. Members follow traversal
+-- order inside each component.
+export function find(nodes: {string}, edges: {[string]: {string}}): {{string}}
+    -- Tarjan's components, with an explicit stack of frames in place of recursion.
+    local counter: integer = 0
+    local indices: {[string]: integer} = {}
+    local low: {[string]: integer} = {}
+    local open: {string} = {}
+    local onOpen: {[string]: boolean} = {}
+    local components: {{string}} = {}
+
+    for _, start in ipairs(nodes) do
+        if indices[start] == nil then
+            local frames: {any} = {}
+            counter = counter + 1
+            indices[start], low[start] = counter, counter
+            open[#open + 1] = start
+            onOpen[start] = true
+            frames[1] = {node = start, at = 0}
+            while #frames > 0 do
+                local frame = frames[#frames]
+                local node = frame.node as string
+                frame.at = frame.at + 1
+                local target = (edges[node] as {string})[frame.at as integer]
+                if target ~= nil then
+                    if indices[target] == nil then
+                        counter = counter + 1
+                        indices[target], low[target] = counter, counter
+                        open[#open + 1] = target
+                        onOpen[target] = true
+                        frames[#frames + 1] = {node = target, at = 0}
+                    elseif onOpen[target] then
+                        low[node] = math.min(low[node] as integer, indices[target] as integer)
+                    end
+                else
+                    frames[#frames] = nil
+                    local parent = frames[#frames]
+                    if parent ~= nil then
+                        local parentNode = parent.node as string
+                        low[parentNode] = math.min(low[parentNode] as integer, low[node] as integer)
+                    end
+                    if low[node] == indices[node] then
+                        local component: {string} = {}
+                        repeat
+                            local member = open[#open]
+                            open[#open] = nil
+                            onOpen[member] = nil
+                            component[#component + 1] = member
+                        until member == node
+                        components[#components + 1] = component
+                    end
+                end
+            end
+        end
+    end
+
+    return components
+end
