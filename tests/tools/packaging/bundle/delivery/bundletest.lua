@@ -549,6 +549,82 @@ end
     os.execute("rm -rf '" .. dir .. "'")
 end
 
+function M.supervisedCoreReplacesAndForksAProgressingGame()
+    local dir = snapshotProject(
+        [[
+module nupp.internal.snapshotapp
+local vm = require("nupp.vm")
+local snapshot = require("nupp.snapshot")
+
+local function counter(start: integer): integer
+    local total = start
+    for n = 1, 12000 do
+        total = total + n % 11
+    end
+    return total
+end
+
+local function finish(turn: function(): (string?, string?)): integer
+    for _ = 1, 200 do
+        local status, payload = turn()
+        if status == "done" then
+            return snapshot.loadData(payload as string) as integer
+        end
+        assert(status == "active", status)
+    end
+    error("the game did not finish")
+end
+
+do
+    local game = vm.spawn(counter, 40)
+    local original = game:generation()
+    game:step(original, 0)
+    assert(game:poll(original) == "active")
+    local checkpoint = game:capture()
+    do
+        local fork = game:fork(checkpoint)
+        local forkToken = fork:generation()
+        assert(forkToken ~= original)
+        assert(finish(function(): (string?, string?)
+            fork:step(forkToken, 0)
+            return fork:poll(forkToken)
+        end) == 60045)
+    end
+    assert(not pcall(function(): nil
+        local _candidate = game:prepareRestore("invalid checkpoint")
+    end))
+    assert(game:generation() == original)
+    do
+        local _candidate = game:prepareRestore(checkpoint)
+        assert(not pcall(function(): nil
+            game:step(original, 0)
+        end))
+    end
+    assert(finish(function(): (string?, string?)
+        game:step(original, 0)
+        return game:poll(original)
+    end) == 60045)
+    local replacement = game:prepareRestore(checkpoint)
+    local current, retirement = game:replace(replacement)
+    assert(current ~= original and retirement == nil)
+    assert(not pcall(function(): nil
+        game:poll(original)
+    end))
+    assert(finish(function(): (string?, string?)
+        game:step(current, 0)
+        return game:poll(current)
+    end) == 60045)
+end
+print("supervised core checkpoint")
+]]
+    )
+    local built, builtOk = run(dir, "'" .. NUPP .. "' build")
+    assert(builtOk, "the supervised core binary builds: " .. built)
+    local output, ran = run(dir, EXECUTABLE)
+    assert(ran and output == "supervised core checkpoint\n", output)
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
 function M.runSnapshotsRestoreLoadedClosuresOnlyWithTheSameCode()
     local dir = snapshotProject()
     local command = "'" .. NUPP .. "' run " .. SNAPSHOT_PATH

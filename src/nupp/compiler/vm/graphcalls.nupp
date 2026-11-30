@@ -1326,6 +1326,7 @@ local coremodules: {
     ["nupp.runtime.taskownership"] = "nupp.runtime.provider.coretaskownership",
     ["nupp.vm.files"] = "nupp.runtime.provider.corefiles",
     ["nupp.vm.snapshot"] = "nupp.runtime.provider.coresnapshot",
+    ["nupp.vm"] = "nupp.runtime.provider.coregames",
     ["nupp.vm.process"] = "nupp.runtime.provider.coreprocesshost",
     ["nupp.runtime.provider.workers"] = "nupp.runtime.provider.coreworkers",
     ["nupp.runtime.provider.channels"] = "nupp.runtime.provider.corechannels",

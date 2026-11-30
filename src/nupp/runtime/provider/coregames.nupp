@@ -1,0 +1,294 @@
+@!internal
+module nupp.runtime.provider.coregames
+
+const snapshots = require("nupp.vm.snapshot")
+const data = require("nupp.snapshot")
+const lanes = require("nupp.runtime.workerlanes")
+const channels = require("nupp.runtime.provider.corechannels")
+const raw = require("nupp.runtime.rawcoroutine")
+const hostcalls = require("nupp.runtime.hostcalls")
+
+-- The worker entry resolves the private command handler through this name.
+@allow("unused-binding")
+const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.vm"
+
+const CHANNEL_BYTES = 256 * 1024 * 1024
+const SLICE = 1024
+
+local type Event = {
+    status: string,
+    payload: string?
+}
+
+local record Lane
+    channelScope: any
+    sender: any
+    receiver: any
+    worker: integer
+end
+
+local record State
+    id: integer
+    epoch: integer
+    lane: Lane?
+    event: Event?
+    preparing: boolean
+    exchanging: boolean
+end
+
+local nextGame: integer = 1
+
+export record Game is own.Closeable
+    @private _state: State
+end
+
+export record PreparedVm is own.Closeable
+    @private _state: State
+    @private _candidate: Lane?
+end
+
+local function token(state: State): string
+    return tostring(state.id) .. ":" .. tostring(state.epoch)
+end
+
+local function active(state: State): Lane
+    local lane = assert(state.lane, "game is closed")
+    assert(not state.preparing, "game is paused for replacement")
+    assert(not state.exchanging, "another game command is active")
+
+    return lane
+end
+
+local function receive(receiver: any): any
+    local status, message = receiver:receive()
+    assert(status == "value", "supervised core instance ended without a reply")
+
+    return message
+end
+
+local function ask(lane: Lane, command: any): any
+    lane.sender:send(command)
+    local reply = receive(lane.receiver)
+    if not reply.ok then
+        error(reply.value, 0)
+    end
+
+    return reply.value
+end
+
+local function exchange(state: State, command: any): any
+    local lane = active(state)
+    state.exchanging = true
+    local ok, reply = pcall(ask, lane, command)
+    state.exchanging = false
+    if not ok then
+        error(reply, 0)
+    end
+
+    return reply
+end
+
+local function retire(lane: Lane): string?
+    local ok, reason = pcall(ask, lane, {kind = "close"})
+    if not ok then
+        lanes.cancel(lane.worker)
+    end
+    channels.closeScope(lane.channelScope)
+    local outcome = lanes.finish(lane.worker)
+
+    return not ok and tostring(reason) or outcome.failure
+end
+
+local function candidate(checkpoint: string): Lane
+    local scope: any = {}
+    local worker: integer? = nil
+    local ok, result = pcall(function(): Lane
+        local sender, inbound = channels.create(scope, 1, CHANNEL_BYTES)
+        local outbound, receiver = channels.create(scope, 1, CHANNEL_BYTES)
+        local packet = lanes.request(
+            "nupp.vm",
+            "_serve",
+            {values = {inbound, outbound, checkpoint}, count = 3},
+            nil,
+            channels.REQUEST
+        )
+        local started = lanes.start(packet)
+        worker = started
+        -- A caller waiting for admission cannot drain a full worker pool.
+        assert(lanes.status(started) ~= lanes.QUEUED, "no worker is available for the supervised core")
+        local ready = receive(receiver)
+        assert(ready.ok, ready.value)
+
+        return Lane(channelScope = scope, sender = sender, receiver = receiver, worker = started)
+    end)
+    if not ok then
+        if worker ~= nil then
+            lanes.cancel(worker)
+        end
+        channels.closeScope(scope)
+        if worker ~= nil then
+            local _ = lanes.finish(worker)
+        end
+        error(result, 0)
+    end
+
+    return result as Lane
+end
+
+local function start(checkpoint: string): affine(Game)
+    local state = State(id = nextGame, epoch = 1, preparing = false, exchanging = false)
+    nextGame = nextGame + 1
+    local game: affine(Game) = Game(_state = state)
+    state.lane = candidate(checkpoint)
+
+    return game
+end
+
+local function capture(thread: thread, terminal: Event?): string
+    return data.saveData({continuation = snapshots.saveThread(thread), terminal = terminal})
+end
+
+export function spawn<A..., R...>(body: function(A...): R..., ...: any): affine(Game)
+    local thread = raw.create(body, ...)
+
+    return start(capture(thread, nil))
+end
+
+function Game.generation(borrows self): string
+    return token(self._state)
+end
+
+function Game.step(borrows self, generation: string, now: number): nil
+    local state = self._state
+    assert(generation == token(state), "retired VM routing generation")
+    state.event = exchange(state, {kind = "step", now = now}) as Event
+end
+
+function Game.poll(borrows self, generation: string): (string?, string?)
+    local state = self._state
+    assert(generation == token(state), "retired VM routing generation")
+    local _ = active(state)
+    local event = state.event
+    state.event = nil
+    if event == nil then
+        return nil, nil
+    end
+
+    return event.status, event.payload
+end
+
+function Game.capture(borrows self): string
+    return exchange(self._state, {kind = "capture"}) as string
+end
+
+function Game.fork(borrows self, checkpoint: string): affine(Game)
+    assert(self._state.lane ~= nil, "game is closed")
+
+    return start(checkpoint)
+end
+
+function Game.prepareRestore(borrows self, checkpoint: string): affine(PreparedVm)
+    local state = self._state
+    local _ = active(state)
+    local prepared: affine(PreparedVm) = PreparedVm(_state = state)
+    state.exchanging = true
+    local ok, staged = pcall(candidate, checkpoint)
+    state.exchanging = false
+    if not ok then
+        error(staged, 0)
+    end
+    prepared._candidate = staged as Lane
+    state.preparing = true
+
+    return prepared
+end
+
+function Game.replace(borrows self, takes prepared: PreparedVm): (string, string?)
+    local state = self._state
+    assert(prepared._state == state, "preparation belongs to another game")
+    local previous = assert(state.lane, "game is closed")
+    local replacement = assert(prepared._candidate, "preparation is closed")
+    local consumed = @unsafe own.release(prepared)
+    consumed._candidate = nil
+    state.lane = replacement
+    state.epoch = state.epoch + 1
+    state.event = nil
+    state.preparing = false
+
+    return token(state), retire(previous)
+end
+
+function Game.close(takes self): nil
+    local released = @unsafe own.release(self)
+    local state = released._state
+    local lane = state.lane
+    state.lane = nil
+    if lane ~= nil then
+        local _ = retire(lane)
+    end
+end
+
+function PreparedVm.close(takes self): nil
+    local released = @unsafe own.release(self)
+    local lane = released._candidate
+    if lane ~= nil then
+        released._state.preparing = false
+        released._candidate = nil
+        local _ = retire(lane)
+    end
+end
+
+local function progress(thread: thread): Event
+    local result = snapshots.stepThread(thread, SLICE)
+    local tag = result[1]
+    if tag == 1 then
+        return {status = "done", payload = data.saveData(result[2])}
+    elseif tag == 2 then
+        return {status = "failed", payload = data.saveData(tostring(result[2]))}
+    end
+
+    return {status = "active"}
+end
+
+-- Enters without running the application. Commands drive the restored root.
+export function _serve(inbound: any, outbound: any, checkpoint: string): nil
+    -- The driver has its own slices and a close command. Its control loop
+    -- runs without the normal one-shot job's worker cancellation counter.
+    hostcalls.workercancellation(nil)
+    local opened, root, outcome = pcall(function(): (thread, Event?)
+        local saved = data.loadData(checkpoint)
+        assert(type(saved) == "table" and type(saved.continuation) == "string", "invalid game checkpoint")
+
+        return snapshots.loadThread(saved.continuation), saved.terminal
+    end)
+    outbound:send({ok = opened, value = not opened and tostring(root) or nil})
+    if not opened then
+        return
+    end
+    local thread = root as thread
+    local terminal: Event? = outcome
+    while true do
+        local request = receive(inbound)
+        if request.kind == "close" then
+            outbound:send({ok = true})
+            return
+        end
+        local ok, value = pcall(function(): any
+            if request.kind == "capture" then
+                return capture(thread, terminal)
+            elseif request.kind == "step" then
+                if terminal ~= nil then
+                    return terminal
+                end
+                local event = progress(thread)
+                if event.status ~= "active" then
+                    terminal = event
+                end
+
+                return event
+            end
+            error("invalid supervised core command", 0)
+        end)
+        outbound:send({ok = ok, value = value})
+    end
+end
