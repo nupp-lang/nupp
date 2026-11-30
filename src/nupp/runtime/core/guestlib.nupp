@@ -18,6 +18,7 @@ const tablelibrary = require("nupp.runtime.core.tablelibrary")
 const stringfills = require("nupp.runtime.core.stringfills")
 const loadlibrary = require("nupp.runtime.core.loadlibrary")
 const debuglibrary = require("nupp.runtime.core.debuglibrary")
+const snapshotlibrary = require("nupp.runtime.core.snapshotlibrary")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
 const librarytexts = require("nupp.runtime.core.librarytexts")
 const guestvalues = require("nupp.runtime.core.guestvalues")
@@ -27,6 +28,7 @@ const guestnumbers = require("nupp.runtime.core.guestnumbers")
 const guesterrors = require("nupp.runtime.core.guesterrors")
 const guestlanding = require("nupp.runtime.core.guestlanding")
 const guestmeta = require("nupp.runtime.core.guestmeta")
+const guestsnapshot = require("nupp.runtime.core.guestsnapshot")
 const guestbuffer = require("nupp.runtime.core.guestbuffer")
 const loader = require("nupp.runtime.core.guestloader")
 const guestdebug = require("nupp.runtime.core.guestdebug")
@@ -439,6 +441,16 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return guestmeta.snapshotGuard(ctx, a, b)
     elseif id == tablelibrary.SNAPSHOT_METATABLE then
         return guestmeta.snapshotMetatable(a)
+    elseif id == snapshotlibrary.SNAPSHOT_CODE_IDENTITY then
+        return guestsnapshot.codeIdentity(ctx)
+    elseif id == snapshotlibrary.SNAPSHOT_FUNCTION_ID then
+        return guestsnapshot.functionId(ctx, a)
+    elseif id == snapshotlibrary.SNAPSHOT_NEW_OBJECT then
+        return guestsnapshot.newObject(ctx, a, b)
+    elseif id == snapshotlibrary.SNAPSHOT_CAPTURE then
+        return guestsnapshot.capture(a, b)
+    elseif id == snapshotlibrary.SNAPSHOT_FILL then
+        return guestsnapshot.fill(ctx, a, b)
     elseif id == librarycalls.TABLE_SORT then
         -- The state is held while the sort runs: reading a packed table's
         -- wide integer can collect.

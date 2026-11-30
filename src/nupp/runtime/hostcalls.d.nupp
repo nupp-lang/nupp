@@ -17,6 +17,13 @@ local record hostcalls
     -- The metatable attached to a table the snapshot codec is visiting.
     snapshotmetatable: function(object: any): any
 
+    -- The digest and closure identities of the packaged program.
+    snapshotcode: function(unused: nil): string
+    snapshotfunctionid: function(value: any): integer?
+    snapshotnewobject: function(id: integer, captures: integer): any
+    snapshotcapture: function(value: any, slot: integer): any
+    snapshotfill: function(value: any, captures: {any}): nil
+
     -- Registers the running worker's cancellation error; nil clears it.
     workercancellation: function(value: any): nil
 

@@ -2,7 +2,7 @@
 -- tables nupp.snapshot validates and passes through unchanged.
 local record Host
     save: function(value: any, policies: any, resources: any): string
-    prepare: function(bytes: string, shape: string?, policies: any, resources: any): (any, {any})
+    prepare: function(bytes: string, shape: string?, policies: any, resources: any, executable: boolean?): (any, {any})
     loadInto: function(bytes: string, target: any, policies: any, resources: any): (any, {any})
     track: function(object: any, kind: string): nil
     untrack: function(object: any): nil

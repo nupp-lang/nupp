@@ -34,6 +34,10 @@ const ITEMS = 4000000
 const KIND_STR = 1
 const KIND_TABLE = 2
 const KIND_RECORD = 3
+const KIND_CLOSURE = 5
+const KIND_CELL = 6
+const CELL_ID = -1
+const CLOSURE_CAPTURE_LIMIT = 255
 const KIND_SLICE = 9
 const KIND_RESOURCE = 10
 const KIND_INTEGER = 12
@@ -201,7 +205,9 @@ local type Pending = {
     descriptor: string?,
     shape: integer?,
     slots: {any}?,
-    metatable: any
+    metatable: any,
+    functionId: integer?,
+    captureCount: integer?
 }
 
 local keyRanks: {[string]: integer} = {number = 1, string = 2, boolean = 3}
@@ -231,6 +237,14 @@ export type RecordBinding = {
     afterLoad: (function(any): nil)?
 }
 
+export type CallableBindings = {
+    codeIdentity: function(): string,
+    functionId: function(any): integer?,
+    capture: function(any, integer): any,
+    newObject: function(integer, integer): any,
+    fill: function(any, {any}): nil
+}
+
 export type Options = {
     strict: boolean,
     checksum: function(string): integer,
@@ -240,6 +254,7 @@ export type Options = {
     captureSlots: (function(any, RecordSchema): {any})?,
     bindRecord: (function(RecordSchema): RecordBinding)?,
     tableMetatable: (function(any): any)?,
+    callables: CallableBindings?,
     checkRoot: (function(any): nil)?,
     rootReplacement: {
         target: any,
@@ -264,19 +279,29 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
     local recordSchema = options and options.recordSchema
     local captureSlots = options and options.captureSlots
     local tableMetatable = options and options.tableMetatable
+    local callables = options and options.callables
+    local executable = false
 
     local function discover(item: any): nil
         if immediateBits(item) ~= nil or ids[item] ~= nil then
             return
         end
         local kind = type(item)
-        if kind ~= "string" and kind ~= "table" and kind ~= "number" then
+        local functionId = (kind == "function" or kind == "userdata")
+            and callables ~= nil
+            and callables.functionId(item)
+            or nil
+        if kind ~= "string" and kind ~= "table" and kind ~= "number" and functionId == nil then
             error("plain data cannot contain a " .. kind, 0)
         end
         if #objects >= ITEMS then
             error("too many graph objects", 0)
         end
         local objectKind = kind == "string" and KIND_STR or kind == "table" and KIND_TABLE or KIND_INTEGER
+        if functionId ~= nil then
+            objectKind = functionId == CELL_ID and KIND_CELL or KIND_CLOSURE
+            frameKind, executable = LEGACY_GRAPH, true
+        end
         local resource: string? = nil
         local descriptor: string? = nil
         local capture = options and options.capture
@@ -321,7 +346,8 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             resource = resource,
             descriptor = descriptor,
             shape = shape,
-            metatable = metatable
+            metatable = metatable,
+            functionId = functionId
         }
         ids[item] = #objects - 1
     end
@@ -393,6 +419,15 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
                 local kind = objects[assert(ids[pending.metatable]) + 1].kind
                 assert(kind == KIND_TABLE or kind == KIND_RECORD, "snapshot: metatable must be a table or record")
             end
+        elseif pending.kind == KIND_CLOSURE or pending.kind == KIND_CELL then
+            local capture = assert(callables).capture
+            local n = capture(pending.value, 0) as integer
+            local slots: {any} = {}
+            for i = 1, n do
+                slots[i] = capture(pending.value, i)
+                discover(slots[i])
+            end
+            pending.slots, pending.captureCount = slots, n
         end
         index = index + 1
     end
@@ -429,8 +464,13 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
         put(value)
     end
 
-    -- The graph carries declaration layouts and no executable code.
-    put(string.rep("\0", 1 + CODE_DIGEST_BYTES))
+    if executable then
+        local digest = assert(callables).codeIdentity()
+        assert(#digest == CODE_DIGEST_BYTES, "snapshot: invalid compiler digest")
+        put("\1" .. digest)
+    else
+        put(string.rep("\0", 1 + CODE_DIGEST_BYTES))
+    end
     put(u32bytes(#schemas))
     for _, schema in ipairs(schemas) do
         text(schema.name)
@@ -467,6 +507,11 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
         elseif pending.kind == KIND_RESOURCE then
             text(pending.resource as string)
             text(pending.descriptor as string)
+        elseif pending.kind == KIND_CLOSURE then
+            put(u32bytes(assert(pending.functionId)))
+            refs(assert(pending.slots), assert(pending.captureCount))
+        elseif pending.kind == KIND_CELL then
+            ref(assert(pending.slots)[1])
         else
             put(string.char(0))
             put(u64bytes(pending.value as uint64))
@@ -494,7 +539,8 @@ local type Node = {
     source: any,
     offset: integer?,
     length: integer?,
-    resource: string?
+    resource: string?,
+    functionId: integer?
 }
 
 -- An unresolved reference: the object it names, or the immediate it holds.
@@ -512,6 +558,7 @@ export function decode(bytes: string, options: Options?): any
     local restore = options and options.restore
     local bindRecord = options and options.bindRecord
     local tableMetatable = options and options.tableMetatable
+    local callables = options and options.callables
     if #bytes < FRAME_HEADER or bytes:sub(1, #MAGIC) ~= MAGIC or (kind ~= PLAIN_GRAPH and not legacy) then
         error("unsupported persistence version or kind", 0)
     end
@@ -573,19 +620,31 @@ export function decode(bytes: string, options: Options?): any
         error("plain data cannot contain callable values", 0)
     end
 
-    local function refs(): {Ref}
+    local function refs(limit: integer?): {Ref}
         local list: {Ref} = {}
-        for i = 1, count() do
+        local n = count()
+        if limit ~= nil and n > limit then
+            error("too many closure captures", 0)
+        end
+        for i = 1, n do
             list[i] = ref()
         end
 
         return list
     end
 
-    if byte() ~= 0 then
-        error("plain data must contain one non-executable root", 0)
+    local code = byte()
+    local digest = take(CODE_DIGEST_BYTES)
+    if code == 0 then
+        callables = nil
+    else
+        if code ~= 1 or not legacy or callables == nil then
+            error("plain data must contain one non-executable root", 0)
+        end
+        if digest ~= callables.codeIdentity() then
+            error("snapshot: function/compiler digest changed", 0)
+        end
     end
-    take(CODE_DIGEST_BYTES)
     local schemas: {RecordSchema} = {}
     for i = 1, count() do
         if kind == PLAIN_GRAPH then
@@ -652,6 +711,11 @@ export function decode(bytes: string, options: Options?): any
             nodes[i] = {kind = kind, source = ref(), offset = u32(), length = u32()}
         elseif kind == KIND_RESOURCE and legacy and restore ~= nil then
             nodes[i] = {kind = kind, resource = text(), text = text()}
+        elseif kind == KIND_CLOSURE and callables ~= nil then
+            local functionId = u32()
+            nodes[i] = {kind = kind, functionId = functionId, slots = refs(CLOSURE_CAPTURE_LIMIT)}
+        elseif kind == KIND_CELL and callables ~= nil then
+            nodes[i] = {kind = kind, functionId = CELL_ID, slots = {ref()}}
         else
             error("plain data cannot contain resources, closures, or metatables", 0)
         end
@@ -705,6 +769,8 @@ export function decode(bytes: string, options: Options?): any
             values[i] = node.text
         elseif node.kind == KIND_INTEGER then
             values[i] = node.integer
+        elseif node.kind == KIND_CLOSURE or node.kind == KIND_CELL then
+            values[i] = assert(callables).newObject(assert(node.functionId), #assert(node.slots))
         elseif node.kind == KIND_TABLE or node.kind == KIND_RECORD or node.kind == KIND_RESOURCE then
             values[i] = {}
             if node.kind == KIND_RECORD then
@@ -752,7 +818,13 @@ export function decode(bytes: string, options: Options?): any
     end
 
     for i, node in ipairs(nodes) do
-        if node.kind == KIND_TABLE or node.kind == KIND_RECORD then
+        if node.kind == KIND_CLOSURE or node.kind == KIND_CELL then
+            local captures: {any} = {}
+            for slot, item in ipairs(assert(node.slots)) do
+                captures[slot] = resolve(item)
+            end
+            assert(callables).fill(values[i], captures)
+        elseif node.kind == KIND_TABLE or node.kind == KIND_RECORD then
             local target = values[i] as {[any]: any}
             local protected: {[string]: boolean}? = nil
             if node.kind == KIND_RECORD then

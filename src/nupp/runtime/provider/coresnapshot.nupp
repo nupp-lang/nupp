@@ -9,6 +9,29 @@ local function tableMetatable(object: any): any
     return hostcalls.snapshotmetatable(object)
 end
 
+local callables: codec.CallableBindings = {
+    codeIdentity = function(): string
+        local hex = hostcalls.snapshotcode(nil)
+        local digest = hex:gsub("..", function(pair: string): string
+            return string.char(assert(tonumber(pair, 16)) as integer)
+        end)
+
+        return digest
+    end,
+    functionId = function(value: any): integer?
+        return hostcalls.snapshotfunctionid(value)
+    end,
+    capture = function(value: any, slot: integer): any
+        return hostcalls.snapshotcapture(value, slot)
+    end,
+    newObject = function(id: integer, count: integer): any
+        return hostcalls.snapshotnewobject(id, count)
+    end,
+    fill = function(value: any, captures: {any}): nil
+        hostcalls.snapshotfill(value, captures)
+    end
+}
+
 cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"nuppzlib"
 
 local options: codec.Options = {
@@ -222,7 +245,7 @@ local function recordCodec(policies: any): any
     }
 end
 
-export function save(value: any, policies: any, resources: any): string
+local function saveGraph(value: any, policies: any, resources: any, executable: boolean): string
     local record = recordCodec(policies)
     local byKind = registrations(resources)
 
@@ -232,6 +255,7 @@ export function save(value: any, policies: any, resources: any): string
         recordSchema = record.recordSchema,
         captureSlots = record.captureSlots,
         tableMetatable = tableMetatable,
+        callables = executable and callables or nil,
         capture = function(object: any): (string?, string?)
             local kind = tracked[object]
             if kind == nil then
@@ -244,6 +268,10 @@ export function save(value: any, policies: any, resources: any): string
             return kind, descriptor
         end
     })
+end
+
+export function save(value: any, policies: any, resources: any): string
+    return saveGraph(value, policies, resources, true)
 end
 
 local function release(staged: {any}): string?
@@ -279,7 +307,14 @@ local function replaceFields(target: any, source: any): nil
     copyFields(source, target)
 end
 
-local function prepareGraph(bytes: string, shape: string?, policies: any, resources: any, target: any): (any, {any})
+local function prepareGraph(
+    bytes: string,
+    shape: string?,
+    policies: any,
+    resources: any,
+    target: any,
+    executable: boolean
+): (any, {any})
     local record = recordCodec(policies)
     local expected: any = nil
     if shape ~= nil then
@@ -293,6 +328,7 @@ local function prepareGraph(bytes: string, shape: string?, policies: any, resour
         checksum = options.checksum,
         bindRecord = record.bindRecord,
         tableMetatable = tableMetatable,
+        callables = executable and callables or nil,
         checkRoot = function(root: any): nil
             if expected ~= nil then
                 assert(getmetatable(root) == expected, "snapshot: loaded root does not match requested type")
@@ -339,8 +375,14 @@ local function prepareGraph(bytes: string, shape: string?, policies: any, resour
     return value, staged
 end
 
-export function prepare(bytes: string, shape: string?, policies: any, resources: any): (any, {any})
-    return prepareGraph(bytes, shape, policies, resources, nil)
+export function prepare(
+    bytes: string,
+    shape: string?,
+    policies: any,
+    resources: any,
+    executable: boolean?
+): (any, {any})
+    return prepareGraph(bytes, shape, policies, resources, nil, executable ~= false)
 end
 
 export function discard(staged: {any}, _resources: any): nil
@@ -356,7 +398,7 @@ export function loadInto(bytes: string, target: any, policies: any, resources: a
         "snapshot: loadInto needs a record target"
     )
 
-    return prepareGraph(bytes, nil, policies, resources, target)
+    return prepareGraph(bytes, nil, policies, resources, target, true)
 end
 
 export function track(object: any, requested: string): nil
@@ -405,7 +447,7 @@ export function durable(value: any, options: any): string
         formatVersion = 1,
         application = application,
         version = version,
-        root = save(value, options.policies, nil),
+        root = saveGraph(value, options.policies, nil, false),
         sections = {}
     })
 end

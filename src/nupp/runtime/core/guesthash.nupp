@@ -374,57 +374,73 @@ local function initial(at: voidptr): nil
     native.store64(at, 56, 0x5be0cd19ULL)
 end
 
--- hashcalls.sha256(text): its SHA-256 as 64 hex digits.
-local function sha256(ctx: voidptr, text: uint64): uint64
+local function shaState(scratch: voidptr, source: voidptr, count: uint64): nil
+    constants(native.offset(scratch, native.index(CONSTANTS_AT)))
+    initial(native.offset(scratch, native.index(STATE_AT)))
+    local remainder = count % BLOCK
+    local whole = count - remainder
+    local at: uint64 = 0ULL
+    while at < whole do
+        compress(scratch, source, native.index(at))
+        at = at + BLOCK
+    end
+    -- The last bytes, the padding byte, zeros, and the length in bits.
+    local tail = native.index(TAIL_AT)
+    local index: uint64 = 0ULL
+    while index < TAIL_ROOM do
+        native.store8(scratch, tail + native.index(index), 0ULL)
+        index = index + 1ULL
+    end
+    index = 0ULL
+    while index < remainder do
+        native.store8(
+            scratch,
+            tail + native.index(index),
+            native.word(native.load8(source, native.index(whole + index)))
+        )
+        index = index + 1ULL
+    end
+    native.store8(scratch, tail + native.index(remainder), PAD_BYTE)
+    local ending = BLOCK
+    if remainder + 1ULL + LENGTH_BYTES > BLOCK then
+        ending = TAIL_ROOM
+    end
+    local bits = count << 3ULL
+    local byte: uint64 = 0ULL
+    while byte < LENGTH_BYTES do
+        native.store8(scratch, tail + native.index(ending - 1ULL - byte), (bits >> (byte * 8ULL)) & LOW8)
+        byte = byte + 1ULL
+    end
+    at = 0ULL
+    while at < ending do
+        compress(scratch, scratch, tail + native.index(at))
+        at = at + BLOCK
+    end
+end
+
+export const SHA_BYTES: int64 = 32
+
+-- The digest in SHA-256 byte order, with no heap allocation.
+export function sha256Raw(source: voidptr, count: uint64, out: voidptr): nil
+    -- Through the state words at STATE_AT, without room for hex output.
+    local scratch = native.stackBytes(1216)
+    shaState(scratch, source, count)
+    local i: uint64 = 0ULL
+    while i < native.word(SHA_BYTES) do
+        local value = native.load64(scratch, native.index(STATE_AT + (i // HALF) * SLOT))
+        native.store8(out, native.index(i), (value >> ((HALF - 1ULL - (i % HALF)) * 8ULL)) & LOW8)
+        i = i + 1ULL
+    end
+end
+
+-- SHA-256 of a byte range that stays live during the call, as 64 hex digits.
+export function sha256Bytes(ctx: voidptr, source: voidptr, count: uint64): uint64
     local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = heapOf(ctx)
-        local s = stringOf(text)
-        local source = native.pointer(strings.bytes(s))
-        local count = strings.length(s)
         local lifetime = strings.open(h, state as strings.Builder*)
         local scratch = native.pointer(room(h, lifetime, SHA_SCRATCH))
-        constants(native.offset(scratch, native.index(CONSTANTS_AT)))
-        initial(native.offset(scratch, native.index(STATE_AT)))
-        local remainder = count % BLOCK
-        local whole = count - remainder
-        local at: uint64 = 0ULL
-        while at < whole do
-            compress(scratch, source, native.index(at))
-            at = at + BLOCK
-        end
-        -- The last bytes, the padding byte, zeros, and the length in bits.
-        local tail = native.index(TAIL_AT)
-        local index: uint64 = 0ULL
-        while index < TAIL_ROOM do
-            native.store8(scratch, tail + native.index(index), 0ULL)
-            index = index + 1ULL
-        end
-        index = 0ULL
-        while index < remainder do
-            native.store8(
-                scratch,
-                tail + native.index(index),
-                native.word(native.load8(source, native.index(whole + index)))
-            )
-            index = index + 1ULL
-        end
-        native.store8(scratch, tail + native.index(remainder), PAD_BYTE)
-        local ending = BLOCK
-        if remainder + 1ULL + LENGTH_BYTES > BLOCK then
-            ending = TAIL_ROOM
-        end
-        local bits = count << 3ULL
-        local byte: uint64 = 0ULL
-        while byte < LENGTH_BYTES do
-            native.store8(scratch, tail + native.index(ending - 1ULL - byte), (bits >> (byte * 8ULL)) & LOW8)
-            byte = byte + 1ULL
-        end
-        at = 0ULL
-        while at < ending do
-            compress(scratch, scratch, tail + native.index(at))
-            at = at + BLOCK
-        end
+        shaState(scratch, source, count)
         local out = native.offset(scratch, native.index(HEX_AT))
         local word: uint64 = 0ULL
         while word < STATE_WORDS do
@@ -442,7 +458,8 @@ export function call(ctx: voidptr, operation: uint64, a: uint64): uint64
     if operation == librarylayouts.HASH_DIGEST then
         return digest(ctx, a)
     elseif operation == librarylayouts.HASH_SHA256 then
-        return sha256(ctx, a)
+        local text = stringOf(a)
+        return sha256Bytes(ctx, native.pointer(strings.bytes(text)), strings.length(text))
     end
     error("hash calls: no such operation")
 

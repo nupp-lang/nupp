@@ -196,6 +196,99 @@ print(answer)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
+local SNAPSHOT_PATH = "src/nupp/internal/snapshotapp.nupp"
+local SNAPSHOT_PROGRAM = [[
+module nupp.internal.snapshotapp
+local snapshot = require("nupp.snapshot")
+
+local input = io.open("closure.bin", "rb")
+if input == nil then
+    local function save(empty: integer?): string
+        local count: integer = 40
+        local graph: {[any]: any} = {}
+        local function answer(): integer
+            return 7
+        end
+        local function increment(): integer
+            count = count + 1
+            return count
+        end
+        local function read(): (integer, any, integer?)
+            return count, graph, empty
+        end
+        graph.answer, graph.alias, graph[answer] = answer, answer, "key"
+        graph.increment, graph.read = increment, read
+        assert(not pcall(snapshot.durable, answer, {application = "closure", version = 1}))
+        return snapshot.save(graph)
+    end
+    local file = assert(io.open("closure.bin", "wb"))
+    file:write(save(nil))
+    file:close()
+    print("saved closure")
+else
+    local bytes = input:read("*a") as string
+    input:close()
+    local restored = snapshot.load(bytes)
+    assert(restored.answer() == 7 and restored.answer == restored.alias)
+    assert(restored[restored.answer] == "key")
+    assert(restored.increment() == 41)
+    local count, graph, empty = restored.read()
+    assert(count == 41 and graph == restored and empty == nil)
+    assert(not pcall(snapshot.loadData, bytes))
+    local durable = snapshot.saveData({
+        format = "nupp.snapshot.durable",
+        formatVersion = 1,
+        application = "closure",
+        version = 1,
+        root = bytes,
+        sections = {closure = bytes}
+    })
+    assert(not pcall(snapshot.loadDurable, durable, {application = "closure"}))
+    assert(not pcall(snapshot.section, durable, "closure", {application = "closure"}))
+    print("restored closure")
+end
+]]
+
+local function snapshotProject()
+    return tempProject({
+        [
+            "nupp.lua"
+        ] = [[
+return {include = {"src"}, build = {default = "app", targets = {app = {
+    kind = "binary", stub = "nupp", entries = {"nupp.internal.snapshotapp"}, outDir = "build",
+}}}}
+]],
+        [SNAPSHOT_PATH] = SNAPSHOT_PROGRAM
+    })
+end
+
+function M.packagedSnapshotsRestoreClosureIdentityInAnotherProcess()
+    local dir = snapshotProject()
+    local built, builtOk = run(dir, "'" .. NUPP .. "' build")
+    assert(builtOk, "the closure snapshot binary builds: " .. built)
+    local saved, savedOk = run(dir, EXECUTABLE)
+    assert(savedOk and saved == "saved closure\n", "the first process saved a closure: " .. saved)
+    local restored, restoredOk = run(dir, EXECUTABLE)
+    assert(restoredOk and restored == "restored closure\n", "the next process restored it: " .. restored)
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
+function M.runSnapshotsRestoreLoadedClosuresOnlyWithTheSameCode()
+    local dir = snapshotProject()
+    local command = "'" .. NUPP .. "' run " .. SNAPSHOT_PATH
+    local saved, savedOk = run(dir, command)
+    assert(savedOk and saved == "saved closure\n", "the first run saved a loaded closure: " .. saved)
+    local restored, restoredOk = run(dir, command)
+    assert(restoredOk and restored == "restored closure\n", "the next run restored it: " .. restored)
+
+    local source = assert(io.open(dir .. "/" .. SNAPSHOT_PATH, "wb"))
+    source:write((SNAPSHOT_PROGRAM:gsub("return 7", "return 8")))
+    source:close()
+    local changed, changedOk = run(dir, command)
+    assert(not changedOk and changed:find("snapshot: function/compiler digest changed", 1, true), changed)
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
 function M.aBundleCarriesTheRockModulesItWasToldTo()
     local dir = tempProject({
         ["nupp.lua"] = ROCK_MANIFEST,

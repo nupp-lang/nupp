@@ -158,14 +158,11 @@ export function save(value: any, options: Options?): string
     return host.save(value, policies, resources)
 end
 
---- Restores a graph as an unpublished candidate: resources restored, hooks
---- run and `validate` passed. Nothing is published until `publish`.
---- @raises string when the snapshot is malformed, or a restore or check fails
-export function prepare(bytes: string, options: Options?): affine(Prepared)
+local function prepareValue(bytes: string, options: Options?, executable: boolean): affine(Prepared)
     local shape = options ~= nil and options.shape or nil
     local policies = options ~= nil and options.policies or nil
     local resources = options ~= nil and options.resources or nil
-    local value, staged = host.prepare(bytes, shape, policies, resources)
+    local value, staged = host.prepare(bytes, shape, policies, resources, executable)
     local validate = options ~= nil and options.validate or nil
     if validate ~= nil then
         local ok, problem = pcall(validate, value)
@@ -176,6 +173,13 @@ export function prepare(bytes: string, options: Options?): affine(Prepared)
     end
 
     return Prepared(_value = value, _staged = staged, _resources = resources, _open = true)
+end
+
+--- Restores a graph as an unpublished candidate: resources restored, hooks
+--- run and `validate` passed. Nothing is published until `publish`.
+--- @raises string when the snapshot is malformed, or a restore or check fails
+export function prepare(bytes: string, options: Options?): affine(Prepared)
+    return prepareValue(bytes, options, true)
 end
 
 --- Restores a graph and publishes it: `prepare` and `publish` in one step.
@@ -312,12 +316,16 @@ end
 export function prepareDurable(bytes: string, options: DurableLoad): affine(Prepared)
     local found = checked(bytes, options)
 
-    return prepare(found.root as string, {
-        policies = options.policies,
-        resources = options.resources,
-        shape = options.shape,
-        validate = options.validate,
-    })
+    return prepareValue(
+        found.root as string,
+        {
+            policies = options.policies,
+            resources = options.resources,
+            shape = options.shape,
+            validate = options.validate,
+        },
+        false
+    )
 end
 
 --- Restores a durable save and publishes it.
@@ -337,5 +345,7 @@ export function section(bytes: string, name: string, options: DurableLoad): any
         error("snapshot: the save has no section " .. name, 2)
     end
 
-    return load(saved as string, {policies = options.policies, resources = options.resources})
+    local prepared = prepareValue(saved as string, {policies = options.policies, resources = options.resources}, false)
+
+    return prepared:publish()
 end

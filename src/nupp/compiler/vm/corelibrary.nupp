@@ -209,6 +209,18 @@ local subjectrows: {Subject} = {
         }
     },
     {
+        name = "snapshots",
+        range = false,
+        output = "snapshotlibrary",
+        calls = {
+            {name = "SNAPSHOT_CODE_IDENTITY", id = 238, call = "hostcalls.snapshotcode", min = 1, max = 1},
+            {name = "SNAPSHOT_FUNCTION_ID", id = 239, call = "hostcalls.snapshotfunctionid", min = 1, max = 1},
+            {name = "SNAPSHOT_NEW_OBJECT", id = 240, call = "hostcalls.snapshotnewobject", min = 2, max = 2},
+            {name = "SNAPSHOT_CAPTURE", id = 241, call = "hostcalls.snapshotcapture", min = 2, max = 2},
+            {name = "SNAPSHOT_FILL", id = 242, call = "hostcalls.snapshotfill", min = 2, max = 2}
+        }
+    },
+    {
         name = "math",
         range = false,
         calls = {

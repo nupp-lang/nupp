@@ -1,0 +1,175 @@
+module nupp.runtime.core.guestsnapshot
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const heap = require("nupp.runtime.vm.heap")
+const program = require("nupp.runtime.vm.program")
+const context = require("nupp.runtime.core.context")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
+const ops = require("nupp.runtime.core.guestops")
+const scope = require("nupp.runtime.core.guestscope")
+const hash = require("nupp.runtime.core.guesthash")
+const tables = require("nupp.runtime.core.coretables")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+
+-- Code includes the immutable original catalog and every admitted chunk,
+-- in installation order, irrespective of virtual addresses.
+export function codeIdentity(ctx: voidptr): uint64
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
+    local bytes = native.load64(c, native.fieldOffset<catalog.Catalog>("dataBytes"))
+    if native.load64(
+        c,
+        native.fieldOffset<catalog.Catalog>("count")
+    ) == native.load64(data, native.fieldOffset<catalog.Descriptor>("ownerCount")) then
+        return hash.sha256Bytes(ctx, data, bytes)
+    end
+    local recipe = native.stackBytes(64)
+    hash.sha256Raw(data, bytes, recipe)
+    local chunks = native.offset(c, native.fieldOffset<catalog.Catalog>("chunkCodeDigest"))
+    local offset: int64 = 0
+    while offset < hash.SHA_BYTES do
+        native.store64(recipe, hash.SHA_BYTES + offset, native.load64(chunks, offset))
+        offset = offset + 8
+    end
+
+    return hash.sha256Bytes(ctx, recipe, 2ULL * native.word(hash.SHA_BYTES))
+end
+
+-- A closure can be constructed only for an admitted NewClosure instruction
+-- in its parent. The instruction also establishes its capture layout.
+local function allowed(c: voidptr, id: uint64, captures: uint64): boolean
+    local count = native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
+    if id >= count then
+        return false
+    end
+    local records = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records"))
+    local stride = native.sizeOf<catalog.Function>()
+    local fn = native.offset(records, native.index(id * stride))
+    local parent = native.load64(fn, native.fieldOffset<catalog.Function>("parentPlusOne"))
+    if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) ~= catalog.FUNCTION
+        or parent == 0ULL
+        or parent > count
+    then
+        return false
+    end
+    local owner = native.offset(records, native.index((parent - 1ULL) * stride))
+    local start = native.load64(owner, native.fieldOffset<catalog.Function>("code"))
+    local instructions = native.load64(owner, native.fieldOffset<catalog.Function>("instructionCount"))
+    local data = native.load64(c, native.fieldOffset<catalog.Catalog>("data"))
+    local index: uint64 = 0ULL
+    while index < instructions do
+        local pc = native.pointer(data + start + index * ops.INSTRUCTION_BYTES)
+        if native.word(program.readByte(pc, 0)) == opcodes.NEW_CLOSURE
+            and native.word(program.readByte(pc, 3)) == captures
+            and program.readWord(pc, 8) == id
+        then
+            return true
+        end
+        index = index + 1ULL
+    end
+
+    return false
+end
+
+export function functionId(ctx: voidptr, value: uint64): uint64
+    local kind = guestvalues.objkind(value)
+    if kind ~= heap.KIND_CLOSURE and kind ~= heap.KIND_CELL then
+        return values.NIL
+    end
+    local header = native.pointer(value & values.PAYLOAD)
+    if native.load32(header, native.fieldOffset<heap.Header>("aux")) ~= 0 then
+        error("snapshot: executable value is still being restored")
+    end
+    if kind == heap.KIND_CELL then
+        return (values.TAG_INTEGER | values.PAYLOAD)
+    end
+    local target = ops.heapTarget(value)
+    if target == 0ULL then
+        error("snapshot: expected a core closure")
+    end
+    local id = target - 1ULL
+    if not allowed(
+        native.loadPointer(ctx, context.CATALOG),
+        id,
+        native.load64(header, native.fieldOffset<heap.Header>("auxLen")) - 1ULL
+    ) then
+        error("snapshot: closure is not in the loaded program")
+    end
+
+    return values.TAG_INTEGER | id
+end
+
+export function capture(value: uint64, key: uint64): uint64
+    local kind = guestvalues.objkind(value)
+    if (kind ~= heap.KIND_CLOSURE and kind ~= heap.KIND_CELL) or key & values.TAG_MASK ~= values.TAG_INTEGER then
+        error("snapshot: invalid capture source or index")
+    end
+    local header = native.pointer(value & values.PAYLOAD)
+    local first = kind == heap.KIND_CLOSURE and 1ULL or 0ULL
+    local count = native.load64(header, native.fieldOffset<heap.Header>("auxLen")) - first
+    local index = key & values.PAYLOAD
+    if index == 0ULL then
+        return values.TAG_INTEGER | count
+    end
+    if index > count then
+        error("snapshot: invalid capture index")
+    end
+
+    return native.load64(
+        native.loadPointer(header, native.fieldOffset<heap.Header>("auxPtr")),
+        native.index((first + index - 1ULL) * 8ULL)
+    )
+end
+
+-- The shell is rooted by the codec before it wires edges, including cycles.
+-- A nonzero aux marks a shell the codec may fill, never a live closure or cell.
+export function newObject(ctx: voidptr, target: uint64, size: uint64): uint64
+    local id, count = target & values.PAYLOAD, size & values.PAYLOAD
+    if target & values.TAG_MASK ~= values.TAG_INTEGER or size & values.TAG_MASK ~= values.TAG_INTEGER then
+        error("snapshot: invalid executable object")
+    end
+    local kind, marker, length = heap.KIND_CLOSURE, id + 1ULL, count + 1ULL
+    if target == (values.TAG_INTEGER | values.PAYLOAD) then
+        if count ~= 1ULL then
+            error("snapshot: invalid cell size")
+        end
+        kind, marker, length = heap.KIND_CELL, 1ULL, 1ULL
+    elseif not allowed(native.loadPointer(ctx, context.CATALOG), id, count) then
+        error("snapshot: invalid closure target or captures")
+    end
+    local header = scope.allocate(ctx, kind, length)
+    native.store32(native.pointer(header), native.fieldOffset<heap.Header>("aux"), native.index(marker))
+    scope.initialized(ctx, header)
+
+    return values.TAG_OBJ | header
+end
+
+export function fill(ctx: voidptr, object: uint64, packed: uint64): uint64
+    local kind = guestvalues.objkind(object)
+    if kind ~= heap.KIND_CLOSURE and kind ~= heap.KIND_CELL then
+        error("snapshot: invalid executable object")
+    end
+    local address = object & values.PAYLOAD
+    local header = native.pointer(address)
+    local marker = native.word(native.load32(header, native.fieldOffset<heap.Header>("aux")))
+    if marker == 0ULL then
+        error("snapshot: executable object is already initialized")
+    end
+    local source = guestvalues.tablearg(ctx, packed, 2ULL)
+    local length = native.load64(header, native.fieldOffset<heap.Header>("auxLen"))
+    local slot = kind == heap.KIND_CLOSURE and 1ULL or 0ULL
+    local key: uint64 = 1ULL
+    while slot < length do
+        scope.store(ctx, address, slot, tables.get(source, values.TAG_INTEGER | key))
+        slot = slot + 1ULL
+        key = key + 1ULL
+    end
+    if kind == heap.KIND_CLOSURE then
+        scope.store(ctx, address, 0ULL, values.TAG_INTEGER | (marker - 1ULL))
+    end
+    native.store32(header, native.fieldOffset<heap.Header>("aux"), 0)
+
+    return values.NIL
+end

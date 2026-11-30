@@ -30,6 +30,7 @@ const instances = require("nupp.runtime.core.instances")
 const context = require("nupp.runtime.core.context")
 const strings = require("nupp.runtime.core.corestrings")
 const admission = require("nupp.runtime.core.chunkadmission")
+const hash = require("nupp.runtime.core.guesthash")
 
 -- A binary chunk: this header, the chunk's artifact of `bytes`, then a word
 -- per relocation (chunkadmission), each its kind over the artifact offset
@@ -525,6 +526,14 @@ export function install(ctx: voidptr, chunk: uint64): uint64
     local installed = admit(ctx, data, bytes, source + headerBytes + bytes, count)
     if installed == 0ULL then
         native.store64(c, native.fieldOffset<catalog.Catalog>("region"), data)
+    else
+        -- Use the caller's original bytes. The installed copy carries
+        -- addresses and indices derived from this runtime's layout.
+        local previous = native.offset(c, native.fieldOffset<catalog.Catalog>("chunkCodeDigest"))
+        local recipe = native.stackBytes(64)
+        copy(native.address(recipe), native.address(previous), native.word(hash.SHA_BYTES))
+        hash.sha256Raw(native.pointer(source), length, native.offset(recipe, hash.SHA_BYTES))
+        hash.sha256Raw(recipe, 2ULL * native.word(hash.SHA_BYTES), previous)
     end
 
     return installed
