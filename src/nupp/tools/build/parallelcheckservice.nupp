@@ -343,11 +343,10 @@ local function checkBatch(request: any): any
                 if image == nil then
                     return
                 end
-                local semantics = interfaceimage.decode(image, {
-                    nominals = context.nominals,
-                    arenas = context.interfaceArenas,
-                    origins = context.interfaceOrigins,
-                })
+                -- Standalone cached images are private to this worker. When
+                -- it publishes a new interface, encode these types directly
+                -- so its peers need only the arenas sent by the coordinator.
+                local semantics = interfaceimage.decode(image, {nominals = context.nominals})
                 local imported = semantics and semantics[name]
                 if imported ~= nil and imported.path == saved.path then
                     newlyImported[name] = imported
