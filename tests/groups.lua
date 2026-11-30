@@ -656,6 +656,7 @@ integration/templates/contracts/sandbox
 integration/templates/contracts/substitution
 integration/templates/contracts/tree
 integration/templates/contracts/variables
+nupp/runtime
 stdlib
 stdlib/assert
 stdlib/bytes
