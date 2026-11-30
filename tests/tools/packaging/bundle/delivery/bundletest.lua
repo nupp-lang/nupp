@@ -319,7 +319,7 @@ file:close()
 local captures, restores = 0, 0
 local resource = {name = "resource"}
 snapshot.track(resource, "test.durable")
-local resources = {{
+local resources: {snapshot.Resource} = {{
     kind = "test.durable",
     capture = function(object: any): string
         assert(object == resource)
