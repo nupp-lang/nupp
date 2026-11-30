@@ -46,6 +46,9 @@ local threadBindings: codec.ThreadBindings = {
     end,
     fill = function(value: thread, state: any): nil
         hostcalls.snapshotfillthread(value, state)
+    end,
+    activate = function(value: thread): nil
+        hostcalls.snapshotfillthread(value, nil)
     end
 }
 
@@ -515,6 +518,8 @@ end
 
 -- A portable continuation for the supervised checkpoint provider.
 export function saveThread(value: thread): string
+    assert(coroutine.status(value) ~= "normal", "snapshot: capture the driver of a paused coroutine chain")
+
     return saveGraph(value, nil, nil, true, nil, nil, true)
 end
 
@@ -527,6 +532,7 @@ end
 export function loadThread(bytes: string): thread
     local restored = prepareGraph(bytes, nil, nil, nil, nil, true, nil, nil, true)
     assert(type(restored) == "thread", "snapshot: checkpoint has no coroutine")
+    assert(coroutine.status(restored as thread) ~= "normal", "snapshot: checkpoint is not the chain driver")
 
     return restored as thread
 end

@@ -257,7 +257,8 @@ export type CallableBindings = {
 export type ThreadBindings = {
     describe: function(thread): any,
     newObject: function(): thread,
-    fill: function(thread, any): nil
+    fill: function(thread, any): nil,
+    activate: function(thread): nil
 }
 
 export type StorageDescriptor = {
@@ -1005,6 +1006,12 @@ export function decode(bytes: string, options: Options?): any
         for i, node in ipairs(nodes) do
             if node.kind == KIND_CHECKPOINT_THREAD then
                 threadBindings.fill(values[i], resolve(node.source))
+            end
+        end
+        -- Resumer links borrow frame windows made by the preceding pass.
+        for i, node in ipairs(nodes) do
+            if node.kind == KIND_CHECKPOINT_THREAD then
+                threadBindings.activate(values[i])
             end
         end
     end

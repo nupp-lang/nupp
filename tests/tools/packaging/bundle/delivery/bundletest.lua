@@ -413,12 +413,21 @@ if input == nil then
     planned:write(snapshot.saveThread(live))
     planned:close()
     assert(drive(live) == 79978)
+    local entered = false
     local nested = coroutine.create(function(): integer
-        local child = coroutine.create(busy)
+        local child = coroutine.create(function(): integer
+            entered = true
+            return busy()
+        end)
         local ok, result = coroutine.resume(child)
         assert(ok)
         return result as integer
     end)
+    assert(snapshot.stepThread(nested, 64)[1] == 5 and entered)
+    collectgarbage("collect")
+    local nestedFile = assert(io.open("nested.bin", "wb"))
+    nestedFile:write(snapshot.saveThread(nested))
+    nestedFile:close()
     assert(drive(nested) == 79978)
     print("saved continuation")
 else
@@ -434,6 +443,12 @@ else
     assert(drive(snapshot.loadThread(pausedBytes)) == 79978)
     local resumed, answer = coroutine.resume(snapshot.loadThread(pausedBytes))
     assert(resumed and answer == 79978)
+    local nestedFile = assert(io.open("nested.bin", "rb"))
+    local nestedBytes = nestedFile:read("*a") as string
+    nestedFile:close()
+    local nestedCopy = snapshot.loadThread(nestedBytes)
+    collectgarbage("collect")
+    assert(drive(nestedCopy) == 79978)
     print("restored continuation")
 end
 ]]

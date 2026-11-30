@@ -464,6 +464,10 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         threads.restoreCheckpoint(ctx, thread, a)
         return thread
     elseif id == snapshotlibrary.SNAPSHOT_FILL_THREAD then
+        if b == values.NIL then
+            return threads.activateCheckpoint(a)
+        end
+
         return threads.restoreCheckpoint(ctx, a, b)
     elseif id == snapshotlibrary.SNAPSHOT_INSPECT_STORAGE then
         return guestsnapshotstorage.inspect(ctx, a)
