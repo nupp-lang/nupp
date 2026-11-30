@@ -92,5 +92,9 @@ export function attach(owner: any, spec: any, space: function(): any): nil
             children[#children + 1] = reflect.reference(target.key, target.module)
         end
         reflect.link(owner, reflect.declaration(spec.declarationKey), children)
+        local carrier = rawget(owner, "\0nupp:reflection")
+        if carrier ~= nil then
+            carrier.targets = rawget(owner, reflect.targetsKey)
+        end
     end
 end

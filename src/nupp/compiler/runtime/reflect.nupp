@@ -208,7 +208,13 @@ export function install(namespace: any): any
                 return nil
             end
             visited[typeObject] = true
-            local targets = type(typeObject) == "table" and rawget(typeObject, targetsKey) or ctypeTargets[typeObject]
+            local targets = ctypeTargets[typeObject]
+            if type(typeObject) == "table" then
+                -- The core may have built the declaration before the current
+                -- module installed reflection in its own namespace.
+                local carrier = rawget(typeObject, "\0nupp:reflection")
+                targets = rawget(typeObject, targetsKey) or (carrier ~= nil and carrier.targets or nil)
+            end
             if targets == nil then
                 return nil
             end
