@@ -501,6 +501,8 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return values.TAG_INTEGER | (installed - 1ULL)
     elseif id == loadlibrary.WORKER_CANCELLATION then
         return guestscope.workercancellation(ctx, a)
+    elseif id == loadlibrary.INSTRUCTION_BUDGET then
+        return guestscope.instructionbudget(ctx, a, b)
     elseif id == librarycalls.TYPE then
         return guesterrors.typeName(ctx, a)
     elseif id == librarycalls.UNM then

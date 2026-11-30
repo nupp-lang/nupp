@@ -41,8 +41,8 @@ const foreignabi = require("nupp.runtime.core.foreignabi")
 const gcstats = require("nupp.runtime.core.gcstats")
 
 -- The Services fields the collector roots, from `running` through
--- `workerCancellation`.
-const ROOTED_FIELDS: uint64 = 18ULL
+-- `boundedError`.
+const ROOTED_FIELDS: uint64 = 19ULL
 
 cdef function nupp_worker_request_bytes(): int64
 cdef function nupp_worker_cancelled(): int64
@@ -163,6 +163,13 @@ export struct Services
     snapshotTargets: uint64
     -- The cancellation value a worker can raise while its job is running.
     workerCancellation: uint64
+    -- The error raised when a protected source chunk uses up its budget.
+    boundedError: uint64
+    -- The enclosing limit and the chunk's allowance. In a worker the
+    -- allowance is issued in slices, leaving time to poll cancellation.
+    boundedPrior: uint64
+    boundedLimit: uint64
+    boundedUnissued: uint64
     -- 1 while coroutine.close unwinds a suspended thread: its error lands at
     -- every frame that owns affine values, and no protected call takes it.
     closing: uint64
@@ -393,6 +400,7 @@ local function initializeHeap(
         native.store64(services, native.fieldOffset<Services>("results"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("snapshotTargets"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("workerCancellation"), 0ULL)
+        native.store64(services, native.fieldOffset<Services>("boundedError"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("closing"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("replay"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("replaycursor"), 0ULL)
@@ -898,27 +906,95 @@ export function workercancellation(ctx: voidptr, value: uint64): uint64
     return values.NIL
 end
 
--- The status of an exhausted instruction counter. A worker that armed the
--- counter can refill it, or raise through normal recovery to unwind its job.
-export function exhaustedBudget(ctx: voidptr): uint64
-    local services = scopeof(ctx)
-    if native.address(services) == 0ULL then
-        return context.BUDGET_STATUS
+local function finishBound(ctx: voidptr, services: Services*): nil
+    @unsafe do
+        if services.boundedError == 0ULL then
+            return
+        end
+        services.boundedError = 0ULL
+        local prior = services.boundedPrior
+        if services.workerCancellation ~= 0ULL then
+            prior = 0ULL
+        elseif prior ~= context.UNLIMITED then
+            local spent = services.boundedLimit - native.load64(ctx, context.REMAINING)
+            prior = prior - spent
+        end
+        native.store64(ctx, context.REMAINING, prior)
     end
-    local field = native.fieldOffset<Services>("workerCancellation")
-    local cancellation = native.load64(services, field)
-    if cancellation == 0ULL then
-        return context.BUDGET_STATUS
-    end
-    if nupp_worker_cancelled() ~= 0 then
-        raise(ctx, cancellation, 0ULL)
-        native.store64(services, field, 0ULL)
-        native.store64(ctx, context.REMAINING, context.UNLIMITED)
-        return context.GUEST_ERROR_STATUS
-    end
-    native.store64(ctx, context.REMAINING, WORKER_POLL_INTERVAL - 1ULL)
+end
 
-    return 0ULL
+-- Scopes the existing instruction counter to a protected call. An earlier
+-- host limit remains authoritative and is debited by the instructions used.
+export function instructionbudget(ctx: voidptr, requested: uint64, problem: uint64): uint64
+    @unsafe do
+        local services = scopeof(ctx) as Services*
+        if problem == values.NIL then
+            finishBound(ctx, services)
+            return values.NIL
+        end
+        if services.boundedError ~= 0ULL then
+            error("a source chunk instruction budget is already active")
+        end
+        if not ints.isInteger(requested) or native.index(ints.bitsOf(requested)) <= 0 then
+            error("a source chunk instruction budget must be a positive integer")
+        end
+        local limit = ints.bitsOf(requested)
+        local remaining = native.load64(ctx, context.REMAINING)
+        if services.workerCancellation ~= 0ULL then
+            services.boundedError = problem
+            services.boundedPrior = context.UNLIMITED
+            services.boundedLimit = limit
+            services.boundedUnissued = limit
+            native.store64(ctx, context.REMAINING, 0ULL)
+        elseif remaining > limit then
+            services.boundedError = problem
+            services.boundedPrior = remaining
+            services.boundedLimit = limit
+            services.boundedUnissued = 0ULL
+            native.store64(ctx, context.REMAINING, limit)
+        end
+
+        return values.NIL
+    end
+end
+
+-- The status of an exhausted instruction counter. An active protected
+-- chunk or worker may refill it or raise through ordinary guest recovery.
+export function exhaustedBudget(ctx: voidptr): uint64
+    @unsafe do
+        local address = scopeof(ctx)
+        if native.address(address) == 0ULL then
+            return context.BUDGET_STATUS
+        end
+        local services = address as Services*
+        local cancellation = services.workerCancellation
+        if cancellation ~= 0ULL and nupp_worker_cancelled() ~= 0 then
+            raise(ctx, cancellation, 0ULL)
+            services.workerCancellation = 0ULL
+            services.boundedError = 0ULL
+            native.store64(ctx, context.REMAINING, context.UNLIMITED)
+            return context.GUEST_ERROR_STATUS
+        end
+        local problem = services.boundedError
+        local next = WORKER_POLL_INTERVAL
+        if problem ~= 0ULL then
+            local unissued = services.boundedUnissued
+            if unissued == 0ULL then
+                raise(ctx, problem, 0ULL)
+                finishBound(ctx, services)
+                return context.GUEST_ERROR_STATUS
+            end
+            if unissued < next then
+                next = unissued
+            end
+            services.boundedUnissued = unissued - next
+        elseif cancellation == 0ULL then
+            return context.BUDGET_STATUS
+        end
+        native.store64(ctx, context.REMAINING, next - 1ULL)
+
+        return 0ULL
+    end
 end
 
 -- Before a library call: which call it is and where, for its errors.

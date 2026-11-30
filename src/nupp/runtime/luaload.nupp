@@ -410,6 +410,17 @@ local function loadchunk(chunk: any, name: string?, mode: string?, env: table?):
     return loaded(chunk, name, mode, env, nil)
 end
 
+local function withInstructionBudget(chunk: function(): any, limit: integer): any
+    hostcalls.instructionbudget(limit, "source chunk instruction limit exceeded")
+    local ok, result = pcall(chunk)
+    hostcalls.instructionbudget(0, nil)
+    if not ok then
+        error(result, 0)
+    end
+
+    return result
+end
+
 --- Reads and compiles the module at `path` once and returns a function that
 --- runs a fresh instance each time. Each call takes the instance's environment
 --- and returns the module's value.
@@ -653,6 +664,7 @@ export const functions: {
 for name, value in pairs(functions) do
     libraryvalues.publish(name, value)
 end
+libraryvalues.publish("__nupp_with_instruction_budget", withInstructionBudget)
 
 -- A module instance's require of a core call module its environment stands
 -- in for nothing answers the module's operations as values, as Lua's

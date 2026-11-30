@@ -36,6 +36,8 @@ function M.aTemplateThatLoopsIsRefusedRatherThanWaitedFor()
     local manifest, err = template.manifest("while true do end", "template.lua")
     testAssert.eq(manifest, nil, "a loop returns no manifest")
     assert(err:find("too long", 1, true), err)
+    local recovered = assert(template.manifest([[return {description = "after the loop"}]], "template.lua"))
+    testAssert.eq(recovered.description, "after the loop", "the next manifest keeps running")
 end
 
 function M.anUnknownFieldIsRefusedByName()

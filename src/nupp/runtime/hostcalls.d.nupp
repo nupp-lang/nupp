@@ -27,6 +27,9 @@ local record hostcalls
     -- Registers the running worker's cancellation error; nil clears it.
     workercancellation: function(value: any): nil
 
+    -- Bounds a protected chunk, until exhaustion or a nil error clears it.
+    instructionbudget: function(limit: integer, problem: string?): nil
+
     -- A string iterator's managed state and its next exact result pack.
     gmatchstate: function(subject: string, pattern: string): {[integer]: any}
     gmatchvalues: function(state: {[integer]: any}): {any}

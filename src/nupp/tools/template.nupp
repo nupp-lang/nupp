@@ -417,8 +417,6 @@ local function loadSandboxed(text: string, where: string): any?, string?
     if jit then
         jit.off(chunk, true)
     end
-    -- The native core has no debug library to hook with, and no budget to
-    -- give: the chunk runs as it is, so one that never finishes is not refused.
     local hostDebug: any = debug
     if hostDebug == nil or hostDebug.sethook == nil then
         local ok, result = pcall(chunk)

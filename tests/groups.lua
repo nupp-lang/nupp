@@ -883,13 +883,6 @@ doctest/htmlSiteNeedsTheCheckoutRenderer
 )
 requires(
     "vm",
-    "an instruction budget that stops a running chunk, which the core has no hook for",
-    [[
-templatemanifesttest/aTemplateThatLoopsIsRefusedRatherThanWaitedFor
-]]
-)
-requires(
-    "vm",
     "foreign calls into a project's own C libraries, which the core does not make yet",
     [[
 projectnativetest/logicalLibrariesTravelWithVmBinariesAndSurviveBothCaches
