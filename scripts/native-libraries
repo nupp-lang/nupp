@@ -214,7 +214,13 @@ build() (
     trap 'exit 1' HUP INT TERM
     if valid "$destination" "$key"; then printf '%s\n' "$destination"; exit 0; fi
     package=$(archive "$asset" "$url" "$sourceHash")
-    tar -xf "$package" -C "$staged"
+    if [ "$SYSTEM" = windows ] && [ "${package##*.}" = xz ] && ! command -v xz >/dev/null 2>&1; then
+        # The Windows tar has an XZ decoder; Git Bash's tar needs xz on PATH.
+        windows_root=$(cygpath -u "${SystemRoot:-${SYSTEMROOT:-C:/Windows}}")
+        "$windows_root/System32/tar.exe" -xf "$(cygpath -m "$package")" -C "$(cygpath -m "$staged")"
+    else
+        tar -xf "$package" -C "$staged"
+    fi
     source="$staged/$sourceName"
     install="$staged/install"
     mkdir -p "$install/notices"
