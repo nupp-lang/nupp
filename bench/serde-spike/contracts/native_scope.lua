@@ -1,5 +1,5 @@
 local native = require("serde.native")
-local buffer = require("nupp.serde.internal.binarycodec")
+local wire = require("nupp.serde.internal.native.wire")
 local documents = require("nupp.serde.internal.document")
 local adapter = documents.documentAdapter()
 
@@ -9,7 +9,7 @@ local function refused(fn, text)
 end
 
 local function frame(value)
-    return "NUPP\0LJ\1" .. buffer.encode(value)
+    return "NUPP\0LJ\1" .. wire.encode(value)
 end
 
 for _, value in ipairs({
@@ -20,12 +20,14 @@ for _, value in ipairs({
     {"decimal", "bad", 0},
     {"timestamp", "0", 1000000000},
     {"structure", "duplicate", {"null"}, "duplicate", {"null"}},
-    {"list", {"null"}, extra = true},
     {"pointer", 1},
 }) do
     assert(not pcall(native.decodedocument, adapter, frame(value)))
 end
-local original = _G.require
+local nonArray = "NUPP\0LJ\1\13\3\1\36list\12\2\36null\37extra\2"
+assert(not pcall(native.decodedocument, adapter, nonArray))
+local hashedArray = "NUPP\0LJ\1\9\1\6\1\0\0\0\36null"
+assert(native.decodedocument(adapter, hashedArray).kind == "null")
 local selected = false
 local binding = {
     accept = function()
@@ -33,21 +35,9 @@ local binding = {
         error("binding used")
     end
 }
-_G.require = function(name)
-    if name == "nupp.serde.internal.binarycodec" then
-        error("no serde binary codec on this target")
-    end
-    return original(name)
-end
-local ok, problem = pcall(native.encode, binding, {})
-_G.require = original
-assert(
-    not ok and tostring(problem):find("requires the serde binary codec", 1, true) and not selected,
-    tostring(problem)
-)
 local prior = rawget(_G, "__nuppBrowser")
 _G.__nuppBrowser = {}
-ok, problem = pcall(native.decode, binding, "malformed")
+local ok, problem = pcall(native.decode, binding, "malformed")
 _G.__nuppBrowser = prior
 assert(not ok and tostring(problem):find("requires a native host", 1, true) and not selected, tostring(problem))
 local calls = 0
@@ -229,8 +219,8 @@ print("typed native decoding avoids semantic documents and validates before hook
 
 -- Public scalar vocabulary changes without changing native version-1 frames.
 local publicDocument = require("serde.document")
-local legacy = {"tuple", {"boolean", true}, {"numberToken", "1e400"}, {"bigInteger", "123456789012345678901234567890"}}
-local legacyBytes = frame(legacy)
+local legacyBytes = "NUPP\0LJ\1\12\5%tuple\12\3'boolean\2\12\3+numberToken%1e400"
+    .. "\12\3*bigInteger>123456789012345678901234567890"
 local canonical = native.decodedocument(publicDocument.adapter(), legacyBytes)
 assert(canonical:at(1).kind == "bool" and canonical:at(1):bool())
 assert(canonical:at(2).kind == "numbertoken" and canonical:at(2):numbertoken() == "1e400")

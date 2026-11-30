@@ -37,6 +37,7 @@ local documents = require("nupp.serde.internal.document")
 local bridge = require("nupp.serde.internal.native.reader")
 local readers = require("nupp.serde.internal.documentreader")
 local writers = require("nupp.serde.internal.native.writer")
+local wire = require("nupp.serde.internal.native.wire")
 local numbers = require("nupp.serde.internal.numbers")
 local json = require("nupp.serde.internal.json.values")
 local contexts = require("nupp.serde.internal.context")
@@ -50,7 +51,7 @@ local profile: table = {}
 -- Version 1 is a tagged tree encoded by the private binary codec. Names are
 -- durable field identities; runtime slots and declaration fingerprints are not.
 local header = "NUPP\0LJ\1"
-local maxBytes: integer = 16777216
+local maxBytes: integer = wire.MAX_BYTES
 local maxDepth: integer = 128
 local maxNodes: integer = 1000000
 local materialize: bridge.Materialize
@@ -76,12 +77,8 @@ local supported: {
     map = true
 }
 
-local function runtime(): any
+local function requireNativeHost(): nil
     assert(target.host == "native" and rawget(_G, "__nuppBrowser") == nil, "native persistence requires a native host")
-    local loaded, buffer = pcall(_G.require, "nupp.serde.internal.binarycodec")
-    assert(loaded, "native persistence requires the serde binary codec")
-
-    return buffer
 end
 
 local function validate<M is core.Member>(
@@ -340,30 +337,30 @@ local function validateTree(value: unknown, budget: Budget, depth: integer): nil
 end
 
 local function encodeValue<T>(binding: core.Binding<T>, borrows value: T, scope: Scope): string
-    local buffer = runtime()
+    requireNativeHost()
     binding:accept(Check<T>(binding = binding, direction = "write", scope = scope), nil)
     local tree = writers.value(binding, value)
-    local result = header .. (buffer.encode(tree) as string)
+    local result = header .. wire.encode(tree)
     assert(#result <= maxBytes, "native persistence output exceeds byte limit")
 
     return result
 end
 
 local function decodeValue<T>(binding: core.Binding<T>, bytes: string, scope: Scope): T
-    local buffer = runtime()
+    requireNativeHost()
     local selected = binding:accept(Read<T>(binding = binding, scope = scope), nil)
     assert(#bytes <= maxBytes and bytes:sub(1, #header) == header, "unsupported native persistence frame")
-    local value = buffer.decode(bytes:sub(#header + 1))
+    local value = wire.decode(bytes:sub(#header + 1))
     validateTree(value, Budget(), 0)
 
     return selected:read(value as bridge.Value, contexts.builder(identity, profile):freeze())
 end
 
 local function decodeContents<D>(adapter: core.DocumentAdapter<D>, bytes: string): D
-    local buffer = runtime()
+    requireNativeHost()
     assert(#bytes <= maxBytes and bytes:sub(1, #header) == header, "unsupported native persistence frame")
     local value = documents.withContext(
-        unpack(buffer.decode(bytes:sub(#header + 1)), Budget(), 0),
+        unpack(wire.decode(bytes:sub(#header + 1)), Budget(), 0),
         contexts.builder(identity, profile):freeze()
     )
     local reader = readers.reader(value)
@@ -430,7 +427,7 @@ end
 --- @return the codec
 --- @raises string when the host is not native, or capacity is not a positive integer
 export function codec(capacity: integer?): Codec
-    runtime()
+    requireNativeHost()
     return Cached(scope = Scope(memo = memos.new("native extension", capacity)))
 end
 

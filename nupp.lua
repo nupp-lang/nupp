@@ -315,6 +315,10 @@ local RESOURCES = {
         source = "src/nupp/serde/internal/native/writer.nupp",
         output = "nupp/compiler/nupp/serde/internal/native/writer.nupp"
     },
+    {
+        source = "src/nupp/serde/internal/native/wire.nupp",
+        output = "nupp/compiler/nupp/serde/internal/native/wire.nupp"
+    },
     {source = "src/nupp/serde/internal/numbers.nupp", output = "nupp/compiler/nupp/serde/internal/numbers.nupp"},
     {
         source = "src/nupp/serde/internal/persistence.nupp",

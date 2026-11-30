@@ -1,0 +1,160 @@
+@!internal
+module nupp.serde.internal.native.wire
+
+local bytes = require("nupp.io.internal.bytes")
+local storage = require("nupp.runtime.storage")
+local system = require("nupp.runtime.system")
+
+-- Version 1 of serde.native uses the string.buffer wire tags for its
+-- dense arrays and primitive leaves. Dictionary and foreign value tags
+-- do not belong to that tree.
+export const MAX_BYTES = 16 * 1024 * 1024
+local MAX_DEPTH = 128
+-- A member can contribute a name, a table and four scalar slots.
+local MAX_TOKENS = 6 * 1000000 + 1
+local SMALL = 0xe0
+local MEDIUM = 0x1fe0
+local WIDE = 0xff
+local INTEGER = 6
+local FLOAT = 7
+local TABLE = 8
+local ONE_BASED_ARRAY = 12
+local STRING = 32
+local little = system.endianness == "little"
+
+local function littleEndian(text: string): string
+    if little then
+        return text
+    end
+
+    return text:reverse()
+end
+
+local function countBytes(value: integer): string
+    if value < SMALL then
+        return string.char(value)
+    elseif value < MEDIUM then
+        local rest = value - SMALL
+        return string.char(SMALL + rest // 256, rest % 256)
+    end
+
+    return string.char(WIDE) .. littleEndian(storage.encodeUint32(math.u32.wrap(value)))
+end
+
+local write: function(exclusive buffer: bytes.Buffer, value: unknown, depth: integer): nil
+
+write = function(exclusive buffer: bytes.Buffer, value: unknown, depth: integer): nil
+    if type(value) == "string" then
+        assert(buffer:len() + #value <= MAX_BYTES, "native persistence output exceeds byte limit")
+        buffer:put(countBytes((STRING + #value) as integer), value)
+    elseif type(value) == "number" then
+        buffer:put(string.char(FLOAT), littleEndian(storage.encodeFloat64(value as number)))
+    elseif type(value) == "boolean" then
+        buffer:put(string.char(value and 2 or 1))
+    elseif type(value) == "table" then
+        assert(depth < MAX_DEPTH, "native persistence nesting limit exceeded")
+        local array = value as {unknown}
+        local length = #array
+        for key in pairs(value as {[unknown]: unknown}) do
+            assert(
+                type(key) == "number" and key >= 1 and key <= length and key % 1 == 0,
+                "native node is not a dense array"
+            )
+        end
+        if length == 0 then
+            buffer:put(string.char(TABLE))
+        else
+            buffer:put(string.char(ONE_BASED_ARRAY), countBytes(length + 1))
+            for index = 1, length do
+                write(buffer, array[index], depth + 1)
+            end
+        end
+    else
+        error("invalid native value")
+    end
+    assert(buffer:len() <= MAX_BYTES, "native persistence output exceeds byte limit")
+end
+
+export function encode(value: unknown): string
+    local buffer = bytes.newBuffer()
+    write(buffer, value, 0)
+
+    return buffer:tostring()
+end
+
+local type Reader = {
+    text: string,
+    at: integer,
+    left: integer
+}
+
+local function take(reader: Reader, count: integer): string
+    assert(count <= #reader.text - reader.at + 1, "truncated native persistence frame")
+    local start = reader.at
+    reader.at += count
+
+    return reader.text:sub(start, reader.at - 1)
+end
+
+local function count(reader: Reader): integer
+    local first = take(reader, 1):byte()
+    if first < SMALL then
+        return first
+    elseif first == WIDE then
+        return storage.decodeUint32(littleEndian(take(reader, 4))) as integer
+    end
+
+    return ((first - SMALL) * 256 + take(reader, 1):byte() + SMALL) as integer
+end
+
+local function read(reader: Reader, depth: integer): unknown
+    reader.left -= 1
+    assert(reader.left >= 0, "native persistence tree limit exceeded")
+    local tag = count(reader)
+    if tag >= STRING then
+        return take(reader, (tag - STRING) as integer)
+    elseif tag == FLOAT then
+        return storage.decodeFloat64(littleEndian(take(reader, 8)))
+    elseif tag == INTEGER then
+        return storage.decodeInt32(littleEndian(take(reader, 4))) as integer
+    elseif tag <= 2 then
+        if tag == 0 then
+            return nil
+        end
+        return tag == 2
+    end
+    assert(tag >= TABLE and tag <= ONE_BASED_ARRAY + 1, "invalid native value tag")
+    assert(depth < MAX_DEPTH, "native persistence nesting limit exceeded")
+    local slots = tag >= TABLE + 2 and count(reader) or 0
+    local keys = tag % 2 == 1 and count(reader) or 0
+    local start = tag >= ONE_BASED_ARRAY and 1 or 0
+    local minimum = math.max(0, slots - start) + keys * 2
+    assert(minimum <= reader.left and minimum <= #reader.text - reader.at + 1, "truncated native table")
+    local result: {unknown} = {}
+    for index = start, slots - 1 do
+        result[index] = read(reader, depth + 1)
+    end
+    -- A LuaJIT table can store numeric slots in its hash part, including
+    -- parts of a dense array built with successive appends.
+    for _ = 1, keys do
+        local key = read(reader, depth + 1)
+        assert(
+            type(key) == "number" and key > 0 and key <= MAX_TOKENS and key % 1 == 0,
+            "native node is not a dense array"
+        )
+        local index = key as integer
+        assert(result[index] == nil, "duplicate native table index")
+        result[index] = read(reader, depth + 1)
+    end
+
+    return result
+end
+
+export function decode(text: string): unknown
+    assert(#text <= MAX_BYTES, "native persistence input exceeds byte limit")
+    local reader: Reader = {text = text, at = 1, left = MAX_TOKENS}
+    local value = read(reader, 0)
+    assert(reader.at == #text + 1, "trailing bytes after a native value")
+
+    return value
+end
