@@ -492,12 +492,14 @@ function M.retainedModulesCarryDependenciesBetweenQueuedModules()
     local objects = {
         {path = "consumer.nupp", moduleName = "consumer", dependencies = {}},
         {path = "provider.nupp", moduleName = "provider", dependencies = {}},
+        {path = "factory.nupp", moduleName = "factory", dependencies = {}},
     }
     local record = {
         modules = {
-            {name = "consumer", path = "consumer.nupp", reads = {"bridge"}, deps = {}},
+            {name = "consumer", path = "consumer.nupp", reads = {"bridge"}, deps = {}, initializers = {"factory"}},
             {name = "bridge", path = "bridge.nupp", reads = {"outside"}, deps = {}},
             {name = "provider", path = "provider.nupp", reads = {}, deps = {}},
+            {name = "factory", path = "factory.nupp", reads = {}, deps = {}},
         },
         outside = {
             outside = {
@@ -511,10 +513,12 @@ function M.retainedModulesCarryDependenciesBetweenQueuedModules()
     local dependencyOnly = {}
     keptcatalog.addCheckedDependencies(record, objects, dependencyOnly)
     local linked = moduleobject.link(objects, dependencyOnly)
-    testAssert.eq(#linked.components, 2)
-    testAssert.eq(linked.components[1][1], "provider.nupp")
-    testAssert.eq(linked.components[2][1], "consumer.nupp")
-    testAssert.eq(linked.dependencies[2][1], 1)
+    testAssert.eq(#linked.components, 3)
+    testAssert.eq(linked.components[1][1], "factory.nupp")
+    testAssert.eq(linked.components[2][1], "provider.nupp")
+    testAssert.eq(linked.components[3][1], "consumer.nupp")
+    testAssert.eq(linked.dependencies[3][1], 1)
+    testAssert.eq(linked.dependencies[3][2], 2)
 end
 
 function M.documentedRaiseDependenciesFollowParsedAdjacentTags()

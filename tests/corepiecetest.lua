@@ -541,7 +541,7 @@ function M.manualCatalogsDoNotRecordUnverifiableProjects()
             for index in ipairs(pieces) do
                 keys[index] = tostring(index)
             end
-            keptcatalog.remember(".", "manual", 8, catalog, {}, keys)
+            keptcatalog.remember(".", "manual", 8, catalog, {}, keys, pieces)
             same(
                 corelink.link(pieces, inputs[#inputs].name),
                 executable.fromChecked(program.compile(catalog, tagged.forVersion(8)), 8)
@@ -620,8 +620,16 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
         for index, module in ipairs(original.modules) do
             keys[index] = module.name
         end
-        keptcatalog.remember(".", "fixture", 8, original, store, keys)
+        keptcatalog.remember(".", "fixture", 8, original, store, keys, pieces)
         assert(record and #record.modules == #original.modules, "kept record contains every module")
+        for index, entry in ipairs(record.modules) do
+            local names = {}
+            for name in pairs(pieces[index].observed) do
+                names[#names + 1] = name
+            end
+            table.sort(names)
+            same(entry.initializers, names)
+        end
         local changed = ALPHA:gsub("value %* 2", "value + value")
         texts[paths["pieces.alpha"]] = changed
         local cold = checkedProgram(sources(changed))

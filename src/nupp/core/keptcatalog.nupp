@@ -29,7 +29,7 @@ local fingerprint = require("nupp.compiler.project.fingerprint")
 local fs = require("nupp.compiler.fs")
 
 -- Bumped when a record's shape or meaning changes.
-const FORMAT = "guest-catalog/4"
+const FORMAT = "guest-catalog/5"
 -- The project answers that are another module's callable facts: they hold
 -- while that module is clean, and are read again once it is checked.
 const FACTS: {[string]: boolean} = {moduleCallGuarantees = true, moduleCallGuarantee = true, moduleCallableFact = true}
@@ -193,6 +193,11 @@ export function addCheckedDependencies(record: any, objects: {any}, dependencyOn
             inputModules(entry, function(dependency: string): nil
                 object.dependencies[#object.dependencies + 1] = dependency
             end)
+            if not dependencyOnly[path] then
+                for _, dependency in ipairs(entry.initializers or {}) do
+                    object.dependencies[#object.dependencies + 1] = dependency
+                end
+            end
         end
     end
 end
@@ -416,6 +421,7 @@ export function replace(
         if updated ~= nil then
             updated.inputs = previous.inputs
             updated.key = store.keyFor(updated, updated.source, updated.inputs, updated.deps, updated.externals)
+            updated.initializers = sorted(pieces[index].observed)
             if not store.keep(updated.key, pieces[index]) then
                 return
             end
@@ -459,7 +465,15 @@ end
 
 -- Keeps the record of catalog `p` of `case` at `version`, built with piece
 -- store `store` under `keys`, for the next build.
-export function remember(root: string, case: string, version: integer, p: any, store: any, keys: {string?}): nil
+export function remember(
+    root: string,
+    case: string,
+    version: integer,
+    p: any,
+    store: any,
+    keys: {string?},
+    pieces: {any}
+): nil
     local project = p.checkedProject
     -- Manually checked fixtures have pieces but no persisted dependency queries
     -- from which a reusable catalog can be verified.
@@ -488,6 +502,9 @@ export function remember(root: string, case: string, version: integer, p: any, s
             entry.key = keys[index]
             entry.dynamicRequires = p.dynamicModules[module.name]
             entry.interfaceKey = store.interfaceKey(module.name)
+            -- Lowering also needs initializer results for synthetic loads,
+            -- such as a record's factory, that the checker never imported.
+            entry.initializers = sorted(pieces[index].observed)
             for _, read in ipairs(entry.reads) do
                 pending[#pending + 1] = read
             end
