@@ -131,7 +131,9 @@ function parallelcheck.run(input: any): (any?, string?)
         input.jobs or tonumber(os.getenv("NUPP_CHECK_JOBS") or "")
     )
     local jobCount = plan.workers as integer
-    if jobCount == 1 then
+    -- A retained core catalog can benefit from importing checked interfaces
+    -- even when its only missing piece needs just one worker.
+    if jobCount == 1 and coreProgram == nil then
         return declined(plan.reason)
     end
 
@@ -855,7 +857,7 @@ function parallelcheck.run(input: any): (any?, string?)
             (
                 "parallel cold check: batches=%d modules=%d interfaces=%d imports=%d "
                 .. "scan=%.0fms reusedParses=%d cachedInterfaces=%d setup=%.0fms decode=%.0fms semantic=%.0fms record=%.0fms "
-                .. "interface=%.0fms encode=%.0fms worker=%.0fms "
+                .. "interface=%.0fms encode=%.0fms lower=%.0fms worker=%.0fms "
                 .. "sent=%d received=%d retries=%d lanes=%s\n"
             ):format(
                 state.batches,
@@ -871,6 +873,7 @@ function parallelcheck.run(input: any): (any?, string?)
                 stats.recordMs or 0,
                 stats.interfaceMs or 0,
                 stats.encodeMs or 0,
+                stats.lowerMs or 0,
                 stats.totalMs or 0,
                 sent,
                 received,
