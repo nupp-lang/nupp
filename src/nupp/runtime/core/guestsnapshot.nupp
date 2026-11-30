@@ -24,16 +24,9 @@ export function codeIdentity(ctx: voidptr): uint64
     ) == native.load64(data, native.fieldOffset<catalog.Descriptor>("ownerCount")) then
         return hash.sha256Bytes(ctx, data, bytes)
     end
-    local recipe = native.stackBytes(64)
-    hash.sha256Raw(data, bytes, recipe)
     local chunks = native.offset(c, native.fieldOffset<catalog.Catalog>("chunkCodeDigest"))
-    local offset: int64 = 0
-    while offset < hash.SHA_BYTES do
-        native.store64(recipe, hash.SHA_BYTES + offset, native.load64(chunks, offset))
-        offset = offset + 8
-    end
 
-    return hash.sha256Bytes(ctx, recipe, 2ULL * native.word(hash.SHA_BYTES))
+    return hash.sha256Catalog(ctx, data, bytes, chunks)
 end
 
 -- A closure can be constructed only for an admitted NewClosure instruction

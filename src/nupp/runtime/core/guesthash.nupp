@@ -41,7 +41,7 @@ const TAIL_AT: uint64 = 1024ULL
 const TAIL_ROOM: uint64 = 128ULL
 const STATE_AT: uint64 = 1152ULL
 const HEX_AT: uint64 = 1216ULL
-const SHA_SCRATCH: uint64 = 1280ULL
+export const SHA_SCRATCH: uint64 = 1280ULL
 -- A word's width within a 64-bit slot.
 const HALF_BITS: uint64 = 32ULL
 -- As offsets: a slot's bytes and a message word's.
@@ -418,12 +418,11 @@ local function shaState(scratch: voidptr, source: voidptr, count: uint64): nil
     end
 end
 
-export const SHA_BYTES: int64 = 32
+const SHA_BYTES: int64 = 32
+const DIGEST_PAIR: uint64 = 64ULL
 
--- The digest in SHA-256 byte order, with no heap allocation.
-export function sha256Raw(source: voidptr, count: uint64, out: voidptr): nil
-    -- Through the state words at STATE_AT, without room for hex output.
-    local scratch = native.stackBytes(1216)
+-- The digest in SHA-256 byte order, using the caller's scratch.
+local function sha256Raw(scratch: voidptr, source: voidptr, count: uint64, out: voidptr): nil
     shaState(scratch, source, count)
     local i: uint64 = 0ULL
     while i < native.word(SHA_BYTES) do
@@ -433,15 +432,37 @@ export function sha256Raw(source: voidptr, count: uint64, out: voidptr): nil
     end
 end
 
--- SHA-256 of a byte range that stays live during the call, as 64 hex digits.
-export function sha256Bytes(ctx: voidptr, source: voidptr, count: uint64): uint64
+local function copyDigest(target: voidptr, source: voidptr): nil
+    local offset: int64 = 0
+    while offset < SHA_BYTES do
+        native.store64(target, offset, native.load64(source, offset))
+        offset = offset + SLOT_BYTES
+    end
+end
+
+-- Extend the digest of the admitted chunks in installation order.
+export function addChunkDigest(scratch: voidptr, source: voidptr, count: uint64, previous: voidptr): nil
+    local pair = native.offset(scratch, native.index(HEX_AT))
+    copyDigest(pair, previous)
+    sha256Raw(scratch, source, count, native.offset(pair, SHA_BYTES))
+    sha256Raw(scratch, pair, DIGEST_PAIR, previous)
+end
+
+local function sha256Text(ctx: voidptr, source: voidptr, count: uint64, chunks: uint64): uint64
     local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = heapOf(ctx)
         local lifetime = strings.open(h, state as strings.Builder*)
         local scratch = native.pointer(room(h, lifetime, SHA_SCRATCH))
-        shaState(scratch, source, count)
         local out = native.offset(scratch, native.index(HEX_AT))
+        if chunks == 0ULL then
+            shaState(scratch, source, count)
+        else
+            sha256Raw(scratch, source, count, out)
+            copyDigest(native.offset(out, SHA_BYTES), native.pointer(chunks))
+            -- The raw digest pair and hex output use the same bytes, after this read.
+            shaState(scratch, out, DIGEST_PAIR)
+        end
         local word: uint64 = 0ULL
         while word < STATE_WORDS do
             local value = native.load64(scratch, native.index(STATE_AT + word * SLOT))
@@ -451,6 +472,16 @@ export function sha256Bytes(ctx: voidptr, source: voidptr, count: uint64): uint6
 
         return values.TAG_OBJ | strings.make(h, native.address(out), SHA_HEX)
     end
+end
+
+-- SHA-256 of a byte range that stays live during the call, as 64 hex digits.
+export function sha256Bytes(ctx: voidptr, source: voidptr, count: uint64): uint64
+    return sha256Text(ctx, source, count, 0ULL)
+end
+
+-- Hashes the original catalog digest together with its admitted chunk digest.
+export function sha256Catalog(ctx: voidptr, source: voidptr, count: uint64, chunks: voidptr): uint64
+    return sha256Text(ctx, source, count, native.address(chunks))
 end
 
 -- hashcalls' operation `operation` on text `a`.

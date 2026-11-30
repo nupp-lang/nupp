@@ -468,9 +468,9 @@ local function place(c: voidptr, bytes: uint64): uint64
     return at
 end
 
--- Installs the chunk artifact of `bytes` mapped at `data`, whose
--- relocations are the `count` words at `relocations`.
-local function admit(ctx: voidptr, data: uint64, bytes: uint64, relocations: uint64, count: uint64): uint64
+-- Installs the chunk artifact of `bytes` mapped at `data`, followed by
+-- `count` relocation words. `source` is the original chunk string's bytes.
+local function admit(ctx: voidptr, data: uint64, bytes: uint64, count: uint64, source: uint64): uint64
     local d = native.pointer(data)
     if catalog.validate(d, bytes) == 0ULL then
         return 0ULL
@@ -482,26 +482,40 @@ local function admit(ctx: voidptr, data: uint64, bytes: uint64, relocations: uin
         return 0ULL
     end
     local functions = native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
-    -- Admission's room for a word per function of the chunk.
+    -- Admission needs a word per function. Once it succeeds, the hash can
+    -- use the same mapping.
     local scratch = native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount")) * WORD
-    local captures = map(scratch)
-    local admitted: uint64 = 0ULL
-    if captures ~= 0ULL then
-        admitted = admission.admit(d, relocations, count, functions, native.pointer(captures))
-        os.unmapPages(native.pointer(captures), scratch)
-    end
-    if admitted == 0ULL then
+    if scratch == 0ULL then
         return 0ULL
     end
-    shiftRows(
-        d,
-        functions,
-        native.load64(c, native.fieldOffset<catalog.Catalog>("signatureCount")),
-        native.load64(c, native.fieldOffset<catalog.Catalog>("contractCount")),
-        data - program
-    )
+    if scratch < hash.SHA_SCRATCH then
+        scratch = hash.SHA_SCRATCH
+    end
+    local captures = map(scratch)
+    if captures == 0ULL then
+        return 0ULL
+    end
+    local installed: uint64 = 0ULL
+    if admission.admit(d, data + bytes, count, functions, native.pointer(captures)) ~= 0ULL then
+        shiftRows(
+            d,
+            functions,
+            native.load64(c, native.fieldOffset<catalog.Catalog>("signatureCount")),
+            native.load64(c, native.fieldOffset<catalog.Catalog>("contractCount")),
+            data - program
+        )
+        installed = join(ctx, c, d, functions)
+        if installed ~= 0ULL then
+            -- The installed copy carries addresses and indices derived from this
+            -- runtime's layout. The hash uses the caller's original bytes.
+            local previous = native.offset(c, native.fieldOffset<catalog.Catalog>("chunkCodeDigest"))
+            local length = native.sizeOf<Header>() + bytes + count * WORD
+            hash.addChunkDigest(native.pointer(captures), native.pointer(source), length, previous)
+        end
+    end
+    os.unmapPages(native.pointer(captures), scratch)
 
-    return join(ctx, c, d, functions)
+    return installed
 end
 
 -- Installs binary chunk `chunk`, a string, into the running program.
@@ -555,17 +569,9 @@ export function install(ctx: voidptr, chunk: uint64): uint64
     )
     copy(start + native.word(recipeHeader), source, length)
     local data = start + recipeBytes
-    local installed = admit(ctx, data, bytes, data + bytes, count)
+    local installed = admit(ctx, data, bytes, count, source)
     if installed == 0ULL then
         native.store64(c, native.fieldOffset<catalog.Catalog>("region"), start)
-    else
-        -- Use the caller's original bytes. The installed copy carries
-        -- addresses and indices derived from this runtime's layout.
-        local previous = native.offset(c, native.fieldOffset<catalog.Catalog>("chunkCodeDigest"))
-        local digest = native.stackBytes(64)
-        copy(native.address(digest), native.address(previous), native.word(hash.SHA_BYTES))
-        hash.sha256Raw(native.pointer(source), length, native.offset(digest, hash.SHA_BYTES))
-        hash.sha256Raw(digest, 2ULL * native.word(hash.SHA_BYTES), previous)
     end
 
     return installed
