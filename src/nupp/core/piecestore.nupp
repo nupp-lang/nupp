@@ -34,6 +34,8 @@ local checkinputs = require("nupp.compiler.project.checkinputs")
 local corepiece = require("nupp.compiler.vm.corepiece")
 local imagemodules = require("nupp.compiler.imagemodules")
 local producermodules = require("nupp.core.producermodules")
+cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"nuppzlib"
+
 local persisted, persist = pcall(require, "nupp.vm.persist")
 
 -- Entries are the VM's durable data encoding where it has one, and otherwise
@@ -45,7 +47,18 @@ if persisted then
     saveData, loadData = persist.saveData, persist.loadData
 else
     local plain: any = rawget(_G, "__nupp_plain_codec") or require("nupp.compiler.project.plaincodec")
-    saveData, loadData = plain.encode, plain.decode
+    local options = {
+        strict = false,
+        checksum = function(bytes: string): integer
+            return crc32_z(0ULL, bytes, #bytes as uint64)
+        end
+    }
+    saveData = function(value: any): string
+        return plain.encode(value, false, options)
+    end
+    loadData = function(bytes: string): any
+        return plain.decode(bytes, options)
+    end
 end
 
 -- Bumped when an entry's shape or meaning changes.
