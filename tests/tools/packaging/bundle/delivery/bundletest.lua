@@ -722,6 +722,75 @@ print("supervised file checkpoint")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
+function M.packagedCheckpointDistinguishesSameNamedRecords()
+    local dir = snapshotProject(
+        [[
+module nupp.internal.snapshotapp
+const snapshots = require("nupp.vm.snapshot")
+const first = require("nupp.internal.recordsone")
+const second = require("nupp.internal.recordstwo")
+
+local function body(left: first.Source, right: second.Source): string
+    coroutine.yield()
+
+    return left:label() .. right:label()
+end
+
+local input = io.open("records.bin", "rb")
+if input == nil then
+    local thread = coroutine.create(body, first.Source(name = "one"), second.Source(count = 2))
+    assert(coroutine.resume(thread))
+    local output = assert(io.open("records.bin", "wb"))
+    output:write(snapshots.saveThread(thread))
+    output:close()
+    print("saved two record declarations")
+else
+    local bytes = input:read("*a") as string
+    input:close()
+    local thread = snapshots.loadThread(bytes)
+    local ok, label = coroutine.resume(thread)
+    assert(ok and label == "one2", label)
+    print("restored two record declarations")
+end
+]]
+    )
+    local first = assert(io.open(dir .. "/src/nupp/internal/recordsone.nupp", "wb"))
+    first:write(
+        [[
+module nupp.internal.recordsone
+export record Source
+    name: string
+
+    function label(self): string
+        return self.name
+    end
+end
+]]
+    )
+    first:close()
+    local second = assert(io.open(dir .. "/src/nupp/internal/recordstwo.nupp", "wb"))
+    second:write(
+        [[
+module nupp.internal.recordstwo
+export record Source
+    count: integer
+
+    function label(self): string
+        return tostring(self.count)
+    end
+end
+]]
+    )
+    second:close()
+    local built, builtOk = run(dir, "'" .. NUPP .. "' build")
+    assert(builtOk, "the checkpoint binary builds: " .. built)
+    local saved, savedOk = run(dir, EXECUTABLE)
+    assert(savedOk and saved == "saved two record declarations\n", saved)
+    local restored, restoredOk = run(dir, EXECUTABLE)
+    assert(restoredOk and restored == "restored two record declarations\n", restored)
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
 function M.supervisedCoreRestoresABufferedLuaFile()
     local dir = snapshotProject(
         [[
