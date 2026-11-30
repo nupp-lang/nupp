@@ -379,12 +379,15 @@ local function busy(): integer
     return sum
 end
 
-local function drive(thread: thread): integer
+local function drive(thread: thread, expectedMain: thread?): integer
     local pauses = 0
     while true do
         local status = snapshot.stepThread(thread, 1000)
         if status[1] == 1 then
             assert(pauses > 1)
+            if expectedMain ~= nil then
+                assert(status[3] == expectedMain)
+            end
             return status[2] as integer
         end
         assert(status[1] == 5 and coroutine.status(thread) == "suspended")
@@ -414,21 +417,23 @@ if input == nil then
     planned:close()
     assert(drive(live) == 79978)
     local entered = false
-    local nested = coroutine.create(function(): integer
+    local main = coroutine.running() as thread
+    assert(not pcall(snapshot.saveThread, main))
+    local nested = coroutine.create(function(): (integer, thread)
         local child = coroutine.create(function(): integer
             entered = true
             return busy()
         end)
         local ok, result = coroutine.resume(child)
         assert(ok)
-        return result as integer
+        return result as integer, main
     end)
     assert(snapshot.stepThread(nested, 64)[1] == 5 and entered)
     collectgarbage("collect")
     local nestedFile = assert(io.open("nested.bin", "wb"))
     nestedFile:write(snapshot.saveThread(nested))
     nestedFile:close()
-    assert(drive(nested) == 79978)
+    assert(drive(nested, main) == 79978)
     print("saved continuation")
 else
     local bytes = input:read("*a") as string
@@ -448,7 +453,8 @@ else
     nestedFile:close()
     local nestedCopy = snapshot.loadThread(nestedBytes)
     collectgarbage("collect")
-    assert(drive(nestedCopy) == 79978)
+    local main = coroutine.running() as thread
+    assert(drive(nestedCopy, main) == 79978)
     print("restored continuation")
 end
 ]]

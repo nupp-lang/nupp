@@ -458,6 +458,10 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
     elseif id == snapshotlibrary.SNAPSHOT_THREAD_STATE then
         return threads.describeCheckpoint(ctx, a)
     elseif id == snapshotlibrary.SNAPSHOT_NEW_THREAD then
+        if a == values.TRUE then
+            return threads.checkpointMain(ctx)
+        end
+
         return threads.newCheckpoint(ctx)
     elseif id == snapshotlibrary.SNAPSHOT_RESTORE_THREAD then
         local thread = threads.newCheckpoint(ctx)

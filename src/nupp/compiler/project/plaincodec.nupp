@@ -46,6 +46,7 @@ const KIND_INTEGER = 12
 const KIND_TYPED_STORAGE = 16
 const KIND_STORAGE_VIEW = 17
 const KIND_CHECKPOINT_THREAD = 18
+const KIND_CHECKPOINT_MAIN = 19
 const STORAGE_UINT8 = 1
 const STORAGE_FLOAT64 = 10
 
@@ -257,6 +258,7 @@ export type CallableBindings = {
 export type ThreadBindings = {
     describe: function(thread): any,
     newObject: function(): thread,
+    main: function(): thread,
     fill: function(thread, any): nil,
     activate: function(thread): nil
 }
@@ -342,9 +344,14 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
         end
         if kind == "thread" and threadBindings ~= nil and callables ~= nil then
             assert(#objects < ITEMS, "too many graph objects")
+            local state = threadBindings.describe(item)
             objects[
                 #objects + 1
-            ] = {kind = KIND_CHECKPOINT_THREAD, value = item, checkpoint = threadBindings.describe(item)}
+            ] = {
+                kind = state == nil and KIND_CHECKPOINT_MAIN or KIND_CHECKPOINT_THREAD,
+                value = item,
+                checkpoint = state
+            }
             ids[item] = #objects - 1
             frameKind, executable = LEGACY_GRAPH, true
             return
@@ -606,7 +613,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             ref(raw.owner)
             put(u32bytes(assert(raw.offset)))
             put(u32bytes(assert(raw.count)))
-        else
+        elseif pending.kind ~= KIND_CHECKPOINT_MAIN then
             put(string.char(0))
             put(u64bytes(pending.value as uint64))
         end
@@ -816,6 +823,8 @@ export function decode(bytes: string, options: Options?): any
             nodes[i] = {kind = kind, functionId = CELL_ID, slots = {ref()}}
         elseif kind == KIND_CHECKPOINT_THREAD and callables ~= nil and threadBindings ~= nil then
             nodes[i] = {kind = kind, source = ref()}
+        elseif kind == KIND_CHECKPOINT_MAIN and callables ~= nil and threadBindings ~= nil then
+            nodes[i] = {kind = kind}
         elseif legacy and storage ~= nil and (kind == KIND_FLOAT_STORAGE or kind == KIND_BYTES) then
             local elementKind = kind == KIND_FLOAT_STORAGE and STORAGE_FLOAT64 or STORAGE_UINT8
             nodes[i] = {kind = KIND_TYPED_STORAGE, elementKind = elementKind, text = text()}
@@ -883,6 +892,8 @@ export function decode(bytes: string, options: Options?): any
             values[i] = assert(callables).newObject(assert(node.functionId), #assert(node.slots))
         elseif node.kind == KIND_CHECKPOINT_THREAD then
             values[i] = assert(threadBindings).newObject()
+        elseif node.kind == KIND_CHECKPOINT_MAIN then
+            values[i] = assert(threadBindings).main()
         elseif node.kind == KIND_TABLE or node.kind == KIND_RECORD or node.kind == KIND_RESOURCE then
             local bound: any = nil
             if node.kind == KIND_RESOURCE and bindResource ~= nil then

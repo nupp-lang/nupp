@@ -393,19 +393,25 @@ export function status(ctx: voidptr, value: uint64): uint64
     return texts.textvalue(ctx, text)
 end
 
--- coroutine.running(): the pack {thread, whether it is the main one}.
-export function current(ctx: voidptr): uint64
-    local thread = running(ctx)
-    if thread ~= 0ULL then
-        return packed(ctx, 2ULL, thread, values.FALSE, 0ULL)
-    end
+-- Returns the canonical main thread object for this instance.
+export function checkpointMain(ctx: voidptr): uint64
     local main = native.load64(services(ctx), native.fieldOffset<guestscope.Services>("main"))
     if main == 0ULL then
         main = newthread(ctx, values.NIL, MAIN)
         native.store64(services(ctx), native.fieldOffset<guestscope.Services>("main"), main)
     end
 
-    return packed(ctx, 2ULL, main, values.TRUE, 0ULL)
+    return main
+end
+
+-- coroutine.running(): the pack {thread, whether it is the main one}.
+export function current(ctx: voidptr): uint64
+    local thread = running(ctx)
+    if thread ~= 0ULL then
+        return packed(ctx, 2ULL, thread, values.FALSE, 0ULL)
+    end
+
+    return packed(ctx, 2ULL, checkpointMain(ctx), values.TRUE, 0ULL)
 end
 
 -- coroutine.isyieldable().
@@ -792,6 +798,10 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
     end
     local t = native.pointer(address)
     local savedStatus = native.load64(t, native.fieldOffset<Thread>("status"))
+    if savedStatus == MAIN then
+        -- The receiving instance owns this ambient identity and its stack.
+        return values.NIL
+    end
     local flags = native.load64(t, native.fieldOffset<Thread>("flags"))
     local child = savedStatus == QUANTUM_CHILD
     local paused = savedStatus == QUANTUM_PAUSED or child
