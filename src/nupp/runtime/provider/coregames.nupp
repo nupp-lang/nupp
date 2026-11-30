@@ -7,6 +7,7 @@ const lanes = require("nupp.runtime.workerlanes")
 const channels = require("nupp.runtime.provider.corechannels")
 const raw = require("nupp.runtime.rawcoroutine")
 const hostcalls = require("nupp.runtime.hostcalls")
+const fileState = require("nupp.vm.files")
 
 -- The worker entry resolves the private command handler through this name.
 @allow("unused-binding")
@@ -144,14 +145,14 @@ local function start(checkpoint: string): affine(Game)
     return game
 end
 
-local function capture(thread: thread, terminal: Event?): string
-    return data.saveData({continuation = snapshots.saveThread(thread), terminal = terminal})
+local function capture(thread: thread, terminal: Event?, files: any): string
+    return data.saveData({continuation = snapshots.saveThread(thread), terminal = terminal, files = files})
 end
 
 export function spawn<A..., R...>(body: function(A...): R..., ...: any): affine(Game)
     local thread = raw.create(body, ...)
 
-    return start(capture(thread, nil))
+    return start(capture(thread, nil, nil))
 end
 
 function Game.generation(borrows self): string
@@ -259,7 +260,12 @@ export function _serve(inbound: any, outbound: any, checkpoint: string): nil
         local saved = data.loadData(checkpoint)
         assert(type(saved) == "table" and type(saved.continuation) == "string", "invalid game checkpoint")
 
-        return snapshots.loadThread(saved.continuation), saved.terminal
+        local restored = snapshots.loadThread(saved.continuation)
+        if saved.files ~= nil then
+            fileState.restoreFiles(saved.files)
+        end
+
+        return restored, saved.terminal
     end)
     outbound:send({ok = opened, value = not opened and tostring(root) or nil})
     if not opened then
@@ -275,7 +281,7 @@ export function _serve(inbound: any, outbound: any, checkpoint: string): nil
         end
         local ok, value = pcall(function(): any
             if request.kind == "capture" then
-                return capture(thread, terminal)
+                return capture(thread, terminal, fileState.checkpointFiles())
             elseif request.kind == "step" then
                 if terminal ~= nil then
                     return terminal

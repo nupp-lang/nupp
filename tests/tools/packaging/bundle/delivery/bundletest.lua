@@ -625,6 +625,91 @@ print("supervised core checkpoint")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
+function M.supervisedCoreReopensAFileWhenReplacingItsGame()
+    local dir = snapshotProject(
+        [[
+module nupp.internal.snapshotapp
+local vm = require("nupp.vm")
+local snapshot = require("nupp.snapshot")
+
+local function openAsset(path: string): (integer, string)
+    local files = require("nupp.vm.files")
+    local file = assert(files.open(path, "r"))
+
+    local first = assert(files.fileRead(file, 4))
+
+    return file, first
+end
+
+local function reader(path: string): string
+    local file, first = openAsset(path)
+    local n: integer = 0
+    for i = 1, 16000 do
+        n = n + ((i % 5) as integer)
+    end
+    assert(n == 32000)
+    local files = require("nupp.vm.files")
+    local rest = assert(files.fileRead(file, 4))
+    files.fileClose(file)
+
+    return first .. rest
+end
+
+local function write(text: string): nil
+    local file = assert(io.open("asset.txt", "wb"))
+    file:write(text)
+    file:close()
+end
+
+local function finish(turn: function(): (string?, string?)): string
+    for _ = 1, 200 do
+        local status, payload = turn()
+        if status == "done" then
+            return snapshot.loadData(payload as string) as string
+        end
+        assert(status == "active", payload and tostring(snapshot.loadData(payload)) or status)
+    end
+    error("the reader did not finish")
+end
+
+write("abcdefgh")
+do
+    local game = vm.spawn(reader, "asset.txt")
+    local original = game:generation()
+    for _ = 1, 6 do
+        game:step(original, 0)
+        local status, payload = game:poll(original)
+        assert(status == "active", payload and tostring(snapshot.loadData(payload)) or status)
+    end
+    local checkpoint = game:capture()
+    assert(finish(function(): (string?, string?)
+        game:step(original, 0)
+        return game:poll(original)
+    end) == "abcdefgh")
+    local candidate = game:prepareRestore(checkpoint)
+    local current, retirement = game:replace(candidate)
+    assert(current ~= original and retirement == nil)
+    assert(finish(function(): (string?, string?)
+        game:step(current, 0)
+        return game:poll(current)
+    end) == "abcdefgh")
+    write("abcdWXYZ")
+    local accepted, problem = pcall(function(): nil
+        local _candidate = game:prepareRestore(checkpoint)
+    end)
+    assert(not accepted and tostring(problem):find("contents changed", 1, true), tostring(problem))
+    assert(game:generation() == current)
+end
+print("supervised file checkpoint")
+]]
+    )
+    local built, builtOk = run(dir, "'" .. NUPP .. "' build")
+    assert(builtOk, "the supervised file binary builds: " .. built)
+    local output, ran = run(dir, EXECUTABLE)
+    assert(ran and output == "supervised file checkpoint\n", output)
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
 function M.runSnapshotsRestoreLoadedClosuresOnlyWithTheSameCode()
     local dir = snapshotProject()
     local command = "'" .. NUPP .. "' run " .. SNAPSHOT_PATH
