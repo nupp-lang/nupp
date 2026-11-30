@@ -1,0 +1,7 @@
+@!internal
+module nupp.runtime.snapshotcalls
+
+-- A bootstrap compiler that predates this call can still lower the provider.
+-- The second stage implements the guard as a core library call.
+export function guard(_target: any, _active: boolean): nil
+end

@@ -156,7 +156,7 @@ function M.loadIntoKeepsRootIdentityAndRollsBackOnHookFailure(): nil
     local target = Track(voice = voice, loop = nil, gain = 5, cache = "old", bus = nil)
     target.loop = target
     rawset(target, "old", true)
-    local failHook, restored, discarded = true, 0, 0
+    local failure, restored, discarded = "", 0, 0
     local options: snapshot.Options = {
         policies = {
             {
@@ -166,7 +166,13 @@ function M.loadIntoKeepsRootIdentityAndRollsBackOnHookFailure(): nil
                     assert(value == target and value.loop[1] == target and value.loop[target] == value.voice)
                     assert(value.bus.descriptor == "bus")
                     value.cache = "rebuilt"
-                    if failHook then
+                    if failure == "metatable" then
+                        setmetatable(value, {__metatable = "protected"})
+                    elseif failure == "freeze" then
+                        table.freeze(value)
+                    elseif failure == "attach" then
+                        setmetatable({}, value)
+                    elseif failure == "hook" then
                         rawset(value, "duringHook", true)
                         error("in-place hook failed")
                     end
@@ -198,19 +204,28 @@ function M.loadIntoKeepsRootIdentityAndRollsBackOnHookFailure(): nil
         snapshot.loadInto(snapshot.save({}), target, options)
     end)
     assert(restored == 0 and voice.name == "tenor")
-    fails("in-place hook failed", function(): nil
-        snapshot.loadInto(bytes, target, options)
-    end)
-    assert(restored == 1 and discarded == 1)
-    assert(target.voice == voice and target.loop == target and target.gain == 5 and target.cache == "old")
-    assert(target.bus == nil and rawget(target, "old") and rawget(target, "new") == nil)
-    assert(rawget(target, "duringHook") == nil)
+    local failures = {
+        {"hook", "in-place hook failed"},
+        {"metatable", "cannot change or attach the target's metatable"},
+        {"freeze", "cannot freeze the target"},
+        {"attach", "cannot change or attach the target's metatable"}
+    }
+    for index, attempt in ipairs(failures) do
+        failure = attempt[1]
+        fails(attempt[2], function(): nil
+            snapshot.loadInto(bytes, target, options)
+        end)
+        assert(restored == index and discarded == index)
+        assert(target.voice == voice and target.loop == target and target.gain == 5 and target.cache == "old")
+        assert(target.bus == nil and rawget(target, "old") and rawget(target, "new") == nil)
+        assert(rawget(target, "duringHook") == nil and not table.isfrozen(target))
+    end
 
-    failHook = false
+    failure = ""
     assert(snapshot.loadInto(bytes, target, options) == target)
     assert(target.voice:label() == "voice alto" and target.gain == 3 and target.cache == "rebuilt")
     assert(rawget(target, "old") == nil and rawget(target, "new"))
-    assert(restored == 2 and discarded == 1)
+    assert(restored == 5 and discarded == 4)
 end
 
 function M.durableSnapshotsPreserveRecordsAndCheckVersion(): nil

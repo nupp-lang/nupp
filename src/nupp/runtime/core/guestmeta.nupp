@@ -398,6 +398,45 @@ local function weakMode(ctx: voidptr, mt: uint64): uint64
     end
 end
 
+export function snapshotGuarded(ctx: voidptr, value: uint64): boolean
+    local targets = native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("snapshotTargets"))
+
+    return targets ~= 0ULL and tables.get(targets & values.PAYLOAD, value) ~= values.NIL
+end
+
+export function snapshotGuard(ctx: voidptr, value: uint64, active: uint64): uint64
+    local target = tableOf(value)
+    if target == 0ULL or (active ~= values.TRUE and active ~= values.FALSE) then
+        error("snapshot: invalid in-place target guard")
+    end
+    local services = guestscope.scopeof(ctx)
+    local field = native.fieldOffset<guestscope.Services>("snapshotTargets")
+    local targets = native.load64(services, field)
+    if active == values.TRUE then
+        if targets ~= 0ULL and tables.get(targets & values.PAYLOAD, value) ~= values.NIL then
+            error("snapshot: the target is already being restored")
+        end
+        if tables.frozen(target) then
+            error("snapshot: cannot restore into a frozen record")
+        end
+        if targets == 0ULL then
+            targets = values.TAG_OBJ | guestscope.newTable(ctx)
+            native.store64(services, field, targets)
+        end
+    end
+    if targets ~= 0ULL then
+        @unsafe do
+            local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+            local mark = active == values.TRUE and values.TRUE or values.NIL
+            if tables.set(h, targets & values.PAYLOAD, value, mark) == tables.NO_MEMORY then
+                error("not enough memory")
+            end
+        end
+    end
+
+    return values.NIL
+end
+
 -- setmetatable(t, mt): answers t; a metatable with __metatable set is
 -- protected. A frozen t cannot take another, and mt freezes as it is
 -- attached (runtime Decision 16), so its metamethods stay what they were:
@@ -411,6 +450,9 @@ export function setMetatable(ctx: voidptr, value: uint64, mt: uint64): uint64
     end
     if mt ~= values.NIL and tableOf(mt) == 0ULL then
         error("bad argument #2 to 'setmetatable' (nil or table expected)")
+    end
+    if snapshotGuarded(ctx, value) or snapshotGuarded(ctx, mt) then
+        error("snapshot: cannot change or attach the target's metatable during restore")
     end
     if metaField(ctx, t, META_METATABLE) ~= values.NIL then
         error("cannot change a protected metatable")

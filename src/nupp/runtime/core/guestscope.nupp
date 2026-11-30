@@ -42,7 +42,7 @@ const gcstats = require("nupp.runtime.core.gcstats")
 
 -- The Services fields the collector roots, from `running` through
 -- `results`.
-const ROOTED_FIELDS: uint64 = 16ULL
+const ROOTED_FIELDS: uint64 = 17ULL
 
 -- The scope comes first, so a Services address is also its scope's address.
 export struct Services
@@ -153,6 +153,8 @@ export struct Services
     -- in (`resultPack`), read at once by the instruction after, or 0 until
     -- one has.
     results: uint64
+    -- The records whose in-place snapshot restore may still roll back.
+    snapshotTargets: uint64
     -- 1 while coroutine.close unwinds a suspended thread: its error lands at
     -- every frame that owns affine values, and no protected call takes it.
     closing: uint64
@@ -381,6 +383,7 @@ local function initializeHeap(
         native.store64(services, native.fieldOffset<Services>("pending"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("structtypes"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("results"), 0ULL)
+        native.store64(services, native.fieldOffset<Services>("snapshotTargets"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("closing"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("replay"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("replaycursor"), 0ULL)

@@ -733,6 +733,7 @@ local coreLibrary: {[string]: boolean} = {
     ["storagecalls.packedkind"] = true,
     ["storagecalls.struct"] = true,
     ["storagecalls.typed"] = true,
+    ["snapshotcalls.guard"] = true,
     ["storagecalls.declare"] = true,
     assert = true,
     rawequal = true,
@@ -1195,6 +1196,7 @@ local corecallmodules: {
 } = {
     [RAW_COROUTINE_MODULE] = "coroutine",
     ["nupp.runtime.storagecalls"] = "storagecalls",
+    ["nupp.runtime.snapshotcalls"] = "snapshotcalls",
     ["nupp.runtime.hostcalls"] = "hostcalls",
     ["nupp.runtime.buffercalls"] = "buffercalls",
     ["nupp.runtime.foreigncalls"] = "foreigncalls",

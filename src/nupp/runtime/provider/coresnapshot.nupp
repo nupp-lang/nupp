@@ -2,6 +2,7 @@ module nupp.runtime.provider.coresnapshot
 
 local codec = require("nupp.compiler.project.plaincodec")
 local reflection = require("nupp.runtime.provider.corereflection")
+local snapshotcalls = require("nupp.runtime.snapshotcalls")
 local tracked = setmetatable({}, {__mode = "k"}) as {[any]: string}
 
 cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"nuppzlib"
@@ -281,7 +282,6 @@ local function prepareGraph(bytes: string, shape: string?, policies: any, resour
     end
     local byKind = registrations(resources)
     local staged: {any} = {}
-    local owner = target ~= nil and getmetatable(target) or nil
     local saved: table? = nil
     local ok, value = pcall(codec.decode, bytes, {
         strict = true,
@@ -297,6 +297,7 @@ local function prepareGraph(bytes: string, shape: string?, policies: any, resour
             apply = function(root: any): nil
                 local old = {}
                 copyFields(target, old)
+                snapshotcalls.guard(target, true)
                 saved = old
                 replaceFields(target, root)
             end
@@ -308,12 +309,19 @@ local function prepareGraph(bytes: string, shape: string?, policies: any, resour
             resource.restore(object, descriptor)
         end
     })
-    if not ok then
-        if saved ~= nil then
-            if getmetatable(target) ~= owner then
-                setmetatable(target, owner)
+    local rollback: string? = nil
+    if saved ~= nil then
+        if not ok then
+            local restored, problem = pcall(replaceFields, target, saved)
+            if not restored then
+                rollback = tostring(problem)
             end
-            replaceFields(target, saved)
+        end
+        snapshotcalls.guard(target, false)
+    end
+    if not ok then
+        if rollback ~= nil then
+            value = tostring(value) .. " (restoring the original target also failed: " .. rollback .. ")"
         end
         local cleanup = release(staged)
         if cleanup ~= nil then

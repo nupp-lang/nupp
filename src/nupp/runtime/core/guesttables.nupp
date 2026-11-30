@@ -140,6 +140,9 @@ end
 -- metatable is protected, raises, as Luau's does.
 export function tableFreeze(ctx: voidptr, list: uint64): uint64
     local t = guestvalues.tablearg(ctx, list, 1ULL)
+    if guestmeta.snapshotGuarded(ctx, values.TAG_OBJ | t) then
+        error("snapshot: cannot freeze the target during restore")
+    end
     if tables.frozen(t) then
         texts.argumentError(ctx, 1ULL, 0ULL, librarytexts.TEXT_ALREADY_FROZEN, list)
     end
