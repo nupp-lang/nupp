@@ -28,7 +28,7 @@ local forwardedexports = require("nupp.compiler.vm.forwardedexports")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 
 -- Bumped when a record's shape or meaning changes.
-const FORMAT = "guest-catalog/3"
+const FORMAT = "guest-catalog/4"
 -- The project answers that are another module's callable facts: they hold
 -- while that module is clean, and are read again once it is checked.
 const FACTS: {[string]: boolean} = {moduleCallGuarantees = true, moduleCallGuarantee = true, moduleCallableFact = true}
@@ -156,6 +156,72 @@ export function describeRetained(
         end
         included[needed] = true
     end
+end
+
+-- The semantic inputs a check read, including queries about callable bodies
+-- that never needed the callee's interface.
+export function inputModules(entry: any, visit: function(string): nil): nil
+    for _, name in ipairs(entry.reads) do
+        visit(name)
+    end
+    for _, dependency in ipairs(entry.deps) do
+        local name = FACTS[dependency.name] and factModule(dependency.key)
+        if name then
+            visit(name)
+        end
+    end
+end
+
+-- Only offer interfaces whose entire checked closure is outside the rebuild.
+-- Mark readers of changed modules even when a dependency cycle reaches them.
+export function reusableInterfaces(kept: any, rebuilding: {[string]: any}): {[string]: any}
+    local byName: {[string]: any} = {}
+    for name, entry in pairs(kept.record.outside) do
+        byName[name] = entry
+    end
+    for name, entry in pairs(kept.byName) do
+        byName[name] = entry
+    end
+    local readers: {[string]: {string}} = {}
+    local excluded: {[string]: boolean} = {}
+    local pending: {string} = {}
+
+    local function exclude(name: string): nil
+        if not excluded[name] then
+            excluded[name] = true
+            pending[#pending + 1] = name
+        end
+    end
+
+    for name, entry in pairs(byName) do
+        if rebuilding[name] ~= nil then
+            exclude(name)
+        end
+        inputModules(entry, function(read: string): nil
+            if byName[read] == nil then
+                exclude(name)
+            else
+                local readersOf = readers[read] or {}
+                readersOf[#readersOf + 1] = name
+                readers[read] = readersOf
+            end
+        end)
+    end
+    local at: integer = 1
+    while at <= #pending do
+        for _, reader in ipairs(readers[pending[at]] or {}) do
+            exclude(reader)
+        end
+        at += 1
+    end
+    local available: {[string]: any} = {}
+    for name, entry in pairs(byName) do
+        if not excluded[name] and entry.interfaceKey ~= nil and entry.path:sub(-5) == ".nupp" then
+            available[name] = {key = entry.interfaceKey, path = entry.path, source = entry.source}
+        end
+    end
+
+    return available
 end
 
 -- The catalog of `kept` checked in `project`. `step` checks a request and
@@ -396,6 +462,7 @@ export function remember(root: string, case: string, version: integer, p: any, s
             entry.inputs = store.inputs(index)
             entry.key = keys[index]
             entry.dynamicRequires = p.dynamicModules[module.name]
+            entry.interfaceKey = store.interfaceKey(module.name)
             for _, read in ipairs(entry.reads) do
                 pending[#pending + 1] = read
             end
@@ -410,16 +477,19 @@ export function remember(root: string, case: string, version: integer, p: any, s
         local read = table.remove(pending) as string
         local path = not carried[read] and outside[read] == nil and project.modulePath(read) or nil
         if path ~= nil then
+            local reads = project.moduleReads(path as string)
             outside[
                 read
             ] = {
                 name = read,
                 path = path,
                 source = sourceOf(project, path as string),
+                reads = reads,
                 deps = project.projectDependencies(path as string),
-                externals = project.externalInputs(path as string)
+                externals = project.externalInputs(path as string),
+                interfaceKey = store.interfaceKey(read),
             }
-            for _, further in ipairs(project.moduleReads(path as string)) do
+            for _, further in ipairs(reads) do
                 pending[#pending + 1] = further
             end
         end

@@ -140,6 +140,12 @@ local function programOf(made: string, p: any): string
     )
 end
 
+local function sealedBody(key: string, body: string, digest: string): string
+    local header = saveData({format = FORMAT, key = key, seal = digest})
+
+    return tostring(#header) .. "\n" .. header .. body
+end
+
 -- `value` as an entry kept under `key`: a header holding the format, the key
 -- and the body's digest, then the body.
 local function sealed(key: string, value: any): string?
@@ -148,9 +154,8 @@ local function sealed(key: string, value: any): string?
         io.stderr:write("guest piece store keeps nothing for ", key, ": ", tostring(body), "\n")
         return nil
     end
-    local header = saveData({format = FORMAT, key = key, seal = contentDigest(body as string)})
 
-    return tostring(#header) .. "\n" .. header .. (body as string)
+    return sealedBody(key, body as string, contentDigest(body as string))
 end
 
 -- What entry `text`, kept under `key`, holds, or nil when it is not whole:
@@ -200,13 +205,31 @@ export function remember(root: string, name: string, value: any): nil
     end
 end
 
+-- A semantic image named by the digest of its complete encoded contents.
+export function recallInterface(key: string): any
+    return unsealed(key, sharedcache.get(sharedcache.directory(KIND), key))
+end
+
 -- The store of checked catalog `p`'s pieces, made by `made`, checked in
 -- `project` or on their own.
 local function storeOf(root: string, made: string, p: any, project: any?): any
     local program = programOf(made, p)
     local closure, interfaceOf = nil, nil
+    local images: {[string]: string} = {}
     if project ~= nil then
-        closure, interfaceOf = checkinputs.readers(project)
+        local function capture(name: string, image: any): nil
+            local okay, body = pcall(saveData, image)
+            if okay then
+                local digest = contentDigest(body as string)
+                local key = digest .. ".interface"
+                if sharedcache.put(sharedcache.directory(KIND), key, sealedBody(key, body as string, digest)) then
+                    images[name] = key
+                end
+            end
+        end
+
+        local jobs = tonumber(os.getenv("NUPP_CORE_BUILD_JOBS") or "") or 1
+        closure, interfaceOf = checkinputs.readers(project, nil, nil, jobs > 1 and capture or nil)
     end
     local store: any = {}
     -- The entries this build reused, marked used together when it closes.
@@ -270,6 +293,10 @@ local function storeOf(root: string, made: string, p: any, project: any?): any
     -- The digest of module `name`'s interface as checked in the project.
     function store.interface(name: string): string
         return (interfaceOf as function(string): string)(name)
+    end
+
+    function store.interfaceKey(name: string): string?
+        return images[name]
     end
 
     -- A cheap probe before deciding whether to schedule workers. Lookup still

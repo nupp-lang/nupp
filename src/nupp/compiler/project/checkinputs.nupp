@@ -12,7 +12,8 @@ local tracing = os.getenv("NUPP_GUEST_PIECE_TRACE") == "1"
 export function readers(
     project: any,
     strict: boolean?,
-    observe: (function(string): nil)?
+    observe: (function(string): nil)?,
+    capture: (function(string, any): nil)?
 ): (function(string): string, function(string): string)
     local projectPaths: {string} = {}
     for _, path in pairs(project.projectIndex().modules or {}) do
@@ -43,6 +44,9 @@ export function readers(
         })
         local encoded = ok and type(image) == "table"
         assert(not strict or encoded, "checked interface cannot be fingerprinted")
+        if encoded and capture ~= nil then
+            capture(name, image)
+        end
         if tracing then
             io.stderr:write(
                 "guest piece interface ",

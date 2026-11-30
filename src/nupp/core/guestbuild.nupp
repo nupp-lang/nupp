@@ -1523,6 +1523,7 @@ local function compileRetained(
             entry = entry,
             ready = ready,
             previous = previous,
+            interfaces = keptcatalog.reusableInterfaces(kept, previous),
             observed = keptcatalog.observedFacts(kept, previous),
             follow = follow,
             staging = staging,

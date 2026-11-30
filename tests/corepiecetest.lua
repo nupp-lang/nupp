@@ -476,6 +476,36 @@ end
     same(corelink.link({built[1], partial[2]}, entry), corelink.link(built, entry))
 end
 
+function M.retainedInterfacesExcludeTheRebuildsReaders()
+    local keptcatalog = require("nupp.core.keptcatalog")
+
+    local function entry(name, reads, deps)
+        return {path = name .. ".nupp", source = name, interfaceKey = name, reads = reads, deps = deps or {}}
+    end
+
+    local kept = {
+        byName = {
+            left = entry("left", {
+                "right"
+            }),
+            right = entry("right", {"left"}, {
+                {name = "moduleCallableFact", key = "edited\0f\0result"}
+            }),
+            edited = entry("edited", {}),
+            reused = entry("reused", {
+                "outside"
+            }),
+        },
+        record = {outside = {outside = entry("outside", {})}},
+    }
+    local available = keptcatalog.reusableInterfaces(kept, {edited = true})
+    test.eq(available.left, nil)
+    test.eq(available.right, nil)
+    test.eq(available.edited, nil)
+    test.eq(available.reused.key, "reused")
+    test.eq(available.outside.key, "outside")
+end
+
 function M.manualCatalogsDoNotRecordUnverifiableProjects()
     local keptcatalog = require("nupp.core.keptcatalog")
     local piecestore = require("nupp.core.piecestore")
@@ -563,6 +593,9 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
             end,
             inputs = function()
                 return ""
+            end,
+            interfaceKey = function()
+                return nil
             end
         }
         original.checkedProject, original.requests = project, requests

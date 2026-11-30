@@ -822,7 +822,7 @@ function parallelcheck.run(input: any): (any?, string?)
         io.stderr:write(
             (
                 "parallel cold check: batches=%d modules=%d interfaces=%d imports=%d "
-                .. "scan=%.0fms reusedParses=%d setup=%.0fms decode=%.0fms semantic=%.0fms record=%.0fms "
+                .. "scan=%.0fms reusedParses=%d cachedInterfaces=%d setup=%.0fms decode=%.0fms semantic=%.0fms record=%.0fms "
                 .. "interface=%.0fms encode=%.0fms worker=%.0fms "
                 .. "sent=%d received=%d retries=%d lanes=%s\n"
             ):format(
@@ -832,6 +832,7 @@ function parallelcheck.run(input: any): (any?, string?)
                 stats.importedModules or 0,
                 scanMs,
                 stats.reusedParses or 0,
+                stats.cachedInterfaces or 0,
                 stats.setupMs or 0,
                 stats.decodeMs or 0,
                 stats.semanticMs or 0,

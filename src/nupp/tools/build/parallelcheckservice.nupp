@@ -302,6 +302,7 @@ local function checkBatch(request: any): any
     local contentDigest = fingerprint.contentDigest(true)
 
     local newlyImported: {[string]: any} = {}
+    local cachedInterfaces = 0
     local decodeStarted = os.monotonic()
     phase("decode")
     for _, import in ipairs(request.imports or {}) do
@@ -322,6 +323,38 @@ local function checkBatch(request: any): any
                 newlyImported[name] = semantic
                 context.imports[name] = true
             end
+        end
+    end
+    if context.coreProgram ~= nil then
+        local program = context.coreProgram
+        local keptcatalog = require("nupp.core.keptcatalog")
+        local piecestore = require("nupp.core.piecestore")
+        for _, source in ipairs(request.sources or {}) do
+            keptcatalog.inputModules(program.previous[source.name], function(name: string): nil
+                local saved = program.interfaces[name]
+                if saved == nil or context.imports[name] or session.inc.modulePath(name) ~= saved.path then
+                    return
+                end
+                local bytes = session.inc.fileText(saved.path)
+                if bytes == nil or contentDigest(bytes) ~= saved.source then
+                    return
+                end
+                local image = piecestore.recallInterface(saved.key)
+                if image == nil then
+                    return
+                end
+                local semantics = interfaceimage.decode(image, {
+                    nominals = context.nominals,
+                    arenas = context.interfaceArenas,
+                    origins = context.interfaceOrigins,
+                })
+                local imported = semantics and semantics[name]
+                if imported ~= nil and imported.path == saved.path then
+                    newlyImported[name] = imported
+                    context.imports[name] = true
+                    cachedInterfaces += 1
+                end
+            end)
         end
     end
     session.inc.importModules(newlyImported)
@@ -500,6 +533,7 @@ local function checkBatch(request: any): any
             checkedModules = #(request.sources or {}),
             reusedParses = session.inc.reusedParses() - reusedParses,
             importedModules = importedCount,
+            cachedInterfaces = cachedInterfaces,
             interfaceNodes = nodes,
             setupMs = decodeStarted - batchStarted,
             decodeMs = decodedAt - decodeStarted,
