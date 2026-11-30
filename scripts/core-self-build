@@ -61,6 +61,37 @@ build_runtime() {
     rm -rf "$c_source" "$output/.bridge"
 }
 
+
+# A catalog compiler can emit its bundle and the runtime C independently.
+# Gather in separate directories and publish the runtime's sidecars after
+# the compiler's, in the same order as a serial self-build.
+build_catalog() {
+    runtime_stage="$output/.native-stage"
+    runtime_log="$output/.native-stage.log"
+    mkdir "$runtime_stage"
+    (
+        output=$runtime_stage
+        build_runtime "$@"
+    ) > "$runtime_log" 2>&1 &
+    runtime_pid=$!
+
+    compiler_status=0
+    "$@" __core-compiler "$output" || compiler_status=$?
+    runtime_status=0
+    wait "$runtime_pid" || runtime_status=$?
+    cat "$runtime_log" >&2
+    rm -f "$runtime_log"
+
+    if [ "$compiler_status" -ne 0 ]; then
+        return "$compiler_status"
+    fi
+    if [ "$runtime_status" -ne 0 ]; then
+        return "$runtime_status"
+    fi
+    cp -RP "$runtime_stage/." "$output/"
+    rm -rf "$runtime_stage"
+}
+
 case "${1:-}" in
     --ready)
         [ -n "$SELF_BUILD" ] || not_ready
@@ -78,8 +109,7 @@ case "${1:-}" in
         export NUPP_COMPILER_ROOT NUPP_CORE_RUNTIME NUPP_CORE_COMPILER
         if "$NUPP_CORE_RUNTIME" --catalog-runtime >/dev/null 2>&1; then
             export NUPP_CORE_CATALOG=1
-            "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null "$SELF_BUILD" "$output"
-            build_runtime "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
+            build_catalog "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
         else
             # A previously published seed can still build the first compiler.
             # Its older bridge cannot run every bundle built from these sources.
