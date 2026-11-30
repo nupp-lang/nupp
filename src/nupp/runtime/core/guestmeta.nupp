@@ -427,7 +427,10 @@ export function snapshotGuard(ctx: voidptr, value: uint64, active: uint64): uint
     if targets ~= 0ULL then
         @unsafe do
             local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-            local mark = active == values.TRUE and values.TRUE or values.NIL
+            local mark = values.NIL
+            if active == values.TRUE then
+                mark = values.TRUE
+            end
             if tables.set(h, targets & values.PAYLOAD, value, mark) == tables.NO_MEMORY then
                 error("not enough memory")
             end
