@@ -115,8 +115,10 @@ function parallelcheck.run(input: any): (any?, string?)
                     bytes = bytes,
                 }
                 sources[item.path] = source
-                declaredModules[item.name] = true
-                supportedModules[item.name] = moduleTargets.supports(item.name, target.host)
+                if not onlyHeaders then
+                    declaredModules[item.name] = true
+                    supportedModules[item.name] = moduleTargets.supports(item.name, target.host)
+                end
                 ordered[#ordered + 1] = source
                 totalBytes += bytes
             end
