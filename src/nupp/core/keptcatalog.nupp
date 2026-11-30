@@ -79,7 +79,7 @@ end
 
 -- Whether recorded module `entry` may stand as it was, in `project`: its
 -- bytes, external inputs and project answers other than callable facts.
-local function clean(project: any, entry: any): boolean
+local function clean(project: any, entry: any, answers: {[string]: {[string]: string}}): boolean
     if sourceOf(project, entry.path) ~= entry.source then
         return false
     end
@@ -89,10 +89,20 @@ local function clean(project: any, entry: any): boolean
         end
     end
     for _, dependency in ipairs(entry.deps) do
-        if not FACTS[dependency.name]
-            and project.projectDependencyFingerprint(dependency.name, dependency.key) ~= dependency.fingerprint
-        then
-            return false
+        if not FACTS[dependency.name] then
+            local known = answers[dependency.name]
+            if known == nil then
+                known = {}
+                answers[dependency.name] = known
+            end
+            local actual = known[dependency.key]
+            if actual == nil then
+                actual = project.projectDependencyFingerprint(dependency.name, dependency.key)
+                known[dependency.key] = actual
+            end
+            if actual ~= dependency.fingerprint then
+                return false
+            end
         end
     end
 
@@ -107,8 +117,11 @@ export function plan(root: string, case: string, version: integer, project: any,
     elseif not same(record.names, names) then
         return refuse("the program opens with other requests")
     end
+    -- Each answer belongs to this planning pass's project snapshot. Many
+    -- modules read the same project lookup, so fingerprint it once here.
+    local answers: {[string]: {[string]: string}} = {}
     for name, entry in pairs(record.outside) do
-        if project.modulePath(name) ~= entry.path or not clean(project, entry) then
+        if project.modulePath(name) ~= entry.path or not clean(project, entry, answers) then
             return refuse(name .. ", which the program does not carry, changed")
         end
     end
@@ -116,7 +129,7 @@ export function plan(root: string, case: string, version: integer, project: any,
     local dirty: {[string]: boolean} = {}
     for _, entry in ipairs(record.modules) do
         byName[entry.name] = entry
-        if not clean(project, entry) then
+        if not clean(project, entry, answers) then
             dirty[entry.name] = true
         end
     end
