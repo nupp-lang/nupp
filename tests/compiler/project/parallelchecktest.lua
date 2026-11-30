@@ -440,6 +440,15 @@ end
     assert(table.concat(linked.components[1], ",") == "schema.nupp")
     assert(table.concat(linked.components[2], ",") == "reader.nupp")
     assert(linked.dependencies[2][1] == 1)
+
+    local declaration = emit("reader", reader)
+    declaration.path = "reader.d.nupp"
+    local caller = emit("caller", 'local reader = require("reader")')
+    linked = moduleobject.link({caller, declaration, emit("schema", definitions)}, {[declaration.path] = true})
+    assert(#linked.components == 2)
+    assert(table.concat(linked.components[1], ",") == "schema.nupp")
+    assert(table.concat(linked.components[2], ",") == "caller.nupp")
+    assert(linked.dependencies[2][1] == 1)
 end
 
 function M.documentedRaiseDependenciesFollowParsedAdjacentTags()
@@ -706,6 +715,26 @@ return {make = make}
             ):format(explicit and 'const ann = require("lib.ann")' or "", index, explicit and "ann.noop()" or "", index)
         )
     end
+    write(
+        directory .. "/src/lib/view.d.nupp",
+        [[
+@tag(name = "via declaration")
+local record View
+    value: function(): number
+end
+return View
+]]
+    )
+    write(
+        directory .. "/src/useview.nupp",
+        [[
+module useview
+const View = require("lib.view")
+export function read(): number
+    return View.value()
+end
+]]
+    )
 
     local serialCode, serialReport, serialState = coldCheck(directory, {NUPP_CHECK_JOBS = "1"})
     testAssert.eq(serialCode, 0, "serial fixture: " .. json.encode(serialReport.diagnostics))

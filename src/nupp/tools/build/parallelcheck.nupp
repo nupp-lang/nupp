@@ -313,6 +313,21 @@ function parallelcheck.run(input: any): (any?, string?)
     -- workers do it. Largest first, each to the least loaded worker.
     local scanStarted = os.monotonic()
     local objects: {any} = {}
+    local declarations: {[string]: boolean} = {}
+    for _, filename in ipairs(envMod.listSourceFiles(inc.env, true)) do
+        local path = fs.normalize(filename)
+        if sources[path] == nil and path:match("%.d%.nupp$") then
+            local name = envMod.moduleNameInRoots(inc.env.roots, (path:gsub("%.d%.nupp$", ".nupp")))
+            if name ~= nil and moduleTargets.supports(name, target.host) then
+                local bytes = inc.fileText(path)
+                if bytes ~= nil then
+                    declaredModules[name], supportedModules[name] = true, true
+                    declarations[path] = true
+                    ordered[#ordered + 1] = {name = name, path = path, bytes = #bytes}
+                end
+            end
+        end
+    end
     table.sort(ordered, function(left, right)
         if left.bytes ~= right.bytes then
             return left.bytes > right.bytes
@@ -373,13 +388,13 @@ function parallelcheck.run(input: any): (any?, string?)
 
     -- Linking is plain data, but a malformed object must still end in the serial
     -- checker rather than the end of the command.
-    local linkedOk, linked = pcall(moduleobject.link, objects)
+    local linkedOk, linked = pcall(moduleobject.link, objects, declarations)
     if not linkedOk then
         return abandon(linked)
     end
     if input.build and input.constSelection ~= nil then
         for _, object in ipairs(objects) do
-            if object.constGenerics then
+            if object.constGenerics and not declarations[object.path] then
                 closeChildren(true)
 
                 return declined(
