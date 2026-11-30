@@ -29,25 +29,41 @@ fi
 die() { printf 'core-bridge: %s\n' "$*" >&2; exit 1; }
 platform="$(sh "$ROOT/scripts/host-machine")"
 
+wait_for_runtime_compiles() {
+    runtime_failed=0
+    for runtime_pid in "$@"; do
+        wait "$runtime_pid" || runtime_failed=1
+    done
+    [ "$runtime_failed" -eq 0 ] || die "the C runtime did not compile"
+}
+
 # Compile the generated runtime's C with the active platform's compiler.
 compile_runtime() {
     objects=$1
     shift
     corec="$ROOT/native/corec"
+    runtime_jobs=${NUPP_NATIVE_JOBS:-4}
+    case "$runtime_jobs" in *[!0-9]*) die "NUPP_NATIVE_JOBS must be positive" ;; esac
+    [ "$runtime_jobs" -ge 1 ] || die "NUPP_NATIVE_JOBS must be positive"
     mkdir "$objects"
     pids=
+    runtime_running=0
     for source in "$c_runtime"/*.c "$corec"/*.c; do
         object="$objects/$(basename "$source").o"
         # shellcheck disable=SC2086 # extra flags are a list of words
         "$CC" "$@" -std=c11 -O2 -g0 -fno-builtin -fwrapv -fno-strict-aliasing -ffp-contract=off \
             -w ${NUPP_CORE_C_FLAGS:-} -I"$c_runtime" -I"$corec" -c "$source" -o "$object" &
         pids="$pids $!"
+        runtime_running=$((runtime_running + 1))
+        if [ "$runtime_running" -eq "$runtime_jobs" ]; then
+            # shellcheck disable=SC2086 # the PIDs are separate arguments.
+            wait_for_runtime_compiles $pids
+            pids=
+            runtime_running=0
+        fi
     done
-    success=1
-    for pid in $pids; do
-        wait "$pid" || success=0
-    done
-    [ "$success" = 1 ] || die "the C runtime did not compile"
+    # shellcheck disable=SC2086 # the PIDs are separate arguments.
+    wait_for_runtime_compiles $pids
 }
 
 case "$win64_mode:$platform:${NUPP_NATIVE_TARGET:-}" in
