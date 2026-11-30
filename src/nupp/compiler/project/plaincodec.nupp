@@ -272,6 +272,7 @@ export type Options = {
     capture: (function(any): (string?, string?))?,
     restore: (function(any, string, string): nil)?,
     bindResource: (function(string, string): any)?,
+    captureBinding: (function(any): (string?, string?))?,
     recordSchema: (function(any): RecordSchema?)?,
     captureSlots: (function(any, RecordSchema): {any})?,
     bindRecord: (function(RecordSchema): RecordBinding)?,
@@ -306,6 +307,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
     local tableMetatable = options and options.tableMetatable
     local copyTableField = options and options.copyTableField
     local callables = options and options.callables
+    local captureBinding = options and options.captureBinding
     local storage = options and options.storage
     local executable = false
 
@@ -314,6 +316,19 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             return
         end
         local kind = type(item)
+        if captureBinding ~= nil then
+            local resource, descriptor = captureBinding(item)
+            if resource ~= nil then
+                assert(descriptor ~= nil, "snapshot: a binding must have a descriptor")
+                assert(#objects < ITEMS, "too many graph objects")
+                objects[
+                    #objects + 1
+                ] = {kind = KIND_RESOURCE, value = item, resource = resource, descriptor = descriptor}
+                ids[item] = #objects - 1
+                frameKind = LEGACY_GRAPH
+                return
+            end
+        end
         local functionId = (kind == "function" or kind == "userdata")
             and callables ~= nil
             and callables.functionId(item)
@@ -844,7 +859,7 @@ export function decode(bytes: string, options: Options?): any
             if node.kind == KIND_RESOURCE and bindResource ~= nil then
                 bound = bindResource(node.resource as string, node.text as string)
                 if bound ~= nil then
-                    assert(type(bound) == "table", "snapshot: resource binding must be a table")
+                    assert(type(bound) == "table" or type(bound) == "function", "snapshot: invalid runtime binding")
                     if boundResources == nil then
                         boundResources = {}
                     end

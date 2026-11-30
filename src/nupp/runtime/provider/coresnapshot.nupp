@@ -296,16 +296,38 @@ local type ResourceDescriptors = {[any]: string}
 -- copies, with no application globals written into them.
 local AMBIENT = "nupp.scratch.environment"
 
+local function captureScratchBinding(object: any): (string?, string?)
+    if object == libraries.functions._G then
+        return AMBIENT, "globals"
+    elseif object == libraries.originals then
+        return AMBIENT, "originals"
+    elseif object == libraries.functions._G.require then
+        return AMBIENT, "require"
+    elseif object == libraries.originals["require"] then
+        return AMBIENT, "originalRequire"
+    end
+
+    return nil, nil
+end
+
 local function bindScratchResource(kind: string, descriptor: string): any
     if kind ~= AMBIENT then
         return nil
     end
     if descriptor == "globals" then
         return libraries.functions._G
+    elseif descriptor == "originals" then
+        return libraries.originals
     end
-    assert(descriptor == "originals", "snapshot: invalid scratch environment binding")
+    local loader: any = nil
+    if descriptor == "require" then
+        loader = libraries.functions._G.require
+    elseif descriptor == "originalRequire" then
+        loader = libraries.originals["require"]
+    end
+    assert(type(loader) == "function", "snapshot: invalid or missing scratch loader")
 
-    return libraries.originals
+    return loader
 end
 
 local function saveGraph(
@@ -326,16 +348,10 @@ local function saveGraph(
         captureSlots = record and record.captureSlots,
         tableMetatable = tableMetatable,
         copyTableField = copyTableField,
+        captureBinding = copyTableField ~= nil and captureScratchBinding or nil,
         callables = executable and callables or nil,
         storage = storage,
         capture = function(object: any): (string?, string?)
-            if copyTableField ~= nil then
-                if object == libraries.functions._G then
-                    return AMBIENT, "globals"
-                elseif object == libraries.originals then
-                    return AMBIENT, "originals"
-                end
-            end
             local kind = tracked[object]
             if kind == nil then
                 return nil, nil
