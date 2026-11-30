@@ -533,7 +533,7 @@ function M.retainedConsumerKeepsItsReflectionRequest()
     ].text = [[
 module pieces.main
 local alpha = require("pieces.alpha")
-local function witness(subject: Type<unknown>): integer
+local function witness(subject: Type<alpha.Counter>): integer
     return 1
 end
 export const result = witness(alpha.Counter)
@@ -627,6 +627,9 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
         local pieces = corepiece.compile(original, tagged.forVersion(8))
         local texts, paths, reads, requests = {}, {}, {}, {}
         local sourceTexts = {}
+        local bundledName = "pieces.bundled"
+        local types = require("nupp.compiler.types")
+        local bundledType = types.number
         for _, source in ipairs(sources()) do
             sourceTexts[source.name] = source.text
         end
@@ -638,11 +641,20 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
                 file:close()
             end
             paths[module.name], texts[module.path] = module.path, text
-            reads[module.path] = (module.name == "pieces.beta" or module.name == "pieces.main") and {"pieces.alpha"}
+            reads[module.path] = (module.name == "pieces.beta" or module.name == "pieces.main")
+                and {"pieces.alpha", bundledName}
                 or {}
             requests[module.name] = {request = module.name, reached = {}}
         end
         local project = {
+            env = {bundled = {[bundledName] = {}}},
+            projectIndex = function()
+                return {modules = {}}
+            end,
+            moduleSemantic = function(name)
+                assert(name == bundledName)
+                return {interface = {type = bundledType}}
+            end,
             fileText = function(path)
                 return texts[path]
             end,
@@ -660,9 +672,11 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
             end,
         }
         local interface = "unchanged"
+        local checkinputs = require("nupp.compiler.project.checkinputs")
+        local _, bundled = checkinputs.readers(project)
         local store = {
-            interface = function()
-                return interface
+            interface = function(name)
+                return name == bundledName and bundled(name) or interface
             end,
             inputs = function()
                 return ""
@@ -679,6 +693,8 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
         end
         keptcatalog.remember(".", "fixture", 8, original, store, keys, pieces)
         assert(record and #record.modules == #original.modules, "kept record contains every module")
+        test.eq(record.outside[bundledName].path, nil)
+        test.eq(record.outside[bundledName].interface, bundled(bundledName))
         for index, entry in ipairs(record.modules) do
             test.eq(entry.initializerResult, corepiece.initializerResult(pieces[index]))
             local names = {}
@@ -730,6 +746,9 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
         interface = "changed"
         test.eq(keptcatalog.unchanged(reused, store), false)
         interface = "unchanged"
+        bundledType = types.boolean
+        test.eq(reuse(), nil, "a different bundled type invalidates its readers")
+        bundledType = types.number
         record.modules[1].deps = {{name = "modulePath", key = "other", fingerprint = "old"}}
         project.projectDependencyFingerprint = function()
             return "new"

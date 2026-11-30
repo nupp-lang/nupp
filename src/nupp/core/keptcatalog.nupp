@@ -28,9 +28,10 @@ local forwardedexports = require("nupp.compiler.vm.forwardedexports")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 local fs = require("nupp.compiler.fs")
 local corepiece = require("nupp.compiler.vm.corepiece")
+local checkinputs = require("nupp.compiler.project.checkinputs")
 
 -- Bumped when a record's shape or meaning changes.
-const FORMAT = "guest-catalog/7"
+const FORMAT = "guest-catalog/8"
 -- The project answers that are another module's callable facts: they hold
 -- while that module is clean, and are read again once it is checked.
 const FACTS: {[string]: boolean} = {moduleCallGuarantees = true, moduleCallGuarantee = true, moduleCallableFact = true}
@@ -70,6 +71,12 @@ local function sourceOf(project: any, path: string): string?
     local text = project.fileText(path)
 
     return text and contentDigest(text as string) or nil
+end
+
+local function isBundled(project: any, name: string): boolean
+    local env = project.env
+
+    return env ~= nil and env.bundled ~= nil and type(env.bundled[name]) == "table"
 end
 
 local sorted = kernelcompiler.sorted
@@ -122,8 +129,21 @@ export function plan(root: string, case: string, version: integer, project: any,
     -- Each answer belongs to this planning pass's project snapshot. Many
     -- modules read the same project lookup, so fingerprint it once here.
     local answers: {[string]: {[string]: string}} = {}
+    local bundledInterface: (function(string): string)? = nil
     for name, entry in pairs(record.outside) do
-        if project.modulePath(name) ~= entry.path or not clean(project, entry, answers) then
+        local resolved = project.modulePath(name)
+        if resolved ~= entry.path then
+            return refuse(name .. ", which the program does not carry, changed")
+        end
+        if entry.path == nil then
+            if bundledInterface == nil then
+                local _, interface = checkinputs.readers(project)
+                bundledInterface = interface
+            end
+            if not isBundled(project, name) or bundledInterface(name) ~= entry.interface then
+                return refuse(name .. "'s bundled interface changed")
+            end
+        elseif not clean(project, entry, answers) then
             return refuse(name .. ", which the program does not carry, changed")
         end
     end
@@ -204,20 +224,22 @@ export function addCheckedDependencies(
     end
     for _, records in ipairs({record.modules, record.outside}) do
         for _, entry in pairs(records) do
-            local path = fs.normalize(entry.path)
-            local object = byPath[path]
-            if object == nil then
-                object = {path = path, moduleName = entry.name, dependencies = {}}
-                byPath[path] = object
-                objects[#objects + 1] = object
-                dependencyOnly[path] = true
-            end
-            inputModules(entry, function(dependency: string): nil
-                object.dependencies[#object.dependencies + 1] = dependency
-            end)
-            if not savedInitializers and not dependencyOnly[path] then
-                for _, dependency in ipairs(entry.initializers or {}) do
+            if entry.path ~= nil then
+                local path = fs.normalize(entry.path)
+                local object = byPath[path]
+                if object == nil then
+                    object = {path = path, moduleName = entry.name, dependencies = {}}
+                    byPath[path] = object
+                    objects[#objects + 1] = object
+                    dependencyOnly[path] = true
+                end
+                inputModules(entry, function(dependency: string): nil
                     object.dependencies[#object.dependencies + 1] = dependency
+                end)
+                if not savedInitializers and not dependencyOnly[path] then
+                    for _, dependency in ipairs(entry.initializers or {}) do
+                        object.dependencies[#object.dependencies + 1] = dependency
+                    end
                 end
             end
         end
@@ -565,22 +587,26 @@ export function remember(
     -- What the program's checks read that it does not carry, transitively.
     while #pending > 0 do
         local read = table.remove(pending) as string
-        local path = not carried[read] and outside[read] == nil and project.modulePath(read) or nil
-        if path ~= nil then
-            local reads = project.moduleReads(path as string)
-            outside[
-                read
-            ] = {
-                name = read,
-                path = path,
-                source = sourceOf(project, path as string),
-                reads = reads,
-                deps = project.projectDependencies(path as string),
-                externals = project.externalInputs(path as string),
-                interfaceKey = store.interfaceKey(read),
-            }
-            for _, further in ipairs(reads) do
-                pending[#pending + 1] = further
+        if not carried[read] and outside[read] == nil then
+            local path = project.modulePath(read)
+            if path ~= nil then
+                local reads = project.moduleReads(path)
+                outside[
+                    read
+                ] = {
+                    name = read,
+                    path = path,
+                    source = sourceOf(project, path),
+                    reads = reads,
+                    deps = project.projectDependencies(path),
+                    externals = project.externalInputs(path),
+                    interfaceKey = store.interfaceKey(read),
+                }
+                for _, further in ipairs(reads) do
+                    pending[#pending + 1] = further
+                end
+            elseif isBundled(project, read) then
+                outside[read] = {name = read, interface = store.interface(read), reads = {}, deps = {}}
             end
         end
     end
