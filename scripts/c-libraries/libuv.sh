@@ -8,9 +8,7 @@ if [ "$SYSTEM" = windows ]; then
     patch -d "$source" -p1 < "$ROOT/scripts/c-libraries/libuv-win64-job.patch" >&2
 fi
 case "$TARGET" in
-    # The generator defaults to the OS architecture, even under vcvars64.
-    x86_64-pc-windows-msvc) set -- -G "Visual Studio 17 2022" -A x64 ;;
-    aarch64-pc-windows-gnullvm) set -- -G Ninja ;;
+    x86_64-pc-windows-msvc | aarch64-pc-windows-gnullvm) set -- -G Ninja ;;
 esac
 cmake "$@" -S "$source" -B "$staged/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$CC" \
     -DCMAKE_OSX_ARCHITECTURES="$architecture" \
