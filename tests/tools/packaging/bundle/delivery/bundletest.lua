@@ -372,9 +372,9 @@ local function calculate(): integer
 end
 
 local function busy(): integer
-    local sum = 0
+    local sum: integer = 0
     for i = 1, 10000 do
-        sum = sum + (i % 17)
+        sum = sum + ((i % 17) as integer)
     end
     return sum
 end
