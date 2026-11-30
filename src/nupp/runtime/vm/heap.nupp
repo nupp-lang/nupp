@@ -229,7 +229,7 @@ end
 
 --- A coroutine's inline payload begins with these words; the runtime that
 --- runs it (`nupp.runtime.core.threads`) keeps its control after them. The
---- first four are traced values, and `segment` addresses the first chunk
+--- first five are traced values, and `segment` addresses the first chunk
 --- of its frame stack (see STACK_CHUNK), each chunk's first and third words
 --- the base and cursor bounding the frame words the walk reads as root
 --- candidates, or is zero. `pages` is that first chunk while the thread
@@ -239,6 +239,7 @@ export struct ThreadBody
     resumer: uint64
     transfer: uint64
     data: uint64
+    inner: uint64
     segment: uint64
     pages: uint64
     pagebytes: uint64

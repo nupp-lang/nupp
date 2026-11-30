@@ -43,6 +43,8 @@ export struct Thread
     transfer: uint64
     -- The scheduler's record of a task (`taskcalls`), or nil.
     data: uint64
+    -- The innermost thread the driver next runs after parking this chain.
+    inner: uint64
     segment: uint64
     pages: uint64
     pagebytes: uint64
@@ -62,9 +64,6 @@ export struct Thread
     -- FLAG_ bits: a task the scheduler drives, start arguments bound by
     -- create.
     flags: uint64
-    -- A parked task's innermost thread, which the park left from: the one
-    -- its driver's next run continues.
-    inner: uint64
     -- 1 while the resumer is a library call waiting on this thread as its
     -- metamethod: what the thread yields answers it, and the call runs
     -- again.
