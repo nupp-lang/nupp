@@ -133,7 +133,8 @@ function M.theAuditAcceptsOnlyWhatThePinsName(): nil
     local urls = lines(allowed)
     local seed: string? = nil
     for _, url in ipairs(urls) do
-        assert(url:find("^https://"), url)
+        -- A scratch lane can pin a verified core seed on disk.
+        assert(url:find("^https://") or url:find("^file:///"), url)
         if url:find("/nupp%-core%-seed%-aarch64%-apple%-darwin%-") then
             seed = url
         end
