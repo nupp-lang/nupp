@@ -270,7 +270,15 @@ local function recordCodec(policies: any): any
     }
 end
 
-local function saveGraph(value: any, policies: any, resources: any, executable: boolean): string
+local type ResourceDescriptors = {[any]: string}
+
+local function saveGraph(
+    value: any,
+    policies: any,
+    resources: any,
+    executable: boolean,
+    carried: ResourceDescriptors?
+): string
     local record = recordCodec(policies)
     local byKind = registrations(resources)
 
@@ -286,6 +294,12 @@ local function saveGraph(value: any, policies: any, resources: any, executable: 
             local kind = tracked[object]
             if kind == nil then
                 return nil, nil
+            end
+            if carried ~= nil then
+                local descriptor = carried[object]
+                assert(descriptor ~= nil, "snapshot: a durable save cannot create a resource")
+
+                return kind, descriptor
             end
             local resource = assert(byKind[kind], "snapshot: resource " .. kind .. " has no capture codec")
             local descriptor = resource.capture(object)
@@ -339,7 +353,8 @@ local function prepareGraph(
     policies: any,
     resources: any,
     target: any,
-    executable: boolean
+    executable: boolean,
+    carried: ResourceDescriptors?
 ): (any, {any})
     local record = recordCodec(policies)
     local expected: any = nil
@@ -372,6 +387,11 @@ local function prepareGraph(
             end
         } or nil,
         restore = function(object: any, kind: string, descriptor: string): nil
+            if carried ~= nil then
+                carried[object] = descriptor
+                tracked[object] = kind
+                return
+            end
             local resource = assert(byKind[kind], "snapshot: resource " .. kind .. " has no restore codec")
             staged[#staged + 1] = {object = object, discard = resource.discard}
             tracked[object] = kind
@@ -474,7 +494,7 @@ local function runHook(name: string, hook: any, value: any): any
     return result
 end
 
-local function durableBytes(value: any, options: any): string
+local function durableBytes(value: any, options: any, carried: ResourceDescriptors?): string
     local selected = value
     if options.select ~= nil then
         selected = runHook("select", options.select, selected)
@@ -495,7 +515,7 @@ local function durableBytes(value: any, options: any): string
             end
             table.sort(names)
             for _, name in ipairs(names) do
-                sections[name] = saveGraph(values[name], options.policies, nil, false)
+                sections[name] = saveGraph(values[name], options.policies, nil, false, carried)
             end
         end
     end
@@ -506,7 +526,7 @@ local function durableBytes(value: any, options: any): string
         application = options.application,
         version = options.version,
         metadata = metadata,
-        root = saveGraph(selected, options.policies, nil, false),
+        root = saveGraph(selected, options.policies, nil, false, carried),
         sections = sections
     })
 end
@@ -515,14 +535,16 @@ end
 -- application.
 export function durableScratch(bytes: string): string
     assert(lanes.isolated(), "snapshot: scratch save needs an isolated worker")
-    local request = prepareGraph(bytes, nil, nil, nil, nil, true)
+    -- The live instance captured each descriptor. Hooks see only relocated
+    -- placeholders, which keep their identity in every section that uses them.
+    local carried: ResourceDescriptors = {}
+    local request = prepareGraph(bytes, nil, nil, nil, nil, true, carried)
 
-    return durableBytes(request.value, request.options)
+    return durableBytes(request.value, request.options, carried)
 end
 
 export function durable(value: any, options: any): string
     assert(type(options) == "table", "snapshot: durable options must be a table")
-    assert(next(registrations(options.resources)) == nil, "snapshot: durable resource saves need an isolated runtime")
     local application, version = options.application, options.version
     assert(type(application) == "string" and #application > 0, "snapshot: the application name must not be empty")
     assert(
@@ -544,8 +566,9 @@ export function durable(value: any, options: any): string
         )
     end
 
-    if hooks then
-        local request = saveGraph({value = value, options = options}, nil, nil, true)
+    local hasResources = next(registrations(options.resources)) ~= nil
+    if hooks or hasResources then
+        local request = saveGraph({value = value, options = options}, nil, options.resources, true)
         local reply = lanes.isolate(request)
         local result = reply:sub(2)
         if reply:byte(1) ~= 1 then

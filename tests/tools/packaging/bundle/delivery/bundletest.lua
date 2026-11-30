@@ -315,6 +315,33 @@ assert(not ok and tostring(problem):find("a hook cannot suspend", 1, true))
 local file = assert(io.open("save.bin", "rb"))
 assert(file:read("*a") == bytes)
 file:close()
+
+local captures, restores = 0, 0
+local resource = {name = "resource"}
+snapshot.track(resource, "test.durable")
+local resources = {{
+    kind = "test.durable",
+    capture = function(object: any): string
+        assert(object == resource)
+        captures = captures + 1
+        return object.name
+    end,
+    restore = function(placeholder: any, descriptor: string): nil
+        restores = restores + 1
+        placeholder.name = descriptor
+    end
+}}
+local captured = snapshot.durable({first = resource, alias = resource}, {
+    application = "durable", version = 1, resources = resources,
+    select = function(copy: any): any
+        assert(copy.first == copy.alias and next(copy.first) == nil)
+        return copy
+    end
+})
+assert(captures == 1 and restores == 0)
+local result = snapshot.loadDurable(captured, {application = "durable", resources = resources})
+assert(result.first == result.alias and result.first.name == "resource" and restores == 1)
+
 print("isolated durable save")
 ]]
     )
