@@ -793,6 +793,7 @@ local function hostFfi()
         return true, ffi
     end
     local windows = package.config:sub(1, 1) == "\\"
+
     local function systemName()
         if windows then
             return "Windows"
@@ -805,11 +806,13 @@ local function hostFfi()
 
         return name == "Darwin" and "OSX" or "Linux"
     end
+
     local function unsupported(what)
         return function()
             error("the runner has no " .. what .. " here", 2)
         end
     end
+
     local handed = rawget(_G, "__NUPP_TEST_HOST_CALLS")
     if type(handed) == "table" then
         local C = setmetatable({}, {
@@ -908,7 +911,9 @@ do
     local loaded, ffi = hostFfi()
     if loaded then
         if ffi.os == "Windows" then
-            declare(ffi, [[
+            declare(
+                ffi,
+                [[
             int _dup(int);
             int _dup2(int, int);
             int _open(const char *, int, int);
@@ -918,9 +923,12 @@ do
             int _isatty(int);
             int _putenv_s(const char *, const char *);
             void Sleep(unsigned long);
-         ]])
+         ]]
+            )
         else
-            declare(ffi, [[
+            declare(
+                ffi,
+                [[
             int dup(int);
             int dup2(int, int);
             int open(const char *, int, int);
@@ -930,7 +938,8 @@ do
             int isatty(int);
             int unsetenv(const char *);
             int usleep(unsigned int);
-         ]])
+         ]]
+            )
         end
         local C = ffi.C
         local create = ffi.os == "Windows" and 0x0100 or (ffi.os == "OSX" and 0x200 or 0x40)
@@ -1104,11 +1113,14 @@ do
         end
         if (grouping and ffi.os ~= "Windows") or leading then
             pcall(function()
-                declare(ffi, [[
+                declare(
+                    ffi,
+                    [[
                 int setpgid(int, int);
                 typedef void (*nupp_test_signal_handler)(int);
                 nupp_test_signal_handler signal(int, nupp_test_signal_handler);
-                ]])
+                ]]
+                )
                 C.setpgid(0, 0)
                 -- A shell starts a background command with SIGINT and SIGQUIT
                 -- ignored, and every process this one starts would inherit that.
@@ -1520,7 +1532,9 @@ do
         if not byName[suiteName] then
             io.stderr:write(("nupp: tests/groups.lua requires a runtime of %s, which names no suite\n"):format(key))
             os.exit(2)
-        elseif requirement.runtime ~= "vm" and requirement.runtime ~= "core" or type(requirement.reason) ~= "string" then
+        elseif requirement.runtime ~= "vm" and requirement.runtime ~= "core"
+            or type(requirement.reason) ~= "string"
+        then
             io.stderr:write(("nupp: tests/groups.lua requires vm or core of %s, with a reason\n"):format(key))
             os.exit(2)
         end
@@ -1884,6 +1898,7 @@ local groupDepth = tonumber(os.getenv("NUPP_TEST_GROUP_DEPTH") or "") or 0
 --- the outermost workers are watched; what a nested worker writes reaches the
 --- log of the one that started it.
 local DEFAULT_STALL_SECONDS = 60 * 60
+
 local WATCH_INTERVAL_SECONDS = 2
 local STALLED_STATUS = 124
 local stallSeconds = tonumber(os.getenv("NUPP_TEST_STALL_SECONDS") or "") or DEFAULT_STALL_SECONDS
@@ -1906,18 +1921,15 @@ local function stallStep(limit, errors)
     end
     local log = shellQuote(errors)
 
-    return (" nupp_size=$(wc -c < %s 2>/dev/null || echo 0);"
+    return (
+        " nupp_size=$(wc -c < %s 2>/dev/null || echo 0);"
         .. " nupp_state=$(ps -o stat= -p $nupp_worker 2>/dev/null | tr -d ' ');"
         .. " case $nupp_state in T*) ;;"
         .. " *) if [ \"$nupp_size\" = \"$nupp_seen\" ]; then nupp_idle=$((nupp_idle + %d));"
         .. " else nupp_seen=$nupp_size; nupp_idle=0; fi ;; esac;"
         .. " if [ $nupp_idle -ge %d ]; then : > %s; nupp_reap $nupp_worker;"
-        .. " kill -KILL $nupp_worker 2>/dev/null; exit 0; fi;"):format(
-        log,
-        WATCH_INTERVAL_SECONDS,
-        limit,
-        shellQuote(errors .. ".stalled")
-    )
+        .. " kill -KILL $nupp_worker 2>/dev/null; exit 0; fi;"
+    ):format(log, WATCH_INTERVAL_SECONDS, limit, shellQuote(errors .. ".stalled"))
 end
 
 -- Says why the worker ended when the watch was what ended it.
@@ -1927,9 +1939,11 @@ local function stalled(limit, errors)
     end
     local mark = shellQuote(errors .. ".stalled")
 
-    return ("if [ -f %s ]; then rm -f %s;"
+    return (
+        "if [ -f %s ]; then rm -f %s;"
         .. " echo 'the worker wrote nothing for %d seconds and was ended (NUPP_TEST_STALL_SECONDS)' >&2;"
-        .. " nupp_status=%d; fi"):format(mark, mark, limit, STALLED_STATUS)
+        .. " nupp_status=%d; fi"
+    ):format(mark, mark, limit, STALLED_STATUS)
 end
 
 local function groupedWorker(worker, errors)
@@ -1948,9 +1962,14 @@ local function groupedWorker(worker, errors)
             .. " nupp_waited=$((nupp_waited + 1)); done; kill -KILL -$1 2>/dev/null; }",
             ("NUPP_TEST_PROCESS_GROUP=1 NUPP_TEST_GROUP_DEPTH=%d %s & nupp_worker=$!"):format(groupDepth + 1, worker),
             "trap 'nupp_reap $nupp_worker; kill -KILL $nupp_worker 2>/dev/null; exit 143' HUP INT TERM",
-            "( nupp_idle=0; nupp_seen=-1; while kill -0 $PPID 2>/dev/null && kill -0 $nupp_worker 2>/dev/null; do"
-            .. (" sleep %d;"):format(WATCH_INTERVAL_SECONDS)
-            .. stallStep(limit, errors)
+            "( nupp_idle=0; nupp_seen=-1; while kill -0 $PPID 2>/dev/null && kill -0 $nupp_worker 2>/dev/null; do" .. (
+                " sleep %d;"
+            ):format(
+                WATCH_INTERVAL_SECONDS
+            ) .. stallStep(
+                limit,
+                errors
+            )
             .. " done;"
             .. " kill -0 $PPID 2>/dev/null || { nupp_reap $nupp_worker; kill -KILL $nupp_worker 2>/dev/null; } )"
             .. " </dev/null >/dev/null 2>&1 & nupp_watch=$!",
@@ -3377,6 +3396,7 @@ then
         end
     end
 end
+
 -- Whether a process-isolated suite is among several. It gets a process of its
 -- own even at --jobs=1, since sharing this one with the others is what
 -- isolation rules out, and its worker ends whatever its cases leave running.
@@ -3575,6 +3595,10 @@ then
                         groupedWorker(worker, errors) .. '; echo "__status__:$nupp_status" >&2',
                         errors
                     )
+                    -- A descendant can keep stdout open after the worker has
+                    -- written its report and exited. Collect stdout from the
+                    -- artifact so such a descriptor cannot hold up collection.
+                    command = "{ " .. command .. "; } >" .. shellQuote(artifacts.stdout)
                     running[
                         #running + 1
                     ] = {
@@ -3594,9 +3618,7 @@ then
                     if not child.pipe then
                         reports[#reports + 1] = {failure = "the worker could not be started", names = {child.label}}
                     else
-                        local text = child.pipe:read("*a")
                         local _, how, code = child.pipe:close()
-                        writeWorkerArtifact(child.artifacts.stdout, text or "")
                         local said = readWorkerArtifact(child.errors) or ""
                         local status = tonumber(said:match("__status__:(%d+)%s*$"))
                         local report, reportProblem = readWorkerReport(child.artifacts.report, status)
@@ -3626,7 +3648,7 @@ then
                             if how then
                                 why[#why + 1] = ("%s %s"):format(tostring(how), tostring(code))
                             end
-                            local written = text or ""
+                            local written = readWorkerArtifact(child.artifacts.stdout) or ""
                             why[#why + 1] = ("%d bytes on stdout"):format(#written)
                             why[
                                 #why + 1
