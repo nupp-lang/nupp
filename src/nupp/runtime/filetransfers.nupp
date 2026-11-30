@@ -19,14 +19,16 @@ const TEMPORARY_ATTEMPTS = 64
 const ALREADY_EXISTS = -17
 
 local record FileCursor
+    descriptor: integer
     position: integer
     appending: boolean
     needsSeek: boolean
 end
 
--- A file owns a logical cursor. The OS can refuse a position when the next
--- I/O asks for it, even when the position fits Nupp's exact integer range.
+-- A file owns a logical handle and cursor. A host descriptor can be reused
+-- after close and does not name the same file in a restored core instance.
 local cursors: {[integer]: FileCursor} = {}
+local nextHandle: integer = 1
 
 export function open(path: string, mode: string): (integer?, string?)
     local modes: {
@@ -43,16 +45,26 @@ export function open(path: string, mode: string): (integer?, string?)
     if flags == nil then
         return nil, "invalid file mode"
     end
+    if nextHandle >= MAX_EXACT_INTEGER then
+        return nil, "the file handle range is exhausted"
+    end
     local owner, why = descriptors.open(path, flags)
     if owner == nil then
         return nil, why
     end
-
+    local handle = nextHandle
+    nextHandle = nextHandle + 1
     cursors[
-        descriptors.value(owner)
-    ] = FileCursor(position = 0, appending = flags & descriptors.APPENDING ~= 0, needsSeek = false)
+        handle
+    ] = FileCursor(
+        descriptor = descriptors.value(owner),
+        position = 0,
+        appending = flags & descriptors.APPENDING ~= 0,
+        needsSeek = false
+    )
+    local _ = descriptors.take(owner)
 
-    return descriptors.take(owner), nil
+    return handle, nil
 end
 
 local function readChunk(descriptor: integer, count: integer): (string?, string?)
@@ -64,14 +76,19 @@ local function readChunk(descriptor: integer, count: integer): (string?, string?
     return completion.text, nil
 end
 
-export function filesize(descriptor: integer): (integer?, string?)
-    local found, why = filesystem.status(descriptor)
+export function filesize(handle: integer): (integer?, string?)
+    local cursor = cursors[handle]
+    if cursor == nil then
+        return nil, errors.reason(INVALID)
+    end
+    local found, why = filesystem.status(cursor.descriptor)
+
     return found and found.size or nil, why
 end
 
-local function alignCursor(descriptor: integer, cursor: FileCursor): string?
+local function alignCursor(cursor: FileCursor): string?
     if cursor.needsSeek then
-        local completion = files.seek(descriptor, cursor.position, files.FROMSTART)
+        local completion = files.seek(cursor.descriptor, cursor.position, files.FROMSTART)
         if completion.code ~= 0 then
             return errors.reason(-completion.code)
         end
@@ -80,14 +97,14 @@ local function alignCursor(descriptor: integer, cursor: FileCursor): string?
     return nil
 end
 
-export function fileread(descriptor: integer, count: integer): (string?, string?)
-    local cursor = cursors[descriptor]
+export function fileread(handle: integer, count: integer): (string?, string?)
+    local cursor = cursors[handle]
     if cursor == nil then
         return nil, errors.reason(INVALID)
     end
     local available = MAX_EXACT_INTEGER - cursor.position
     if available == 0 then
-        local size, why = filesize(descriptor)
+        local size, why = filesize(handle)
         if size == nil then
             return nil, why
         end
@@ -95,14 +112,14 @@ export function fileread(descriptor: integer, count: integer): (string?, string?
             return nil, CURSOR_RANGE
         end
     end
-    local why = alignCursor(descriptor, cursor)
+    local why = alignCursor(cursor)
     if why ~= nil then
         return nil, why
     end
     -- If a suspended transfer is canceled, reestablish the last reported
     -- position before using the descriptor again.
     cursor.needsSeek = true
-    local bytes, failure = readChunk(descriptor, count <= available and count or available)
+    local bytes, failure = readChunk(cursor.descriptor, count <= available and count or available)
     if bytes == nil then
         return nil, failure
     end
@@ -112,14 +129,14 @@ export function fileread(descriptor: integer, count: integer): (string?, string?
     return bytes, nil
 end
 
-export function filewrite(descriptor: integer, bytes: string): (integer?, string?)
-    local cursor = cursors[descriptor]
+export function filewrite(handle: integer, bytes: string): (integer?, string?)
+    local cursor = cursors[handle]
     if cursor == nil then
         return nil, errors.reason(INVALID)
     end
     local from = cursor.position
     if cursor.appending then
-        local size, why = filesize(descriptor)
+        local size, why = filesize(handle)
         if size == nil then
             return nil, why
         end
@@ -129,18 +146,18 @@ export function filewrite(descriptor: integer, bytes: string): (integer?, string
         return nil, CURSOR_RANGE
     end
     if not cursor.appending then
-        local why = alignCursor(descriptor, cursor)
+        local why = alignCursor(cursor)
         if why ~= nil then
             return nil, why
         end
     end
     cursor.needsSeek = true
-    local completion = files.write(descriptor, bytes, 1)
+    local completion = files.write(cursor.descriptor, bytes, 1)
     if completion.code ~= 0 then
         return nil, errors.reason(-completion.code)
     end
     if cursor.appending then
-        local position = files.seek(descriptor, 0, files.FROMHERE)
+        local position = files.seek(cursor.descriptor, 0, files.FROMHERE)
         if position.code ~= 0 then
             return nil, errors.reason(-position.code)
         end
@@ -156,8 +173,8 @@ export function filewrite(descriptor: integer, bytes: string): (integer?, string
     return completion.value, nil
 end
 
-export function fileposition(descriptor: integer): (integer?, string?)
-    local cursor = cursors[descriptor]
+export function fileposition(handle: integer): (integer?, string?)
+    local cursor = cursors[handle]
     if cursor == nil then
         return nil, errors.reason(INVALID)
     end
@@ -165,8 +182,8 @@ export function fileposition(descriptor: integer): (integer?, string?)
     return cursor.position, nil
 end
 
-export function fileseek(descriptor: integer, offset: integer, origin: string): (integer?, string?)
-    local cursor = cursors[descriptor]
+export function fileseek(handle: integer, offset: integer, origin: string): (integer?, string?)
+    local cursor = cursors[handle]
     if cursor == nil then
         return nil, errors.reason(INVALID)
     end
@@ -175,7 +192,7 @@ export function fileseek(descriptor: integer, offset: integer, origin: string): 
     if origin == HERE then
         base = cursor.position
     elseif origin == END then
-        base, why = filesize(descriptor)
+        base, why = filesize(handle)
     elseif origin ~= START then
         return nil, errors.reason(INVALID)
     end
@@ -194,14 +211,17 @@ export function fileseek(descriptor: integer, offset: integer, origin: string): 
     return position, nil
 end
 
-export function fileflush(descriptor: integer): (boolean, string?)
-    local found, why = filesystem.status(descriptor)
-    return found ~= nil, why
+export function fileflush(handle: integer): (boolean, string?)
+    local size, why = filesize(handle)
+    return size ~= nil, why
 end
 
-export function fileclose(descriptor: integer): nil
-    cursors[descriptor] = nil
-    calls.close(descriptor)
+export function fileclose(handle: integer): nil
+    local cursor = cursors[handle]
+    if cursor ~= nil then
+        cursors[handle] = nil
+        calls.close(cursor.descriptor)
+    end
 end
 
 local function writeall(borrows owner: descriptors.Descriptor, bytes: string): (boolean, string?)
