@@ -437,6 +437,8 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return guesttables.tableClone(ctx, a)
     elseif id == tablelibrary.SNAPSHOT_TARGET_GUARD then
         return guestmeta.snapshotGuard(ctx, a, b)
+    elseif id == tablelibrary.SNAPSHOT_METATABLE then
+        return guestmeta.snapshotMetatable(a)
     elseif id == librarycalls.TABLE_SORT then
         -- The state is held while the sort runs: reading a packed table's
         -- wide integer can collect.

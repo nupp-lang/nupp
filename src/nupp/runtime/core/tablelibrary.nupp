@@ -8,3 +8,4 @@ export const TABLE_CLEAR: uint64 = 223ULL
 export const TABLE_CLEAR_ALL: uint64 = 224ULL
 export const TABLE_CLONE: uint64 = 225ULL
 export const SNAPSHOT_TARGET_GUARD: uint64 = 235ULL
+export const SNAPSHOT_METATABLE: uint64 = 237ULL

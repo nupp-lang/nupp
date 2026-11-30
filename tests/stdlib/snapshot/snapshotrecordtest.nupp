@@ -45,6 +45,51 @@ function M.recordGraphsKeepMethodsTypedReferencesAndCycles(): nil
     end)
 end
 
+function M.tableGraphsPreserveSharedAndProtectedMetatables(): nil
+    local first, second = {}, {}
+    local prototype: any = {first = first}
+    prototype.__index = prototype
+    local base = {__index = {label = "prototype"}}
+    setmetatable(prototype, base)
+    setmetatable(first, prototype)
+    setmetatable(second, prototype)
+    local protected = setmetatable({}, {__index = {label = "private"}, __metatable = "sealed"})
+    local self = {}
+    setmetatable(self, self)
+
+    local bytes = snapshot.save({
+        first = first,
+        second = second,
+        prototype = prototype,
+        protected = protected,
+        self = self
+    })
+    local copy = snapshot.load(bytes)
+    assert(copy.first.label == "prototype" and copy.second.label == "prototype")
+    assert(getmetatable(copy.first) == copy.prototype and getmetatable(copy.second) == copy.prototype)
+    assert(copy.prototype.first == copy.first and copy.prototype ~= prototype)
+    assert(copy.protected.label == "private" and getmetatable(copy.protected) == "sealed")
+    assert(getmetatable(copy.self) == copy.self)
+    fails("metatables", function(): nil
+        snapshot.saveData(first)
+    end)
+    fails("metatables", function(): nil
+        snapshot.loadData(bytes)
+    end)
+end
+
+function M.loadIntoRefusesUsingTheLiveTargetAsAMetatable(): nil
+    local child = {}
+    local saved = Track(voice = Voice(name = "alto"), loop = child, gain = 3, cache = "saved", bus = nil)
+    setmetatable(child, saved as any)
+    local target = Track(voice = Voice(name = "tenor"), loop = nil, gain = 5, cache = "old", bus = nil)
+    local bytes = snapshot.save(saved)
+    fails("cannot attach the in-place target as a metatable", function(): nil
+        snapshot.loadInto(bytes, target)
+    end)
+    assert(not table.isfrozen(target) and target.gain == 5 and target.loop == nil and target.cache == "old")
+end
+
 function M.policiesRestoreTransientFieldsAfterResources(): nil
     local bus = {}
     snapshot.track(bus, "test.bus")

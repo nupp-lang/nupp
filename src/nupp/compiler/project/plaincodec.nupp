@@ -200,7 +200,8 @@ local type Pending = {
     resource: string?,
     descriptor: string?,
     shape: integer?,
-    slots: {any}?
+    slots: {any}?,
+    metatable: any
 }
 
 local keyRanks: {[string]: integer} = {number = 1, string = 2, boolean = 3}
@@ -238,6 +239,7 @@ export type Options = {
     recordSchema: (function(any): RecordSchema?)?,
     captureSlots: (function(any, RecordSchema): {any})?,
     bindRecord: (function(RecordSchema): RecordBinding)?,
+    tableMetatable: (function(any): any)?,
     checkRoot: (function(any): nil)?,
     rootReplacement: {
         target: any,
@@ -261,6 +263,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
     local shapeIds: {[any]: integer} = {}
     local recordSchema = options and options.recordSchema
     local captureSlots = options and options.captureSlots
+    local tableMetatable = options and options.tableMetatable
 
     local function discover(item: any): nil
         if immediateBits(item) ~= nil or ids[item] ~= nil then
@@ -286,22 +289,40 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             end
         end
         local shape: integer? = nil
-        if objectKind == KIND_TABLE and options ~= nil and options.strict and getmetatable(item) ~= nil then
-            local schema = recordSchema ~= nil and recordSchema(item) or nil
-            if schema == nil then
-                error("plain data cannot contain records, resources, or metatables", 0)
+        local metatable: any = nil
+        if objectKind == KIND_TABLE and options ~= nil and options.strict then
+            if tableMetatable ~= nil then
+                metatable = tableMetatable(item)
+            else
+                metatable = getmetatable(item)
             end
-            shape = shapeIds[schema]
-            if shape == nil then
-                shape = #schemas
-                schemas[shape + 1] = schema
-                shapeIds[schema] = shape
+            local schema = metatable ~= nil and recordSchema ~= nil and recordSchema(item) or nil
+            if schema ~= nil then
+                shape = shapeIds[schema]
+                if shape == nil then
+                    shape = #schemas
+                    schemas[shape + 1] = schema
+                    shapeIds[schema] = shape
+                end
+                objectKind, frameKind, metatable = KIND_RECORD, LEGACY_GRAPH, nil
+            elseif metatable ~= nil then
+                if tableMetatable == nil then
+                    error("plain data cannot contain records, resources, or metatables", 0)
+                end
+                assert(type(metatable) == "table", "snapshot: metatable must be a table")
+                frameKind = LEGACY_GRAPH
             end
-            objectKind, frameKind = KIND_RECORD, LEGACY_GRAPH
         end
         objects[
             #objects + 1
-        ] = {kind = objectKind, value = item, resource = resource, descriptor = descriptor, shape = shape}
+        ] = {
+            kind = objectKind,
+            value = item,
+            resource = resource,
+            descriptor = descriptor,
+            shape = shape,
+            metatable = metatable
+        }
         ids[item] = #objects - 1
     end
 
@@ -367,6 +388,11 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             end
             pending.array = array
             pending.pairs = list
+            if pending.metatable ~= nil then
+                discover(pending.metatable)
+                local kind = objects[assert(ids[pending.metatable]) + 1].kind
+                assert(kind == KIND_TABLE or kind == KIND_RECORD, "snapshot: metatable must be a table or record")
+            end
         end
         index = index + 1
     end
@@ -429,7 +455,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             local list = pending.pairs as {any}
             refs(array, #array)
             refs(list, #list)
-            ref(nil)
+            ref(pending.metatable)
         elseif pending.kind == KIND_RECORD then
             local shape = pending.shape as integer
             local array = pending.array as {any}
@@ -485,6 +511,7 @@ export function decode(bytes: string, options: Options?): any
     local legacy = options ~= nil and options.strict and kind == LEGACY_GRAPH
     local restore = options and options.restore
     local bindRecord = options and options.bindRecord
+    local tableMetatable = options and options.tableMetatable
     if #bytes < FRAME_HEADER or bytes:sub(1, #MAGIC) ~= MAGIC or (kind ~= PLAIN_GRAPH and not legacy) then
         error("unsupported persistence version or kind", 0)
     end
@@ -582,6 +609,7 @@ export function decode(bytes: string, options: Options?): any
         error("plain data must contain one non-executable root", 0)
     end
     local nodes: {Node} = {}
+    local metatables: {[integer]: integer}? = nil
     for i = 1, count() do
         local kind = byte()
         if kind == KIND_STR then
@@ -593,8 +621,14 @@ export function decode(bytes: string, options: Options?): any
             local array = refs()
             local list = refs()
             local meta = ref()
-            if meta.bits ~= NIL_BITS then
+            if meta.bits ~= NIL_BITS and not (legacy and tableMetatable ~= nil and meta.object ~= nil) then
                 error("plain data cannot contain resources, closures, or metatables", 0)
+            end
+            if meta.object ~= nil then
+                if metatables == nil then
+                    metatables = {}
+                end
+                metatables[i] = meta.object + 1
             end
             nodes[i] = {kind = kind, array = array, pairs = list}
         elseif kind == KIND_RECORD then
@@ -625,6 +659,21 @@ export function decode(bytes: string, options: Options?): any
     if at ~= #payload + 1 then
         error("trailing persistence data", 0)
     end
+    local rootObject = roots[1].object
+    local replacement = options and options.rootReplacement
+    if metatables ~= nil then
+        for _, owner in pairs(metatables) do
+            local metatable = nodes[owner]
+            assert(
+                metatable ~= nil and (metatable.kind == KIND_TABLE or metatable.kind == KIND_RECORD),
+                "snapshot: metatable must reference a table or record"
+            )
+            assert(
+                replacement == nil or owner - 1 ~= rootObject,
+                "snapshot: cannot attach the in-place target as a metatable"
+            )
+        end
+    end
 
     -- Scalars first, tables after: a table's edges may point anywhere.
     local values: {[integer]: any} = {}
@@ -634,8 +683,6 @@ export function decode(bytes: string, options: Options?): any
         binding: RecordBinding
     }
     local records: {BoundRecord} = {}
-    local replacement = options and options.rootReplacement
-    local rootObject = roots[1].object
     local rootRecord: BoundRecord? = nil
 
     local function resolve(item: Ref): any
@@ -738,6 +785,32 @@ export function decode(bytes: string, options: Options?): any
                     error("extra record field duplicates a slot", 0)
                 end
                 store(target, key, resolve(list[p + 1]))
+            end
+        end
+    end
+
+    -- Attaching a metatable freezes it. Attach each table's own metatable
+    -- before another table uses it; a table can also use itself.
+    if metatables ~= nil then
+        local visited: {[integer]: integer} = {}
+        for start in pairs(metatables) do
+            local path: {integer} = {}
+            local at = start
+            while metatables[at] ~= nil do
+                assert(visited[at] ~= start, "snapshot: metatables form a cycle")
+                visited[at] = start
+                path[#path + 1] = at
+                local next = metatables[at]
+                if next == at then
+                    break
+                end
+                at = next
+            end
+            for index = #path, 1, -1 do
+                local tableIndex = path[index]
+                local owner = assert(metatables[tableIndex])
+                setmetatable(values[tableIndex], values[owner])
+                metatables[tableIndex] = nil
             end
         end
     end

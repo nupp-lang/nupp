@@ -658,6 +658,17 @@ export function getMetatable(ctx: voidptr, value: uint64): uint64
     return tables.meta(t)
 end
 
+-- The actual metatable of a table in a value graph, including protected
+-- metatables. Resource and record treatment belongs to the snapshot codec.
+export function snapshotMetatable(value: uint64): uint64
+    local t = tableOf(value)
+    if t == 0ULL then
+        return values.NIL
+    end
+
+    return tables.meta(t)
+end
+
 -- rawset(t, k, v): stores past any metatable; answers t.
 export function rawSet(ctx: voidptr, value: uint64, key: uint64, item: uint64): uint64
     local t = tableOf(value)

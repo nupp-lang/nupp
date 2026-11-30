@@ -14,6 +14,9 @@ local record hostcalls
     -- Keeps a record's metatable and frozen state stable during in-place restore.
     snapshotguard: function(target: any, active: boolean): nil
 
+    -- The metatable attached to a table the snapshot codec is visiting.
+    snapshotmetatable: function(object: any): any
+
     -- A string iterator's managed state and its next exact result pack.
     gmatchstate: function(subject: string, pattern: string): {[integer]: any}
     gmatchvalues: function(state: {[integer]: any}): {any}

@@ -745,6 +745,7 @@ local coreLibrary: {[string]: boolean} = {
     collectgarbage = true,
     ["hostcalls.arguments"] = true,
     ["hostcalls.snapshotguard"] = true,
+    ["hostcalls.snapshotmetatable"] = true,
     ["hostcalls.collector"] = true,
     ["hostcalls.stringmeta"] = true,
     ["hostcalls.gmatchstate"] = true,

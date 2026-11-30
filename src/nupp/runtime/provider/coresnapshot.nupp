@@ -5,6 +5,10 @@ local reflection = require("nupp.runtime.provider.corereflection")
 local hostcalls = require("nupp.runtime.hostcalls")
 local tracked = setmetatable({}, {__mode = "k"}) as {[any]: string}
 
+local function tableMetatable(object: any): any
+    return hostcalls.snapshotmetatable(object)
+end
+
 cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"nuppzlib"
 
 local options: codec.Options = {
@@ -227,6 +231,7 @@ export function save(value: any, policies: any, resources: any): string
         checksum = options.checksum,
         recordSchema = record.recordSchema,
         captureSlots = record.captureSlots,
+        tableMetatable = tableMetatable,
         capture = function(object: any): (string?, string?)
             local kind = tracked[object]
             if kind == nil then
@@ -287,6 +292,7 @@ local function prepareGraph(bytes: string, shape: string?, policies: any, resour
         strict = true,
         checksum = options.checksum,
         bindRecord = record.bindRecord,
+        tableMetatable = tableMetatable,
         checkRoot = function(root: any): nil
             if expected ~= nil then
                 assert(getmetatable(root) == expected, "snapshot: loaded root does not match requested type")
