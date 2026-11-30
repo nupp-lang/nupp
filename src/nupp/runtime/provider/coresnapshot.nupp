@@ -3,6 +3,7 @@ module nupp.runtime.provider.coresnapshot
 local codec = require("nupp.compiler.project.plaincodec")
 local reflection = require("nupp.runtime.provider.corereflection")
 local hostcalls = require("nupp.runtime.hostcalls")
+local storagecalls = require("nupp.runtime.storagecalls")
 local tracked = setmetatable({}, {__mode = "k"}) as {[any]: string}
 
 local function tableMetatable(object: any): any
@@ -29,6 +30,28 @@ local callables: codec.CallableBindings = {
     end,
     fill = function(value: any, captures: {any}): nil
         hostcalls.snapshotfill(value, captures)
+    end
+}
+
+local storage: codec.StorageBindings = {
+    inspect = function(value: any, limit: integer): codec.StorageDescriptor?
+        local fields = hostcalls.snapshotinspectstorage(value)
+        if fields == nil then
+            return nil
+        end
+        local owner, extent = fields[2], fields[4] as integer
+        if owner == nil then
+            assert(extent <= limit, "snapshot: numeric storage exceeds the graph limit")
+            return {kind = fields[1] as integer, bytes = storagecalls.text(value, extent)}
+        end
+
+        return {kind = fields[1] as integer, owner = owner, offset = fields[3] as integer, count = extent}
+    end,
+    allocate = function(kind: integer, bytes: string): any
+        return hostcalls.snapshotnewstorage(kind, bytes)
+    end,
+    view = function(owner: any, kind: integer, offset: integer, count: integer): any
+        return hostcalls.snapshotnewview(owner, kind, offset, count)
     end
 }
 
@@ -256,6 +279,7 @@ local function saveGraph(value: any, policies: any, resources: any, executable: 
         captureSlots = record.captureSlots,
         tableMetatable = tableMetatable,
         callables = executable and callables or nil,
+        storage = storage,
         capture = function(object: any): (string?, string?)
             local kind = tracked[object]
             if kind == nil then
@@ -329,6 +353,7 @@ local function prepareGraph(
         bindRecord = record.bindRecord,
         tableMetatable = tableMetatable,
         callables = executable and callables or nil,
+        storage = storage,
         checkRoot = function(root: any): nil
             if expected ~= nil then
                 assert(getmetatable(root) == expected, "snapshot: loaded root does not match requested type")

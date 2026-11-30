@@ -1,0 +1,107 @@
+module nupp.runtime.core.guestsnapshotstorage
+
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const scope = require("nupp.runtime.core.guestscope")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+const storage = require("nupp.runtime.core.corestorage")
+const backing = require("nupp.runtime.core.storage")
+const strings = require("nupp.runtime.core.corestrings")
+const tables = require("nupp.runtime.core.coretables")
+
+local function scalar(kind: uint64): boolean
+    return kind >= storage.UINT8 and kind <= storage.FLOAT64
+end
+
+local function numericOwner(object: uint64): boolean
+    @unsafe do
+        local d = storage.descriptor(object)
+        return scalar(d.kind)
+            and d.mode == backing.POOLED
+            and d.role == backing.GENERIC
+            and storage.typeid(object) == 0ULL
+    end
+end
+
+-- An owned numeric array answers its element kind and byte length. A view
+-- names the storage or string it keeps, its byte offset and its element count.
+export function inspect(ctx: voidptr, value: uint64): uint64
+    if not storage.isstorage(value) then
+        return values.NIL
+    end
+    local object = value & values.PAYLOAD
+    local owner = storage.ownerof(object)
+    local ownerKind = guestvalues.objkind(values.TAG_OBJ | owner)
+    local kind = storage.elementkind(object)
+    if not scalar(kind)
+        or storage.typeid(object) ~= 0ULL
+        or (ownerKind ~= heap.KIND_STR and (ownerKind ~= heap.KIND_CORE_STORAGE or not numericOwner(owner)))
+    then
+        error("snapshot: expected owned numeric storage or its view")
+    end
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local pack = scope.newTable(ctx)
+        scope.hold(ctx, values.TAG_OBJ | pack)
+        guestvalues.storeat(h, pack, 1, values.TAG_INTEGER | kind)
+        if owner == object then
+            guestvalues.storeat(h, pack, 4, values.TAG_INTEGER | storage.bytelength(object))
+        else
+            guestvalues.storeat(h, pack, 2, values.TAG_OBJ | owner)
+            guestvalues.storeat(h, pack, 3, values.TAG_INTEGER | storage.viewoffset(object))
+            guestvalues.storeat(h, pack, 4, values.TAG_INTEGER | storage.elementcount(object))
+        end
+        tables.drain(h)
+        scope.release(ctx)
+
+        return values.TAG_OBJ | pack
+    end
+end
+
+export function newStorage(ctx: voidptr, requested: uint64, bytes: uint64): uint64
+    local kind = requested & values.PAYLOAD
+    local source = strings.header(bytes)
+    if requested & values.TAG_MASK ~= values.TAG_INTEGER or not scalar(kind) or source == 0ULL then
+        error("snapshot: invalid numeric storage")
+    end
+    local width = storage.elementwidth(kind)
+    local length = strings.length(source)
+    if length % width ~= 0ULL then
+        error("snapshot: invalid numeric storage length")
+    end
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local owner = storage.newstorage(h, kind, length // width)
+        if owner == 0ULL then
+            error("not enough memory")
+        end
+        storage.copybytes(storage.storagebase(owner), strings.bytes(source), length)
+        tables.drain(h)
+
+        return values.TAG_OBJ | owner
+    end
+end
+
+export function newView(ctx: voidptr, value: uint64, requested: uint64, offset: uint64, count: uint64): uint64
+    local kind = requested & values.PAYLOAD
+    local owner = value & values.PAYLOAD
+    local ownerKind = guestvalues.objkind(value)
+    if requested & values.TAG_MASK ~= values.TAG_INTEGER
+        or offset & values.TAG_MASK ~= values.TAG_INTEGER
+        or count & values.TAG_MASK ~= values.TAG_INTEGER
+        or not scalar(kind)
+        or (ownerKind ~= heap.KIND_STR and (ownerKind ~= heap.KIND_CORE_STORAGE or not numericOwner(owner)))
+    then
+        error("snapshot: invalid numeric storage view")
+    end
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local view = storage.newview(h, owner, kind, offset & values.PAYLOAD, count & values.PAYLOAD)
+        if view == 0ULL then
+            error("snapshot: numeric storage view exceeds its owner")
+        end
+        tables.drain(h)
+
+        return values.TAG_OBJ | view
+    end
+end

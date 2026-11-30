@@ -1,0 +1,44 @@
+local snapshot = require("nupp.snapshot")
+local storage = require("nupp.runtime.storage")
+local bytes = require("bytes")
+local M = {}
+
+function M.numericStorageRestoresValuesAndKeepsViewsOnOneOwner(): nil
+    local owner: any = storage.allocateBytes(6)
+    storage.copy(owner, "abcdef", 6)
+    local tail: any = owner + 2
+    local scores: any = storage.allocateArray(storage.scalar("int32"), 2)
+    scores[0], scores[1] = -1234, 2345
+    local graph = {owner = owner, tail = tail, alias = tail, scores = scores}
+    local bytes = snapshot.save(graph)
+    local value = snapshot.load(bytes)
+    assert(value.tail == value.alias and value.tail ~= tail and value.owner ~= owner)
+    assert(value.tail[0] == 99 and value.scores[0] == -1234 and value.scores[1] == 2345)
+    value.tail[0] = 90
+    assert(storage.string(value.owner, 6) == "abZdef" and storage.string(owner, 6) == "abcdef")
+    assert(not pcall(snapshot.loadData, bytes) and not pcall(snapshot.saveData, owner))
+
+    local durable = snapshot.durable(graph, {application = "test.storage", version = 1})
+    local restored = snapshot.loadDurable(durable, {application = "test.storage"})
+    restored.owner[2] = 97
+    assert(restored.tail[0] == 97 and restored.tail == restored.alias)
+end
+
+function M.stringBackedStorageStaysReadOnlyAfterRestore(): nil
+    -- One uint8 view whose owner is the four-byte string "a\0bc".
+    local frame = assert(
+        bytes.hexdecode(
+            "4e55505053415631004b000000000000009df60b0f000000000000000000000000000000000000000000000000000000"
+            .. "000000000000000000000100000001000000000200000011010101000000000000000400000001000400000061006263"
+        )
+    )
+    local view = snapshot.load(frame)
+    local value = snapshot.load(snapshot.save({view = view, alias = view}))
+    assert(value.view == value.alias and storage.string(value.view, 4) == "a\0bc")
+    local ok, problem = pcall(function(): nil
+        value.view[0] = 90
+    end)
+    assert(not ok and tostring(problem):find("writable storage", 1, true) ~= nil)
+end
+
+return M

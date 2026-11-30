@@ -29,6 +29,7 @@ const guesterrors = require("nupp.runtime.core.guesterrors")
 const guestlanding = require("nupp.runtime.core.guestlanding")
 const guestmeta = require("nupp.runtime.core.guestmeta")
 const guestsnapshot = require("nupp.runtime.core.guestsnapshot")
+const guestsnapshotstorage = require("nupp.runtime.core.guestsnapshotstorage")
 const guestbuffer = require("nupp.runtime.core.guestbuffer")
 const loader = require("nupp.runtime.core.guestloader")
 const guestdebug = require("nupp.runtime.core.guestdebug")
@@ -451,6 +452,12 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return guestsnapshot.capture(a, b)
     elseif id == snapshotlibrary.SNAPSHOT_FILL then
         return guestsnapshot.fill(ctx, a, b)
+    elseif id == snapshotlibrary.SNAPSHOT_INSPECT_STORAGE then
+        return guestsnapshotstorage.inspect(ctx, a)
+    elseif id == snapshotlibrary.SNAPSHOT_NEW_STORAGE then
+        return guestsnapshotstorage.newStorage(ctx, a, b)
+    elseif id == snapshotlibrary.SNAPSHOT_NEW_VIEW then
+        return guestsnapshotstorage.newView(ctx, a, b, c, d)
     elseif id == librarycalls.TABLE_SORT then
         -- The state is held while the sort runs: reading a packed table's
         -- wide integer can collect.

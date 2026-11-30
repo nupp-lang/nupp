@@ -8,3 +8,6 @@ export const SNAPSHOT_FUNCTION_ID: uint64 = 239ULL
 export const SNAPSHOT_NEW_OBJECT: uint64 = 240ULL
 export const SNAPSHOT_CAPTURE: uint64 = 241ULL
 export const SNAPSHOT_FILL: uint64 = 242ULL
+export const SNAPSHOT_INSPECT_STORAGE: uint64 = 244ULL
+export const SNAPSHOT_NEW_STORAGE: uint64 = 245ULL
+export const SNAPSHOT_NEW_VIEW: uint64 = 246ULL

@@ -34,13 +34,19 @@ const ITEMS = 4000000
 const KIND_STR = 1
 const KIND_TABLE = 2
 const KIND_RECORD = 3
+const KIND_FLOAT_STORAGE = 4
 const KIND_CLOSURE = 5
 const KIND_CELL = 6
+const KIND_BYTES = 7
 const CELL_ID = -1
 const CLOSURE_CAPTURE_LIMIT = 255
 const KIND_SLICE = 9
 const KIND_RESOURCE = 10
 const KIND_INTEGER = 12
+const KIND_TYPED_STORAGE = 16
+const KIND_STORAGE_VIEW = 17
+const STORAGE_UINT8 = 1
+const STORAGE_FLOAT64 = 10
 
 -- Reference tags.
 const REF_BITS = 0
@@ -207,7 +213,8 @@ local type Pending = {
     slots: {any}?,
     metatable: any,
     functionId: integer?,
-    captureCount: integer?
+    captureCount: integer?,
+    storage: StorageDescriptor?
 }
 
 local keyRanks: {[string]: integer} = {number = 1, string = 2, boolean = 3}
@@ -245,6 +252,20 @@ export type CallableBindings = {
     fill: function(any, {any}): nil
 }
 
+export type StorageDescriptor = {
+    kind: integer,
+    bytes: string?,
+    owner: any,
+    offset: integer?,
+    count: integer?
+}
+
+export type StorageBindings = {
+    inspect: function(any, integer): StorageDescriptor?,
+    allocate: function(integer, string): any,
+    view: function(any, integer, integer, integer): any
+}
+
 export type Options = {
     strict: boolean,
     checksum: function(string): integer,
@@ -255,6 +276,7 @@ export type Options = {
     bindRecord: (function(RecordSchema): RecordBinding)?,
     tableMetatable: (function(any): any)?,
     callables: CallableBindings?,
+    storage: StorageBindings?,
     checkRoot: (function(any): nil)?,
     rootReplacement: {
         target: any,
@@ -280,6 +302,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
     local captureSlots = options and options.captureSlots
     local tableMetatable = options and options.tableMetatable
     local callables = options and options.callables
+    local storage = options and options.storage
     local executable = false
 
     local function discover(item: any): nil
@@ -291,7 +314,8 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             and callables ~= nil
             and callables.functionId(item)
             or nil
-        if kind ~= "string" and kind ~= "table" and kind ~= "number" and functionId == nil then
+        local raw = kind == "userdata" and functionId == nil and storage ~= nil and storage.inspect(item, LIMIT) or nil
+        if kind ~= "string" and kind ~= "table" and kind ~= "number" and functionId == nil and raw == nil then
             error("plain data cannot contain a " .. kind, 0)
         end
         if #objects >= ITEMS then
@@ -301,6 +325,9 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
         if functionId ~= nil then
             objectKind = functionId == CELL_ID and KIND_CELL or KIND_CLOSURE
             frameKind, executable = LEGACY_GRAPH, true
+        elseif raw ~= nil then
+            objectKind = raw.owner == nil and KIND_TYPED_STORAGE or KIND_STORAGE_VIEW
+            frameKind = LEGACY_GRAPH
         end
         local resource: string? = nil
         local descriptor: string? = nil
@@ -347,7 +374,8 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             descriptor = descriptor,
             shape = shape,
             metatable = metatable,
-            functionId = functionId
+            functionId = functionId,
+            storage = raw
         }
         ids[item] = #objects - 1
     end
@@ -428,6 +456,8 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
                 discover(slots[i])
             end
             pending.slots, pending.captureCount = slots, n
+        elseif pending.kind == KIND_STORAGE_VIEW then
+            discover(assert(pending.storage).owner)
         end
         index = index + 1
     end
@@ -512,6 +542,16 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             refs(assert(pending.slots), assert(pending.captureCount))
         elseif pending.kind == KIND_CELL then
             ref(assert(pending.slots)[1])
+        elseif pending.kind == KIND_TYPED_STORAGE then
+            local raw = assert(pending.storage)
+            put(string.char(raw.kind))
+            text(assert(raw.bytes))
+        elseif pending.kind == KIND_STORAGE_VIEW then
+            local raw = assert(pending.storage)
+            put(string.char(raw.kind))
+            ref(raw.owner)
+            put(u32bytes(assert(raw.offset)))
+            put(u32bytes(assert(raw.count)))
         else
             put(string.char(0))
             put(u64bytes(pending.value as uint64))
@@ -540,7 +580,8 @@ local type Node = {
     offset: integer?,
     length: integer?,
     resource: string?,
-    functionId: integer?
+    functionId: integer?,
+    elementKind: integer?
 }
 
 -- An unresolved reference: the object it names, or the immediate it holds.
@@ -559,6 +600,7 @@ export function decode(bytes: string, options: Options?): any
     local bindRecord = options and options.bindRecord
     local tableMetatable = options and options.tableMetatable
     local callables = options and options.callables
+    local storage = options and options.storage
     if #bytes < FRAME_HEADER or bytes:sub(1, #MAGIC) ~= MAGIC or (kind ~= PLAIN_GRAPH and not legacy) then
         error("unsupported persistence version or kind", 0)
     end
@@ -716,6 +758,13 @@ export function decode(bytes: string, options: Options?): any
             nodes[i] = {kind = kind, functionId = functionId, slots = refs(CLOSURE_CAPTURE_LIMIT)}
         elseif kind == KIND_CELL and callables ~= nil then
             nodes[i] = {kind = kind, functionId = CELL_ID, slots = {ref()}}
+        elseif legacy and storage ~= nil and (kind == KIND_FLOAT_STORAGE or kind == KIND_BYTES) then
+            local elementKind = kind == KIND_FLOAT_STORAGE and STORAGE_FLOAT64 or STORAGE_UINT8
+            nodes[i] = {kind = KIND_TYPED_STORAGE, elementKind = elementKind, text = text()}
+        elseif kind == KIND_TYPED_STORAGE and legacy and storage ~= nil then
+            nodes[i] = {kind = kind, elementKind = byte(), text = text()}
+        elseif kind == KIND_STORAGE_VIEW and legacy and storage ~= nil then
+            nodes[i] = {kind = kind, elementKind = byte(), source = ref(), offset = u32(), length = u32()}
         else
             error("plain data cannot contain resources, closures, or metatables", 0)
         end
@@ -769,6 +818,8 @@ export function decode(bytes: string, options: Options?): any
             values[i] = node.text
         elseif node.kind == KIND_INTEGER then
             values[i] = node.integer
+        elseif node.kind == KIND_TYPED_STORAGE then
+            values[i] = assert(storage).allocate(assert(node.elementKind), assert(node.text))
         elseif node.kind == KIND_CLOSURE or node.kind == KIND_CELL then
             values[i] = assert(callables).newObject(assert(node.functionId), #assert(node.slots))
         elseif node.kind == KIND_TABLE or node.kind == KIND_RECORD or node.kind == KIND_RESOURCE then
@@ -807,6 +858,17 @@ export function decode(bytes: string, options: Options?): any
                 error("slice exceeds its source", 0)
             end
             values[i] = (source as string):sub(offset + 1, offset + (node.length as integer))
+        elseif node.kind == KIND_STORAGE_VIEW then
+            local source = node.source as Ref
+            local owner = source.object and nodes[source.object + 1]
+            if owner == nil or (owner.kind ~= KIND_STR and owner.kind ~= KIND_TYPED_STORAGE) then
+                error("snapshot: invalid storage view owner", 0)
+            end
+            values[
+                i
+            ] = assert(
+                storage
+            ).view(resolve(source), assert(node.elementKind), assert(node.offset), assert(node.length))
         end
     end
 

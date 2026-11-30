@@ -259,6 +259,7 @@ scopes.handlerordertest = "integration"
 scopes.luaparitytest = "integration"
 scopes.snapshotresourcetest = "integration"
 scopes.snapshotrecordtest = "integration"
+scopes.snapshotstoragetest = "integration"
 scopes.unsignedtexttest = "integration"
 scopes.bigbackingstest = "integration"
 scopes.testcachetest = "integration"
@@ -1051,6 +1052,7 @@ unsignedtexttest
 requires("core", "worker threads in the core's C bridge (native/corebridge/worker.h)", [[
 bundlethreadtest
 ]])
+requires("core", "the core storage adapter", "snapshotstoragetest")
 requires("core", "serde.yaml's libyaml codec, which writes through the core's C bridge", [[
 yamlbindingtest
 ]])

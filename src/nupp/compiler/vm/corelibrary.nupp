@@ -217,7 +217,10 @@ local subjectrows: {Subject} = {
             {name = "SNAPSHOT_FUNCTION_ID", id = 239, call = "hostcalls.snapshotfunctionid", min = 1, max = 1},
             {name = "SNAPSHOT_NEW_OBJECT", id = 240, call = "hostcalls.snapshotnewobject", min = 2, max = 2},
             {name = "SNAPSHOT_CAPTURE", id = 241, call = "hostcalls.snapshotcapture", min = 2, max = 2},
-            {name = "SNAPSHOT_FILL", id = 242, call = "hostcalls.snapshotfill", min = 2, max = 2}
+            {name = "SNAPSHOT_FILL", id = 242, call = "hostcalls.snapshotfill", min = 2, max = 2},
+            {name = "SNAPSHOT_INSPECT_STORAGE", id = 244, call = "hostcalls.snapshotinspectstorage", min = 1, max = 1},
+            {name = "SNAPSHOT_NEW_STORAGE", id = 245, call = "hostcalls.snapshotnewstorage", min = 2, max = 2},
+            {name = "SNAPSHOT_NEW_VIEW", id = 246, call = "hostcalls.snapshotnewview", min = 4, max = 4}
         }
     },
     {
