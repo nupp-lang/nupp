@@ -1,6 +1,9 @@
 -- The primitives nupp.snapshot is written over. Policies and resources are the
 -- tables nupp.snapshot validates and passes through unchanged.
 local record Host
+    -- Private to the core's portable continuation tests and checkpoint provider.
+    saveThread: function(value: thread): string
+    loadThread: function(bytes: string): thread
     save: function(value: any, policies: any, resources: any): string
     prepare: function(bytes: string, shape: string?, policies: any, resources: any, executable: boolean?): (any, {any})
     loadInto: function(bytes: string, target: any, policies: any, resources: any): (any, {any})

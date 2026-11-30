@@ -412,6 +412,17 @@ export function prepare(
     return prepareGraph(bytes, shape, policies, resources, nil, executable ~= false)
 end
 
+-- A portable continuation for the supervised checkpoint provider.
+export function saveThread(value: thread): string
+    return saveGraph(hostcalls.snapshotthreadstate(value), nil, nil, true)
+end
+
+export function loadThread(bytes: string): thread
+    local state = prepareGraph(bytes, nil, nil, nil, nil, true)
+
+    return hostcalls.snapshotrestorethread(state)
+end
+
 export function discard(staged: {any}, _resources: any): nil
     local problem = release(staged)
     if problem ~= nil then

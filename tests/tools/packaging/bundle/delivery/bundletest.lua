@@ -325,6 +325,54 @@ print("isolated durable save")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
+function M.packagedCheckpointResumesACoroutineInAnotherProcess()
+    local dir = snapshotProject(
+        [[
+module nupp.internal.snapshotapp
+local snapshot = require("nupp.vm.snapshot")
+
+local function exchange(start: integer): integer
+    local more = coroutine.yield(start) as integer
+    return start + more
+end
+
+local function calculate(): integer
+    local count = exchange(40)
+    return count + 1
+end
+
+local input = io.open("continuation.bin", "rb")
+if input == nil then
+    local original = coroutine.create(calculate)
+    local ok, sent = coroutine.resume(original)
+    assert(ok and sent == 40)
+    local bytes = snapshot.saveThread(original)
+    local file = assert(io.open("continuation.bin", "wb"))
+    file:write(bytes)
+    file:close()
+    local finished, result = coroutine.resume(original, 10)
+    assert(finished and result == 51)
+    print("saved continuation")
+else
+    local bytes = input:read("*a") as string
+    input:close()
+    local copy = snapshot.loadThread(bytes)
+    local finished, result = coroutine.resume(copy, 1)
+    assert(finished and result == 42)
+    assert(coroutine.status(copy) == "dead")
+    print("restored continuation")
+end
+]]
+    )
+    local built, builtOk = run(dir, "'" .. NUPP .. "' build")
+    assert(builtOk, "the continuation binary builds: " .. built)
+    local saved, savedOk = run(dir, EXECUTABLE)
+    assert(savedOk and saved == "saved continuation\n", saved)
+    local restored, restoredOk = run(dir, EXECUTABLE)
+    assert(restoredOk and restored == "restored continuation\n", restored)
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
 function M.runSnapshotsRestoreLoadedClosuresOnlyWithTheSameCode()
     local dir = snapshotProject()
     local command = "'" .. NUPP .. "' run " .. SNAPSHOT_PATH

@@ -31,6 +31,8 @@ const librarycalls = require("nupp.runtime.core.librarycalls")
 const librarytexts = require("nupp.runtime.core.librarytexts")
 const guestlanding = require("nupp.runtime.core.guestlanding")
 const guestreplay = require("nupp.runtime.core.guestreplay")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
 
 -- The body: heap.ThreadBody's words first, then the control only this
 -- module reads.
@@ -508,12 +510,59 @@ local function handover(ctx: voidptr, t: voidptr, result: uint64): nil
     end
 end
 
+-- Reserves the first stack chunk and makes its admitted bottom frame.
+local function beginStack(ctx: voidptr, thread: uint64, t: voidptr, c: voidptr, id: uint64, fn: uint64): uint64
+    local outer = native.pointer(native.load64(ctx, context.STATE))
+    local plan = native.offset(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("plans")),
+        native.index(id * native.sizeOf<frames.WindowPlan>())
+    )
+    local stack = stacks.first(
+        chunkcache(ctx),
+        native.load64(plan, native.fieldOffset<frames.WindowPlan>("bytes")),
+        heapof(ctx)
+    )
+    if stack == 0ULL then
+        error("not enough memory")
+    end
+    native.store64(t, native.fieldOffset<Thread>("pages"), stack)
+    native.store64(
+        t,
+        native.fieldOffset<Thread>("pagebytes"),
+        native.load64(native.pointer(stack), native.fieldOffset<frames.Chunk>("bytes"))
+    )
+    local state = native.offset(t, native.fieldOffset<Thread>("state"))
+    native.store64(state, native.fieldOffset<frames.State>("segment"), stack)
+    native.store64(
+        state,
+        native.fieldOffset<frames.State>("limit"),
+        native.load64(outer, native.fieldOffset<frames.State>("limit"))
+    )
+    native.store64(
+        state,
+        native.fieldOffset<frames.State>("helperBase"),
+        native.load64(outer, native.fieldOffset<frames.State>("helperBase"))
+    )
+    native.store64(
+        state,
+        native.fieldOffset<frames.State>("helperBytes"),
+        native.load64(outer, native.fieldOffset<frames.State>("helperBytes"))
+    )
+    native.store64(t, native.fieldOffset<Thread>("segment"), stack)
+    local info = native.offset(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("infos")),
+        native.index(id * native.sizeOf<frames.FunctionInfo>())
+    )
+    local mark = native.offset(t, native.fieldOffset<Thread>("mark"))
+
+    return frames.beginthread(state, mark, info, plan, fn, thread & values.PAYLOAD)
+end
+
 -- Takes a fresh thread's first chunk and makes its bottom frame, calling
 -- its function with the values of the pack `args`. Answers 1, or 0 when the
 -- frames are not as expected.
 local function start(ctx: voidptr, thread: uint64, t: voidptr, args: uint64): uint64
     @unsafe do
-        local outer = native.pointer(native.load64(ctx, context.STATE))
         local fn = native.load64(t, native.fieldOffset<Thread>("body"))
         local id = target(fn) - 1ULL
         local c = native.loadPointer(ctx, context.CATALOG)
@@ -569,48 +618,7 @@ local function start(ctx: voidptr, thread: uint64, t: voidptr, args: uint64): ui
                 extra = values.TAG_OBJ | t2
             end
         end
-        local plan = native.offset(
-            native.loadPointer(c, native.fieldOffset<catalog.Catalog>("plans")),
-            native.index(id * native.sizeOf<frames.WindowPlan>())
-        )
-        local stack = stacks.first(
-            chunkcache(ctx),
-            native.load64(plan, native.fieldOffset<frames.WindowPlan>("bytes")),
-            heapof(ctx)
-        )
-        if stack == 0ULL then
-            error("not enough memory")
-        end
-        native.store64(t, native.fieldOffset<Thread>("pages"), stack)
-        native.store64(
-            t,
-            native.fieldOffset<Thread>("pagebytes"),
-            native.load64(native.pointer(stack), native.fieldOffset<frames.Chunk>("bytes"))
-        )
-        local state = native.offset(t, native.fieldOffset<Thread>("state"))
-        native.store64(state, native.fieldOffset<frames.State>("segment"), stack)
-        native.store64(
-            state,
-            native.fieldOffset<frames.State>("limit"),
-            native.load64(outer, native.fieldOffset<frames.State>("limit"))
-        )
-        native.store64(
-            state,
-            native.fieldOffset<frames.State>("helperBase"),
-            native.load64(outer, native.fieldOffset<frames.State>("helperBase"))
-        )
-        native.store64(
-            state,
-            native.fieldOffset<frames.State>("helperBytes"),
-            native.load64(outer, native.fieldOffset<frames.State>("helperBytes"))
-        )
-        native.store64(t, native.fieldOffset<Thread>("segment"), stack)
-        local info = native.offset(
-            native.loadPointer(c, native.fieldOffset<catalog.Catalog>("infos")),
-            native.index(id * native.sizeOf<frames.FunctionInfo>())
-        )
-        local mark = native.offset(t, native.fieldOffset<Thread>("mark"))
-        local frame = frames.beginthread(state, mark, info, plan, fn, thread & values.PAYLOAD)
+        local frame = beginStack(ctx, thread, t, c, id, fn)
         if frame == 0ULL then
             return 0ULL
         end
@@ -636,6 +644,343 @@ local function start(ctx: voidptr, thread: uint64, t: voidptr, args: uint64): ui
         end
 
         return 1ULL
+    end
+end
+
+-- Keys of the graph carried by an independent coroutine checkpoint. The
+-- tagged slot images follow the frame header in order, including nil slots.
+const SAVED_BODY: uint64 = 1ULL
+const SAVED_TRANSFER: uint64 = 2ULL
+const SAVED_DATA: uint64 = 3ULL
+const SAVED_FLAGS: uint64 = 4ULL
+const SAVED_STATUS: uint64 = 5ULL
+const SAVED_YIELD: uint64 = 6ULL
+const SAVED_DEPTH: uint64 = 7ULL
+const SAVED_ID: uint64 = 1ULL
+const SAVED_PC: uint64 = 2ULL
+const SAVED_CLOSURE: uint64 = 3ULL
+const SAVED_RESULT_SLOT: uint64 = 4ULL
+const SAVED_RESULT_COUNT: uint64 = 5ULL
+const SAVED_VALUE_COUNT: uint64 = 6ULL
+const INSTRUCTION: uint64 = 16ULL
+
+local function yieldAt(code: uint64, resume: uint64, slot: uint64, count: uint64): boolean
+    if resume == 0ULL or resume >= count then
+        return false
+    end
+    local prev = native.pointer(code + (resume - 1ULL) * INSTRUCTION)
+
+    return native.word(native.load8(prev, 0)) == opcodes.LIB_CALL
+        and native.word(native.load8(prev, 1)) == slot
+        and native.word(native.load32(prev, 4)) == librarycalls.COROUTINE_YIELD
+end
+
+local function valueAt(pack: uint64, key: uint64): uint64
+    return tables.get(pack, values.TAG_INTEGER | key)
+end
+
+local function wordAt(pack: uint64, key: uint64): uint64
+    local value = valueAt(pack, key)
+    if value & values.TAG_MASK ~= values.TAG_INTEGER then
+        error("snapshot: invalid coroutine checkpoint word")
+    end
+
+    return value & values.PAYLOAD
+end
+
+local function tableAt(pack: uint64, key: uint64): uint64
+    local value = valueAt(pack, key)
+    if guestvalues.objkind(value) ~= heap.KIND_TABLE then
+        error("snapshot: invalid coroutine checkpoint table")
+    end
+
+    return value & values.PAYLOAD
+end
+
+local function put(h: heap.Heap*, pack: uint64, key: uint64, value: uint64): nil
+    if tables.set(h, pack, values.TAG_INTEGER | key, value) == tables.NO_MEMORY then
+        error("not enough memory")
+    end
+end
+
+local function putWord(h: heap.Heap*, pack: uint64, key: uint64, value: uint64): nil
+    put(h, pack, key, values.TAG_INTEGER | value)
+end
+
+-- No process addresses are encoded. The code identity in the enclosing
+-- graph binds the frame ids and continuations to the admitted catalog.
+export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
+    local address = bodyof(value)
+    if address == 0ULL then
+        error("snapshot: expected a coroutine")
+    end
+    local t = native.pointer(address)
+    local savedStatus = native.load64(t, native.fieldOffset<Thread>("status"))
+    local flags = native.load64(t, native.fieldOffset<Thread>("flags"))
+    if (savedStatus ~= FRESH and savedStatus ~= SUSPENDED and savedStatus ~= DEAD)
+        or flags & FLAG_TASK ~= 0ULL
+        or native.load64(t, native.fieldOffset<Thread>("resumer")) ~= values.NIL
+    then
+        error("snapshot: a coroutine checkpoint needs an independent suspended, fresh or dead coroutine")
+    end
+    local state = native.offset(t, native.fieldOffset<Thread>("state"))
+    local depth = native.load64(state, native.fieldOffset<frames.State>("depth"))
+    local yielding = native.load64(t, native.fieldOffset<Thread>("yieldslot"))
+    local activeFrame = native.load64(state, native.fieldOffset<frames.State>("active"))
+    if savedStatus == SUSPENDED then
+        local frame = native.pointer(activeFrame)
+        if activeFrame == 0ULL
+            or not yieldAt(
+                native.load64(frame, native.fieldOffset<frames.Frame>("code")),
+                native.load64(frame, native.fieldOffset<frames.Frame>("resumePC")),
+                yielding,
+                native.load64(frame, native.fieldOffset<frames.Frame>("instructionCount"))
+            )
+        then
+            error("snapshot: the coroutine is not stopped at a yield")
+        end
+    elseif depth ~= 0ULL or activeFrame ~= 0ULL then
+        error("snapshot: an inactive coroutine holds a stack")
+    end
+    -- Check the complete chain before creating any graph roots.
+    local remaining = depth
+    local at = activeFrame
+    while remaining > 0ULL do
+        if at == 0ULL then
+            error("snapshot: incomplete coroutine stack")
+        end
+        local frame = native.pointer(at)
+        local result = native.load64(frame, native.fieldOffset<frames.Frame>("resultKind"))
+        if (remaining == 1ULL and result ~= frames.THREAD_DESTINATION)
+            or (remaining ~= 1ULL and result ~= frames.CALLER_DESTINATION)
+            or native.load64(frame, native.fieldOffset<frames.Frame>("integerCount")) ~= 0ULL
+            or native.load64(frame, native.fieldOffset<frames.Frame>("floatCount")) ~= 0ULL
+            or native.load64(frame, native.fieldOffset<frames.Frame>("vectorCount")) ~= 0ULL
+            or native.load64(frame, native.fieldOffset<frames.Frame>("objectBytes")) ~= 0ULL
+            or native.load64(frame, native.fieldOffset<frames.Frame>("spillBytes")) ~= 0ULL
+            or native.load64(frame, native.fieldOffset<frames.Frame>("cleanupCursor")) ~= 0ULL
+        then
+            error("snapshot: unsupported coroutine frame checkpoint")
+        end
+        at = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
+        remaining = remaining - 1ULL
+    end
+    if at ~= 0ULL then
+        error("snapshot: coroutine frame count changed")
+    end
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local pack = guestscope.newTable(ctx)
+        guestscope.hold(ctx, values.TAG_OBJ | pack)
+        put(h, pack, SAVED_BODY, native.load64(t, native.fieldOffset<Thread>("body")))
+        put(h, pack, SAVED_TRANSFER, native.load64(t, native.fieldOffset<Thread>("transfer")))
+        put(h, pack, SAVED_DATA, native.load64(t, native.fieldOffset<Thread>("data")))
+        putWord(h, pack, SAVED_FLAGS, flags)
+        putWord(h, pack, SAVED_STATUS, savedStatus)
+        putWord(h, pack, SAVED_YIELD, yielding)
+        putWord(h, pack, SAVED_DEPTH, depth)
+        local index = depth
+        while index > 0ULL do
+            local frame = native.pointer(activeFrame)
+            local image = guestscope.newTable(ctx)
+            local mark = collector.scopeOpen(h)
+            collector.scopePush(h, values.TAG_OBJ | image)
+            put(h, pack, SAVED_DEPTH + index, values.TAG_OBJ | image)
+            collector.scopeClose(h, mark)
+            putWord(h, image, SAVED_ID, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")))
+            putWord(h, image, SAVED_PC, native.load64(frame, native.fieldOffset<frames.Frame>("resumePC")))
+            put(h, image, SAVED_CLOSURE, native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot")))
+            putWord(h, image, SAVED_RESULT_SLOT, native.load64(frame, native.fieldOffset<frames.Frame>("resultSlot")))
+            putWord(h, image, SAVED_RESULT_COUNT, native.load64(frame, native.fieldOffset<frames.Frame>("resultCount")))
+            local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+            local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
+            putWord(h, image, SAVED_VALUE_COUNT, count)
+            local slot: uint64 = 0ULL
+            while slot < count do
+                put(h, image, SAVED_VALUE_COUNT + 1ULL + slot, native.load64(window, native.index(slot * 8ULL)))
+                slot = slot + 1ULL
+            end
+            activeFrame = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
+            index = index - 1ULL
+        end
+        tables.drain(h)
+        guestscope.release(ctx)
+
+        return values.TAG_OBJ | pack
+    end
+end
+
+local function checkpointInfo(c: voidptr, id: uint64): voidptr
+    if id >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
+        error("snapshot: coroutine function is outside its catalog")
+    end
+    local info = native.offset(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("infos")),
+        native.index(id * native.sizeOf<frames.FunctionInfo>())
+    )
+    if native.load64(info, native.fieldOffset<frames.FunctionInfo>("integerCount")) ~= 0ULL
+        or native.load64(info, native.fieldOffset<frames.FunctionInfo>("floatCount")) ~= 0ULL
+        or native.load64(info, native.fieldOffset<frames.FunctionInfo>("vectorCount")) ~= 0ULL
+        or native.load64(info, native.fieldOffset<frames.FunctionInfo>("objectBytes")) ~= 0ULL
+        or native.load64(info, native.fieldOffset<frames.FunctionInfo>("spillBytes")) ~= 0ULL
+    then
+        error("snapshot: unsupported coroutine function frame")
+    end
+
+    return info
+end
+
+local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yielding: uint64, body: uint64): nil
+    local parent = native.pointer(0ULL)
+    local parentResume: uint64 = 0ULL
+    local index: uint64 = 1ULL
+    while index <= depth do
+        local image = tableAt(pack, SAVED_DEPTH + index)
+        local id = wordAt(image, SAVED_ID)
+        local pc = wordAt(image, SAVED_PC)
+        local closure = valueAt(image, SAVED_CLOSURE)
+        local slot = wordAt(image, SAVED_RESULT_SLOT)
+        local wanted = wordAt(image, SAVED_RESULT_COUNT)
+        local info = checkpointInfo(c, id)
+        local n = native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
+        if target(closure) ~= id + 1ULL
+            or (index == 1ULL and closure ~= body)
+            or pc == 0ULL
+            or pc >= n
+            or wordAt(
+                image,
+                SAVED_VALUE_COUNT
+            ) ~= native.load64(info, native.fieldOffset<frames.FunctionInfo>("valueCount"))
+        then
+            error("snapshot: invalid coroutine frame identity or window")
+        end
+        if index == 1ULL then
+            if slot ~= 0ULL or wanted ~= 1ULL then
+                error("snapshot: invalid coroutine root result")
+            end
+        else
+            local owner = native.loadPointer(parent, native.fieldOffset<frames.FunctionInfo>("bodyOwner"))
+            local contract = catalog.callsite(c, owner, parentResume - 1ULL)
+            if contract == 0ULL then
+                error("snapshot: missing coroutine callsite")
+            end
+            local site = native.pointer(contract)
+            local expected = native.load64(site, native.fieldOffset<catalog.Callsite>("target"))
+            if (expected ~= 0xffffffffULL and expected ~= id)
+                or native.load64(site, native.fieldOffset<catalog.Callsite>("resumePC")) ~= parentResume
+                or native.load64(site, native.fieldOffset<catalog.Callsite>("resultSlot")) ~= slot
+                or native.load64(site, native.fieldOffset<catalog.Callsite>("wanted")) ~= wanted
+            then
+                error("snapshot: coroutine return destination changed")
+            end
+        end
+        if index == depth
+            and not yieldAt(native.load64(info, native.fieldOffset<frames.FunctionInfo>("code")), pc, yielding, n)
+        then
+            error("snapshot: coroutine checkpoint does not resume from a yield")
+        end
+        parent, parentResume = info, pc
+        index = index + 1ULL
+    end
+end
+
+local function restoreStack(ctx: voidptr, c: voidptr, pack: uint64, thread: uint64, t: voidptr, depth: uint64): boolean
+    local state = native.offset(t, native.fieldOffset<Thread>("state"))
+    local frame: uint64 = 0ULL
+    local parentResume: uint64 = 0ULL
+    local index: uint64 = 1ULL
+    while index <= depth do
+        local image = tableAt(pack, SAVED_DEPTH + index)
+        local id = wordAt(image, SAVED_ID)
+        local closure = valueAt(image, SAVED_CLOSURE)
+        local parent = native.pointer(frame)
+        if index == 1ULL then
+            frame = beginStack(ctx, thread, t, c, id, closure)
+        else
+            local info = checkpointInfo(c, id)
+            local plan = native.offset(
+                native.loadPointer(c, native.fieldOffset<catalog.Catalog>("plans")),
+                native.index(id * native.sizeOf<frames.WindowPlan>())
+            )
+            local slot = wordAt(image, SAVED_RESULT_SLOT)
+            frame = frames.prepareFixed(state, parent, info, closure, 0ULL, 0ULL, slot, plan)
+            if frame == 0ULL
+                and stacks.grow(state, native.load64(plan, native.fieldOffset<frames.WindowPlan>("bytes"))) == 1ULL
+            then
+                frame = frames.prepareFixed(state, parent, info, closure, 0ULL, 0ULL, slot, plan)
+            end
+        end
+        if frame == 0ULL then
+            return false
+        end
+        local child = native.pointer(frame)
+        local window = native.loadPointer(child, native.fieldOffset<frames.Frame>("values"))
+        local count = wordAt(image, SAVED_VALUE_COUNT)
+        local slot: uint64 = 0ULL
+        while slot < count do
+            native.store64(window, native.index(slot * 8ULL), valueAt(image, SAVED_VALUE_COUNT + 1ULL + slot))
+            slot = slot + 1ULL
+        end
+        if index > 1ULL
+            and (
+                frames.wantResults(state, child, wordAt(image, SAVED_RESULT_COUNT)) ~= 1ULL
+                or frames.publish(state, parent, child, parentResume) ~= 1ULL
+            )
+        then
+            frames.abortPrepared(state, parent, child)
+            return false
+        end
+        parentResume = wordAt(image, SAVED_PC)
+        index = index + 1ULL
+    end
+    native.store64(native.pointer(frame), native.fieldOffset<frames.Frame>("resumePC"), parentResume)
+
+    return true
+end
+
+export function restoreCheckpoint(ctx: voidptr, value: uint64): uint64
+    if guestvalues.objkind(value) ~= heap.KIND_TABLE then
+        error("snapshot: invalid coroutine checkpoint")
+    end
+    local pack = value & values.PAYLOAD
+    local body = valueAt(pack, SAVED_BODY)
+    local transfer = valueAt(pack, SAVED_TRANSFER)
+    local data = valueAt(pack, SAVED_DATA)
+    local flags = wordAt(pack, SAVED_FLAGS)
+    local savedStatus = wordAt(pack, SAVED_STATUS)
+    local yielding = wordAt(pack, SAVED_YIELD)
+    local depth = wordAt(pack, SAVED_DEPTH)
+    local state = native.loadPointer(ctx, context.STATE)
+    local c = native.loadPointer(ctx, context.CATALOG)
+    if target(body) == 0ULL
+        or flags & ~FLAG_BOUND ~= 0ULL
+        or (savedStatus ~= FRESH and savedStatus ~= SUSPENDED and savedStatus ~= DEAD)
+        or (depth > 0ULL) ~= (savedStatus == SUSPENDED)
+        or depth > native.load64(state, native.fieldOffset<frames.State>("limit"))
+        or (flags ~= 0ULL and (savedStatus ~= FRESH or guestvalues.objkind(transfer) ~= heap.KIND_TABLE))
+    then
+        error("snapshot: invalid coroutine checkpoint state")
+    end
+    verifyCheckpoint(c, pack, depth, yielding, body)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local mark = collector.scopeOpen(h)
+        local restored = newthread(ctx, body, FRESH)
+        collector.scopePush(h, restored)
+        local t = native.pointer(bodyof(restored))
+        if depth ~= 0ULL and not restoreStack(ctx, c, pack, restored, t, depth) then
+            collector.scopeClose(h, mark)
+            error("snapshot: cannot reserve the coroutine continuation")
+        end
+        native.store64(t, native.fieldOffset<Thread>("status"), savedStatus)
+        native.store64(t, native.fieldOffset<Thread>("flags"), flags)
+        native.store64(t, native.fieldOffset<Thread>("yieldslot"), yielding)
+        native.store64(t, native.fieldOffset<Thread>("transfer"), transfer)
+        native.store64(t, native.fieldOffset<Thread>("data"), data)
+        collector.rescan(h, native.pointer(restored & values.PAYLOAD) as heap.Header*)
+        collector.scopeClose(h, mark)
+
+        return restored
     end
 end
 

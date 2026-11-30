@@ -19,6 +19,7 @@ const stringfills = require("nupp.runtime.core.stringfills")
 const loadlibrary = require("nupp.runtime.core.loadlibrary")
 const debuglibrary = require("nupp.runtime.core.debuglibrary")
 const snapshotlibrary = require("nupp.runtime.core.snapshotlibrary")
+const threads = require("nupp.runtime.core.threads")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
 const librarytexts = require("nupp.runtime.core.librarytexts")
 const guestvalues = require("nupp.runtime.core.guestvalues")
@@ -452,6 +453,10 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return guestsnapshot.capture(a, b)
     elseif id == snapshotlibrary.SNAPSHOT_FILL then
         return guestsnapshot.fill(ctx, a, b)
+    elseif id == snapshotlibrary.SNAPSHOT_THREAD_STATE then
+        return threads.describeCheckpoint(ctx, a)
+    elseif id == snapshotlibrary.SNAPSHOT_RESTORE_THREAD then
+        return threads.restoreCheckpoint(ctx, a)
     elseif id == snapshotlibrary.SNAPSHOT_INSPECT_STORAGE then
         return guestsnapshotstorage.inspect(ctx, a)
     elseif id == snapshotlibrary.SNAPSHOT_NEW_STORAGE then
