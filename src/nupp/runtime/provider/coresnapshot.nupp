@@ -256,7 +256,24 @@ local function release(staged: {any}): string?
     return first
 end
 
-export function prepare(bytes: string, shape: string?, policies: any, resources: any): (any, {any})
+local function copyFields(from: any, to: any): nil
+    for key, value in next, from do
+        rawset(to, key, value)
+    end
+end
+
+local function replaceFields(target: any, source: any): nil
+    local keys: {any} = {}
+    for key in next, target do
+        keys[#keys + 1] = key
+    end
+    for _, key in ipairs(keys) do
+        rawset(target, key, nil)
+    end
+    copyFields(source, target)
+end
+
+local function prepareGraph(bytes: string, shape: string?, policies: any, resources: any, target: any): (any, {any})
     local record = recordCodec(policies)
     local expected: any = nil
     if shape ~= nil then
@@ -264,6 +281,8 @@ export function prepare(bytes: string, shape: string?, policies: any, resources:
     end
     local byKind = registrations(resources)
     local staged: {any} = {}
+    local owner = target ~= nil and getmetatable(target) or nil
+    local saved: table? = nil
     local ok, value = pcall(codec.decode, bytes, {
         strict = true,
         checksum = options.checksum,
@@ -273,6 +292,15 @@ export function prepare(bytes: string, shape: string?, policies: any, resources:
                 assert(getmetatable(root) == expected, "snapshot: loaded root does not match requested type")
             end
         end,
+        rootReplacement = target ~= nil and {
+            target = target,
+            apply = function(root: any): nil
+                local old = {}
+                copyFields(target, old)
+                saved = old
+                replaceFields(target, root)
+            end
+        } or nil,
         restore = function(object: any, kind: string, descriptor: string): nil
             local resource = assert(byKind[kind], "snapshot: resource " .. kind .. " has no restore codec")
             staged[#staged + 1] = {object = object, discard = resource.discard}
@@ -281,6 +309,12 @@ export function prepare(bytes: string, shape: string?, policies: any, resources:
         end
     })
     if not ok then
+        if saved ~= nil then
+            if getmetatable(target) ~= owner then
+                setmetatable(target, owner)
+            end
+            replaceFields(target, saved)
+        end
         local cleanup = release(staged)
         if cleanup ~= nil then
             error(tostring(value) .. " (discarding staged resources also failed: " .. cleanup .. ")", 0)
@@ -291,6 +325,10 @@ export function prepare(bytes: string, shape: string?, policies: any, resources:
     return value, staged
 end
 
+export function prepare(bytes: string, shape: string?, policies: any, resources: any): (any, {any})
+    return prepareGraph(bytes, shape, policies, resources, nil)
+end
+
 export function discard(staged: {any}, _resources: any): nil
     local problem = release(staged)
     if problem ~= nil then
@@ -298,8 +336,13 @@ export function discard(staged: {any}, _resources: any): nil
     end
 end
 
-export function loadInto(_bytes: string, _target: any, _policies: any, _resources: any): (any, {any})
-    error("snapshot: native record restore is unavailable", 0)
+export function loadInto(bytes: string, target: any, policies: any, resources: any): (any, {any})
+    assert(
+        type(target) == "table" and reflection.snapshotShapes()[getmetatable(target)] ~= nil,
+        "snapshot: loadInto needs a record target"
+    )
+
+    return prepareGraph(bytes, nil, policies, resources, target)
 end
 
 export function track(object: any, requested: string): nil

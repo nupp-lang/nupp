@@ -238,7 +238,11 @@ export type Options = {
     recordSchema: (function(any): RecordSchema?)?,
     captureSlots: (function(any, RecordSchema): {any})?,
     bindRecord: (function(RecordSchema): RecordBinding)?,
-    checkRoot: (function(any): nil)?
+    checkRoot: (function(any): nil)?,
+    rootReplacement: {
+        target: any,
+        apply: function(any): nil
+    }?
 }
 
 --- Encodes plain `value` in the VM's plain graph format.
@@ -625,10 +629,14 @@ export function decode(bytes: string, options: Options?): any
     -- Scalars first, tables after: a table's edges may point anywhere.
     local values: {[integer]: any} = {}
     local bindings: {[integer]: RecordBinding} = {}
-    local records: {{
+    local type BoundRecord = {
         value: any,
         binding: RecordBinding
-    }} = {}
+    }
+    local records: {BoundRecord} = {}
+    local replacement = options and options.rootReplacement
+    local rootObject = roots[1].object
+    local rootRecord: BoundRecord? = nil
 
     local function resolve(item: Ref): any
         if item.object == nil then
@@ -637,6 +645,9 @@ export function decode(bytes: string, options: Options?): any
         local index = (item.object as integer) + 1
         if nodes[index] == nil then
             error("reference to a missing object", 0)
+        end
+        if replacement ~= nil and item.object == rootObject then
+            return replacement.target
         end
 
         return values[index]
@@ -659,10 +670,18 @@ export function decode(bytes: string, options: Options?): any
                         bindings[shape] = binding
                     end
                     setmetatable(values[i], binding.owner)
-                    records[#records + 1] = {value = values[i], binding = binding}
+                    local record: BoundRecord = {value = values[i], binding = binding}
+                    records[#records + 1] = record
+                    if i - 1 == rootObject then
+                        rootRecord = record
+                    end
                 end
             end
         end
+    end
+    if replacement ~= nil then
+        assert(rootRecord ~= nil, "snapshot: in-place root is not a record")
+        assert(rootRecord.binding.owner == getmetatable(replacement.target), "snapshot: in-place shape mismatch")
     end
     for i, node in ipairs(nodes) do
         if node.kind == KIND_SLICE then
@@ -723,13 +742,18 @@ export function decode(bytes: string, options: Options?): any
         end
     end
 
-    local root = resolve(roots[1])
+    local root = rootRecord ~= nil and rootRecord.value or resolve(roots[1])
     local checkRoot = options and options.checkRoot
     if checkRoot ~= nil then
         checkRoot(root)
     end
     for _, record in ipairs(records) do
         record.binding.check(record.value, true)
+    end
+    if replacement ~= nil and rootRecord ~= nil then
+        replacement.apply(root)
+        root = replacement.target
+        rootRecord.value = root
     end
     if restore ~= nil then
         for i, node in ipairs(nodes) do

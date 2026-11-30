@@ -146,6 +146,73 @@ function M.invalidSlotsFailBeforeAnyRestore(): nil
     assert(not restored)
 end
 
+function M.loadIntoKeepsRootIdentityAndRollsBackOnHookFailure(): nil
+    local resource = {}
+    snapshot.track(resource, "test.bus")
+    local saved = Track(voice = Voice(name = "alto"), loop = nil, gain = 3, cache = "saved", bus = resource)
+    saved.loop = {saved, [saved] = saved.voice}
+    rawset(saved, "new", true)
+    local voice = Voice(name = "tenor")
+    local target = Track(voice = voice, loop = nil, gain = 5, cache = "old", bus = nil)
+    target.loop = target
+    rawset(target, "old", true)
+    local failHook, restored, discarded = true, 0, 0
+    local options: snapshot.Options = {
+        policies = {
+            {
+                shape = target,
+                transient = {"cache"},
+                afterLoad = function(value: any): nil
+                    assert(value == target and value.loop[1] == target and value.loop[target] == value.voice)
+                    assert(value.bus.descriptor == "bus")
+                    value.cache = "rebuilt"
+                    if failHook then
+                        rawset(value, "duringHook", true)
+                        error("in-place hook failed")
+                    end
+                end
+            }
+        },
+        resources = {
+            {
+                kind = "test.bus",
+                capture = function(_: any): string
+                    return "bus"
+                end,
+                restore = function(value: any, descriptor: string): nil
+                    restored = restored + 1
+                    value.descriptor = descriptor
+                end,
+                discard = function(value: any): nil
+                    assert(value.descriptor == "bus" and target.voice == voice)
+                    discarded = discarded + 1
+                end
+            }
+        }
+    }
+    local bytes = snapshot.save(saved, options)
+    fails("in-place shape mismatch", function(): nil
+        snapshot.loadInto(bytes, voice, options)
+    end)
+    fails("in-place root is not a record", function(): nil
+        snapshot.loadInto(snapshot.save({}), target, options)
+    end)
+    assert(restored == 0 and voice.name == "tenor")
+    fails("in-place hook failed", function(): nil
+        snapshot.loadInto(bytes, target, options)
+    end)
+    assert(restored == 1 and discarded == 1)
+    assert(target.voice == voice and target.loop == target and target.gain == 5 and target.cache == "old")
+    assert(target.bus == nil and rawget(target, "old") and rawget(target, "new") == nil)
+    assert(rawget(target, "duringHook") == nil)
+
+    failHook = false
+    assert(snapshot.loadInto(bytes, target, options) == target)
+    assert(target.voice:label() == "voice alto" and target.gain == 3 and target.cache == "rebuilt")
+    assert(rawget(target, "old") == nil and rawget(target, "new"))
+    assert(restored == 2 and discarded == 1)
+end
+
 function M.durableSnapshotsPreserveRecordsAndCheckVersion(): nil
     local track = Track(voice = Voice(name = "alto"), loop = nil, gain = 3, cache = "old", bus = nil)
     track.loop = track
