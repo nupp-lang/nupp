@@ -349,7 +349,7 @@ second_stage() {
     [ -n "${CI:-}" ] && [ "$CI" != false ] && [ "$CI" != 0 ]
 }
 
-# Builds with the builder ANCHOR, which pin PIN keeps. The builder lowers all
+# Builds with ANCHOR, the builder kept when PIN names a seed. It lowers all
 # the image carries, and so the modules bundled into it that programs run
 # (`simd` among them) are lowered as the builder lowers. Where the sources
 # under LOWERING changed since it was built, a second stage (second_stage)
@@ -372,7 +372,9 @@ anchored_build() {
             return 0
         fi
     fi
-    remember_builder "$pin" "$stage"
+    if [ -n "$pin" ]; then
+        remember_builder "$pin" "$stage"
+    fi
     note "the compiler's lowering changed since its builder was built; building it again with itself"
     build_with "$stage/runtime" "$stage/compiler.bundle"
 }
@@ -383,7 +385,7 @@ anchored_build() {
 rebuild() {
     if ! anchor_pin=$(seed_pin); then
         if "$1/runtime" --catalog-runtime > /dev/null 2>&1; then
-            build_with "$1/runtime" "$1/compiler.bundle"
+            anchored_build "$1" ""
             return
         fi
         note "the host's core seed digest is unavailable"

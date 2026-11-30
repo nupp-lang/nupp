@@ -490,10 +490,11 @@ end
 -- the seed lowered, by its older sources' lowering, and the installed
 -- compiler is the second stage. The first stays the builder. The build is a
 -- stand-in that names its builder.
-function M.aColdCoreBootstrapBuildsASecondStage()
+local function buildASecondStage(pinned)
     coreHost()
     local dir = os.tmpname()
     os.remove(dir)
+
     local function plant(path, text, mode)
         assert(os.execute(("mkdir -p \"$(dirname '%s/%s')\""):format(dir, path)) == 0)
         local file = assert(io.open(dir .. "/" .. path, "wb"))
@@ -503,8 +504,11 @@ function M.aColdCoreBootstrapBuildsASecondStage()
             assert(os.execute(("chmod %s '%s/%s'"):format(mode, dir, path)) == 0)
         end
     end
+
     local checkout = dir .. "/checkout"
-    plant("seed/runtime", CORE_RUNTIME, "755")
+    local runtime = pinned and CORE_RUNTIME
+        or CORE_RUNTIME:gsub("#!/bin/sh\n", '#!/bin/sh\n[ "$1" = --catalog-runtime ] && exit 0\n', 1)
+    plant("seed/runtime", runtime, "755")
     plant("seed/compiler.bundle", "NUPPCORE seed")
     plant("checkout/bin/nupp", assert(readFile(ROOT .. "/bin/nupp")), "755")
     plant("checkout/scripts/core-cli", assert(readFile(ROOT .. "/scripts/core-cli")), "755")
@@ -514,46 +518,78 @@ function M.aColdCoreBootstrapBuildsASecondStage()
         "#!/bin/sh\nif [ \"$1\" = --host ]; then echo aarch64-apple-darwin; else echo core; fi\n",
         "755"
     )
-    plant("checkout/scripts/toolchain.pins", "STAGE0_CORE_SHA256_AARCH64_APPLE_DARWIN=pinned\n")
-    plant("checkout/scripts/toolchain", ("#!/bin/sh\n[ \"$1\" = stage0-seed ] && echo %q\n"):format(dir .. "/seed"), "755")
+    plant("checkout/scripts/toolchain.pins", pinned and "STAGE0_CORE_SHA256_AARCH64_APPLE_DARWIN=pinned\n" or "")
+    plant(
+        "checkout/scripts/toolchain",
+        ("#!/bin/sh\n[ \"$1\" = stage0-seed ] && echo %q\n"):format(dir .. "/seed"),
+        "755"
+    )
     -- Each stage's bundle names the bundle that built it.
     plant(
         "checkout/scripts/core-self-build",
-        table.concat({
-            "#!/bin/sh",
-            "set -eu",
-            'out=$4; mkdir -p "$out"',
-            ('printf "%%s\\n" "$3" >> %q'):format(dir .. "/builders"),
-            'printf "NUPPCORE built by %s" "$(cat "$3")" > "$out/compiler.bundle"',
-            ("cp '%s/seed/runtime' \"$out/runtime\""):format(dir),
-            "",
-        }, "\n"),
+        table.concat(
+            {
+                "#!/bin/sh",
+                "set -eu",
+                'out=$4; mkdir -p "$out"',
+                ('printf "%%s\\n" "$3" >> %q'):format(dir .. "/builders"),
+                'printf "NUPPCORE built by %s" "$(cat "$3")" > "$out/compiler.bundle"',
+                ("cp '%s/seed/runtime' \"$out/runtime\""):format(dir),
+                "",
+            },
+            "\n"
+        ),
         "755"
     )
     plant("checkout/src/a.nupp", "one\n")
     assert(os.execute(("git -C '%s' init -q"):format(checkout)) == 0)
 
     local ok, problem = pcall(function()
-        local out = capture(
-            ("%s NUPP_CORE_CLI_STORE='%s/store' sh '%s/bin/nupp' version 2>&1"):format(NO_VM_CLI, dir, checkout)
-        )
-        assert(out:find("building one from the pinned core seed", 1, true), out)
-        assert(out:find("building the core compiler again with itself", 1, true), out)
+        local cli = checkout .. "/.nupp/core-cli"
+        local environment = ("%s NUPP_CORE_CLI_STORE='%s/store'"):format(NO_VM_CLI, dir)
+        local seed = dir .. "/seed/compiler.bundle"
+        local out
+        if pinned then
+            out = capture(("%s sh '%s/bin/nupp' version 2>&1"):format(environment, checkout))
+            assert(out:find("building one from the pinned core seed", 1, true), out)
+            assert(out:find("building the core compiler again with itself", 1, true), out)
+        else
+            local installed, success = capture(
+                (
+                    "%s sh '%s/scripts/core-cli' install '%s/seed/runtime' '%s' 2>&1"
+                ):format(environment, checkout, dir, seed)
+            )
+            assert(success, installed)
+            local selected = assert(readFile(cli .. "/current")):match("%x+")
+            seed = cli .. "/" .. selected .. "/compiler.bundle"
+            out, success = capture(
+                ("%s NUPP_CORE_SECOND_STAGE=1 sh '%s/scripts/core-cli' build 2>&1"):format(environment, checkout)
+            )
+            assert(success and out:find("building it again with itself", 1, true), out)
+        end
         local builders = {}
         for builder in assert(readFile(dir .. "/builders")):gmatch("[^\n]+") do
             builders[#builders + 1] = builder
         end
         assert(#builders == 2, "the seed and the first stage each build once")
-        assert(builders[1] == dir .. "/seed/compiler.bundle", "the seed builds the first stage")
+        assert(builders[1] == seed, "the seed builds the first stage")
         assert(readFile(builders[2]) == "NUPPCORE built by NUPPCORE seed", "the first stage builds the second")
-        local cli = checkout .. "/.nupp/core-cli"
         local selected = assert(readFile(cli .. "/current")):match("%x+")
         assert(
-            readFile(cli .. "/" .. selected .. "/compiler.bundle") == "NUPPCORE built by NUPPCORE built by NUPPCORE seed",
+            readFile(
+                cli .. "/" .. selected .. "/compiler.bundle"
+            ) == "NUPPCORE built by NUPPCORE built by NUPPCORE seed",
             "the second stage is installed"
         )
-        local _, kept = assert(readFile(cli .. "/builder")):match("^(%S+) (%x+)\n$")
-        assert(readFile(cli .. "/" .. kept .. "/compiler.bundle") == "NUPPCORE built by NUPPCORE seed", "the first stage is the builder")
+        if pinned then
+            local _, kept = assert(readFile(cli .. "/builder")):match("^(%S+) (%x+)\n$")
+            assert(
+                readFile(cli .. "/" .. kept .. "/compiler.bundle") == "NUPPCORE built by NUPPCORE seed",
+                "the first stage is the builder"
+            )
+        else
+            assert(readFile(cli .. "/builder") == nil, "an unpinned install has no pinned builder")
+        end
     end)
     os.execute("rm -rf '" .. dir .. "'")
     assert(ok, problem)
@@ -610,6 +646,14 @@ function M.aFlippedHostsStageZeroIsNeverTheVmSeed()
     assert(out:find("no core seed is pinned", 1, true), out)
     assert(readFile(dir .. "/vm-seed-fetched") == nil, "a flipped host fetched the VM seed")
     os.execute("rm -rf '" .. dir .. "'")
+end
+
+function M.aColdCoreBootstrapBuildsASecondStage()
+    buildASecondStage(true)
+end
+
+function M.anInstalledCoreBuildsARequestedSecondStageWithoutAPin()
+    buildASecondStage(false)
 end
 
 return M
