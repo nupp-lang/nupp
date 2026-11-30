@@ -110,7 +110,7 @@ local function recordPolicies(shapes: {[any]: any}, policies: any): ({[any]: any
 end
 
 local function recordCodec(policies: any): any
-    local shapes = reflection.snapshotShapes(reflection.namespace())
+    local shapes = reflection.snapshotShapes()
     local byOwner, byName = recordPolicies(shapes, policies)
     local schemas: {[any]: codec.RecordSchema} = {}
     local targets: {[any]: any} = {}

@@ -44,7 +44,8 @@ export function namespaceThrough(loader: any): any
 end
 
 -- Snapshot schemas for record factories in this program, including chunks.
-export function snapshotShapes(space: any): {[any]: any}
+export function snapshotShapes(): {[any]: any}
+    local space = namespace()
     local shapes = rawget(space, "__snapshotShapes")
     if shapes == nil then
         shapes = setmetatable({}, {__mode = "k"})
