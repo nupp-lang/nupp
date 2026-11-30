@@ -215,6 +215,7 @@ local function lowerCoreGroup(
                     if checkedModule.parsed.moduleName ~= name then
                         return false
                     end
+                    checkedModule.witnesses = module.witnesses
                     support[name] = checkedModule
 
                     return true
@@ -232,6 +233,9 @@ local function lowerCoreGroup(
             "computed requires changed for core module " .. name
         )
         record.dynamicRequires = dynamic
+        local witnesses = catalog.moduleWitnesses[name]
+        assert(keptcatalog.keepsWitnesses(record, witnesses), "reflection witnesses changed for core module " .. name)
+        record.witnesses = witnesses
     end
     local built = corepiece.compile(catalog, tagged.forVersion(program.version), kinds, checked)
     local pieces: {[string]: any} = {}
@@ -287,6 +291,7 @@ local function coreRecord(context: any, source: any, module: any): any
     local record = keptcatalog.moduleRecord(inc, module, previous.request, reached, interface)
     if record.source == source.hash and keptcatalog.replaces(inc, previous, record, source.facts or {}) then
         record.dynamicRequires = previous.dynamicRequires
+        record.witnesses = previous.witnesses
         record.cacheCompatible = record.source == previous.source or comparison ~= nil and comparison.same
 
         return record

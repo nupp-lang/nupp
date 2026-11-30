@@ -1473,6 +1473,7 @@ local function compileRetained(
             loads = entry.loads,
             exported = entry.exported,
             dynamicRequires = entry.dynamicRequires,
+            witnesses = entry.witnesses,
         }
     end
     local store = piecestore.open(root, {modules = modules, entry = #modules - 1, cyclic = cyclic}, nil)

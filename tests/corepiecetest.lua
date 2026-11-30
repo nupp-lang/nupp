@@ -524,6 +524,50 @@ function M.retainedInterfacesWaitForTheRebuildsTheyRead()
     test.eq(available("outside", {}).key, "outside")
 end
 
+function M.retainedConsumerKeepsItsReflectionRequest()
+    local forwardedexports = require("nupp.compiler.vm.forwardedexports")
+    local stubmodules = require("nupp.compiler.vm.stubmodules")
+    local sourcesWithWitness = sources()
+    sourcesWithWitness[
+        3
+    ].text = [[
+module pieces.main
+local alpha = require("pieces.alpha")
+local function witness(subject: Type<unknown>): integer
+    return 1
+end
+export const result = witness(alpha.Counter)
+]]
+    local full = checkedProgram(sourcesWithWitness)
+    local witnessRequests = full.moduleWitnesses["pieces.main"]
+    assert(#witnessRequests > 0, "the consumer requests the producer's descriptor")
+    local inputs = {}
+    for index, module in ipairs(full.modules) do
+        if module.name == "pieces.main" then
+            local loads, exported = forwardedexports.summary(module)
+            inputs[index] = stubmodules.forModule({
+                name = module.name,
+                path = module.path,
+                loads = loads,
+                exported = exported,
+                witnesses = witnessRequests,
+            })
+        else
+            inputs[index] = {name = module.name, path = module.path, parsed = module.parsed, diagnostics = {}}
+        end
+    end
+    local profile = tagged.forVersion(8)
+    local original = corepiece.compile(full, profile)
+    local kinds = {}
+    for _, piece in ipairs(original) do
+        kinds[piece.module.name] = corepiece.initializerResult(piece)
+    end
+    local retained = program.describe(inputs, "pieces.main")
+    local rebuilt = corepiece.compile(retained, profile, kinds, {["pieces.alpha"] = true})
+    local after = copyPieces(original, assert(rebuilt[1]))
+    same(corelink.link(after, "pieces.main"), corelink.link(original, "pieces.main"))
+end
+
 function M.retainedInterfaceComparisonKeepsDeclarationPositions()
     local interfacetext = require("nupp.compiler.project.interfacetext")
     local path = "example.nupp"

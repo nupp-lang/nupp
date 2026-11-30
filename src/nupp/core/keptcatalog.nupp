@@ -29,7 +29,7 @@ local fingerprint = require("nupp.compiler.project.fingerprint")
 local fs = require("nupp.compiler.fs")
 
 -- Bumped when a record's shape or meaning changes.
-const FORMAT = "guest-catalog/5"
+const FORMAT = "guest-catalog/6"
 -- The project answers that are another module's callable facts: they hold
 -- while that module is clean, and are read again once it is checked.
 const FACTS: {[string]: boolean} = {moduleCallGuarantees = true, moduleCallGuarantee = true, moduleCallableFact = true}
@@ -412,6 +412,11 @@ export function replaces(project: any, before: any, after: any, observed: {any})
         and sameFacts(project, observed)
 end
 
+-- A piece in another module may publish a reflection descriptor for this request.
+export function keepsWitnesses(entry: any, actual: {string}): boolean
+    return same(entry.witnesses, actual)
+end
+
 -- Publishes the worker changes only after the pieces have linked and been kept.
 export function replace(
     root: string,
@@ -452,6 +457,9 @@ export function unchanged(p: any, store: any): boolean
         end
         if (p.dynamicModules[entry.name] == true) ~= (entry.dynamicRequires == true) then
             return refuse(entry.name .. "'s computed requires changed") ~= nil
+        end
+        if not keepsWitnesses(entry, p.moduleWitnesses[entry.name]) then
+            return refuse(entry.name .. "'s reflection witnesses changed") ~= nil
         end
     end
     for module, facts in pairs(observedFacts(kept)) do
@@ -509,6 +517,7 @@ export function remember(
             entry.inputs = store.inputs(index)
             entry.key = keys[index]
             entry.dynamicRequires = p.dynamicModules[module.name]
+            entry.witnesses = p.moduleWitnesses[module.name]
             entry.interfaceKey = store.interfaceKey(module.name)
             -- Lowering also needs initializer results for synthetic loads,
             -- such as a record's factory, that the checker never imported.

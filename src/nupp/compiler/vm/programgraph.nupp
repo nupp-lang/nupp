@@ -865,6 +865,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- (nupp.compiler.vm.stubmodules).
         stubs = {},
         dynamicModules = {},
+        moduleWitnesses = {},
         -- The modules a require cycle can re-enter, by name.
         cyclic = {}
     }
@@ -902,7 +903,16 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         for _, witness in ipairs(witnesses.ordered) do
             p.reflected[witness.node] = true
         end
-        for key in pairs(witnesses.needed) do
+        local requested: {string}? = input.witnesses
+        if requested == nil then
+            requested = {}
+            for key in pairs(witnesses.needed) do
+                requested[#requested + 1] = key
+            end
+            table.sort(requested)
+        end
+        p.moduleWitnesses[input.name] = requested
+        for _, key in ipairs(requested) do
             neededWitnesses[key] = true
         end
         for nominal, witness in pairs(witnesses.inventory) do

@@ -26,6 +26,7 @@ export function forModule(module: any): any
         loads = module.loads,
         exported = module.exported,
         dynamicRequires = module.dynamicRequires,
+        witnesses = module.witnesses,
         parsed = {root = root(), symbols = {}, errors = {}, moduleName = module.name},
         diagnostics = {},
     }
