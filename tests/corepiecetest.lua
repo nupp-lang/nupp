@@ -402,6 +402,31 @@ function M.stubbedModulesKeepTheirPieces()
     local built = copyPieces(kept, corepiece.finish(state, 1))
     built[2] = corepiece.finish(state, 2)
     same(corelink.link(built, "pieces.main"), whole())
+    local factory = #kept - 1
+    local requested
+    local keptcatalog = require("nupp.core.keptcatalog")
+    local resolved = assert(
+        keptcatalog.describeRetained(
+            function()
+                return inputs(full, {[factory] = requested == nil})
+            end,
+            "pieces.main",
+            function(name)
+                test.eq(name, kept[factory].module.name)
+                requested = name
+
+                return true
+            end
+        )
+    )
+    test.eq(requested, "nupp.runtime.provider.corerecord")
+    local results = {}
+    for _, piece in ipairs(kept) do
+        results[piece.module.name] = corepiece.initializerResult(piece)
+    end
+    local partial = corepiece.compile(resolved, tagged.forVersion(8), results, {["pieces.alpha"] = true})
+    test.eq(partial[factory], nil)
+    same(corelink.link(copyPieces(kept, assert(partial[1])), "pieces.main"), whole())
     refuses(
         function()
             local refused = program.describe(inputs(full, {[1] = true}), "pieces.main")

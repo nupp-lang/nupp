@@ -124,6 +124,27 @@ export function plan(root: string, case: string, version: integer, project: any,
     return {record = record, dirty = dirty, byName = byName}
 end
 
+-- Describes a catalog, asking for checked trees only where lowering reads
+-- more from a module than its retained declaration summary can supply.
+export function describeRetained(
+    inputs: function(): {any},
+    entry: string,
+    include: function(string): boolean
+): (any?, string?)
+    local included: {[string]: boolean} = {}
+    while true do
+        local ok, catalog = pcall(programgraph.describe, inputs(), entry)
+        if ok then
+            return catalog, nil
+        end
+        local needed = stubmodules.needed(catalog)
+        if needed == nil or included[needed] or not include(needed) then
+            return nil, tostring(catalog)
+        end
+        included[needed] = true
+    end
+end
+
 -- The catalog of `kept` checked in `project`. `step` checks a request and
 -- answers the module's catalog input and the requests it now makes.
 export function reuse(kept: any, project: any, step: function(string, any?): (any, {string})): any
@@ -165,37 +186,45 @@ export function reuse(kept: any, project: any, step: function(string, any?): (an
         return #pending == 0 or settle()
     end
 
-    while true do
-        if settle() == nil then
-            return nil
-        end
-        local inputs: {any} = {}
-        for index, entry in ipairs(record.modules) do
-            inputs[index] = checked[entry.name] or stubmodules.forModule(entry)
-            requests[entry.name] = requests[entry.name] or {request = entry.request, reached = entry.reached}
-        end
-        local ok, catalog = pcall(programgraph.describe, inputs, inputs[#inputs].name)
-        local needed = not ok and stubmodules.needed(catalog) or nil
-        if ok then
-            if not same(sorted(catalog.cyclic), record.cyclic) then
-                return refuse("the program's require cycles changed")
-            end
-            catalog.requests = requests
-            catalog.kept = {record = record, dirty = dirty}
-            if tracing then
-                local count = 0
-                for _ in pairs(checked) do
-                    count += 1
-                end
-                io.stderr:write("guest catalog reused: checked ", tostring(count), " of ", tostring(#inputs), "\n")
+    if settle() == nil then
+        return nil
+    end
+    local catalog, problem = describeRetained(
+        function(): {any}
+            local inputs: {any} = {}
+            for index, entry in ipairs(record.modules) do
+                inputs[index] = checked[entry.name] or stubmodules.forModule(entry)
+                requests[entry.name] = requests[entry.name] or {request = entry.request, reached = entry.reached}
             end
 
-            return catalog
-        elseif needed == nil or byName[needed] == nil or wanted[needed] then
-            return refuse("describing it refused: " .. tostring(catalog))
+            return inputs
+        end,
+        record.modules[#record.modules].name,
+        function(needed: string): boolean
+            if byName[needed] == nil or wanted[needed] then
+                return false
+            end
+            pending[#pending + 1] = needed
+
+            return settle() ~= nil
         end
-        pending[#pending + 1] = needed
+    )
+    if catalog == nil then
+        return refuse("describing it refused: " .. tostring(problem))
+    elseif not same(sorted(catalog.cyclic), record.cyclic) then
+        return refuse("the program's require cycles changed")
     end
+    catalog.requests = requests
+    catalog.kept = {record = record, dirty = dirty}
+    if tracing then
+        local count = 0
+        for _ in pairs(checked) do
+            count += 1
+        end
+        io.stderr:write("guest catalog reused: checked ", tostring(count), " of ", tostring(#record.modules), "\n")
+    end
+
+    return catalog
 end
 
 -- The callable facts that users of dirty modules need to hold after checking.

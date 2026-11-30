@@ -151,13 +151,14 @@ end
 -- The checker and lowering share the selected modules' live trees in this lane.
 -- The rest of the link input is represented by module headers and initializer kinds.
 local function lowerCoreGroup(
-    program: any,
+    context: any,
     checked: {[string]: any},
     records: {[string]: any},
     dependencies: {[string]: string}
 ): any
+    local program = context.coreProgram
     local corepiece = require("nupp.compiler.vm.corepiece")
-    local programgraph = require("nupp.compiler.vm.programgraph")
+    local keptcatalog = require("nupp.core.keptcatalog")
     local stubmodules = require("nupp.compiler.vm.stubmodules")
     local tagged = require("nupp.compiler.vm.taggedprofile")
     local kinds: {[string]: string} = {}
@@ -167,11 +168,48 @@ local function lowerCoreGroup(
     for name, kind in pairs(dependencies) do
         kinds[name] = kind
     end
-    local inputs: {any} = {}
-    for _, module in ipairs(program.modules) do
-        inputs[#inputs + 1] = checked[module.name] or stubmodules.forModule(module)
-    end
-    local catalog = programgraph.describe(inputs, program.entry)
+    local support: {[string]: any} = context.coreSupport or {}
+    context.coreSupport = support
+    local catalog, problem = keptcatalog.describeRetained(
+        function(): {any}
+            local inputs: {any} = {}
+            for _, module in ipairs(program.modules) do
+                inputs[#inputs + 1] = checked[module.name] or support[module.name] or stubmodules.forModule(module)
+            end
+
+            return inputs
+        end,
+        program.entry,
+        function(name: string): boolean
+            if kinds[name] == nil then
+                return false
+            end
+            for _, module in ipairs(program.modules) do
+                if module.name == name then
+                    local path = normalize(module.path)
+                    local inc = context.session.inc
+                    local bytes = inc.fileText(path)
+                    if bytes == nil or fingerprint.contentDigest(true)(bytes) ~= module.source then
+                        return false
+                    end
+                    local assigned = context.assigned[path]
+                    context.assigned[path] = true
+                    local result = inc.checkReadyFile(path)
+                    context.assigned[path] = assigned
+                    local parsed = result.result
+                    if parsed == nil or parsed.moduleName ~= name then
+                        return false
+                    end
+                    support[name] = {name = name, path = path, parsed = parsed, diagnostics = result.diags}
+
+                    return true
+                end
+            end
+
+            return false
+        end
+    )
+    assert(catalog, problem)
     for name, record in pairs(records) do
         local dynamic = catalog.dynamicModules[name]
         assert(
@@ -180,7 +218,7 @@ local function lowerCoreGroup(
         )
         record.dynamicRequires = dynamic
     end
-    local built = corepiece.compile(catalog, tagged.forVersion(program.version), kinds)
+    local built = corepiece.compile(catalog, tagged.forVersion(program.version), kinds, checked)
     local pieces: {[string]: any} = {}
     for index, module in ipairs(catalog.modules) do
         if built[index] ~= nil then
@@ -440,7 +478,7 @@ local function checkBatch(request: any): any
     local pieces = nil
     if context.coreProgram ~= nil then
         phase("lower")
-        pieces = lowerCoreGroup(context.coreProgram, coreSources, coreRecords, request.coreDependencies)
+        pieces = lowerCoreGroup(context, coreSources, coreRecords, request.coreDependencies)
     end
     local loweredAt = os.monotonic()
     phase("done")

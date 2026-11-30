@@ -1461,6 +1461,7 @@ local function compileRetained(
         ] = {
             name = entry.name,
             path = entry.path,
+            source = entry.source,
             loads = entry.loads,
             exported = entry.exported,
             dynamicRequires = entry.dynamicRequires,

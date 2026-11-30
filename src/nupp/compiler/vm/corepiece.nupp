@@ -383,12 +383,12 @@ end
 -- Every module of checked catalog `p` as a piece, in program order. Each is
 -- finished as soon as it is `ready`, so what is held at once is the pieces
 -- waiting on a module later in the program, not every module's lowering.
-export function compile(p: any, profile: any, dependencies: {[string]: string}?): {any}
+export function compile(p: any, profile: any, dependencies: {[string]: string}?, assigned: {[string]: any}?): {any}
     local state = program(p, profile)
     local pieces: {any} = {}
     local waiting: {integer} = {}
     for index, module in ipairs(p.modules) do
-        if dependencies ~= nil and p.stubs[module.name] then
+        if dependencies ~= nil and (p.stubs[module.name] or assigned ~= nil and assigned[module.name] == nil) then
             state.results[module.name] = dependencies[module.name]
         else
             start(state, index)
