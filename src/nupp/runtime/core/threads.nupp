@@ -34,7 +34,6 @@ const guestlanding = require("nupp.runtime.core.guestlanding")
 const guestreplay = require("nupp.runtime.core.guestreplay")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
-const frameslots = require("nupp.runtime.vm.slots")
 
 -- The body: heap.ThreadBody's words first, then the control only this
 -- module reads.
@@ -1321,12 +1320,8 @@ export function waitUntil(ctx: voidptr, frame: voidptr, pc: voidptr, slot: uint6
     end
     local inner = running(ctx)
     local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
-    frameslots.writeValue(
-        frame,
-        native.loadPointer(frame, native.fieldOffset<frames.Frame>("values")),
-        native.index(slot),
-        values.NIL
-    )
+    -- The admitted LibCall supplies the destination, as it does for a resumer.
+    place(frame, MODE_PACK, slot, 0ULL, values.NIL, 0ULL)
     native.store64(
         frame,
         native.fieldOffset<frames.Frame>("resumePC"),
