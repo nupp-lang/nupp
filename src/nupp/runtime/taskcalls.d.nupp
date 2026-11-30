@@ -36,6 +36,11 @@ local record taskcalls
     --- Installs `metatable` as every thread's metatable and `close` as the
     --- function closing a task.
     install: function(metatable: any, close: any): any
+
+    -- Set the clock at a supervised worker's host boundary.
+    setclock: function(now: number): any
+    hasclock: function(): boolean
+    waituntil: function(deadline: number): nil
 end
 
 local calls: taskcalls

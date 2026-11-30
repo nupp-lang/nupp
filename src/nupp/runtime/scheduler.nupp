@@ -541,6 +541,10 @@ local function sleepuntil(deadline: number): nil
     if not suspension.canSuspend() then
         error("nupp: time.sleep cannot suspend here", 0)
     end
+    if record == nil and bodyScope(record) == nil and calls.hasclock() then
+        calls.waituntil(deadline)
+        return
+    end
     park(
         function(waiter: any): nil
             addtimer({at = deadline, waiter = waiter})

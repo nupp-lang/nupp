@@ -34,6 +34,7 @@ const guestlanding = require("nupp.runtime.core.guestlanding")
 const guestreplay = require("nupp.runtime.core.guestreplay")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
+const frameslots = require("nupp.runtime.vm.slots")
 
 -- The body: heap.ThreadBody's words first, then the control only this
 -- module reads.
@@ -114,6 +115,7 @@ export const DRIVE_FAILED: uint64 = 2ULL
 export const DRIVE_PARKED: uint64 = 3ULL
 export const DRIVE_YIELDED: uint64 = 4ULL
 const DRIVE_PAUSED: uint64 = 5ULL
+const DRIVE_TIMER: uint64 = 6ULL
 
 -- What resume answers: the thread runs; it cannot, and the resumer has its
 -- reason; it cannot, and its reason is raised; the frames are not as
@@ -1299,6 +1301,39 @@ export function park(ctx: voidptr, frame: voidptr, pc: voidptr, slot: uint64): u
     native.store64(frame, native.fieldOffset<frames.Frame>("resumePC"), (native.address(pc) - code) // 16ULL + 1ULL)
     local parked = parkChain(ctx, task, inner, PARKED)
     deliver(native.pointer(parked), packed(ctx, 1ULL, values.TAG_INTEGER | DRIVE_PARKED, 0ULL, 0ULL))
+
+    return SWITCHED
+end
+
+-- Suspends a supervisor's chain after the timer call. The host retains the
+-- deadline and rewinds the chain when its clock reaches it.
+export function waitUntil(ctx: voidptr, frame: voidptr, pc: voidptr, slot: uint64, deadline: uint64): uint64
+    local scope = services(ctx)
+    local root = native.load64(scope, native.fieldOffset<guestscope.Services>("quantumOwner"))
+    if root == 0ULL then
+        return REFUSED
+    end
+    if guestreplay.crossing(ctx)
+        or native.load64(scope, native.fieldOffset<guestscope.Services>("boundedError")) ~= 0ULL
+    then
+        guestscope.raise(ctx, texts.textvalue(ctx, librarytexts.TEXT_YIELD_ACROSS), 0ULL)
+        return RAISED
+    end
+    local inner = running(ctx)
+    local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
+    frameslots.writeValue(
+        frame,
+        native.loadPointer(frame, native.fieldOffset<frames.Frame>("values")),
+        native.index(slot),
+        values.NIL
+    )
+    native.store64(
+        frame,
+        native.fieldOffset<frames.Frame>("resumePC"),
+        (native.address(pc) - code) // INSTRUCTION + 1ULL
+    )
+    local parked = parkChain(ctx, root, inner, QUANTUM_PAUSED)
+    deliver(native.pointer(parked), packed(ctx, 2ULL, values.TAG_INTEGER | DRIVE_TIMER, deadline, 0ULL))
 
     return SWITCHED
 end

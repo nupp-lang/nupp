@@ -967,7 +967,10 @@ local grouprows: {Group} = {
             {name = "TASK_SETDATA", library = "taskcalls.setdata", operation = 6, arguments = 2},
             {name = "TASK_NOW", library = "taskcalls.now", operation = 7, arguments = 0},
             {name = "TASK_SLEEP", library = "taskcalls.sleep", operation = 8, arguments = 1},
-            {name = "TASK_INSTALL", library = "taskcalls.install", operation = 9, arguments = 2}
+            {name = "TASK_INSTALL", library = "taskcalls.install", operation = 9, arguments = 2},
+            {name = "TASK_SET_CLOCK", library = "taskcalls.setclock", operation = 10, arguments = 1},
+            {name = "TASK_HAS_CLOCK", library = "taskcalls.hasclock", operation = 11, arguments = 0},
+            {name = "TASK_WAIT_UNTIL", library = "taskcalls.waituntil", operation = 12, arguments = 1}
         }
     },
     {

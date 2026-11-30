@@ -9,6 +9,7 @@ const raw = require("nupp.runtime.rawcoroutine")
 const hostcalls = require("nupp.runtime.hostcalls")
 const fileState = require("nupp.vm.files")
 const streams = require("nupp.runtime.luastreams")
+const taskcalls = require("nupp.runtime.taskcalls")
 
 -- The worker entry resolves the private command handler through this name.
 @allow("unused-binding")
@@ -16,6 +17,8 @@ const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.vm"
 
 const CHANNEL_BYTES = 256 * 1024 * 1024
 const SLICE = 1024
+const TIMER_WAIT = 6
+const MAX_EXACT_TIME = 9007199254740991
 
 local type Event = {
     status: string,
@@ -28,6 +31,7 @@ local record Lane
     receiver: any
     worker: integer
     pending: boolean = false
+    now: number
 end
 
 local record State
@@ -145,7 +149,7 @@ local function candidate(checkpoint: string): Lane
         local ready = receive(receiver)
         assert(ready.ok, ready.value)
 
-        return Lane(channelScope = scope, sender = sender, receiver = receiver, worker = started)
+        return Lane(channelScope = scope, sender = sender, receiver = receiver, worker = started, now = ready.now)
     end)
     if not ok then
         if worker ~= nil then
@@ -170,14 +174,27 @@ local function start(checkpoint: string): affine(Game)
     return game
 end
 
-local function capture(thread: thread, terminal: Event?, files: any): string
-    return data.saveData({continuation = snapshots.saveThread(thread), terminal = terminal, files = files})
+local function checkClock(now: number): nil
+    assert(
+        now >= 0 and now <= MAX_EXACT_TIME and math.floor(now) == now,
+        "VM clock must be a nonnegative exact integer"
+    )
+end
+
+local function capture(thread: thread, terminal: Event?, files: any, now: number, wakeAt: number?): string
+    return data.saveData({
+        continuation = snapshots.saveThread(thread),
+        terminal = terminal,
+        files = files,
+        now = now,
+        wakeAt = wakeAt
+    })
 end
 
 export function spawn<A..., R...>(body: function(A...): R..., ...: any): affine(Game)
     local thread = raw.create(body, ...)
 
-    return start(capture(thread, nil, nil))
+    return start(capture(thread, nil, nil, 0, nil))
 end
 
 function Game.generation(borrows self): string
@@ -187,12 +204,15 @@ end
 function Game.step(borrows self, generation: string, now: number): nil
     local state = self._state
     assert(generation == token(state), "retired VM routing generation")
+    checkClock(now)
     local lane = active(state)
+    assert(now >= lane.now, "scheduler clock cannot move backward")
     if lane.pending or state.event ~= nil then
         return
     end
     local status = lane.sender:trysend({kind = "step", now = now})
     assert(status == "sent", "supervised core instance could not start a step")
+    lane.now = now
     lane.pending = true
 end
 
@@ -283,16 +303,18 @@ function PreparedVm.close(takes self): nil
     end
 end
 
-local function progress(thread: thread): Event
+local function progress(thread: thread): (Event, number?)
     local result = snapshots.stepThread(thread, SLICE)
     local tag = result[1]
     if tag == 1 then
-        return {status = "done", payload = data.saveData(result[2])}
+        return {status = "done", payload = data.saveData(result[2])}, nil
     elseif tag == 2 then
-        return {status = "failed", payload = data.saveData(tostring(result[2]))}
+        return {status = "failed", payload = data.saveData(tostring(result[2]))}, nil
+    elseif tag == TIMER_WAIT then
+        return {status = "active"}, result[2] as number
     end
 
-    return {status = "active"}
+    return {status = "active"}, nil
 end
 
 -- Enters without running the application. Commands drive the restored root.
@@ -302,22 +324,29 @@ export function _serve(inbound: any, outbound: any, checkpoint: string): nil
     hostcalls.workercancellation(nil)
     local _ = require("nupp.runtime.luaio")
     streams.enableCheckpointFiles()
-    local opened, root, outcome = pcall(function(): (thread, Event?)
+    local opened, root, outcome, initialNow, initialWake = pcall(function(): (thread, Event?, number, number?)
         local saved = data.loadData(checkpoint)
         assert(type(saved) == "table" and type(saved.continuation) == "string", "invalid game checkpoint")
+        local now = saved.now == nil and 0 or saved.now as number
+        local wakeAt = saved.wakeAt as number?
+        checkClock(now)
+        assert(wakeAt == nil or (wakeAt > now and wakeAt < math.huge and saved.terminal == nil), "invalid game timer")
+        taskcalls.setclock(now)
 
         if saved.files ~= nil then
             fileState.restoreFiles(saved.files)
         end
 
-        return snapshots.loadThread(saved.continuation), saved.terminal
+        return snapshots.loadThread(saved.continuation), saved.terminal, now, wakeAt
     end)
-    outbound:send({ok = opened, value = not opened and tostring(root) or nil})
+    outbound:send({ok = opened, value = not opened and tostring(root) or nil, now = initialNow})
     if not opened then
         return
     end
     local thread = root as thread
     local terminal: Event? = outcome
+    local now = initialNow as number
+    local wakeAt = initialWake as number?
     while true do
         local request = receive(inbound)
         if request.kind == "close" then
@@ -326,12 +355,21 @@ export function _serve(inbound: any, outbound: any, checkpoint: string): nil
         end
         local ok, value = pcall(function(): any
             if request.kind == "capture" then
-                return capture(thread, terminal, fileState.checkpointFiles())
+                return capture(thread, terminal, fileState.checkpointFiles(), now, wakeAt)
             elseif request.kind == "step" then
+                local nextTime = request.now as number
+                checkClock(nextTime)
+                assert(nextTime >= now, "scheduler clock cannot move backward")
+                taskcalls.setclock(nextTime)
+                now = nextTime
                 if terminal ~= nil then
                     return terminal
                 end
-                local event = progress(thread)
+                if wakeAt ~= nil and now < wakeAt then
+                    return {status = "active"}
+                end
+                local event, nextWake = progress(thread)
+                wakeAt = nextWake
                 if event.status ~= "active" then
                     terminal = event
                 end

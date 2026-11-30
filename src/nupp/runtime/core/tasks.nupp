@@ -26,6 +26,23 @@ local function services(ctx: voidptr): voidptr
     return native.loadPointer(ctx, context.SERVICE_SCOPE)
 end
 
+local function inSlice(ctx: voidptr): boolean
+    return native.load64(services(ctx), native.fieldOffset<guestscope.Services>("quantumOwner")) ~= 0ULL
+end
+
+local function driven(ctx: voidptr): boolean
+    -- The control loop still waits for channel traffic on the host clock.
+    return inSlice(ctx) and native.load64(services(ctx), native.fieldOffset<guestscope.Services>("drivenClock")) ~= 0ULL
+end
+
+export function now(ctx: voidptr): uint64
+    if driven(ctx) then
+        return native.load64(services(ctx), native.fieldOffset<guestscope.Services>("drivenNow"))
+    end
+
+    return native.bits(native.unsignedFloat(clock.monotonicNanos()) / native.fromBits(MILLION))
+end
+
 -- The operations that switch threads, from `frame` at `pc`, their answer to
 -- land in `slot`: SWITCHED when the context runs another thread, REFUSED
 -- when the operation switches nothing (`answer` then gives its value),
@@ -44,6 +61,8 @@ export function switching(
         return threads.resume(ctx, frame, pc, b, c, threads.MODE_DRIVE, slot | (1ULL << 32ULL))
     elseif op == librarylayouts.TASK_PARK then
         return threads.park(ctx, frame, pc, slot)
+    elseif op == librarylayouts.TASK_WAIT_UNTIL and driven(ctx) then
+        return threads.waitUntil(ctx, frame, pc, slot, b)
     end
 
     return threads.REFUSED
@@ -69,8 +88,26 @@ export function answer(ctx: voidptr, op: uint64, b: uint64, c: uint64): uint64
         threads.setdata(ctx, b, c)
         return values.NIL
     elseif op == librarylayouts.TASK_NOW then
-        return native.bits(native.unsignedFloat(clock.monotonicNanos()) / native.fromBits(MILLION))
+        return now(ctx)
+    elseif op == librarylayouts.TASK_SET_CLOCK then
+        if inSlice(ctx) then
+            error("supervised clock updates require the driver boundary")
+        end
+        local value = b
+        if ints.isInteger(b) then
+            value = ints.toFloatBits(ints.bitsOf(b))
+        end
+        native.store64(services(ctx), native.fieldOffset<guestscope.Services>("drivenNow"), value)
+        native.store64(services(ctx), native.fieldOffset<guestscope.Services>("drivenClock"), 1ULL)
+        return values.NIL
+    elseif op == librarylayouts.TASK_HAS_CLOCK then
+        return native.chooseWord(driven(ctx), values.TRUE, values.FALSE)
+    elseif op == librarylayouts.TASK_WAIT_UNTIL then
+        error("supervised wait requires a driven coroutine")
     elseif op == librarylayouts.TASK_SLEEP then
+        if driven(ctx) then
+            error("supervised scheduler cannot block on the host clock")
+        end
         local milliseconds = native.fromBits(b)
         if ints.isInteger(b) then
             milliseconds = native.fromBits(ints.toFloatBits(ints.bitsOf(b)))

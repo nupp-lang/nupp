@@ -173,6 +173,9 @@ export struct Services
     -- The coroutine executing a supervised instruction slice and its stopped PC.
     quantumOwner: uint64
     quantumPC: uint64
+    -- A supervised worker's host-driven monotonic clock, in milliseconds.
+    drivenClock: uint64
+    drivenNow: uint64
     -- 1 while coroutine.close unwinds a suspended thread: its error lands at
     -- every frame that owns affine values, and no protected call takes it.
     closing: uint64

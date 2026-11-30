@@ -805,6 +805,85 @@ print("supervised buffered file checkpoint")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
+function M.supervisedCoreRestoresTheClockAndPendingTimer()
+    local dir = snapshotProject(
+        [[
+module nupp.internal.snapshotapp
+const vm = require("nupp.vm")
+const data = require("nupp.snapshot")
+const clock = require("nupp.vm.clock")
+
+local function sleeper(): number
+    local nested = coroutine.create(function(): number
+        const start = clock.now()
+        assert(start == 10)
+        coroutine.sleep(25)
+        return clock.now() - start
+    end)
+    local ok, result = coroutine.resume(nested)
+    assert(ok, result)
+
+    return result as number
+end
+
+local function awaitSlice(borrows game: any, generation: string, now: number): (string, string?)
+    game:step(generation, now)
+    for _ = 1, 2000 do
+        local status, payload = game:poll(generation)
+        if status ~= nil then
+            return status, payload
+        end
+        clock.sleep(1)
+    end
+    error("the clock test did not finish its slice")
+end
+
+local function finish(borrows game: any, generation: string): number
+    for _ = 1, 20 do
+        local status, payload = awaitSlice(game, generation, 35)
+        if status == "done" then
+            return data.loadData(payload as string) as number
+        end
+        assert(status == "active", payload and tostring(data.loadData(payload)) or status)
+    end
+    error("the game did not wake")
+end
+
+do
+    local game = vm.spawn(sleeper)
+    local original = game:generation()
+    for _ = 1, 20 do
+        local status, payload = awaitSlice(game, original, 10)
+        assert(status == "active", payload and tostring(data.loadData(payload)) or status)
+    end
+    assert(awaitSlice(game, original, 34) == "active")
+    local checkpoint = game:capture()
+    assert(not pcall(function(): nil
+        game:step(original, 33)
+    end))
+    assert(not pcall(function(): nil
+        game:step(original, 34.5)
+    end))
+    local prepared = game:prepareRestore(checkpoint)
+    local restored, retirement = game:replace(prepared)
+    assert(restored ~= original and retirement == nil)
+    assert(not pcall(function(): nil
+        game:step(restored, 33)
+    end))
+    assert(awaitSlice(game, restored, 34) == "active")
+    assert(finish(game, restored) == 25)
+end
+
+print("supervised clock checkpoint")
+]]
+    )
+    local built, builtOk = run(dir, "'" .. NUPP .. "' build")
+    assert(builtOk, "the supervised clock binary builds: " .. built)
+    local output, ran = run(dir, EXECUTABLE)
+    assert(ran and output == "supervised clock checkpoint\n", output)
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
 function M.runSnapshotsRestoreLoadedClosuresOnlyWithTheSameCode()
     local dir = snapshotProject()
     local command = "'" .. NUPP .. "' run " .. SNAPSHOT_PATH
