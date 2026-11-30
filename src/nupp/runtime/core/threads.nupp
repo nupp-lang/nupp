@@ -922,7 +922,7 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
     end
 end
 
-local function checkpointInfo(c: voidptr, id: uint64): voidptr
+local function checkpointInfo(c: voidptr, id: uint64): uint64
     if id >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
         error("snapshot: coroutine function is outside its catalog")
     end
@@ -939,7 +939,7 @@ local function checkpointInfo(c: voidptr, id: uint64): voidptr
         error("snapshot: unsupported coroutine function frame")
     end
 
-    return info
+    return native.address(info)
 end
 
 local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yielding: uint64, body: uint64): nil
@@ -955,7 +955,7 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
         local closure = valueAt(image, SAVED_CLOSURE)
         local slot = wordAt(image, SAVED_RESULT_SLOT)
         local wanted = wordAt(image, SAVED_RESULT_COUNT)
-        local info = checkpointInfo(c, id)
+        local info = native.pointer(checkpointInfo(c, id))
         local n = native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
         if target(closure) ~= id + 1ULL
             or (index == 1ULL and closure ~= body)
@@ -1012,7 +1012,7 @@ local function restoreStack(ctx: voidptr, c: voidptr, pack: uint64, thread: uint
         if index == 1ULL then
             frame = beginStack(ctx, thread, t, c, id, closure)
         else
-            local info = checkpointInfo(c, id)
+            local info = native.pointer(checkpointInfo(c, id))
             local plan = native.offset(
                 native.loadPointer(c, native.fieldOffset<catalog.Catalog>("plans")),
                 native.index(id * native.sizeOf<frames.WindowPlan>())
@@ -1252,7 +1252,7 @@ end
 
 -- Detaches the threads between the innermost frame and the driver's thread.
 -- Their resumer links are kept so rewind can register their stacks again.
-local function parkChain(ctx: voidptr, outer: uint64, inner: uint64, parkedState: uint64): voidptr
+local function parkChain(ctx: voidptr, outer: uint64, inner: uint64, parkedState: uint64): uint64
     @unsafe do
         local h = native.pointer(heapof(ctx)) as heap.Heap*
         local at = inner
@@ -1267,12 +1267,13 @@ local function parkChain(ctx: voidptr, outer: uint64, inner: uint64, parkedState
             at = native.load64(body, native.fieldOffset<Thread>("resumer"))
         end
     end
-    local t = native.pointer(bodyof(outer))
+    local outerBody = bodyof(outer)
+    local t = native.pointer(outerBody)
     native.store64(t, native.fieldOffset<Thread>("inner"), inner)
     stacks.trim(native.offset(t, native.fieldOffset<Thread>("state")))
     switchout(ctx, outer, t, parkedState)
 
-    return t
+    return outerBody
 end
 
 -- Parks the running task at `pc` in `frame`, what its driver runs it again
@@ -1296,8 +1297,8 @@ export function park(ctx: voidptr, frame: voidptr, pc: voidptr, slot: uint64): u
     native.store64(innerbody, native.fieldOffset<Thread>("yieldslot"), slot)
     local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
     native.store64(frame, native.fieldOffset<frames.Frame>("resumePC"), (native.address(pc) - code) // 16ULL + 1ULL)
-    local t = parkChain(ctx, task, inner, PARKED)
-    deliver(t, packed(ctx, 1ULL, values.TAG_INTEGER | DRIVE_PARKED, 0ULL, 0ULL))
+    local parked = parkChain(ctx, task, inner, PARKED)
+    deliver(native.pointer(parked), packed(ctx, 1ULL, values.TAG_INTEGER | DRIVE_PARKED, 0ULL, 0ULL))
 
     return SWITCHED
 end
@@ -1592,7 +1593,7 @@ local function pause(ctx: voidptr): uint64
     native.store64(frame, native.fieldOffset<frames.Frame>("resumePC"), (pc - access.code(state, frame)) // INSTRUCTION)
     native.store64(native.pointer(bodyof(root)), native.fieldOffset<Thread>("yieldslot"), 0ULL)
     local stopped = parkChain(ctx, root, inner, QUANTUM_PAUSED)
-    deliver(stopped, packed(ctx, 1ULL, values.TAG_INTEGER | DRIVE_PAUSED, 0ULL, 0ULL))
+    deliver(native.pointer(stopped), packed(ctx, 1ULL, values.TAG_INTEGER | DRIVE_PAUSED, 0ULL, 0ULL))
     local driver = native.loadPointer(ctx, context.STATE)
     local active = native.pointer(access.active(driver))
     access.refresh(driver, active, ctx)
