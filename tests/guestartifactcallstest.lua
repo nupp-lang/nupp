@@ -49,18 +49,16 @@ local function fixture()
     local described = program.describe({{name = name, path = path, parsed = parsed, diagnostics = diagnostics}}, name)
     local code = executable.fromChecked(program.compile(described, tagged.forVersion(8)), 8)
     local requested = {}
-    for _, short in ipairs({
-        "guestcatalog",
-        "librarycalls",
-        "bitlibrary",
-        "tablelibrary",
-        "storagelibrary",
-        "loadlibrary",
-        "debuglibrary",
-        "stringfills",
-        "corestorage",
-        "coretables"
-    }) do
+    local names = {"guestcatalog", "librarycalls", "corestorage", "coretables"}
+    local subjects, outputs = {}, {}
+    for _, subject in ipairs(corelibrary.subjects()) do
+        subjects[subject.name] = subject
+        if subject.output and not outputs[subject.output] then
+            names[#names + 1] = subject.output
+            outputs[subject.output] = true
+        end
+    end
+    for _, short in ipairs(names) do
         requested[
             #requested + 1
         ] = {moduleName = "nupp.runtime.core." .. short, path = ROOT .. "/src/nupp/runtime/core/" .. short .. ".nupp"}
@@ -72,10 +70,6 @@ local function fixture()
     local scopes = {}
     for _, request in ipairs(requested) do
         scopes[request.moduleName] = session.module(request.moduleName)
-    end
-    local subjects = {}
-    for _, subject in ipairs(corelibrary.subjects()) do
-        subjects[subject.name] = subject
     end
     local removeLoader = nil
     if loadImage then
@@ -147,6 +141,7 @@ function M.generatedSubjectFilesMatchTheCanonicalTable()
     test.eq(f.generator.subject("bits"), read(ROOT .. "/src/nupp/runtime/core/bitlibrary.nupp"))
     test.eq(f.generator.subject("tableupdates"), read(ROOT .. "/src/nupp/runtime/core/tablelibrary.nupp"))
     test.eq(f.generator.subject("storage"), read(ROOT .. "/src/nupp/runtime/core/storagelibrary.nupp"))
+    test.eq(f.generator.subject("snapshots"), read(ROOT .. "/src/nupp/runtime/core/snapshotlibrary.nupp"))
 end
 
 function M.generatedLibraryNamesKeepEveryCanonicalTextId()
