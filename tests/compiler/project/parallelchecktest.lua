@@ -411,6 +411,41 @@ local os = require("os")
     assert(not dependencies["nupp.runtime.standardos"], "an unsupported implementation must be omitted")
 end
 
+function M.deprecationDiagnosticsKeepTheDeclarationLocation()
+    local directory = os.tmpname()
+    os.remove(directory)
+    write(directory .. "/nupp.lua", 'return {include = {"src"}}\n')
+    write(
+        directory .. "/src/library.nupp",
+        [[
+module library
+@deprecated(replacement = "library.current")
+export function legacy(): integer return 1 end
+]]
+    )
+    write(
+        directory .. "/src/reader.nupp",
+        [[
+module reader
+const library = require("library")
+export function read(): integer return library.legacy() end
+]]
+    )
+    local serialCode, serial = coldCheck(directory, {NUPP_CHECK_JOBS = "1"})
+    local parallelCode, parallel = coldCheck(directory, {NUPP_CHECK_JOBS = "2"})
+    testAssert.eq(serialCode, 0, "serial check")
+    testAssert.eq(parallelCode, 0, "parallel check")
+    testAssert.eq(parallel.timing.parallel.mode, "parallel", "checks ran in workers")
+    testAssert.eq(#serial.diagnostics, 1, "one deprecation warning")
+    testAssert.eq(serial.diagnostics[1].related[1].file, "src/library.nupp", "declaration is linked")
+    testAssert.eq(
+        stable(parallel.diagnostics),
+        stable(serial.diagnostics),
+        "worker diagnostics keep the declaration location"
+    )
+    assert(os.remove(directory, true))
+end
+
 function M.projectAnnotationUsesOrderTheirDefinitions()
     local parser = require("nupp.compiler.syntax.parser")
     local header = require("nupp.compiler.project.header")

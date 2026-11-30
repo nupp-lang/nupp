@@ -1408,20 +1408,21 @@ function checkMod.check(
     end
 
     c.related = function(nodeOrTok, message, relatedFilename)
-        local value = nodeOrTok
-        local atFilename = relatedFilename
-        if value and value.token then
-            atFilename = atFilename or value.filename
-            value = value.token
+        local at
+        if nodeOrTok and nodeOrTok.token then
+            -- Imported definitions keep the token's position without its lexical arena.
+            at = nodeOrTok.token
+            relatedFilename = relatedFilename or nodeOrTok.filename
+        else
+            at = cst.firstToken(nodeOrTok)
         end
-        local at = cst.firstToken(value)
         if not at then
             return nil
         end
 
         return {
             message = message,
-            filename = atFilename or filename,
+            filename = relatedFilename or filename,
             line = at.line,
             col = at.col,
             offset = at.offset,
