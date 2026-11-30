@@ -146,4 +146,52 @@ function M.invalidSlotsFailBeforeAnyRestore(): nil
     assert(not restored)
 end
 
+function M.durableSnapshotsPreserveRecordsAndCheckVersion(): nil
+    local track = Track(voice = Voice(name = "alto"), loop = nil, gain = 3, cache = "old", bus = nil)
+    track.loop = track
+    local policies: {snapshot.Policy} = {
+        {
+            shape = track,
+            name = "test.Track.v1",
+            transient = {"cache"},
+            afterLoad = function(value: any): nil
+                value.cache = tostring(value.gain)
+            end
+        }
+    }
+    local bytes = snapshot.durable(track, {application = "test.tracks", version = 2, policies = policies})
+    local header = snapshot.inspect(bytes)
+    assert(header.application == "test.tracks" and header.version == 2 and #header.sections == 0)
+    fails("explicit migration", function(): nil
+        snapshot.loadDurable(bytes, {application = "test.tracks", version = 1})
+    end)
+    local copy = snapshot.loadDurable(bytes, {
+        application = "test.tracks",
+        version = 2,
+        shape = "Track",
+        policies = policies
+    })
+    assert(copy ~= track and copy.loop == copy and copy.voice:label() == "voice alto")
+    assert(copy.cache == "3" and track.cache == "old")
+end
+
+function M.durableRefusesBeforeSaveWithoutCallingIt(): nil
+    local voice = Voice(name = "alto")
+    fails("isolated runtime", function(): nil
+        snapshot.durable(voice, {
+            application = "test.voices",
+            version = 1,
+            policies = {
+                {
+                    shape = voice,
+                    beforeSave = function(value: any): nil
+                        value.name = "changed"
+                    end
+                }
+            }
+        })
+    end)
+    assert(voice.name == "alto")
+end
+
 return M

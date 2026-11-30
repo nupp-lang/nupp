@@ -26,12 +26,6 @@ export function loadData(bytes: string): any
     return codec.decode(bytes, options)
 end
 
-local function rejectPolicies(policies: any): nil
-    if policies ~= nil and next(policies) ~= nil then
-        error("snapshot: native record policies are unavailable", 0)
-    end
-end
-
 local function kindName(kind: any): string
     assert(type(kind) == "string" and utf8.len(kind) ~= nil, "snapshot: a resource kind must be UTF-8 text")
     assert(#kind > 0 and kind:sub(1, 5) ~= "nupp.", "snapshot: a resource kind must name the application")
@@ -331,7 +325,6 @@ end
 
 export function durable(value: any, options: any): string
     assert(type(options) == "table", "snapshot: durable options must be a table")
-    rejectPolicies(options.policies)
     assert(next(registrations(options.resources)) == nil, "snapshot: durable resource saves need an isolated runtime")
     local application, version = options.application, options.version
     assert(type(application) == "string" and #application > 0, "snapshot: the application name must not be empty")
@@ -343,12 +336,19 @@ export function durable(value: any, options: any): string
         error("snapshot: native durable save hooks require an isolated runtime", 0)
     end
 
+    for _, policy in ipairs(options.policies or {}) do
+        assert(
+            type(policy) == "table" and policy.beforeSave == nil,
+            "snapshot: native durable save hooks require an isolated runtime"
+        )
+    end
+
     return saveData({
         format = "nupp.snapshot.durable",
         formatVersion = 1,
         application = application,
         version = version,
-        root = saveData(value),
+        root = save(value, options.policies, nil),
         sections = {}
     })
 end
