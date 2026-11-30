@@ -664,6 +664,13 @@ local function lower(
                     emit("uextend", result, args[1] + 1, nil, nil, "i64", 0, nil)
                     yield nil
                 end
+                case "NativeStackBytes" -> do
+                    local slot = #f.stackBytes + 1
+                    f.stackBytes[slot], f.stackAlign[slot] = args[1], 16
+                    emit("stack_addr", result, nil, nil, nil, "i64", 0, "0")
+                    f.aux[#f.op] = slot
+                    yield nil
+                end
                 case "NativeLocal" -> do
                     local contract = args[1]
                     physical.validateLocal(contract)

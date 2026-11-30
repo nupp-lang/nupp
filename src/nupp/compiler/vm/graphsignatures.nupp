@@ -127,6 +127,8 @@ signatures.NativeLeafCall = "I#"
 
 signatures.NativeLocal = "I#"
 
+signatures.NativeStackBytes = "I#"
+
 signatures.NativeLoad = "Iii#"
 
 signatures.NativeStore = "iia#"
@@ -210,6 +212,7 @@ export const nativeOnly = {
     NativeHelperCall = true,
     NativeLeafCall = true,
     NativeLocal = true,
+    NativeStackBytes = true,
     NativeLoad = true,
     NativeStore = true,
     NativeLayout = true,

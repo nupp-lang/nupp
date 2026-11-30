@@ -206,6 +206,7 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
                 or op == "NativeBorrowPointer"
                 or op == "NativeFieldLoad"
                 or op == "NativeLocal"
+                or op == "NativeStackBytes"
                 or op == "NativeLeafCall" and args[1].physical ~= nil,
                 "unsupported physical value origin"
             )
@@ -590,11 +591,11 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
         end
     elseif op == "NativeLayout" then
         assert(kind == "int64" and type(args[1]) == "string" and args[1]:match("^[%w_%.]+$"), "native ABI layout name")
-    elseif op == "NativePointer" or op == "NativeAddress" then
+    elseif op == "NativePointer" or op == "NativeAddress" or op == "NativeStackBytes" then
         if physicalValues and physicalValues[dst] then
             local descriptor = physicalValues[dst]
             assert(
-                op == "NativePointer"
+                op ~= "NativeAddress"
                 and descriptor.storageType.tag == "voidptr"
                 and #descriptor.ownership == 0
                 and not descriptor.nullable
@@ -602,8 +603,21 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
                 "generic pointer origin cannot establish a pointee"
             )
         end
-        hasKind(args[1], op == "NativePointer" and "uint64" or "voidptr")
-        assert(kind == (op == "NativePointer" and "voidptr" or "uint64"), "native pointer bit conversion kind")
+        if op == "NativeStackBytes" then
+            local size = args[1]
+            assert(
+                g.native.abi == "leaf"
+                and kind == "voidptr"
+                and type(size) == "number"
+                and size % 1 == 0
+                and size > 0
+                and size <= 4096,
+                "invalid native stack scratch extent"
+            )
+        else
+            hasKind(args[1], op == "NativePointer" and "uint64" or "voidptr")
+            assert(kind == (op == "NativePointer" and "voidptr" or "uint64"), "native pointer bit conversion kind")
+        end
     elseif op == "NativeConstant" then
         nativeInteger(args[1], kind)
     elseif op == "NativeBoolean" then

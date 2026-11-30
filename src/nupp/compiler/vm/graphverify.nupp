@@ -345,6 +345,9 @@ local function verifyGraph(g: any, invokeArity: any): nil
                         + contract.layout.alignment
                         - 1
                     assert(localCount <= 64 and localBytes <= 65536, "physical local arena extent exceeds bound")
+                elseif ops[i] == "NativeStackBytes" then
+                    localCount, localBytes = localCount + 1, localBytes + args[1] + 15
+                    assert(localCount <= 64 and localBytes <= 65536, "native stack scratch exceeds arena bound")
                 end
             end
         end

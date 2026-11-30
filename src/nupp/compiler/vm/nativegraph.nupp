@@ -84,6 +84,7 @@ export function intrinsicHazards(name: string): (boolean, boolean)
         or name == "sizeOf"
         or name == "alignmentOf"
         or name == "fieldOffset"
+        or name == "stackBytes"
         or name == "layout"
         or name == "offset"
     then
@@ -1067,6 +1068,18 @@ export function call(ctx: any, n: any, expected: string?): integer?
         need(expected == nil or expected == "int64", "layout offset changes exact kind")
         need(args[1].kind == "string", "literal ABI layout name required")
         return put(n, "NativeLayout", {args[1].token.value or args[1].token.text:sub(2, -2)}, "int64") as integer
+    elseif moduleName == "nupp.runtime.vm.intrinsics" and name == "stackBytes" then
+        signature(n, {"int64"}, "voidptr")
+        need(leaf and (expected == nil or expected == "voidptr"), "stack scratch belongs to a native leaf")
+        need(args[1].kind == "number", "stack scratch size must be literal")
+        local size = tonumber(integerText(args[1]))
+        need(size and size > 0 and size <= 4096, "stack scratch size out of range")
+        local value = put(n, "NativeStackBytes", {size}, "voidptr") as integer
+        if ctx.g.nativePhysical then
+            ctx.g.nativePhysical.values[value] = physical.describe(ctx.g.nativePhysical.context, n.inferredType)
+        end
+
+        return value
     elseif moduleName == "nupp.runtime.vm.intrinsics" and memoryIntrinsics[name] then
         local access = memoryContract(memoryIntrinsics[name], leaf)
         need(not access.write, "native memory write is a statement")
