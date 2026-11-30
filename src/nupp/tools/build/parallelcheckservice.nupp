@@ -51,6 +51,10 @@ local function scanBatch(request: any): any
         local object = request.headersOnly and {path = path} or moduleobject.emit(path, parsed, declared, index)
         object.moduleName = source.name
         object.header, object.sourceHash = declared, contentDigest(text as string)
+        if request.coreRoot ~= nil then
+            local guestbuild = require("nupp.core.guestbuild")
+            object.syntaxRequests = guestbuild.syntaxRequests(request.coreRoot, request.coreVersion, parsed)
+        end
         objects[#objects + 1] = object
         if request.retainParses == true then
             scannedParses[path] = parsed
@@ -81,27 +85,52 @@ local function openContext(init: any): any
         build = init.build == true,
         constSelection = init.constSelection,
         linked = {} as {[string]: boolean},
+        coreProgram = init.coreProgram,
     } as any
     for _, name in ipairs(init.linked or {}) do
         context.linked[name] = true
     end
-    context.session = modules.session(
-        init.root,
-        init.outDir,
-        init.config,
-        init.target,
-        init.state.dependencies,
-        nil,
-        context.nominals,
-        true,
-        function(path): nil
-            local normalized = normalize(path)
-            if context.declared[normalized] and not context.assigned[normalized] then
-                context.checkedOutside = normalized
-                error("parallel worker recursively checked " .. normalized, 0)
-            end
+
+    local function checkGuard(path: string): nil
+        local normalized = normalize(path)
+        if context.declared[normalized] and not context.assigned[normalized] then
+            context.checkedOutside = normalized
+            error("parallel worker recursively checked " .. normalized, 0)
         end
-    )
+    end
+
+    if init.coreProgram ~= nil then
+        local incremental = require("nupp.compiler.project.incremental")
+        local inc = incremental.new(init.root, {
+            cache = true,
+            cacheReadOnly = true,
+            nativeCompilerServices = false,
+            projectNominals = context.nominals,
+            config = init.config,
+            observe = {
+                checking = checkGuard,
+                checked = function(_: string): nil
+                end
+            },
+        })
+        context.session = {inc = inc}
+    else
+        local session = modules.session(
+            init.root,
+            init.outDir,
+            init.config,
+            init.target,
+            init.state.dependencies,
+            nil,
+            context.nominals,
+            true,
+            checkGuard
+        )
+        for _, entry in ipairs(init.staged or {}) do
+            session.stageBundled(entry.name, entry.replaceTypeOnly)
+        end
+        context.session = session
+    end
     for path, parsed in pairs(scannedParses) do
         context.session.inc.rememberParse(path, parsed)
     end
@@ -115,11 +144,80 @@ local function openContext(init: any): any
             end
         end
     end
-    for _, entry in ipairs(init.staged or {}) do
-        context.session.stageBundled(entry.name, entry.replaceTypeOnly)
-    end
 
     return context
+end
+
+-- The checker and lowering share the selected modules' live trees in this lane.
+-- The rest of the link input is represented by module headers and initializer kinds.
+local function lowerCoreGroup(
+    program: any,
+    checked: {[string]: any},
+    records: {[string]: any},
+    dependencies: {[string]: string}
+): any
+    local corepiece = require("nupp.compiler.vm.corepiece")
+    local programgraph = require("nupp.compiler.vm.programgraph")
+    local stubmodules = require("nupp.compiler.vm.stubmodules")
+    local tagged = require("nupp.compiler.vm.taggedprofile")
+    local kinds: {[string]: string} = {}
+    for name, kind in pairs(program.ready) do
+        kinds[name] = kind
+    end
+    for name, kind in pairs(dependencies) do
+        kinds[name] = kind
+    end
+    local inputs: {any} = {}
+    for _, module in ipairs(program.modules) do
+        inputs[#inputs + 1] = checked[module.name] or stubmodules.forModule(module)
+    end
+    local catalog = programgraph.describe(inputs, program.entry)
+    for name, record in pairs(records) do
+        local dynamic = catalog.dynamicModules[name]
+        assert(
+            (dynamic == true) == (program.previous[name].dynamicRequires == true),
+            "computed requires changed for core module " .. name
+        )
+        record.dynamicRequires = dynamic
+    end
+    local built = corepiece.compile(catalog, tagged.forVersion(program.version), kinds)
+    local pieces: {[string]: any} = {}
+    for index, module in ipairs(catalog.modules) do
+        if built[index] ~= nil then
+            pieces[module.name] = built[index]
+        end
+    end
+
+    return pieces
+end
+
+-- Checks that a live tree still fits the retained program before lowering it.
+local function coreRecord(context: any, source: any, module: any): any
+    local guestbuild = require("nupp.core.guestbuild")
+    local keptcatalog = require("nupp.core.keptcatalog")
+    local inc = context.session.inc
+    local program = context.coreProgram
+    local name = module.name
+    local previous = assert(program.previous[name])
+    if context.coreInterface == nil then
+        local checkinputs = require("nupp.compiler.project.checkinputs")
+        local _, interface = checkinputs.readers(inc)
+        context.coreInterface = interface
+    end
+    local reached = guestbuild.retainedRequests(
+        context.root,
+        module,
+        previous.request,
+        program.follow,
+        program.staging,
+        source.syntaxRequests
+    )
+    local record = keptcatalog.moduleRecord(inc, module, previous.request, reached, context.coreInterface(name))
+    if record.source == source.hash and keptcatalog.replaces(inc, previous, record, program.observed[name] or {}) then
+        return record
+    end
+
+    return nil
 end
 
 --- Checks a dependency-ready component in this worker's session.
@@ -196,6 +294,8 @@ local function checkBatch(request: any): any
     -- the function the serial build uses, so they cannot differ from its own.
     local emptySpecializationHash = contentDigest("")
     local records: {[string]: any} = {}
+    local coreSources: {[string]: any} = {}
+    local coreRecords: {[string]: any} = {}
     local codes: {[string]: string} = {}
     local diagnostics: {any} = {}
     local unchecked: {string} = {}
@@ -223,32 +323,50 @@ local function checkBatch(request: any): any
             for _, diagnostic in ipairs(result.diags or {}) do
                 diagnostics[#diagnostics + 1] = diagnostic
             end
-            local compiled = modules.compileChecked({
-                name = name,
-                path = path,
-                sourceHash = sourceHash,
-                checked = result,
-                inc = session.inc,
-                root = context.root,
-                outDir = context.outDir,
-                config = context.config,
-                target = context.target,
-                checkOnly = not context.build,
-                external = path:match("%.d%.nupp$") ~= nil
-                or envMod.isDependencyTypePath(session.inc.env, path) and not context.linked[name],
-                constSelection = context.constSelection,
-                specializationHash = emptySpecializationHash,
-                rewritten = false,
-                authoredLints = nil,
-                aotRefusals = noRefusals,
-                aotKey = noAotKey,
-                compilerRuntime = nil,
-                contentDigest = contentDigest,
-                generating = nil,
-            })
-            records[name] = compiled.record
-            if compiled.code ~= nil and compiled.record.artifactHash ~= nil then
-                codes[name] = compiled.code as string
+            if context.coreProgram ~= nil then
+                local module = {
+                    name = name,
+                    path = path,
+                    parsed = assert(result.result, "a checked tree is required to lower a core module"),
+                    diagnostics = result.diags,
+                }
+                local record = coreRecord(context, source, module)
+                if record == nil then
+                    return {
+                        ok = false,
+                        problem = "checked inputs changed for core module " .. name,
+                        diagnostics = result.diags
+                    }
+                end
+                coreSources[name], coreRecords[name] = module, record
+            else
+                local compiled = modules.compileChecked({
+                    name = name,
+                    path = path,
+                    sourceHash = sourceHash,
+                    checked = result,
+                    inc = session.inc,
+                    root = context.root,
+                    outDir = context.outDir,
+                    config = context.config,
+                    target = context.target,
+                    checkOnly = not context.build,
+                    external = path:match("%.d%.nupp$") ~= nil
+                    or envMod.isDependencyTypePath(session.inc.env, path) and not context.linked[name],
+                    constSelection = context.constSelection,
+                    specializationHash = emptySpecializationHash,
+                    rewritten = false,
+                    authoredLints = nil,
+                    aotRefusals = noRefusals,
+                    aotKey = noAotKey,
+                    compilerRuntime = nil,
+                    contentDigest = contentDigest,
+                    generating = nil,
+                })
+                records[name] = compiled.record
+                if compiled.code ~= nil and compiled.record.artifactHash ~= nil then
+                    codes[name] = compiled.code as string
+                end
             end
             recordMs = recordMs + os.monotonic() - recordStarted
         end
@@ -319,6 +437,12 @@ local function checkBatch(request: any): any
         }
     end
     local encodedAt = os.monotonic()
+    local pieces = nil
+    if context.coreProgram ~= nil then
+        phase("lower")
+        pieces = lowerCoreGroup(context.coreProgram, coreSources, coreRecords, request.coreDependencies)
+    end
+    local loweredAt = os.monotonic()
     phase("done")
 
     local importedCount: integer = 0
@@ -329,6 +453,8 @@ local function checkBatch(request: any): any
     return {
         ok = true,
         modules = records,
+        coreRecords = coreRecords,
+        pieces = pieces,
         codes = codes,
         interface = produced,
         diagnostics = diagnostics,
@@ -344,7 +470,8 @@ local function checkBatch(request: any): any
             recordMs = recordMs,
             interfaceMs = interfaceAt - checkedAt,
             encodeMs = encodedAt - interfaceAt,
-            totalMs = encodedAt - batchStarted,
+            lowerMs = loweredAt - encodedAt,
+            totalMs = loweredAt - batchStarted,
         },
         unchecked = unchecked,
     }

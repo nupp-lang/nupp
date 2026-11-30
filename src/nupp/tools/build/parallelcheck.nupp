@@ -79,6 +79,7 @@ function parallelcheck.run(input: any): (any?, string?)
     local target = input.target or {}
     local root, outDir = input.root as string, input.outDir as string
     local onlyHeaders = input.onlyHeaders == true
+    local coreProgram = input.coreProgram
 
     local function declined(reason: string): (any?, string?)
         report:parallelCounted(serialFacts(reason))
@@ -348,9 +349,9 @@ function parallelcheck.run(input: any): (any?, string?)
 
         return left.path < right.path
     end)
-    local batchFiles = math.min(SCAN_BATCH_FILES, math.ceil(#ordered / jobCount))
     local nextSource: integer = 1
     local scannedBy: {[string]: integer} = {}
+    local scanBatchLimit = math.min(SCAN_BATCH_FILES, math.ceil(#ordered / jobCount))
 
     local function scanWorker(index: integer): nil
         while nextSource <= #ordered do
@@ -361,7 +362,7 @@ function parallelcheck.run(input: any): (any?, string?)
                 batch[#batch + 1] = source
                 bytes += source.bytes as integer
                 nextSource += 1
-            until nextSource > #ordered or #batch >= batchFiles or bytes >= SCAN_BATCH_BYTES
+            until nextSource > #ordered or #batch >= scanBatchLimit or bytes >= SCAN_BATCH_BYTES
             local answer = requestWorker(index, {
                 kind = "scan",
                 sources = batch,
@@ -369,6 +370,8 @@ function parallelcheck.run(input: any): (any?, string?)
                 supportedModules = supportedModules,
                 retainParses = not onlyHeaders,
                 headersOnly = onlyHeaders,
+                coreVersion = coreProgram and coreProgram.version or nil,
+                coreRoot = coreProgram and root or nil,
             })
             if not answer.ok then
                 error(answer.problem or "parallel graph scan failed", 0)
@@ -417,6 +420,7 @@ function parallelcheck.run(input: any): (any?, string?)
         local source = sources[object.path]
         if source ~= nil then
             source.hash = object.sourceHash
+            source.syntaxRequests = object.syntaxRequests
         end
         headers[#headers + 1] = {header = object.header, sourceHash = object.sourceHash}
     end
@@ -547,6 +551,7 @@ function parallelcheck.run(input: any): (any?, string?)
     -- fingerprint for the prerequisites one image names in another.
     local bundleOf: {[integer]: any} = {}
     local bundleByFingerprint: {[string]: any} = {}
+    local initializerKinds: {[string]: string} = {}
 
     local function requestFor(worker: integer, component: integer): any
         local resident = state.resident[worker]
@@ -609,9 +614,24 @@ function parallelcheck.run(input: any): (any?, string?)
         local paths = components[component]
         local checkSources: {any} = {}
         for _, path in ipairs(paths) do
-            checkSources[#checkSources + 1] = {path = path, name = sources[path].name, hash = sources[path].hash}
+            local source = sources[path]
+            checkSources[
+                #checkSources + 1
+            ] = {path = path, name = source.name, hash = source.hash, syntaxRequests = source.syntaxRequests}
         end
         local request = {kind = "check", sources = checkSources, imports = imports,}
+        if coreProgram ~= nil then
+            local kinds: {[string]: string} = {}
+            for dependency in pairs(reached) do
+                if dependency ~= component then
+                    for _, path in ipairs(components[dependency]) do
+                        local name = sources[path].name
+                        kinds[name] = assert(initializerKinds[name], "missing initializer for " .. name)
+                    end
+                end
+            end
+            request.coreDependencies = kinds
+        end
         if not state.initialized[worker] then
             request.init = {
                 root = root,
@@ -630,6 +650,7 @@ function parallelcheck.run(input: any): (any?, string?)
                 build = input.build == true,
                 constSelection = input.constSelection,
                 linked = input.linked,
+                coreProgram = coreProgram,
             }
         end
 
@@ -638,6 +659,8 @@ function parallelcheck.run(input: any): (any?, string?)
 
     local checked: {[string]: any} = {}
     local codes: {[string]: string} = {}
+    local corePieces: {[string]: any} = {}
+    local coreRecords: {[string]: any} = {}
     local completedBundles: integer = 0
 
     local function accept(worker: integer, component: integer, request: any, answer: any): nil
@@ -681,6 +704,24 @@ function parallelcheck.run(input: any): (any?, string?)
         end
         for name, code in pairs(answer.codes or {}) do
             codes[name] = code
+        end
+        if coreProgram ~= nil then
+            local corepiece = require("nupp.compiler.vm.corepiece")
+            for _, source in ipairs(request.sources) do
+                local piece = answer.pieces and answer.pieces[source.name]
+                assert(
+                    piece and piece.module.name == source.name and piece.module.path == source.path,
+                    "the worker returned another module's piece"
+                )
+                corePieces[source.name] = piece
+                coreRecords[
+                    source.name
+                ] = assert(
+                    answer.coreRecords and answer.coreRecords[source.name],
+                    "the worker did not return its module record"
+                )
+                initializerKinds[source.name] = corepiece.initializerResult(piece)
+            end
         end
         local produced = answer.interface
         if produced ~= nil then
@@ -741,7 +782,8 @@ function parallelcheck.run(input: any): (any?, string?)
         return abandon(problem)
     end
     for path, source in pairs(sources) do
-        if checked[source.name] == nil then
+        local produced = coreProgram ~= nil and corePieces[source.name] or checked[source.name]
+        if produced == nil then
             return abandon("parallel check did not return " .. path)
         end
     end
@@ -790,7 +832,13 @@ function parallelcheck.run(input: any): (any?, string?)
     report:parallelCounted({mode = "parallel", workers = jobCount, retries = state.retries, batches = state.batches,})
     report:at("resolve")
 
-    return {records = checked, codes = codes}, nil
+    return {
+        records = checked,
+        codes = codes,
+        corePieces = corePieces,
+        coreRecords = coreRecords,
+        workers = jobCount
+    }, nil
 end
 
 -- Fills the same header store for a build that needs its checked trees locally.

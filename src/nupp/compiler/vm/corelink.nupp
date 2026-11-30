@@ -42,11 +42,6 @@ local function shallow(value: any): any
     return result
 end
 
--- A piece's initializer result kind.
-local function initializer(piece: any): string
-    return piece.signatures[piece.owners[1].signature + 1].result
-end
-
 -- Each piece's owners at their program ids, and each program id's piece and
 -- local id, in order.
 local function placeOwners(pieces: {any}): ({{integer}}, {{integer}})
@@ -126,9 +121,10 @@ local function resolve(pieces: {any}, byName: {[string]: integer}, places: {{int
         -- What it read of another initializer's result still holds.
         for name, kind in pairs(piece.observed) do
             local other = pieces[need(byName[name], "module " .. name .. " is not linked")]
+            local actual = corepiece.initializerResult(other)
             need(
-                initializer(other) == kind,
-                piece.module.name .. " was built reading " .. name .. " as " .. kind .. ", not " .. initializer(other)
+                actual == kind,
+                piece.module.name .. " was built reading " .. name .. " as " .. kind .. ", not " .. actual
             )
         end
         resolved[index] = ids

@@ -864,6 +864,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- The modules held without their checked trees, by name
         -- (nupp.compiler.vm.stubmodules).
         stubs = {},
+        dynamicModules = {},
         -- The modules a require cycle can re-enter, by name.
         cyclic = {}
     }
@@ -878,6 +879,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         sourcePaths[input.path] = true
         if input.stub == true then
             p.stubs[input.name] = true
+            if input.dynamicRequires then
+                p.dynamicModules[input.name], p.dynamicRequires = true, true
+            end
         end
         local parsed = need(input.parsed, "checked parse required")
         need(parsed.root and parsed.symbols and parsed.moduleName == input.name, "checked module identity required")
@@ -2592,9 +2596,10 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             -- function declaration introduces its own checked binding.
             reference(node.base, owner)
         end
-        local loader = node.kind == "call" and node.runtimeLoader == "require" and not graph.dynamicRequire(node)
-        if graph.dynamicRequire(node) then
-            p.dynamicRequires = true
+        local dynamic = graph.dynamicRequire(node)
+        local loader = node.kind == "call" and node.runtimeLoader == "require" and not dynamic
+        if dynamic then
+            p.dynamicModules[owner.scope.name], p.dynamicRequires = true, true
         end
         if loader then
             local scalarImport = p.scalartypes.imports[node]
@@ -2622,7 +2627,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 and type(node.requiredModule) == "string"
             then
                 item.module, item.absent = node.requiredModule, true
-                p.dynamicRequires = true
+                p.dynamicModules[owner.scope.name], p.dynamicRequires = true, true
             end
             p.requires[#p.requires + 1], p.requireByNode[node] = item, item
         end

@@ -376,15 +376,7 @@ function M.stubbedModulesKeepTheirPieces()
     local function stubbed(catalog, index)
         local input = catalog.modules[index]
         local loads, exported = forwardedexports.summary(input)
-        return {
-            name = input.name,
-            path = input.path,
-            stub = true,
-            loads = loads,
-            exported = exported,
-            parsed = {root = stubmodules.root(), symbols = {}, errors = {}, moduleName = input.name},
-            diagnostics = {}
-        }
+        return stubmodules.forModule({name = input.name, path = input.path, loads = loads, exported = exported,})
     end
 
     local function inputs(catalog, stubs)
@@ -417,6 +409,46 @@ function M.stubbedModulesKeepTheirPieces()
         end,
         ""
     )
+end
+
+function M.stubbedComputedImportsKeepTheEntrysRegistry()
+    local stubmodules = require("nupp.compiler.vm.stubmodules")
+    local forwardedexports = require("nupp.compiler.vm.forwardedexports")
+    local entry = "pieces.main"
+    local provider = "pieces.loader"
+    local full = checkedProgram({
+        {
+            name = provider,
+            text = [[
+module pieces.loader
+export function load(name: string): any
+    return require(name)
+end
+]]
+        },
+        {name = entry, text = "module pieces.main\nexport const result = 42\n"},
+    })
+    local profile = tagged.forVersion(8)
+    local built = corepiece.compile(full, profile)
+    local module = full.modules[1]
+    local main = full.modules[2]
+    local loads, exported = forwardedexports.summary(module)
+    test.eq(full.dynamicModules[provider], true)
+    local catalog = program.describe(
+        {
+            stubmodules.forModule({
+                name = module.name,
+                path = module.path,
+                loads = loads,
+                exported = exported,
+                dynamicRequires = full.dynamicModules[provider],
+            }),
+            {name = main.name, path = main.path, parsed = main.parsed, diagnostics = {}},
+        },
+        entry
+    )
+    local partial = corepiece.compile(catalog, profile, {[provider] = corepiece.initializerResult(built[1])})
+    same(corelink.link({built[1], partial[2]}, entry), corelink.link(built, entry))
 end
 
 function M.manualCatalogsDoNotRecordUnverifiableProjects()
@@ -503,6 +535,9 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
         local store = {
             interface = function()
                 return interface
+            end,
+            inputs = function()
+                return ""
             end
         }
         original.checkedProject, original.requests = project, requests
@@ -529,7 +564,12 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
             error(name)
         end
 
-        local reused = assert(keptcatalog.reuse(".", "fixture", 8, project, {"pieces.main"}, step), "reuse a body edit")
+        local function reuse()
+            local kept = keptcatalog.plan(".", "fixture", 8, project, {"pieces.main"})
+            return kept and keptcatalog.reuse(kept, project, step) or nil
+        end
+
+        local reused = assert(reuse(), "reuse a body edit")
         reused.checkedProject = project
         test.eq(#checked, 2, "check only the edited module and its canonical factory")
         test.eq(checked[1], "pieces.alpha")
@@ -553,18 +593,15 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
         project.projectDependencyFingerprint = function()
             return "new"
         end
-        local resolved = assert(
-            keptcatalog.reuse(".", "fixture", 8, project, {"pieces.main"}, step),
-            "recheck changed project answers"
-        )
+        local resolved = assert(reuse(), "recheck changed project answers")
         test.eq(resolved.kept.dirty["pieces.alpha"], true)
         record.modules[1].deps = {}
         record.modules[1].reached = {"new.require"}
-        test.eq(keptcatalog.reuse(".", "fixture", 8, project, {"pieces.main"}, step), nil)
+        test.eq(reuse(), nil)
         record.format = "obsolete"
-        test.eq(keptcatalog.reuse(".", "fixture", 8, project, {"pieces.main"}, step), nil)
+        test.eq(reuse(), nil)
         record = nil
-        test.eq(keptcatalog.reuse(".", "fixture", 8, project, {"pieces.main"}, step), nil)
+        test.eq(reuse(), nil)
     end)
     piecestore.recall, piecestore.remember = recall, remember
     assert(okay, problem)

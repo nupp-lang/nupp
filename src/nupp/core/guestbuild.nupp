@@ -1238,20 +1238,6 @@ local function checkedProject(root: string): any
             nativeCompilerServices = false,
             config = config
         })
-        local jobs = tonumber(os.getenv("NUPP_CORE_BUILD_JOBS") or "") or 1
-        if single and jobs > 1 and os.getenv("NUPP_CORE_CATALOG") == "1" then
-            local parallelcheck = require("nupp.tools.build.parallelcheck")
-            local scanned, why = parallelcheck.scanHeaders(sharedProject, root, jobs)
-            if scanned then
-                progress(
-                    (
-                        "guest sources: %d workers parsed %d files, kept %d headers\n"
-                    ):format(scanned.workers, scanned.headers, scanned.cached)
-                )
-            elseif why ~= nil then
-                progress("guest source scan: ", why, "\n")
-            end
-        end
     end
 
     return sharedProject
@@ -1349,14 +1335,238 @@ local function projectChunkname(root: any, path: string): string
     return "@" .. absolute
 end
 
+-- Runtime modules selected from syntax before the checker rewrites the tree.
+export function syntaxRequests(root: string, version: integer, parsed: any): {string}
+    local graph = require("nupp.compiler.vm.graph")
+    local reached: {string} = {}
+    if graph.mayTakeLibraryValue(parsed.root, version >= 8) then
+        reached[#reached + 1] = root .. "/src/nupp/runtime/libraryvalues"
+    end
+    if graph.mayUseIo(parsed.root) then
+        reached[#reached + 1] = "src/nupp/runtime/luaio"
+    end
+    if readsos(parsed.root) then
+        reached[#reached + 1] = "src/nupp/runtime/luaos"
+    end
+    if readswarn(parsed.source) then
+        reached[#reached + 1] = "src/nupp/runtime/luawarn"
+    end
+    if readsload(parsed.root) then
+        reached[#reached + 1] = "src/nupp/runtime/luaload"
+    end
+
+    return reached
+end
+
+-- Requests made by the checked program plus those found in its source syntax.
+local function moduleRequests(
+    root: string,
+    parsed: any,
+    source: string,
+    follow: boolean,
+    staging: boolean,
+    syntax: {string},
+    projectEntry: ProjectEntry?,
+    projectNames: {[string]: string}
+): {string}
+    local reached: {string} = {}
+
+    local function reach(request: string): nil
+        reached[#reached + 1] = request
+    end
+
+    local graph: any = require("nupp.compiler.vm.graph")
+    local required, dynamic = requiredmodules(parsed.root or parsed, source, follow)
+    for _, name in ipairs(required) do
+        local sourcePath: string? = nil
+        if projectEntry ~= nil and graph.coremodule(name) == name then
+            sourcePath = projectEntry.inc.modulePath(name)
+            if sourcePath ~= nil and (sourcePath as string):match("%.d%.nupp$") then
+                sourcePath = nil
+            end
+            -- A rock's bundled module is carried as the program's
+            -- own, as a VM bundle carries it, under the name its
+            -- require finds it by.
+            if sourcePath == nil and projectEntry.rocks ~= nil then
+                sourcePath = projectEntry.rocks[name]
+            end
+        end
+        if sourcePath ~= nil then
+            local path = require("nupp.compiler.fs").absolute(sourcePath as string)
+            projectNames[path] = name
+            reach(path)
+        else
+            local library = librarypath(root, name)
+            if library and (not dynamic[name] or portable(root, library)) then
+                reach(library)
+            elseif library == nil and staging and not dynamic[name] then
+                -- A declared program's own modules are staged beside it.
+                local staged = root .. "/" .. PROGRAM_STAGE .. "/" .. name:gsub("%.", "/")
+                if contents(staged .. NUPP_SUFFIX) ~= nil then
+                    reach(staged)
+                end
+            end
+        end
+    end
+    for _, request in ipairs(syntax) do
+        reach(request)
+    end
+
+    return reached
+end
+
+-- A worker checks a retained request using the same rules as catalog discovery.
+export function retainedRequests(
+    root: string,
+    module: any,
+    request: string,
+    follow: boolean,
+    staging: boolean,
+    syntax: {string}
+): {string}
+    return moduleRequests(
+        root,
+        module.parsed,
+        module.parsed.source,
+        follow or libraryModule(request),
+        staging,
+        syntax,
+        nil,
+        {}
+    )
+end
+
+-- Relinks a retained program using newly checked pieces returned by workers.
+local function compileRetained(
+    root: string,
+    caseName: string,
+    version: integer,
+    project: any,
+    kept: any,
+    jobs: number,
+    follow: boolean,
+    staging: boolean
+): any
+    local record = kept.record
+    local cyclic: {[string]: boolean} = {}
+    for _, name in ipairs(record.cyclic) do
+        cyclic[name] = true
+    end
+    local queue: {any} = {}
+    local previous: {[string]: any} = {}
+    local modules: {any} = {}
+    for index, entry in ipairs(record.modules) do
+        modules[
+            index
+        ] = {
+            name = entry.name,
+            path = entry.path,
+            loads = entry.loads,
+            exported = entry.exported,
+            dynamicRequires = entry.dynamicRequires,
+        }
+        if kept.dirty[entry.name] then
+            if entry.path:sub(-5) ~= NUPP_SUFFIX then
+                return nil
+            end
+            queue[#queue + 1] = {name = entry.name, path = entry.path}
+            previous[entry.name] = entry
+        end
+    end
+    if #queue < 2 then
+        return nil
+    end
+    local store = piecestore.open(root, {modules = modules, entry = #modules - 1, cyclic = cyclic}, nil)
+    if store == nil then
+        return nil
+    end
+    local pieces: {any} = {}
+    local ready: {[string]: string} = {}
+    for index, entry in ipairs(record.modules) do
+        if not kept.dirty[entry.name] then
+            local piece = store.lookup(entry.key)
+            if piece == nil then
+                store.close()
+
+                return nil
+            end
+            pieces[index], ready[entry.name] = piece, corepiece.initializerResult(piece)
+        end
+    end
+    local entry = modules[#modules].name
+    local parallelcheck = require("nupp.tools.build.parallelcheck")
+    local outDir = project.env.config.build.outDir
+    local report = require("nupp.tools.build.progress").new("never")
+    local result, why = parallelcheck.run({
+        root = root,
+        outDir = outDir,
+        config = project.env.config,
+        inc = project,
+        state = {},
+        reporter = report,
+        queue = queue,
+        jobs = jobs,
+        coreProgram = {
+            version = version,
+            modules = modules,
+            entry = entry,
+            ready = ready,
+            previous = previous,
+            observed = keptcatalog.observedFacts(kept),
+            follow = follow,
+            staging = staging,
+        },
+    })
+    store.close()
+    if result == nil then
+        progress("guest module workers: ", tostring(why), "\n")
+
+        return nil
+    end
+    for index, module in ipairs(modules) do
+        if kept.dirty[module.name] then
+            pieces[index] = result.corePieces[module.name]
+        end
+    end
+    local ok, linked = pcall(corelink.link, pieces, entry)
+    if not ok then
+        progress("guest module workers: ", tostring(linked), "\n")
+
+        return nil
+    end
+    keptcatalog.replace(root, caseName, version, kept, store, pieces, result.coreRecords)
+    progress(
+        (
+            "guest module workers: %s checked and lowered %d of %d modules with %d workers\n"
+        ):format(caseName, #queue, #modules, result.workers)
+    )
+
+    return linked
+end
+
+local function scanProject(project: any, root: string, jobs: number): nil
+    local parallelcheck = require("nupp.tools.build.parallelcheck")
+    local scanned, why = parallelcheck.scanHeaders(project, root, jobs)
+    if scanned then
+        progress(
+            (
+                "guest sources: %d workers parsed %d files, kept %d headers\n"
+            ):format(scanned.workers, scanned.headers, scanned.cached)
+        )
+    elseif why ~= nil then
+        progress("guest source scan: ", why, "\n")
+    end
+end
+
 -- The checked program catalog for a case: its entry after every module it carries.
 local function programCatalog(
     caseName: string,
     fixture: string,
     version: integer,
     fresh: boolean?,
-    projectEntry: ProjectEntry?
-): any
+    projectEntry: ProjectEntry?,
+    compileJobs: number?
+): (any, any?)
     local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
     local names = {fixture}
     -- A case's other modules come first, so the modules it requires precede it.
@@ -1460,12 +1670,6 @@ local function programCatalog(
     -- The module request `name` names, checked: its catalog input, and the
     -- requests for the modules it carries, in the order it names them.
     local function step(name: string, recorded: any?): (any, {string})
-        local reached: {string} = {}
-
-        local function reach(request: string): nil
-            reached[#reached + 1] = request
-        end
-
         local path = modulePath(root, name)
         -- A kept library's request and source were validated at this path.
         -- Its current checked tree is still needed for lowering and can see
@@ -1493,25 +1697,7 @@ local function programCatalog(
             named = (name:match("src/(.*)$") as string):gsub("%.lua$", ""):gsub("/init$", ""):gsub("/", ".")
         end
         local declared = assert(named, "guest module declaration required: " .. name)
-        local runtimeRequests: {string} = {}
-        local graph: any = require("nupp.compiler.vm.graph")
-        if not useRequests then
-            -- Keep the source-level library reads before checking annotates the tree.
-            local unchecked = parsed.root
-            if graph.mayTakeLibraryValue(unchecked, version >= 8) then
-                runtimeRequests[#runtimeRequests + 1] = root .. "/src/nupp/runtime/libraryvalues"
-            end
-            for _, carries in ipairs({
-                {graph.mayUseIo(unchecked), "src/nupp/runtime/luaio"},
-                {readsos(unchecked), "src/nupp/runtime/luaos"},
-                {readswarn(source), "src/nupp/runtime/luawarn"},
-                {readsload(unchecked), "src/nupp/runtime/luaload"}
-            }) do
-                if carries[1] then
-                    runtimeRequests[#runtimeRequests + 1] = carries[2] as string
-                end
-            end
-        end
+        local syntax = useRequests and {} or syntaxRequests(root, version, parsed)
         local diagnostics
         -- A library module is checked in the shared project even for a
         -- program of one fixture, which reaches it only now: an environment
@@ -1566,48 +1752,17 @@ local function programCatalog(
                 path
             )
         end
-        do
-            -- Checked value dependencies are mandatory in every profile. Only
-            -- Carried libraries retain their declared and literal dynamic
-            -- dependencies. The case flag controls discovery in fixture code.
-            local required, dynamic = requiredmodules(parsed.root or parsed, source, follow or libraryModule(name))
-            for _, name in ipairs(required) do
-                local sourcePath: string? = nil
-                if projectEntry ~= nil and graph.coremodule(name) == name then
-                    sourcePath = projectEntry.inc.modulePath(name)
-                    if sourcePath ~= nil and (sourcePath as string):match("%.d%.nupp$") then
-                        sourcePath = nil
-                    end
-                    -- A rock's bundled module is carried as the program's
-                    -- own, as a VM bundle carries it, under the name its
-                    -- require finds it by.
-                    if sourcePath == nil and projectEntry.rocks ~= nil then
-                        sourcePath = projectEntry.rocks[name]
-                    end
-                end
-                if sourcePath ~= nil then
-                    local path = require("nupp.compiler.fs").absolute(sourcePath as string)
-                    projectNames[path] = name
-                    reach(path)
-                else
-                    local library = librarypath(root, name)
-                    if library and (not dynamic[name] or portable(root, library)) then
-                        reach(library)
-                    elseif library == nil and staging and not dynamic[name] then
-                        -- A declared program's own modules are staged beside it.
-                        local staged = root .. "/" .. PROGRAM_STAGE .. "/" .. name:gsub("%.", "/")
-                        if contents(staged .. NUPP_SUFFIX) ~= nil then
-                            reach(staged)
-                        end
-                    end
-                end
-            end
-        end
-        for _, runtimeModule in ipairs(runtimeRequests) do
-            reach(runtimeModule)
-        end
 
-        return module, reached
+        return module, moduleRequests(
+            root,
+            parsed,
+            source,
+            follow or libraryModule(name),
+            staging,
+            syntax,
+            projectEntry,
+            projectNames
+        )
     end
 
     -- Every module the program carries, checked in the order requests reach
@@ -1670,9 +1825,23 @@ local function programCatalog(
     local describing = os.clock()
     local catalog: any = nil
     if projectEntry == nil and project ~= nil and version >= 8 and not fresh then
-        catalog = keptcatalog.reuse(root, caseName, version, project, names, step)
+        local kept = keptcatalog.plan(root, caseName, version, project, names)
+        if kept ~= nil then
+            if compileJobs ~= nil and version == corepiece.VERSION and os.getenv("NUPP_GUEST_PIECES") ~= "compare" then
+                local linked = compileRetained(root, caseName, version, project, kept, compileJobs, follow, staging)
+                if linked ~= nil then
+                    project.persist()
+
+                    return nil, linked
+                end
+            end
+            catalog = keptcatalog.reuse(kept, project, step)
+        end
     end
     if catalog == nil then
+        if project ~= nil and compileJobs ~= nil then
+            scanProject(project, root, compileJobs)
+        end
         local modules, requests = discover()
         local described: any = programgraph.describe(modules, modules[#modules].name)
         described.requests = requests
@@ -1711,7 +1880,7 @@ local function programCatalog(
     -- A fixture exports `result`, which is what its program answers.
     catalog.entryExport = "result"
 
-    return catalog
+    return catalog, nil
 end
 
 local function profileFor(version: integer): any
@@ -1828,7 +1997,12 @@ local function compileProgram(
     projectEntry: ProjectEntry?
 ): any
     local began = os.clock()
-    local catalog = programCatalog(caseName, fixture, version, fresh, projectEntry)
+    local jobs = tonumber(os.getenv("NUPP_CORE_BUILD_JOBS") or "") or 1
+    local compileJobs = single and jobs > 1 and os.getenv("NUPP_CORE_CATALOG") == "1" and jobs or nil
+    local catalog, workerExecutable = programCatalog(caseName, fixture, version, fresh, projectEntry, compileJobs)
+    if workerExecutable ~= nil then
+        return workerExecutable
+    end
     local described = os.clock()
     timings["compile catalog"] = (timings["compile catalog"] or 0) + described - began
     memory("catalog")

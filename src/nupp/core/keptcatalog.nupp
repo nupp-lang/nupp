@@ -28,7 +28,7 @@ local forwardedexports = require("nupp.compiler.vm.forwardedexports")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 
 -- Bumped when a record's shape or meaning changes.
-const FORMAT = "guest-catalog/1"
+const FORMAT = "guest-catalog/3"
 -- The project answers that are another module's callable facts: they hold
 -- while that module is clean, and are read again once it is checked.
 const FACTS: {[string]: boolean} = {moduleCallGuarantees = true, moduleCallGuarantee = true, moduleCallableFact = true}
@@ -99,32 +99,8 @@ local function clean(project: any, entry: any): boolean
     return true
 end
 
--- The stub standing for recorded module `entry`.
-local function stub(entry: any): any
-    return {
-        name = entry.name,
-        path = entry.path,
-        stub = true,
-        loads = entry.loads,
-        exported = entry.exported,
-        parsed = {root = stubmodules.root(), symbols = {}, errors = {}, moduleName = entry.name},
-        diagnostics = {}
-    }
-end
-
--- The catalog of `case` at profile `version`, checked in `project`, from the
--- record its last build kept, or nil when it cannot be reused: `names` are the
--- requests the program opens with and `step` checks one, answering its
--- catalog input and the requests it makes. A clean module's record can
--- supply its requests while `step` still builds the current checked tree.
-export function reuse(
-    root: string,
-    case: string,
-    version: integer,
-    project: any,
-    names: {string},
-    step: function(string, any?): (any, {string})
-): any
+-- A kept catalog and the modules whose recorded inputs changed.
+export function plan(root: string, case: string, version: integer, project: any, names: {string}): any
     local record = piecestore.recall(root, recordName(case, version))
     if type(record) ~= "table" or record.format ~= FORMAT or type(record.modules) ~= "table" then
         return refuse("no record")
@@ -144,6 +120,14 @@ export function reuse(
             dirty[entry.name] = true
         end
     end
+
+    return {record = record, dirty = dirty, byName = byName}
+end
+
+-- The catalog of `kept` checked in `project`. `step` checks a request and
+-- answers the module's catalog input and the requests it now makes.
+export function reuse(kept: any, project: any, step: function(string, any?): (any, {string})): any
+    local record, dirty, byName = kept.record, kept.dirty, kept.byName
     -- What is checked: the dirty modules and the program modules their checks
     -- read, closed under what those read, as recorded or as checked now.
     local checked: {[string]: any}, wanted: {[string]: boolean} = {}, {}
@@ -187,7 +171,7 @@ export function reuse(
         end
         local inputs: {any} = {}
         for index, entry in ipairs(record.modules) do
-            inputs[index] = checked[entry.name] or stub(entry)
+            inputs[index] = checked[entry.name] or stubmodules.forModule(entry)
             requests[entry.name] = requests[entry.name] or {request = entry.request, reached = entry.reached}
         end
         local ok, catalog = pcall(programgraph.describe, inputs, inputs[#inputs].name)
@@ -214,31 +198,117 @@ export function reuse(
     end
 end
 
+-- The callable facts that users of dirty modules need to hold after checking.
+export function observedFacts(kept: any): {[string]: {any}}
+    local observed: {[string]: {any}} = {}
+
+    local function gather(entries: any): nil
+        for _, entry in pairs(entries) do
+            for _, dependency in ipairs(entry.deps) do
+                local module = FACTS[dependency.name] and factModule(dependency.key)
+                if module and kept.dirty[module] then
+                    local facts = observed[module] or {} as {any}
+                    facts[#facts + 1] = dependency
+                    observed[module] = facts
+                end
+            end
+        end
+    end
+
+    gather(kept.record.modules)
+    gather(kept.record.outside)
+
+    return observed
+end
+
+-- Whether another module may retain the callable answers it observed here.
+local function sameFacts(project: any, facts: {any}): boolean
+    for _, dependency in ipairs(facts) do
+        if project.projectDependencyFingerprint(dependency.name, dependency.key) ~= dependency.fingerprint then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- The checked inputs of one live module, shared by both build modes.
+export function moduleRecord(project: any, module: any, request: string, reached: {string}, interface: string): any
+    local loads, exported = forwardedexports.summary(module)
+
+    return {
+        name = module.name,
+        path = module.path,
+        request = request,
+        reached = reached,
+        loads = loads,
+        exported = exported,
+        source = sourceOf(project, module.path),
+        reads = project.moduleReads(module.path),
+        deps = project.projectDependencies(module.path),
+        externals = project.externalInputs(module.path),
+        interface = interface,
+    }
+end
+
+-- A worker may replace a module while the retained parts of its catalog
+-- still stand. A change to program discovery or its semantic inputs goes
+-- through the ordinary whole-program build.
+export function replaces(project: any, before: any, after: any, observed: {any}): boolean
+    return after.name == before.name
+        and after.path == before.path
+        and after.interface == before.interface
+        and after.exported == before.exported
+        and same(after.reached, before.reached)
+        and same(after.reads, before.reads)
+        and same(after.loads, before.loads)
+        and sameFacts(project, observed)
+end
+
+-- Publishes the worker changes only after the pieces have linked and been kept.
+export function replace(
+    root: string,
+    case: string,
+    version: integer,
+    kept: any,
+    store: any,
+    pieces: any,
+    records: any
+): nil
+    local record = kept.record
+    local modules: {any} = {}
+    for index, previous in ipairs(record.modules) do
+        local updated = records[previous.name]
+        if updated ~= nil then
+            updated.inputs = previous.inputs
+            updated.key = store.keyFor(updated, updated.source, updated.inputs, updated.deps, updated.externals)
+            if not store.keep(updated.key, pieces[index]) then
+                return
+            end
+        end
+        modules[index] = updated or previous
+    end
+    record.modules = modules
+    piecestore.remember(root, recordName(case, version), record)
+end
+
 -- Whether what the dirty modules of reused catalog `p` answer now is what the
 -- record holds: each one's interface digest (from piece store `store`), and
 -- each callable fact of one that another module observed.
 export function unchanged(p: any, store: any): boolean
     local kept = p.kept
     local project = p.checkedProject
-    local observers: {any} = {}
     for _, entry in ipairs(kept.record.modules) do
         if kept.dirty[entry.name] and store.interface(entry.name) ~= entry.interface then
             return refuse(entry.name .. "'s interface changed") ~= nil
         end
-        observers[#observers + 1] = entry
+        if (p.dynamicModules[entry.name] == true) ~= (entry.dynamicRequires == true) then
+            return refuse(entry.name .. "'s computed requires changed") ~= nil
+        end
     end
-    for _, entry in pairs(kept.record.outside) do
-        observers[#observers + 1] = entry
-    end
-    for _, entry in ipairs(observers) do
-        for _, dependency in ipairs(entry.deps) do
-            local module = FACTS[dependency.name] and factModule(dependency.key)
-            if module
-                and kept.dirty[module as string]
-                and project.projectDependencyFingerprint(dependency.name, dependency.key) ~= dependency.fingerprint
-            then
-                return refuse("a callable fact of " .. (module as string) .. " changed") ~= nil
-            end
+    for module, facts in pairs(observedFacts(kept)) do
+        if not sameFacts(project, facts) then
+            return refuse("a callable fact of " .. (module as string) .. " changed") ~= nil
         end
     end
 
@@ -278,22 +348,11 @@ export function remember(root: string, case: string, version: integer, p: any, s
         if p.stubs[module.name] then
             entry = kept.record.modules[index]
         elseif keys[index] ~= nil then
-            local loads, exported = forwardedexports.summary(module)
             local requested = p.requests[module.name]
-            entry = {
-                name = module.name,
-                path = module.path,
-                request = requested.request,
-                reached = requested.reached,
-                loads = loads,
-                exported = exported,
-                source = sourceOf(project, module.path),
-                reads = project.moduleReads(module.path),
-                deps = project.projectDependencies(module.path),
-                externals = project.externalInputs(module.path),
-                interface = store.interface(module.name),
-                key = keys[index]
-            }
+            entry = moduleRecord(project, module, requested.request, requested.reached, store.interface(module.name))
+            entry.inputs = store.inputs(index)
+            entry.key = keys[index]
+            entry.dynamicRequires = p.dynamicModules[module.name]
             for _, read in ipairs(entry.reads) do
                 pending[#pending + 1] = read
             end

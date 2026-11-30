@@ -367,29 +367,39 @@ export function finishReady(state: any, waiting: {integer}, finished: function(i
     return still
 end
 
+-- The result kind a completed piece publishes to its dependents.
+export function initializerResult(piece: any): string
+    return piece.signatures[piece.owners[1].signature + 1].result
+end
+
 -- Takes `piece`, kept from an earlier build, as the `index`th module's: what the
 -- modules after it read of it. It takes no part in starting or finishing.
 export function adopt(state: any, index: integer, piece: any): nil
     local module = state.catalog.modules[index]
     need(piece.module.name == module.name and piece.module.path == module.path, "kept piece is another module's")
-    state.results[module.name] = piece.signatures[piece.owners[1].signature + 1].result
+    state.results[module.name] = initializerResult(piece)
 end
 
 -- Every module of checked catalog `p` as a piece, in program order. Each is
 -- finished as soon as it is `ready`, so what is held at once is the pieces
 -- waiting on a module later in the program, not every module's lowering.
-export function compile(p: any, profile: any): {any}
+export function compile(p: any, profile: any, dependencies: {[string]: string}?): {any}
     local state = program(p, profile)
     local pieces: {any} = {}
     local waiting: {integer} = {}
-    for index in ipairs(p.modules) do
-        start(state, index)
-        waiting[#waiting + 1] = index
+    for index, module in ipairs(p.modules) do
+        if dependencies ~= nil and p.stubs[module.name] then
+            state.results[module.name] = dependencies[module.name]
+        else
+            start(state, index)
+            waiting[#waiting + 1] = index
+        end
         waiting = finishReady(state, waiting, function(at: integer, piece: any): nil
             pieces[at] = piece
         end)
     end
     for _, index in ipairs(waiting) do
+        need(dependencies == nil or ready(state, index), "a worker's initializer dependency is unavailable")
         pieces[index] = finish(state, index)
     end
 

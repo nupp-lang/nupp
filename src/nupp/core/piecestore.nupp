@@ -212,17 +212,17 @@ local function storeOf(root: string, made: string, p: any, project: any?): any
     -- The entries this build reused, marked used together when it closes.
     local used: {string} = {}
 
-    -- The key of the `index`th module's piece, whose check read `source`.
-    local function keyOf(module: any, source: string): string
-        local parts = {program, module.name, module.path, contentDigest(source)}
-        if project ~= nil then
-            parts[#parts + 1] = (closure as function(string): string)(module.path)
-            for _, dependency in ipairs(project.projectDependencies(module.path)) do
+    -- The key of a piece whose checked inputs are already known.
+    function store.keyFor(module: any, source: string, reads: string?, deps: {any}?, externals: {any}?): string
+        local parts = {program, module.name, module.path, source}
+        if reads ~= nil then
+            parts[#parts + 1] = reads
+            for _, dependency in ipairs(deps or {}) do
                 parts[
                     #parts + 1
                 ] = dependency.name .. "\1" .. tostring(dependency.key) .. "\1" .. dependency.fingerprint
             end
-            for _, input in ipairs(project.externalInputs(module.path)) do
+            for _, input in ipairs(externals or {}) do
                 parts[#parts + 1] = input.path .. "\1" .. input.fingerprint
             end
         end
@@ -237,11 +237,34 @@ local function storeOf(root: string, made: string, p: any, project: any?): any
 
     -- The key of the `index`th module's piece, or nil when the source its
     -- check read cannot be read back.
+    local inputs: {[integer]: string} = {}
+    function store.inputs(index: integer): string
+        local checked = inputs[index]
+        if checked == nil then
+            checked = (closure as function(string): string)(p.modules[index].path)
+            inputs[index] = checked
+        end
+
+        return checked
+    end
+
     function store.key(index: integer): string?
         local module = p.modules[index]
         local source = project ~= nil and project.fileText(module.path) or fs.readFile(module.path)
+        if source == nil then
+            return nil
+        end
+        if project == nil then
+            return store.keyFor(module, contentDigest(source))
+        end
 
-        return source and keyOf(module, source as string) or nil
+        return store.keyFor(
+            module,
+            contentDigest(source),
+            store.inputs(index),
+            project.projectDependencies(module.path),
+            project.externalInputs(module.path)
+        )
     end
 
     -- The digest of module `name`'s interface as checked in the project.

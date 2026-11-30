@@ -17,6 +17,20 @@ export function root(): any
     return {kind = "chunk", blocks = {}}
 end
 
+-- The part of a module's catalog entry that a different piece can read.
+export function forModule(module: any): any
+    return {
+        name = module.name,
+        path = module.path,
+        stub = true,
+        loads = module.loads,
+        exported = module.exported,
+        dynamicRequires = module.dynamicRequires,
+        parsed = {root = root(), symbols = {}, errors = {}, moduleName = module.name},
+        diagnostics = {},
+    }
+end
+
 -- Refuses unless module `name` of catalog `p` has its checked tree.
 export function demand(p: any, name: string): nil
     if p.stubs ~= nil and p.stubs[name] then
