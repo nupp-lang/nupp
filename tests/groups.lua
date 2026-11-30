@@ -681,6 +681,7 @@ stdlib/serde/contract/protocol
 stdlib/serde/json
 stdlib/serde/xml
 stdlib/serde/yaml
+stdlib/snapshot
 stdlib/sqlite
 stdlib/string
 stdlib/table
