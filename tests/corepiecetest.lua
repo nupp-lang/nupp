@@ -628,6 +628,7 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
         local texts, paths, reads, requests = {}, {}, {}, {}
         local sourceTexts = {}
         local bundledName = "pieces.bundled"
+        local absentName = "pieces.localAlias"
         local types = require("nupp.compiler.types")
         local bundledType = types.number
         for _, source in ipairs(sources()) do
@@ -664,7 +665,13 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
             moduleReads = function(path)
                 return reads[path] or {}
             end,
-            projectDependencies = function()
+            projectDependencies = function(path)
+                if path == paths["pieces.beta"] then
+                    return {
+                        {name = "moduleCallableFact", key = absentName .. "\0compute\0result", fingerprint = "absent"}
+                    }
+                end
+
                 return {}
             end,
             externalInputs = function()
@@ -695,6 +702,8 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
         assert(record and #record.modules == #original.modules, "kept record contains every module")
         test.eq(record.outside[bundledName].path, nil)
         test.eq(record.outside[bundledName].interface, bundled(bundledName))
+        test.eq(record.outside[absentName].path, nil, "callable lookup resolved to no module")
+        test.eq(record.outside[absentName].interface, nil)
         for index, entry in ipairs(record.modules) do
             test.eq(entry.initializerResult, corepiece.initializerResult(pieces[index]))
             local names = {}
@@ -749,6 +758,12 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
         bundledType = types.boolean
         test.eq(reuse(), nil, "a different bundled type invalidates its readers")
         bundledType = types.number
+        paths[absentName] = "=pieces.localAlias.nupp"
+        test.eq(reuse(), nil, "a new source can change a previously absent callable answer")
+        paths[absentName] = nil
+        project.env.bundled[absentName] = {}
+        test.eq(reuse(), nil, "a new bundled module can change a previously absent callable answer")
+        project.env.bundled[absentName] = nil
         record.modules[1].deps = {{name = "modulePath", key = "other", fingerprint = "old"}}
         project.projectDependencyFingerprint = function()
             return "new"

@@ -31,7 +31,7 @@ local corepiece = require("nupp.compiler.vm.corepiece")
 local checkinputs = require("nupp.compiler.project.checkinputs")
 
 -- Bumped when a record's shape or meaning changes.
-const FORMAT = "guest-catalog/8"
+const FORMAT = "guest-catalog/9"
 -- The project answers that are another module's callable facts: they hold
 -- while that module is clean, and are read again once it is checked.
 const FACTS: {[string]: boolean} = {moduleCallGuarantees = true, moduleCallGuarantee = true, moduleCallableFact = true}
@@ -136,12 +136,18 @@ export function plan(root: string, case: string, version: integer, project: any,
             return refuse(name .. ", which the program does not carry, changed")
         end
         if entry.path == nil then
-            if bundledInterface == nil then
-                local _, interface = checkinputs.readers(project)
-                bundledInterface = interface
+            local bundled = isBundled(project, name)
+            if bundled ~= (entry.interface ~= nil) then
+                return refuse(name .. "'s bundled availability changed")
             end
-            if not isBundled(project, name) or bundledInterface(name) ~= entry.interface then
-                return refuse(name .. "'s bundled interface changed")
+            if bundled then
+                if bundledInterface == nil then
+                    local _, interface = checkinputs.readers(project)
+                    bundledInterface = interface
+                end
+                if bundledInterface(name) ~= entry.interface then
+                    return refuse(name .. "'s bundled interface changed")
+                end
             end
         elseif not clean(project, entry, answers) then
             return refuse(name .. ", which the program does not carry, changed")
@@ -559,6 +565,11 @@ export function remember(
         outside[name] = entry
     end
     local pending: {string} = {}
+
+    local function enqueue(name: string): nil
+        pending[#pending + 1] = name
+    end
+
     for index, module in ipairs(p.modules) do
         local entry: any = nil
         if p.stubs[module.name] then
@@ -575,9 +586,7 @@ export function remember(
             -- such as a record's factory, that the checker never imported.
             entry.initializers = sorted(pieces[index].observed)
             entry.initializerResult = corepiece.initializerResult(pieces[index])
-            for _, read in ipairs(entry.reads) do
-                pending[#pending + 1] = read
-            end
+            inputModules(entry, enqueue)
         end
         if entry == nil then
             return
@@ -590,23 +599,21 @@ export function remember(
         if not carried[read] and outside[read] == nil then
             local path = project.modulePath(read)
             if path ~= nil then
-                local reads = project.moduleReads(path)
-                outside[
-                    read
-                ] = {
+                local entry = {
                     name = read,
                     path = path,
                     source = sourceOf(project, path),
-                    reads = reads,
+                    reads = project.moduleReads(path),
                     deps = project.projectDependencies(path),
                     externals = project.externalInputs(path),
                     interfaceKey = store.interfaceKey(read),
                 }
-                for _, further in ipairs(reads) do
-                    pending[#pending + 1] = further
-                end
-            elseif isBundled(project, read) then
-                outside[read] = {name = read, interface = store.interface(read), reads = {}, deps = {}}
+                outside[read] = entry
+                inputModules(entry, enqueue)
+            else
+                -- A callable lookup can name a local binding that has no module.
+                local interface = isBundled(project, read) and store.interface(read) or nil
+                outside[read] = {name = read, interface = interface, reads = {}, deps = {}}
             end
         end
     end
