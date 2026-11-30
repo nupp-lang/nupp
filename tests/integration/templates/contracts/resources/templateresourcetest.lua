@@ -27,7 +27,11 @@ function M.everyBuiltInTemplateFileIsStagedByTheManifest()
     -- browser leaves a `.DS_Store`. All of it is ignored by the repository and is
     -- nobody's template source, so the listing is what the repository would take:
     -- tracked files, and untracked ones the ignore rules do not exclude.
-    local _, listing = shell("cd '" .. ROOT .. "' && git ls-files --cached --others --exclude-standard templates")
+    -- A captured listing must reach EOF even when the host enables Git's
+    -- background file monitor.
+    local _, listing = shell(
+        "cd '" .. ROOT .. "' && git -c core.fsmonitor=false ls-files --cached --others --exclude-standard templates"
+    )
     local missing = {}
     for relative in listing:gmatch("[^\n]+") do
         if not staged[relative] then
