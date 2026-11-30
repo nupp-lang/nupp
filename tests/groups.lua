@@ -492,9 +492,6 @@ local repositoryInputs = {
     "templates",
     "native",
     "runtime",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
     "bench/serde-spike/contracts",
 }
 local commands = {
