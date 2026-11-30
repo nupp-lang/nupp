@@ -11,10 +11,11 @@ win64_mode=
 for argument in "$@"; do
     case "$argument" in
         --sanitize) sanitize=1 ;;
+        --thread-sanitize) sanitize=thread ;;
         --test) test=1 ;;
         --c-runtime=*) c_runtime=${argument#--c-runtime=} ;;
         --win64-contracts | --win64-http-link) win64_mode=$argument ;;
-        *) printf 'usage: scripts/core-bridge [--sanitize] [--test] [--c-runtime=DIR] | --win64-contracts | --win64-http-link\n' >&2; exit 2 ;;
+        *) printf 'usage: scripts/core-bridge [--sanitize|--thread-sanitize] [--test] [--c-runtime=DIR] | --win64-contracts | --win64-http-link\n' >&2; exit 2 ;;
     esac
 done
 defaults=
@@ -23,11 +24,23 @@ if [ "$sanitize" = 1 ]; then
     OUT=${NUPP_CORE_BRIDGE_DIR:-"$ROOT/build/c-core-bridge-sanitize"}
     defaults="$ROOT/native/corebridge/sanitize.c"
     flags="$flags -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+elif [ "$sanitize" = thread ]; then
+    OUT=${NUPP_CORE_BRIDGE_DIR:-"$ROOT/build/c-core-bridge-tsan"}
+    flags="$flags -fsanitize=thread -fno-omit-frame-pointer"
+    # The protection contracts deliberately fault and check the signal.
+    TSAN_OPTIONS="handle_segv=0:handle_sigbus=0${TSAN_OPTIONS:+:$TSAN_OPTIONS}"
+    export TSAN_OPTIONS
 else
     OUT=${NUPP_CORE_BRIDGE_DIR:-"$ROOT/build/c-core-bridge"}
 fi
 die() { printf 'core-bridge: %s\n' "$*" >&2; exit 1; }
 platform="$(sh "$ROOT/scripts/host-machine")"
+if [ "$sanitize" = thread ]; then
+    case "$platform" in
+        Linux:*) ;;
+        *) die 'the thread sanitizer build requires Linux' ;;
+    esac
+fi
 
 wait_for_runtime_compiles() {
     runtime_failed=0
