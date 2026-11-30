@@ -59,4 +59,30 @@ function M.floatWindowsRequireFloat64WithoutChangingIntegerOrVectorWindows()
     assert(vector.kind == "uint64" and vector.width == 16 and vector.offset == 8)
 end
 
+function M.cLogicalOperatorsRefuseNumericValueSelection()
+    local expressions = require("nupp.compiler.cemit.expressions")
+    local parser = require("nupp.compiler.syntax.parser")
+    local checker = require("nupp.compiler.check")
+    local environment = require("nupp.compiler.project.env")
+    local path = "=c-logic.nupp"
+    local env = environment.new(".", {cache = false})
+
+    local function checked(source)
+        local parsed = parser.parse(source, path)
+        assert(#parsed.errors == 0)
+        for _, diagnostic in ipairs(checker.check(parsed, path, env)) do
+            assert(diagnostic.severity ~= "error", diagnostic.msg)
+        end
+
+        return parsed.root.blocks[1].stats[1].exprs[1]
+    end
+
+    local writer = {out = {}}
+    local logical = expressions.expression(writer, checked("return true and false"))
+    assert(expressions.text(logical) == "true && false")
+    local selected = checked("return true and 10ULL or 20ULL")
+    local ok, problem = pcall(expressions.expression, writer, selected)
+    assert(not ok and tostring(problem):find("and/or operands must be Boolean", 1, true), tostring(problem))
+end
+
 return M

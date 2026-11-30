@@ -585,6 +585,10 @@ local function number(n: any): any
 end
 
 local function shortCircuit(w: any, n: any, op: string): any
+    assert(
+        types.isBoolean(n.lhs.inferredType) and types.isBoolean(n.rhs.inferredType),
+        "cemit: and/or operands must be Boolean. Use if to select a value."
+    )
     local l = expr(w, n.lhs)
     local mark = #w.out
     local r = expr(w, n.rhs)

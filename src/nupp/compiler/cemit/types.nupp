@@ -87,6 +87,14 @@ local function booleanUnion(t: any): boolean
     return true
 end
 
+-- Whether the type represents a Boolean in a logical operator.
+export function isBoolean(t: any): boolean
+    local value = strip(t)
+    local kind = value and value.tag
+
+    return kind == "boolean" or kind == "true" or kind == "false" or kind == "union" and booleanUnion(value)
+end
+
 -- The C spelling of `t`.
 export function ctype(state: any, t: any): string
     t = strip(t)
