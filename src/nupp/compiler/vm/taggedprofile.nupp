@@ -528,13 +528,24 @@ end
 -- (nupp.compiler.comptime.materialize.ir), lowered as the expression it
 -- renders to: its type objects read through the references the program
 -- graph issued, and its calls made through `any` at the callsites it
--- issued. Closures are not lowered yet.
+-- issued.
 local materialized: function(any, any, any): integer?
 materialized = function(ctx: any, node: any, item: any): integer?
     local made = need(catalog(ctx).materializations[node], "a materialization was not discovered")
     local tag = item.tag
     if tag == "literal" then
         return defaultConstant(ctx, node, item.value)
+    elseif tag == "local" then
+        local token = need(made.locals[item], "a materialized local has no reference")
+        return ctx.expression({kind = "name", token = token, token}, "tagged")
+    elseif tag == "function" or tag == "iife" then
+        local syntax = need(made.functions[item], "a materialized closure has no function")
+        local value = ctx.expression(syntax, "tagged")
+        if tag == "function" then
+            return value
+        end
+        local call = need(made.calls[item], "a materialized closure call has no callsite")
+        return ctx.invoke(call, value, {}, graph.dynamicInvokeContract(call, 1), true)
     elseif tag == "helper" then
         need(item.name == "nupp.fieldcodec.keyed", "a materialization names an unknown helper")
         local name = stringConstant(ctx, node, RUNTIME_REFLECT)
@@ -957,7 +968,9 @@ export function call(ctx: any, node: any, expected: string?): integer?
 end
 
 export function statementCall(ctx: any, node: any): nil
-    if node.runtimeLoader == "require" or scalarwitness(ctx, node) then
+    if node.kind == "comptimeExpr" then
+        ctx.expression(node, "tagged")
+    elseif node.runtimeLoader == "require" or scalarwitness(ctx, node) then
         call(ctx, node, nil)
     else
         invoke(ctx, node, false)

@@ -1017,6 +1017,99 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     end
 
     local discover: function(any, any): nil
+
+    local function materializedSyntax(node: any, owner: any): nil
+        local anchor = need(cst.firstToken(node), "a materialization lacks its source position")
+        local made = {tokens = {}, calls = {}, functions = {}, locals = {}}
+        p.materializations[node] = made
+
+        local function declaration(id: integer, valueType: any): any
+            local token: any = {
+                kind = "name",
+                text = "_nupp_m" .. tostring(id),
+                line = anchor.line,
+                col = anchor.col,
+                offset = anchor.offset,
+                trivia = {},
+                inferredType = valueType
+            }
+            token.definition = {lexical = true, token = token, constant = true, functionDepth = 0}
+
+            return token
+        end
+
+        -- The materializer's checked local slots become ordinary function
+        -- declarations and captures in the program graph.
+        local function closure(item: any): any
+            local scope = node.materializedScope
+            local params, paramTypes = {}, {}
+            local signature = item == node.materializedIR and node.materializationExpected or nil
+            for index, id in ipairs(item.params or {}) do
+                local valueType = signature and signature.tag == "func" and signature.params[index] or types.any
+                local name = declaration(id, valueType)
+                local parameter = {kind = "param", name = name, name}
+                params[index], paramTypes[index] = parameter, valueType
+                scope = {id = id, token = name, previous = scope}
+            end
+            if signature == nil or signature.tag ~= "func" or #signature.params ~= #params then
+                signature = types.func(paramTypes, {types.any})
+            end
+            local block: any = {kind = "block", stats = {}}
+            for _, statement in ipairs(item.body or {}) do
+                local expression = {
+                    kind = "comptimeExpr",
+                    materializedIR = statement.value,
+                    materializedTypeObjects = node.materializedTypeObjects,
+                    materializedScope = scope,
+                    inferredType = types.any,
+                    anchor
+                }
+                local stat: any
+                if statement.tag == "let" then
+                    local name = declaration(statement.id, types.any)
+                    stat = {kind = "localStmt", names = {name}, types = {}, exprs = {expression}, name, expression}
+                    scope = {id = statement.id, token = name, previous = scope}
+                elseif statement.tag == "return" then
+                    stat = {kind = "returnStmt", exprs = {expression}, expression}
+                else
+                    stat = {kind = "callStmt", expr = expression, expression}
+                end
+                block.stats[#block.stats + 1], block[#block + 1] = stat, stat
+            end
+            local body: any = {kind = "funcbody", params = params, signatureType = signature, anchor}
+            for _, parameter in ipairs(params) do
+                body[#body + 1] = parameter
+            end
+            body.body, body[#body + 1] = block, block
+
+            return {kind = "funcExpr", body = body, inferredType = signature, anchor, body}
+        end
+
+        local function walk(item: any): nil
+            if type(item) ~= "table" then
+                return
+            end
+            if item.tag == "function" or item.tag == "iife" then
+                local syntax = closure(item)
+                made.functions[item] = syntax
+                discover(syntax, owner)
+                return
+            end
+            for _, key in ipairs(MATERIALIZED_CHILDREN) do
+                local children = item[key]
+                if type(children) == "table" and children.tag ~= nil then
+                    walk(children)
+                elseif type(children) == "table" then
+                    for _, child in ipairs(children) do
+                        walk(child)
+                    end
+                end
+            end
+        end
+
+        walk(node.materializedIR)
+    end
+
     discover = function(node: any, owner: any): nil
         if cst.isToken(node) then
             binding(node, owner)
@@ -1027,6 +1120,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         if node.kind == "comptimeExpr" or node.kind == "satisfiesDecl" or graph.erased(node) then
             -- Compile-time declarations have no runtime bindings. A
             -- compile-time expression contributes only its checked result.
+            if node.materializedIR ~= nil then
+                materializedSyntax(node, owner)
+            end
             forget(node)
             return
         end
@@ -1508,38 +1604,39 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         p.calls[#p.calls + 1], p.callByNode[indexed.call] = item, item
     end
 
-    -- A materialized comptime value is code the checker chose, as IR: the
-    -- bindings its type objects name are read where it stands, and each call
-    -- it makes is a call through `any` from there.
+    local collect: function(any, any): nil
+
+    -- The bindings a materialized value names are read in its runtime
+    -- scope. A call it makes is a call through any from that scope.
     local function materialization(node: any, owner: any): nil
-        local made = {tokens = {}, calls = {}}
+        local made = need(p.materializations[node], "materialization syntax is missing")
         local anchor = need(cst.firstToken(node), "a materialization lacks its source position")
-        -- In name order, so the program's references do not follow a hash.
-        local roots: {string} = {}
-        for root in pairs(node.materializedTypeObjects or {}) do
-            roots[#roots + 1] = root
-        end
-        table.sort(roots)
-        for _, root in ipairs(roots) do
-            local definition = node.materializedTypeObjects[root]
-            local token: any = {
-                kind = "name",
-                text = root,
-                line = anchor.line,
-                col = anchor.col,
-                offset = anchor.offset,
-                trivia = {},
-                definition = definition
-            }
-            reference(token, owner)
-            made.tokens[root] = token
-        end
 
         local function walk(item: any): nil
             if type(item) ~= "table" then
                 return
             end
-            if item.tag == "call" then
+            local syntax = made.functions[item]
+            if syntax ~= nil then
+                collect(syntax, owner)
+            elseif item.tag == "local" then
+                local slot = node.materializedScope
+                while slot ~= nil and slot.id ~= item.id do
+                    slot = slot.previous
+                end
+                local name = need(slot, "a materialized local has no binding").token
+                made.locals[item] = chunkLocalRead(anchor, owner, name.text, name.definition)
+            elseif item.tag == "typeobject" then
+                local root = need(item.path:match("^[^.]+"), "a materialized type object has no root")
+                if made.tokens[root] == nil then
+                    local definition = need(
+                        node.materializedTypeObjects[root],
+                        "a materialized type object has no binding"
+                    )
+                    made.tokens[root] = chunkLocalRead(anchor, owner, root, definition)
+                end
+            end
+            if item.tag == "call" or item.tag == "iife" then
                 local exprs = {}
                 for index = 1, #(item.args or {}) do
                     exprs[index] = {kind = "nil", token = anchor, inferredType = {tag = "any"}, anchor}
@@ -1548,6 +1645,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 local site = {id = #p.calls, owner = owner.id, node = call, dynamic = true, materialized = node}
                 p.calls[#p.calls + 1], p.callByNode[call] = site, site
                 made.calls[item] = call
+            end
+            if syntax ~= nil then
+                return
             end
             for _, key in ipairs(MATERIALIZED_CHILDREN) do
                 local child = item[key]
@@ -1562,7 +1662,6 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         end
 
         walk(node.materializedIR)
-        p.materializations[node] = made
     end
 
     -- A columnar view access (columnaraccess.methods) at `node`, its getter
@@ -1589,7 +1688,6 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     end
 
     local materializedRecords = recordValues(p)
-    local collect: function(any, any): nil
     collect = function(node: any, owner: any): nil
         if node.kind == "comptimeExpr" and node.materializedIR ~= nil then
             materialization(node, owner)
