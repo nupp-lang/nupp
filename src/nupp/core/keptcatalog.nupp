@@ -26,6 +26,7 @@ local programgraph = require("nupp.compiler.vm.programgraph")
 local stubmodules = require("nupp.compiler.vm.stubmodules")
 local forwardedexports = require("nupp.compiler.vm.forwardedexports")
 local fingerprint = require("nupp.compiler.project.fingerprint")
+local fs = require("nupp.compiler.fs")
 
 -- Bumped when a record's shape or meaning changes.
 const FORMAT = "guest-catalog/4"
@@ -168,6 +169,30 @@ export function inputModules(entry: any, visit: function(string): nil): nil
         local name = FACTS[dependency.name] and factModule(dependency.key)
         if name then
             visit(name)
+        end
+    end
+end
+
+-- A queued module can reach another queued module through retained sources.
+-- Include those reads in the linker's dependency-only entries.
+export function addCheckedDependencies(record: any, objects: {any}, dependencyOnly: {[string]: boolean}): nil
+    local byPath: {[string]: any} = {}
+    for _, object in ipairs(objects) do
+        byPath[object.path] = object
+    end
+    for _, records in ipairs({record.modules, record.outside}) do
+        for _, entry in pairs(records) do
+            local path = fs.normalize(entry.path)
+            local object = byPath[path]
+            if object == nil then
+                object = {path = path, moduleName = entry.name, dependencies = {}}
+                byPath[path] = object
+                objects[#objects + 1] = object
+                dependencyOnly[path] = true
+            end
+            inputModules(entry, function(dependency: string): nil
+                object.dependencies[#object.dependencies + 1] = dependency
+            end)
         end
     end
 end

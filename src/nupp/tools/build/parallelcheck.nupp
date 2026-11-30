@@ -434,13 +434,6 @@ function parallelcheck.run(input: any): (any?, string?)
         if source ~= nil then
             source.hash = object.sourceHash
             source.syntaxRequests = object.syntaxRequests
-            if coreProgram ~= nil then
-                -- A retained project's checked reads also cover dependencies
-                -- the syntax scan cannot name.
-                for _, dependency in ipairs(coreProgram.previous[source.name].reads) do
-                    object.dependencies[#object.dependencies + 1] = dependency
-                end
-            end
         end
         headers[#headers + 1] = {header = object.header, sourceHash = object.sourceHash}
     end
@@ -452,6 +445,11 @@ function parallelcheck.run(input: any): (any?, string?)
     local encodedHeaders, headerBytes = pcall(protocol.encode, {headers = headers})
     if not encodedHeaders then
         return abandon(headerBytes)
+    end
+
+    if input.coreCatalog ~= nil then
+        local keptcatalog = require("nupp.core.keptcatalog")
+        keptcatalog.addCheckedDependencies(input.coreCatalog, objects, declarations)
     end
 
     -- Linking is plain data, but a malformed object must still end in the serial

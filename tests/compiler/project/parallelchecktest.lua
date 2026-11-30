@@ -486,6 +486,37 @@ end
     assert(linked.dependencies[2][1] == 1)
 end
 
+function M.retainedModulesCarryDependenciesBetweenQueuedModules()
+    local keptcatalog = require("nupp.core.keptcatalog")
+    local moduleobject = require("nupp.tools.build.moduleobject")
+    local objects = {
+        {path = "consumer.nupp", moduleName = "consumer", dependencies = {}},
+        {path = "provider.nupp", moduleName = "provider", dependencies = {}},
+    }
+    local record = {
+        modules = {
+            {name = "consumer", path = "consumer.nupp", reads = {"bridge"}, deps = {}},
+            {name = "bridge", path = "bridge.nupp", reads = {"outside"}, deps = {}},
+            {name = "provider", path = "provider.nupp", reads = {}, deps = {}},
+        },
+        outside = {
+            outside = {
+                name = "outside",
+                path = "outside.d.nupp",
+                reads = {},
+                deps = {{name = "moduleCallGuarantee", key = "provider\0read"}},
+            },
+        },
+    }
+    local dependencyOnly = {}
+    keptcatalog.addCheckedDependencies(record, objects, dependencyOnly)
+    local linked = moduleobject.link(objects, dependencyOnly)
+    testAssert.eq(#linked.components, 2)
+    testAssert.eq(linked.components[1][1], "provider.nupp")
+    testAssert.eq(linked.components[2][1], "consumer.nupp")
+    testAssert.eq(linked.dependencies[2][1], 1)
+end
+
 function M.documentedRaiseDependenciesFollowParsedAdjacentTags()
     local parser = require("nupp.compiler.syntax.parser")
     local header = require("nupp.compiler.project.header")

@@ -1543,6 +1543,7 @@ local function compileRetained(
         reporter = report,
         queue = queue,
         jobs = jobs,
+        coreCatalog = record,
         coreProgram = {
             version = version,
             modules = modules,

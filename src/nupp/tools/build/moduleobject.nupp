@@ -211,7 +211,7 @@ end
 --- `dependencies[i]` and `dependents[i]` list component indexes, sorted. The walk is
 --- iterative: a require chain is as deep as a project makes it, and a recursive walk
 --- overflows the Lua stack at about a thousand modules.
-export function link(objects: {any}, declarations: {[string]: boolean}?): any
+export function link(objects: {any}, dependencyOnly: {[string]: boolean}?): any
     local byName: {[string]: {string}} = {}
     local byAnnotation: {[string]: {string}} = {}
     local paths: {string} = {}
@@ -222,7 +222,7 @@ export function link(objects: {any}, declarations: {[string]: boolean}?): any
             named[#named + 1] = path
             byName[object.moduleName] = named
         end
-        if not declarations or not declarations[path] then
+        if not dependencyOnly or not dependencyOnly[path] then
             paths[#paths + 1] = path
         end
         for _, name in ipairs(object.annotationDefinitions or {}) do
@@ -259,8 +259,8 @@ export function link(objects: {any}, declarations: {[string]: boolean}?): any
         direct[object.path] = targets
     end
 
-    -- Declaration files are checked where their readers need them. Walk through
-    -- them to find their scheduled dependencies, without giving them build jobs.
+    -- Walk through declarations and retained modules to find their scheduled
+    -- dependencies, without giving those intermediate modules build jobs.
     local edges: {[string]: {string}} = {}
     for _, path in ipairs(paths) do
         local targets: {string} = {}
@@ -271,7 +271,7 @@ export function link(objects: {any}, declarations: {[string]: boolean}?): any
             for _, target in ipairs(direct[current] or {}) do
                 if not seen[target] then
                     seen[target] = true
-                    if declarations and declarations[target] then
+                    if dependencyOnly and dependencyOnly[target] then
                         from[#from + 1] = target
                     else
                         targets[#targets + 1] = target
