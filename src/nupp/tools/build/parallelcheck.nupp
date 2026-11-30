@@ -248,6 +248,8 @@ function parallelcheck.run(input: any): (any?, string?)
         request.schema = 1
         request.requestId = state.requestIds[index]
         request.initializer = state.lanes[index].initializer
+        local trace = tracing()
+        local encodeStarted = trace and os.monotonic() or 0.0
         local encoded, payload = pcall(protocol.encode, request)
         if not encoded then
             error(
@@ -259,8 +261,8 @@ function parallelcheck.run(input: any): (any?, string?)
             )
         end
         local requestStarted = os.monotonic()
-        local trace = tracing()
         if trace then
+            state.stats.requestEncodeMs = (state.stats.requestEncodeMs or 0) + requestStarted - encodeStarted
             -- Retain this request's phase diagnostics within the bounded stderr
             -- capture.
             channel.said = ""
@@ -294,7 +296,11 @@ function parallelcheck.run(input: any): (any?, string?)
                 0
             )
         end
+        local decodeStarted = trace and os.monotonic() or 0.0
         local answer, problem = protocol.decode(text as string)
+        if trace then
+            state.stats.responseDecodeMs = (state.stats.responseDecodeMs or 0) + os.monotonic() - decodeStarted
+        end
         if answer == nil then
             error(
                 "parallel check worker returned an invalid response: " .. tostring(
@@ -661,9 +667,17 @@ function parallelcheck.run(input: any): (any?, string?)
         local checkSources: {any} = {}
         for _, path in ipairs(paths) do
             local source = sources[path]
-            checkSources[
-                #checkSources + 1
-            ] = {path = path, name = source.name, hash = source.hash, syntaxRequests = source.syntaxRequests}
+            local assigned: any = {
+                path = path,
+                name = source.name,
+                hash = source.hash,
+                syntaxRequests = source.syntaxRequests
+            }
+            if coreProgram ~= nil then
+                assigned.previous = input.coreRecords[source.name]
+                assigned.facts = input.coreFacts[source.name]
+            end
+            checkSources[#checkSources + 1] = assigned
         end
         local request = {kind = "check", sources = checkSources, imports = imports,}
         if coreProgram ~= nil then
@@ -855,7 +869,7 @@ function parallelcheck.run(input: any): (any?, string?)
             (
                 "parallel cold check: batches=%d modules=%d interfaces=%d imports=%d "
                 .. "scan=%.0fms reusedParses=%d cachedInterfaces=%d setup=%.0fms decode=%.0fms semantic=%.0fms record=%.0fms "
-                .. "interface=%.0fms encode=%.0fms lower=%.0fms worker=%.0fms "
+                .. "interface=%.0fms encode=%.0fms lower=%.0fms worker=%.0fms coordinatorCodec=%.0f+%.0fms "
                 .. "sent=%d received=%d retries=%d lanes=%s\n"
             ):format(
                 state.batches,
@@ -873,6 +887,8 @@ function parallelcheck.run(input: any): (any?, string?)
                 stats.encodeMs or 0,
                 stats.lowerMs or 0,
                 stats.totalMs or 0,
+                stats.requestEncodeMs or 0,
+                stats.responseDecodeMs or 0,
                 sent,
                 received,
                 state.retries,

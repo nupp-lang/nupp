@@ -228,7 +228,7 @@ local function lowerCoreGroup(
     for name, record in pairs(records) do
         local dynamic = catalog.dynamicModules[name]
         assert(
-            (dynamic == true) == (program.previous[name].dynamicRequires == true),
+            (dynamic == true) == (record.dynamicRequires == true),
             "computed requires changed for core module " .. name
         )
         record.dynamicRequires = dynamic
@@ -251,7 +251,7 @@ local function coreRecord(context: any, source: any, module: any): any
     local inc = context.session.inc
     local program = context.coreProgram
     local name = module.name
-    local previous = assert(program.previous[name])
+    local previous = assert(source.previous)
     if context.coreInterface == nil then
         local checkinputs = require("nupp.compiler.project.checkinputs")
         local _, interface = checkinputs.readers(inc)
@@ -266,7 +266,9 @@ local function coreRecord(context: any, source: any, module: any): any
         source.syntaxRequests
     )
     local record = keptcatalog.moduleRecord(inc, module, previous.request, reached, context.coreInterface(name))
-    if record.source == source.hash and keptcatalog.replaces(inc, previous, record, program.observed[name] or {}) then
+    if record.source == source.hash and keptcatalog.replaces(inc, previous, record, source.facts or {}) then
+        record.dynamicRequires = previous.dynamicRequires
+
         return record
     end
 
@@ -345,7 +347,7 @@ local function checkBatch(request: any): any
         local keptcatalog = require("nupp.core.keptcatalog")
         local piecestore = require("nupp.core.piecestore")
         for _, source in ipairs(request.sources or {}) do
-            keptcatalog.inputModules(program.previous[source.name], function(name: string): nil
+            keptcatalog.inputModules(source.previous, function(name: string): nil
                 local saved = program.interfaces[name]
                 if saved == nil or context.imports[name] or session.inc.modulePath(name) ~= saved.path then
                     return
