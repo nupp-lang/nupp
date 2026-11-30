@@ -748,9 +748,11 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
             -- is the one its result now holds. So is one among the results
             -- of a call it spreads (`assert(io.open(path))`), which that
             -- call's statement owned until here (taggedcalls.callOperands).
+            -- A checked alias may use an ordinary call and still forward
+            -- exactly that owner.
             local first = node.args and node.args.exprs and node.args.exprs[1]
             local given = first and cleanup.source(first)
-            if graphcalls.coreLibraryCall(node) == "assert"
+            if (node.aotGuardBuiltin == "assert" or graphcalls.coreLibraryCall(node) == "assert")
                 and given
                 and freshOwner(given)
                 and (not graphcalls.spreadsLast(node) or cleanupOwners[given.statementOwner or given] ~= nil)
