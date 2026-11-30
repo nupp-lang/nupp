@@ -122,28 +122,110 @@ export function descriptor(node: any, signature: any): string
     return table.concat(codes) .. "\0" .. libraryFile(library as string) .. "\0" .. symbol
 end
 
-local function runtimeSpec(signature: any, library: string?, symbol: string, counted: any): any
-    local codes = signatureOf(signature)
+-- The scalar slots of nupp.runtime.storagecalls, including pointer-sized
+-- words for borrowed and owned pointers.
+const OUTPUT_KINDS: {
+    [string]: integer
+} = {
+    boolean = 1,
+    uint8 = 1,
+    int8 = 2,
+    uint16 = 3,
+    int16 = 4,
+    uint32 = 5,
+    int32 = 6,
+    uint64 = 7,
+    ptr = 7,
+    voidptr = 7,
+    int64 = 8,
+    integer = 8,
+    float32 = 9,
+    float64 = 10
+}
+
+local function outputSlot(output: any): any
+    local value = nativeos.passed(output.valueType)
+    if value and value.tag == "union" and value.hasNil and #(value.members or {}) == 2 then
+        value = nativeos.passed(value.members[1].tag == "nil" and value.members[2] or value.members[1])
+    end
+    local declared = taggedstructs.origin(value)
+    if declared ~= nil then
+        local target = need(layouts.hostKey(), "the core host's C layout is unavailable")
+        local measured, reason = layouts.of(declared, target)
+        local extent = need(measured, "a C output struct has no layout: " .. tostring(reason))
+
+        return {index = output.cIndex, kind = 1, count = extent.size, key = taggedstructs.declarationkey(declared)}
+    end
+    local kind = need(
+        value and OUTPUT_KINDS[value.tag],
+        "unsupported C output slot type " .. tostring(value and value.tag)
+    )
+
+    return {
+        index = output.cIndex,
+        kind = kind,
+        count = 1,
+        boolean = value.tag == "boolean",
+        pointer = value.tag == "ptr" or value.tag == "voidptr"
+    }
+end
+
+local function runtimeSpec(signature: any, library: string?, symbol: string, counted: any, abi: any?): any
     need(not signature.paramPack.tail, "a variadic C declaration has no fixed callable signature")
+    local output = signature.ffiOut or {}
+    local codes: {string}
+    local positions: {integer} = {}
+    local slots: {any} = {}
+    if #output > 0 then
+        local physical = need(abi, "a C output declaration has no physical signature")
+        codes = {physical.result and code(physical.result) or VOID}
+        local byPosition: {[integer]: any} = {}
+        for i, value in ipairs(output) do
+            slots[i] = outputSlot(value)
+            byPosition[value.cIndex] = value
+        end
+        for index, param in ipairs(physical.params) do
+            if byPosition[index] ~= nil then
+                codes[#codes + 1] = CODES.ptr
+            else
+                codes[#codes + 1] = code(param.type)
+                positions[#positions + 1] = index
+            end
+        end
+    else
+        codes = signatureOf(signature)
+        for index in ipairs(signature.params) do
+            positions[index] = index
+        end
+    end
     local plan: any = {
         descriptor = table.concat(codes) .. "\0" .. libraryFile(library or "") .. "\0" .. symbol,
-        physical = #signature.params,
+        physical = #positions + #slots,
         arguments = 0,
         pointers = {},
         plain = {},
     }
-    for index in ipairs(signature.params) do
+    if #slots > 0 then
+        plan.outputs = slots
+        plan.hasStatus = output[1].hasStatus
+        local rule, number = (output[1].success as string):match("^(%a+):(-?%d+)$")
+        plan.successRule, plan.successValue = rule, tonumber(number or "")
+        local result = taggedstructs.origin(abi and abi.result)
+        plan.resultKey = result and taggedstructs.declarationkey(result) or nil
+    end
+    for index, physical in ipairs(positions) do
         local pointer = counted and counted.pointerAt[index]
         if pointer then
             plan.arguments += 1
-            local countCode = codes[(pointer.countIndex as integer) + 1]
+            local countAt = positions[pointer.countIndex as integer]
+            local countCode = codes[countAt + 1]
             local limit = countCode == "i" and 2147483647 or countCode == "u" and 4294967295 or nil
             plan.pointers[
                 #plan.pointers + 1
-            ] = {index = index, argument = plan.arguments, count = pointer.countIndex, limit = limit,}
+            ] = {index = physical, argument = plan.arguments, count = countAt, limit = limit}
         elseif not (counted and counted.mappedCounts[index]) then
             plan.arguments += 1
-            plan.plain[#plan.plain + 1] = {index = index, argument = plan.arguments}
+            plan.plain[#plan.plain + 1] = {index = physical, argument = plan.arguments}
         end
     end
 
@@ -183,7 +265,13 @@ export function declare(ctx: any, stat: any): integer
             ctx,
             stat,
             "bind",
-            runtimeSpec(stat.physicalSignatureType, stat.resolvedLibrary, stat.name.text, stat.countedAbi)
+            runtimeSpec(
+                stat.physicalSignatureType,
+                stat.resolvedLibrary,
+                stat.name.text,
+                stat.countedAbi,
+                stat.cAbiSignature
+            )
         )
     )
     for _, registration in ipairs(stat.name.cleanupRegistrations or {}) do

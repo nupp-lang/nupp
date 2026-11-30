@@ -1033,13 +1033,6 @@ requires(
 stdlibtest/theJsonModuleLoadsItsNuppProviderOnRequire
 ]]
 )
-requires(
-    "vm",
-    "a cdef function's out parameters: the core's foreign call has no out-pointer kind and answers one value",
-    [[
-ownershiptest/cdefOwnedOutputsBecomeLuaReturns
-]]
-)
 requires("core", "the GPU providers, which bind their libraries only on the core", [[
 gpudevicetest
 ]])

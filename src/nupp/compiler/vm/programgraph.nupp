@@ -168,7 +168,11 @@ export function foreignValueReferences(root: any, found: {[any]: boolean}): nil
         if type(node) ~= "table" or cst.isToken(node) then
             return
         end
-        if node.kind == "cdefFunc" and node.countedAbi and node.name and node.name.definition then
+        if node.kind == "cdefFunc"
+            and (node.countedAbi or #(node.physicalSignatureType and node.physicalSignatureType.ffiOut or {}) > 0)
+            and node.name
+            and node.name.definition
+        then
             found[node.name.definition] = true
         end
         if node.kind == "name" and node ~= callee and node.token then

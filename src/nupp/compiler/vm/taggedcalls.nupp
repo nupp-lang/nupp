@@ -424,7 +424,12 @@ export function invoke(
     local target = ctx.callee(node)
     local contract
     local called = node.calleeType or node.signatureType
-    if target == nil and called ~= nil and called.foreign and node.cdefIdentity ~= nil then
+    if target == nil
+        and called ~= nil
+        and called.foreign
+        and node.cdefIdentity ~= nil
+        and #(called.ffiOut or {}) == 0
+    then
         return foreigncall(ctx, node, called, count, open)
     end
     if target == nil and called ~= nil and called.foreign and count == nil and ffiBinding(node.obj) then

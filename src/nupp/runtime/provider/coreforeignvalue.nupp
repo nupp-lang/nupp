@@ -1,9 +1,11 @@
 @!internal
 module nupp.runtime.provider.coreforeignvalue
 
+const storage = require("nupp.runtime.storagecalls")
+
 export function bind(spec: any): any
     local foreign = require("nupp.runtime.foreigncalls")
-    return function(...: any): any
+    return function(...: any): ...any
         if spec.problem ~= nil then
             error(spec.problem, 2)
         end
@@ -28,7 +30,44 @@ export function bind(spec: any): any
             pack[plain.index] = given[plain.argument]
         end
 
-        return foreign.invoke(spec.descriptor, pack)
+        if spec.outputs == nil then
+            return foreign.invoke(spec.descriptor, pack)
+        end
+        local slots: {any} = {}
+        for index, output in ipairs(spec.outputs) do
+            local slot
+            if output.key ~= nil then
+                slot = storage.struct(output.kind, output.count, output.key)
+            else
+                slot = storage.allocate(output.kind, output.count)
+            end
+            slots[index], pack[output.index] = slot, slot
+        end
+        local status = foreign.invoke(spec.descriptor, pack)
+        if spec.resultKey ~= nil then
+            storage.typed(status, spec.resultKey)
+        end
+        local first: integer = spec.hasStatus and 1 or 0
+        local results: {any} = {status}
+        local success = spec.successRule == nil
+            or spec.successRule == "equals" and status == spec.successValue
+            or spec.successRule == "notequals" and status ~= spec.successValue
+        if success then
+            for index, output in ipairs(spec.outputs) do
+                local value = slots[index]
+                if output.key == nil then
+                    value = value[0]
+                    if output.boolean then
+                        value = value ~= 0
+                    elseif output.pointer and value == 0 then
+                        value = nil
+                    end
+                end
+                results[first + index] = value
+            end
+        end
+
+        return table.unpack(results, 1, first + #slots)
     end
 end
 
