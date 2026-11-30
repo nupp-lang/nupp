@@ -149,6 +149,47 @@ export = api
     )
 end
 
+function M.foreignMethodsKeepTheirDeclaredContract()
+    local provider = [[
+module %s
+local model = require("model")
+export type Item = model.Item
+export const Item = model.Item
+
+function Item:length(): integer
+    %s
+    return 1
+end
+]]
+    withProject(
+        {
+            ["src/model.nupp"] = [[
+module model
+export record Item
+    length: @nosuspend function(Item): integer
+end
+]],
+            ["src/provider.nupp"] = provider:format("provider", ""),
+            ["src/unsafeprovider.nupp"] = provider:format("unsafeprovider", "coroutine.yield()"),
+        },
+        function(dir)
+            local env = projectEnv(dir)
+            local item = assert(env.resolveModuleExports(env, "model")).types.Item
+            local length = assert(item.byname.length)
+            testAssert.eq(length.noYield, true, "the defining module declares a suspension guarantee")
+            for _, diagnostic in ipairs(checkFile(env, dir .. "/src/provider.nupp")) do
+                assert(diagnostic.severity ~= "error", diagnostic.msg)
+            end
+            testAssert.eq(item.byname.length, length, "checking the implementation preserves the defining module")
+            local found = false
+            for _, diagnostic in ipairs(checkFile(env, dir .. "/src/unsafeprovider.nupp")) do
+                found = found or diagnostic.code == "NUPP2701"
+            end
+            assert(found, "a foreign implementation must honor the suspension guarantee")
+        end
+    )
+end
+
 function M.ambiguousGlobalsCarryBothDeclarationLocations()
     withProject(
         {

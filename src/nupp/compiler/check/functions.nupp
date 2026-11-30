@@ -1957,6 +1957,12 @@ export function install(c: state.Checker): state.StatHandlers
         c.definingOwner, c.definingMember, c.definingMethod = owner, member, fname.method ~= nil
         local declared = owner and member and (owner.byname[member] or not fname.method and owner.staticByname[member])
             or nil
+        local importedContract = owner ~= nil
+            and owner.moduleName ~= nil
+            and owner.moduleName ~= c.result.moduleName
+            and declared ~= nil
+            and declared.tag == "func"
+        local noSuspendContract = importedContract and (declared as T.Func).noYield == true
         if declared
             and declared.tag == "func"
             and (
@@ -1969,7 +1975,14 @@ export function install(c: state.Checker): state.StatHandlers
             expectedFuncbodies[body] = fname.method and require("nupp.compiler.types.generics").dropSelf(declared)
                 or declared
         end
+        if noSuspendContract then
+            c.nosuspend.region({body = (body as cst.Funcbody).body})
+            c.noSuspendDepth = c.noSuspendDepth + 1
+        end
         local ft = c.checkFuncbody(body, selfType)
+        if noSuspendContract then
+            c.noSuspendDepth = c.noSuspendDepth - 1
+        end
         expectedFuncbodies[body] = nil
         expectedReceiverModes[body] = nil
         c.definingOwner, c.definingMember, c.definingMethod = priorOwner, priorMember, priorMethod
@@ -2093,6 +2106,11 @@ export function install(c: state.Checker): state.StatHandlers
                         {help = ("the declaration is %s"):format(T.tostring(declaredMember))}
                     )
                 end
+            end
+            -- A provider can implement another module's declared slot. Its
+            -- body and inferred type belong here; the owner keeps its contract.
+            if importedContract then
+                return
             end
             local stored
             if fname.method then
