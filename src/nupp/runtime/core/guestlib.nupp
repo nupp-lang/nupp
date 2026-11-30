@@ -457,8 +457,14 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return guestsnapshot.fill(ctx, a, b)
     elseif id == snapshotlibrary.SNAPSHOT_THREAD_STATE then
         return threads.describeCheckpoint(ctx, a)
+    elseif id == snapshotlibrary.SNAPSHOT_NEW_THREAD then
+        return threads.newCheckpoint(ctx)
     elseif id == snapshotlibrary.SNAPSHOT_RESTORE_THREAD then
-        return threads.restoreCheckpoint(ctx, a)
+        local thread = threads.newCheckpoint(ctx)
+        threads.restoreCheckpoint(ctx, thread, a)
+        return thread
+    elseif id == snapshotlibrary.SNAPSHOT_FILL_THREAD then
+        return threads.restoreCheckpoint(ctx, a, b)
     elseif id == snapshotlibrary.SNAPSHOT_INSPECT_STORAGE then
         return guestsnapshotstorage.inspect(ctx, a)
     elseif id == snapshotlibrary.SNAPSHOT_NEW_STORAGE then

@@ -37,6 +37,18 @@ local callables: codec.CallableBindings = {
     end
 }
 
+local threadBindings: codec.ThreadBindings = {
+    describe = function(value: thread): any
+        return hostcalls.snapshotthreadstate(value)
+    end,
+    newObject = function(): thread
+        return hostcalls.snapshotnewthread(nil)
+    end,
+    fill = function(value: thread, state: any): nil
+        hostcalls.snapshotfillthread(value, state)
+    end
+}
+
 local storage: codec.StorageBindings = {
     inspect = function(value: any, limit: integer): codec.StorageDescriptor?
         local fields = hostcalls.snapshotinspectstorage(value)
@@ -337,7 +349,8 @@ local function saveGraph(
     resources: any,
     executable: boolean,
     carried: ResourceDescriptors?,
-    copyTableField: (function(any): (any, any))?
+    copyTableField: (function(any): (any, any))?,
+    checkpoint: boolean?
 ): string
     local record = copyTableField == nil and recordCodec(policies, carried ~= nil) or nil
     local byKind = registrations(resources)
@@ -351,6 +364,7 @@ local function saveGraph(
         copyTableField = copyTableField,
         captureBinding = copyTableField ~= nil and captureScratchBinding or nil,
         callables = executable and callables or nil,
+        threads = checkpoint and threadBindings or nil,
         storage = storage,
         capture = function(object: any): (string?, string?)
             local kind = tracked[object]
@@ -417,7 +431,8 @@ local function prepareGraph(
     target: any,
     executable: boolean,
     carried: ResourceDescriptors?,
-    prepareTables: (function(any, {[integer]: any}): nil)?
+    prepareTables: (function(any, {[integer]: any}): nil)?,
+    checkpoint: boolean?
 ): (any, {any})
     local record = recordCodec(policies)
     local expected: any = nil
@@ -435,6 +450,7 @@ local function prepareGraph(
         prepareTables = prepareTables,
         bindResource = prepareTables ~= nil and bindScratchResource or nil,
         callables = executable and callables or nil,
+        threads = checkpoint and threadBindings or nil,
         storage = storage,
         checkRoot = function(root: any): nil
             if expected ~= nil then
@@ -499,13 +515,14 @@ end
 
 -- A portable continuation for the supervised checkpoint provider.
 export function saveThread(value: thread): string
-    return saveGraph(hostcalls.snapshotthreadstate(value), nil, nil, true)
+    return saveGraph(value, nil, nil, true, nil, nil, true)
 end
 
 export function loadThread(bytes: string): thread
-    local state = prepareGraph(bytes, nil, nil, nil, nil, true)
+    local restored = prepareGraph(bytes, nil, nil, nil, nil, true, nil, nil, true)
+    assert(type(restored) == "thread", "snapshot: checkpoint has no coroutine")
 
-    return hostcalls.snapshotrestorethread(state)
+    return restored as thread
 end
 
 export function discard(staged: {any}, _resources: any): nil

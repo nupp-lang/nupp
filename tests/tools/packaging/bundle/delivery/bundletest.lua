@@ -363,16 +363,21 @@ local function exchange(start: integer): integer
     return start + more
 end
 
+local originalIdentity: thread? = nil
 local function calculate(): integer
     local count = exchange(40)
+    local current = coroutine.running()
+    assert(current == originalIdentity)
     return count + 1
 end
 
 local input = io.open("continuation.bin", "rb")
 if input == nil then
     local original = coroutine.create(calculate)
+    originalIdentity = original
     local ok, sent = coroutine.resume(original)
     assert(ok and sent == 40)
+    assert(not pcall(snapshot.save, original))
     local bytes = snapshot.saveThread(original)
     local file = assert(io.open("continuation.bin", "wb"))
     file:write(bytes)

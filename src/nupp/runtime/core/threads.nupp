@@ -938,8 +938,21 @@ local function restoreStack(ctx: voidptr, c: voidptr, pack: uint64, thread: uint
     return true
 end
 
-export function restoreCheckpoint(ctx: voidptr, value: uint64): uint64
-    if guestvalues.objkind(value) ~= heap.KIND_TABLE then
+export function newCheckpoint(ctx: voidptr): uint64
+    return newthread(ctx, values.NIL, FRESH)
+end
+
+export function restoreCheckpoint(ctx: voidptr, restored: uint64, value: uint64): uint64
+    local address = bodyof(restored)
+    if address == 0ULL then
+        error("snapshot: invalid coroutine checkpoint shell")
+    end
+    local t = native.pointer(address)
+    if native.load64(t, native.fieldOffset<Thread>("body")) ~= values.NIL
+        or native.load64(t, native.fieldOffset<Thread>("status")) ~= FRESH
+        or native.load64(t, native.fieldOffset<Thread>("pages")) ~= 0ULL
+        or guestvalues.objkind(value) ~= heap.KIND_TABLE
+    then
         error("snapshot: invalid coroutine checkpoint")
     end
     local pack = value & values.PAYLOAD
@@ -965,13 +978,12 @@ export function restoreCheckpoint(ctx: voidptr, value: uint64): uint64
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         local mark = collector.scopeOpen(h)
-        local restored = newthread(ctx, body, FRESH)
         collector.scopePush(h, restored)
-        local t = native.pointer(bodyof(restored))
         if depth ~= 0ULL and not restoreStack(ctx, c, pack, restored, t, depth) then
             collector.scopeClose(h, mark)
             error("snapshot: cannot reserve the coroutine continuation")
         end
+        native.store64(t, native.fieldOffset<Thread>("body"), body)
         native.store64(t, native.fieldOffset<Thread>("status"), savedStatus)
         native.store64(t, native.fieldOffset<Thread>("flags"), flags)
         native.store64(t, native.fieldOffset<Thread>("yieldslot"), yielding)
@@ -980,7 +992,7 @@ export function restoreCheckpoint(ctx: voidptr, value: uint64): uint64
         collector.rescan(h, native.pointer(restored & values.PAYLOAD) as heap.Header*)
         collector.scopeClose(h, mark)
 
-        return restored
+        return values.NIL
     end
 end
 

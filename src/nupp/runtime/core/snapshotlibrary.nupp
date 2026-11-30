@@ -14,3 +14,5 @@ export const SNAPSHOT_NEW_VIEW: uint64 = 246ULL
 export const SNAPSHOT_CHUNK: uint64 = 247ULL
 export const SNAPSHOT_THREAD_STATE: uint64 = 248ULL
 export const SNAPSHOT_RESTORE_THREAD: uint64 = 249ULL
+export const SNAPSHOT_NEW_THREAD: uint64 = 250ULL
+export const SNAPSHOT_FILL_THREAD: uint64 = 251ULL

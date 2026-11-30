@@ -45,6 +45,7 @@ const KIND_RESOURCE = 10
 const KIND_INTEGER = 12
 const KIND_TYPED_STORAGE = 16
 const KIND_STORAGE_VIEW = 17
+const KIND_CHECKPOINT_THREAD = 18
 const STORAGE_UINT8 = 1
 const STORAGE_FLOAT64 = 10
 
@@ -214,7 +215,8 @@ local type Pending = {
     metatable: any,
     functionId: integer?,
     captureCount: integer?,
-    storage: StorageDescriptor?
+    storage: StorageDescriptor?,
+    checkpoint: any
 }
 
 local keyRanks: {[string]: integer} = {number = 1, string = 2, boolean = 3}
@@ -252,6 +254,12 @@ export type CallableBindings = {
     fill: function(any, {any}): nil
 }
 
+export type ThreadBindings = {
+    describe: function(thread): any,
+    newObject: function(): thread,
+    fill: function(thread, any): nil
+}
+
 export type StorageDescriptor = {
     kind: integer,
     bytes: string?,
@@ -280,6 +288,7 @@ export type Options = {
     copyTableField: (function(any): (any, any))?,
     prepareTables: (function(any, {[integer]: any}): nil)?,
     callables: CallableBindings?,
+    threads: ThreadBindings?,
     storage: StorageBindings?,
     checkRoot: (function(any): nil)?,
     rootReplacement: {
@@ -308,6 +317,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
     local copyTableField = options and options.copyTableField
     local callables = options and options.callables
     local captureBinding = options and options.captureBinding
+    local threadBindings = options and options.threads
     local storage = options and options.storage
     local executable = false
 
@@ -328,6 +338,15 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
                 frameKind = LEGACY_GRAPH
                 return
             end
+        end
+        if kind == "thread" and threadBindings ~= nil and callables ~= nil then
+            assert(#objects < ITEMS, "too many graph objects")
+            objects[
+                #objects + 1
+            ] = {kind = KIND_CHECKPOINT_THREAD, value = item, checkpoint = threadBindings.describe(item)}
+            ids[item] = #objects - 1
+            frameKind, executable = LEGACY_GRAPH, true
+            return
         end
         local functionId = (kind == "function" or kind == "userdata")
             and callables ~= nil
@@ -488,6 +507,8 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             pending.slots, pending.captureCount = slots, n
         elseif pending.kind == KIND_STORAGE_VIEW then
             discover(assert(pending.storage).owner)
+        elseif pending.kind == KIND_CHECKPOINT_THREAD then
+            discover(pending.checkpoint)
         end
         index = index + 1
     end
@@ -572,6 +593,8 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             refs(assert(pending.slots), assert(pending.captureCount))
         elseif pending.kind == KIND_CELL then
             ref(assert(pending.slots)[1])
+        elseif pending.kind == KIND_CHECKPOINT_THREAD then
+            ref(pending.checkpoint)
         elseif pending.kind == KIND_TYPED_STORAGE then
             local raw = assert(pending.storage)
             put(string.char(raw.kind))
@@ -631,6 +654,7 @@ export function decode(bytes: string, options: Options?): any
     local bindRecord = options and options.bindRecord
     local tableMetatable = options and options.tableMetatable
     local callables = options and options.callables
+    local threadBindings = options and options.threads
     local storage = options and options.storage
     if #bytes < FRAME_HEADER or bytes:sub(1, #MAGIC) ~= MAGIC or (kind ~= PLAIN_GRAPH and not legacy) then
         error("unsupported persistence version or kind", 0)
@@ -789,6 +813,8 @@ export function decode(bytes: string, options: Options?): any
             nodes[i] = {kind = kind, functionId = functionId, slots = refs(CLOSURE_CAPTURE_LIMIT)}
         elseif kind == KIND_CELL and callables ~= nil then
             nodes[i] = {kind = kind, functionId = CELL_ID, slots = {ref()}}
+        elseif kind == KIND_CHECKPOINT_THREAD and callables ~= nil and threadBindings ~= nil then
+            nodes[i] = {kind = kind, source = ref()}
         elseif legacy and storage ~= nil and (kind == KIND_FLOAT_STORAGE or kind == KIND_BYTES) then
             local elementKind = kind == KIND_FLOAT_STORAGE and STORAGE_FLOAT64 or STORAGE_UINT8
             nodes[i] = {kind = KIND_TYPED_STORAGE, elementKind = elementKind, text = text()}
@@ -854,6 +880,8 @@ export function decode(bytes: string, options: Options?): any
             values[i] = assert(storage).allocate(assert(node.elementKind), assert(node.text))
         elseif node.kind == KIND_CLOSURE or node.kind == KIND_CELL then
             values[i] = assert(callables).newObject(assert(node.functionId), #assert(node.slots))
+        elseif node.kind == KIND_CHECKPOINT_THREAD then
+            values[i] = assert(threadBindings).newObject()
         elseif node.kind == KIND_TABLE or node.kind == KIND_RECORD or node.kind == KIND_RESOURCE then
             local bound: any = nil
             if node.kind == KIND_RESOURCE and bindResource ~= nil then
@@ -969,6 +997,16 @@ export function decode(bytes: string, options: Options?): any
     local prepareTables = options and options.prepareTables
     if prepareTables ~= nil then
         prepareTables(resolve(roots[1]), values)
+    end
+
+    if threadBindings ~= nil then
+        -- Closures and tables may point to these shells, including a thread
+        -- whose own closure refers back to it.
+        for i, node in ipairs(nodes) do
+            if node.kind == KIND_CHECKPOINT_THREAD then
+                threadBindings.fill(values[i], resolve(node.source))
+            end
+        end
     end
 
     -- Attaching a metatable freezes it. Attach each table's own metatable
