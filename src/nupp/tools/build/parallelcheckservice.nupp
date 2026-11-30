@@ -30,12 +30,14 @@ end
 -- One session per worker process, opened by its first check request.
 local workerContext: any? = nil
 local identityLane: integer? = nil
+local scannedParses: {[string]: any} = {}
 
 --- Parses independent sources into the plain-data objects the coordinator links.
 local function scanBatch(request: any): any
     local parser = require("nupp.compiler.syntax.parser")
     local header = require("nupp.compiler.project.header")
     local moduleobject = require("nupp.tools.build.moduleobject")
+    local contentDigest = fingerprint.contentDigest(true)
     local objects: {any} = {}
     local index = {declaredModules = request.declaredModules, supportedModules = request.supportedModules,}
     for _, source in ipairs(request.sources or {}) do
@@ -45,7 +47,14 @@ local function scanBatch(request: any): any
             return {ok = false, problem = "parallel graph source disappeared: " .. tostring(readProblem or path),}
         end
         local parsed = parser.parse(text as string, path)
-        objects[#objects + 1] = moduleobject.emit(path, parsed, header.of(path, source.name, parsed), index)
+        local declared = header.of(path, source.headerModule, parsed)
+        local object = request.headersOnly and {path = path} or moduleobject.emit(path, parsed, declared, index)
+        object.moduleName = source.name
+        object.header, object.sourceHash = declared, contentDigest(text as string)
+        objects[#objects + 1] = object
+        if request.retainParses == true then
+            scannedParses[path] = parsed
+        end
     end
 
     return {ok = true, objects = objects,}
@@ -63,6 +72,7 @@ local function openContext(init: any): any
         interfaceArenas = {},
         interfaceOrigins = {},
         imports = {} as {[string]: boolean},
+        scannedHashes = {} as {[string]: string},
         root = init.root,
         outDir = init.outDir,
         projectPaths = init.projectPaths,
@@ -92,6 +102,19 @@ local function openContext(init: any): any
             end
         end
     )
+    for path, parsed in pairs(scannedParses) do
+        context.session.inc.rememberParse(path, parsed)
+    end
+    scannedParses = {}
+    if init.headerBytes ~= nil then
+        local decoded, problem = protocol.decode(init.headerBytes)
+        assert(decoded, problem)
+        for _, scanned in ipairs(decoded.headers) do
+            if context.session.inc.rememberHeader(scanned.header, scanned.sourceHash) then
+                context.scannedHashes[scanned.header.path] = scanned.sourceHash
+            end
+        end
+    end
     for _, entry in ipairs(init.staged or {}) do
         context.session.stageBundled(entry.name, entry.replaceTypeOnly)
     end
@@ -138,6 +161,7 @@ local function checkBatch(request: any): any
     context.assigned = assigned
     context.checkedOutside = nil
     local session = context.session
+    local reusedParses = session.inc.reusedParses()
     local interfaceimage = require("nupp.compiler.project.interfaceimage")
     local contentDigest = fingerprint.contentDigest(true)
 
@@ -186,6 +210,12 @@ local function checkBatch(request: any): any
         if name == nil or sourceHash == nil then
             unchecked[#unchecked + 1] = path
         else
+            if context.scannedHashes[path] ~= sourceHash then
+                local text = session.inc.fileText(path)
+                if text == nil or contentDigest(text) ~= sourceHash then
+                    return {ok = false, problem = "source changed after its parallel scan: " .. path}
+                end
+            end
             local semanticStarted = os.monotonic()
             local result = session.inc.checkReadyFile(path)
             semanticMs = semanticMs + os.monotonic() - semanticStarted
@@ -304,6 +334,7 @@ local function checkBatch(request: any): any
         diagnostics = diagnostics,
         stats = {
             checkedModules = #(request.sources or {}),
+            reusedParses = session.inc.reusedParses() - reusedParses,
             importedModules = importedCount,
             interfaceNodes = nodes,
             setupMs = decodeStarted - batchStarted,

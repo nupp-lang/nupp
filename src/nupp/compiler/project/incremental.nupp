@@ -147,6 +147,18 @@ export record Inc
     --- The exported declaration header for a file.
     projectHeader: function(path: string): Header?
 
+    --- A header already cached for the file's current bytes and module name.
+    cachedHeader: function(path: string): Header?
+
+    --- Keeps a syntax header scanned from a file with the given content digest.
+    rememberHeader: function(header: Header, sourceHash: string): boolean
+
+    --- Offers an unchecked parse to this session for its next read of those bytes.
+    rememberParse: function(path: string, parsed: parser.ParseResult): nil
+
+    --- Counts parses supplied by the source scan instead of repeated locally.
+    reusedParses: function(): integer
+
     --- Where a module name resolves to, or nil when nothing provides it.
     modulePath: function(name: string): string?
 
@@ -367,10 +379,19 @@ export function new(rootDir: string, opts: table?): Inc
     q:define("fileText", wholeFile)
     q:define("externalFile", wholeFile)
 
+    local scannedParses: {[string]: parser.ParseResult} = {}
+    local reusedParses: integer = 0
     q:define("parse", function(self, path)
         local text = self:get("fileText", path)
+        local scanned = scannedParses[path]
+        scannedParses[path] = nil
         if not text then
             return nil
+        end
+        if scanned and scanned.source == text then
+            reusedParses += 1
+
+            return scanned
         end
 
         return parser.parse(text, path)
@@ -437,15 +458,19 @@ export function new(rootDir: string, opts: table?): Inc
     -- A header is a pure function of the file's bytes, so it can be looked up by them.
     -- The key is the path and the text; the store's stamp covers the compiler and the
     -- configuration. A key that matches is not a guess.
+    q:define("headerKey", function(self, path)
+        local text = self:get("fileText", path)
+
+        return text and envMod.headerKey(env, path, text) or nil
+    end)
     q:define(
         "projectHeader",
         function(self, path)
             checkpoint()
-            local text = self:get("fileText", path)
-            if text == nil then
+            local key = self:get("headerKey", path)
+            if key == nil then
                 return envMod.projectHeader(env, path, nil)
             end
-            local key = envMod.headerKey(env, path, text)
             local cached = headerStore.get(key)
             if cached then
                 return cached
@@ -1348,6 +1373,32 @@ export function new(rootDir: string, opts: table?): Inc
         return q:get("projectHeader", path)
     end
 
+    local function apiCachedHeader(path: string): Header?
+        local key = q:get("headerKey", path)
+
+        return key and headerStore.get(key) or nil
+    end
+
+    local function apiRememberHeader(header: Header, sourceHash: string): boolean
+        local path = header.path
+        local text = apiFileText(path)
+        if text == nil
+            or contentDigest(text) ~= sourceHash
+            or header.moduleName ~= envMod.moduleNameForPath(env, path)
+        then
+            return false
+        end
+        headerStore.put(q:get("headerKey", path), header)
+
+        return true
+    end
+
+    local function apiRememberParse(path: string, parsed: parser.ParseResult): nil
+        if q.memo.parse == nil or q.memo.parse[path] == nil then
+            scannedParses[path] = parsed
+        end
+    end
+
     -- Build-system graph access. Checking a module records direct moduleInterface
     -- queries in its memo entry; expose those edges without making the build planner
     -- depend on query's internal table layout.
@@ -1607,6 +1658,12 @@ export function new(rootDir: string, opts: table?): Inc
         fileText = apiFileText,
         externalFile = apiExternalFile,
         projectHeader = apiProjectHeader,
+        cachedHeader = apiCachedHeader,
+        rememberHeader = apiRememberHeader,
+        rememberParse = apiRememberParse,
+        reusedParses = function(): integer
+            return reusedParses
+        end,
         modulePath = apiModulePath,
         moduleDependencies = apiModuleDependencies,
         moduleReads = apiModuleReads,

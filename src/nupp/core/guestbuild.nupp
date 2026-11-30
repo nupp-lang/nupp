@@ -1238,6 +1238,20 @@ local function checkedProject(root: string): any
             nativeCompilerServices = false,
             config = config
         })
+        local jobs = tonumber(os.getenv("NUPP_CORE_BUILD_JOBS") or "") or 1
+        if single and jobs > 1 and os.getenv("NUPP_CORE_CATALOG") == "1" then
+            local parallelcheck = require("nupp.tools.build.parallelcheck")
+            local scanned, why = parallelcheck.scanHeaders(sharedProject, root, jobs)
+            if scanned then
+                progress(
+                    (
+                        "guest sources: %d workers parsed %d files, kept %d headers\n"
+                    ):format(scanned.workers, scanned.headers, scanned.cached)
+                )
+            elseif why ~= nil then
+                progress("guest source scan: ", why, "\n")
+            end
+        end
     end
 
     return sharedProject
@@ -1479,6 +1493,25 @@ local function programCatalog(
             named = (name:match("src/(.*)$") as string):gsub("%.lua$", ""):gsub("/init$", ""):gsub("/", ".")
         end
         local declared = assert(named, "guest module declaration required: " .. name)
+        local runtimeRequests: {string} = {}
+        local graph: any = require("nupp.compiler.vm.graph")
+        if not useRequests then
+            -- Keep the source-level library reads before checking annotates the tree.
+            local unchecked = parsed.root
+            if graph.mayTakeLibraryValue(unchecked, version >= 8) then
+                runtimeRequests[#runtimeRequests + 1] = root .. "/src/nupp/runtime/libraryvalues"
+            end
+            for _, carries in ipairs({
+                {graph.mayUseIo(unchecked), "src/nupp/runtime/luaio"},
+                {readsos(unchecked), "src/nupp/runtime/luaos"},
+                {readswarn(source), "src/nupp/runtime/luawarn"},
+                {readsload(unchecked), "src/nupp/runtime/luaload"}
+            }) do
+                if carries[1] then
+                    runtimeRequests[#runtimeRequests + 1] = carries[2] as string
+                end
+            end
+        end
         local diagnostics
         -- A library module is checked in the shared project even for a
         -- program of one fixture, which reaches it only now: an environment
@@ -1496,6 +1529,8 @@ local function programCatalog(
             if projectNames[name] == nil and not libraryModule(name) and not rooted then
                 path = staged .. "/" .. declared:gsub("%.", "/") .. ".nupp"
                 assert(read(path) == source, "staged guest source differs: " .. name)
+            elseif parsed ~= nil then
+                checkingProject.rememberParse(path, parsed)
             end
             local checking = os.clock()
             local checked = checkingProject.checkFile(path)
@@ -1531,12 +1566,10 @@ local function programCatalog(
                 path
             )
         end
-        local unchecked: any = nil
         do
             -- Checked value dependencies are mandatory in every profile. Only
             -- Carried libraries retain their declared and literal dynamic
             -- dependencies. The case flag controls discovery in fixture code.
-            local graph: any = require("nupp.compiler.vm.graph")
             local required, dynamic = requiredmodules(parsed.root or parsed, source, follow or libraryModule(name))
             for _, name in ipairs(required) do
                 local sourcePath: string? = nil
@@ -1569,25 +1602,9 @@ local function programCatalog(
                     end
                 end
             end
-            -- What it carries may take a library function as a value, read
-            -- from one unchecked tree.
-            unchecked = parser.parse(source, path).root
-            local values = root .. "/src/nupp/runtime/libraryvalues"
-            if graph.mayTakeLibraryValue(unchecked, version >= 8) then
-                reach(values)
-            end
-            -- And it may read Lua's `io`, `os`, `warn` or loaders, which the
-            -- core carries as modules.
-            for _, carries in ipairs({
-                {graph.mayUseIo(unchecked), "src/nupp/runtime/luaio"},
-                {readsos(unchecked), "src/nupp/runtime/luaos"},
-                {readswarn(source), "src/nupp/runtime/luawarn"},
-                {readsload(unchecked), "src/nupp/runtime/luaload"}
-            }) do
-                if carries[1] then
-                    reach(carries[2] as string)
-                end
-            end
+        end
+        for _, runtimeModule in ipairs(runtimeRequests) do
+            reach(runtimeModule)
         end
 
         return module, reached

@@ -4,6 +4,34 @@ local incremental = require("nupp.compiler.project.incremental")
 
 local M = {}
 
+function M.scannedSyntaxIsReusableOnlyForTheSameSource()
+    local parser = require("nupp.compiler.syntax.parser")
+    local headers = require("nupp.compiler.project.header")
+    local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)
+    local inc = incremental.new(".", {memoryOnly = true, cache = false})
+    local path = "scanned.nupp"
+    local source = "module scanned\nexport const answer = 42\n"
+    local edited = source:gsub("42", "43")
+    local parsed = parser.parse(source, path)
+    local header = headers.of(path, "scanned", parsed)
+
+    inc.openDocument(path, source)
+    assert(inc.rememberHeader(header, digest(source)))
+    testAssert.eq(inc.cachedHeader(path), header, "the header is available before checking")
+    inc.rememberParse(path, parsed)
+    testAssert.eq(inc.q:get("parse", path), parsed, "the scan's tree is reused")
+    testAssert.eq(inc.reusedParses(), 1)
+
+    local editedPath = "edited.nupp"
+    inc.rememberParse(editedPath, parser.parse(source, editedPath))
+    inc.openDocument(editedPath, edited)
+    inc.changeDocument(path, edited)
+    assert(not inc.rememberHeader(header, digest(source)), "a stale header is refused")
+    testAssert.eq(inc.cachedHeader(path), nil)
+    testAssert.eq(inc.q:get("parse", editedPath).source, edited, "an edited source is parsed again")
+    testAssert.eq(inc.reusedParses(), 1)
+end
+
 function M.cachedStandardMembersRetainEachModulesEffectsAndDependencies()
     local directory = os.tmpname()
     os.remove(directory)
