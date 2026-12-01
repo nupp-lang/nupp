@@ -739,6 +739,37 @@ local function assignForwardLocals(root: any, replaced: {[any]: any}): nil
     end)
 end
 
+local function collectModuleWitnesses(input: any, publishing: boolean): any
+    local parsed = input.parsed
+    -- Once per check of a tree, specialize each default the struct takes.
+    if input.stub ~= true and parsed.coreDefaultsSymbols ~= parsed.symbols then
+        parsed.coreDefaultsSymbols = parsed.symbols
+        structdefaults.specialize(parsed)
+    end
+
+    return not publishing and input.witnessInfo or typewitness.collect(parsed.root, parsed.moduleExports, {
+        publishing = publishing
+    })
+end
+
+local function witnessKeys(witnesses: any): {string}
+    local requested: {string} = {}
+    for key in pairs(witnesses.needed) do
+        requested[#requested + 1] = key
+    end
+    table.sort(requested)
+
+    return requested
+end
+
+-- The declarations a checked module witnesses elsewhere. The worker keeps
+-- the corresponding nodes beside its tree for the later program description.
+export function prepareWitnesses(input: any): {string}
+    input.witnessInfo = collectModuleWitnesses(input, false)
+
+    return witnessKeys(input.witnessInfo)
+end
+
 -- `options.chunk` describes a chunk Lua's `load` compiles (nupp.compiler.vm.corechunk):
 -- a name no declaration binds is a global, a field of the running program's
 -- `_G`, and every module it requires is the running program's, by name.
@@ -886,31 +917,17 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         end
         local parsed = need(input.parsed, "checked parse required")
         need(parsed.root and parsed.symbols and parsed.moduleName == input.name, "checked module identity required")
-        -- Once per check of a tree, as below: each default a struct takes,
-        -- copied into the struct (structdefaults).
-        if input.stub ~= true and parsed.coreDefaultsSymbols ~= parsed.symbols then
-            parsed.coreDefaultsSymbols = parsed.symbols
-            structdefaults.specialize(parsed)
-        end
         -- A record passed where a `Type<T>` is taken (`serde.binding(Show)`)
         -- carries its reflection blueprint, in a module as in a chunk. Each
         -- blueprint holds every declaration its record reaches, so a module
         -- gives one only to the records it witnesses itself: one for each
         -- record it exports would grow as their square (the 274 records of
         -- nupp.compiler.syntax.cst give its initializer 127,093 constants).
-        local publishing = {publishing = p.chunk}
-        local witnesses = typewitness.collect(parsed.root, parsed.moduleExports, publishing)
+        local witnesses = collectModuleWitnesses(input, p.chunk)
         for _, witness in ipairs(witnesses.ordered) do
             p.reflected[witness.node] = true
         end
-        local requested: {string}? = input.witnesses
-        if requested == nil then
-            requested = {}
-            for key in pairs(witnesses.needed) do
-                requested[#requested + 1] = key
-            end
-            table.sort(requested)
-        end
+        local requested: {string} = input.witnesses or witnessKeys(witnesses)
         p.moduleWitnesses[input.name] = requested
         for _, key in ipairs(requested) do
             neededWitnesses[key] = true
@@ -2327,22 +2344,38 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 local resolved = super.resolvedSupertype
                 local origin = resolved and (resolved.origin or resolved)
                 local declaration = origin and origin.deriveDeclaration
-                local definition = declaration and declaration.name and declaration.name.definition
+                local name = declaration and declaration.name
+                local definition = name and name.definition
                 local foreign = origin and origin.moduleName and moduleNames[origin.moduleName]
                 if super.interfaceName == nil or tokens[super.interfaceName] ~= nil then
                     continue
-                elseif definition and definition.filename ~= owner.scope.path and foreign then
+                end
+                local member = name and name.text
+                local external = definition ~= nil and definition.filename ~= owner.scope.path
+                -- A published interface carries its nominal identity but no
+                -- declaration tree. The checked supertype still names the
+                -- interface's original module and runtime member.
+                if definition == nil
+                    and origin
+                    and origin.declKind == "interface"
+                    and type(origin.moduleName) == "string"
+                    and origin.moduleName ~= owner.scope.name
+                then
+                    local simple = (origin.name or ""):match("[^.]+$")
+                    if simple and super.interfaceName == ("require(%q).%s"):format(origin.moduleName, simple) then
+                        member, external = simple, true
+                    end
+                end
+                if external and foreign then
                     -- Another module's interface: that module, required, and its
                     -- export by the interface's name.
-                    tokens[
-                        super.interfaceName
-                    ] = {qualifiedModule = origin.moduleName, inheritFrom = declaration.name.text}
-                elseif super.interfaceName and definition and definition.filename ~= owner.scope.path and p.chunk then
+                    tokens[super.interfaceName] = {qualifiedModule = origin.moduleName, inheritFrom = member}
+                elseif external and p.chunk then
                     -- A chunk's interface from a module the program does not
                     -- carry: that module as the chunk's `require` answers it,
                     -- as main's `require(...).Interface` is read.
-                    tokens[super.interfaceName] = {chunkModule = origin.moduleName, inheritFrom = declaration.name.text}
-                elseif super.interfaceName and definition and definition.filename == owner.scope.path then
+                    tokens[super.interfaceName] = {chunkModule = origin.moduleName, inheritFrom = member}
+                elseif definition and definition.filename == owner.scope.path then
                     local token: any = {
                         kind = "name",
                         text = declaration.name.text,

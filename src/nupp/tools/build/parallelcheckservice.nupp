@@ -105,7 +105,9 @@ local function openContext(init: any): any
 
     local function checkGuard(path: string): nil
         local normalized = normalize(path)
-        local support = context.coreProgram ~= nil and context.coreProgram.savedInitializers and context.checkingSupport
+        local support = context.coreProgram ~= nil
+            and (context.coreProgram.savedInitializers or context.coreProgram.discovery)
+            and context.checkingSupport
         if context.declared[normalized] and not context.assigned[normalized] and not support then
             context.checkedOutside = normalized
             error("parallel worker recursively checked " .. normalized, 0)
@@ -163,25 +165,10 @@ end
 
 -- The checker and lowering share the selected modules' live trees in this lane.
 -- The rest of the link input is represented by module headers and initializer kinds.
-local function lowerCoreGroup(
-    context: any,
-    checked: {[string]: any},
-    records: {[string]: any},
-    dependencies: {[string]: string}
-): any
+local function describeCoreGroup(context: any, checked: {[string]: any}, kinds: {[string]: string}?): any
     local program = context.coreProgram
-    local corepiece = require("nupp.compiler.vm.corepiece")
     local keptcatalog = require("nupp.core.keptcatalog")
-    local piecestore = require("nupp.core.piecestore")
     local stubmodules = require("nupp.compiler.vm.stubmodules")
-    local tagged = require("nupp.compiler.vm.taggedprofile")
-    local kinds: {[string]: string} = {}
-    for name, kind in pairs(program.ready) do
-        kinds[name] = kind
-    end
-    for name, kind in pairs(dependencies) do
-        kinds[name] = kind
-    end
     local support: {[string]: any} = context.coreSupport or {}
     context.coreSupport = support
     local catalog, problem = keptcatalog.describeRetained(
@@ -195,7 +182,7 @@ local function lowerCoreGroup(
         end,
         program.entry,
         function(name: string): boolean
-            if kinds[name] == nil then
+            if kinds ~= nil and kinds[name] == nil then
                 return false
             end
             for _, module in ipairs(program.modules) do
@@ -230,6 +217,29 @@ local function lowerCoreGroup(
         end
     )
     assert(catalog, problem)
+
+    return catalog
+end
+
+local function lowerCoreGroup(
+    context: any,
+    checked: {[string]: any},
+    records: {[string]: any},
+    dependencies: {[string]: string}
+): any
+    local program = context.coreProgram
+    local corepiece = require("nupp.compiler.vm.corepiece")
+    local keptcatalog = require("nupp.core.keptcatalog")
+    local piecestore = require("nupp.core.piecestore")
+    local tagged = require("nupp.compiler.vm.taggedprofile")
+    local kinds: {[string]: string} = {}
+    for name, kind in pairs(program.ready) do
+        kinds[name] = kind
+    end
+    for name, kind in pairs(dependencies) do
+        kinds[name] = kind
+    end
+    local catalog = describeCoreGroup(context, checked, kinds)
     for name, record in pairs(records) do
         local dynamic = catalog.dynamicModules[name]
         assert(
@@ -299,6 +309,8 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
         return nil, "source"
     end
     if program.discovery then
+        local programgraph = require("nupp.compiler.vm.programgraph")
+        record.witnesses = programgraph.prepareWitnesses(module)
         return record, nil
     end
     assert(previous, "retained source record required")
@@ -553,8 +565,14 @@ local function checkBatch(request: any): any
     local encodedAt = os.monotonic()
     local pieces = nil
     local coreCompatibility: {[string]: boolean}? = nil
-    if context.coreProgram ~= nil and not context.coreProgram.discovery then
-        if request.deferCoreLower then
+    if context.coreProgram ~= nil then
+        if context.coreProgram.discovery then
+            local discovered: {[string]: any} = context.coreDiscovered or {}
+            for name, module in pairs(coreSources) do
+                discovered[name] = module
+            end
+            context.coreDiscovered = discovered
+        elseif request.deferCoreLower then
             assert(context.coreProgram.savedInitializers and context.pendingCore == nil)
             context.pendingCore = {sources = coreSources, records = coreRecords}
             local compatible: {[string]: boolean} = {}
@@ -615,6 +633,69 @@ local function lowerPendingCore(): any
     return {ok = true, pieces = pieces, coreRecords = pending.records, lowerMs = os.monotonic() - started}
 end
 
+-- Use the checked trees already held here, with summaries for the other lanes.
+local function describeColdCore(context: any, request: any): any
+    assert(context.coreProgram.discovery)
+    context.coreProgram.modules, context.coreProgram.entry = request.modules, request.entry
+    local checked: {[string]: any} = {}
+    for _, name in ipairs(request.assigned) do
+        checked[name] = assert(context.coreDiscovered[name], "cold checker no longer holds " .. name)
+    end
+    context.coldAssigned = checked
+    local catalog = describeCoreGroup(context, checked)
+    context.coldCatalog = catalog
+
+    return {ok = true, dynamic = catalog.dynamicRequires == true}
+end
+
+local function prepareColdCore(context: any, dynamic: boolean): any
+    local corepiece = require("nupp.compiler.vm.corepiece")
+    local tagged = require("nupp.compiler.vm.taggedprofile")
+    local catalog = assert(context.coldCatalog)
+    catalog.dynamicRequires = dynamic
+    local state = corepiece.program(catalog, tagged.forVersion(context.coreProgram.version))
+    local assigned: {[string]: integer} = {}
+    local dependencies: {[string]: {string}} = {}
+    for index, module in ipairs(catalog.modules) do
+        if context.coldAssigned[module.name] ~= nil then
+            corepiece.prepare(state, index)
+            assigned[module.name] = index
+            dependencies[module.name] = corepiece.initializerDependencies(state, index)
+        end
+    end
+    context.coldState, context.coldIndices = state, assigned
+    context.coldCatalog, context.coldAssigned = nil, nil
+
+    return {ok = true, dependencies = dependencies}
+end
+
+local function settleColdCore(context: any, request: any): any
+    local corepiece = require("nupp.compiler.vm.corepiece")
+    local state = assert(context.coldState)
+    local kinds: {[string]: string} = {}
+    for _, module in ipairs(request.modules) do
+        local index = assert(context.coldIndices[module.name])
+        kinds[module.name] = corepiece.initialize(state, index, module.results)
+    end
+
+    return {ok = true, kinds = kinds}
+end
+
+local function emitColdCore(context: any, kinds: {[string]: string}): any
+    local corepiece = require("nupp.compiler.vm.corepiece")
+    local piecestore = require("nupp.core.piecestore")
+    local state = assert(context.coldState)
+    local pieces: {[string]: string} = {}
+    state.results = kinds
+    for name, index in pairs(context.coldIndices) do
+        assert(corepiece.ready(state, index), "initializer dependency is unavailable for " .. name)
+        pieces[name] = piecestore.encodePiece(corepiece.finish(state, index))
+    end
+    context.coldState = nil
+
+    return {ok = true, pieces = pieces}
+end
+
 --- Answers a request in a worker process. The first request names the lane's
 --- type-identity namespace, before any session that would mint an identity opens.
 local function serve(request: any): any
@@ -628,6 +709,14 @@ local function serve(request: any): any
     end
     if request.kind == "lower" then
         return lowerPendingCore()
+    elseif request.kind == "describe-core" then
+        return describeColdCore(assert(workerContext), request)
+    elseif request.kind == "prepare-core" then
+        return prepareColdCore(assert(workerContext), request.dynamic)
+    elseif request.kind == "settle-core" then
+        return settleColdCore(assert(workerContext), request)
+    elseif request.kind == "emit-core" then
+        return emitColdCore(assert(workerContext), request.kinds)
     end
 
     return checkBatch(request)

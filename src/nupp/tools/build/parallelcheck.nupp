@@ -63,6 +63,94 @@ local function serialFacts(reason: string?): any
     return {mode = "serial", workers = 1, retries = 0, batches = 0, reason = reason}
 end
 
+-- The backend uses the checked trees on their own lanes. It shares only
+-- the ordered module summaries and the kinds their initializers answer.
+local function lowerColdProgram(
+    program: any,
+    owners: {[string]: integer},
+    request: function(requests: {[integer]: any}): {[integer]: any}
+): ({[string]: string}, {[string]: string})
+    local assigned: {[integer]: {string}} = {}
+    local order: {[string]: integer} = {}
+    for index, module in ipairs(program.modules) do
+        local name = module.name as string
+        local lane = assert(owners[name], "cold catalog has no owner for " .. name)
+        local names = assigned[lane] or {}
+        names[#names + 1] = name
+        assigned[lane], order[name] = names, index
+    end
+    local describe: {[integer]: any} = {}
+    for lane, names in pairs(assigned) do
+        describe[lane] = {kind = "describe-core", modules = program.modules, entry = program.entry, assigned = names}
+    end
+    local dynamic = false
+    for _, answer in pairs(request(describe)) do
+        dynamic = dynamic or answer.dynamic == true
+    end
+    local prepare: {[integer]: any} = {}
+    for lane in pairs(assigned) do
+        prepare[lane] = {kind = "prepare-core", dynamic = dynamic}
+    end
+    local dependencies: {[string]: {string}} = {}
+    for _, answer in pairs(request(prepare)) do
+        for name, names in pairs(answer.dependencies) do
+            dependencies[name] = names
+        end
+    end
+    local settled: {[string]: string} = {}
+    local waiting: {string} = {}
+    for _, module in ipairs(program.modules) do
+        waiting[#waiting + 1] = module.name
+    end
+    while #waiting ~= 0 do
+        local nextWave: {string} = {}
+        local requests: {[integer]: any} = {}
+        for _, name in ipairs(waiting) do
+            local index = assert(order[name])
+            local before: {[string]: string} = {}
+            local ready = true
+            for _, dependency in ipairs(assert(dependencies[name])) do
+                local earlier = assert(order[dependency], "initializer names an uncarried module")
+                if earlier < index then
+                    local kind = settled[dependency]
+                    if kind == nil then
+                        ready = false
+                        break
+                    end
+                    before[dependency] = kind
+                end
+            end
+            if ready then
+                local lane = assert(owners[name])
+                local work = requests[lane] or {kind = "settle-core", modules = {}}
+                work.modules[#work.modules + 1] = {name = name, results = before}
+                requests[lane] = work
+            else
+                nextWave[#nextWave + 1] = name
+            end
+        end
+        assert(#nextWave < #waiting, "cold initializer order cannot advance")
+        for lane, answer in pairs(request(requests)) do
+            for _, module in ipairs(requests[lane].modules) do
+                settled[module.name] = assert(answer.kinds[module.name], "initializer produced no kind")
+            end
+        end
+        waiting = nextWave
+    end
+    local emit: {[integer]: any} = {}
+    for lane in pairs(assigned) do
+        emit[lane] = {kind = "emit-core", kinds = settled}
+    end
+    local bodies: {[string]: string} = {}
+    local answers = request(emit)
+    for _, module in ipairs(program.modules) do
+        local name = module.name as string
+        bodies[name] = assert(answers[assert(owners[name])].pieces[name], "cold worker did not emit " .. name)
+    end
+
+    return bodies, settled
+end
+
 --- Checks, or builds, a cold project in dependency-ready components.
 ---
 --- `input` carries `queue` (the build's `{name, path}` work list), `inc` (the
@@ -825,6 +913,7 @@ function parallelcheck.run(input: any): (any?, string?)
     local corePieces: {[string]: any} = {}
     local coreBodies: {[string]: string} = {}
     local coreRecords: {[string]: any} = {}
+    local coreOwners: {[string]: integer} = {}
     local completedBundles: integer = 0
 
     local function admitAnswer(worker: integer, component: integer, answer: any): nil
@@ -848,22 +937,29 @@ function parallelcheck.run(input: any): (any?, string?)
         end
     end
 
-    local function acceptCorePieces(request: any, answer: any): nil
+    local function acceptCorePiece(name: string, path: string, body: any): any
         local corepiece = require("nupp.compiler.vm.corepiece")
         local piecestore = require("nupp.core.piecestore")
+        assert(type(body) == "string", "the worker did not return its module piece")
+        local piece = piecestore.decodePiece(body)
+        assert(
+            type(piece) == "table"
+            and piece.format == corepiece.FORMAT
+            and type(piece.module) == "table"
+            and piece.module.name == name
+            and piece.module.path == path,
+            "the worker returned another module's piece"
+        )
+        corePieces[name], coreBodies[name] = piece, body
+
+        return piece
+    end
+
+    local function acceptCorePieces(request: any, answer: any): nil
+        local corepiece = require("nupp.compiler.vm.corepiece")
         for _, source in ipairs(request.sources) do
             local name = source.name
-            local body = answer.pieces and answer.pieces[name]
-            assert(type(body) == "string", "the worker did not return its module piece")
-            local piece = piecestore.decodePiece(body)
-            assert(
-                type(piece) == "table"
-                and piece.format == corepiece.FORMAT
-                and type(piece.module) == "table"
-                and piece.module.name == name
-                and piece.module.path == source.path,
-                "the worker returned another module's piece"
-            )
+            local piece = acceptCorePiece(name, source.path, answer.pieces and answer.pieces[name])
             local record = assert(
                 answer.coreRecords and answer.coreRecords[name],
                 "the worker did not return its module record"
@@ -875,8 +971,7 @@ function parallelcheck.run(input: any): (any?, string?)
             )
             compatibleInterfaces[name] = compatible
             record.cacheCompatible = nil
-            coreRecords[name], corePieces[name] = record, piece
-            coreBodies[name] = body
+            coreRecords[name] = record
             local result = corepiece.initializerResult(piece)
             assert(
                 not coreProgram.savedInitializers or coreProgram.ready[name] == result,
@@ -922,6 +1017,7 @@ function parallelcheck.run(input: any): (any?, string?)
                     "the worker described another module"
                 )
                 coreRecords[source.name] = record
+                coreOwners[source.name] = worker
                 discoveryRecords[source.path] = record
                 if carriedPaths[source.path] then
                     reachRequests(record.reached)
@@ -1000,6 +1096,26 @@ function parallelcheck.run(input: any): (any?, string?)
         end
     end
 
+    local function requestLanes(requests: {[integer]: any}): {[integer]: any}
+        local answers: {[integer]: any} = {}
+
+        local function send(lane: integer): nil
+            local request = requests[lane]
+            local answer = requestWorker(lane, request)
+            assert(answer.ok, "cold catalog " .. request.kind .. " failed: " .. tostring(answer.problem))
+            answers[lane] = answer
+        end
+
+        do
+            local scope = tasks.scope(jobCount)
+            for lane in pairs(requests) do
+                scope:spawn(lane, send)
+            end
+        end
+
+        return answers
+    end
+
     local ran, problem = pcall(function(): nil
         do
             local scope = tasks.scope(jobCount)
@@ -1020,6 +1136,28 @@ function parallelcheck.run(input: any): (any?, string?)
                 return abandon("parallel check did not return " .. path)
             end
         end
+    end
+    local coldProgram = nil
+    if discovering and input.assembleCoreProgram ~= nil then
+        local worked, program = pcall(function(): any
+            local ordered = input.assembleCoreProgram(coreRecords)
+            local bodies, kinds = lowerColdProgram(ordered, coreOwners, requestLanes)
+            local corepiece = require("nupp.compiler.vm.corepiece")
+            for _, module in ipairs(ordered.modules) do
+                local name = module.name as string
+                local piece = acceptCorePiece(name, module.path, bodies[name])
+                assert(
+                    corepiece.initializerResult(piece) == kinds[name],
+                    "cold initializer changed while emitting " .. name
+                )
+            end
+
+            return ordered
+        end)
+        if not worked then
+            return abandon(program)
+        end
+        coldProgram = program
     end
     if tracing() then
         local stats = state.stats
@@ -1076,6 +1214,7 @@ function parallelcheck.run(input: any): (any?, string?)
         corePieces = corePieces,
         coreBodies = coreBodies,
         coreRecords = coreRecords,
+        coldProgram = coldProgram,
         workers = jobCount
     }, nil
 end

@@ -1678,8 +1678,9 @@ local function discoverCold(
     version: integer,
     jobs: number,
     follow: boolean,
-    staging: boolean
-): ({any}, {[string]: any})
+    staging: boolean,
+    emit: boolean?
+): ({any}, {[string]: any}, any?)
     local fs = require("nupp.compiler.fs")
     local parallelcheck = require("nupp.tools.build.parallelcheck")
     local stubmodules = require("nupp.compiler.vm.stubmodules")
@@ -1694,6 +1695,23 @@ local function discoverCold(
 
     local function sourcePath(request: string): string
         return fs.normalize(modulePath(root, request))
+    end
+
+    local function assemble(records: {[string]: any}): any
+        local byPath: {[string]: any} = {}
+        for _, record in pairs(records) do
+            byPath[record.path] = record
+        end
+        local modules, requests = discoverModules(root, names, fixture, function(request: string): (any, {string})
+            local path = sourcePath(request)
+            local record = assert(byPath[path], "cold catalog did not describe " .. path)
+            local module = stubmodules.forModule(record)
+            module.source = record.source
+
+            return module, record.reached
+        end)
+
+        return {modules = modules, requests = requests, entry = modules[#modules].name}
     end
 
     local roots: {string} = {}
@@ -1712,26 +1730,26 @@ local function discoverCold(
         queue = queue,
         jobs = jobs,
         coreSourcePath = sourcePath,
+        assembleCoreProgram = emit and assemble or nil,
         coreProgram = {discovery = true, roots = roots, version = version, follow = follow, staging = staging,},
     })
     assert(result, why)
-    local byPath: {[string]: any} = {}
-    for _, record in pairs(result.coreRecords) do
-        byPath[record.path] = record
+    local plan = result.coldProgram or assemble(result.coreRecords)
+    local linked = nil
+    if emit then
+        local pieces: {any} = {}
+        for index, module in ipairs(plan.modules) do
+            pieces[index] = assert(result.corePieces[module.name])
+        end
+        linked = corelink.link(pieces, plan.entry)
     end
-    local modules, requests = discoverModules(root, names, fixture, function(request: string): (any, {string})
-        local path = sourcePath(request)
-        local record = assert(byPath[path], "cold catalog did not describe " .. path)
-
-        return stubmodules.forModule(record), record.reached
-    end)
     progress(
         (
-            "guest cold catalog: %d modules with %d workers in %.0fms\n"
-        ):format(#modules, result.workers, os.monotonic() - started)
+            "guest cold catalog: %s %d modules with %d workers in %.0fms\n"
+        ):format(emit and "emitted" or "discovered", #plan.modules, result.workers, os.monotonic() - started)
     )
 
-    return modules, requests
+    return plan.modules, plan.requests, linked
 end
 
 -- The checked program catalog for a case: its entry after every module it carries.
@@ -1955,8 +1973,10 @@ local function programCatalog(
     if catalog == nil then
         local planned, plannedRequests = nil, nil
         if project ~= nil and compileJobs ~= nil then
-            if os.getenv("NUPP_CORE_DISCOVERY_PROBE") == "1" and projectEntry == nil and follow then
-                planned, plannedRequests = discoverCold(
+            local probe = os.getenv("NUPP_CORE_DISCOVERY_PROBE")
+            if (probe == "1" or probe == "emit") and projectEntry == nil and follow then
+                local linked
+                planned, plannedRequests, linked = discoverCold(
                     root,
                     names,
                     fixture,
@@ -1964,8 +1984,14 @@ local function programCatalog(
                     version,
                     compileJobs,
                     follow,
-                    staging
+                    staging,
+                    probe == "emit"
                 )
+                if linked ~= nil then
+                    project.persist()
+
+                    return nil, linked
+                end
             else
                 scanProject(project, root, compileJobs)
             end

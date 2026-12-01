@@ -168,7 +168,13 @@ end
 -- own and required modules. A required module whose initializer result is
 -- already known answers it, and is what the piece observed of it; any other
 -- answers whatever it does at run time.
-local function view(state: any, unit: any, symbols: {any}, byModule: {[string]: integer}): (any, {[string]: string})
+local function view(
+    state: any,
+    unit: any,
+    symbols: {any},
+    byModule: {[string]: integer},
+    results: {[string]: string}?
+): (any, {[string]: string})
     local output = unit.output
     local catalog: {any} = {}
     for index, record in ipairs(output.catalog) do
@@ -180,7 +186,7 @@ local function view(state: any, unit: any, symbols: {any}, byModule: {[string]: 
         if symbol.kind == "function" then
             catalog[id + 1] = {id = id, kind = "function", signature = symbol.signature}
         else
-            local known = state.results[symbol.module]
+            local known = (results or state.results)[symbol.module]
             local stub: any = {id = id, kind = "module"}
             if known ~= nil then
                 observed[symbol.module] = known
@@ -250,11 +256,8 @@ local function relocations(fn: any): {{integer}}
     return result
 end
 
--- The first stage of the piece of the `index`th module of `state`'s program:
--- its owners lowered and normalized, and its initializer's result kind, which
--- reads only the modules before it, as a whole program's does. Modules start
--- in program order; once each has started (or been adopted), they finish.
-export function start(state: any, index: integer): nil
+-- Lowers and normalizes the owners without reading initializer results.
+export function prepare(state: any, index: integer): nil
     local p = state.catalog
     local module = p.modules[index]
     local owners = state.owners[index]
@@ -278,9 +281,37 @@ export function start(state: any, index: integer): nil
         contracts.contract(unit, at, owner, graphs[at])
     end
     need(unit.foundRequires == expected, "checked require graph is incomplete")
-    local early = view(state, unit, symbols, byModule)
-    state.results[module.name] = contracts.settle(unit, 1, early)
     state.started[index] = {unit = unit, symbols = symbols, byModule = byModule}
+end
+
+-- The carried modules whose initializer result a prepared piece can read.
+export function initializerDependencies(state: any, index: integer): {string}
+    local prepared = need(state.started[index], "module piece has not been prepared")
+    local names: {string} = {}
+    for name, id in pairs(prepared.byModule as {[string]: integer}) do
+        if id ~= 0 and state.carried[name] then
+            names[#names + 1] = name
+        end
+    end
+    table.sort(names)
+
+    return names
+end
+
+-- Settles the initializer from the results before it in program order.
+export function initialize(state: any, index: integer, results: {[string]: string}?): string
+    local prepared = need(state.started[index], "module piece has not been prepared")
+    local early = view(state, prepared.unit, prepared.symbols, prepared.byModule, results)
+    local kind = contracts.settle(prepared.unit, 1, early)
+    state.results[state.catalog.modules[index].name] = kind
+
+    return kind
+end
+
+-- The serial path prepares and settles modules in program order.
+export function start(state: any, index: integer): nil
+    prepare(state, index)
+    initialize(state, index)
 end
 
 -- The `index`th module's piece, once every module has started: its functions'

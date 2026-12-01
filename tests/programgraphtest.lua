@@ -2253,6 +2253,17 @@ return Child()
         "foreign inherited default lacks its checked require site"
     )
     issued[2].node[1] = anchor
+
+    -- A worker can import the interface's types without its declaration tree.
+    local super = declaration.supertypes[1].resolvedSupertype
+    local origin = super.origin or super
+    local source = assert(origin.deriveDeclaration)
+    origin.deriveDeclaration = nil
+    local imported = recordfactory.describe({consumer, dependency}, "defaultconsumer")
+    local rebuilt = program.compile(imported, tagged.forVersion(8))
+    origin.deriveDeclaration = source
+    test.eq(#operations(rebuilt.graphs[imported.entry + 1], "Require"), 3)
+    assert(contracts.normalize(rebuilt, 8))
 end
 
 local function stringmetagraph(source)
