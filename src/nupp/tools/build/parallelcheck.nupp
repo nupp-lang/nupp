@@ -37,6 +37,8 @@ const MAX_CORE_BUILD_WORKERS = 12
 const WORKER_TIMEOUT_MS = 120000
 const SCAN_BATCH_FILES = 32
 const SCAN_BATCH_BYTES = 262144
+const EMIT_BATCH_FILES = 8
+const EMIT_BATCH_BYTES = 262144
 
 --- Selects the semantic worker count for a cold project check.
 ---
@@ -76,8 +78,9 @@ end
 local function lowerColdProgram(
     program: any,
     owners: {[string]: integer},
-    request: function(requests: {[integer]: any}): {[integer]: any}
-): ({[string]: string}, {[string]: string})
+    request: function(requests: {[integer]: any}): {[integer]: any},
+    emit: function(assigned: {[integer]: {string}}, kinds: {[string]: string}): nil
+): nil
     local assigned: {[integer]: {string}} = {}
     local order: {[string]: integer} = {}
     for index, module in ipairs(program.modules) do
@@ -156,12 +159,7 @@ local function lowerColdProgram(
         waiting = nextWave
     end
     local initialized = os.monotonic()
-    local emit: {[integer]: any} = {}
-    for lane in pairs(assigned) do
-        emit[lane] = {kind = "emit-core", kinds = settled}
-    end
-    local bodies: {[string]: string} = {}
-    local answers = request(emit)
+    emit(assigned, settled)
     if tracing() then
         io.stderr:write(
             (
@@ -169,12 +167,6 @@ local function lowerColdProgram(
             ):format(described - started, prepared - described, initialized - prepared, os.monotonic() - initialized)
         )
     end
-    for _, module in ipairs(program.modules) do
-        local name = module.name as string
-        bodies[name] = assert(answers[assert(owners[name])].pieces[name], "cold worker did not emit " .. name)
-    end
-
-    return bodies, settled
 end
 
 --- Checks, or builds, a cold project in dependency-ready components.
@@ -1140,6 +1132,13 @@ function parallelcheck.run(input: any): (any?, string?)
         end
     end
 
+    local function visitLanes(lanes: {[integer]: any}, visit: function(integer): nil): nil
+        local scope = tasks.scope(jobCount)
+        for lane in pairs(lanes) do
+            scope:spawn(lane, visit)
+        end
+    end
+
     local function requestLanes(requests: {[integer]: any}): {[integer]: any}
         local answers: {[integer]: any} = {}
 
@@ -1150,14 +1149,43 @@ function parallelcheck.run(input: any): (any?, string?)
             answers[lane] = answer
         end
 
-        do
-            local scope = tasks.scope(jobCount)
-            for lane in pairs(requests) do
-                scope:spawn(lane, send)
+        visitLanes(requests, send)
+
+        return answers
+    end
+
+    -- Each lane owns its graphs. Admit each bounded emission batch as it
+    -- arrives while the other lanes keep lowering their next pieces.
+    local function emitColdPieces(assigned: {[integer]: {string}}, kinds: {[string]: string}): nil
+        local corepiece = require("nupp.compiler.vm.corepiece")
+
+        local function emitLane(lane: integer): nil
+            local names = assert(assigned[lane])
+            local at: integer = 1
+            while at <= #names do
+                local batch: {string} = {}
+                local bytes: integer = 0
+                local first = at == 1
+                repeat
+                    local name = names[at]
+                    local path = coreRecords[name].path
+                    batch[#batch + 1] = name
+                    at += 1
+                    bytes += sources[path].bytes as integer
+                until at > #names or #batch >= EMIT_BATCH_FILES or bytes >= EMIT_BATCH_BYTES
+                local answer = requestWorker(lane, {kind = "emit-core", names = batch, kinds = first and kinds or nil,})
+                assert(answer.ok, "cold catalog emit-core failed: " .. tostring(answer.problem))
+                for _, name in ipairs(batch) do
+                    local piece = acceptCorePiece(name, coreRecords[name].path, answer.pieces[name])
+                    assert(
+                        corepiece.initializerResult(piece) == kinds[name],
+                        "cold initializer changed while emitting " .. name
+                    )
+                end
             end
         end
 
-        return answers
+        visitLanes(assigned, emitLane)
     end
 
     local ran, problem = pcall(function(): nil
@@ -1185,16 +1213,7 @@ function parallelcheck.run(input: any): (any?, string?)
     if discovering and input.assembleCoreProgram ~= nil then
         local worked, program = pcall(function(): any
             local ordered = input.assembleCoreProgram(coreRecords)
-            local bodies, kinds = lowerColdProgram(ordered, coreOwners, requestLanes)
-            local corepiece = require("nupp.compiler.vm.corepiece")
-            for _, module in ipairs(ordered.modules) do
-                local name = module.name as string
-                local piece = acceptCorePiece(name, module.path, bodies[name])
-                assert(
-                    corepiece.initializerResult(piece) == kinds[name],
-                    "cold initializer changed while emitting " .. name
-                )
-            end
+            lowerColdProgram(ordered, coreOwners, requestLanes, emitColdPieces)
 
             return ordered
         end)

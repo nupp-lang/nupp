@@ -704,14 +704,16 @@ local function prepareColdCore(context: any, dynamic: boolean): any
     local state = corepiece.program(catalog, tagged.forVersion(context.coreProgram.version))
     local assigned: {[string]: integer} = {}
     local dependencies: {[string]: {string}} = {}
+    local remaining: integer = 0
     for index, module in ipairs(catalog.modules) do
         if context.coldAssigned[module.name] ~= nil then
             corepiece.prepare(state, index)
             assigned[module.name] = index
             dependencies[module.name] = corepiece.initializerDependencies(state, index)
+            remaining += 1
         end
     end
-    context.coldState, context.coldIndices = state, assigned
+    context.coldState, context.coldIndices, context.coldRemaining = state, assigned, remaining
     context.coldCatalog, context.coldAssigned = nil, nil
 
     return {ok = true, dependencies = dependencies}
@@ -729,17 +731,24 @@ local function settleColdCore(context: any, request: any): any
     return {ok = true, kinds = kinds}
 end
 
-local function emitColdCore(context: any, kinds: {[string]: string}): any
+local function emitColdCore(context: any, request: any): any
     local corepiece = require("nupp.compiler.vm.corepiece")
     local piecestore = require("nupp.core.piecestore")
     local state = assert(context.coldState)
     local pieces: {[string]: string} = {}
-    state.results = kinds
-    for name, index in pairs(context.coldIndices) do
+    if request.kinds ~= nil then
+        state.results = request.kinds
+    end
+    for _, name in ipairs(request.names) do
+        local index = assert(context.coldIndices[name], "unassigned core piece " .. name)
         assert(corepiece.ready(state, index), "initializer dependency is unavailable for " .. name)
         pieces[name] = piecestore.encodePiece(corepiece.finish(state, index, false))
+        context.coldIndices[name] = nil
+        context.coldRemaining -= 1
     end
-    context.coldState = nil
+    if context.coldRemaining == 0 then
+        context.coldState, context.coldIndices = nil, nil
+    end
 
     return {ok = true, pieces = pieces}
 end
@@ -764,7 +773,7 @@ local function serve(request: any): any
     elseif request.kind == "settle-core" then
         return settleColdCore(assert(workerContext), request)
     elseif request.kind == "emit-core" then
-        return emitColdCore(assert(workerContext), request.kinds)
+        return emitColdCore(assert(workerContext), request)
     end
 
     return checkBatch(request)
