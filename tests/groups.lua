@@ -884,10 +884,10 @@ doctest/htmlSiteNeedsTheCheckoutRenderer
 ]]
 )
 requires(
-    "vm",
-    "foreign calls into a project's own C libraries, which the core does not make yet",
+    "core",
+    "the core's package generation and sidecar layout",
     [[
-projectnativetest/logicalLibrariesTravelWithVmBinariesAndSurviveBothCaches
+projectnativetest/logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches
 ]]
 )
 requires(

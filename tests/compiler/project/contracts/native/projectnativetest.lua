@@ -34,7 +34,18 @@ local function compileLibrary(dir, extra)
     testAssert.eq(code, 0, output)
 end
 
-function M.logicalLibrariesTravelWithVmBinariesAndSurviveBothCaches()
+local function builtBundle(dir)
+    local state = assert(fixture.json.decode(fixture.read(dir .. "/out/.nupp-state.json")))
+    for path in pairs(state.outputs) do
+        if path:match("%.core/%x+/[^/]+%.bundle$") then
+            return fs.join(dir, path), state
+        end
+    end
+
+    error("build state has no core bundle")
+end
+
+function M.logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches()
     local dir = tempProject({
         [
             "nupp.lua"
@@ -52,29 +63,24 @@ export function add(a: int32, b: int32): int32 return physics_add(a, b) end
         ["src/main.nupp"] = 'local binding = require("binding")\nprint(tonumber(binding.add(2, 3)))\n',
     })
     compileLibrary(dir, "0")
-    local produced = {}
-    testAssert.eq(fixture.project.build(dir, {produced = produced}), 0)
+    testAssert.eq(fixture.project.build(dir), 0)
     local executable = dir .. "/dist/app" .. (hostSystem == "windows" and ".exe" or "")
-    if not fixture.exists(executable) then
-        executable = dir .. "/dist/app"
-    end
-    assert(fixture.exists(dir .. "/dist/lib/" .. fixture.libraryName("physics")))
+    local bundle = builtBundle(dir)
+    local sidecar = fs.join(fs.dirname(bundle), "lib/" .. fixture.libraryName("physics"))
+    assert(fixture.exists(sidecar), "missing project sidecar at " .. sidecar)
     local code, output = process.capture({executable}, {cwd = dir})
     testAssert.eq(code, 0, output)
     testAssert.eq(output, "5\n")
 
     fixture.write(dir .. "/src/main.nupp", 'local binding = require("binding")\nprint(tonumber(binding.add(3, 3)))\n')
     testAssert.eq(fixture.project.build(dir), 0)
-    local cached = fixture.read(dir .. "/out/.nupp-vm-program.image")
-    assert(fixture.read(dir .. "/out/.nupp-vm-program.libraries"):find("physics", 1, true))
+    local cachedBundle = builtBundle(dir)
+    local cached = fixture.read(cachedBundle)
     compileLibrary(dir, "1")
     testAssert.eq(fixture.project.build(dir), 0)
-    testAssert.eq(
-        fixture.read(dir .. "/out/.nupp-vm-program.image"),
-        cached,
-        "a native body edit keeps the program image"
-    )
-    local state = assert(fixture.json.decode(fixture.read(dir .. "/out/.nupp-state.json")))
+    local replacement, state = builtBundle(dir)
+    assert(replacement ~= cachedBundle, "a new sidecar publishes a new package")
+    testAssert.eq(fixture.read(replacement), cached, "a native body edit keeps the program bundle")
     testAssert.eq(table.concat(state.nativeLibraries, ","), "physics")
 
     local moved, away = tempProject({}), tempProject({})
