@@ -1139,6 +1139,11 @@ function parallelcheck.run(input: any): (any?, string?)
                 error(answer, 0)
             end
             if not answered then
+                -- A cold lowering lane keeps the checked bodies it has returned
+                -- records for. Restarting it would lose the bodies at emission.
+                if coldLowering and state.lanes[worker].batches > 0 then
+                    error("cold compiler worker lost its checked modules: " .. tostring(answer), 0)
+                end
                 if tracing() then
                     io.stderr:write("parallel worker retry: " .. tostring(answer) .. "\n")
                 end
