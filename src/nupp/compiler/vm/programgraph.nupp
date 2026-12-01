@@ -937,6 +937,21 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         return definition.filename .. "\0" .. tostring(token.offset) .. "\0" .. tostring(token.text)
     end
 
+    local function callTarget(definition: any, owner: any): any
+        local from = definition.filename and sourcePaths[definition.filename]
+        if from == nil then
+            return nil
+        end
+        -- A module carried for its definitions can supply call targets to
+        -- an owned module. Its own bodies are lowered by their owner.
+        if not owner.scope.definitionsOnly then
+            stubmodules.demand(p, from)
+        end
+        local position = declarationPosition(definition)
+
+        return position and callTargetsByPosition[position] or nil
+    end
+
     local neededWitnesses: {[string]: boolean} = {}
     local witnessDeclarations: {[string]: any} = {}
     -- Function statements' own names, which name the locals they assign.
@@ -1000,6 +1015,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             name = input.name,
             path = input.path,
             chunkname = input.chunkname,
+            definitionsOnly = input.definitionsOnly == true,
             constants = {},
             functions = {},
             exports = {}
@@ -2629,15 +2645,10 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         local entry = built and built.call.constructorEntry
         local declaration = entry and entry.declaration
         if entry and declaration == nil and entry.definition then
-            local from = sourcePaths[entry.definition.filename]
-            if from ~= nil then
-                stubmodules.demand(p, from)
-                local position = declarationPosition(entry.definition)
-                local target = position and callTargetsByPosition[position]
-                if target ~= nil then
-                    declaration = target.node
-                    entry.declaration = declaration
-                end
+            local target = callTarget(entry.definition, owner)
+            if target ~= nil then
+                declaration = target.node
+                entry.declaration = declaration
             end
         end
         local foreignRecord = declaration
@@ -2831,16 +2842,11 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         if methodToken and method and target == nil then
             -- A worker may hold the checked signature before the module
             -- that owns its body. Use the body when it is in the program.
-            local from = method.filename and sourcePaths[method.filename]
-            if from ~= nil then
-                stubmodules.demand(p, from)
-                local position = declarationPosition(method)
-                local resolved = position and callTargetsByPosition[position]
-                if resolved then
-                    target = resolved
-                    method = resolved.definition
-                    methodToken.definition = method
-                end
+            local resolved = callTarget(method, owner)
+            if resolved then
+                target = resolved
+                method = resolved.definition
+                methodToken.definition = method
             end
         end
         -- An interface's default is the method only of the records that do

@@ -218,6 +218,7 @@ local function describeCoreGroup(
             return false
         end
         checkedModule.witnesses = module.witnesses
+        checkedModule.definitionsOnly = program.discovery == true
         support[name] = checkedModule
         loaded += 1
 
