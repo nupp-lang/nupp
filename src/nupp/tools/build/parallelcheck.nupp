@@ -506,6 +506,31 @@ function parallelcheck.run(input: any): (any?, string?)
         weights[index] = weight
         localWeights[index] = present
     end
+    local priority = weights
+    if coreProgram ~= nil and jobCount > 1 then
+        -- Start chains that gate the most remaining code early. As with the
+        -- locality score, source bytes approximate the work in a component.
+        priority = {}
+        local unranked: {integer} = {}
+        local sinks: {integer} = {}
+        for index = 1, #components do
+            priority[index] = weights[index]
+            unranked[index] = #componentDependents[index]
+            if unranked[index] == 0 then
+                sinks[#sinks + 1] = index
+            end
+        end
+        for at = 1, #components do
+            local index = sinks[at]
+            for _, dependency in ipairs(componentDependencies[index]) do
+                priority[dependency] = math.max(priority[dependency], weights[dependency] + priority[index])
+                unranked[dependency] -= 1
+                if unranked[dependency] == 0 then
+                    sinks[#sinks + 1] = dependency
+                end
+            end
+        end
+    end
     local scanMs = os.monotonic() - scanStarted
 
     local remaining: integer = #components
@@ -576,7 +601,7 @@ function parallelcheck.run(input: any): (any?, string?)
                     break
                 end
             end
-            local score = weights[component] + here
+            local score = priority[component] + here
             if not reserved
                 and (selected == nil or score > highest or score == highest and component < ready[selected])
             then
