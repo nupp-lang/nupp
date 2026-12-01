@@ -211,6 +211,30 @@ export const result = counter.value
     same(linked, expected)
 end
 
+function M.describingCheckedSyntaxAgainKeepsForwardLocals()
+    local source = [[
+module pieces.main
+local walk: function(integer): integer
+function walk(value: integer): integer
+    if value > 0 then return walk(value - 1) end
+    return value
+end
+export const result = walk(3)
+]]
+    local catalog = checkedProgram({{name = "pieces.main", text = source}})
+    local input = catalog.modules[#catalog.modules]
+    local symbols = {}
+    for index, definition in ipairs(input.parsed.symbols) do
+        symbols[index] = definition
+    end
+    input.parsed.symbols = symbols
+    local rebuilt = program.describe(
+        {{name = input.name, path = input.path, parsed = input.parsed, diagnostics = {}}},
+        "pieces.main"
+    )
+    test.eq(#rebuilt.owners, #catalog.owners)
+end
+
 function M.linkedProgramMatchesItsWholeProgramBuild()
     local built = pieces()
     test.eq(built[#built - 1].module.name, "nupp.runtime.provider.corerecord")
