@@ -17,7 +17,7 @@ if not hasCodec then
     hasCodec, codec = pcall(require, "nupp.serde.internal.binarycodec")
 end
 if not hasCodec then
-    hasCodec, codec = pcall(require, "nupp.compiler.project.plaincodec")
+    hasCodec, codec = pcall(require, "nupp.compiler.project.nativeplaincodec")
 end
 
 --- Whether this host can encode a payload at all.
