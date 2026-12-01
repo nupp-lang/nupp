@@ -2037,17 +2037,7 @@ local function programCatalog(
                     return nil, linked
                 end
             end
-            local changedFactModule: string? = nil
-
-            local function beforeDescribe(modules: {any}): nil
-                changedFactModule = keptcatalog.changedFactModule(project, kept)
-                observe(modules)
-            end
-
-            catalog = keptcatalog.reuse(kept, project, step, observePieces and beforeDescribe or nil)
-            if catalog ~= nil then
-                catalog.kept.changedFactModule = changedFactModule
-            end
+            catalog = keptcatalog.reuse(kept, project, step, observePieces and observe or nil)
         end
     end
     if catalog == nil then

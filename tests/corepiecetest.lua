@@ -707,10 +707,13 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
     local okay, problem = pcall(function()
         local original = checkedProgram(sources())
         local pieces = corepiece.compile(original, tagged.forVersion(8))
+        local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)
         local texts, paths, reads, requests = {}, {}, {}, {}
         local sourceTexts = {}
         local bundledName = "pieces.bundled"
         local absentName = "pieces.localAlias"
+        local alphaFactKey = "pieces.alpha\0compute\0result"
+        local alphaFact = "number"
         local types = require("nupp.compiler.types")
         local bundledType = types.number
         for _, source in ipairs(sources()) do
@@ -750,11 +753,15 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
             projectDependencies = function(path)
                 if path == paths["pieces.beta"] then
                     return {
+                        {name = "moduleCallableFact", key = alphaFactKey, fingerprint = "number"},
                         {name = "moduleCallableFact", key = absentName .. "\0compute\0result", fingerprint = "absent"}
                     }
                 end
 
                 return {}
+            end,
+            projectDependencyFingerprint = function(_, key)
+                return key == alphaFactKey and alphaFact or "absent"
             end,
             externalInputs = function()
                 return {}
@@ -767,8 +774,15 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
             interface = function(name)
                 return name == bundledName and bundled(name) or interface
             end,
-            inputs = function()
-                return ""
+            observed = function(index)
+                local path = original.modules[index].path
+                return {
+                    source = digest(texts[path]),
+                    reads = project.moduleReads(path),
+                    deps = project.projectDependencies(path),
+                    externals = project.externalInputs(path),
+                    inputs = "",
+                }
             end,
             interfaceKey = function()
                 return nil
@@ -837,6 +851,9 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
         interface = "changed"
         test.eq(keptcatalog.unchanged(reused, store), false)
         interface = "unchanged"
+        alphaFact = "boolean"
+        test.eq(keptcatalog.unchanged(assert(reuse()), store), false, "a changed callable fact invalidates its readers")
+        alphaFact = "number"
         bundledType = types.boolean
         test.eq(reuse(), nil, "a different bundled type invalidates its readers")
         bundledType = types.number

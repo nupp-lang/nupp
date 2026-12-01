@@ -312,6 +312,8 @@ export function interfaceReader(kept: any, rebuilding: {[string]: any}): functio
     end
 end
 
+local changedFactModule: function(any, any): string?
+
 -- The catalog of `kept` checked in `project`. `step` checks a request and
 -- answers the module's catalog input and the requests it now makes.
 export function reuse(
@@ -361,6 +363,7 @@ export function reuse(
     if settle() == nil then
         return nil
     end
+    local changedFact: string? = nil
     local catalog, problem = describeRetained(
         function(): {any}
             local inputs: {any} = {}
@@ -368,6 +371,7 @@ export function reuse(
                 inputs[index] = checked[entry.name] or stubmodules.forModule(entry)
                 requests[entry.name] = requests[entry.name] or {request = entry.request, reached = entry.reached}
             end
+            changedFact = changedFactModule(project, kept)
             if beforeDescribe ~= nil then
                 beforeDescribe(inputs)
             end
@@ -390,7 +394,7 @@ export function reuse(
         return refuse("the program's require cycles changed")
     end
     catalog.requests = requests
-    catalog.kept = {record = record, dirty = dirty}
+    catalog.kept = {record = record, dirty = dirty, changedFactModule = changedFact}
     if tracing then
         local count = 0
         for _ in pairs(checked) do
@@ -439,7 +443,7 @@ end
 
 -- Checks the callable facts a retained catalog promises, before describing
 -- its checked program. A fact lookup may check a module again.
-export function changedFactModule(project: any, kept: any): string?
+changedFactModule = function(project: any, kept: any): string?
     for module, facts in pairs(observedFacts(kept)) do
         if not sameFacts(project, facts) then
             return module
