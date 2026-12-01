@@ -19,6 +19,7 @@ ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 # fixpoint --runtime core`, the seed package and a flipped bin/nupp from their
 # small-input fixtures to the real compiler.
 SELF_BUILD='__core-compiler'
+bootstrap_bundle=
 
 # `$1` from the root of the file system.
 absolute() {
@@ -44,7 +45,11 @@ not_ready() {
 build_runtime() {
     c_source="$output/.runtime-source"
     mkdir "$c_source"
-    "$@" __core-c "$c_source"
+    if [ -n "${bootstrap_bundle:-}" ]; then
+        "$@" __core-c "$c_source" "$bootstrap_bundle"
+    else
+        "$@" __core-c "$c_source"
+    fi
     bridge=$(NUPP_CORE_BRIDGE_DIR="$output/.bridge" sh "$ROOT/scripts/core-bridge" --c-runtime="$c_source")
     suffix=
     [ ! -f "$bridge/nupp-core.exe" ] || suffix=.exe
@@ -58,6 +63,9 @@ build_runtime() {
     for dll in "$bridge"/*.dll; do
         [ ! -f "$dll" ] || cp "$dll" "$output/"
     done
+    if [ -n "${bootstrap_bundle:-}" ]; then
+        mv -f "$c_source/compiler.catalog.bundle" "$bootstrap_bundle"
+    fi
     rm -rf "$c_source" "$output/.bridge"
 }
 
@@ -126,6 +134,7 @@ case "${1:-}" in
                 NUPP_CORE_RUNTIME="$NUPP_CORE_RUNTIME.exe"
             fi
             NUPP_CORE_COMPILER="$output/compiler.bundle"
+            bootstrap_bundle="$NUPP_CORE_COMPILER"
             build_runtime "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
             rm -rf "$output/.seed-bridge"
         fi

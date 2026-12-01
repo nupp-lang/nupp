@@ -1,6 +1,8 @@
 module nupp.core.transportbundle
 
+const MAGIC = "NUPPCORE"
 const WORD_BYTES = 8
+const HEADER_BYTES = #MAGIC + 8 * WORD_BYTES
 const UNWIND_ENTRY_BYTES = 12
 const ARCHITECTURE_TAGS: {
     [string]: integer
@@ -41,7 +43,7 @@ export function encode(
     end
 
     return table.concat({
-        "NUPPCORE",
+        MAGIC,
         transportWord(unwind and 2 or 1),
         transportWord(tag),
         transportWord(entry),
@@ -54,4 +56,73 @@ export function encode(
         data,
         unwind or ""
     })
+end
+
+local function readWord(bytes: string, offset: integer): integer
+    local value: integer = 0
+    for index = offset + WORD_BYTES, offset + 1, -1 do
+        value = (value << 8) | assert(bytes:byte(index))
+    end
+
+    return value
+end
+
+local function transportField(bundle: string, index: integer): integer
+    return readWord(bundle, #MAGIC + (index - 1) * WORD_BYTES)
+end
+
+-- The pinned legacy compiler emits the checked program beside its runtime.
+-- Hand the same program to the generated C runtime and let it validate the
+-- catalog as it does every other bundle. Bootstrap workers are child processes.
+export function promoteBootstrap(bundle: string): string
+    assert(#bundle >= HEADER_BYTES and bundle:sub(1, #MAGIC) == MAGIC, "invalid bootstrap bundle header")
+    local format, arch = transportField(bundle, 1), transportField(bundle, 2)
+    local codeBytes, dataBytes = transportField(bundle, 4), transportField(bundle, 5)
+    local scratch, outputs = transportField(bundle, 6), transportField(bundle, 7)
+    local unwind = transportField(bundle, 8)
+    local windows = arch == ARCHITECTURE_TAGS["x86_64-pc-windows-msvc"]
+    assert(
+        (arch == ARCHITECTURE_TAGS.aarch64 or windows or arch == ARCHITECTURE_TAGS["x86_64-unknown-linux-gnu"])
+        and (
+            format == 1 and unwind == 0 or format == 2 and windows and unwind > 0 and unwind % UNWIND_ENTRY_BYTES == 0
+        ),
+        "invalid bootstrap bundle format"
+    )
+    local payload = #bundle - HEADER_BYTES
+    assert(
+        codeBytes > 0
+        and codeBytes <= payload
+        and unwind <= payload - codeBytes
+        and dataBytes == payload - codeBytes - unwind
+        and scratch > 0
+        and outputs > 0,
+        "invalid bootstrap bundle extent"
+    )
+    local data = bundle:sub(HEADER_BYTES + codeBytes + 1, HEADER_BYTES + codeBytes + dataBytes)
+    local fields = assert(require("nupp.compiler.vm.coreartifact").fields.Descriptor)
+    local descriptorBytes = #fields * WORD_BYTES
+    assert(#data >= descriptorBytes, "truncated bootstrap catalog")
+    local descriptor: {[string]: integer} = {}
+    for index, name in ipairs(fields) do
+        descriptor[name] = readWord(data, (index - 1) * WORD_BYTES)
+    end
+    local dispatch = assert(descriptor.dispatch)
+    local handlers = descriptor.handlerCount
+    local dispatchBytes = 256 * WORD_BYTES
+    assert(
+        descriptor.version == 8
+        and descriptor.bytes == #data
+        and handlers == 256
+        and dispatch >= descriptorBytes
+        and dispatch % WORD_BYTES == 0
+        and dispatch <= #data - dispatchBytes,
+        "invalid bootstrap catalog dispatch"
+    )
+    local program = table.concat({
+        data:sub(1, dispatch),
+        ("\0"):rep(dispatchBytes),
+        data:sub(dispatch + dispatchBytes + 1)
+    })
+
+    return catalog(program, scratch, outputs, 0)
 end

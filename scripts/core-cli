@@ -372,8 +372,8 @@ anchored_build() {
     anchor=$1 pin=$2
     build_with "$anchor/runtime" "$anchor/compiler.bundle" || return 1
     stage=$(selected)
-    # The first build from an older runtime still carries machine code. When
-    # it installs a catalog runtime, rebuild with it to emit a portable bundle.
+    # On transition from an older runtime, rebuild with the catalog runtime
+    # so the compiler just built lowers the modules in the bundle.
     if "$anchor/runtime" --catalog-runtime > /dev/null 2>&1 ||
         ! "$stage/runtime" --catalog-runtime > /dev/null 2>&1; then
         [ "$(cat "$anchor/lowering" 2>/dev/null)" != "$(lowering_fingerprint)" ] || return 0
@@ -457,12 +457,9 @@ bootstrap() {
     fi
     # What the first stage carries -- the runtime modules every program
     # and the compiler itself run on -- the seed lowered, by the lowering
-    # of the older sources it was built from. A first stage the pinned
-    # seed built from these sources builds itself, but cannot check or
-    # run a program. So it builds once more, and that second stage,
-    # lowered entirely by these sources, is the one installed; the first
-    # stays the builder later edits rebuild with, as anchored_build's
-    # second stage leaves it.
+    # of the older sources it was built from. The second stage is lowered
+    # entirely by these sources, and is the one installed. The first stays
+    # the builder later edits rebuild with, as in anchored_build.
     stage=$(selected)
     pin=$(seed_pin) || die "the host's core seed digest is unavailable"
     remember_builder "$pin" "$stage"

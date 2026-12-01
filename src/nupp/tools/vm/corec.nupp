@@ -1,13 +1,13 @@
 module nupp.tools.vm.corec
 
 --[[
-`nupp __core-c OUTPUT`: the native core's runtime, from the checkout
+`nupp __core-c OUTPUT [BOOTSTRAP_BUNDLE]`: the native core's runtime, from the checkout
 NUPP_COMPILER_ROOT names, as C (nupp.compiler.cemit): a header and a source
 per runtime module and the dispatch table, written into OUTPUT, which
 scripts/core-c builds the C bridge from.
 ]]
 
-const USAGE = "usage: nupp __core-c OUTPUT"
+const USAGE = "usage: nupp __core-c OUTPUT [BOOTSTRAP_BUNDLE]"
 const USAGE_STATUS = 2
 const FAILURE_STATUS = 1
 
@@ -22,7 +22,7 @@ end
 --- @return the process exit status
 export function main(argv: {string}): integer
     local output = argv[1]
-    if output == nil or output == "" or #argv > 1 then
+    if output == nil or output == "" or #argv > 2 then
         return fail(USAGE, USAGE_STATUS)
     end
     local root = os.getenv("NUPP_COMPILER_ROOT")
@@ -33,6 +33,13 @@ export function main(argv: {string}): integer
         local cemit = require("nupp.compiler.cemit")
         local functions, modules = cemit.emit(root as string, output as string)
         io.stderr:write(("nupp: %d functions in %d modules\n"):format(functions, modules))
+        if argv[2] ~= nil then
+            local fs = require("nupp.compiler.fs")
+            local transport = require("nupp.core.transportbundle")
+            local legacy = assert(fs.readFile(argv[2]))
+            local bundle = transport.promoteBootstrap(legacy)
+            assert(fs.writeFile(fs.join(output as string, "compiler.catalog.bundle"), bundle))
+        end
     end)
     if not ok then
         return fail(tostring(problem), FAILURE_STATUS)

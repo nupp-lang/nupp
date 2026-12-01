@@ -252,6 +252,25 @@ function M.catalogPiecesRelocateTheirEncodedInstructions()
     test.eq(writer.encode(linked, {0}, 16, nil).bytes, writer.encode(expected, {0}, 16, nil).bytes)
 end
 
+function M.legacySeedCatalogKeepsTheCheckedProgram()
+    local transport = require("nupp.core.transportbundle")
+    local code = corelink.link(pieces(), "pieces.main")
+    local native, catalog = {}, {}
+    for index = 1, 256 do
+        native[index], catalog[index] = 4, 0
+    end
+    local program = writer.encode(code, native, 8, nil).bytes
+    local legacy = transport.encode("aarch64", 0, ("\0"):rep(8), program, 1048576, 1)
+    local expected = transport.catalog(writer.encode(code, catalog, 8, nil).bytes, 1048576, 1, 0)
+    test.eq(transport.promoteBootstrap(legacy), expected)
+    refuses(
+        function()
+            transport.promoteBootstrap(legacy:sub(1, -2))
+        end,
+        "invalid bootstrap bundle extent"
+    )
+end
+
 function M.unchangedPiecesRelinkAfterAnEarlyModuleGainsAFunction()
     local before = pieces()
     local edited = ALPHA:gsub(
