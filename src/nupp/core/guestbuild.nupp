@@ -34,6 +34,8 @@ require("nupp.compiler.hostservices")
 
 -- The provider a task scope's worker calls reach (nupp.runtime.scheduler).
 const WORKER_PROVIDER = "nupp.runtime.provider.workers"
+-- The entry module's exported answer when it has one.
+const ENTRY_EXPORT = "result"
 
 -- Processor seconds by phase across this process's builds, for the runner's
 -- summary: the runtime's selection, and each program's compile.
@@ -1560,6 +1562,7 @@ local function compileRetained(
             version = version,
             modules = modules,
             entry = entry,
+            entryExport = ENTRY_EXPORT,
             ready = ready,
             savedInitializers = saved ~= nil,
             follow = follow,
@@ -1744,7 +1747,14 @@ local function discoverCold(
         jobs = jobs,
         coreSourcePath = sourcePath,
         assembleCoreProgram = emit and assemble or nil,
-        coreProgram = {discovery = true, roots = roots, version = version, follow = follow, staging = staging,},
+        coreProgram = {
+            discovery = true,
+            roots = roots,
+            version = version,
+            entryExport = ENTRY_EXPORT,
+            follow = follow,
+            staging = staging,
+        },
     })
     assert(result, why)
     local plan = result.coldProgram or assemble(result.coreRecords)
@@ -2062,7 +2072,7 @@ local function programCatalog(
     end
     catalog.openingRequests = names
     -- A fixture exports `result`, which is what its program answers.
-    catalog.entryExport = "result"
+    catalog.entryExport = ENTRY_EXPORT
 
     return catalog, nil
 end

@@ -217,6 +217,7 @@ local function describeCoreGroup(context: any, checked: {[string]: any}, kinds: 
         end
     )
     assert(catalog, problem)
+    catalog.entryExport = program.entryExport
 
     return catalog
 end
