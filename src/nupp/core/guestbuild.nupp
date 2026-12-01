@@ -1692,6 +1692,19 @@ local function discoverCold(
             queue[#queue + 1] = {name = name, path = path}
         end
     end
+    -- The project index lists Nupp sources. The catalog can also carry plain
+    -- Lua libraries, and their checked dependencies still order the queue.
+    local libraryRoot = fs.join(root, "src")
+    for _, file in ipairs(fs.listFiles(libraryRoot)) do
+        local path = fs.normalize(file)
+        if path:sub(-4) == ".lua" then
+            local name = environment.moduleNameInRoots({libraryRoot}, (path:gsub("%.lua$", ".nupp")))
+            local chosen = name and librarypath(root, name)
+            if chosen and fs.normalize(modulePath(root, chosen)) == path then
+                queue[#queue + 1] = {name = name, path = path}
+            end
+        end
+    end
 
     local function sourcePath(request: string): string
         return fs.normalize(modulePath(root, request))
