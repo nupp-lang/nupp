@@ -13,11 +13,12 @@ local platform = {}
 platform.hostAbiVersion = 1
 
 local ORDERED = {"x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc",}
+const WINDOWS_EXECUTABLE_SUFFIX = ".exe"
 
 local RECORDS = {
     ["x86_64-unknown-linux-gnu"] = {executableSuffix = "", posix = true},
     ["aarch64-apple-darwin"] = {executableSuffix = "", posix = true},
-    ["x86_64-pc-windows-msvc"] = {executableSuffix = ".exe", posix = false},
+    ["x86_64-pc-windows-msvc"] = {executableSuffix = WINDOWS_EXECUTABLE_SUFFIX, posix = false},
 }
 
 function platform.keys(): {string}
@@ -60,6 +61,10 @@ function platform.hostSystem(): string
     end
 
     return "linux"
+end
+
+function platform.hostExecutableSuffix(): string
+    return platform.hostSystem() == "windows" and WINDOWS_EXECUTABLE_SUFFIX or ""
 end
 
 export = platform
