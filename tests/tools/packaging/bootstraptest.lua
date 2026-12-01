@@ -272,6 +272,9 @@ local function packagedSeed(library)
     if library then
         assert(os.execute(("mkdir -p '%s/pair/lib'"):format(dir)) == 0)
         plant("pair/lib/libnuppffi", "a library\n")
+        if library == "alias" then
+            assert(os.execute(("cd '%s/pair/lib' && ln -s libnuppffi libnuppffi.alias"):format(dir)) == 0)
+        end
     end
     local seed, problem = require(
         "nupp.tools.vm.packaging"
@@ -309,6 +312,16 @@ local function packagedSeed(library)
     end
 
     return dir, seed, install, repacked
+end
+
+function M.aPackagedCoreSeedKeepsItsLibraryAlias()
+    if package.config:sub(1, 1) == "\\" then
+        require("assert").suite.skip("symbolic link creation is not available on this test host")
+    end
+    local _, seed, install = packagedSeed("alias")
+    local installed = install(seed.archive, seed.sha256):match("([^\n]+)\n?$")
+    assert(installed, "the seed did not install")
+    assert(readFile(installed .. "/lib/libnuppffi.alias") == "a library\n")
 end
 
 function M.aPackagedCoreSeedInstallsColdAndRuns()

@@ -3,6 +3,7 @@
 module nupp.tools.vm.packaging
 
 local fs = require("nupp.compiler.fs")
+local ioFiles = require("io.internal.files")
 local process = require("nupp.compiler.process")
 local hash = require("nupp.compiler.hash")
 local json = require("serde.json")
@@ -516,9 +517,16 @@ export function coreSeed(
     local libraries = fs.join(fs.dirname(compiler), CORE_SEED_LIBRARIES)
     if fs.exists(libraries) then
         fs.mkdir(fs.join(staging, CORE_SEED_LIBRARIES))
+        local physical = fs.canonical(libraries)
         for name, kind in fs.children(libraries) do
-            if kind == "file" then
-                copies[CORE_SEED_LIBRARIES .. "/" .. name] = fs.join(libraries, name)
+            local source = fs.join(libraries, name)
+            -- A compiler can load an unversioned alias even when the
+            -- platform loader uses the versioned file. Archive its bytes
+            -- under that name so the seed needs no live symbolic links.
+            if kind == "file"
+                or kind == "symlink" and fs.dirname(fs.canonical(source)) == physical and ioFiles.stat(source) == "file"
+            then
+                copies[CORE_SEED_LIBRARIES .. "/" .. name] = source
             end
         end
     end
