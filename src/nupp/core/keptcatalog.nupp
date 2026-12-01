@@ -429,8 +429,8 @@ local function sameFacts(project: any, facts: {any}): boolean
     return true
 end
 
--- The checked inputs of one live module, shared by both build modes.
-export function moduleRecord(project: any, module: any, request: string, reached: {string}, interface: string): any
+-- The checked module facts needed to decide what the catalog carries.
+export function moduleSummary(project: any, module: any, request: string, reached: {string}): any
     local loads, exported = forwardedexports.summary(module)
 
     return {
@@ -441,11 +441,18 @@ export function moduleRecord(project: any, module: any, request: string, reached
         loads = loads,
         exported = exported,
         source = sourceOf(project, module.path),
-        reads = project.moduleReads(module.path),
-        deps = project.projectDependencies(module.path),
-        externals = project.externalInputs(module.path),
-        interface = interface,
     }
+end
+
+-- The catalog summary and the inputs that validate a later cache hit.
+export function moduleRecord(project: any, module: any, request: string, reached: {string}, interface: string): any
+    local record = moduleSummary(project, module, request, reached)
+    record.reads = project.moduleReads(module.path)
+    record.deps = project.projectDependencies(module.path)
+    record.externals = project.externalInputs(module.path)
+    record.interface = interface
+
+    return record
 end
 
 -- A worker may replace a module while the retained parts of its catalog

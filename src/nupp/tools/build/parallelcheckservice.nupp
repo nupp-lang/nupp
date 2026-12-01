@@ -270,6 +270,25 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
     local program = context.coreProgram
     local name = module.name
     local previous = source.previous
+    local request = previous and previous.request or source.path
+    local reached = guestbuild.retainedRequests(
+        context.root,
+        module,
+        request,
+        program.follow,
+        program.staging,
+        source.syntaxRequests
+    )
+    if program.discovery then
+        local record = keptcatalog.moduleSummary(inc, module, request, reached)
+        if record.source ~= source.hash then
+            return nil, "source"
+        end
+        local programgraph = require("nupp.compiler.vm.programgraph")
+        record.witnesses = programgraph.prepareWitnesses(module)
+
+        return record, nil
+    end
     if context.coreInterface == nil then
         local checkinputs = require("nupp.compiler.project.checkinputs")
 
@@ -287,15 +306,6 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
         local _, interface = checkinputs.readers(inc, nil, nil, compareImage)
         context.coreInterface = interface
     end
-    local request = previous and previous.request or source.path
-    local reached = guestbuild.retainedRequests(
-        context.root,
-        module,
-        request,
-        program.follow,
-        program.staging,
-        source.syntaxRequests
-    )
     local comparison = previous ~= nil
         and previous.source ~= source.hash
         and previous.interfaceKey ~= nil
@@ -307,11 +317,6 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
     local record = keptcatalog.moduleRecord(inc, module, request, reached, interface)
     if record.source ~= source.hash then
         return nil, "source"
-    end
-    if program.discovery then
-        local programgraph = require("nupp.compiler.vm.programgraph")
-        record.witnesses = programgraph.prepareWitnesses(module)
-        return record, nil
     end
     assert(previous, "retained source record required")
     local problem = keptcatalog.replacementProblem(inc, previous, record, source.facts or {})
