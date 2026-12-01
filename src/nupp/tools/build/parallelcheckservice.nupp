@@ -740,13 +740,18 @@ local function emitColdCore(context: any, request: any): any
     local piecestore = require("nupp.core.piecestore")
     local state = assert(context.coldState)
     local pieces: {[string]: string} = {}
+    local durations: {[string]: number}? = os.getenv("NUPP_PARALLEL_CHECK_TRACE") ~= nil and {} or nil
     if request.kinds ~= nil then
         state.results = request.kinds
     end
     for _, name in ipairs(request.names) do
         local index = assert(context.coldIndices[name], "unassigned core piece " .. name)
         assert(corepiece.ready(state, index), "initializer dependency is unavailable for " .. name)
+        local started = durations ~= nil and os.monotonic() or 0.0
         pieces[name] = piecestore.encodePiece(corepiece.finish(state, index, false))
+        if durations ~= nil then
+            durations[name] = os.monotonic() - started
+        end
         context.coldIndices[name] = nil
         context.coldRemaining -= 1
     end
@@ -754,7 +759,7 @@ local function emitColdCore(context: any, request: any): any
         context.coldState, context.coldIndices = nil, nil
     end
 
-    return {ok = true, pieces = pieces}
+    return {ok = true, pieces = pieces, durations = durations}
 end
 
 --- Answers a request in a worker process. The first request names the lane's

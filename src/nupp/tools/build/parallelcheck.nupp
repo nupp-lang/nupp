@@ -1217,6 +1217,10 @@ function parallelcheck.run(input: any): (any?, string?)
                 local answer = requestWorker(lane, {kind = "emit-core", names = batch, kinds = first and kinds or nil,})
                 assert(answer.ok, "cold catalog emit-core failed: " .. tostring(answer.problem))
                 for _, name in ipairs(batch) do
+                    local elapsed = answer.durations and answer.durations[name]
+                    if elapsed ~= nil and elapsed >= 1000 then
+                        io.stderr:write(("cold piece %s emission %.0fms on worker %d\n"):format(name, elapsed, lane))
+                    end
                     local piece = acceptCorePiece(name, coreRecords[name].path, answer.pieces[name])
                     assert(
                         corepiece.initializerResult(piece) == kinds[name],
