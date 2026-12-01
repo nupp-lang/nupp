@@ -336,6 +336,11 @@ function parallelcheck.run(input: any): (any?, string?)
             local known = sources[source.path]
             sourceBytes = sourceBytes + (known and known.bytes or 0)
         end
+        for _, name in ipairs(request.names or {}) do
+            if #paths < 8 then
+                paths[#paths + 1] = name
+            end
+        end
         for _, import in ipairs(request.imports or {}) do
             importBytes = importBytes + #(import.bytes or "")
         end
@@ -343,7 +348,7 @@ function parallelcheck.run(input: any): (any?, string?)
         return "kind=" .. tostring(
             request.kind
         ) .. " sources=" .. tostring(
-            #(request.sources or {})
+            #(request.sources or request.names or {})
         ) .. " sourceBytes=" .. tostring(
             sourceBytes
         ) .. " imports=" .. tostring(
