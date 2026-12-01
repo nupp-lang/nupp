@@ -259,7 +259,7 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
     local inc = context.session.inc
     local program = context.coreProgram
     local name = module.name
-    local previous = assert(source.previous)
+    local previous = source.previous
     if context.coreInterface == nil then
         local checkinputs = require("nupp.compiler.project.checkinputs")
 
@@ -277,24 +277,32 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
         local _, interface = checkinputs.readers(inc, nil, nil, compareImage)
         context.coreInterface = interface
     end
+    local request = previous and previous.request or source.path
     local reached = guestbuild.retainedRequests(
         context.root,
         module,
-        previous.request,
+        request,
         program.follow,
         program.staging,
         source.syntaxRequests
     )
-    local comparison = previous.source ~= source.hash
+    local comparison = previous ~= nil
+        and previous.source ~= source.hash
         and previous.interfaceKey ~= nil
         and {key = previous.interfaceKey, path = module.path, same = false}
         or nil
     context.compareInterface = comparison
     local interface = context.coreInterface(name)
     context.compareInterface = nil
-    local record = keptcatalog.moduleRecord(inc, module, previous.request, reached, interface)
-    local problem = record.source ~= source.hash and "source"
-        or keptcatalog.replacementProblem(inc, previous, record, source.facts or {})
+    local record = keptcatalog.moduleRecord(inc, module, request, reached, interface)
+    if record.source ~= source.hash then
+        return nil, "source"
+    end
+    if program.discovery then
+        return record, nil
+    end
+    assert(previous, "retained source record required")
+    local problem = keptcatalog.replacementProblem(inc, previous, record, source.facts or {})
     if problem ~= nil then
         return nil, problem
     end
@@ -545,7 +553,7 @@ local function checkBatch(request: any): any
     local encodedAt = os.monotonic()
     local pieces = nil
     local coreCompatibility: {[string]: boolean}? = nil
-    if context.coreProgram ~= nil then
+    if context.coreProgram ~= nil and not context.coreProgram.discovery then
         if request.deferCoreLower then
             assert(context.coreProgram.savedInitializers and context.pendingCore == nil)
             context.pendingCore = {sources = coreSources, records = coreRecords}

@@ -1607,6 +1607,133 @@ local function scanProject(project: any, root: string, jobs: number): nil
     end
 end
 
+-- Every module the program carries, checked in the order requests reach
+-- them with its entry last, and by module name the request that named it
+-- and the requests it made.
+local function discoverModules(
+    root: string,
+    names: {string},
+    fixture: string,
+    step: function(name: string): (any, {string})
+): ({any}, {[string]: any})
+    local modules: {any}, requests: {[string]: any}, carried: {[string]: boolean} = {}, {}, {}
+    local entry: any = nil
+    local queue: {string} = {}
+
+    local function enqueue(name: string): nil
+        -- Synthetic and followed dependencies may spell the same source
+        -- absolutely or relative to the compiler root. Check it only once.
+        local path = modulePath(root, name)
+        if not carried[path] then
+            carried[path] = true
+            queue[#queue + 1] = name
+        end
+    end
+
+    for _, name in ipairs(names) do
+        enqueue(name)
+    end
+    local at: integer = 1
+    local forwarding = false
+    while at <= #queue or not forwarding do
+        if at > #queue then
+            -- A program a require cycle re-enters carries the factory of the
+            -- forwarders its cyclic modules publish, checked as the rest is.
+            forwarding = true
+            local present: {any} = {}
+            for _, module in ipairs(modules) do
+                present[#present + 1] = module
+            end
+            present[#present + 1] = assert(entry, "guest entry module missing")
+            if next(forwardedexports.cyclic(present)) ~= nil then
+                enqueue("src/" .. forwardedexports.MODULE:gsub("%.", "/"))
+            end
+        else
+            local name = queue[at]
+            at = at + 1
+            local module, reached = step(name)
+            requests[module.name] = {request = name, reached = reached}
+            if name == fixture then
+                entry = module
+            else
+                modules[#modules + 1] = module
+            end
+            for _, request in ipairs(reached) do
+                enqueue(request)
+            end
+        end
+    end
+    -- The entry is last, after the modules it requires.
+    modules[#modules + 1] = assert(entry, "guest entry module missing")
+
+    return modules, requests
+end
+
+-- Ask workers for the checked requests before choosing catalog order.
+local function discoverCold(
+    root: string,
+    names: {string},
+    fixture: string,
+    project: any,
+    version: integer,
+    jobs: number,
+    follow: boolean,
+    staging: boolean
+): ({any}, {[string]: any})
+    local fs = require("nupp.compiler.fs")
+    local parallelcheck = require("nupp.tools.build.parallelcheck")
+    local stubmodules = require("nupp.compiler.vm.stubmodules")
+    local queue: {any} = {}
+    for _, file in ipairs(project.projectFiles()) do
+        local path = fs.normalize(file)
+        local name = environment.moduleNameForPath(project.env, path)
+        if name ~= nil and not path:match("%.d%.nupp$") then
+            queue[#queue + 1] = {name = name, path = path}
+        end
+    end
+
+    local function sourcePath(request: string): string
+        return fs.normalize(modulePath(root, request))
+    end
+
+    local roots: {string} = {}
+    for _, request in ipairs(names) do
+        roots[#roots + 1] = request
+    end
+    roots[#roots + 1] = "src/" .. forwardedexports.MODULE:gsub("%.", "/")
+    local started = os.monotonic()
+    local result, why = parallelcheck.run({
+        root = root,
+        outDir = project.env.config.build.outDir,
+        config = project.env.config,
+        inc = project,
+        state = {},
+        reporter = require("nupp.tools.build.progress").new("never"),
+        queue = queue,
+        jobs = jobs,
+        coreSourcePath = sourcePath,
+        coreProgram = {discovery = true, roots = roots, version = version, follow = follow, staging = staging,},
+    })
+    assert(result, why)
+    local byPath: {[string]: any} = {}
+    for _, record in pairs(result.coreRecords) do
+        byPath[record.path] = record
+    end
+    local modules, requests = discoverModules(root, names, fixture, function(request: string): (any, {string})
+        local path = sourcePath(request)
+        local record = assert(byPath[path], "cold catalog did not describe " .. path)
+
+        return stubmodules.forModule(record), record.reached
+    end)
+    progress(
+        (
+            "guest cold catalog: %d modules with %d workers in %.0fms\n"
+        ):format(#modules, result.workers, os.monotonic() - started)
+    )
+
+    return modules, requests
+end
+
 -- The checked program catalog for a case: its entry after every module it carries.
 local function programCatalog(
     caseName: string,
@@ -1809,63 +1936,6 @@ local function programCatalog(
         )
     end
 
-    -- Every module the program carries, checked in the order requests reach
-    -- them with its entry last, and by module name the request that named it
-    -- and the requests it made.
-    local function discover(): ({any}, {[string]: any})
-        local modules: {any}, requests: {[string]: any}, carried: {[string]: boolean} = {}, {}, {}
-        local entry: any = nil
-        local queue: {string} = {}
-
-        local function enqueue(name: string): nil
-            -- Synthetic and followed dependencies may spell the same source
-            -- absolutely or relative to the compiler root. Check it only once.
-            local path = modulePath(root, name)
-            if not carried[path] then
-                carried[path] = true
-                queue[#queue + 1] = name
-            end
-        end
-
-        for _, name in ipairs(names) do
-            enqueue(name)
-        end
-        local at: integer = 1
-        local forwarding = false
-        while at <= #queue or not forwarding do
-            if at > #queue then
-                -- A program a require cycle re-enters carries the factory of the
-                -- forwarders its cyclic modules publish, checked as the rest is.
-                forwarding = true
-                local present: {any} = {}
-                for _, module in ipairs(modules) do
-                    present[#present + 1] = module
-                end
-                present[#present + 1] = assert(entry, "guest entry module missing")
-                if next(forwardedexports.cyclic(present)) ~= nil then
-                    enqueue("src/" .. forwardedexports.MODULE:gsub("%.", "/"))
-                end
-            else
-                local name = queue[at]
-                at = at + 1
-                local module, reached = step(name)
-                requests[module.name] = {request = name, reached = reached}
-                if name == fixture then
-                    entry = module
-                else
-                    modules[#modules + 1] = module
-                end
-                for _, request in ipairs(reached) do
-                    enqueue(request)
-                end
-            end
-        end
-        -- The entry is last, after the modules it requires.
-        modules[#modules + 1] = assert(entry, "guest entry module missing")
-
-        return modules, requests
-    end
-
     local describing = os.clock()
     local catalog: any = nil
     if projectEntry == nil and project ~= nil and version >= 8 and not fresh then
@@ -1883,10 +1953,41 @@ local function programCatalog(
         end
     end
     if catalog == nil then
+        local planned, plannedRequests = nil, nil
         if project ~= nil and compileJobs ~= nil then
-            scanProject(project, root, compileJobs)
+            if os.getenv("NUPP_CORE_DISCOVERY_PROBE") == "1" and projectEntry == nil and follow then
+                planned, plannedRequests = discoverCold(
+                    root,
+                    names,
+                    fixture,
+                    project,
+                    version,
+                    compileJobs,
+                    follow,
+                    staging
+                )
+            else
+                scanProject(project, root, compileJobs)
+            end
         end
-        local modules, requests = discover()
+        local modules, requests = discoverModules(root, names, fixture, step)
+        if planned ~= nil then
+            assert(#modules == #planned, "cold catalog carried a different number of modules")
+            for index, module in ipairs(modules) do
+                assert(
+                    module.name == planned[index].name and module.path == planned[index].path,
+                    "cold catalog module differs: " .. module.name
+                )
+                assert(
+                    table.concat(
+                        requests[module.name].reached,
+                        "\0"
+                    ) == table.concat(plannedRequests[module.name].reached, "\0"),
+                    "cold catalog requests differ: " .. module.name
+                )
+            end
+            progress("guest cold catalog: worker and serial plans match\n")
+        end
         local described: any = programgraph.describe(modules, modules[#modules].name)
         described.requests = requests
         catalog = described

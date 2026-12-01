@@ -80,6 +80,7 @@ function parallelcheck.run(input: any): (any?, string?)
     local root, outDir = input.root as string, input.outDir as string
     local onlyHeaders = input.onlyHeaders == true
     local coreProgram = input.coreProgram
+    local discovering = coreProgram ~= nil and coreProgram.discovery == true
     local keptcatalog: any = coreProgram and require("nupp.core.keptcatalog") or nil
 
     local function declined(reason: string): (any?, string?)
@@ -533,9 +534,13 @@ function parallelcheck.run(input: any): (any?, string?)
     end
     local scanMs = os.monotonic() - scanStarted
 
-    local remaining: integer = #components
+    local remaining: integer = discovering and 0 or #components
     local waiting: {integer} = {}
     local ready: {integer} = {}
+    local componentForPath: {[string]: integer} = {}
+    local neededComponents: {[integer]: boolean} = {}
+    local carriedPaths: {[string]: boolean} = {}
+    local discoveryRecords: {[string]: any} = {}
     local busy: {[integer]: boolean} = {}
     local queueWaiters: {function(boolean)} = {}
     local queueEpoch: integer = 0
@@ -543,8 +548,60 @@ function parallelcheck.run(input: any): (any?, string?)
     local randomState = randomSeed and math.tointeger(randomSeed) or nil
     for index = 1, #components do
         waiting[index] = #componentDependencies[index]
-        if waiting[index] == 0 then
+        if discovering then
+            for _, path in ipairs(components[index]) do
+                componentForPath[path] = index
+            end
+        elseif waiting[index] == 0 then
             ready[#ready + 1] = index
+        end
+    end
+
+    -- Cold discovery asks for sources as the running program reaches them.
+    -- The component graph has already accounted for their type dependencies.
+    local function needPath(path: string): nil
+        local component = assert(componentForPath[path], "cold catalog source was not scanned: " .. path)
+        local pending = {component}
+        while #pending ~= 0 do
+            local index = table.remove(pending) as integer
+            if not neededComponents[index] then
+                neededComponents[index] = true
+                remaining += 1
+                if waiting[index] == 0 then
+                    ready[#ready + 1] = index
+                end
+                for _, dependency in ipairs(componentDependencies[index]) do
+                    pending[#pending + 1] = dependency
+                end
+            end
+        end
+    end
+
+    local function reachRequests(requests: {string}): nil
+        local pending: {string} = {}
+        for _, request in ipairs(requests) do
+            pending[#pending + 1] = input.coreSourcePath(request)
+        end
+        while #pending ~= 0 do
+            local path = table.remove(pending) as string
+            if not carriedPaths[path] then
+                carriedPaths[path] = true
+                local record = discoveryRecords[path]
+                if record == nil then
+                    needPath(path)
+                else
+                    for _, request in ipairs(record.reached) do
+                        pending[#pending + 1] = input.coreSourcePath(request)
+                    end
+                end
+            end
+        end
+    end
+
+    if discovering then
+        local seeded, why = pcall(reachRequests, coreProgram.roots)
+        if not seeded then
+            return abandon(why)
         end
     end
 
@@ -706,7 +763,7 @@ function parallelcheck.run(input: any): (any?, string?)
                 hash = source.hash,
                 syntaxRequests = source.syntaxRequests
             }
-            if coreProgram ~= nil then
+            if coreProgram ~= nil and not discovering then
                 assigned.previous = input.coreRecords[source.name]
                 assigned.facts = input.coreFacts[source.name]
                 keptcatalog.inputModules(assigned.previous, function(name: string): nil
@@ -722,7 +779,7 @@ function parallelcheck.run(input: any): (any?, string?)
             checkSources[#checkSources + 1] = assigned
         end
         local request = {kind = "check", sources = checkSources, imports = imports,}
-        if coreProgram ~= nil then
+        if coreProgram ~= nil and not discovering then
             request.coreInterfaces = cached
             request.deferCoreLower = deferCoreLower
             if not deferCoreLower then
@@ -854,7 +911,23 @@ function parallelcheck.run(input: any): (any?, string?)
         for name, code in pairs(answer.codes or {}) do
             codes[name] = code
         end
-        if deferCoreLower then
+        if discovering then
+            for _, source in ipairs(request.sources) do
+                local record = assert(
+                    answer.coreRecords and answer.coreRecords[source.name],
+                    "the worker did not return a checked discovery record"
+                )
+                assert(
+                    record.path == source.path and record.source == source.hash,
+                    "the worker described another module"
+                )
+                coreRecords[source.name] = record
+                discoveryRecords[source.path] = record
+                if carriedPaths[source.path] then
+                    reachRequests(record.reached)
+                end
+            end
+        elseif deferCoreLower then
             for _, source in ipairs(request.sources) do
                 local compatible = answer.coreCompatibility and answer.coreCompatibility[source.name]
                 assert(type(compatible) == "boolean", "the worker did not check interface compatibility")
@@ -877,7 +950,7 @@ function parallelcheck.run(input: any): (any?, string?)
         end
         for _, dependent in ipairs(componentDependents[component]) do
             waiting[dependent] = waiting[dependent] - 1
-            if waiting[dependent] == 0 then
+            if waiting[dependent] == 0 and (not discovering or neededComponents[dependent]) then
                 ready[#ready + 1] = dependent
             end
         end
@@ -939,9 +1012,13 @@ function parallelcheck.run(input: any): (any?, string?)
         return abandon(problem)
     end
     for path, source in pairs(sources) do
-        local produced = coreProgram ~= nil and corePieces[source.name] or checked[source.name]
-        if produced == nil then
-            return abandon("parallel check did not return " .. path)
+        local component = componentForPath[path]
+        if not discovering or component ~= nil and neededComponents[component] then
+            local produced = discovering and coreRecords[source.name]
+                or (coreProgram ~= nil and corePieces[source.name] or checked[source.name])
+            if produced == nil then
+                return abandon("parallel check did not return " .. path)
+            end
         end
     end
     if tracing() then
@@ -966,7 +1043,7 @@ function parallelcheck.run(input: any): (any?, string?)
                 .. "sent=%d received=%d retries=%d lanes=%s\n"
             ):format(
                 state.batches,
-                sourceCount,
+                stats.checkedModules or sourceCount,
                 stats.interfaceNodes or 0,
                 stats.importedModules or 0,
                 scanMs,
