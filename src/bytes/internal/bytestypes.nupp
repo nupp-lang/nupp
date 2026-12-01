@@ -76,6 +76,18 @@ export record SharedBytes
     tostring: @nosuspend function(SharedBytes): string
 end
 
+export function regionHandle(borrows value: SharedBytes): any
+    return value._handle
+end
+
+export function regionOffset(borrows value: SharedBytes): integer
+    return value._first
+end
+
+export function regionLength(borrows value: SharedBytes): integer
+    return value._length
+end
+
 function SharedBytes.copy(text: string): SharedBytes
     local create: function(string): SharedBytes = implementation("bytes.internal.sharedbytes").SharedBytes.copy
     return create(text)

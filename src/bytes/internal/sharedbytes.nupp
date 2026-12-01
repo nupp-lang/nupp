@@ -35,9 +35,8 @@ local foreignSpan = rawget(
     ctype<T>
 ): span.Span<T> borrows (anchor)
 
--- The declarations keep their fields private to `bytes.internal.bytestypes`, so
--- this module reads them by name.
-local getfield: function(borrows source: table, key: string): any = rawget as any
+local byteString = storage.string as @nosuspend function(borrows source: any, count: integer): string
+local byteView = storage.castbytes as @nosuspend function(borrows source: any): const uint8[?] borrows (source)
 
 -- One block: a read-only byte view over a shared allocation (or, from a
 -- checkpoint written before blocks were shared, an immutable string). Its
@@ -52,15 +51,7 @@ local function newBlock(data: any): Block
 end
 
 local function block(borrows value: SharedBytes): Block
-    return getfield(value as table, "_handle") as Block
-end
-
-local function first(borrows value: SharedBytes): integer
-    return getfield(value as table, "_first") as integer
-end
-
-local function length(borrows value: SharedBytes): integer
-    return getfield(value as table, "_length") as integer
+    return byteTypes.regionHandle(value) as Block
 end
 
 -- A storage view `by` elements past `view`. Both operands stay dynamic so the
@@ -91,7 +82,7 @@ local function wrap(handle: Block, offset: integer, count: integer): SharedBytes
 end
 
 function SharedBytes:len(): integer
-    return length(self)
+    return byteTypes.regionLength(self)
 end
 
 -- Whether `count` bytes from `offset` lie inside `length`. A NaN fails every
@@ -103,52 +94,55 @@ end
 
 --- @raises string when the extent falls outside the region
 function SharedBytes:slice(offset: integer, count: integer): SharedBytes
-    if not inside(length(self), offset, count) then
+    if not inside(byteTypes.regionLength(self), offset, count) then
         error("nupp: a region slice is out of bounds", 2)
     end
 
-    return wrap(block(self), first(self) + offset, count)
+    return wrap(block(self), byteTypes.regionOffset(self) + offset, count)
 end
 
 --- @raises string when the extent falls outside the region
 function SharedBytes:view(offset: integer?, count: integer?): span.Span<uint8> borrows (self)
     local from = offset == nil and 0 or offset as integer
-    local taking = count == nil and length(self) - from or count as integer
-    if not inside(length(self), from, taking) then
+    local taking = count == nil and byteTypes.regionLength(self) - from or count as integer
+    if not inside(byteTypes.regionLength(self), from, taking) then
         error("nupp: a region view is out of bounds", 2)
     end
 
-    return foreignByteSpan(self, block(self).data, first(self) - 1 + from, taking)
+    return foreignByteSpan(self, block(self).data, byteTypes.regionOffset(self) - 1 + from, taking)
 end
 
 --- @raises string when the region is not aligned or is not a whole number of elements
 function SharedBytes:viewas<T>(element: ctype<T>): span.Span<T> borrows (self)
     local width = storage.sizeof(element) as integer
     local alignment = (element as any).alignment as integer
-    local byteOffset = first(self) - 1
-    if width < 1 or length(self) % width ~= 0 then
+    local byteOffset = byteTypes.regionOffset(self) - 1
+    if width < 1 or byteTypes.regionLength(self) % width ~= 0 then
         error("nupp: a typed region view must contain complete elements", 2)
     end
     -- A block starts at the widest alignment storage gives any element, so the
     -- offset into it is what decides whether the view is aligned.
-    if length(self) > 0 and byteOffset % alignment ~= 0 then
+    if byteTypes.regionLength(self) > 0 and byteOffset % alignment ~= 0 then
         error("nupp: a typed region view is not suitably aligned", 2)
     end
 
     @unsafe do
         local start = borrowFrom(bytesAt(block(self), byteOffset) as voidptr, self)
-        return foreignSpan(self, start, 0, length(self) // width, element)
+        return foreignSpan(self, start, 0, byteTypes.regionLength(self) // width, element)
     end
 end
 
 function SharedBytes:tostring(): string
     local data = block(self).data
-    local offset = first(self)
+    local offset = byteTypes.regionOffset(self)
     if type(data) == "string" then
-        return (data as string):sub(offset, offset + length(self) - 1)
+        return (data as string):sub(offset, offset + byteTypes.regionLength(self) - 1)
     end
 
-    return storage.string(bytesAt(block(self), offset - 1), length(self)) as string
+    @unsafe do
+        local start = (byteView(data) as const uint8*) + (offset - 1)
+        return byteString(start, byteTypes.regionLength(self))
+    end
 end
 
 --- Copies `text` into an engine-owned region.

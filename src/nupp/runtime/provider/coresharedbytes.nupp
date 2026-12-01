@@ -21,10 +21,6 @@ local foreignSpan = rawget(
     "__foreignSpan"
 ) as function<T>(borrows anchor: any, borrows pointer: any, integer, integer, ctype<T>): span.Span<T> borrows (anchor)
 
--- The declarations keep their fields private to `bytes.internal.bytestypes`, so
--- this module reads them by name.
-local getfield: function(borrows source: table, key: string): any = rawget as any
-
 -- Each logical block retains an immutable guest string. Its identity is this
 -- record, so two copies stay unequal even when their immutable bytes alias.
 -- Cross-worker transport and direct file-to-block reads remain separate work.
@@ -38,15 +34,7 @@ local function newblock(data: string): Block
 end
 
 local function block(borrows value: SharedBytes): Block
-    return getfield(value as table, "_handle") as Block
-end
-
-local function first(borrows value: SharedBytes): integer
-    return getfield(value as table, "_first") as integer
-end
-
-local function length(borrows value: SharedBytes): integer
-    return getfield(value as table, "_length") as integer
+    return byteTypes.regionHandle(value) as Block
 end
 
 -- A storage view `by` elements past `view`. Both operands stay dynamic so the
@@ -79,7 +67,7 @@ local function wrap(handle: Block, offset: integer, count: integer): SharedBytes
 end
 
 function SharedBytes:len(): integer
-    return length(self)
+    return byteTypes.regionLength(self)
 end
 
 -- Whether `count` bytes from `offset` lie inside `length`. A NaN fails every
@@ -95,21 +83,21 @@ local function inside(length: integer, offset: integer, count: integer): boolean
 end
 
 function SharedBytes:slice(offset: integer, count: integer): SharedBytes
-    if not inside(length(self), offset, count) then
+    if not inside(byteTypes.regionLength(self), offset, count) then
         error("nupp: a region slice is out of bounds", 2)
     end
 
-    return wrap(block(self), first(self) + offset, count)
+    return wrap(block(self), byteTypes.regionOffset(self) + offset, count)
 end
 
 function SharedBytes:view(offset: integer?, count: integer?): span.Span<uint8> borrows (self)
     local from = offset == nil and 0 or offset as integer
-    local taking = count == nil and length(self) - from or count as integer
-    if not inside(length(self), from, taking) then
+    local taking = count == nil and byteTypes.regionLength(self) - from or count as integer
+    if not inside(byteTypes.regionLength(self), from, taking) then
         error("nupp: a region view is out of bounds", 2)
     end
 
-    return foreignByteSpan(self, block(self).data, first(self) - 1 + from, taking)
+    return foreignByteSpan(self, block(self).data, byteTypes.regionOffset(self) - 1 + from, taking)
 end
 
 function SharedBytes:viewas<T>(element: ctype<T>): span.Span<T> borrows (self)
@@ -127,22 +115,22 @@ function SharedBytes:viewas<T>(element: ctype<T>): span.Span<T> borrows (self)
     then
         error("nupp: typed region views require a scalar storage type on the native core", 2)
     end
-    local byteOffset = first(self) - 1
-    if width < 1 or length(self) % width ~= 0 then
+    local byteOffset = byteTypes.regionOffset(self) - 1
+    if width < 1 or byteTypes.regionLength(self) % width ~= 0 then
         error("nupp: a typed region view must contain complete elements", 2)
     end
     local handle = block(self)
     -- A retained string can itself be an unaligned immutable Buffer snapshot.
-    if length(self) > 0 and not calls.aligned(handle.data, byteOffset, alignment) then
+    if byteTypes.regionLength(self) > 0 and not calls.aligned(handle.data, byteOffset, alignment) then
         error("nupp: a typed region view is not suitably aligned", 2)
     end
 
-    return foreignSpan(self, bytesat(handle, byteOffset), 0, length(self) // width, element)
+    return foreignSpan(self, bytesat(handle, byteOffset), 0, byteTypes.regionLength(self) // width, element)
 end
 
 function SharedBytes:tostring(): string
-    local offset = first(self)
-    return block(self).data:sub(offset, offset + length(self) - 1)
+    local offset = byteTypes.regionOffset(self)
+    return block(self).data:sub(offset, offset + byteTypes.regionLength(self) - 1)
 end
 
 function SharedBytes.copy(text: string): SharedBytes
