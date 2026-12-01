@@ -15,6 +15,29 @@ local FIXTURES = require("helpers.paths").absoluteTests .. "/tools/packaging/fix
 
 local M = {}
 
+function M.resolvesTheStandardSidecarNamedByTheBundle()
+    local guestbuild = require("nupp.core.guestbuild")
+    local filename = closure.platform() == "windows" and "libz.dll" or closure.filename("z")
+    local relative = "lib/" .. filename
+    local reference = "@" .. relative
+    local path = "/pinned/" .. filename
+    local lookups = 0
+    local bindings = setmetatable({}, {
+        __index = function(_, name)
+            assert(name == "nuppzlib", name)
+            lookups = lookups + 1
+            return {reference = reference, path = path, notices = {"/pinned/zlib-LICENSE.txt"}}
+        end,
+    })
+    local unreferenced = guestbuild.packagedLibraryFiles("", bindings)
+    assert(next(unreferenced) == nil)
+    assert(lookups == 0)
+    local files, notices = guestbuild.packagedLibraryFiles(reference .. "\0", bindings)
+    assert(files[relative] == path)
+    assert(notices["notices/zlib-LICENSE.txt"] == "/pinned/zlib-LICENSE.txt")
+    assert(lookups == 1)
+end
+
 -- The fixture builtin: the closure fixtures' `crcfixture` module over nuppcrc.
 local ENTRY = {
     modules = {"crcfixture", "crcfixture.*"},
