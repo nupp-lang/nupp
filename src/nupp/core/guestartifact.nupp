@@ -49,11 +49,20 @@ end
 -- Holds the writer's words and layouts to `scopes`, the runtime's checked
 -- modules; the loader's words too when it writes a chunk (`loader`).
 local function validate(scopes: any, loader: boolean, target: string, saved: any?, captured: any?): nil
-    local function value(module: string, name: string, what: string): integer
-        if saved ~= nil then
-            return (assert(saved.constants[module] and saved.constants[module][name], what .. " " .. name))
+    local owners = scopes
+    if saved ~= nil then
+        owners = saved.constants
+    end
+
+    local function value(module: string, name: string, what: string, missingScope: string?): integer
+        local owner = owners[module]
+        if not owner then
+            error((missingScope or "guest scope") .. " " .. module, 0)
         end
-        local found = integer(assert(scopes[module], "guest scope " .. module), name, what)
+        if saved ~= nil then
+            return (assert(owner[name], what .. " " .. name))
+        end
+        local found = integer(owner, name, what)
         if captured ~= nil then
             local constants = captured.constants[module] or {}
             constants[name] = found
@@ -105,7 +114,7 @@ local function validate(scopes: any, loader: boolean, target: string, saved: any
         local owner = "nupp.runtime.core." .. (subject.output or "librarycalls")
         for _, call in ipairs(subject.calls) do
             assert(
-                value(owner, call.name, "guest library call") == call.id,
+                value(owner, call.name, "guest library call", "guest library calls") == call.id,
                 "guest library call " .. call.name .. " differs from corelibrary"
             )
         end
@@ -113,7 +122,7 @@ local function validate(scopes: any, loader: boolean, target: string, saved: any
     for _, row in ipairs(corelibrary.elements()) do
         local owner = "nupp.runtime.core." .. row.module
         assert(
-            value(owner, row.name, "guest element kind") == row.kind,
+            value(owner, row.name, "guest element kind", "guest element kinds") == row.kind,
             "guest element kind " .. row.name .. " differs from corelibrary"
         )
     end
