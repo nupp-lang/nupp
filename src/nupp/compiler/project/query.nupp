@@ -171,6 +171,33 @@ local function dependenciesHeld(self: Q, entry: Memo): boolean
     return true
 end
 
+-- Long checks often read the same module interface or callable fact many
+-- times. Validate each distinct observation once and retain first-read order.
+local function compactReads(deps: {Dep}): {Dep}
+    if #deps <= 8 then
+        return deps
+    end
+    local seen: {[string]: {[any]: boolean}} = {}
+    local write: integer = 1
+    for _, dep in ipairs(deps) do
+        local keys = seen[dep.name]
+        if keys == nil then
+            keys = {}
+            seen[dep.name] = keys
+        end
+        if not keys[dep.key] then
+            keys[dep.key] = true
+            deps[write] = dep
+            write += 1
+        end
+    end
+    for index = #deps, write, -1 do
+        table.remove(deps, index)
+    end
+
+    return deps
+end
+
 --- The value of a query, computing it only if it has to.
 ---
 --- Three cheaper results come first: an input is returned outright, a memo
@@ -265,7 +292,9 @@ function Q:get(name: string, key: any): any
             value = entry.value
         end
     end
-    m[key] = Memo(value = value, changedAt = changedAt, verifiedAt = self.revision, deps = assert(frame.deps))
+    m[
+        key
+    ] = Memo(value = value, changedAt = changedAt, verifiedAt = self.revision, deps = compactReads(assert(frame.deps)))
     record(self, name, key)
 
     return value
