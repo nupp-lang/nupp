@@ -1816,7 +1816,8 @@ local function programCatalog(
     version: integer,
     fresh: boolean?,
     projectEntry: ProjectEntry?,
-    compileJobs: number?
+    compileJobs: number?,
+    observePieces: boolean?
 ): (any, any?)
     local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
     local names = {fixture}
@@ -2014,6 +2015,16 @@ local function programCatalog(
     end
 
     local describing = os.clock()
+    local observed: any = nil
+
+    local function observe(modules: {any}): nil
+        if observePieces then
+            local began = os.clock()
+            observed = piecestore.observe(root, project, modules)
+            timings["compile piece store"] = (timings["compile piece store"] or 0) + os.clock() - began
+        end
+    end
+
     local catalog: any = nil
     if projectEntry == nil and project ~= nil and version >= 8 and not fresh then
         local kept = keptcatalog.plan(root, caseName, version, project, names)
@@ -2026,7 +2037,17 @@ local function programCatalog(
                     return nil, linked
                 end
             end
-            catalog = keptcatalog.reuse(kept, project, step)
+            local changedFactModule: string? = nil
+
+            local function beforeDescribe(modules: {any}): nil
+                changedFactModule = keptcatalog.changedFactModule(project, kept)
+                observe(modules)
+            end
+
+            catalog = keptcatalog.reuse(kept, project, step, observePieces and beforeDescribe or nil)
+            if catalog ~= nil then
+                catalog.kept.changedFactModule = changedFactModule
+            end
         end
     end
     if catalog == nil then
@@ -2082,6 +2103,7 @@ local function programCatalog(
             end
             progress("guest cold catalog: worker and serial plans match\n")
         end
+        observe(modules)
         local described: any = programgraph.describe(modules, modules[#modules].name)
         described.requests = requests
         catalog = described
@@ -2112,6 +2134,7 @@ local function programCatalog(
     end
     -- What a kept piece is keyed by: what each module's check read.
     catalog.checkedProject = project
+    catalog.pieceInputs = observed
     if project ~= nil then
         project.persist()
     end
@@ -2156,12 +2179,10 @@ local function difference(actual: any, expected: any, path: string): string?
 end
 
 -- The piece store of checked catalog `p` and each module's key in it, or nil.
--- Keys are read from the checked program before anything lowers it: lowering
--- fills in facts of the types it reads (a function type's partition results),
--- which the interfaces a key covers would then spell differently.
+-- The observations behind these keys were made before describing the catalog.
 local function pieceKeys(p: any): (any, {string?})
     local began = os.clock()
-    local store = piecestore.open(assert(os.getenv("NUPP_COMPILER_ROOT")), p, p.checkedProject)
+    local store = piecestore.open(assert(os.getenv("NUPP_COMPILER_ROOT")), p, p.pieceInputs)
     local keys: {string?} = {}
     if store then
         for index in ipairs(p.modules) do
@@ -2249,7 +2270,15 @@ local function compileProgram(
             compileJobs = jobs
         end
     end
-    local catalog, workerExecutable = programCatalog(caseName, fixture, version, fresh, projectEntry, compileJobs)
+    local catalog, workerExecutable = programCatalog(
+        caseName,
+        fixture,
+        version,
+        fresh,
+        projectEntry,
+        compileJobs,
+        version == corepiece.VERSION and projectEntry == nil
+    )
     if workerExecutable ~= nil then
         return workerExecutable
     end

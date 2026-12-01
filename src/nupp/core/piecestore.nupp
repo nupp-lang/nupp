@@ -201,27 +201,52 @@ export function recallInterface(key: string): any
     return unsealed(key, sharedcache.get(sharedcache.directory(KIND), key))
 end
 
--- The store of checked catalog `p`'s pieces, made by `made`, checked in
--- `project` or on their own.
-local function storeOf(root: string, made: string, p: any, project: any?): any
-    local program = programOf(made, p)
-    local closure, interfaceOf = nil, nil
+-- A semantic query can recheck a module and replace facts on its tree. Read
+-- the cache inputs before the catalog records the identities of those facts.
+export function observe(root: string, project: any?, modules: {any}): any
+    if project == nil or producerOf(root) == nil then
+        return nil
+    end
     local images: {[string]: string} = {}
-    if project ~= nil then
-        local function capture(name: string, image: any): nil
-            local okay, body = pcall(saveData, image)
-            if okay then
-                local digest = contentDigest(body as string)
-                local key = digest .. ".interface"
-                if sharedcache.put(sharedcache.directory(KIND), key, sealedBody(key, body as string, digest)) then
-                    images[name] = key
-                end
+
+    local function capture(name: string, image: any): nil
+        local okay, body = pcall(saveData, image)
+        if okay then
+            local digest = contentDigest(body as string)
+            local key = digest .. ".interface"
+            if sharedcache.put(sharedcache.directory(KIND), key, sealedBody(key, body as string, digest)) then
+                images[name] = key
             end
         end
-
-        local jobs = tonumber(os.getenv("NUPP_CORE_BUILD_JOBS") or "") or 1
-        closure, interfaceOf = checkinputs.readers(project, nil, nil, jobs > 1 and capture or nil)
     end
+
+    local jobs = tonumber(os.getenv("NUPP_CORE_BUILD_JOBS") or "") or 1
+    local closure, interfaceOf = checkinputs.readers(project, nil, nil, jobs > 1 and capture or nil)
+    local byPath: {[string]: any} = {}
+    for _, module in ipairs(modules) do
+        if not module.stub then
+            local path = module.path
+            local source = project.fileText(path) or fs.readFile(path)
+            local inputs = closure(path)
+            byPath[
+                path
+            ] = {
+                source = source and contentDigest(source),
+                inputs = inputs,
+                reads = project.moduleReads(path),
+                deps = project.projectDependencies(path),
+                externals = project.externalInputs(path),
+            }
+            interfaceOf(module.name)
+        end
+    end
+
+    return {modules = byPath, interface = interfaceOf, images = images}
+end
+
+-- The store of checked catalog `p`'s pieces, made by `made`.
+local function storeOf(root: string, made: string, p: any, observed: any?): any
+    local program = programOf(made, p)
     local store: any = {}
     -- The entries this build reused, marked used together when it closes.
     local used: {string} = {}
@@ -249,45 +274,34 @@ local function storeOf(root: string, made: string, p: any, project: any?): any
         return contentDigest(table.concat(parts, "")) .. ".bin"
     end
 
+    function store.observed(index: integer): any
+        return observed and observed.modules[p.modules[index].path]
+    end
+
     -- The key of the `index`th module's piece, or nil when the source its
     -- check read cannot be read back.
-    local inputs: {[integer]: string} = {}
-    function store.inputs(index: integer): string
-        local checked = inputs[index]
-        if checked == nil then
-            checked = (closure as function(string): string)(p.modules[index].path)
-            inputs[index] = checked
-        end
-
-        return checked
-    end
-
     function store.key(index: integer): string?
         local module = p.modules[index]
-        local source = project ~= nil and project.fileText(module.path) or fs.readFile(module.path)
-        if source == nil then
-            return nil
-        end
-        if project == nil then
-            return store.keyFor(module, contentDigest(source))
+        if observed ~= nil then
+            local facts = store.observed(index)
+            if facts == nil or facts.source == nil then
+                return nil
+            end
+
+            return store.keyFor(module, facts.source, facts.inputs, facts.deps, facts.externals)
         end
 
-        return store.keyFor(
-            module,
-            contentDigest(source),
-            store.inputs(index),
-            project.projectDependencies(module.path),
-            project.externalInputs(module.path)
-        )
+        local source = fs.readFile(module.path)
+
+        return source and store.keyFor(module, contentDigest(source)) or nil
     end
 
-    -- The digest of module `name`'s interface as checked in the project.
     function store.interface(name: string): string
-        return (interfaceOf as function(string): string)(name)
+        return assert(observed).interface(name)
     end
 
     function store.interfaceKey(name: string): string?
-        return images[name]
+        return assert(observed).images[name]
     end
 
     -- A cheap probe before deciding whether to schedule workers. Lookup still
@@ -325,11 +339,10 @@ local function storeOf(root: string, made: string, p: any, project: any?): any
     return store
 end
 
--- A store for the pieces of checked catalog `p`, checked in `project` (an
--- incremental project, or nil for a program checked on its own), under
--- checkout `root`. Nil when nothing may be kept.
-export function open(root: string, p: any, project: any?): any
+-- A store for the pieces of checked catalog `p` under checkout `root`, with
+-- its previously observed cache inputs. Nil when nothing may be kept.
+export function open(root: string, p: any, observed: any?): any
     local made = producerOf(root)
 
-    return made and storeOf(root, made as string, p, project) or nil
+    return made and storeOf(root, made as string, p, observed) or nil
 end

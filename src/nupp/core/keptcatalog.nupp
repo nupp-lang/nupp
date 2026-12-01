@@ -314,7 +314,12 @@ end
 
 -- The catalog of `kept` checked in `project`. `step` checks a request and
 -- answers the module's catalog input and the requests it now makes.
-export function reuse(kept: any, project: any, step: function(string, any?): (any, {string})): any
+export function reuse(
+    kept: any,
+    project: any,
+    step: function(string, any?): (any, {string}),
+    beforeDescribe: (function({any}): nil)?
+): any
     local record, dirty, byName = kept.record, kept.dirty, kept.byName
     -- What is checked: the dirty modules and the program modules their checks
     -- read, closed under what those read, as recorded or as checked now.
@@ -362,6 +367,9 @@ export function reuse(kept: any, project: any, step: function(string, any?): (an
             for index, entry in ipairs(record.modules) do
                 inputs[index] = checked[entry.name] or stubmodules.forModule(entry)
                 requests[entry.name] = requests[entry.name] or {request = entry.request, reached = entry.reached}
+            end
+            if beforeDescribe ~= nil then
+                beforeDescribe(inputs)
             end
 
             return inputs
@@ -429,8 +437,20 @@ local function sameFacts(project: any, facts: {any}): boolean
     return true
 end
 
+-- Checks the callable facts a retained catalog promises, before describing
+-- its checked program. A fact lookup may check a module again.
+export function changedFactModule(project: any, kept: any): string?
+    for module, facts in pairs(observedFacts(kept)) do
+        if not sameFacts(project, facts) then
+            return module
+        end
+    end
+
+    return nil
+end
+
 -- The checked module facts needed to decide what the catalog carries.
-export function moduleSummary(project: any, module: any, request: string, reached: {string}): any
+export function moduleSummary(project: any, module: any, request: string, reached: {string}, source: string?): any
     local loads, exported = forwardedexports.summary(module)
 
     return {
@@ -440,16 +460,23 @@ export function moduleSummary(project: any, module: any, request: string, reache
         reached = reached,
         loads = loads,
         exported = exported,
-        source = sourceOf(project, module.path),
+        source = source or sourceOf(project, module.path),
     }
 end
 
 -- The catalog summary and the inputs that validate a later cache hit.
-export function moduleRecord(project: any, module: any, request: string, reached: {string}, interface: string): any
-    local record = moduleSummary(project, module, request, reached)
-    record.reads = project.moduleReads(module.path)
-    record.deps = project.projectDependencies(module.path)
-    record.externals = project.externalInputs(module.path)
+export function moduleRecord(
+    project: any,
+    module: any,
+    request: string,
+    reached: {string},
+    interface: string,
+    observed: any?
+): any
+    local record = moduleSummary(project, module, request, reached, observed and observed.source)
+    record.reads = observed and observed.reads or project.moduleReads(module.path)
+    record.deps = observed and observed.deps or project.projectDependencies(module.path)
+    record.externals = observed and observed.externals or project.externalInputs(module.path)
     record.interface = interface
 
     return record
@@ -516,7 +543,6 @@ end
 -- each callable fact of one that another module observed.
 export function unchanged(p: any, store: any): boolean
     local kept = p.kept
-    local project = p.checkedProject
     for _, entry in ipairs(kept.record.modules) do
         if kept.dirty[entry.name] and store.interface(entry.name) ~= entry.interface then
             return refuse(entry.name .. "'s interface changed") ~= nil
@@ -528,10 +554,8 @@ export function unchanged(p: any, store: any): boolean
             return refuse(entry.name .. "'s reflection witnesses changed") ~= nil
         end
     end
-    for module, facts in pairs(observedFacts(kept)) do
-        if not sameFacts(project, facts) then
-            return refuse("a callable fact of " .. (module as string) .. " changed") ~= nil
-        end
+    if kept.changedFactModule ~= nil then
+        return refuse("a callable fact of " .. kept.changedFactModule .. " changed") ~= nil
     end
 
     return true
@@ -584,8 +608,16 @@ export function remember(
             entry = kept.record.modules[index]
         elseif keys[index] ~= nil then
             local requested = p.requests[module.name]
-            entry = moduleRecord(project, module, requested.request, requested.reached, store.interface(module.name))
-            entry.inputs = store.inputs(index)
+            local observed = store.observed(index)
+            entry = moduleRecord(
+                project,
+                module,
+                requested.request,
+                requested.reached,
+                store.interface(module.name),
+                observed
+            )
+            entry.inputs = observed.inputs
             entry.key = keys[index]
             entry.dynamicRequires = p.dynamicModules[module.name]
             entry.witnesses = p.moduleWitnesses[module.name]
