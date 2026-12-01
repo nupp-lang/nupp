@@ -1803,6 +1803,59 @@ return matches
     )
 end
 
+function M.importedMethodSignaturesResolveToTheirCheckedBodies()
+    local dependency = checked(
+        [[
+module methodsource
+export record Box
+    function value(self): integer return 42 end
+end
+]],
+        "methodsource"
+    )
+    local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
+    env.loaded.methodsource = {type = dependency.type, exports = dependency.parsed.moduleExports}
+    local consumer = checked(
+        [[
+local {Box} = require("methodsource")
+local box = Box()
+return box:value()
+]],
+        "methodconsumer",
+        env
+    )
+    local p = recordfactory.describe({consumer, dependency}, consumer.name)
+    local call
+    for _, site in ipairs(p.calls) do
+        if site.method and site.node.name.text == "value" then
+            call = site
+        end
+    end
+    assert(call and call.definition and not call.dynamic)
+    local original = program.compile(p, tagged.forVersion(8))
+    local signature = {}
+    for key, value in pairs(call.definition) do
+        signature[key] = value
+    end
+    call.node.name.definition = signature
+    local stubmodules = require("nupp.compiler.vm.stubmodules")
+    local stub = stubmodules.forModule({name = dependency.name, path = dependency.path, loads = {}, exported = 0})
+    refuses(
+        function()
+            recordfactory.describe({consumer, stub}, consumer.name)
+        end,
+        stubmodules.NEEDS_TREE .. dependency.name
+    )
+    call.node.name.definition = signature
+    local resolved = recordfactory.describe({consumer, dependency}, consumer.name)
+    local resolvedCall = assert(resolved.callByNode[call.node])
+    test.eq(resolvedCall.definition, call.definition)
+    local rebuilt = program.compile(resolved, tagged.forVersion(8))
+    local contracts = require("nupp.compiler.vm.coregraphcontracts")
+    assert(contracts.normalize(rebuilt, 8))
+    test.eq(#operations(rebuilt.graphs[resolved.entry + 1]), #operations(original.graphs[p.entry + 1]))
+end
+
 local function builtinProjectionFixture(source, withOs, withSharedBase, internalAccess)
     local dependency = checked(
         [[

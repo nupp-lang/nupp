@@ -901,6 +901,17 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         cyclic = {}
     }
     local moduleNames, topLevel, sourcePaths = {}, {}, {}
+    local methodsByPosition: {[string]: any} = {}
+
+    local function methodPosition(definition: any): string?
+        local token = definition and definition.token
+        if token == nil or type(token.offset) ~= "number" or type(definition.filename) ~= "string" then
+            return nil
+        end
+
+        return definition.filename .. "\0" .. tostring(token.offset) .. "\0" .. tostring(token.text)
+    end
+
     local neededWitnesses: {[string]: boolean} = {}
     local witnessDeclarations: {[string]: any} = {}
     -- Function statements' own names, which name the locals they assign.
@@ -908,7 +919,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     for _, input in ipairs(modules) do
         need(type(input.name) == "string" and type(input.path) == "string", "module source required")
         need(not moduleNames[input.name], "duplicate module " .. input.name)
-        sourcePaths[input.path] = true
+        sourcePaths[input.path] = input.name
         if input.stub == true then
             p.stubs[input.name] = true
             if input.dynamicRequires then
@@ -1336,6 +1347,12 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                     "multiple bodies for checked function declaration"
                 )
                 p.functionsByDefinition[child.definition] = child
+                if node.kind == "inlineMethod" or node.kind == "funcStmt" and node.name.method then
+                    local position = methodPosition(child.definition)
+                    if position ~= nil then
+                        methodsByPosition[position] = child
+                    end
+                end
             end
             p.owners[#p.owners + 1], p.byBody[body] = child, child
             if node.kind == "shortfn" then
@@ -2767,8 +2784,24 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- A record method call reaches its method through the table the
         -- record's name holds, so the caller references that binding: a
         -- synthetic token per call, which capture analysis then transports.
-        local method = node.kind == "methodCall" and node.name and node.name.definition
+        local methodToken: any = node.kind == "methodCall" and node.name
+        local method = methodToken and methodToken.definition
         local target = method and p.functionsByDefinition[method]
+        if methodToken and method and target == nil then
+            -- A worker may hold the checked signature before the module
+            -- that owns its body. Use the body when it is in the program.
+            local from = method.filename and sourcePaths[method.filename]
+            if from ~= nil then
+                stubmodules.demand(p, from)
+                local position = methodPosition(method)
+                local resolved = position and methodsByPosition[position]
+                if resolved then
+                    target = resolved
+                    method = resolved.definition
+                    methodToken.definition = method
+                end
+            end
+        end
         -- An interface's default is the method only of the records that do
         -- not override it: the call reads the receiver's when it runs.
         if target and p.interfaceMethods[target.node] then
