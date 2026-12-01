@@ -640,25 +640,22 @@ export function verify(g: any): nil
         if term.spread then
             count -= 1
         end
-        if term.contract.call.kind == "methodCall" or term.contract.construct then
-            count += 1
-        end
+        local method = term.contract.call.kind == "methodCall"
+        local receiver: integer = (method or term.contract.construct) and 1 or 0
+        count += receiver
         -- pcall's first argument is the callee.
         if term.contract.protected then
             count -= 1
         end
-        -- Parameters a call leaves off are passed as nil. A declared
-        -- method's function type leaves out its receiver; a dynamic one's
-        -- signature is the call's own. xpcall's handler follows the callee's
-        -- arguments.
-        local method = term.contract.call.kind == "methodCall"
+        -- Fixed calls pad omitted optional parameters with nil. The
+        -- checked parameter list leaves out a receiver, fresh instance, or
+        -- xpcall's handler. A dynamic method's signature is the call's own.
         local handler: integer = term.contract.protected and term.contract.handled == true and 1 or 0
         if (term.contract.call.kind == "call" or method and not term.contract.dynamic)
             and not term.spread
-            and not term.contract.construct
-            and graphcalls.omits(term.contract.callSignature, (method and count - 1 or count) - handler)
+            and graphcalls.omits(term.contract.callSignature, count - receiver - handler)
         then
-            count = #term.contract.callSignature.params + (method and 1 or 0) + handler
+            count = #term.contract.callSignature.params + receiver + handler
         end
 
         return count
