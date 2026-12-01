@@ -248,6 +248,7 @@ export function new(rootDir: string, opts: table?): Inc
     -- initializing as far as its own initialization is concerned: the cycle was
     -- entered at them.
     local settling: any = nil
+    local settleCycles = opts ~= nil and opts.settleCycles == true
 
     -- A read of a module still being checked sees an interface that can still grow:
     -- the re-entrant edge of a `require` cycle. Every check between the reader and
@@ -1313,9 +1314,9 @@ export function new(rootDir: string, opts: table?): Inc
         -- was still growing. Asked for itself, it is checked again against the
         -- finished one when that check refused something, since a missing member
         -- is what an unfinished interface gets wrong; its dependents are then
-        -- validated against the new answer. A check that refused nothing stands:
-        -- checking every such module twice slowed a whole-project check by 40%.
-        if result and result.partial and #q.stack == 0 and refuses(result.diags) then
+        -- validated against the new answer. Catalog lowering also reads selected
+        -- signatures and packs, even for calls that pass against an open interface.
+        if result and result.partial and #q.stack == 0 and (settleCycles or refuses(result.diags)) then
             settling = {path = path, roots = result.partial}
             local rechecked, again = pcall(q.recompute, q, "checkModule", path)
             settling = nil

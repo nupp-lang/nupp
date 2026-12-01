@@ -2346,6 +2346,7 @@ instantiateNominal = function(n: T.Nominal, map: Bindings): T.Nominal
             signature = specialized,
             result = entry and entry.result and substWith(entry.result, map, PRESERVE) or nil,
             declaration = entry and entry.declaration or nil,
+            definition = entry and entry.definition or nil,
             index = entry and entry.index or j,
         }
     end

@@ -20,7 +20,7 @@ local members = require("nupp.compiler.types.members")
 local reflection = require("nupp.compiler.reflection")
 local T = require("nupp.compiler.types")
 
-export const SCHEMA = 13
+export const SCHEMA = 14
 
 --- What `interfaceimage.encode` is told about the run it encodes for.
 export type EncodeOptions = {
@@ -555,6 +555,7 @@ export function encode(semantics: {[string]: any}, options: EncodeOptions?): (an
                     position
                 ] = {
                     result = intern(entry.result),
+                    definition = copyDefinition(entry.definition),
                     index = entry.index,
                     escapesSelf = entry.escapesSelf == true,
                     movesOwner = entry.movesOwner == true,
@@ -1346,6 +1347,7 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
             ] = {
                 signature = nominal.constructors[position],
                 result = optional(result.result),
+                definition = result.definition,
                 index = result.index or position,
                 escapesSelf = result.escapesSelf == true,
                 movesOwner = result.movesOwner == true,

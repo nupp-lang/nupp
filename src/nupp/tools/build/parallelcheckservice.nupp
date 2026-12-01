@@ -115,11 +115,16 @@ local function openContext(init: any): any
     end
 
     if init.coreProgram ~= nil then
+        if init.coreProgram.packagedLibraries then
+            local libraries = require("nupp.compiler.project.libraries")
+            init.config._nativeLibraryBindings = libraries.resolve(init.root, init.config, {packaged = true}).bindings
+        end
         local incremental = require("nupp.compiler.project.incremental")
         local inc = incremental.new(init.root, {
             cache = true,
             cacheReadOnly = true,
             nativeCompilerServices = false,
+            settleCycles = true,
             projectNominals = context.nominals,
             config = init.config,
             observe = {
@@ -216,13 +221,12 @@ local function describeCoreGroup(
         return true
     end
 
-    -- A cold partition may make hundreds of calls to foreign methods. Load
-    -- their declarations together before describing the partition.
+    -- Load foreign call targets together before describing the partition.
     if program.discovery then
         local graph = require("nupp.compiler.vm.programgraph")
         local wanted: {[string]: boolean} = {}
         for _, module in pairs(checked) do
-            graph.methodDeclarationFiles(module, function(filename: string): nil
+            graph.callDeclarationFiles(module, function(filename: string): nil
                 local from = namesByPath[filename]
                 if from ~= nil then
                     wanted[from] = true

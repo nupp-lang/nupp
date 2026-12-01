@@ -621,14 +621,14 @@ local function checkedMethodToken(node: any): any
 end
 
 -- The checked declarations that a worker may need before lowering this tree.
-export function methodDeclarationFiles(input: any, visit: function(string): nil): nil
+export function callDeclarationFiles(input: any, visit: function(string): nil): nil
     eachToken(
         input.parsed.root,
         function(_: any): nil
         end,
         function(node: any): nil
             local token = checkedMethodToken(node)
-            local definition = token and token.definition
+            local definition = token and token.definition or node.constructorEntry and node.constructorEntry.definition
             local filename = definition and definition.filename
             if type(filename) == "string" and filename ~= input.path then
                 visit(filename as string)
@@ -922,9 +922,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         cyclic = {}
     }
     local moduleNames, topLevel, sourcePaths = {}, {}, {}
-    local methodsByPosition: {[string]: any} = {}
+    local callTargetsByPosition: {[string]: any} = {}
 
-    local function methodPosition(definition: any): string?
+    local function declarationPosition(definition: any): string?
         local token = definition and definition.token
         if token == nil or type(token.offset) ~= "number" or type(definition.filename) ~= "string" then
             return nil
@@ -1368,11 +1368,15 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                     "multiple bodies for checked function declaration"
                 )
                 p.functionsByDefinition[child.definition] = child
-                if node.kind == "inlineMethod" or node.kind == "funcStmt" and node.name.method then
-                    local position = methodPosition(child.definition)
-                    if position ~= nil then
-                        methodsByPosition[position] = child
-                    end
+                local origin = nil
+                if node.kind == "constructorDecl" then
+                    origin = {filename = child.scope.path, token = cst.firstToken(node)}
+                elseif node.kind == "inlineMethod" or node.kind == "funcStmt" and node.name.method then
+                    origin = child.definition
+                end
+                local position = declarationPosition(origin)
+                if position ~= nil then
+                    callTargetsByPosition[position] = child
                 end
             end
             p.owners[#p.owners + 1], p.byBody[body] = child, child
@@ -2616,6 +2620,18 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- through the table R's name holds.
         local entry = built and built.call.constructorEntry
         local declaration = entry and entry.declaration
+        if entry and declaration == nil and entry.definition then
+            local from = sourcePaths[entry.definition.filename]
+            if from ~= nil then
+                stubmodules.demand(p, from)
+                local position = declarationPosition(entry.definition)
+                local target = position and callTargetsByPosition[position]
+                if target ~= nil then
+                    declaration = target.node
+                    entry.declaration = declaration
+                end
+            end
+        end
         local foreignRecord = declaration
             and declaration.coreDefinition
             and inlineRecords[declaration]
@@ -2814,8 +2830,8 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             local from = method.filename and sourcePaths[method.filename]
             if from ~= nil then
                 stubmodules.demand(p, from)
-                local position = methodPosition(method)
-                local resolved = position and methodsByPosition[position]
+                local position = declarationPosition(method)
+                local resolved = position and callTargetsByPosition[position]
                 if resolved then
                     target = resolved
                     method = resolved.definition

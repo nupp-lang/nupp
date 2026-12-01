@@ -1250,6 +1250,7 @@ local function checkedProject(root: string): any
             -- project from being parsed again by every build.
             cache = true,
             nativeCompilerServices = false,
+            settleCycles = true,
             config = config
         })
     end
@@ -1575,6 +1576,7 @@ local function compileRetained(
             modules = modules,
             entry = entry,
             entryExport = ENTRY_EXPORT,
+            packagedLibraries = packagedLibraries,
             ready = ready,
             savedInitializers = saved ~= nil,
             follow = follow,
@@ -1764,6 +1766,7 @@ local function discoverCold(
             roots = roots,
             version = version,
             entryExport = ENTRY_EXPORT,
+            packagedLibraries = packagedLibraries,
             follow = follow,
             staging = staging,
         },

@@ -1653,6 +1653,7 @@ export function install(
             signature = ft,
             result = constructorResult,
             declaration = e,
+            definition = {filename = c.filename, token = cst.firstToken(e)},
             index = index,
             escapesSelf = escapesSelf,
             movesOwner = movesOwner,
