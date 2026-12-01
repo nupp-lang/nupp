@@ -1103,12 +1103,31 @@ function parallelcheck.run(input: any): (any?, string?)
         wakeQueue()
     end
 
+    local critical: any = coldLowering and tracing() and {costs = {}, parents = {}, longest = 0} or nil
+
+    local function recordCriticalPath(component: integer, duration: number): nil
+        local previous: integer? = nil
+        local prior = 0.0
+        for _, dependency in ipairs(componentDependencies[component]) do
+            local cost = critical.costs[dependency] as number
+            if cost > prior then
+                prior, previous = cost, dependency
+            end
+        end
+        local cost = prior + duration
+        critical.costs[component], critical.parents[component] = cost, previous
+        if cost > critical.longest then
+            critical.longest, critical.last = cost, component
+        end
+    end
+
     local function runWorker(worker: integer): nil
         while true do
             local component = takeComponent(worker)
             if component == nil then
                 return
             end
+            local began = critical ~= nil and os.monotonic() or 0.0
             local request = requestFor(worker, component)
             local answered, answer = pcall(requestWorker, worker, request)
             if not answered and (tasks.iscancelled(answer) or tostring(answer):match("interrupted!$") ~= nil) then
@@ -1130,6 +1149,9 @@ function parallelcheck.run(input: any): (any?, string?)
             end
             if not answered then
                 error(answer, 0)
+            end
+            if critical ~= nil then
+                recordCriticalPath(component, os.monotonic() - began)
             end
             accept(worker, component, request, answer)
             if deferCoreLower then
@@ -1202,6 +1224,7 @@ function parallelcheck.run(input: any): (any?, string?)
         visitLanes(assigned, emitLane)
     end
 
+    local checkStarted = os.monotonic()
     local ran, problem = pcall(function(): nil
         do
             local scope = tasks.scope(jobCount)
@@ -1212,6 +1235,20 @@ function parallelcheck.run(input: any): (any?, string?)
     end)
     if not ran then
         return abandon(problem)
+    end
+    if critical ~= nil then
+        local names: {string} = {}
+        local at = critical.last
+        while at ~= nil do
+            local component = components[at as integer]
+            names[#names + 1] = fs.basename(component[1])
+            at = critical.parents[at]
+        end
+        io.stderr:write(
+            (
+                "cold check wall %.0fms, longest dependency chain %.0fms across %d components (last first: %s)\n"
+            ):format(os.monotonic() - checkStarted, critical.longest, #names, table.concat(names, ", "))
+        )
     end
     for path, source in pairs(sources) do
         local component = componentForPath[path]
