@@ -34,6 +34,7 @@ const MIN_BYTES = 262144
 const MAX_AUTOMATIC_WORKERS = 6
 const MAX_REQUESTED_WORKERS = 8
 const WORKER_TIMEOUT_MS = 120000
+const COLD_LOWERING_TIMEOUT_MS = 600000
 const SCAN_BATCH_FILES = 32
 const SCAN_BATCH_BYTES = 262144
 const EMIT_BATCH_FILES = 8
@@ -259,7 +260,12 @@ function parallelcheck.run(input: any): (any?, string?)
     local executable = compilerRoot and join(compilerRoot, "bin/nupp")
         or type(hosted) == "string" and hosted
         or tostring(arg2 and arg2[0] or "nupp")
-    local timeoutMs = os.getenv("NUPP_TEST_PARALLEL_CHECK_FAILURE") == "hang" and 100 or WORKER_TIMEOUT_MS
+    -- A cold worker can spend several minutes checking a dependency cycle on
+    -- a bootstrap compiler. Losing that worker discards its checked trees.
+    local timeoutMs = coldLowering and COLD_LOWERING_TIMEOUT_MS or WORKER_TIMEOUT_MS
+    if os.getenv("NUPP_TEST_PARALLEL_CHECK_FAILURE") == "hang" then
+        timeoutMs = 100
+    end
 
     -- What the run shares between its lanes.
     local state = {
