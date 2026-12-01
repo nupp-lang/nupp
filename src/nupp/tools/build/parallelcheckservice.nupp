@@ -153,7 +153,9 @@ local function openContext(init: any): any
         context.session = session
     end
     for path, parsed in pairs(scannedParses) do
-        context.session.inc.rememberParse(path, parsed)
+        if init.retainedParses == nil or init.retainedParses[path] then
+            context.session.inc.rememberParse(path, parsed)
+        end
     end
     scannedParses = {}
     if init.headerBytes ~= nil then
@@ -696,7 +698,7 @@ local function describeColdCore(context: any, request: any): any
     return {ok = true, dynamic = catalog.dynamicRequires == true, descriptions = descriptions, support = support}
 end
 
-local function prepareColdCore(context: any, dynamic: boolean): any
+local function prepareColdCore(context: any, dynamic: boolean): (any, any)
     local corepiece = require("nupp.compiler.vm.corepiece")
     local tagged = require("nupp.compiler.vm.taggedprofile")
     local catalog = assert(context.coldCatalog)
@@ -713,10 +715,11 @@ local function prepareColdCore(context: any, dynamic: boolean): any
             remaining += 1
         end
     end
-    context.coldState, context.coldIndices, context.coldRemaining = state, assigned, remaining
-    context.coldCatalog, context.coldAssigned = nil, nil
 
-    return {ok = true, dependencies = dependencies}
+    return {
+        ok = true,
+        dependencies = dependencies
+    }, {coldState = state, coldIndices = assigned, coldRemaining = remaining,}
 end
 
 local function settleColdCore(context: any, request: any): any
@@ -769,7 +772,12 @@ local function serve(request: any): any
     elseif request.kind == "describe-core" then
         return describeColdCore(assert(workerContext), request)
     elseif request.kind == "prepare-core" then
-        return prepareColdCore(assert(workerContext), request.dynamic)
+        -- The lowering state owns what emission still reads. Release the
+        -- checker session and its imported arenas when this lane is done.
+        local answer, emission = prepareColdCore(assert(workerContext), request.dynamic)
+        workerContext = emission
+
+        return answer
     elseif request.kind == "settle-core" then
         return settleColdCore(assert(workerContext), request)
     elseif request.kind == "emit-core" then

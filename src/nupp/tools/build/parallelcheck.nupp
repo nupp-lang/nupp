@@ -707,11 +707,25 @@ function parallelcheck.run(input: any): (any?, string?)
         end
     end
 
+    local retainedParses: {[string]: boolean}? = nil
     if discovering then
         local seeded, why = pcall(reachRequests, coreProgram.roots)
         if not seeded then
             return abandon(why)
         end
+        -- Scanning sees sources that are outside the compiler's program.
+        -- Keep the trees the initial closure can use; a later computed
+        -- require can still read and parse any newly reached source.
+        local reachable: {[string]: boolean} = {}
+        for component in pairs(neededComponents) do
+            for _, path in ipairs(components[component]) do
+                reachable[path] = true
+            end
+        end
+        for path in pairs(declarations) do
+            reachable[path] = true
+        end
+        retainedParses = reachable
     end
 
     local function wakeQueue(): nil
@@ -933,6 +947,7 @@ function parallelcheck.run(input: any): (any?, string?)
                 },
                 projectPaths = projectPaths,
                 headerBytes = headerBytes,
+                retainedParses = retainedParses,
                 staged = input.staged,
                 build = input.build == true,
                 constSelection = input.constSelection,
