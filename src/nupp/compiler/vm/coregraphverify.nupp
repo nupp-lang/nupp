@@ -298,7 +298,7 @@ end
 -- including loop back edges. It is not runtime handle/tag authentication.
 -- function:<owner> identifies a possible code target, never a closure instance.
 export function resultKind(g: any, signature: any, output: any): string
-    local kinds, edges, users, pending = {}, {}, {}, {}
+    local kinds, users, pending = {}, {}, {}
     -- v8 values may be dynamic: a join of different kinds widens to "value",
     -- and every scalar use of a value is checked by its handler at run time.
     local dynamic = output.schema.version >= 8
@@ -308,16 +308,16 @@ export function resultKind(g: any, signature: any, output: any): string
     end
 
     local function assign(id: integer, kind: string): nil
-        if kinds[id] ~= nil and kinds[id] ~= kind and dynamic then
-            if kinds[id] ~= "value" then
-                kinds[id] = "value"
-                pending[#pending + 1] = id
-            end
+        local previous = kinds[id]
+        if previous == kind or dynamic and previous == "value" then
             return
         end
-        need(kinds[id] == nil or kinds[id] == kind, "incompatible scalar join")
-        if kinds[id] == nil then
-            kinds[id] = kind
+        if previous ~= nil then
+            need(dynamic, "incompatible scalar join")
+            kind = "value"
+        end
+        kinds[id] = kind
+        if users[id] ~= nil then
             pending[#pending + 1] = id
         end
     end
@@ -374,11 +374,7 @@ export function resultKind(g: any, signature: any, output: any): string
     for index, kind in ipairs(signature.params) do
         assign(index, kind)
     end
-    for index, block in ipairs(g.blocks) do
-        edges[index] = {}
-        for at, edge in ipairs(block.term.edges) do
-            edges[index][at] = edge.target
-        end
+    for _, block in ipairs(g.blocks) do
         for at, op in ipairs(block.op) do
             local args = block.args[at]
             local dst = block.dst[at]
@@ -498,25 +494,34 @@ export function resultKind(g: any, signature: any, output: any): string
         end
     end
 
-    -- Each SSA value enters pending at most once. Every operation/edge rule
-    -- runs only when one of its input kinds becomes known.
+    -- A rule reads already-known kinds when registered. Only later changes
+    -- to those kinds need to notify it through the worklist.
     local at = 1
     while at <= #pending do
         local id = pending[at]
         at += 1
-        for _, rule in ipairs(users[id] or {}) do
+        for _, rule in ipairs(users[id]) do
             apply(rule)
         end
     end
 
     if output.schema.version < 5 then
+        local edges: {{integer}} = {}
+        for index, block in ipairs(g.blocks) do
+            local targets: {integer} = {}
+            for at, edge in ipairs(block.term.edges) do
+                targets[at] = edge.target
+            end
+            edges[index] = targets
+        end
         topological(g.blocks, edges, 1)
     else
         local reached = {[1] = true}
         local ready: {integer} = {1}
         local nextBlock: integer = 1
         while nextBlock <= #ready do
-            for _, target in ipairs(edges[ready[nextBlock]]) do
+            for _, edge in ipairs(g.blocks[ready[nextBlock]].term.edges) do
+                local target = edge.target
                 need(g.blocks[target] ~= nil, "invalid graph dependency")
                 if not reached[target] then
                     reached[target] = true
