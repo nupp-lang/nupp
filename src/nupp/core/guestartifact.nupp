@@ -12,6 +12,7 @@ local corelibrary = require("nupp.compiler.vm.corelibrary")
 local writer = require("nupp.compiler.vm.coreartifact")
 const DEFAULT_TARGET = "aarch64-apple-darwin"
 const WORD_BYTES = 8
+const CATALOG = "nupp.runtime.core.guestcatalog"
 -- The chunk loader and its admission, whose header and relocation words
 -- only a chunk needs.
 const LOADER = "nupp.runtime.core.guestloader"
@@ -47,8 +48,42 @@ end
 
 -- Holds the writer's words and layouts to `scopes`, the runtime's checked
 -- modules; the loader's words too when it writes a chunk (`loader`).
-local function validate(scopes: any, loader: boolean, target: string): nil
-    local scope = assert(scopes["nupp.runtime.core.guestcatalog"])
+local function validate(scopes: any, loader: boolean, target: string, saved: any?, captured: any?): nil
+    local function value(module: string, name: string, what: string): integer
+        if saved ~= nil then
+            return (assert(saved.constants[module] and saved.constants[module][name], what .. " " .. name))
+        end
+        local found = integer(assert(scopes[module], "guest scope " .. module), name, what)
+        if captured ~= nil then
+            local constants = captured.constants[module] or {}
+            constants[name] = found
+            captured.constants[module] = constants
+        end
+
+        return found
+    end
+
+    local function record(name: string): any
+        if saved ~= nil then
+            return (assert(saved.layouts[name], "guest catalog layout " .. name))
+        end
+        local scope = assert(scopes[CATALOG])
+        local checked = assert(scope.checkedExports.types[name], "checked catalog layout " .. name)
+        assert(scope.checkedExports.typeDefs[name], "checked catalog definition " .. name)
+        local layout = assert(targetLayout.of(checked, target))
+        if captured ~= nil then
+            local fields: {any} = {}
+            for index, field in ipairs(layout.fields) do
+                fields[index] = {name = field.name, size = field.size, offset = field.offset, bitWidth = field.bitWidth}
+            end
+            captured.layouts[
+                name
+            ] = {target = layout.target, size = layout.size, alignment = layout.alignment, fields = fields}
+        end
+
+        return layout
+    end
+
     -- The loader's program-size bounds are the schema's.
     local bounds = schema.limits()
     for name, expected in pairs({
@@ -60,7 +95,7 @@ local function validate(scopes: any, loader: boolean, target: string): nil
         depthbound = executable.depthbound
     }) do
         assert(
-            integer(scope, name, "guest catalog bound") == expected,
+            value(CATALOG, name, "guest catalog bound") == expected,
             "guest catalog bound " .. name .. " differs from the schema"
         )
     end
@@ -68,26 +103,23 @@ local function validate(scopes: any, loader: boolean, target: string): nil
     -- element kinds are the table's, which the compiler emits by.
     for _, subject in ipairs(corelibrary.subjects()) do
         local owner = "nupp.runtime.core." .. (subject.output or "librarycalls")
-        local calls = assert(scopes[owner], "guest library calls " .. owner)
         for _, call in ipairs(subject.calls) do
             assert(
-                integer(calls, call.name, "guest library call") == call.id,
+                value(owner, call.name, "guest library call") == call.id,
                 "guest library call " .. call.name .. " differs from corelibrary"
             )
         end
     end
     for _, row in ipairs(corelibrary.elements()) do
-        local owner = assert(scopes["nupp.runtime.core." .. row.module], "guest element kinds " .. row.module)
+        local owner = "nupp.runtime.core." .. row.module
         assert(
-            integer(owner, row.name, "guest element kind") == row.kind,
+            value(owner, row.name, "guest element kind") == row.kind,
             "guest element kind " .. row.name .. " differs from corelibrary"
         )
     end
     -- Each catalog record is the writer's fields, a word each, in order.
     for name, fields in pairs(writer.fields) do
-        local checked = assert(scope.checkedExports.types[name], "checked catalog layout " .. name)
-        assert(scope.checkedExports.typeDefs[name], "checked catalog definition " .. name)
-        local layout = assert(targetLayout.of(checked, target))
+        local layout = record(name)
         assert(layout.target == target and layout.alignment == WORD_BYTES and layout.size == #fields * WORD_BYTES)
         assert(#layout.fields == #fields, "catalog layout " .. name .. " differs from the writer's")
         for index, field in ipairs(layout.fields) do
@@ -102,13 +134,21 @@ local function validate(scopes: any, loader: boolean, target: string): nil
     end
     for name, owner in pairs(CONSTANT_OWNERS) do
         if loader or not CHUNK_OWNERS[owner] then
-            local declared = assert(scopes[owner], "guest scope " .. owner)
             assert(
-                integer(declared, name, "guest constant") == (writer.constants as {[string]: integer})[name],
+                value(owner, name, "guest constant") == (writer.constants as {[string]: integer})[name],
                 "guest constant " .. name .. " differs from the writer's"
             )
         end
     end
+end
+
+-- The checked layout and constant values the artifact writer reads. A
+-- self-build can receive them from the process emitting the runtime's C.
+export function catalogFacts(scopes: any): any
+    local facts = {constants = {}, layouts = {}}
+    validate(scopes, false, DEFAULT_TARGET, nil, facts)
+
+    return facts
 end
 
 -- The executable artifact (coreartifact.encode), once `scopes` agree with it.
@@ -118,9 +158,10 @@ export function encode(
     dispatch: {integer},
     codeBytes: integer,
     raises: {any}?,
-    target: string?
+    target: string?,
+    facts: any?
 ): any
-    validate(scopes, false, target or DEFAULT_TARGET)
+    validate(scopes, false, target or DEFAULT_TARGET, facts)
 
     return writer.encode(code, dispatch, codeBytes, raises)
 end

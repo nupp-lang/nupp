@@ -731,11 +731,23 @@ local function checkedRuntime(audited: boolean): (any, any)
     return sessions[kind], handlers
 end
 
-local function catalogRuntime(): any
-    local units = checkedRuntime(false)
+local function catalogInputs(units: any): any
     local raises = runner.raiseRows(service.owners(units.catalog))
 
     return {scopes = runtimeScopes(units, false), raises = raises}
+end
+
+local function catalogRuntime(): any
+    local units = checkedRuntime(false)
+
+    return catalogInputs(units)
+end
+
+-- The runtime artifact inputs that can travel without the checked trees.
+export function catalogRuntimeFacts(units: any): any
+    local input = catalogInputs(units)
+
+    return {facts = writer.catalogFacts(input.scopes), raises = input.raises}
 end
 
 local function runtime(mode: string, cacheDirectory: string?, audited: boolean): any
@@ -2463,8 +2475,13 @@ export function guest(
     end
     if catalog then
         assert(not audited and not case.chunks and not case.instances, "catalog bundle cannot carry test chunks")
-        local held = catalogRuntime()
-        return {executable = cached, scopes = held.scopes, raises = held.raises, chunks = {}}
+        local path = single and os.getenv("NUPP_CORE_RUNTIME_FACTS") or nil
+        local bytes = path and require("nupp.compiler.fs").readFile(path)
+        if bytes ~= nil then
+            progress("guest runtime layout reused the C emitter's checked facts\n")
+        end
+        local held = bytes and require("nupp.compiler.project.nativeplaincodec").decode(bytes) or catalogRuntime()
+        return {executable = cached, scopes = held.scopes, facts = held.facts, raises = held.raises, chunks = {}}
     end
     -- Its chunks compile before the runtime's selection, as its program
     -- does: a chunk checked after the runtime's session is refused.

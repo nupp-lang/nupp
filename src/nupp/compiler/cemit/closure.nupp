@@ -88,7 +88,7 @@ end
 
 -- Loads the runtime under source root `root` and answers the emission
 -- state every other part of the emitter reads.
-export function load(root: string): any
+export function load(root: string): (any, any)
     local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(root, false)
     local units = service.buildUnits(fixtures, roots, handlerRoots)
     local closure = service.closure(units.catalog)
@@ -155,7 +155,7 @@ export function load(root: string): any
         state.handlerFunctions[name] = HANDLERS .. "." .. name
     end
 
-    return state
+    return state, units
 end
 
 -- Whether `fn` takes the service scope as its last parameter: it may fail,

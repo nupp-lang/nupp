@@ -69,6 +69,8 @@ build_catalog() {
     runtime_stage="$output/.native-stage"
     runtime_log="$output/.native-stage.log"
     mkdir "$runtime_stage"
+    NUPP_CORE_RUNTIME_FACTS="$runtime_stage/catalog-facts"
+    export NUPP_CORE_RUNTIME_FACTS
     (
         output=$runtime_stage
         build_runtime "$@"
@@ -81,6 +83,8 @@ build_catalog() {
     wait "$runtime_pid" || runtime_status=$?
     cat "$runtime_log" >&2
     rm -f "$runtime_log"
+    rm -f "$NUPP_CORE_RUNTIME_FACTS" "$NUPP_CORE_RUNTIME_FACTS.tmp"
+    unset NUPP_CORE_RUNTIME_FACTS
 
     if [ "$compiler_status" -ne 0 ]; then
         return "$compiler_status"

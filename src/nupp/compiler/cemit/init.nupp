@@ -17,8 +17,17 @@ end
 -- `out`, and answers how many functions and modules it wrote.
 export function emit(root: string, out: string): (integer, integer)
     local started = os.clock()
-    local state = closure.load(root)
+    local state, units = closure.load(root)
     io.stderr:write(("cemit: runtime closure %.1fs\n"):format(os.clock() - started))
+    local facts = os.getenv("NUPP_CORE_RUNTIME_FACTS")
+    if facts ~= nil then
+        local fs = require("nupp.compiler.fs")
+        local guestbuild = require("nupp.core.guestbuild")
+        local codec = require("nupp.compiler.project.nativeplaincodec")
+        local pending = facts .. ".tmp"
+        assert(fs.writeFile(pending, codec.encode(guestbuild.catalogRuntimeFacts(units))))
+        assert(os.rename(pending, facts))
+    end
     modules.prepare(state)
     local sources: {[string]: {string}} = {}
     for _, name in ipairs(state.moduleNames) do

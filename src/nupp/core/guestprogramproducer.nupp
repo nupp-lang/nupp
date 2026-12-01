@@ -151,7 +151,15 @@ local function catalogBytes(source: any, capacity: integer): string
     for index = 1, 256 do
         dispatch[index] = 0
     end
-    local packed = writer.encode(source.executable, source.scopes, dispatch, CATALOG_METADATA_BYTES, source.raises)
+    local packed = writer.encode(
+        source.executable,
+        source.scopes,
+        dispatch,
+        CATALOG_METADATA_BYTES,
+        source.raises,
+        nil,
+        source.facts
+    )
 
     return transport.catalog(packed.bytes, capacity, BUNDLE_OUTPUT_WORDS, worker)
 end
