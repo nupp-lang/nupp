@@ -360,6 +360,9 @@ function M.workerPolicyKeepsSmallChecksSerialAndCapsAutomaticParallelism()
     testAssert.eq(parallelcheck.plan(64, 262144, 2, nil).workers, 2, "available workers")
     testAssert.eq(parallelcheck.plan(4, 16, 8, 8).workers, 4, "explicit count")
     testAssert.eq(parallelcheck.plan(64, 262144, 8, 1).workers, 1, "serial escape hatch")
+    testAssert.eq(parallelcheck.plan(64, 262144, 18, 12).workers, 8, "ordinary explicit cap")
+    testAssert.eq(parallelcheck.plan(64, 262144, 18, 12, true).workers, 12, "cold core build capacity")
+    testAssert.eq(parallelcheck.plan(64, 262144, 8, 12, true).workers, 8, "cold core build host limit")
 end
 
 function M.parallelChecksMatchSerialRecordsAndDiagnosticsAcrossSchedules()

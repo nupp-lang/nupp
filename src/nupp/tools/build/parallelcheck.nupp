@@ -33,6 +33,7 @@ const MIN_MODULES = 64
 const MIN_BYTES = 262144
 const MAX_AUTOMATIC_WORKERS = 6
 const MAX_REQUESTED_WORKERS = 8
+const MAX_CORE_BUILD_WORKERS = 12
 const WORKER_TIMEOUT_MS = 120000
 const SCAN_BATCH_FILES = 32
 const SCAN_BATCH_BYTES = 262144
@@ -41,9 +42,16 @@ const SCAN_BATCH_BYTES = 262144
 ---
 --- An explicit count bypasses the workload floor. One worker selects the ordinary
 --- serial checker, which keeps `NUPP_CHECK_JOBS=1` as the recovery control.
-function parallelcheck.plan(moduleCount: integer, sourceBytes: integer, available: integer, requested: number?): any
+function parallelcheck.plan(
+    moduleCount: integer,
+    sourceBytes: integer,
+    available: integer,
+    requested: number?,
+    coreBuild: boolean?
+): any
     if requested ~= nil then
-        local workers = math.max(1, math.min(math.floor(requested), MAX_REQUESTED_WORKERS, moduleCount))
+        local limit = coreBuild and math.min(available, MAX_CORE_BUILD_WORKERS) or MAX_REQUESTED_WORKERS
+        local workers = math.max(1, math.min(math.floor(requested), limit, moduleCount))
 
         return {workers = workers, reason = workers == 1 and "requested serial checking" or nil, requested = true,}
     end
@@ -176,6 +184,7 @@ function parallelcheck.run(input: any): (any?, string?)
     local onlyHeaders = input.onlyHeaders == true
     local coreProgram = input.coreProgram
     local discovering = coreProgram ~= nil and coreProgram.discovery == true
+    local coldLowering = discovering and input.assembleCoreProgram ~= nil
     local keptcatalog: any = coreProgram and require("nupp.core.keptcatalog") or nil
 
     local function declined(reason: string): (any?, string?)
@@ -227,7 +236,8 @@ function parallelcheck.run(input: any): (any?, string?)
         #ordered,
         totalBytes,
         os.info().parallelism,
-        input.jobs or tonumber(os.getenv("NUPP_CHECK_JOBS") or "")
+        input.jobs or tonumber(os.getenv("NUPP_CHECK_JOBS") or ""),
+        coldLowering
     )
     local jobCount = plan.workers as integer
     -- A retained core catalog can benefit from importing checked interfaces
@@ -637,6 +647,7 @@ function parallelcheck.run(input: any): (any?, string?)
     local carriedPaths: {[string]: boolean} = {}
     local discoveryRecords: {[string]: any} = {}
     local busy: {[integer]: boolean} = {}
+    local loweringWeights: {[integer]: integer} = {}
     local queueWaiters: {function(boolean)} = {}
     local queueEpoch: integer = 0
     local randomSeed = tonumber(os.getenv("NUPP_TEST_PARALLEL_CHECK_RANDOM_SEED") or "")
@@ -730,8 +741,8 @@ function parallelcheck.run(input: any): (any?, string?)
         end)
     end
 
-    -- Prefer a component's scanned trees while their worker is idle. A busy
-    -- owner can be stolen from so a lane has other work while it waits.
+    -- Prefer an idle lane with the parsed tree. In a cold compiler build the
+    -- same lane will lower it, so also account for the work it already holds.
     local function pickReady(worker: integer): integer?
         if #ready == 0 then
             return nil
@@ -743,14 +754,26 @@ function parallelcheck.run(input: any): (any?, string?)
         end
         local selected: integer? = nil
         local highest: integer = 0
+        local assigned = loweringWeights[worker] or 0
+        local lightest = assigned
+        if coldLowering then
+            for lane = 1, jobCount do
+                if not busy[lane] then
+                    lightest = math.min(lightest, loweringWeights[lane] or 0)
+                end
+            end
+        end
         for position, component in ipairs(ready) do
             local present = localWeights[component]
             local here = present[worker] or 0
-            local reserved = false
-            for owner, weight in pairs(present) do
-                if not busy[owner] and weight > here then
-                    reserved = true
-                    break
+            local preference = here - assigned
+            local reserved = -lightest > preference
+            if not reserved then
+                for owner, weight in pairs(present) do
+                    if not busy[owner] and weight - (loweringWeights[owner] or 0) > preference then
+                        reserved = true
+                        break
+                    end
                 end
             end
             local score = priority[component] + here
@@ -771,6 +794,9 @@ function parallelcheck.run(input: any): (any?, string?)
             if selected ~= nil then
                 local component = table.remove(ready, selected)
                 busy[worker] = true
+                if coldLowering then
+                    loweringWeights[worker] = (loweringWeights[worker] or 0) + weights[component]
+                end
                 wakeQueue()
 
                 return component
