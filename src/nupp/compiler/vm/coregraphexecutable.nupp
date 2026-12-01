@@ -140,6 +140,7 @@ local function assignSlots(g: any): (any, integer)
     local startOf: {[integer]: integer} = {}
     local endOf: {[integer]: integer} = {}
     local members: {[integer]: {[integer]: {integer}}} = {}
+    local sizes: {[integer]: integer} = {}
     for _, block in ipairs(g.blocks) do
         local count = #block.op
 
@@ -147,6 +148,7 @@ local function assignSlots(g: any): (any, integer)
             if value ~= nil and value > g.nparams then
                 blockOf[value], startOf[value], endOf[value] = block.id, at, at
                 members[value] = {[block.id] = {value}}
+                sizes[value] = 1
             end
         end
 
@@ -210,7 +212,8 @@ local function assignSlots(g: any): (any, integer)
         return false
     end
 
-    for _, block in ipairs(reversePostorder(g)) do
+    local order = reversePostorder(g)
+    for _, block in ipairs(order) do
         for _, edge in ipairs(block.term.edges or {}) do
             local params = g.blocks[edge.target].params
             -- A call's continuation takes its results first; the arguments
@@ -220,6 +223,12 @@ local function assignSlots(g: any): (any, integer)
                 local param = params[index + offset]
                 if param ~= nil and blockOf[value] ~= nil and blockOf[param] ~= nil then
                     local x, y = find(value), find(param)
+                    -- A value carried through many blocks can form a large
+                    -- class. Only walk the smaller class for each join.
+                    local xSize, ySize = sizes[x] as integer, sizes[y] as integer
+                    if xSize > ySize then
+                        x, y = y, x
+                    end
                     if x ~= y and not interfere(x, y) then
                         parent[x] = y
                         local target = members[y] as {[integer]: {integer}}
@@ -230,6 +239,7 @@ local function assignSlots(g: any): (any, integer)
                             end
                             target[id] = into
                         end
+                        sizes[y], sizes[x] = xSize + ySize, nil
                         members[x] = nil
                     end
                 end
@@ -243,37 +253,7 @@ local function assignSlots(g: any): (any, integer)
         return classSlot[find(value)]
     end
 
-    for _, block in ipairs(reversePostorder(g)) do
-        local last: {[integer]: integer} = {}
-        local count = #block.op
-
-        local function use(value: integer?, at: integer): nil
-            if value ~= nil and value > g.nparams then
-                last[value] = at
-            end
-        end
-
-        for at, op in ipairs(block.op) do
-            local args = block.args[at]
-            for index = (immediateOperands[op] or 0) + 1, #args do
-                use(args[index], at)
-            end
-        end
-        local term = block.term
-        use(term.value, count + 1)
-        for _, value in ipairs(term.values or {}) do
-            use(value, count + 1)
-        end
-        use(term.spread, count + 1)
-        use(term.callee, count + 1)
-        for _, value in ipairs(term.args or {}) do
-            use(value, count + 1)
-        end
-        for _, edge in ipairs(term.edges) do
-            for _, value in ipairs(edge.args) do
-                use(value, count + 1)
-            end
-        end
+    for _, block in ipairs(order) do
         local free: {integer} = {}
         local nextSlot: integer = 0
         -- The slots some value of this block prefers: a value with no
@@ -312,16 +292,12 @@ local function assignSlots(g: any): (any, integer)
                 nextSlot = wanted + 1
                 slot = wanted
             else
-                table.sort(free, function(x: integer, y: integer): boolean
-                    return x > y
-                end)
                 -- The lowest free slot no other value prefers, else a fresh
-                -- one no other value prefers, else the lowest free slot.
+                -- one no other value prefers.
                 local unreserved: integer? = nil
-                for index = #free, 1, -1 do
-                    if not reserved[free[index]] then
+                for index, candidate in ipairs(free) do
+                    if not reserved[candidate] and (unreserved == nil or candidate < free[unreserved]) then
                         unreserved = index
-                        break
                     end
                 end
                 if unreserved ~= nil then
@@ -344,7 +320,7 @@ local function assignSlots(g: any): (any, integer)
         end
 
         local function release(value: integer, at: integer): nil
-            if (last[value] or 0) <= at then
+            if (endOf[value] or 0) <= at then
                 free[#free + 1] = slotOf[value] as integer
             end
         end
@@ -370,7 +346,7 @@ local function assignSlots(g: any): (any, integer)
             local args = block.args[at]
             for index = (immediateOperands[op] or 0) + 1, #args do
                 local value = args[index]
-                if value > g.nparams and not seen[value] and last[value] == at then
+                if value > g.nparams and not seen[value] and endOf[value] == at then
                     seen[value] = true
                     free[#free + 1] = slotOf[value] as integer
                 end
