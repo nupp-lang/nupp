@@ -1313,8 +1313,11 @@ export function packagedLibraryFiles(bundle: string, projectBindings: table?): (
     local libraries: any = require("nupp.compiler.project.libraries")
     local standard: {string} = {}
     for name, library in pairs(libraries.STANDARD as {[string]: any}) do
-        if bundle:find("@lib/" .. libraries.filename(library.name) .. "\0", 1, true) ~= nil then
-            standard[#standard + 1] = name
+        for _, file in ipairs(libraries.installedFilenames(library.name)) do
+            if bundle:find("@lib/" .. file .. "\0", 1, true) ~= nil then
+                standard[#standard + 1] = name
+                break
+            end
         end
     end
     table.sort(standard)

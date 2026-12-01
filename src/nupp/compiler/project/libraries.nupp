@@ -35,6 +35,16 @@ export function filename(name: string, target: string?): string
     return "lib" .. name .. ".so"
 end
 
+-- Pinned Windows libraries can use the toolchain's "lib" prefix.
+export function installedFilenames(name: string, target: string?): {string}
+    local file = filename(name, target)
+    if file:match("%.dll$") then
+        return {file, "lib" .. file}
+    end
+
+    return {file}
+end
+
 --- The pinned C libraries the standard library binds by logical name. Each is
 --- bound to the shared library its environment variable names, an installed
 --- copy beside the runtime, or the one `scripts/c-library-paths` provisions
@@ -215,21 +225,20 @@ export function resolve(root: string, config: any, options: any?): Plan
         for name in pairs(deferred) do
             if configured[name] == nil then
                 local library = assert(STANDARD[name])
-                local file = filename(library.name, target)
-                local path = rooted(root, fs.join(directory, file))
-                if not regularFile(path) and file:match("%.dll$") then
-                    path = rooted(root, fs.join(directory, "lib" .. file))
-                end
-                if regularFile(path) then
-                    bindings[
-                        name
-                    ] = {
-                        name = name,
-                        path = path,
-                        reference = reference(path),
-                        dependencies = {},
-                        notices = standardNotices(name, path),
-                    }
+                for _, file in ipairs(installedFilenames(library.name, target)) do
+                    local path = rooted(root, fs.join(directory, file))
+                    if regularFile(path) then
+                        bindings[
+                            name
+                        ] = {
+                            name = name,
+                            path = path,
+                            reference = reference(path),
+                            dependencies = {},
+                            notices = standardNotices(name, path),
+                        }
+                        break
+                    end
                 end
             end
         end
