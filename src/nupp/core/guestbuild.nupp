@@ -1711,7 +1711,7 @@ local function discoverCold(
     follow: boolean,
     staging: boolean,
     emit: boolean?
-): ({any}, {[string]: any}, any?)
+): ({any}?, {[string]: any}?, any?, string?)
     local fs = require("nupp.compiler.fs")
     local parallelcheck = require("nupp.tools.build.parallelcheck")
     local stubmodules = require("nupp.compiler.vm.stubmodules")
@@ -1785,7 +1785,9 @@ local function discoverCold(
             staging = staging,
         },
     })
-    assert(result, why)
+    if result == nil then
+        return nil, nil, nil, why or "workers did not build the catalog"
+    end
     local plan = result.coldProgram or assemble(result.coreRecords)
     local linked = nil
     if emit then
@@ -1801,7 +1803,7 @@ local function discoverCold(
         ):format(emit and "emitted" or "discovered", #plan.modules, result.workers, os.monotonic() - started)
     )
 
-    return plan.modules, plan.requests, linked
+    return plan.modules, plan.requests, linked, nil
 end
 
 -- The checked program catalog for a case: its entry after every module it carries.
@@ -2028,9 +2030,13 @@ local function programCatalog(
         local planned, plannedRequests = nil, nil
         if project ~= nil and compileJobs ~= nil then
             local probe = os.getenv("NUPP_CORE_DISCOVERY_PROBE")
-            if (probe == "1" or probe == "emit") and projectEntry == nil and follow then
-                local linked
-                planned, plannedRequests, linked = discoverCold(
+            local automatic = probe == nil
+                and caseName == "corecompiler"
+                and version == corepiece.VERSION
+                and os.getenv("NUPP_GUEST_PIECES") ~= "compare"
+            if (automatic or probe == "1" or probe == "emit") and projectEntry == nil and follow then
+                local linked, declined
+                planned, plannedRequests, linked, declined = discoverCold(
                     root,
                     names,
                     fixture,
@@ -2039,9 +2045,14 @@ local function programCatalog(
                     compileJobs,
                     follow,
                     staging,
-                    probe == "emit"
+                    automatic or probe == "emit"
                 )
-                if linked ~= nil then
+                if declined ~= nil then
+                    if not automatic then
+                        error(declined, 0)
+                    end
+                    progress("guest cold catalog: using the serial compiler after worker failure: ", declined, "\n")
+                elseif linked ~= nil then
                     project.persist()
 
                     return nil, linked
@@ -2222,8 +2233,19 @@ local function compileProgram(
     projectEntry: ProjectEntry?
 ): any
     local began = os.clock()
-    local jobs = tonumber(os.getenv("NUPP_CORE_BUILD_JOBS") or "") or 1
-    local compileJobs = single and jobs > 1 and os.getenv("NUPP_CORE_CATALOG") == "1" and jobs or nil
+    local compileJobs: number? = nil
+    if single and os.getenv("NUPP_CORE_CATALOG") == "1" then
+        local requested = os.getenv("NUPP_CORE_BUILD_JOBS")
+        local jobs = tonumber(requested or "") or 1
+        if requested == nil and caseName == "corecompiler" and projectEntry == nil then
+            -- A compiler worker retains checked trees and the imported arena.
+            -- Leave room for the separate generated-runtime build as well.
+            jobs = math.min(16, os.info().parallelism)
+        end
+        if jobs > 1 then
+            compileJobs = jobs
+        end
+    end
     local catalog, workerExecutable = programCatalog(caseName, fixture, version, fresh, projectEntry, compileJobs)
     if workerExecutable ~= nil then
         return workerExecutable
