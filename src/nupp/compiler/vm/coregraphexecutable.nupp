@@ -4,7 +4,6 @@ local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local copies = require("nupp.compiler.vm.graphcopies")
 local bytecode = require("nupp.compiler.vm.corebytecode")
-local opcodes = require("nupp.compiler.vm.opcodes")
 local schema = require("nupp.compiler.vm.coregraphschema")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local graphimage = require("nupp.compiler.vm.graphimage")
@@ -634,22 +633,25 @@ export function derive(g: any, catalog: any): any
     -- The module chunks this function's static requires name.
     local requires: {integer} = {}
     local closureCount: integer = 0
-    -- A block that can reach itself runs repeatedly. Instance creation there is
-    -- unbounded until closures live on the collected heap.
-    local inLoop = {}
-    for _, block in ipairs(g.blocks) do
-        local seen, pending = {}, {}
-        for _, edge in ipairs(block.term.edges or {}) do
-            pending[#pending + 1] = edge.target
-        end
-        while #pending > 0 and not inLoop[block.id] do
-            local target = table.remove(pending)
-            if target == block.id then
-                inLoop[block.id] = true
-            elseif not seen[target] then
-                seen[target] = true
-                for _, edge in ipairs(g.blocks[target].term.edges or {}) do
-                    pending[#pending + 1] = edge.target
+    -- Only legacy profiles allocate closure instances from a finite pool.
+    -- A block that cycles can make that pool unbounded.
+    local finiteInstances = catalog.schema.version < 7
+    local inLoop: {[integer]: boolean} = {}
+    if finiteInstances then
+        for _, block in ipairs(g.blocks) do
+            local seen, pending = {}, {}
+            for _, edge in ipairs(block.term.edges or {}) do
+                pending[#pending + 1] = edge.target
+            end
+            while #pending > 0 and not inLoop[block.id] do
+                local target = table.remove(pending)
+                if target == block.id then
+                    inLoop[block.id] = true
+                elseif not seen[target] then
+                    seen[target] = true
+                    for _, edge in ipairs(g.blocks[target].term.edges or {}) do
+                        pending[#pending + 1] = edge.target
+                    end
                 end
             end
         end
@@ -671,9 +673,6 @@ export function derive(g: any, catalog: any): any
         -- (stagedSlots), does nothing.
         if instruction[1] == "Move" and instruction[2] == instruction[3] then
             return #instructions
-        end
-        if not bytecode.coreOnly()[instruction[1]] then
-            opcodes.check(instruction)
         end
         instructions[#instructions + 1] = instruction
         positions[#instructions] = position
@@ -778,7 +777,7 @@ export function derive(g: any, catalog: any): any
                     yield nil
                 end
                 case "Closure" -> do
-                    if catalog.schema.version < 7 then
+                    if finiteInstances then
                         need(#args == 1, "zero-capture executable closure required")
                         need(not inLoop[block.id], "closure created in a loop is unbounded")
                         emit({"NewClosure", physical(dst), args[1], scratch, 0}, position)
@@ -988,6 +987,7 @@ export function derive(g: any, catalog: any): any
     for _, patch in ipairs(patches) do
         instructions[patch.at][patch.operand] = need(starts[patch.target], "missing executable block") - patch.at - 1
     end
+    -- The encoder checks the final operands after the branch fixups.
     local encoded = {}
     for index, instruction in ipairs(instructions) do
         encoded[index] = bytecode.encode(instruction)
