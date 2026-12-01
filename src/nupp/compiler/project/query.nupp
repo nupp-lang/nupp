@@ -54,6 +54,9 @@ end
 --- A running query. Computation frames collect their reads.
 export record Frame
     deps: {Dep}?
+
+    -- Large computations track the first observation of each dependency.
+    seen: {[string]: {[any]: boolean}}?
 end
 
 --- How to compute one query.
@@ -150,11 +153,41 @@ end
 --- calls; declared here, which Q:get needs.
 local depChangedAt: function(self: Q, name: string, key: any): integer
 
+-- Records an observation and answers whether it is the first for this key.
+local function firstRead(seen: {[string]: {[any]: boolean}}, name: string, key: any): boolean
+    local keys = seen[name]
+    if keys == nil then
+        keys = {}
+        seen[name] = keys
+    end
+    if keys[key] then
+        return false
+    end
+    keys[key] = true
+
+    return true
+end
+
 --- Records that the running computation read `name`/`key`.
 local function record(self: Q, name: string, key: any)
     local top = self.stack[#self.stack]
     local deps = top and top.deps
-    if deps ~= nil then
+    if deps == nil then
+        return
+    end
+    local seen = top.seen
+    if seen == nil and #deps == 8 then
+        seen = {}
+        top.seen = seen
+        local distinct: {Dep} = {}
+        for _, dep in ipairs(deps) do
+            if firstRead(seen, dep.name, dep.key) then
+                distinct[#distinct + 1] = dep
+            end
+        end
+        deps, top.deps = distinct, distinct
+    end
+    if seen == nil or firstRead(seen, name, key) then
         deps[#deps + 1] = Dep(name = name, key = key)
     end
 end
@@ -169,33 +202,6 @@ local function dependenciesHeld(self: Q, entry: Memo): boolean
     end
 
     return true
-end
-
--- Long checks often read the same module interface or callable fact many
--- times. Validate each distinct observation once and retain first-read order.
-local function compactReads(deps: {Dep}): {Dep}
-    if #deps <= 8 then
-        return deps
-    end
-    local seen: {[string]: {[any]: boolean}} = {}
-    local write: integer = 1
-    for _, dep in ipairs(deps) do
-        local keys = seen[dep.name]
-        if keys == nil then
-            keys = {}
-            seen[dep.name] = keys
-        end
-        if not keys[dep.key] then
-            keys[dep.key] = true
-            deps[write] = dep
-            write += 1
-        end
-    end
-    for index = #deps, write, -1 do
-        table.remove(deps, index)
-    end
-
-    return deps
 end
 
 --- The value of a query, computing it only if it has to.
@@ -217,10 +223,12 @@ function Q:get(name: string, key: any): any
         return inp.value
     end
 
-    local def = assert(self.defs[name], "unknown query: " .. tostring(name))
-    local m = self.memo[name] or {}
-    self.memo[name] = m
-    local entry = m[key]
+    local def = self.defs[name]
+    if def == nil then
+        error("unknown query: " .. tostring(name), 2)
+    end
+    local m = self.memo[name]
+    local entry = m and m[key]
 
     if entry and entry.verifiedAt == self.revision then
         self.hits[name] = (self.hits[name] or 0) + 1
@@ -265,6 +273,10 @@ function Q:get(name: string, key: any): any
         end
     end
 
+    if m == nil then
+        m = {}
+        self.memo[name] = m
+    end
     self.stats[name] = (self.stats[name] or 0) + 1
     active = active or {}
     self.active[name] = active
@@ -292,9 +304,7 @@ function Q:get(name: string, key: any): any
             value = entry.value
         end
     end
-    m[
-        key
-    ] = Memo(value = value, changedAt = changedAt, verifiedAt = self.revision, deps = compactReads(assert(frame.deps)))
+    m[key] = Memo(value = value, changedAt = changedAt, verifiedAt = self.revision, deps = assert(frame.deps))
     record(self, name, key)
 
     return value

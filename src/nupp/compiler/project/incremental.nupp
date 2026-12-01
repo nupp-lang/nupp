@@ -256,24 +256,30 @@ export function new(rootDir: string, opts: table?): Inc
     -- which did, while the cycle is still open. The cycle's root is not among them:
     -- it keeps the export graph it completed. An explicit check of a module marked
     -- this way checks it again once the cycle has closed.
+    local function observeCycleRoot(root: string): nil
+        local frame = innermostCheck
+        while frame and frame.path ~= root do
+            frame.partial = frame.partial or {}
+            frame.partial[root] = true
+            frame = frame.parent
+        end
+    end
+
     local function observeModule(target: string?): nil
         if target == nil or innermostCheck == nil then
             return
         end
-        local roots: {[string]: boolean}? = nil
         if activeModules[target] then
-            roots = {[target] = true}
-        else
-            local memo = q.memo.checkModule and q.memo.checkModule[target]
-            roots = memo and memo.value and memo.value.partial or nil
+            observeCycleRoot(target)
+
+            return
         end
-        for root in pairs(roots or {}) do
-            if activeModules[root] then
-                local frame = innermostCheck
-                while frame and frame.path ~= root do
-                    frame.partial = frame.partial or {}
-                    frame.partial[root] = true
-                    frame = frame.parent
+        local memo = q.memo.checkModule and q.memo.checkModule[target]
+        local roots = memo and memo.value and memo.value.partial
+        if roots then
+            for root in pairs(roots) do
+                if activeModules[root] then
+                    observeCycleRoot(root)
                 end
             end
         end
