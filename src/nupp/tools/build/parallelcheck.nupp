@@ -33,7 +33,6 @@ const MIN_MODULES = 64
 const MIN_BYTES = 262144
 const MAX_AUTOMATIC_WORKERS = 6
 const MAX_REQUESTED_WORKERS = 8
-const MAX_CORE_BUILD_WORKERS = 12
 const WORKER_TIMEOUT_MS = 120000
 const SCAN_BATCH_FILES = 32
 const SCAN_BATCH_BYTES = 262144
@@ -52,7 +51,7 @@ function parallelcheck.plan(
     coreBuild: boolean?
 ): any
     if requested ~= nil then
-        local limit = coreBuild and math.min(available, MAX_CORE_BUILD_WORKERS) or MAX_REQUESTED_WORKERS
+        local limit = coreBuild and available or MAX_REQUESTED_WORKERS
         local workers = math.max(1, math.min(math.floor(requested), limit, moduleCount))
 
         return {workers = workers, reason = workers == 1 and "requested serial checking" or nil, requested = true,}

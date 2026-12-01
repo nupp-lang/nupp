@@ -363,6 +363,7 @@ function M.workerPolicyKeepsSmallChecksSerialAndCapsAutomaticParallelism()
     testAssert.eq(parallelcheck.plan(64, 262144, 18, 12).workers, 8, "ordinary explicit cap")
     testAssert.eq(parallelcheck.plan(64, 262144, 18, 12, true).workers, 12, "cold core build capacity")
     testAssert.eq(parallelcheck.plan(64, 262144, 8, 12, true).workers, 8, "cold core build host limit")
+    testAssert.eq(parallelcheck.plan(64, 262144, 18, 32, true).workers, 18, "cold core can use every available lane")
 end
 
 function M.parallelChecksMatchSerialRecordsAndDiagnosticsAcrossSchedules()
