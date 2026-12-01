@@ -262,8 +262,9 @@ function M.catalogPiecesRelocateTheirEncodedInstructions()
         corepiece.start(state, index)
     end
     local compact = {}
+    local emission = corepiece.emissionState(state)
     for index in ipairs(catalog.modules) do
-        compact[index] = corepiece.finish(state, index, false)
+        compact[index] = corepiece.finish(emission, index, false)
     end
     local linked = corelink.link(compact, "pieces.main")
     local expected = corelink.link(pieces(), "pieces.main")

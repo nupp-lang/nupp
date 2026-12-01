@@ -719,7 +719,7 @@ local function prepareColdCore(context: any, dynamic: boolean): (any, any)
     return {
         ok = true,
         dependencies = dependencies
-    }, {coldState = state, coldIndices = assigned, coldRemaining = remaining,}
+    }, {coldState = corepiece.emissionState(state), coldIndices = assigned, coldRemaining = remaining,}
 end
 
 local function settleColdCore(context: any, request: any): any

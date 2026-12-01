@@ -281,7 +281,31 @@ export function prepare(state: any, index: integer): nil
         contracts.contract(unit, at, owner, graphs[at])
     end
     need(unit.foundRequires == expected, "checked require graph is incomplete")
-    state.started[index] = {unit = unit, symbols = symbols, byModule = byModule}
+    local definitions: {any} = {}
+    for at, owner in ipairs(owners) do
+        local lines, source = executable.definition(owner)
+        definitions[at] = {lines = lines, source = source, key = state.keys[owner]}
+    end
+    state.started[
+        index
+    ] = {
+        module = {name = module.name, path = module.path},
+        unit = {
+            output = unit.output,
+            diagnostics = unit.diagnostics,
+            signatureIndex = unit.signatureIndex,
+            admission = {version = unit.admission.version},
+        },
+        symbols = symbols,
+        byModule = byModule,
+        definitions = definitions,
+    }
+end
+
+-- Once the lane has prepared its last module, emission needs only lowered
+-- graphs, their declaration locations, and the results of required modules.
+export function emissionState(state: any): any
+    return {started = state.started, carried = state.carried, results = state.results}
 end
 
 -- The carried modules whose initializer result a prepared piece can read.
@@ -303,7 +327,7 @@ export function initialize(state: any, index: integer, results: {[string]: strin
     local prepared = need(state.started[index], "module piece has not been prepared")
     local early = view(state, prepared.unit, prepared.symbols, prepared.byModule, results)
     local kind = contracts.settle(prepared.unit, 1, early)
-    state.results[state.catalog.modules[index].name] = kind
+    state.results[prepared.module.name] = kind
 
     return kind
 end
@@ -319,23 +343,21 @@ end
 -- a whole program verifies them, and its code derived.
 -- A runtime catalog only needs encoded instructions and runtime line tables.
 export function finish(state: any, index: integer, retainInstructionDetails: boolean?): any
-    local module = state.catalog.modules[index]
-    local owners = state.owners[index]
     local started = need(state.started[index], "module piece has not started")
     state.started[index] = nil
-    local unit, symbols = started.unit, started.symbols
+    local unit, symbols, definitions = started.unit, started.symbols, started.definitions
     local checked, observed = view(state, unit, symbols, started.byModule)
     local kinds: {string} = {semantic.resultKind(unit.output.graphs[1], {kind = "initializer", params = {}}, checked)}
-    for at = 2, #owners do
+    for at = 2, #definitions do
         kinds[at] = contracts.settle(unit, at, checked)
     end
-    local measured = semantic.piece(checked, #owners, kinds)
+    local measured = semantic.piece(checked, #definitions, kinds)
     local functions: {any}, placed: {{{integer}}} = {}, {}
     local output = unit.output
     for at, g in ipairs(output.graphs) do
         local fn = executable.derive(g, checked)
         if fn.chunk ~= nil then
-            fn.defined, fn.source = executable.definition(owners[at])
+            fn.defined, fn.source = definitions[at].lines, definitions[at].source
         end
         functions[at], placed[at] = fn, relocations(fn)
         if retainInstructionDetails == false then
@@ -351,14 +373,14 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
             parent = record.parent,
             signature = record.signature,
             effect = record.effect,
-            key = state.keys[owners[at]]
+            key = definitions[at].key
         }
     end
 
     return {
         format = FORMAT,
         version = VERSION,
-        module = {name = module.name, path = module.path},
+        module = started.module,
         owners = described,
         signatures = output.signatures,
         symbols = symbols,
