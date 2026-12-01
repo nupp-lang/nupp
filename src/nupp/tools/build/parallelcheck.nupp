@@ -87,6 +87,7 @@ local function lowerColdProgram(
         names[#names + 1] = name
         assigned[lane], order[name] = names, index
     end
+    local started = os.monotonic()
     local describe: {[integer]: any} = {}
     for lane, names in pairs(assigned) do
         describe[lane] = {kind = "describe-core", modules = program.modules, entry = program.entry, assigned = names}
@@ -102,6 +103,7 @@ local function lowerColdProgram(
             )
         end
     end
+    local described = os.monotonic()
     local prepare: {[integer]: any} = {}
     for lane in pairs(assigned) do
         prepare[lane] = {kind = "prepare-core", dynamic = dynamic}
@@ -112,6 +114,7 @@ local function lowerColdProgram(
             dependencies[name] = names
         end
     end
+    local prepared = os.monotonic()
     local settled: {[string]: string} = {}
     local waiting: {string} = {}
     for _, module in ipairs(program.modules) do
@@ -152,12 +155,20 @@ local function lowerColdProgram(
         end
         waiting = nextWave
     end
+    local initialized = os.monotonic()
     local emit: {[integer]: any} = {}
     for lane in pairs(assigned) do
         emit[lane] = {kind = "emit-core", kinds = settled}
     end
     local bodies: {[string]: string} = {}
     local answers = request(emit)
+    if tracing() then
+        io.stderr:write(
+            (
+                "cold catalog wall time: describe=%.0fms prepare=%.0fms initialize=%.0fms emit=%.0fms\n"
+            ):format(described - started, prepared - described, initialized - prepared, os.monotonic() - initialized)
+        )
+    end
     for _, module in ipairs(program.modules) do
         local name = module.name as string
         bodies[name] = assert(answers[assert(owners[name])].pieces[name], "cold worker did not emit " .. name)

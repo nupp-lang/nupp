@@ -98,6 +98,7 @@ local function openContext(init: any): any
         constSelection = init.constSelection,
         linked = {} as {[string]: boolean},
         coreProgram = init.coreProgram,
+        portableLibraries = {},
     } as any
     for _, name in ipairs(init.linked or {}) do
         context.linked[name] = true
@@ -318,7 +319,8 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
         request,
         program.follow,
         program.staging,
-        source.syntaxRequests
+        source.syntaxRequests,
+        context.portableLibraries
     )
     if program.discovery then
         local record = keptcatalog.moduleSummary(inc, module, request, reached)

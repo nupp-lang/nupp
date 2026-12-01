@@ -912,6 +912,7 @@ local function requiredmodules(root: any, source: string, follow: boolean): ({st
     local found: {string} = {}
     local dynamic: {[string]: boolean} = {}
     local mandatory: {[string]: boolean} = {}
+    local graph: any = require("nupp.compiler.vm.graph")
 
     local function add(name: string, optional: boolean): nil
         found[#found + 1] = name
@@ -930,7 +931,6 @@ local function requiredmodules(root: any, source: string, follow: boolean): ({st
         if type(node) ~= "table" then
             return
         end
-        local graph: any = require("nupp.compiler.vm.graph")
         if node.kind == "call"
             and node.runtimeLoader == "require"
             and type(node.requiredModule) == "string"
@@ -1382,7 +1382,8 @@ local function moduleRequests(
     staging: boolean,
     syntax: {string},
     projectEntry: ProjectEntry?,
-    projectNames: {[string]: string}
+    projectNames: {[string]: string},
+    portableLibraries: {[string]: boolean}
 ): {string}
     local reached: {string} = {}
 
@@ -1412,9 +1413,20 @@ local function moduleRequests(
             reach(path)
         else
             local library = librarypath(root, name)
-            if library and (not dynamic[name] or portable(root, library)) then
-                reach(library)
-            elseif library == nil and staging and not dynamic[name] then
+            if library ~= nil then
+                if not dynamic[name] then
+                    reach(library)
+                else
+                    local available = portableLibraries[library]
+                    if available == nil then
+                        available = portable(root, library)
+                        portableLibraries[library] = available
+                    end
+                    if available then
+                        reach(library)
+                    end
+                end
+            elseif staging and not dynamic[name] then
                 -- A declared program's own modules are staged beside it.
                 local staged = root .. "/" .. PROGRAM_STAGE .. "/" .. name:gsub("%.", "/")
                 if contents(staged .. NUPP_SUFFIX) ~= nil then
@@ -1437,7 +1449,8 @@ export function retainedRequests(
     request: string,
     follow: boolean,
     staging: boolean,
-    syntax: {string}
+    syntax: {string},
+    portableLibraries: {[string]: boolean}
 ): {string}
     return moduleRequests(
         root,
@@ -1447,7 +1460,8 @@ export function retainedRequests(
         staging,
         syntax,
         nil,
-        {}
+        {},
+        portableLibraries
     )
 end
 
@@ -1891,6 +1905,7 @@ local function programCatalog(
     end
     local staging = declared ~= nil and declared.staged == true
     local projectNames: {[string]: string} = {}
+    local portableLibraries: {[string]: boolean} = {}
     if projectEntry ~= nil then
         projectNames[fixture] = projectEntry.module
         if projectEntry.embedded ~= nil then
@@ -1988,7 +2003,8 @@ local function programCatalog(
             staging,
             syntax,
             projectEntry,
-            projectNames
+            projectNames,
+            portableLibraries
         )
     end
 
