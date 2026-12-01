@@ -51,9 +51,9 @@ export record Memo
     stale: boolean?
 end
 
---- A running computation, collecting what it reads.
+--- A running query. Computation frames collect their reads.
 export record Frame
-    deps: {Dep}
+    deps: {Dep}?
 end
 
 --- How to compute one query.
@@ -153,9 +153,22 @@ local depChangedAt: function(self: Q, name: string, key: any): integer
 --- Records that the running computation read `name`/`key`.
 local function record(self: Q, name: string, key: any)
     local top = self.stack[#self.stack]
-    if top then
-        top.deps[#top.deps + 1] = Dep(name = name, key = key)
+    local deps = top and top.deps
+    if deps ~= nil then
+        deps[#deps + 1] = Dep(name = name, key = key)
     end
+end
+
+-- Validating an old answer reads its dependencies without recording those
+-- reads as observations of the caller.
+local function dependenciesHeld(self: Q, entry: Memo): boolean
+    for _, dependency in ipairs(entry.deps) do
+        if depChangedAt(self, dependency.name, dependency.key) > entry.verifiedAt then
+            return false
+        end
+    end
+
+    return true
 end
 
 --- The value of a query, computing it only if it has to.
@@ -207,19 +220,11 @@ function Q:get(name: string, key: any): any
         -- entry again, and again, until the stack runs out. With it, the re-entrant
         -- edge reports what this entry last changed at, which is the same rule the
         -- computation path resolves a cycle by.
-        self.stack[#self.stack + 1] = Frame(deps = {})
+        self.stack[#self.stack + 1] = Frame(deps = nil)
         active = active or {}
         self.active[name] = active
         active[key] = true
-        local validated, clean = pcall(function(): boolean
-            for _, d in ipairs(entry.deps) do
-                if depChangedAt(self, d.name, d.key) > entry.verifiedAt then
-                    return false
-                end
-            end
-
-            return true
-        end)
+        local validated, clean = pcall(dependenciesHeld, self, entry)
         active[key] = nil
         self.stack[#self.stack] = nil
         if not validated then
@@ -260,7 +265,7 @@ function Q:get(name: string, key: any): any
             value = entry.value
         end
     end
-    m[key] = Memo(value = value, changedAt = changedAt, verifiedAt = self.revision, deps = frame.deps)
+    m[key] = Memo(value = value, changedAt = changedAt, verifiedAt = self.revision, deps = assert(frame.deps))
     record(self, name, key)
 
     return value
