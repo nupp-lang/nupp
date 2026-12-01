@@ -237,7 +237,12 @@ local function describeCoreGroup(
                 end
             end)
         end
+        -- The graph issues these factory calls after checking, so their
+        -- declarations do not appear in the authored call sites above.
+        wanted[require("nupp.compiler.vm.derivedrecipes").MODULE] = true
+        wanted[require("nupp.compiler.vm.managedcalls").MODULE] = true
         wanted[require("nupp.compiler.vm.ownedcallables").MODULE] = true
+        wanted[require("nupp.compiler.vm.recordcallables").MODULE] = true
         wanted[require("nupp.compiler.vm.forwardedexports").MODULE] = true
         wanted[require("nupp.compiler.vm.scalartypeof").MODULE] = true
         for _, module in ipairs(program.modules) do
