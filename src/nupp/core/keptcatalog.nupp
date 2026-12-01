@@ -482,6 +482,7 @@ export function replace(
     kept: any,
     store: any,
     pieces: any,
+    bodies: {[string]: string},
     records: any
 ): nil
     local record = kept.record
@@ -493,7 +494,7 @@ export function replace(
             updated.key = store.keyFor(updated, updated.source, updated.inputs, updated.deps, updated.externals)
             updated.initializers = sorted(pieces[index].observed)
             updated.initializerResult = corepiece.initializerResult(pieces[index])
-            if not store.keep(updated.key, pieces[index]) then
+            if not store.keep(updated.key, pieces[index], bodies[previous.name]) then
                 return
             end
         end

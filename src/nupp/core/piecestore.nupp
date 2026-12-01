@@ -61,6 +61,10 @@ else
     end
 end
 
+-- A worker sends the same body the store keeps after the link admits it.
+export const encodePiece = saveData
+export const decodePiece = loadData
+
 -- Bumped when an entry's shape or meaning changes.
 const FORMAT = "guest-piece/2"
 const KIND = "pieces"
@@ -325,8 +329,8 @@ local function storeOf(root: string, made: string, p: any, project: any?): any
     end
 
     -- Keeps `piece` under `key`, sealed by its digest.
-    function store.keep(key: string, piece: any): boolean
-        local text = sealed(key, piece)
+    function store.keep(key: string, piece: any, body: string?): boolean
+        local text = body ~= nil and sealedBody(key, body, contentDigest(body)) or sealed(key, piece)
 
         return text ~= nil and sharedcache.put(sharedcache.directory(KIND), key, text as string)
     end

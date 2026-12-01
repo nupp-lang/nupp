@@ -172,6 +172,7 @@ local function lowerCoreGroup(
     local program = context.coreProgram
     local corepiece = require("nupp.compiler.vm.corepiece")
     local keptcatalog = require("nupp.core.keptcatalog")
+    local piecestore = require("nupp.core.piecestore")
     local stubmodules = require("nupp.compiler.vm.stubmodules")
     local tagged = require("nupp.compiler.vm.taggedprofile")
     local kinds: {[string]: string} = {}
@@ -241,10 +242,10 @@ local function lowerCoreGroup(
         record.witnesses = witnesses
     end
     local built = corepiece.compile(catalog, tagged.forVersion(program.version), kinds, checked)
-    local pieces: {[string]: any} = {}
+    local pieces: {[string]: string} = {}
     for index, module in ipairs(catalog.modules) do
         if built[index] ~= nil then
-            pieces[module.name] = built[index]
+            pieces[module.name] = piecestore.encodePiece(built[index])
         end
     end
 

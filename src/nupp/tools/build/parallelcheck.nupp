@@ -766,6 +766,7 @@ function parallelcheck.run(input: any): (any?, string?)
     local checked: {[string]: any} = {}
     local codes: {[string]: string} = {}
     local corePieces: {[string]: any} = {}
+    local coreBodies: {[string]: string} = {}
     local coreRecords: {[string]: any} = {}
     local completedBundles: integer = 0
 
@@ -792,11 +793,18 @@ function parallelcheck.run(input: any): (any?, string?)
 
     local function acceptCorePieces(request: any, answer: any): nil
         local corepiece = require("nupp.compiler.vm.corepiece")
+        local piecestore = require("nupp.core.piecestore")
         for _, source in ipairs(request.sources) do
             local name = source.name
-            local piece = answer.pieces and answer.pieces[name]
+            local body = answer.pieces and answer.pieces[name]
+            assert(type(body) == "string", "the worker did not return its module piece")
+            local piece = piecestore.decodePiece(body)
             assert(
-                piece and piece.module.name == name and piece.module.path == source.path,
+                type(piece) == "table"
+                and piece.format == corepiece.FORMAT
+                and type(piece.module) == "table"
+                and piece.module.name == name
+                and piece.module.path == source.path,
                 "the worker returned another module's piece"
             )
             local record = assert(
@@ -811,6 +819,7 @@ function parallelcheck.run(input: any): (any?, string?)
             compatibleInterfaces[name] = compatible
             record.cacheCompatible = nil
             coreRecords[name], corePieces[name] = record, piece
+            coreBodies[name] = body
             local result = corepiece.initializerResult(piece)
             assert(
                 not coreProgram.savedInitializers or coreProgram.ready[name] == result,
@@ -988,6 +997,7 @@ function parallelcheck.run(input: any): (any?, string?)
         records = checked,
         codes = codes,
         corePieces = corePieces,
+        coreBodies = coreBodies,
         coreRecords = coreRecords,
         workers = jobCount
     }, nil

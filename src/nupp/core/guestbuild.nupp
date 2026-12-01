@@ -1583,7 +1583,7 @@ local function compileRetained(
 
         return nil
     end
-    keptcatalog.replace(root, caseName, version, kept, store, pieces, result.coreRecords)
+    keptcatalog.replace(root, caseName, version, kept, store, pieces, result.coreBodies, result.coreRecords)
     progress(
         (
             "guest module workers: %s checked and lowered %d of %d modules with %d workers\n"
