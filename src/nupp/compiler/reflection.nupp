@@ -135,7 +135,11 @@ function reflection.graph(root: any, hooks: any?): (integer?, {any}, {any})
         for position, parameter in ipairs(t.constParams or {}) do
             out.constParameters[position] = intern(parameter)
         end
-        out.parameterKinds = t.paramKinds or {}
+        -- Shared checker arrays must not change the descriptor's bytes.
+        out.parameterKinds = {}
+        for position, kind in ipairs(t.paramKinds or {}) do
+            out.parameterKinds[position] = kind
+        end
     end
 
     local function reflectedAnnotations(applications)

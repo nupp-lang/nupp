@@ -965,9 +965,13 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             neededWitnesses[key] = true
         end
         for nominal, witness in pairs(witnesses.inventory) do
-            local key = nominal.runtimeDeclarationKey or nominal.declarationKey
-            if key ~= nil then
-                witnessDeclarations[key] = witness.node
+            -- A consumer can see a forward declaration before its body
+            -- assigns its runtime key.
+            if nominal.declarationKey ~= nil then
+                witnessDeclarations[nominal.declarationKey] = witness.node
+            end
+            if nominal.runtimeDeclarationKey ~= nil then
+                witnessDeclarations[nominal.runtimeDeclarationKey] = witness.node
             end
         end
         positionalArguments(parsed.root)
