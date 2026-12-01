@@ -165,14 +165,83 @@ end
 
 -- The checker and lowering share the selected modules' live trees in this lane.
 -- The rest of the link input is represented by module headers and initializer kinds.
-local function describeCoreGroup(context: any, checked: {[string]: any}, kinds: {[string]: string}?): any
+local function describeCoreGroup(
+    context: any,
+    checked: {[string]: any},
+    kinds: {[string]: string}?
+): (any, integer, integer)
     local program = context.coreProgram
     local keptcatalog = require("nupp.core.keptcatalog")
     local stubmodules = require("nupp.compiler.vm.stubmodules")
     local support: {[string]: any} = context.coreSupport or {}
     context.coreSupport = support
+    local byName, namesByPath = {}, {} as {[string]: string}
+    for _, module in ipairs(program.modules) do
+        byName[module.name] = module
+        namesByPath[module.path] = module.name
+    end
+    local loaded: integer = 0
+
+    local function include(name: string): boolean
+        local module = byName[name]
+        if module == nil or checked[name] ~= nil or kinds ~= nil and kinds[name] == nil then
+            return false
+        end
+        if support[name] ~= nil then
+            return true
+        end
+        local path = normalize(module.path)
+        local inc = context.session.inc
+        local bytes = inc.fileText(path)
+        if bytes == nil or fingerprint.contentDigest(true)(bytes) ~= module.source then
+            return false
+        end
+        local assigned = context.assigned[path]
+        context.assigned[path] = true
+        context.checkingSupport = true
+        local result = inc.checkReadyFile(path)
+        context.checkingSupport = nil
+        context.assigned[path] = assigned
+        if result.result == nil then
+            return false
+        end
+        local checkedModule = catalogModule(name, path, result)
+        if checkedModule.parsed.moduleName ~= name then
+            return false
+        end
+        checkedModule.witnesses = module.witnesses
+        support[name] = checkedModule
+        loaded += 1
+
+        return true
+    end
+
+    -- A cold partition may make hundreds of calls to foreign methods. Load
+    -- their declarations together before describing the partition.
+    if program.discovery then
+        local graph = require("nupp.compiler.vm.programgraph")
+        local wanted: {[string]: boolean} = {}
+        for _, module in pairs(checked) do
+            graph.methodDeclarationFiles(module, function(filename: string): nil
+                local from = namesByPath[filename]
+                if from ~= nil then
+                    wanted[from] = true
+                end
+            end)
+        end
+        wanted[require("nupp.compiler.vm.ownedcallables").MODULE] = true
+        wanted[require("nupp.compiler.vm.forwardedexports").MODULE] = true
+        wanted[require("nupp.compiler.vm.scalartypeof").MODULE] = true
+        for _, module in ipairs(program.modules) do
+            if wanted[module.name] then
+                include(module.name)
+            end
+        end
+    end
+    local descriptions: integer = 0
     local catalog, problem = keptcatalog.describeRetained(
         function(): {any}
+            descriptions += 1
             local inputs: {any} = {}
             for _, module in ipairs(program.modules) do
                 inputs[#inputs + 1] = checked[module.name] or support[module.name] or stubmodules.forModule(module)
@@ -181,45 +250,12 @@ local function describeCoreGroup(context: any, checked: {[string]: any}, kinds: 
             return inputs
         end,
         program.entry,
-        function(name: string): boolean
-            if kinds ~= nil and kinds[name] == nil then
-                return false
-            end
-            for _, module in ipairs(program.modules) do
-                if module.name == name then
-                    local path = normalize(module.path)
-                    local inc = context.session.inc
-                    local bytes = inc.fileText(path)
-                    if bytes == nil or fingerprint.contentDigest(true)(bytes) ~= module.source then
-                        return false
-                    end
-                    local assigned = context.assigned[path]
-                    context.assigned[path] = true
-                    context.checkingSupport = true
-                    local result = inc.checkReadyFile(path)
-                    context.checkingSupport = nil
-                    context.assigned[path] = assigned
-                    if result.result == nil then
-                        return false
-                    end
-                    local checkedModule = catalogModule(name, path, result)
-                    if checkedModule.parsed.moduleName ~= name then
-                        return false
-                    end
-                    checkedModule.witnesses = module.witnesses
-                    support[name] = checkedModule
-
-                    return true
-                end
-            end
-
-            return false
-        end
+        include
     )
     assert(catalog, problem)
     catalog.entryExport = program.entryExport
 
-    return catalog
+    return catalog, descriptions, loaded
 end
 
 local function lowerCoreGroup(
@@ -648,10 +684,10 @@ local function describeColdCore(context: any, request: any): any
         checked[name] = assert(context.coreDiscovered[name], "cold checker no longer holds " .. name)
     end
     context.coldAssigned = checked
-    local catalog = describeCoreGroup(context, checked)
+    local catalog, descriptions, support = describeCoreGroup(context, checked)
     context.coldCatalog = catalog
 
-    return {ok = true, dynamic = catalog.dynamicRequires == true}
+    return {ok = true, dynamic = catalog.dynamicRequires == true, descriptions = descriptions, support = support}
 end
 
 local function prepareColdCore(context: any, dynamic: boolean): any

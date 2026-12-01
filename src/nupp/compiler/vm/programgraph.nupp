@@ -616,6 +616,27 @@ local function eachToken(node: any, visit: function(any): nil, enter: (function(
     end
 end
 
+local function checkedMethodToken(node: any): any
+    return node.kind == "methodCall" and node.name
+end
+
+-- The checked declarations that a worker may need before lowering this tree.
+export function methodDeclarationFiles(input: any, visit: function(string): nil): nil
+    eachToken(
+        input.parsed.root,
+        function(_: any): nil
+        end,
+        function(node: any): nil
+            local token = checkedMethodToken(node)
+            local definition = token and token.definition
+            local filename = definition and definition.filename
+            if type(filename) == "string" and filename ~= input.path then
+                visit(filename as string)
+            end
+        end
+    )
+end
+
 -- A call of a chunk's global `require` of module `name`, issued at `anchor`
 -- and never written into the checked tree, which a chunk makes where it
 -- reads what a module it does not carry exports.
@@ -2784,7 +2805,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- A record method call reaches its method through the table the
         -- record's name holds, so the caller references that binding: a
         -- synthetic token per call, which capture analysis then transports.
-        local methodToken: any = node.kind == "methodCall" and node.name
+        local methodToken = checkedMethodToken(node)
         local method = methodToken and methodToken.definition
         local target = method and p.functionsByDefinition[method]
         if methodToken and method and target == nil then

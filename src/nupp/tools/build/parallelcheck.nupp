@@ -84,8 +84,15 @@ local function lowerColdProgram(
         describe[lane] = {kind = "describe-core", modules = program.modules, entry = program.entry, assigned = names}
     end
     local dynamic = false
-    for _, answer in pairs(request(describe)) do
+    for lane, answer in pairs(request(describe)) do
         dynamic = dynamic or answer.dynamic == true
+        if tracing() then
+            io.stderr:write(
+                (
+                    "cold catalog worker %d described %d module trees in %d passes\n"
+                ):format(lane, #assert(assigned[lane]) + answer.support, answer.descriptions)
+            )
+        end
     end
     local prepare: {[integer]: any} = {}
     for lane in pairs(assigned) do
