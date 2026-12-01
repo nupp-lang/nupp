@@ -480,6 +480,9 @@ function parallelcheck.run(input: any): (any?, string?)
     local components = linked.components as {{string}}
     local componentDependencies = linked.dependencies as {{integer}}
     local componentDependents = linked.dependents as {{integer}}
+    -- With retained initializer kinds, checking no longer needs to wait for
+    -- a dependency's piece. Its interface can unblock another lane first.
+    local deferCoreLower = coreProgram ~= nil and coreProgram.savedInitializers == true and jobCount > 1
     -- The paths a worker may check only when assigned. Plain Lua is left out: it
     -- is checked wherever a dependent needs it, as it is in a serial check.
     local projectPaths: {string} = {}
@@ -696,16 +699,19 @@ function parallelcheck.run(input: any): (any?, string?)
         local request = {kind = "check", sources = checkSources, imports = imports,}
         if coreProgram ~= nil then
             request.coreInterfaces = cached
-            local kinds: {[string]: string} = {}
-            for dependency in pairs(reached) do
-                if dependency ~= component then
-                    for _, path in ipairs(components[dependency]) do
-                        local name = sources[path].name
-                        kinds[name] = assert(initializerKinds[name], "missing initializer for " .. name)
+            request.deferCoreLower = deferCoreLower
+            if not deferCoreLower then
+                local kinds: {[string]: string} = {}
+                for dependency in pairs(reached) do
+                    if dependency ~= component then
+                        for _, path in ipairs(components[dependency]) do
+                            local name = sources[path].name
+                            kinds[name] = assert(initializerKinds[name], "missing initializer for " .. name)
+                        end
                     end
                 end
+                request.coreDependencies = kinds
             end
-            request.coreDependencies = kinds
         end
         if not state.initialized[worker] then
             request.init = {
@@ -738,7 +744,7 @@ function parallelcheck.run(input: any): (any?, string?)
     local coreRecords: {[string]: any} = {}
     local completedBundles: integer = 0
 
-    local function accept(worker: integer, component: integer, request: any, answer: any): nil
+    local function admitAnswer(worker: integer, component: integer, answer: any): nil
         if not answer.ok or #(answer.unchecked or {}) > 0 then
             local reason = tostring(answer.problem or "incomplete batch")
             local diagnostic = answer.diagnostics and answer.diagnostics[1]
@@ -757,6 +763,40 @@ function parallelcheck.run(input: any): (any?, string?)
                 0
             )
         end
+    end
+
+    local function acceptCorePieces(request: any, answer: any): nil
+        local corepiece = require("nupp.compiler.vm.corepiece")
+        for _, source in ipairs(request.sources) do
+            local name = source.name
+            local piece = answer.pieces and answer.pieces[name]
+            assert(
+                piece and piece.module.name == name and piece.module.path == source.path,
+                "the worker returned another module's piece"
+            )
+            local record = assert(
+                answer.coreRecords and answer.coreRecords[name],
+                "the worker did not return its module record"
+            )
+            local compatible = record.cacheCompatible == true
+            assert(
+                not deferCoreLower or compatibleInterfaces[name] == compatible,
+                "interface compatibility changed while lowering core module " .. name
+            )
+            compatibleInterfaces[name] = compatible
+            record.cacheCompatible = nil
+            coreRecords[name], corePieces[name] = record, piece
+            local result = corepiece.initializerResult(piece)
+            assert(
+                not coreProgram.savedInitializers or coreProgram.ready[name] == result,
+                "initializer result changed for core module " .. name
+            )
+            initializerKinds[name] = result
+        end
+    end
+
+    local function accept(worker: integer, component: integer, request: any, answer: any): nil
+        admitAnswer(worker, component, answer)
         state.initialized[worker] = true
         local resident = state.resident[worker]
         for _, import in ipairs(request.imports) do
@@ -780,29 +820,14 @@ function parallelcheck.run(input: any): (any?, string?)
         for name, code in pairs(answer.codes or {}) do
             codes[name] = code
         end
-        if coreProgram ~= nil then
-            local corepiece = require("nupp.compiler.vm.corepiece")
+        if deferCoreLower then
             for _, source in ipairs(request.sources) do
-                local piece = answer.pieces and answer.pieces[source.name]
-                assert(
-                    piece and piece.module.name == source.name and piece.module.path == source.path,
-                    "the worker returned another module's piece"
-                )
-                corePieces[source.name] = piece
-                local record = assert(
-                    answer.coreRecords and answer.coreRecords[source.name],
-                    "the worker did not return its module record"
-                )
-                compatibleInterfaces[source.name] = record.cacheCompatible == true
-                record.cacheCompatible = nil
-                coreRecords[source.name] = record
-                local result = corepiece.initializerResult(piece)
-                assert(
-                    not coreProgram.savedInitializers or coreProgram.ready[source.name] == result,
-                    "initializer result changed for core module " .. source.name
-                )
-                initializerKinds[source.name] = result
+                local compatible = answer.coreCompatibility and answer.coreCompatibility[source.name]
+                assert(type(compatible) == "boolean", "the worker did not check interface compatibility")
+                compatibleInterfaces[source.name] = compatible
             end
+        elseif coreProgram ~= nil then
+            acceptCorePieces(request, answer)
         end
         local produced = answer.interface
         if produced ~= nil then
@@ -813,7 +838,9 @@ function parallelcheck.run(input: any): (any?, string?)
             resident[produced.fingerprint] = true
         end
         remaining = remaining - 1
-        busy[worker] = nil
+        if not deferCoreLower then
+            busy[worker] = nil
+        end
         for _, dependent in ipairs(componentDependents[component]) do
             waiting[dependent] = waiting[dependent] - 1
             if waiting[dependent] == 0 then
@@ -852,6 +879,17 @@ function parallelcheck.run(input: any): (any?, string?)
                 error(answer, 0)
             end
             accept(worker, component, request, answer)
+            if deferCoreLower then
+                local lowered = requestWorker(worker, {kind = "lower"})
+                admitAnswer(worker, component, lowered)
+                acceptCorePieces(request, lowered)
+                local elapsed = lowered.lowerMs or 0
+                state.stats.lowerMs = (state.stats.lowerMs or 0) + elapsed
+                state.stats.totalMs = (state.stats.totalMs or 0) + elapsed
+                state.lanes[worker].totalMs += elapsed
+                busy[worker] = nil
+                wakeQueue()
+            end
         end
     end
 

@@ -543,9 +543,20 @@ local function checkBatch(request: any): any
     end
     local encodedAt = os.monotonic()
     local pieces = nil
+    local coreCompatibility: {[string]: boolean}? = nil
     if context.coreProgram ~= nil then
-        phase("lower")
-        pieces = lowerCoreGroup(context, coreSources, coreRecords, request.coreDependencies)
+        if request.deferCoreLower then
+            assert(context.coreProgram.savedInitializers and context.pendingCore == nil)
+            context.pendingCore = {sources = coreSources, records = coreRecords}
+            local compatible: {[string]: boolean} = {}
+            for name, record in pairs(coreRecords) do
+                compatible[name] = record.cacheCompatible == true
+            end
+            coreCompatibility = compatible
+        else
+            phase("lower")
+            pieces = lowerCoreGroup(context, coreSources, coreRecords, request.coreDependencies)
+        end
     end
     local loweredAt = os.monotonic()
     phase("done")
@@ -558,7 +569,8 @@ local function checkBatch(request: any): any
     return {
         ok = true,
         modules = records,
-        coreRecords = coreRecords,
+        coreRecords = not request.deferCoreLower and coreRecords or nil,
+        coreCompatibility = coreCompatibility,
         pieces = pieces,
         codes = codes,
         interface = produced,
@@ -583,6 +595,17 @@ local function checkBatch(request: any): any
     }
 end
 
+-- Keep the checked trees on their worker while another lane checks dependents.
+local function lowerPendingCore(): any
+    local context = assert(workerContext)
+    local pending = assert(context.pendingCore)
+    context.pendingCore = nil
+    local started = os.monotonic()
+    local pieces = lowerCoreGroup(context, pending.sources, pending.records, {})
+
+    return {ok = true, pieces = pieces, coreRecords = pending.records, lowerMs = os.monotonic() - started}
+end
+
 --- Answers a request in a worker process. The first request names the lane's
 --- type-identity namespace, before any session that would mint an identity opens.
 local function serve(request: any): any
@@ -593,6 +616,9 @@ local function serve(request: any): any
     end
     if request.kind == "scan" then
         return scanBatch(request)
+    end
+    if request.kind == "lower" then
+        return lowerPendingCore()
     end
 
     return checkBatch(request)
