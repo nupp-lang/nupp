@@ -120,28 +120,32 @@ for name, id in pairs(coreIds) do
     ids[name] = id
 end
 
-local function recipe(name: string): any
-    local result = assert(recipes[name], "unsupported final-core encoding")
-    if coreIds[name] then
-        return result
-    end
-    local canonical = assert(opcodes.describe(name))
-    assert(#canonical.operands == #result and not canonical.frame, "canonical operand recipe differs")
-    local policy = policies[name]
-    assert(
-        canonical.flow == policy[1] and table.concat(canonical.windows, " ") == policy[2],
-        "canonical flow/window recipe differs"
-    )
-    for index, field in ipairs(result) do
-        local operand = canonical.operands[index]
+-- Both instruction tables are fixed when their modules load. Check the
+-- layouts once and leave each instruction's operand checks in encode.
+for name, fields in pairs(recipes) do
+    if not coreIds[name] then
+        local canonical = assert(opcodes.describe(name))
+        assert(#canonical.operands == #fields and not canonical.frame, "canonical operand recipe differs")
+        local policy = policies[name]
         assert(
-            operand.class == field[1] and operand.mode == field[2] and not operand.optional,
-            "canonical operand recipe differs"
+            canonical.flow == policy[1] and table.concat(canonical.windows, " ") == policy[2],
+            "canonical flow/window recipe differs"
         )
+        for index, field in ipairs(fields) do
+            local operand = canonical.operands[index]
+            assert(
+                operand.class == field[1] and operand.mode == field[2] and not operand.optional,
+                "canonical operand recipe differs"
+            )
+        end
+        assert(ids[name] < 256, "canonical opcode exceeds byte dispatch")
     end
-    assert(ids[name] < 256, "canonical opcode exceeds byte dispatch")
+end
 
-    return result
+local function recipe(name: string): any
+    local fields = assert(recipes[name], "unsupported final-core encoding")
+
+    return fields
 end
 
 -- The core-only opcodes by name and id, for dispatch tables.
