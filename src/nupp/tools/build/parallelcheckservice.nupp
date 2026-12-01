@@ -694,7 +694,7 @@ local function emitColdCore(context: any, kinds: {[string]: string}): any
     state.results = kinds
     for name, index in pairs(context.coldIndices) do
         assert(corepiece.ready(state, index), "initializer dependency is unavailable for " .. name)
-        pieces[name] = piecestore.encodePiece(corepiece.finish(state, index))
+        pieces[name] = piecestore.encodePiece(corepiece.finish(state, index, false))
     end
     context.coldState = nil
 

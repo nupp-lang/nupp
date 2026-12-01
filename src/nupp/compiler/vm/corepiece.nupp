@@ -317,7 +317,8 @@ end
 -- The `index`th module's piece, once every module has started: its functions'
 -- results and every graph verified with every initializer's result known, as
 -- a whole program verifies them, and its code derived.
-export function finish(state: any, index: integer): any
+-- A runtime catalog only needs encoded instructions and runtime line tables.
+export function finish(state: any, index: integer, retainInstructionDetails: boolean?): any
     local module = state.catalog.modules[index]
     local owners = state.owners[index]
     local started = need(state.started[index], "module piece has not started")
@@ -337,6 +338,9 @@ export function finish(state: any, index: integer): any
             fn.defined, fn.source = executable.definition(owners[at])
         end
         functions[at], placed[at] = fn, relocations(fn)
+        if retainInstructionDetails == false then
+            fn.instructions, fn.positions, fn.blockPCs = nil, nil, nil
+        end
     end
     local described: {any} = {}
     for at, record in ipairs(output.catalog) do

@@ -20,11 +20,13 @@ local schema = require("nupp.compiler.vm.coregraphschema")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local corepiece = require("nupp.compiler.vm.corepiece")
 local budget = require("nupp.compiler.vm.coregraphbudget")
+local imagebytes = require("nupp.compiler.vm.imagebytes")
 local bounds = schema.limits()
 -- An encoded instruction's bytes.
 const INSTRUCTION_BYTES = 16
 -- The semantic items a whole program's contract has that a piece's lacks.
 const CONTRACT_CALLSITE_ITEMS = 2
+local relocationOperands = bytecode.functionOperands()
 
 local function need(ok: any, message: string): any
     if not ok then
@@ -216,22 +218,34 @@ local function place(
     end
     placed.requires = requires
     if #relocations > 0 then
-        local instructions: {any} = {}
-        for index, instruction in ipairs(fn.instructions) do
-            instructions[index] = instruction
+        local instructions: {any}? = nil
+        if fn.instructions ~= nil then
+            instructions = {}
+            for index, instruction in ipairs(fn.instructions) do
+                instructions[index] = instruction
+            end
         end
         local code = fn.code as string
         local parts: {string} = {}
         local cursor = 1
         for _, relocation in ipairs(relocations) do
             local pc, operand = relocation[1], relocation[2]
-            local instruction = shallow(instructions[pc])
-            local value = instruction[operand]
-            instruction[operand] = value == absent and absent or symbols[(value as integer) + 1]
-            instructions[pc] = instruction
-            parts[#parts + 1] = code:sub(cursor, (pc - 1) * INSTRUCTION_BYTES)
-            parts[#parts + 1] = bytecode.encode(instruction)
-            cursor = pc * INSTRUCTION_BYTES + 1
+            local firstByte = (pc - 1) * INSTRUCTION_BYTES + 1
+            local field = need(relocationOperands[code:byte(firstByte)], "relocation opcode has no symbol")
+            local at = firstByte + field.offset
+            need(at >= cursor and at + field.bytes - 1 <= #code, "relocation positions differ from code")
+            local a, b, c, d = code:byte(at, at + 3)
+            local value = (a as integer) | ((b as integer) << 8) | ((c as integer) << 16) | ((d as integer) << 24)
+            local target = value == absent and absent or need(symbols[value + 1], "missing relocation symbol")
+            if instructions ~= nil then
+                local instruction = shallow(instructions[pc])
+                need(instruction[operand] == value, "relocation operand differs from code")
+                instruction[operand] = target
+                instructions[pc] = instruction
+            end
+            parts[#parts + 1] = code:sub(cursor, at - 1)
+            parts[#parts + 1] = field.bytes == 8 and imagebytes.widebytes(target) or imagebytes.wordbytes(target)
+            cursor = at + field.bytes
         end
         parts[#parts + 1] = code:sub(cursor)
         placed.instructions, placed.code = instructions, table.concat(parts)

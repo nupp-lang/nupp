@@ -214,6 +214,28 @@ function M.linkedProgramMatchesItsWholeProgramBuild()
     assert(linked.diagnostics ~= nil, "a tail call keeps its program's call diagnostics")
 end
 
+function M.catalogPiecesRelocateTheirEncodedInstructions()
+    local profile = tagged.forVersion(8)
+    local catalog = checkedProgram(sources())
+    local state = corepiece.program(catalog, profile)
+    for index in ipairs(catalog.modules) do
+        corepiece.start(state, index)
+    end
+    local compact = {}
+    for index in ipairs(catalog.modules) do
+        compact[index] = corepiece.finish(state, index, false)
+    end
+    local linked = corelink.link(compact, "pieces.main")
+    local expected = corelink.link(pieces(), "pieces.main")
+    assert(#linked.functions > 0)
+    for _, fn in ipairs(linked.functions) do
+        test.eq(fn.instructions, nil)
+        test.eq(fn.positions, nil)
+        test.eq(fn.blockPCs, nil)
+    end
+    test.eq(writer.encode(linked, {0}, 16, nil).bytes, writer.encode(expected, {0}, 16, nil).bytes)
+end
+
 function M.unchangedPiecesRelinkAfterAnEarlyModuleGainsAFunction()
     local before = pieces()
     local edited = ALPHA:gsub(
