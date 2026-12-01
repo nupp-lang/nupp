@@ -14,7 +14,7 @@ local opcodes = require("nupp.compiler.vm.opcodes")
 local graphimage = require("nupp.compiler.vm.graphimage")
 local graphemit = require("nupp.compiler.vm.graphemit")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
-local lower = require("nupp.compiler.vm.lower")
+local functiongraph = require("nupp.compiler.vm.functiongraph")
 local scalartypeof = require("nupp.compiler.vm.scalartypeof")
 local ownedcallables = require("nupp.compiler.vm.ownedcallables")
 local forwardedexports = require("nupp.compiler.vm.forwardedexports")
@@ -3926,7 +3926,7 @@ export function ownerGraph(p: any, owner: any, profile: any): any
         or chosen.scalarVectorFallback == true and type(chosen.absentBinding) == "function",
         "profile does not support scalar capability bindings"
     )
-    local g = lower.functionGraph(owner, {program = p}, chosen)
+    local g = functiongraph.compile(owner, {program = p}, chosen)
     g.name, g.module, g.path, g.programOwner = owner.name, owner.scope.name, owner.scope.path, owner.id
 
     return g
