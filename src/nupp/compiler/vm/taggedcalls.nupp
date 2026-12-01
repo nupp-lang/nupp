@@ -117,6 +117,17 @@ end
 
 -- Evaluate fixed arguments before a final expanding call or vararg pack.
 -- The caller holds its callee (and any handler) across this evaluation.
+-- Fixed calls fill omitted optional parameters with nil. A receiver
+-- carried in the operands is not one of the declared parameters.
+local function padOmitted(ctx: any, node: any, args: any, signature: any, leading: integer?): nil
+    local given = #args - (leading or 0)
+    if type(signature) == "table" and signature.params and graph.omits(signature, given) then
+        for _ = given + 1, #signature.params do
+            args[#args + 1] = ctx.emit(node, "Nil", {}, "tagged")
+        end
+    end
+end
+
 local function callOperands(ctx: any, node: any, first: integer): (any, integer?)
     local exprs = node.args.exprs
     local tail = #exprs >= first and graph.spreadsLast(node)
@@ -479,11 +490,8 @@ export function invoke(
     -- A `...` last spreads its whole pack after the fixed arguments, and so
     -- does a call last that gives other than one result.
     local args, pack = callOperands(ctx, node, 1)
-    -- Parameters the call leaves off are nil, as Lua passes them.
-    if args ~= nil and pack == nil and graph.omits(contract.callSignature, #args) then
-        while #args < #contract.callSignature.params do
-            args[#args + 1] = ctx.emit(node, "Nil", {}, "tagged")
-        end
+    if args ~= nil and pack == nil then
+        padOmitted(ctx, node, args, contract.callSignature)
     end
     local value = ctx.readHeld(callee)
     ctx.release(callee)
@@ -623,6 +631,9 @@ export function construct(ctx: any, node: any, origin: any, instantiate: any?): 
     if args == nil then
         return nil
     end
+    if pack == nil then
+        padOmitted(ctx, call, args, contract.callSignature)
+    end
     local first: integer = ctx.readHeld(instance)
     table.insert(args, 1, first)
     local value = ctx.readHeld(callee)
@@ -678,11 +689,8 @@ export function invokeProtected(ctx: any, node: any, keepResult: boolean, count:
     if args == nil then
         return nil
     end
-    -- Parameters the call leaves off are nil, as Lua passes them.
-    if pack == nil and graph.omits(contract.callSignature, #args) then
-        while #args < #contract.callSignature.params do
-            args[#args + 1] = ctx.emit(node, "Nil", {}, "tagged")
-        end
+    if pack == nil then
+        padOmitted(ctx, node, args, contract.callSignature)
     end
     if handled then
         args[#args + 1] = messageHandler
@@ -1340,20 +1348,9 @@ local function callMethod(
         end
         args[2] = body
     end
-    -- Parameters the call leaves off are nil, as Lua passes them; the
-    -- method's function type leaves out its receiver. A dynamic call's
-    -- signature is made from its own arguments.
-    local called = contract.callSignature
-    if not site.dynamic
-        and not spreads
-        and not expands
-        and type(called) == "table"
-        and called.params
-        and graph.omits(called, #args - 1)
-    then
-        while #args - 1 < #called.params do
-            args[#args + 1] = ctx.emit(node, "Nil", {}, "tagged")
-        end
+    -- A dynamic call's signature is made from its own arguments.
+    if not site.dynamic and not spreads and not expands then
+        padOmitted(ctx, node, args, contract.callSignature, 1)
     end
     local pack = spreads and ctx.varargPack() or nil
     if expands then

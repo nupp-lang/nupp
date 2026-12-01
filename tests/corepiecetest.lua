@@ -195,6 +195,22 @@ function M.unannotatedImportedMethodsRetainTheirOpenResultSummary()
     same(linked, expected)
 end
 
+function M.importedConstructorAcceptsAnAliasAndAnOmittedArgument()
+    local alpha = ALPHA:gsub("constructor%(self, value: integer%)", "constructor(self, value: integer?)")
+        :gsub("self.value = value", "self.value = value or 2")
+    local main = [[
+module pieces.main
+local {Counter} = require("pieces.alpha")
+local counter = Counter()
+export const result = counter.value
+]]
+    local catalog = checkedProgram({{name = "pieces.alpha", text = alpha}, {name = "pieces.main", text = main}})
+    local profile = tagged.forVersion(8)
+    local linked = corelink.link(corepiece.compile(catalog, profile), "pieces.main")
+    local expected = executable.fromChecked(program.compile(catalog, profile), 8)
+    same(linked, expected)
+end
+
 function M.linkedProgramMatchesItsWholeProgramBuild()
     local built = pieces()
     test.eq(built[#built - 1].module.name, "nupp.runtime.provider.corerecord")

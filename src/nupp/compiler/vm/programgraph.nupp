@@ -2646,13 +2646,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             and inlineRecords[declaration]
             and #(inlineRecords[declaration].qualifiers or {}) > 0
         if foreignRecord or qualifiedRecord then
-            -- A record another module declares is that module's export:
-            -- `m.R(...)` reads R's table through m's, which the caller
-            -- references as it does any value.
-            need(
-                built.call.obj and built.call.obj.kind ~= "name",
-                "another module's record is constructed through its module"
-            )
+            -- The class value can be read through its module or through a
+            -- local alias of its export.
+            need(built.call.obj, "construction has no class expression")
             local item = {
                 id = #p.calls,
                 owner = owner.id,
