@@ -101,16 +101,44 @@ export const result = function(operation: integer, value: any, ...: any): any
             return before as integer
         end
 
+        local another: integer = 30
+
+        local function unrelated(edit: any): integer
+            another = (another + 4) as integer
+            if edit then
+                edit()
+            end
+
+            return another as integer
+        end
+
+        local function unrelatedNext(edit: any): integer
+            another = (another + 40) as integer
+            if edit then
+                edit()
+            end
+
+            return another as integer
+        end
+
+        local function untrusted(changes: string): boolean
+            return hostcalls.hotreplace(changes, false)
+        end
+
         local first = assert(hostcalls.snapshotfunctionid(original))
         local second = assert(hostcalls.snapshotfunctionid(replacement))
         local nextId = assert(hostcalls.snapshotfunctionid(later))
         local captures = assert(hostcalls.snapshotfunctionid(wrongCapture))
         local arity = assert(hostcalls.snapshotfunctionid(wrongArity))
-        assert(not hostcalls.hotreplace(first, second, 1))
-        assert(not value(first, captures, 1))
-        assert(not value(first, arity, 1))
-        assert(not value(first, first, 1))
-        assert(not value(first, 0xffff, 1))
+        local other = assert(hostcalls.snapshotfunctionid(unrelated))
+        local otherNext = assert(hostcalls.snapshotfunctionid(unrelatedNext))
+        assert(not value({first, second, 1}, false, untrusted))
+        assert(not value({first, captures, 1}, false))
+        assert(not value({first, arity, 1}, false))
+        assert(not value({first, first, 1}, false))
+        assert(not value({first, 0xffff, 1}, false))
+        assert(not value({first, second, 1, other, 0xffff, 1}, false))
+        assert(value({first, second, 1, other, otherNext, 1}, true))
         local pending = coroutine.create(original)
 
         local function call(f: any, edit: any): integer
@@ -118,17 +146,19 @@ export const result = function(operation: integer, value: any, ...: any): any
         end
 
         assert(call(original, nil) == 18)
+        assert(call(unrelated, nil) == 34)
         assert(
             call(original, function(): nil
-                assert(value(first, second, 1))
+                assert(value({first, second, 1, other, otherNext, 1}, false))
                 assert(call(original, nil) == 92)
             end) == 29
         )
+        assert(call(unrelated, nil) == 74)
         assert(hostcalls.snapshotfunctionid(original) == first)
         local ok, resumed = coroutine.resume(pending, false)
         assert(ok and resumed == 102)
         assert(call(replacement, nil) == 1080)
-        assert(value(second, nextId, 1))
+        assert(value({second, nextId, 1}, false))
         assert(call(original, nil) == 832 and call(replacement, nil) == 1810)
         assert(hostcalls.snapshotfunctionid(replacement) == second)
         return true

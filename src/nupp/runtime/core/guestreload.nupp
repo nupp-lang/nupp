@@ -3,6 +3,10 @@ module nupp.runtime.core.guestreload
 const native = require("nupp.runtime.vm.intrinsics")
 const os = require("nupp.runtime.vm.os")
 const catalog = require("nupp.runtime.core.guestcatalog")
+const storage = require("nupp.runtime.core.corestorage")
+
+const WORD: uint64 = 4ULL
+const CHANGE_BYTES: uint64 = 12ULL
 
 local struct Route
     identity: uint64
@@ -11,64 +15,37 @@ end
 
 -- A physical id's identity and a logical id's current body, each plus one.
 -- Empty slots name themselves. Old code and frame rows are never moved here.
-local function row(c: voidptr, id: uint64): uint64
-    if id >= native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRoom")) then
-        return 0ULL
-    end
-
-    return native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRows")) + id * native.sizeOf<Route>()
+local function row(rows: uint64, id: uint64): voidptr
+    return native.pointer(rows + id * native.sizeOf<Route>())
 end
 
-export function identity(c: voidptr, id: uint64): uint64
-    local at = row(c, id)
-    if at == 0ULL then
-        return id
-    end
-    local key = native.load64(native.pointer(at), native.fieldOffset<Route>("identity"))
+local function keyOf(rows: uint64, id: uint64): uint64
+    local key = native.load64(row(rows, id), native.fieldOffset<Route>("identity"))
 
     return native.chooseWord(key == 0ULL, id, key - 1ULL)
 end
 
-export function body(c: voidptr, id: uint64): uint64
-    local key = identity(c, id)
-    local at = row(c, key)
-    if at == 0ULL then
-        return key
-    end
-    local updated = native.load64(native.pointer(at), native.fieldOffset<Route>("body"))
+local function bodyOf(rows: uint64, key: uint64): uint64
+    local updated = native.load64(row(rows, key), native.fieldOffset<Route>("body"))
 
     return native.chooseWord(updated == 0ULL, key, updated - 1ULL)
 end
 
-local function makeRoom(c: voidptr, need: uint64): boolean
-    local oldRoom = native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRoom"))
-    if need <= oldRoom then
-        return true
+export function identity(c: voidptr, id: uint64): uint64
+    if id >= native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRoom")) then
+        return id
     end
-    local room = need
-    if room < oldRoom * 2ULL then
-        room = oldRoom * 2ULL
-    end
-    local stride = native.sizeOf<Route>()
-    local fresh = os.mapPages(room * stride)
-    if fresh == nil then
-        return false
-    end
-    local next = fresh as voidptr
-    if oldRoom ~= 0ULL then
-        local old = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("reloadRows"))
-        local bytes = oldRoom * stride
-        local at: uint64 = 0ULL
-        while at < bytes do
-            native.store64(next, native.index(at), native.load64(old, native.index(at)))
-            at = at + 8ULL
-        end
-        os.unmapPages(old, bytes)
-    end
-    native.store64(c, native.fieldOffset<catalog.Catalog>("reloadRows"), native.address(next))
-    native.store64(c, native.fieldOffset<catalog.Catalog>("reloadRoom"), room)
 
-    return true
+    return keyOf(native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRows")), id)
+end
+
+export function body(c: voidptr, id: uint64): uint64
+    if id >= native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRoom")) then
+        return id
+    end
+    local rows = native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRows"))
+
+    return bodyOf(rows, keyOf(rows, id))
 end
 
 local function signature(c: voidptr, fn: voidptr): voidptr
@@ -118,32 +95,79 @@ local function sameConvention(c: voidptr, before: uint64, after: uint64): boolea
     return true
 end
 
--- The compiler matches lexical identities and capture bindings before
--- requesting a replacement. The runtime independently checks its layouts
--- and ABI. Each replacement is a fresh physical owner of this identity.
-export function replace(c: voidptr, previous: uint64, replacement: uint64, captures: uint64): boolean
-    local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
-    local initial = catalog.initialOwners(c)
-    if native.load64(data, native.fieldOffset<catalog.DescriptorV1>("version")) < 8ULL
-        or previous < initial
-        or replacement < initial
-    then
-        return false
-    end
-    local key = identity(c, previous)
-    local current = body(c, key)
+local function replace(c: voidptr, rows: uint64, previous: uint64, replacement: uint64, captures: uint64): boolean
+    local key = keyOf(rows, previous)
+    local current = bodyOf(rows, key)
     if replacement <= current
-        or identity(c, replacement) ~= replacement
-        or body(c, replacement) ~= replacement
+        or keyOf(rows, replacement) ~= replacement
+        or bodyOf(rows, replacement) ~= replacement
         or not catalog.closureLayout(c, previous, captures, true)
         or not catalog.closureLayout(c, replacement, captures, true)
         or not sameConvention(c, current, replacement)
-        or not makeRoom(c, replacement + 1ULL)
     then
         return false
     end
-    native.store64(native.pointer(row(c, replacement)), native.fieldOffset<Route>("identity"), key + 1ULL)
-    native.store64(native.pointer(row(c, key)), native.fieldOffset<Route>("body"), replacement + 1ULL)
+    native.store64(row(rows, replacement), native.fieldOffset<Route>("identity"), key + 1ULL)
+    native.store64(row(rows, key), native.fieldOffset<Route>("body"), replacement + 1ULL)
+
+    return true
+end
+
+-- Three little-endian words per change: prior owner, fresh owner, and capture
+-- count. Only the checked compiler knows the lexical bindings. The runtime
+-- checks the physical layouts and calling convention in an isolated routing
+-- table, then publishes that table as one operation.
+export function apply(c: voidptr, changes: voidptr, bytes: uint64, preview: boolean): boolean
+    local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
+    local count = native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
+    local initial = catalog.initialOwners(c)
+    if native.load64(data, native.fieldOffset<catalog.DescriptorV1>("version")) < 8ULL
+        or bytes == 0ULL
+        or bytes % CHANGE_BYTES ~= 0ULL
+        or bytes // CHANGE_BYTES > count - initial
+    then
+        return false
+    end
+
+    local stride = native.sizeOf<Route>()
+    local extent = count * stride
+    local fresh = os.mapPages(extent)
+    if fresh == nil then
+        return false
+    end
+    local next = native.address(fresh as voidptr)
+    local old = native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRows"))
+    local oldBytes = native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRoom")) * stride
+    if oldBytes ~= 0ULL then
+        storage.copybytes(next, old, oldBytes)
+    end
+
+    local at: uint64 = 0ULL
+    while at < bytes do
+        local previous = native.word(native.load32(changes, native.index(at)))
+        local replacement = native.word(native.load32(changes, native.index(at + WORD)))
+        local captures = native.word(native.load32(changes, native.index(at + 2ULL * WORD)))
+        if previous < initial
+            or previous >= count
+            or replacement < initial
+            or replacement >= count
+            or not replace(c, next, previous, replacement, captures)
+        then
+            os.unmapPages(native.pointer(next), extent)
+            return false
+        end
+        at = at + CHANGE_BYTES
+    end
+    if preview then
+        os.unmapPages(native.pointer(next), extent)
+        return true
+    end
+
+    native.store64(c, native.fieldOffset<catalog.Catalog>("reloadRows"), next)
+    native.store64(c, native.fieldOffset<catalog.Catalog>("reloadRoom"), count)
+    if oldBytes ~= 0ULL then
+        os.unmapPages(native.pointer(old), oldBytes)
+    end
 
     return true
 end

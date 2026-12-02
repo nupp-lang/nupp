@@ -453,7 +453,7 @@ end
 
 -- Call at a guest safe point. Cached plans describe the body current when
 -- they were cached. Active frames retain their own original plan and PC.
-export function replaceBody(ctx: voidptr, previous: uint64, replacement: uint64, captures: uint64): boolean
+export function replaceBodies(ctx: voidptr, changes: voidptr, bytes: uint64, preview: boolean): boolean
     local c = native.loadPointer(ctx, context.CATALOG)
     -- Only the initial executable may publish a route. Admission of a binary
     -- chunk alone grants neither the right to patch nor a way to patch the
@@ -468,8 +468,11 @@ export function replaceBody(ctx: voidptr, previous: uint64, replacement: uint64,
     then
         return false
     end
-    if not reload.replace(c, previous, replacement, captures) then
+    if not reload.apply(c, changes, bytes, preview) then
         return false
+    end
+    if preview then
+        return true
     end
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
     local calls = native.load64(services, native.fieldOffset<guestscope.Services>("calls"))

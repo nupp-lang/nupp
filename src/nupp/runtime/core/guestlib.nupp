@@ -531,10 +531,15 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
     elseif id == loadlibrary.WORKER_CANCELLATION then
         return guestscope.workercancellation(ctx, a)
     elseif id == loadlibrary.HOT_REPLACE then
-        if ints.isInteger(a)
-            and ints.isInteger(b)
-            and ints.isInteger(c)
-            and guestops.replaceBody(ctx, ints.bitsOf(a), ints.bitsOf(b), ints.bitsOf(c))
+        local changes = strings.header(a)
+        if changes ~= 0ULL
+            and (b == values.TRUE or b == values.FALSE)
+            and guestops.replaceBodies(
+                ctx,
+                native.pointer(strings.bytes(changes)),
+                strings.length(changes),
+                b == values.TRUE
+            )
         then
             return values.TRUE
         end

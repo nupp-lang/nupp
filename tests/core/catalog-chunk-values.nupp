@@ -136,12 +136,27 @@ local function keptBody(edit: any): integer
     return kept as integer
 end
 
-local function replace(previous: integer, replacement: integer, captures: integer): boolean
-    assert(not hostcalls.hotreplace(assert(hostcalls.snapshotfunctionid(keptBody)), replacement, captures))
+local function encodeChanges(words: {integer}): string
+    local bytes: {string} = {}
+    for _, word in ipairs(words) do
+        bytes[#bytes + 1] = string.char(word & 255, (word >> 8) & 255, (word >> 16) & 255, (word >> 24) & 255)
+    end
 
-    return hostcalls.hotreplace(previous, replacement, captures)
+    return table.concat(bytes)
 end
 
+local function replace(changes: {integer}, preview: boolean, untrusted: (function(string): boolean)?): boolean
+    local previous = assert(hostcalls.snapshotfunctionid(keptBody))
+    assert(not hostcalls.hotreplace(encodeChanges({previous, changes[2], changes[3]}), false))
+    local encoded = encodeChanges(changes)
+    if untrusted then
+        return untrusted(encoded)
+    end
+
+    return hostcalls.hotreplace(encoded, preview)
+end
+
+assert(not hostcalls.hotreplace("partial route", false))
 assert(run(14, replace) == true)
 assert(keptBody(nil) == 501)
 
