@@ -27,7 +27,6 @@ module nupp.runtime.core.yamlcodec
 
 const storage = require("nupp.vm.storagebinding")
 
-const WINDOWS = package.config:sub(1, 1) == "\\"
 -- RTLD_NOW, which is 2 on Darwin and Linux.
 const OPEN_NOW: int32 = 2
 
@@ -209,8 +208,6 @@ cdef function memmove(exclusive target: CollectionEvent*, borrows source: Event*
 cdef function strlen(borrows text: voidptr): uint64
 cdef function dlopen(path: voidptr?, mode: int32): voidptr?
 cdef function dlsym(borrows library: voidptr?, name: string): voidptr?
-cdef function GetModuleHandleA(name: voidptr?): voidptr?
-cdef function GetProcAddress(borrows library: voidptr?, name: string): voidptr?
 cdef function nuppreleasebytes(exclusive sink: voidptr)
 
 --- One parser event, copied out of libyaml's.
@@ -409,12 +406,7 @@ end
 
 -- The address of the bridge's byte sink.
 local function appender(): voidptr
-    local found: voidptr? = nil
-    if WINDOWS then
-        found = GetProcAddress(GetModuleHandleA(nil), "nuppappendbytes")
-    else
-        found = dlsym(dlopen(nil, OPEN_NOW), "nuppappendbytes")
-    end
+    local found = dlsym(dlopen(nil, OPEN_NOW), "nuppappendbytes")
     if found == nil then
         error("the core's C bridge has no nuppappendbytes", 0)
     end
