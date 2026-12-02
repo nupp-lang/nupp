@@ -350,8 +350,14 @@ local function parseMode(source: string, probe: string, identity: integer, diagn
     end
     local cwd = paths.cwd()
     local directory = cwd and cwd:tostring() or "."
-    local filename = directory .. "/nupp-probe-" .. tostring(identity) .. ".c"
-    local headerName = directory .. "/nupp-declarations.h"
+    local separator = paths.sep()
+    if separator == "\\" then
+        -- Libclang's Windows include search uses native separators when it looks
+        -- up a relative include. Match the names registered as unsaved files.
+        directory = (directory:gsub("/", separator))
+    end
+    local filename = directory .. separator .. "nupp-probe-" .. tostring(identity) .. ".c"
+    local headerName = directory .. separator .. "nupp-declarations.h"
     local main = "#include \"nupp-declarations.h\"\n" .. probe .. "\n"
     local held: {uint64} = {}
     local arguments = Arguments()
