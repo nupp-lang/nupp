@@ -1442,6 +1442,13 @@ const dependency = require("dependency")
 export function value(base: integer): integer
     return base + dependency.value() + %s
 end
+export function withLiteral(offset: integer): integer
+    do local scope = coroutine.scope(1) ;
+        return scope:work(10, function(base: integer): integer
+            return base + offset + dependency.value()
+        end):await()
+    end
+end
 ]]
         ):format(offset)
     end
@@ -1451,6 +1458,7 @@ const watched = require("watched")
 do local scope = coroutine.scope(1) ;
     print(scope:work(10, watched.value):await())
 end
+print(watched.withLiteral(2))
 ]]
     local files = {
         ["nupp.lua"] = "return {include = {'src'}}\n",
@@ -1462,7 +1470,7 @@ end
     withProject(files, function(dir)
         local status, output, stderr = runCli(nupp, dir)
         testAssert.eq(status, 0, "worker launched from source: " .. stderr)
-        testAssert.eq(output, "16\n")
+        testAssert.eq(output, "16\n17\n")
     end)
 
     files[
@@ -1482,7 +1490,7 @@ end
     withProject(files, function(dir)
         local status, output, stderr = runWatch(nupp, dir)
         testAssert.eq(status, 0, "worker launched after native reload: " .. stderr)
-        testAssert.eq(output, "16\n17\n")
+        testAssert.eq(output, "16\n17\n17\n")
     end)
 end
 

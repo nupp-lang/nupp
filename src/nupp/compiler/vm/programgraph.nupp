@@ -1075,7 +1075,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     -- modules it compiles, so a worker's instance can call them.
     -- Its exported records publish the addresses a copy of an instance
     -- names them by in a worker.
-    if moduleNames[sendableoutline.MODULE] ~= nil then
+    -- An admitted source module calls the lanes already in the compiler's
+    -- image, even though the chunk only describes that one module.
+    if p.chunkModule or moduleNames[sendableoutline.MODULE] ~= nil then
         -- The program's own modules are those outside the compiler's library.
         local compilerRoot = require("nupp.compiler.project.env").compilerRoot()
         local library = compilerRoot ~= nil and (compilerRoot as string):gsub("\\", "/") .. "/src/" or nil
