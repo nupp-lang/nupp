@@ -7,6 +7,7 @@
 -- cases ask the toolchain for it rather than reading a file.
 local HERE = require("helpers.paths").absoluteTests
 local ROOT = HERE .. "/.."
+local fromShell = require("nupp.compiler.fs").fromShell
 
 local M = {}
 
@@ -15,7 +16,7 @@ local M = {}
 local NO_VM_CLI = "NUPP_VM_CLI_IMAGE= NUPP_VM_BINARY="
 
 local function readFile(path)
-    local file = io.open(path, "rb")
+    local file = io.open(fromShell(path), "rb")
     if not file then
         return nil
     end
@@ -236,20 +237,31 @@ end
 -- `scripts/toolchain core-seed-install` installs cold. The pair here is a
 -- stand-in: a runtime that answers as the C bridge does, and runs any bundle
 -- as a compiler that knows `--help`.
-local CORE_RUNTIME = [=[#!/bin/sh
-if [ "$#" -lt 3 ]; then
-    echo 'nupp-core: usage: nupp-core BUNDLE INPUT OUTPUT [ARGUMENT...]' >&2
-    exit 1
-fi
-[ "$4" = --help ] && echo 'Usage: nupp COMMAND'
-exit 0
-]=]
+local windows = package.config:sub(1, 1) == "\\"
+local RUNTIME_FILE = windows and "runtime.exe" or "runtime"
 
 local function coreHost()
     local host = capture(("sh '%s/scripts/stage0-runtime' --host"):format(ROOT)):match("^(%S+)")
     if host == "unsupported" then
-        require("assert").suite.skip("the native core runs on ARM64 macOS and Linux only")
+        require("assert").suite.skip("the native core is unavailable on this host")
     end
+
+    return assert(host)
+end
+
+local function runtimeStub(directory, catalog)
+    local host = coreHost()
+    local path = directory .. "/" .. RUNTIME_FILE
+    assert(os.execute(("mkdir -p '%s'"):format(directory)) == 0)
+    local cc = windows and ("clang --target=" .. host:gsub("gnullvm$", "gnu")) or "cc"
+    local output, ok = capture(
+        (
+            "%s -DCATALOG=%d '%s/tools/packaging/fixtures/coreseed/runtimestub.c' -o '%s' 2>&1"
+        ):format(cc, catalog and 1 or 0, HERE, path)
+    )
+    assert(ok, "the runtime fixture did not compile: " .. output)
+
+    return path
 end
 
 -- A packaged stand-in seed, and a toolchain cache of its own to install it in;
@@ -266,8 +278,7 @@ local function packagedSeed(library)
         file:close()
     end
 
-    plant("pair/runtime", CORE_RUNTIME)
-    assert(os.execute(("chmod 755 '%s/pair/runtime'"):format(dir)) == 0)
+    local runtime = runtimeStub(dir .. "/pair", false)
     plant("pair/compiler.bundle", "NUPPCORE" .. string.rep("\0", 64) .. "a compiler")
     if library then
         assert(os.execute(("mkdir -p '%s/pair/lib'"):format(dir)) == 0)
@@ -278,7 +289,7 @@ local function packagedSeed(library)
     end
     local seed, problem = require(
         "nupp.tools.vm.packaging"
-    ).coreSeed(ROOT, dir .. "/pair/runtime", dir .. "/pair/compiler.bundle", "test", dir .. "/seed")
+    ).coreSeed(ROOT, runtime, dir .. "/pair/compiler.bundle", "test", dir .. "/seed")
     assert(seed, problem)
 
     local function install(archive, digest)
@@ -311,7 +322,7 @@ local function packagedSeed(library)
         return archive, digest
     end
 
-    return dir, seed, install, repacked
+    return dir, seed, install, repacked, runtime
 end
 
 function M.aPackagedCoreSeedKeepsItsLibraryAlias()
@@ -325,7 +336,7 @@ function M.aPackagedCoreSeedKeepsItsLibraryAlias()
 end
 
 function M.aPackagedCoreSeedInstallsColdAndRuns()
-    local dir, seed, install = packagedSeed()
+    local dir, seed, install, _, runtime = packagedSeed()
     local sum = assert(readFile(seed.archive .. ".sha256"))
     assert(sum:match("^(%x+)") == seed.sha256, "the archive's digest is not beside it: " .. sum)
     assert(seed.archive:match("/nupp%-core%-seed%-[%w_-]+%-test%.tar%.gz$"), seed.archive)
@@ -333,7 +344,7 @@ function M.aPackagedCoreSeedInstallsColdAndRuns()
     assert(listing == "NOTICE.md\ncompiler.bundle\nmanifest.json\nruntime\n", listing)
     local again = require(
         "nupp.tools.vm.packaging"
-    ).coreSeed(ROOT, dir .. "/pair/runtime", dir .. "/pair/compiler.bundle", "test", dir .. "/seed")
+    ).coreSeed(ROOT, runtime, dir .. "/pair/compiler.bundle", "test", dir .. "/seed")
     assert(again == nil, "a packaged seed archive was replaced")
 
     local out = install(seed.archive, seed.sha256)
@@ -384,12 +395,12 @@ function M.coreCompilerGenerationsAreSharedBySources()
             ("count=$(cat '%s/builds' 2>/dev/null || echo 0); echo $((count + 1)) > '%s/builds'"):format(dir, dir),
             ('printf "%%s\\n" "$3" >> %q'):format(dir .. "/builders"),
             'printf "NUPPCORE%s" "$(cat "$(dirname "$0")/../src/a.nupp")" > "$out/compiler.bundle"',
-            ("cp '%s/runtime' \"$out/runtime\""):format(dir),
+            ("cp '%s/%s' \"$out/%s\""):format(dir, RUNTIME_FILE, RUNTIME_FILE),
             "",
         },
         "\n"
     )
-    plant("runtime", CORE_RUNTIME, "755")
+    local runtime = runtimeStub(dir, false)
     plant("seed.bundle", "NUPPCORE seed")
     for _, checkout in ipairs({"a", "b"}) do
         plant(checkout .. "/bin/nupp", assert(readFile(ROOT .. "/bin/nupp")), "755")
@@ -435,7 +446,7 @@ function M.coreCompilerGenerationsAreSharedBySources()
     end
 
     local ok, problem = pcall(function()
-        cli("a", ("install '%s/runtime' '%s/seed.bundle'"):format(dir, dir))
+        cli("a", ("install '%s' '%s/seed.bundle'"):format(runtime, dir))
         local output, builtOK = cli("a", "build")
         assert(builtOK, output)
         assert(builds() == 1, ("expected one build for checkout a, got %d\n%s"):format(builds(), output))
@@ -470,7 +481,7 @@ function M.coreCompilerGenerationsAreSharedBySources()
         end
         assert(#builders == 4 and builders[2] == builders[3] and builders[3] == builders[4], "edits share one builder")
         assert(readFile(builders[4]) == "NUPPCOREone", "the builder remains available after pruning")
-        plant("seed/runtime", CORE_RUNTIME, "755")
+        runtimeStub(dir .. "/seed", false)
         plant("seed/compiler.bundle", "NUPPCORE second seed")
         os.execute("sleep 1")
         plant("b/scripts/toolchain.pins", "STAGE0_CORE_SHA256_AARCH64_APPLE_DARWIN=second\n")
@@ -479,7 +490,7 @@ function M.coreCompilerGenerationsAreSharedBySources()
         -- so the bundled modules are lowered by these sources' lowering.
         assert(builds() == 6, "a new pin bootstraps a builder and the generation it builds")
         local seedBuilt, afterPin = assert(readFile(dir .. "/builders")):match("([^\n]+)\n([^\n]+)\n$")
-        assert(seedBuilt == dir .. "/seed/compiler.bundle", "the new seed builds the builder")
+        assert(fromShell(seedBuilt) == dir .. "/seed/compiler.bundle", "the new seed builds the builder")
         assert(readFile(afterPin) == "NUPPCOREfour", "the builder is the generation the new seed built")
         os.execute("sleep 1")
         plant("b/src/a.nupp", "five\n")
@@ -519,9 +530,7 @@ local function buildASecondStage(pinned)
     end
 
     local checkout = dir .. "/checkout"
-    local runtime = pinned and CORE_RUNTIME
-        or CORE_RUNTIME:gsub("#!/bin/sh\n", '#!/bin/sh\n[ "$1" = --catalog-runtime ] && exit 0\n', 1)
-    plant("seed/runtime", runtime, "755")
+    local runtime = runtimeStub(dir .. "/seed", not pinned)
     plant("seed/compiler.bundle", "NUPPCORE seed")
     plant("checkout/bin/nupp", assert(readFile(ROOT .. "/bin/nupp")), "755")
     plant("checkout/scripts/core-cli", assert(readFile(ROOT .. "/scripts/core-cli")), "755")
@@ -547,7 +556,7 @@ local function buildASecondStage(pinned)
                 'out=$4; mkdir -p "$out"',
                 ('printf "%%s\\n" "$3" >> %q'):format(dir .. "/builders"),
                 'printf "NUPPCORE built by %s" "$(cat "$3")" > "$out/compiler.bundle"',
-                ("cp '%s/seed/runtime' \"$out/runtime\""):format(dir),
+                ("cp '%s' \"$out/%s\""):format(runtime, RUNTIME_FILE),
                 "",
             },
             "\n"
@@ -568,9 +577,7 @@ local function buildASecondStage(pinned)
             assert(out:find("building the core compiler again with itself", 1, true), out)
         else
             local installed, success = capture(
-                (
-                    "%s sh '%s/scripts/core-cli' install '%s/seed/runtime' '%s' 2>&1"
-                ):format(environment, checkout, dir, seed)
+                ("%s sh '%s/scripts/core-cli' install '%s' '%s' 2>&1"):format(environment, checkout, runtime, seed)
             )
             assert(success, installed)
             local selected = assert(readFile(cli .. "/current")):match("%x+")
@@ -585,7 +592,7 @@ local function buildASecondStage(pinned)
             builders[#builders + 1] = builder
         end
         assert(#builders == 2, "the seed and the first stage each build once")
-        assert(builders[1] == seed, "the seed builds the first stage")
+        assert(fromShell(builders[1]) == fromShell(seed), "the seed builds the first stage")
         assert(readFile(builders[2]) == "NUPPCORE built by NUPPCORE seed", "the first stage builds the second")
         local selected = assert(readFile(cli .. "/current")):match("%x+")
         assert(
