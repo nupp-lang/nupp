@@ -48,6 +48,12 @@ if [ "$SYSTEM" = darwin ] && [ -n "${SDKROOT:-}" ]; then
     fi
 fi
 CC=${NUPP_CC:-cc}
+if [ "$TARGET" = aarch64-apple-darwin ]; then
+    # Compiler commands and the core bridge share the same Apple SDK builds.
+    CC=${NUPP_CC:-$(xcrun --sdk macosx --find clang)}
+    MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-11.0}
+    export MACOSX_DEPLOYMENT_TARGET
+fi
 if [ "$TARGET" = x86_64-pc-windows-msvc ]; then CC=${NUPP_CC:-cl}; fi
 # Windows ARM64 builds with an LLVM MinGW toolchain targeting the UCRT, such
 # as MSYS2's clangarm64 environment: native ARM64 clang, cmake and ninja.
