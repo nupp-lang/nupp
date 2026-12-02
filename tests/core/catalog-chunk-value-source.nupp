@@ -106,10 +106,11 @@ export const result = function(operation: integer, value: any, ...: any): any
         local nextId = assert(hostcalls.snapshotfunctionid(later))
         local captures = assert(hostcalls.snapshotfunctionid(wrongCapture))
         local arity = assert(hostcalls.snapshotfunctionid(wrongArity))
-        assert(not hostcalls.hotreplace(first, captures, 1))
-        assert(not hostcalls.hotreplace(first, arity, 1))
-        assert(not hostcalls.hotreplace(first, first, 1))
-        assert(not hostcalls.hotreplace(first, 0xffff, 1))
+        assert(not hostcalls.hotreplace(first, second, 1))
+        assert(not value(first, captures, 1))
+        assert(not value(first, arity, 1))
+        assert(not value(first, first, 1))
+        assert(not value(first, 0xffff, 1))
         local pending = coroutine.create(original)
 
         local function call(f: any, edit: any): integer
@@ -119,7 +120,7 @@ export const result = function(operation: integer, value: any, ...: any): any
         assert(call(original, nil) == 18)
         assert(
             call(original, function(): nil
-                assert(hostcalls.hotreplace(first, second, 1))
+                assert(value(first, second, 1))
                 assert(call(original, nil) == 92)
             end) == 29
         )
@@ -127,7 +128,7 @@ export const result = function(operation: integer, value: any, ...: any): any
         local ok, resumed = coroutine.resume(pending, false)
         assert(ok and resumed == 102)
         assert(call(replacement, nil) == 1080)
-        assert(hostcalls.hotreplace(second, nextId, 1))
+        assert(value(second, nextId, 1))
         assert(call(original, nil) == 832 and call(replacement, nil) == 1810)
         assert(hostcalls.snapshotfunctionid(replacement) == second)
         return true

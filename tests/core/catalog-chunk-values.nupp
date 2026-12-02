@@ -1,5 +1,7 @@
 module nupp.core.catalogchunkvalues
 
+const hostcalls = require("nupp.runtime.hostcalls")
+
 const path = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-chunk-value-source.chunk"
 local file = assert(io.open(path, "rb"))
 local bytes: string = file:read("a") or ""
@@ -122,6 +124,25 @@ check(
     and tostring(invalidReason):find("bad binary format", 1, true) ~= nil
 )
 check(11, run(0) == 8)
-assert(run(14) == true)
+
+local kept: integer = 500
+
+local function keptBody(edit: any): integer
+    kept = (kept + 1) as integer
+    if edit then
+        edit()
+    end
+
+    return kept as integer
+end
+
+local function replace(previous: integer, replacement: integer, captures: integer): boolean
+    assert(not hostcalls.hotreplace(assert(hostcalls.snapshotfunctionid(keptBody)), replacement, captures))
+
+    return hostcalls.hotreplace(previous, replacement, captures)
+end
+
+assert(run(14, replace) == true)
+assert(keptBody(nil) == 501)
 
 export const result = score

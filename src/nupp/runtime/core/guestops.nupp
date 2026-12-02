@@ -455,6 +455,19 @@ end
 -- they were cached. Active frames retain their own original plan and PC.
 export function replaceBody(ctx: voidptr, previous: uint64, replacement: uint64, captures: uint64): boolean
     local c = native.loadPointer(ctx, context.CATALOG)
+    -- Only the initial executable may publish a route. Admission of a binary
+    -- chunk alone grants neither the right to patch nor a way to patch the
+    -- executable that admitted it.
+    local s = native.loadPointer(ctx, context.STATE)
+    local frame = native.load64(s, native.fieldOffset<frames.State>("active"))
+    if frame == 0ULL
+        or native.load64(
+            native.pointer(frame),
+            native.fieldOffset<frames.Frame>("functionId")
+        ) >= catalog.initialOwners(c)
+    then
+        return false
+    end
     if not reload.replace(c, previous, replacement, captures) then
         return false
     end

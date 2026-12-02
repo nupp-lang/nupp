@@ -847,6 +847,12 @@ export function validate(data: voidptr, bytes: uint64): uint64
     return valid(data, bytes)
 end
 
+export function initialOwners(c: voidptr): uint64
+    local program = native.loadPointer(c, native.fieldOffset<Catalog>("data"))
+
+    return native.load64(program, native.fieldOffset<DescriptorV1>("ownerCount"))
+end
+
 -- A snapshot needs one admitted construction of its closure. Replacement
 -- needs every existing closure of the function to have that layout.
 export function closureLayout(c: voidptr, id: uint64, captures: uint64, uniform: boolean): boolean

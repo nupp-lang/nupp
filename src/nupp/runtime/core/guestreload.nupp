@@ -123,8 +123,10 @@ end
 -- and ABI. Each replacement is a fresh physical owner of this identity.
 export function replace(c: voidptr, previous: uint64, replacement: uint64, captures: uint64): boolean
     local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
+    local initial = catalog.initialOwners(c)
     if native.load64(data, native.fieldOffset<catalog.DescriptorV1>("version")) < 8ULL
-        or replacement < native.load64(data, native.fieldOffset<catalog.DescriptorV1>("ownerCount"))
+        or previous < initial
+        or replacement < initial
     then
         return false
     end
