@@ -36,7 +36,7 @@ export function run(args: any): integer
     -- The C calls the runner makes for its progress descriptor and process
     -- groups. LuaJIT has its FFI and the VM its foreign calls; the native core
     -- has neither, so it is handed these.
-    if rawget(_G, "__nupp_load_image") == nil and package.config:sub(1, 1) ~= "\\" then
+    if rawget(_G, "__nupp_load_image") == nil then
         rawset(_G, "__NUPP_TEST_HOST_CALLS", require("nupp.tools.cli.testhost").calls())
     end
 

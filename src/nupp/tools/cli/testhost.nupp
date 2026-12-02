@@ -1,14 +1,10 @@
 --[[
-The C calls the carried test runner makes on the native core, which has
-neither LuaJIT's FFI nor the VM's foreign calls for it to bind them through.
-
-The runner asks for them by the names the FFI gives them (`hostFfi` in
-tests/run.lua): its saved progress descriptor, its silenced output, the
-process group a worker leads, the variables it stops exporting and its short
-pauses. These are the POSIX calls; on Windows the runner keeps going without
-them, as it did before the core.
+Provides the native host calls that `nupp test` uses to capture output,
+report progress, and schedule workers.
 ]]
 module nupp.tools.cli.testhost
+
+const tasks = require("nupp.runtime.taskcalls")
 
 cdef function getpid(): int32
 cdef function getppid(): int32
@@ -24,8 +20,55 @@ cdef function isatty(descriptor: int32): int32
 cdef function unsetenv(name: string): int32
 cdef function usleep(microseconds: uint32): int32
 
---- The calls, keyed by their C names, each answering what C does.
+cdef function _dup(descriptor: int32): int32
+cdef function _dup2(descriptor: int32, target: int32): int32
+cdef function _close(descriptor: int32): int32
+cdef function _write(descriptor: int32, text: string, count: uint32): int32
+cdef function _isatty(descriptor: int32): int32
+cdef function _putenv_s(name: string, value: string): int32
+cdef function nupp_core_open_file(path: string, flags: int64, mode: int64): int32
+
+-- The core streams write directly to descriptors. Flush any C streams.
+local function flush(_: any): integer
+    return fflush(nil)
+end
+
+local function windowsCalls(): {[string]: any}
+    return {
+        _dup = function(descriptor: integer): integer
+            return _dup(descriptor as int32)
+        end,
+        _dup2 = function(descriptor: integer, target: integer): integer
+            return _dup2(descriptor as int32, target as int32)
+        end,
+        _open = function(path: string, flags: integer, mode: integer): integer
+            return nupp_core_open_file(path, flags as int64, mode as int64)
+        end,
+        _close = function(descriptor: integer): integer
+            return _close(descriptor as int32)
+        end,
+        fflush = flush,
+        _write = function(descriptor: integer, text: string, count: integer): integer
+            return _write(descriptor as int32, text, count as uint32)
+        end,
+        _isatty = function(descriptor: integer): integer
+            return _isatty(descriptor as int32)
+        end,
+        _putenv_s = function(name: string, value: string): integer
+            return _putenv_s(name, value)
+        end,
+        Sleep = function(milliseconds: integer): nil
+            tasks.sleep(milliseconds)
+        end,
+    }
+end
+
+--- Returns the runner's host calls keyed by the C names it uses.
 export function calls(): {[string]: any}
+    if package.config:sub(1, 1) == "\\" then
+        return windowsCalls()
+    end
+
     return {
         getpid = function(): integer
             return getpid()
@@ -51,11 +94,7 @@ export function calls(): {[string]: any}
         close = function(descriptor: integer): integer
             return close(descriptor as int32)
         end,
-        -- The core's streams write their descriptors directly, so C's are
-        -- empty, and there is only ever all of them to flush.
-        fflush = function(_: any): integer
-            return fflush(nil)
-        end,
+        fflush = flush,
         write = function(descriptor: integer, text: string, count: integer): integer
             return write(descriptor as int32, text, count as uint64)
         end,

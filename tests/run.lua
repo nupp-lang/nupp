@@ -1004,7 +1004,9 @@ do
         -- file while the terminal waited for the first one to finish.
         local named = tonumber(rawget(_G, "__NUPP_TEST_PROGRESS_FD") or os.getenv("NUPP_TEST_PROGRESS_FD") or "")
         sharedProgressStream = named ~= nil
-        local statusFd = named and dup(named) or dup(2)
+        -- Windows worker launches pass progress on stderr. A shell descriptor
+        -- such as 9 does not carry over to the native Windows process.
+        local statusFd = dup(ffi.os == "Windows" and 2 or named or 2)
         progressFd = statusFd
 
         -- This descriptor is for one runner process, not an ambient destination
