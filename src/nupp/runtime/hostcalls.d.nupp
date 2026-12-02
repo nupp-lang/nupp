@@ -62,6 +62,9 @@ local record hostcalls
     --- chunk: the value it answers.
     start: function(entry: integer): any
 
+    -- Publish an admitted function body for an existing closure identity.
+    hotreplace: function(previous: integer, replacement: integer, captures: integer): boolean
+
     --- Executing platform, architecture or byte order, selected privately by 0, 1 or 2.
     systemtext: function(field: integer): string
 

@@ -5,7 +5,6 @@ const values = require("nupp.runtime.vm.values")
 const heap = require("nupp.runtime.vm.heap")
 const context = require("nupp.runtime.core.context")
 const catalog = require("nupp.runtime.core.guestcatalog")
-const opcodes = require("nupp.runtime.core.chunkopcodes")
 const ops = require("nupp.runtime.core.guestops")
 const scope = require("nupp.runtime.core.guestscope")
 const hash = require("nupp.runtime.core.guesthash")
@@ -16,6 +15,9 @@ const guestvalues = require("nupp.runtime.core.guestvalues")
 -- in installation order, irrespective of virtual addresses.
 export function codeIdentity(ctx: voidptr): uint64
     local c = native.loadPointer(ctx, context.CATALOG)
+    if native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRoom")) ~= 0ULL then
+        error("snapshot: hot-reloaded code has no replay recipe")
+    end
     local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
     local bytes = native.load64(c, native.fieldOffset<catalog.Catalog>("dataBytes"))
     if native.load64(
@@ -27,42 +29,6 @@ export function codeIdentity(ctx: voidptr): uint64
     local chunks = native.offset(c, native.fieldOffset<catalog.Catalog>("chunkCodeDigest"))
 
     return hash.sha256Catalog(ctx, data, bytes, chunks)
-end
-
--- A closure can be constructed only for an admitted NewClosure instruction
--- in its parent. The instruction also establishes its capture layout.
-local function allowed(c: voidptr, id: uint64, captures: uint64): boolean
-    local count = native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
-    if id >= count then
-        return false
-    end
-    local records = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records"))
-    local stride = native.sizeOf<catalog.Function>()
-    local fn = native.offset(records, native.index(id * stride))
-    local parent = native.load64(fn, native.fieldOffset<catalog.Function>("parentPlusOne"))
-    if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) ~= catalog.FUNCTION
-        or parent == 0ULL
-        or parent > count
-    then
-        return false
-    end
-    local owner = native.offset(records, native.index((parent - 1ULL) * stride))
-    local start = native.load64(owner, native.fieldOffset<catalog.Function>("code"))
-    local instructions = native.load64(owner, native.fieldOffset<catalog.Function>("instructionCount"))
-    local data = native.load64(c, native.fieldOffset<catalog.Catalog>("data"))
-    local index: uint64 = 0ULL
-    while index < instructions do
-        local pc = native.pointer(data + start + index * ops.INSTRUCTION_BYTES)
-        if native.word(native.load8(pc, 0)) == opcodes.NEW_CLOSURE
-            and native.word(native.load8(pc, 3)) == captures
-            and native.load64(pc, 8) == id
-        then
-            return true
-        end
-        index = index + 1ULL
-    end
-
-    return false
 end
 
 export function functionId(ctx: voidptr, value: uint64): uint64
@@ -82,10 +48,11 @@ export function functionId(ctx: voidptr, value: uint64): uint64
         error("snapshot: expected a core closure")
     end
     local id = target - 1ULL
-    if not allowed(
+    if not catalog.closureLayout(
         native.loadPointer(ctx, context.CATALOG),
         id,
-        native.load64(header, native.fieldOffset<heap.Header>("auxLen")) - 1ULL
+        native.load64(header, native.fieldOffset<heap.Header>("auxLen")) - 1ULL,
+        false
     ) then
         error("snapshot: closure is not in the loaded program")
     end
@@ -128,7 +95,7 @@ export function newObject(ctx: voidptr, target: uint64, size: uint64): uint64
             error("snapshot: invalid cell size")
         end
         kind, marker, length = heap.KIND_CELL, 1ULL, 1ULL
-    elseif not allowed(native.loadPointer(ctx, context.CATALOG), id, count) then
+    elseif not catalog.closureLayout(native.loadPointer(ctx, context.CATALOG), id, count, false) then
         error("snapshot: invalid closure target or captures")
     end
     local header = scope.allocate(ctx, kind, length)

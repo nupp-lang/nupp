@@ -53,6 +53,84 @@ export const result = function(operation: integer, value: any, ...: any): any
         hostcalls.argerror(1, "probe", "kept", 0)
     elseif operation == 13 then
         return string.rep(value, 2)
+    elseif operation == 14 then
+        local before, after, third: integer = 10, 1000, 2000
+
+        local function original(edit: any): integer
+            before = (before + 1) as integer
+            if edit then
+                edit()
+            end
+
+            return (before + 7) as integer
+        end
+
+        local function replacement(edit: any): integer
+            after = (after + 10) as integer
+            if edit then
+                edit()
+            end
+
+            return (after + 70) as integer
+        end
+
+        local function later(edit: any): integer
+            third = (third + 100) as integer
+            if edit then
+                edit()
+            end
+
+            return (third + 700) as integer
+        end
+
+        local function wrongCapture(edit: any): integer
+            if edit then
+                edit()
+            end
+            return (before + after) as integer
+        end
+
+        local function wrongArity(edit: any, extra: any): integer
+            if edit then
+                edit()
+            end
+            if extra then
+                extra()
+            end
+
+            return before as integer
+        end
+
+        local first = assert(hostcalls.snapshotfunctionid(original))
+        local second = assert(hostcalls.snapshotfunctionid(replacement))
+        local nextId = assert(hostcalls.snapshotfunctionid(later))
+        local captures = assert(hostcalls.snapshotfunctionid(wrongCapture))
+        local arity = assert(hostcalls.snapshotfunctionid(wrongArity))
+        assert(not hostcalls.hotreplace(first, captures, 1))
+        assert(not hostcalls.hotreplace(first, arity, 1))
+        assert(not hostcalls.hotreplace(first, first, 1))
+        assert(not hostcalls.hotreplace(first, 0xffff, 1))
+        local pending = coroutine.create(original)
+
+        local function call(f: any, edit: any): integer
+            return f(edit) as integer
+        end
+
+        assert(call(original, nil) == 18)
+        assert(
+            call(original, function(): nil
+                assert(hostcalls.hotreplace(first, second, 1))
+                assert(call(original, nil) == 92)
+            end) == 29
+        )
+        assert(hostcalls.snapshotfunctionid(original) == first)
+        local ok, resumed = coroutine.resume(pending, false)
+        assert(ok and resumed == 102)
+        assert(call(replacement, nil) == 1080)
+        assert(hostcalls.hotreplace(second, nextId, 1))
+        assert(call(original, nil) == 832 and call(replacement, nil) == 1810)
+        assert(hostcalls.snapshotfunctionid(replacement) == second)
+        return true
     end
 
     return number(7)

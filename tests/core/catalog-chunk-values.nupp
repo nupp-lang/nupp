@@ -14,8 +14,11 @@ local function check(bit: integer, ok: boolean): nil
 end
 
 local function cites(message: any, line: integer, detail: string): boolean
-    local source = assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/tests/core/catalog-chunk-value-source.nupp"
+    local source = assert(
+        os.getenv("NUPP_COMPILER_ROOT")
+    ) .. "/build/core-guest-programs/source/nupp/core/catalogchunkvaluesource.nupp"
     local shown = #source <= 59 and source or "..." .. source:sub(#source - 55)
+
     return message == shown .. ":" .. tostring(line) .. ": " .. detail
 end
 
@@ -119,5 +122,6 @@ check(
     and tostring(invalidReason):find("bad binary format", 1, true) ~= nil
 )
 check(11, run(0) == 8)
+assert(run(14) == true)
 
 export const result = score

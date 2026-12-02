@@ -7,3 +7,4 @@ export const MODULE_INSTALL: uint64 = 205ULL
 export const MODULE_START: uint64 = 206ULL
 export const WORKER_CANCELLATION: uint64 = 236ULL
 export const INSTRUCTION_BUDGET: uint64 = 243ULL
+export const HOT_REPLACE: uint64 = 253ULL

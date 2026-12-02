@@ -1,5 +1,7 @@
 module nupp.runtime.core.threads
 
+const reload = require("nupp.runtime.core.guestreload")
+
 -- Coroutines on the core. A thread is a KIND_THREAD heap object whose body
 -- holds a frame State of its own, and a stack of frames in chunks
 -- (`stacks`) that starts at a page or so when it first runs and grows as
@@ -581,8 +583,8 @@ end
 local function start(ctx: voidptr, thread: uint64, t: voidptr, args: uint64): uint64
     @unsafe do
         local fn = native.load64(t, native.fieldOffset<Thread>("body"))
-        local id = target(fn) - 1ULL
         local c = native.loadPointer(ctx, context.CATALOG)
+        local id = reload.body(c, target(fn) - 1ULL)
         if id >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
             return 0ULL
         end

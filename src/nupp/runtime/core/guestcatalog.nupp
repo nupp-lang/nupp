@@ -3,6 +3,9 @@ module nupp.runtime.core.guestcatalog
 const native = require("nupp.runtime.vm.intrinsics")
 const frames = require("nupp.runtime.core.frames")
 const values = require("nupp.runtime.vm.values")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
+
+const INSTRUCTION_BYTES: uint64 = 16ULL
 
 -- This is the bounded executable artifact produced from the complete checked
 -- graph catalog. The caller retains its immutable mapping. Validation here
@@ -183,6 +186,9 @@ export struct Catalog
     regionEnd: uint64
     -- The ordered digest of the original, unrelocated loaded chunks.
     chunkCodeDigest: ChunkCodeDigest
+    -- Optional, per-function reload routing. Existing frame rows stay fixed.
+    reloadRows: uint64
+    reloadRoom: uint64
 end
 
 export const BOOLEAN: uint64 = 1ULL
@@ -520,11 +526,11 @@ local function valid(data: voidptr, bytes: uint64): uint64
         end
         cursor = cursor + constants * 8ULL
         if native.load64(fn, native.fieldOffset<Function>("code")) ~= cursor
-            or contains(bytes, cursor, size, 16ULL) == 0ULL
+            or contains(bytes, cursor, size, INSTRUCTION_BYTES) == 0ULL
         then
             return 0ULL
         end
-        cursor = cursor + size * 16ULL
+        cursor = cursor + size * INSTRUCTION_BYTES
         local lines = native.load64(fn, native.fieldOffset<Function>("lines"))
         if lines ~= 0ULL
             and (
@@ -839,4 +845,42 @@ end
 
 export function validate(data: voidptr, bytes: uint64): uint64
     return valid(data, bytes)
+end
+
+-- A snapshot needs one admitted construction of its closure. Replacement
+-- needs every existing closure of the function to have that layout.
+export function closureLayout(c: voidptr, id: uint64, captures: uint64, uniform: boolean): boolean
+    local count = native.load64(c, native.fieldOffset<Catalog>("count"))
+    if id >= count then
+        return false
+    end
+    local records = native.loadPointer(c, native.fieldOffset<Catalog>("records"))
+    local stride = native.sizeOf<Function>()
+    local fn = native.offset(records, native.index(id * stride))
+    local parent = native.load64(fn, native.fieldOffset<Function>("parentPlusOne"))
+    if native.load64(fn, native.fieldOffset<Function>("kind")) ~= FUNCTION or parent == 0ULL or parent > count then
+        return false
+    end
+    local owner = native.offset(records, native.index((parent - 1ULL) * stride))
+    local start = native.load64(owner, native.fieldOffset<Function>("code"))
+    local instructions = native.load64(owner, native.fieldOffset<Function>("instructionCount"))
+    local data = native.load64(c, native.fieldOffset<Catalog>("data"))
+    local index: uint64 = 0ULL
+    local found = false
+    while index < instructions do
+        local pc = native.pointer(data + start + index * INSTRUCTION_BYTES)
+        if native.word(native.load8(pc, 0)) == opcodes.NEW_CLOSURE and native.load64(pc, 8) == id then
+            if native.word(native.load8(pc, 3)) == captures then
+                if not uniform then
+                    return true
+                end
+                found = true
+            elseif uniform then
+                return false
+            end
+        end
+        index = index + 1ULL
+    end
+
+    return found
 end

@@ -17,6 +17,7 @@ const librarytexts = require("nupp.runtime.core.librarytexts")
 const report = require("nupp.runtime.core.guestreport")
 const tables = require("nupp.runtime.core.coretables")
 const guestvalues = require("nupp.runtime.core.guestvalues")
+const reload = require("nupp.runtime.core.guestreload")
 
 export const INVALID: uint64 = 4ULL
 export const RESOURCE: uint64 = 5ULL
@@ -389,10 +390,17 @@ local function admit(
     else
         resolved = instances.resolve(native.loadPointer(ctx, context.REGISTRY), targets, callee)
     end
-    if resolved == 0ULL or not dynamic and resolved - 1ULL ~= hint or resolved > count then
+    if resolved == 0ULL or resolved > count then
         return 0ULL
     end
     local actual = resolved - 1ULL
+    if not dynamic and actual ~= hint then
+        if not heaped or reload.identity(c, actual) ~= reload.identity(c, hint) then
+            return 0ULL
+        end
+        -- The static site's contract names the signature of its own version.
+        actual = hint
+    end
     local target = native.offset(
         native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records")),
         native.index(actual * native.sizeOf<catalog.Function>())
@@ -427,7 +435,7 @@ local function admit(
         return 0ULL
     end
 
-    return resolved
+    return reload.body(c, actual) + 1ULL
 end
 
 -- Where a call at `pc` is kept in the scope's call cache, or 0 when there
@@ -441,6 +449,26 @@ local function cachedCall(ctx: voidptr, pc: voidptr): uint64
     local slot = (native.address(pc) >> INSTRUCTION_SHIFT) & (guestscope.CALL_SLOTS - 1ULL)
 
     return calls + slot * guestscope.CALL_BYTES
+end
+
+-- Call at a guest safe point. Cached plans describe the body current when
+-- they were cached. Active frames retain their own original plan and PC.
+export function replaceBody(ctx: voidptr, previous: uint64, replacement: uint64, captures: uint64): boolean
+    local c = native.loadPointer(ctx, context.CATALOG)
+    if not reload.replace(c, previous, replacement, captures) then
+        return false
+    end
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    local calls = native.load64(services, native.fieldOffset<guestscope.Services>("calls"))
+    if calls ~= 0ULL then
+        local i: uint64 = 0ULL
+        while i < guestscope.CALL_SLOTS do
+            native.store64(native.pointer(calls + i * guestscope.CALL_BYTES), CALL_PC, 0ULL)
+            i = i + 1ULL
+        end
+    end
+
+    return true
 end
 
 -- Prepares the frame of a call at `pc`, or answers 0 when it is refused.
@@ -806,7 +834,7 @@ export function metaPrepare(
         fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
         return 0ULL
     end
-    local actual = resolved - 1ULL
+    local actual = reload.body(c, resolved - 1ULL)
     local target = native.offset(
         native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records")),
         native.index(actual * native.sizeOf<catalog.Function>())

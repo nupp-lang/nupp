@@ -1,5 +1,7 @@
 module nupp.runtime.core.guestdebug
 
+const reload = require("nupp.runtime.core.guestreload")
+
 -- Lua's debug.getinfo on the core: the DEBUG group's operations
 -- (librarylayouts DEBUG_FIRST to DEBUG_LAST), which the DEBUG_INFO call
 -- takes first (nupp.runtime.debugcalls), each one field of a target. A target
@@ -305,7 +307,7 @@ export function info(ctx: voidptr, op: uint64, target: uint64): uint64
         if fn == 0ULL then
             return values.NIL
         end
-        fn = fn - 1ULL
+        fn = reload.body(native.loadPointer(ctx, context.CATALOG), fn - 1ULL)
     end
     local record = runs(ctx, at, fn)
     if op == librarylayouts.DEBUG_WHAT then

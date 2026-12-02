@@ -762,6 +762,7 @@ local coreLibrary: {[string]: boolean} = {
     ["hostcalls.snapshotstepthread"] = true,
     ["hostcalls.workercancellation"] = true,
     ["hostcalls.instructionbudget"] = true,
+    ["hostcalls.hotreplace"] = true,
     ["hostcalls.collector"] = true,
     ["hostcalls.stringmeta"] = true,
     ["hostcalls.gmatchstate"] = true,
