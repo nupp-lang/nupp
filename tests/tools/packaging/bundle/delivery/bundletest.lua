@@ -1,4 +1,5 @@
 local fixture = require("helpers.bundlefixture")
+local fs = require("nupp.compiler.fs")
 local NUPP = fixture.NUPP
 local tempProject = fixture.tempProject
 local readFile = fixture.readFile
@@ -27,11 +28,9 @@ local function programBytes(dir)
     end
     local parts = {binary}
     local package = dir .. BUILT .. ".core"
-    local listing = io.popen("find '" .. package .. "' -type f 2>/dev/null | sort")
-    for path in listing:lines() do
-        parts[#parts + 1] = readFile(path) or ""
+    for _, path in ipairs(fs.listFiles(package)) do
+        parts[#parts + 1] = assert(readFile(path), "cannot read packaged file " .. path)
     end
-    listing:close()
 
     return table.concat(parts, "\0")
 end
