@@ -123,7 +123,13 @@ local function benchmarkProgram(name)
         for _, path in ipairs(sources) do
             parts[#parts + 1] = path .. "\0" .. digest(read(path))
         end
-        for _, variable in ipairs({"NUPP_VM_BINARY", "NUPP_VM_CLI_IMAGE", "NUPP_NATIVE_LIBRARY"}) do
+        for _, variable in ipairs({
+            "NUPP_VM_BINARY",
+            "NUPP_VM_CLI_IMAGE",
+            "NUPP_NATIVE_LIBRARY",
+            "NUPP_CORE_RUNTIME",
+            "NUPP_CORE_COMPILER",
+        }) do
             local path = os.getenv(variable)
             if path and path ~= "" then
                 parts[#parts + 1] = digest(read(path))
@@ -157,35 +163,46 @@ local function benchmarkProgram(name)
         file = assert(io.open(directory .. "/nupp.lua", "wb"))
         file:write(("return {include = {\"src\", %q}}\n"):format(NUPP_SRC))
         file:close()
-        -- The native core has no image to load: each child runs the source,
-        -- which `nupp run` compiles once into its build cache.
-        if rawget(_G, "__nupp_load_image") == nil then
-            return "src/" .. name .. ".nupp"
-        end
-        -- Compile one image for this fixture and execute it in every real child
-        -- process.
+        local fs = require("nupp.compiler.fs")
         local path = directory .. "/src/" .. name .. ".nupp"
         local env = require("nupp.compiler.project.env").new(directory)
-        local diagnostics = {}
-        local image = require("nupp.tools.cli.compile").image(path, env, name, diagnostics)
-        for _, diagnostic in ipairs(diagnostics) do
-            assert(not require("nupp.compiler.diagnostics").isFatal(diagnostic), tostring(diagnostic.msg))
+        local bytes, execute
+        if rawget(_G, "__nupp_load_image") == nil then
+            local compiler = require("nupp.compiler.vm.corechunk")
+            local previous = compiler.environmentInUse()
+            compiler.useEnvironment(env)
+            local ok, chunk, problem = pcall(compiler.compileProgram, source, path, "@" .. path, "main", true)
+            compiler.useEnvironment(previous)
+            assert(ok, chunk)
+            bytes = assert(chunk, problem)
+            execute = [[
+local _, problem = load(bytes, "@" .. path, "b")
+assert(problem == nil, problem)
+]]
+        else
+            local diagnostics = {}
+            local image = require("nupp.tools.cli.compile").image(path, env, name, diagnostics)
+            for _, diagnostic in ipairs(diagnostics) do
+                assert(not require("nupp.compiler.diagnostics").isFatal(diagnostic), tostring(diagnostic.msg))
+            end
+            bytes = assert(image, "shared benchmark image was not emitted")
+            execute = "assert(__nupp_load_image(bytes))()\n"
         end
-        assert(image, "shared benchmark image was not emitted")
-        file = assert(io.open(directory .. "/out/benchmark.image", "wb"))
-        file:write(image)
-        file:close()
-        file = assert(io.open(directory .. "/out/benchmark.lua", "wb"))
-        file:write(
-            [[local source = debug.getinfo(1, "S").source:gsub("\\", "/")
-        local root = assert(source:match("^@(.*)/[^/]+$"))
-        local file = assert(io.open(root .. "/benchmark.image", "rb"))
-        local image = file:read("*a")
-        file:close()
-        assert(__nupp_load_image(image))()
-        ]]
+
+        assert(fs.writeFile(directory .. "/out/benchmark.bin", bytes))
+        assert(
+            fs.writeFile(
+                directory .. "/out/benchmark.lua",
+                [[
+local source = debug.getinfo(1, "S").source:gsub("\\", "/")
+local path = assert(source:match("^@(.*)/[^/]+$")) .. "/benchmark.bin"
+local file = assert(io.open(path, "rb"))
+local bytes = file:read("*a")
+file:close()
+]]
+                .. execute
+            )
         )
-        file:close()
 
         return "out/benchmark.lua"
     end)
