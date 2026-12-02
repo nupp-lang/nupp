@@ -57,14 +57,14 @@ export function open(path: string, compiler: any): (any, {any}?)
     local entryPath = fs.absolute(path)
     local previousEnv = compiler.environmentInUse()
     compiler.useEnvironment(session.inc.env)
-    session.lowerChunk = function(source: string, module: string): (any, string?)
+    session.lowerChunk = function(source: string, module: string, pin: (function(any): nil)?): (any, string?)
         local text, problem = fs.readFile(source)
         if text == nil then
             return nil, tostring(problem)
         end
         local entry = source == entryPath
 
-        return compiler.compileWatched(text, source, "@" .. source, entry and "main" or module, entry)
+        return compiler.compileWatched(text, source, "@" .. source, entry and "main" or module, entry, pin)
     end
     local initial = session:initial({entryPath})
     if initial.kind ~= "initial" then

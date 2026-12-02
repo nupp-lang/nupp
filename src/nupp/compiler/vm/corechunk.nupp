@@ -440,7 +440,8 @@ export function describeModule(
     source: string?,
     named: string?,
     commandLine: boolean?,
-    stableCaptures: boolean?
+    stableCaptures: boolean?,
+    pinLibraries: (function(any): nil)?
 ): (any, string?)
     local path = string.sub(display, -#NUPP_SUFFIX) == NUPP_SUFFIX and display or display .. NUPP_SUFFIX
     -- The environment is declared where the module statement ends, on its
@@ -532,6 +533,9 @@ export function describeModule(
             return nil, positioned(display, diagnostic.line, diagnostic.msg)
         end
     end
+    if pinLibraries ~= nil then
+        pinLibraries(tree.root)
+    end
     requiresThroughEnvironment(tree.root, path)
     local catalog = program.describe(
         {{name = name, path = path, chunkname = source or "@" .. display, parsed = tree, diagnostics = diagnostics}},
@@ -603,11 +607,12 @@ export function compileWatched(
     display: string,
     source: string?,
     name: string?,
-    commandLine: boolean?
+    commandLine: boolean?,
+    pinLibraries: (function(any): nil)?
 ): (any, string?)
     return compiled(
         function(programText: string, programDisplay: string, programSource: string?): (any, string?)
-            return describeModule(programText, programDisplay, programSource, name, commandLine, true)
+            return describeModule(programText, programDisplay, programSource, name, commandLine, true, pinLibraries)
         end,
         text,
         display,

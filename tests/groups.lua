@@ -991,13 +991,6 @@ runnertest/workerJobsRefillTheCanonicalArgvBetweenRuns
 )
 requires(
     "vm",
-    "mapped native library reloads in the VM CLI",
-    [[
-hotreloadtest/cliWatchRequiresRestartForMappedNativeReplacement
-]]
-)
-requires(
-    "vm",
     "the VM's buffer state fields (`_native`, `_data`) read from Lua; the core's buffer state is a record without them",
     [[
 stdlibtest/closedBufferReleasesItsAllocationWhileMetadataSurvives
