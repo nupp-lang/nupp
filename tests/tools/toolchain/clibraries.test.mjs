@@ -186,11 +186,17 @@ test('a launcher environment is not a build input', {skip: process.platform === 
   const f = fixture(t);
   // An Apple host, as Xcode's python3 runs a child there: it names the SDK
   // xcrun selects anyway and adds /usr/local search paths.
+  const sdk = shellPath(path.join(f.directory, 'sdk/MacOSX.sdk'));
   f.write('sdk/MacOSX.sdk/SDKSettings.json', '{}\n');
   f.write('tools/uname', '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) exit 1 ;; esac\n', 0o755);
   f.write('tools/xcrun', `#!/bin/sh
+if [ "$1" = --sdk ]; then
+  [ "$2" = macosx ] || exit 1
+  shift 2
+fi
 case "$1" in
-  --show-sdk-path) echo '${shellPath(path.join(f.directory, 'sdk/MacOSX.sdk'))}' ;;
+  --find) [ "$2" = clang ] && echo '${f.env.NUPP_CC}' ;;
+  --show-sdk-path) echo '${sdk}' ;;
   --show-sdk-version) echo 1.0 ;;
   *) exit 1 ;;
 esac
@@ -199,15 +205,16 @@ esac
   f.write('tools/otool', '#!/bin/sh\necho "$2:"\n', 0o755);
   const tool = fs.readFileSync(path.join(f.directory, 'tools/cmake'), 'utf8');
   f.write('tools/cmake', tool.replace('echo "$*" >> "$TEST_BUILD_CALLS"',
-    'echo "$* CPATH=${CPATH:-} LIBRARY_PATH=${LIBRARY_PATH:-}" >> "$TEST_BUILD_CALLS"')
+    'echo "$* CPATH=${CPATH:-} LIBRARY_PATH=${LIBRARY_PATH:-} SDKROOT=$SDKROOT MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET" >> "$TEST_BUILD_CALLS"')
     .replace('> "$install/lib/libz.so"', '> "$install/lib/libz.dylib"'), 0o755);
-  const apple = {NUPP_NATIVE_TARGET: 'aarch64-apple-darwin'};
+  const apple = {NUPP_NATIVE_TARGET: 'aarch64-apple-darwin', NUPP_CC: '', SDKROOT: '', MACOSX_DEPLOYMENT_TARGET: ''};
   const prefix = f.success(f.run(apple));
-  const launched = f.success(f.run({...apple, SDKROOT: shellPath(path.join(f.directory, 'sdk/MacOSX.sdk')),
+  const launched = f.success(f.run({...apple, NUPP_CC: f.env.NUPP_CC, SDKROOT: sdk, MACOSX_DEPLOYMENT_TARGET: '11.0',
     CPATH: '/usr/local/include', LIBRARY_PATH: '/usr/local/lib'}));
   assert.equal(launched, prefix, 'the same pin provisioned under a launcher took another key');
   const calls = fs.readFileSync(f.env.TEST_BUILD_CALLS, 'utf8');
   assert.doesNotMatch(calls, /CPATH=\/usr\/local/);
+  assert.ok(calls.includes(`SDKROOT=${sdk} MACOSX_DEPLOYMENT_TARGET=11.0`));
   f.write('sdk/Other.sdk/SDKSettings.json', '{}\n');
   assert.notEqual(f.success(f.run({...apple, SDKROOT: shellPath(path.join(f.directory, 'sdk/Other.sdk'))})), prefix,
     'another SDK is another build');
