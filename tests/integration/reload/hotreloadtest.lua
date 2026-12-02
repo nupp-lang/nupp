@@ -32,6 +32,52 @@ assert(generation >= 0 and kind ~= "")
     testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
 end
 
+function M.nativeManifestKeepsLexicalCaptureSlotsAcrossBodyEdits()
+    local compiler = require("nupp.compiler.vm.corechunk")
+
+    local function compile(expression, before)
+        local text = [[
+module watched
+local left: integer = 3
+local right: integer = 7
+export function outer(): integer
+    %s
+    local function inner(): integer
+        return %s
+    end
+    return inner()
+end
+export function sibling(): integer
+    return 40
+end
+]]
+        local built, problem = compiler.compileWatched(text:format(before, expression), "watched.nupp")
+        assert(built, problem)
+        local functions = {}
+        for _, fn in ipairs(built.manifest.functions) do
+            functions[fn.key] = fn
+        end
+
+        return functions
+    end
+
+    local original = compile("(left - right) as integer", "")
+    local edited = compile("(right - left) as integer", "local added = function(): integer return 1 end")
+    for _, key in ipairs({"outer", "outer/inner"}) do
+        local a, b = original[key], edited[key]
+        testAssert.eq(#a.captures, 2, key)
+        testAssert.eq(#b.captures, 2, key)
+        for slot, capture in ipairs(a.captures) do
+            testAssert.eq(b.captures[slot], capture, key .. " capture slot")
+        end
+        testAssert.eq(b.signature, a.signature, key .. " call signature")
+    end
+    assert(edited["outer/inner"].implementation ~= original["outer/inner"].implementation)
+    assert(edited.sibling.index ~= original.sibling.index)
+    testAssert.eq(edited.sibling.implementation, original.sibling.implementation, "unchanged sibling")
+    testAssert.eq(edited[""].implementation, original[""].implementation, "unchanged initializer")
+end
+
 local function temporaryProject(files)
     local dir = os.tmpname()
     os.remove(dir)

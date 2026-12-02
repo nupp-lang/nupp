@@ -20,6 +20,7 @@ local graphcalls = require("nupp.compiler.vm.graphcalls")
 local tagged = require("nupp.compiler.vm.taggedprofile")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local writer = require("nupp.compiler.vm.coreartifact")
+local watchmanifest = require("nupp.compiler.vm.corewatchmanifest")
 local lexer = require("nupp.compiler.syntax.lexer")
 local recordcallables = require("nupp.compiler.vm.recordcallables")
 local recordruntime = require("nupp.runtime.provider.corerecord")
@@ -438,7 +439,8 @@ export function describeModule(
     display: string,
     source: string?,
     named: string?,
-    commandLine: boolean?
+    commandLine: boolean?,
+    stableCaptures: boolean?
 ): (any, string?)
     local path = string.sub(display, -#NUPP_SUFFIX) == NUPP_SUFFIX and display or display .. NUPP_SUFFIX
     -- The environment is declared where the module statement ends, on its
@@ -541,6 +543,7 @@ export function describeModule(
             builtins = BUILTINS,
             recordFactory = factory,
             arguments = arguments,
+            stableCaptures = stableCaptures,
         }
     )
 
@@ -568,10 +571,22 @@ local function described(
 end
 
 -- The binary chunk of the source `describer` reads, or nil and a message.
-local function compiled(describer: Describer, text: string, display: string, source: string?): (string?, string?)
-    local ok, result, problem = pcall(function(): (string?, string?)
+local function compiled(
+    describer: Describer,
+    text: string,
+    display: string,
+    source: string?,
+    watched: boolean?
+): (any, string?)
+    local ok, result, problem = pcall(function(): (any, string?)
         return described(describer, text, display, source, function(catalog: any): any
-            return writer.chunk(executable.fromChecked(program.compile(catalog, tagged.forVersion(VERSION)), VERSION))
+            local code = executable.fromChecked(program.compile(catalog, tagged.forVersion(VERSION)), VERSION)
+            local bytes = writer.chunk(code)
+            if watched then
+                return {code = bytes, manifest = watchmanifest.describe(catalog, code)}
+            end
+
+            return bytes
         end)
     end)
     if not ok then
@@ -579,6 +594,26 @@ local function compiled(describer: Describer, text: string, display: string, sou
     end
 
     return result, problem
+end
+
+-- Compile a module with the stable closure slots and definition keys needed
+-- to compare a later edit with the generation already in memory.
+export function compileWatched(
+    text: string,
+    display: string,
+    source: string?,
+    name: string?,
+    commandLine: boolean?
+): (any, string?)
+    return compiled(
+        function(programText: string, programDisplay: string, programSource: string?): (any, string?)
+            return describeModule(programText, programDisplay, programSource, name, commandLine, true)
+        end,
+        text,
+        display,
+        source,
+        true
+    )
 end
 
 --- Compile Lua source `text` to a binary chunk. `display` is the name its

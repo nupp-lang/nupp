@@ -43,7 +43,7 @@ end
 -- Each owner's definition key: its name, its record's for a method, under its
 -- lexical parent's key, and an ordinal when names repeat within the module.
 -- A key names a function across builds without the ids discovery gives it.
-local function keys(p: any): {[any]: string}
+export function definitionKeys(p: any): {[any]: string}
     local result: {[any]: string} = {}
     -- How many owners of a module had each key so far, by module and key.
     local seen: {[string]: integer} = {}
@@ -100,7 +100,7 @@ export function program(p: any, profile: any): any
         profile = profile,
         admission = contracts.admit(p, VERSION, #p.modules),
         owners = owners,
-        keys = keys(p),
+        keys = definitionKeys(p),
         -- By module name, its initializer's result kind once known.
         results = {},
         -- The names of the program's modules.

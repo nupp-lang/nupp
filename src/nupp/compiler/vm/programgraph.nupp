@@ -3104,6 +3104,25 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             item.storage = p.bindings[item.binding + 1].storage
         end
     end
+    if options ~= nil and options.stableCaptures == true then
+        -- A new use inside a watched body must keep its existing closure
+        -- slots. Sort by lexical declaration before lowering the closures.
+        for _, owner in ipairs(p.owners) do
+            table.sort(owner.captures, function(left: any, right: any): boolean
+                return left.binding < right.binding
+            end)
+            for slot, item in ipairs(owner.captures) do
+                item.id = slot - 1
+            end
+        end
+        for _, owner in ipairs(p.owners) do
+            for _, item in ipairs(owner.captures) do
+                if item.sourceKind == "capture" then
+                    item.source = p.owners[item.sourceOwner + 1].captureByDefinition[item.definition].id
+                end
+            end
+        end
+    end
     verify(p)
 
     return p

@@ -1,0 +1,101 @@
+module nupp.compiler.vm.corewatchmanifest
+
+const bytecode = require("nupp.compiler.vm.corebytecode")
+const contracts = require("nupp.compiler.vm.coregraphcontracts")
+const piece = require("nupp.compiler.vm.corepiece")
+const codec = require("nupp.compiler.project.plaincodec")
+const hash = require("nupp.compiler.hash")
+
+-- Function operands name definitions before hashing. Locations and numeric
+-- ids can move when a different body gains another nested definition.
+local function implementation(fn: any, keys: {string}, operands: any, recipes: {[string]: any}): string
+    local instructions: {any} = {}
+    for index, instruction in ipairs(fn.instructions) do
+        local name = instruction[1] as string
+        local recipe = recipes[name]
+        if recipe == nil then
+            recipe = bytecode.describe(name)
+            recipes[name] = recipe
+        end
+        local relocation = operands[recipe.id]
+        if relocation == nil then
+            instructions[index] = instruction
+        else
+            local normalized: {any} = {name}
+            for column, field in ipairs(recipe.fields) do
+                local value = instruction[column + 1]
+                if field.offset == relocation.offset and field.bytes == relocation.bytes then
+                    value = keys[(value + 1) as integer] or value
+                end
+                normalized[column + 1] = value
+            end
+            instructions[index] = normalized
+        end
+    end
+
+    return hash.digest(codec.encode({instructions, fn.constants}, true))
+end
+
+-- A binding key distinguishes shadowed declarations even when they share a
+-- name and an enclosing function. It also survives line-only edits.
+local function bindingKeys(catalog: any, keys: {string}): {string}
+    local result: {string} = {}
+    local seen: {[string]: integer} = {}
+    for index, binding in ipairs(catalog.bindings) do
+        local name = keys[(binding.owner + 1) as integer] .. "\0" .. binding.token.text
+        local ordinal = ((seen[name] or 0) + 1) as integer
+        seen[name] = ordinal
+        result[index] = name .. "\0" .. tostring(ordinal)
+    end
+
+    return result
+end
+
+-- A manifest names the local owners of one admitted chunk and the physical
+-- and lexical layouts checked before another chunk can supply their bodies.
+export function describe(catalog: any, code: any): any
+    local module = assert(catalog.modules[1])
+    assert(#catalog.modules == 1, "a watched chunk carries one module")
+    local keys: {string} = {}
+    local definitions = piece.definitionKeys(catalog)
+    for index, owner in ipairs(catalog.owners) do
+        keys[index] = assert(definitions[owner])
+    end
+    local bindings = bindingKeys(catalog, keys)
+    local operands = bytecode.functionOperands()
+    local recipes: {[string]: any} = {}
+    local functions: {any} = {}
+    for index, owner in ipairs(catalog.owners) do
+        local physical = code.semantic.catalog[index]
+        local signature = code.semantic.signatures[physical.signature + 1]
+        local captures: {string} = {}
+        for slot, capture in ipairs(owner.captures) do
+            captures[
+                slot
+            ] = codec.encode(
+                {
+                    bindings[(capture.binding + 1) as integer],
+                    capture.mode,
+                    capture.storage,
+                    capture.sourceKind,
+                    capture.recursive
+                },
+                true
+            )
+        end
+        functions[
+            index
+        ] = {
+            index = owner.id,
+            key = keys[index],
+            name = owner.name,
+            chunk = owner.id == code.entry,
+            declaration = owner.parent == code.entry,
+            signature = contracts.signatureKey(signature) .. ":" .. tostring(physical.effect),
+            captures = captures,
+            implementation = implementation(code.functions[index], keys, operands, recipes)
+        }
+    end
+
+    return {module = module.name, path = module.path, entry = code.entry, functions = functions}
+end
