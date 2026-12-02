@@ -1085,44 +1085,20 @@ void nupp_uv_preserve_file (uint64_t descriptor) {
 
 #ifdef _WIN32
 
-/* The pool import transports the flags already issued by hostfiles.nupp.
- * Translate its Darwin values before passing them to the Windows libuv ABI. */
+/* The guest takes these flags from nuppwinopenmodes. libuv uses the
+ * same CRT values and opens a noninheritable handle itself. */
 static int file_open_flags (uint32_t flags) {
   enum {
-    ACCESS = 0x3,
-    APPEND = 0x8,
-    CREATE = 0x200,
-    TRUNCATE = 0x400,
-    EXCLUSIVE = 0x800,
-    CLOSE_ON_EXEC = 0x1000000
+    ACCESS = _O_WRONLY | _O_RDWR,
+    SUPPORTED =
+        ACCESS | _O_APPEND | _O_CREAT | _O_TRUNC | _O_EXCL | _O_NOINHERIT
   };
 
-  if ((flags &
-       ~(ACCESS | APPEND | CREATE | TRUNCATE | EXCLUSIVE | CLOSE_ON_EXEC)) ||
-      (flags & ACCESS) == ACCESS) {
+  if ((flags & ~(uint32_t)SUPPORTED) || (flags & ACCESS) == ACCESS) {
     return -ENOTSUP;
   }
 
-  static const int access[] = {UV_FS_O_RDONLY, UV_FS_O_WRONLY, UV_FS_O_RDWR};
-  int result = access[flags & ACCESS] | _O_BINARY;
-
-  if (flags & APPEND) {
-    result |= UV_FS_O_APPEND;
-  }
-
-  if (flags & CREATE) {
-    result |= UV_FS_O_CREAT;
-  }
-
-  if (flags & TRUNCATE) {
-    result |= UV_FS_O_TRUNC;
-  }
-
-  if (flags & EXCLUSIVE) {
-    result |= UV_FS_O_EXCL;
-  }
-
-  return result;
+  return (int)(flags & (SUPPORTED & ~_O_NOINHERIT)) | _O_BINARY;
 }
 
 #endif

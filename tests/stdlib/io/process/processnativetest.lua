@@ -340,11 +340,13 @@ function M.defaultOutputWritesFlushesAndClosesAProcess()
     -- Windows' "w" translates text, so the line reaches a POSIX shell with its
     -- CR: cmd's findstr reads it as Windows text, as in the case above.
     local windows = package.config:sub(1, 1) == "\\"
-    local child = assert(public.popen(
-        windows and platformCommand("findstr /x output42 > NUL")
+    local child = assert(
+        public.popen(
+            windows and platformCommand("findstr /x output42 > NUL")
             or shell('IFS= read -r line; test "$line" = output42'),
-        "w"
-    ))
+            "w"
+        )
+    )
     local previous = io.output()
     local result
     local ok, reason = pcall(function()
@@ -463,7 +465,7 @@ end
 function M.luaFileIterationParksUnderASuspensionHandler()
     local public = ready()
     local host = require("coroutine.host")
-    local child = assert(public.popen(shell("sleep 0.1; printf 'first\nsecond\n'")))
+    local child
     local parked = 0
     local installation = host.install({
         park = function(_self, waiting)
@@ -475,13 +477,18 @@ function M.luaFileIterationParksUnderASuspensionHandler()
     })
     local lines = {}
     local ok, reason = pcall(function()
+        -- Opening the null device here also goes through the reactor.
+        child = assert(public.popen(shell("sleep 0.1; printf 'first\nsecond\n'"), {stdin = "null"}))
+        parked = 0
         for line in child:lines() do
             lines[#lines + 1] = line
         end
     end)
     installation:close()
     if not ok then
-        child:_drop()
+        if child then
+            child:_drop()
+        end
         error(reason, 0)
     end
     assert(parked > 0, "a step waiting for output parks")
