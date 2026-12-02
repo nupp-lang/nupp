@@ -891,6 +891,42 @@ int32_t nuppwinremove (const char *path) {
   return result;
 }
 
+/* Replace a name while existing readers keep their handle to the old file. */
+static BOOL renameopenfile (const wchar_t *source, const wchar_t *target) {
+  size_t length = wcslen(target) + 1;
+
+  if (length > (MAXDWORD - sizeof(FILE_RENAME_INFO)) / sizeof(*target)) {
+    return FALSE;
+  }
+
+  size_t bytes = length * sizeof(*target);
+  DWORD size = (DWORD)(sizeof(FILE_RENAME_INFO) + bytes);
+  FILE_RENAME_INFO *info = calloc(1, size);
+
+  if (!info) {
+    return FALSE;
+  }
+
+  info->Flags =
+      FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+  info->FileNameLength = (DWORD)(bytes - sizeof(*target));
+  memcpy(info->FileName, target, bytes);
+  HANDLE file = CreateFileW(
+      source, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+      NULL, OPEN_EXISTING,
+      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  BOOL renamed = FALSE;
+
+  if (file != INVALID_HANDLE_VALUE) {
+    renamed = SetFileInformationByHandle(file, FileRenameInfoEx, info, size);
+    CloseHandle(file);
+  }
+
+  free(info);
+
+  return renamed;
+}
+
 int32_t nuppwinrename (const char *from, const char *to) {
   wchar_t *source = resolve(-1, from),
           *target = source ? resolve(-1, to) : NULL;
@@ -901,11 +937,18 @@ int32_t nuppwinrename (const char *from, const char *to) {
       result = 0;
     }
     else {
-      /* The path to blame: the source when it is missing, else the target. */
       DWORD error = GetLastError();
-      int missing = GetFileAttributesW(source) == INVALID_FILE_ATTRIBUTES;
-      SetLastError(error);
-      result = failpath(missing ? source : target);
+
+      if ((error == ERROR_ACCESS_DENIED || error == ERROR_SHARING_VIOLATION) &&
+          renameopenfile(source, target)) {
+        result = 0;
+      }
+      else {
+        /* The path to blame: the source when it is missing, else the target. */
+        int missing = GetFileAttributesW(source) == INVALID_FILE_ATTRIBUTES;
+        SetLastError(error);
+        result = failpath(missing ? source : target);
+      }
     }
   }
 
