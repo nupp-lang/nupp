@@ -18,11 +18,20 @@ cmake "$@" -S "$ROOT/native/yaml" -B "$staged/build" -DCMAKE_BUILD_TYPE=Release 
 cmake --build "$staged/build" --config Release --parallel "$JOBS" >&2
 cmake --install "$staged/build" --config Release >&2
 probe="$ROOT/scripts/c-libraries/libyamlprobe.c"
-set -- ${CPPFLAGS:-} ${CFLAGS:-} -UNDEBUG -std=c11 -Wall -Wextra -Werror -I"$install/include"
+headers="$install/include"
+if [ "$TARGET" = x86_64-pc-windows-msvc ]; then
+    headers=$(cygpath -m "$headers")
+fi
+set -- ${CPPFLAGS:-} ${CFLAGS:-} -UNDEBUG -std=c11 -Wall -Wextra -Werror -I"$headers"
 case "$SYSTEM" in
     windows)
         [ -f "$install/bin/nupp_yaml.dll" ] || die 'libyaml installed no nupp_yaml.dll'
-        "$CC" "$@" "$probe" "$install/lib/nupp_yaml.dll.a" -o "$staged/libyaml-layout.exe" >&2
+        if [ "$TARGET" = x86_64-pc-windows-msvc ]; then
+            clang --target="$TARGET" -fms-runtime-lib=dll -Xlinker -NODEFAULTLIB:libcmt "$@" "$(cygpath -m "$probe")" \
+                "$(cygpath -m "$install/lib/nupp_yaml.lib")" -o "$(cygpath -m "$staged/libyaml-layout.exe")" >&2
+        else
+            "$CC" "$@" "$probe" "$install/lib/nupp_yaml.dll.a" -o "$staged/libyaml-layout.exe" >&2
+        fi
         cp "$install/bin/nupp_yaml.dll" "$staged/nupp_yaml.dll"
         "$staged/libyaml-layout.exe" >&2
         ;;

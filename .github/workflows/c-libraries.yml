@@ -90,7 +90,7 @@ jobs:
           export PATH="$PWD/build/no-rust-tools:$PATH"
           sh .github/scripts/test-c-libraries.sh
           if [ "$RUNNER_OS" = Windows ]; then
-            sh scripts/native-libraries libffi
+            sh scripts/native-libraries libffi libyaml
           fi
           sh .github/scripts/test-libuv.sh
           sh .github/scripts/test-markdown.sh
