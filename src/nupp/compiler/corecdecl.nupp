@@ -353,8 +353,6 @@ local function parseMode(source: string, probe: string, identity: integer, diagn
     local separator = paths.sep()
     local spelled = {"-x", "c", "-std=gnu11", "-fno-builtin", "-Wno-everything"}
     if separator == "\\" then
-        -- Libclang's Windows include search uses native separators when it looks
-        -- up a relative include. Match the names registered as unsaved files.
         directory = (directory:gsub("/", separator))
         -- GCC's Windows headers define functions that Microsoft extension mode
         -- reserves as builtins. Parse GNU C while keeping declaration attributes
@@ -367,8 +365,12 @@ local function parseMode(source: string, probe: string, identity: integer, diagn
         spelled[#spelled + 1] = "-D__int64=long long"
     end
     local filename = directory .. separator .. "nupp-probe-" .. tostring(identity) .. ".c"
-    local headerName = directory .. separator .. "nupp-declarations.h"
-    local main = "#include \"nupp-declarations.h\"\n" .. probe .. "\n"
+    local header = "nupp-declarations.h"
+    local headerName = directory .. separator .. header
+    -- An absolute include looks up the exact unsaved-file name on Windows.
+    -- Relative lookup can reconstruct a different path for the same directory.
+    local include = separator == "\\" and headerName or header
+    local main = '#include "' .. include .. '"\n' .. probe .. "\n"
     local held: {uint64} = {}
     local arguments = Arguments()
     for index, argument in ipairs(spelled) do
