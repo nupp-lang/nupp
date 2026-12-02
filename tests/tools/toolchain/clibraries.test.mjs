@@ -218,6 +218,23 @@ test('target mismatch and invalid offline flags fail before a build', t => {
   assert.match(f.run({NUPP_HOST_OFFLINE: 'sometimes'}).stderr, /invalid NUPP_HOST_OFFLINE/);
   assert.equal(fs.existsSync(f.env.TEST_BUILD_CALLS), false);
 });
+test('MSVC linker takes precedence over the shell linker', t => {
+  const f = fixture(t);
+  f.write('tools/uname', '#!/bin/sh\ncase "$1" in -s) echo MINGW64_NT ;; -m) echo x86_64 ;; *) exit 1 ;; esac\n', 0o755);
+  if (process.platform !== 'win32') {
+    f.write('tools/cygpath', '#!/bin/sh\nprintf "%s\\n" "$2"\n', 0o755);
+  }
+  f.write('tools/link.exe', 'shell linker\n', 0o755);
+  f.write('selected SDK/link.exe', 'MSVC linker\n', 0o755);
+  const cmake = fs.readFileSync(path.join(f.directory, 'tools/cmake'), 'utf8');
+  f.write('tools/cmake', cmake.replace('case "$1" in',
+    'if [ "$1" = -G ]; then shift 2; fi\ncat "$(command -v link.exe)" > "$TEST_LINKER"\ncase "$1" in'), 0o755);
+  const linker = path.join(f.directory, 'linker');
+  f.success(f.run({NUPP_NATIVE_TARGET: 'x86_64-pc-windows-msvc',
+    NUPP_NATIVE_MSVC_BIN: shellPath(path.join(f.directory, 'selected SDK')),
+    NUPP_NATIVE_PERL_BIN: '', TEST_LINKER: shellPath(linker)}));
+  assert.equal(fs.readFileSync(linker, 'utf8').trim(), 'MSVC linker');
+});
 test('concurrent producers publish one complete artifact', async t => {
   const f = fixture(t);
   const cmake = fs.readFileSync(path.join(f.directory, 'tools/cmake'), 'utf8');
