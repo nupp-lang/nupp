@@ -3,6 +3,7 @@ module nupp.runtime.provider.coresnapshot
 local codec = require("nupp.compiler.project.plaincodec")
 local reflection = require("nupp.runtime.provider.corereflection")
 local hostcalls = require("nupp.runtime.hostcalls")
+local admittedCode = require("nupp.runtime.coderecipe")
 local storagecalls = require("nupp.runtime.storagecalls")
 local lanes = require("nupp.runtime.workerlanes")
 local raw = require("nupp.runtime.rawcoroutine")
@@ -666,25 +667,12 @@ end
 -- Copy the code recipe before the graph is decoded in the scratch instance.
 -- Packaged applications need only the bundle the worker already entered.
 local function scratchRequest(graph: string): string
-    local chunks: {string} = {}
-    local cursor: integer? = nil
-    while true do
-        local event = hostcalls.snapshotchunk(cursor)
-        if event == nil then
-            break
-        end
-        local nextId: integer = 0
-        for index = 8, 1, -1 do
-            nextId = nextId * 256 + (event:byte(index) as integer)
-        end
-        cursor = nextId
-        chunks[#chunks + 1] = event:sub(9)
-    end
-    if #chunks == 0 then
+    local recipe = admittedCode.capture()
+    if #recipe.chunks == 0 then
         return "\0" .. graph
     end
 
-    return "\1" .. saveData({chunks = chunks, routes = hostcalls.snapshotchunk(-1), graph = graph})
+    return "\1" .. saveData({chunks = recipe.chunks, routes = recipe.routes, graph = graph})
 end
 
 local function scratchGraph(bytes: string): string
@@ -694,16 +682,7 @@ local function scratchGraph(bytes: string): string
     end
     assert(kind == 1, "snapshot: invalid scratch request")
     local request = loadData(bytes:sub(2))
-    for _, chunk in ipairs(request.chunks) do
-        assert(hostcalls.install(chunk) ~= nil, "snapshot: cannot replay an admitted chunk")
-    end
-    local routes = request.routes
-    if routes ~= nil then
-        assert(
-            type(routes) == "string" and hostcalls.hotreplace(routes, false),
-            "snapshot: cannot replay published routes"
-        )
-    end
+    admittedCode.replay(request)
 
     return request.graph
 end

@@ -23,6 +23,7 @@ const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.runtime.workerentry"
 local valuecodec = require("nupp.workers.internal.valuecodec")
 local cancellation = require("nupp.suspension.cancellation")
 local hostcalls = require("nupp.runtime.hostcalls")
+local admittedCode = require("nupp.runtime.coderecipe")
 const span = require("bytes.span")
 const storage = require("nupp.runtime.storage")
 
@@ -52,6 +53,8 @@ const JOIN_NEVER_STARTED = 2
 
 -- The leading values of a request: the module and the member it names.
 const REQUEST_HEAD = 2
+-- An ordinary value pack starts with its decimal value count.
+const SOURCE_REQUEST = "\0"
 
 -- The `count` bytes worker `id`'s reply holds, or with no `id` this
 -- worker's request, as a string; nil when fewer were copied.
@@ -102,10 +105,17 @@ export function request(
         values[REQUEST_HEAD + captured.count + index] = arguments.values[index]
     end
 
+    local recipe: admittedCode.Recipe? = nil
+    if next(admittedCode.sources) ~= nil then
+        recipe = admittedCode.capture()
+    end
     local encoded = valuecodec.encode(
         {values = values, count = REQUEST_HEAD + captured.count + arguments.count},
         attachments
     )
+    if recipe ~= nil then
+        return SOURCE_REQUEST .. valuecodec.encode({values = {recipe, admittedCode.sources, encoded}, count = 3})
+    end
 
     return encoded
 end
@@ -113,6 +123,17 @@ end
 --- The module, member and arguments a request names.
 --- @raises string where the bytes are not a request
 export function decodeRequest(bytes: string, attachments: valuecodec.Attachments?): (string, string, valuecodec.Packed)
+    if bytes:sub(1, 1) == SOURCE_REQUEST then
+        local source = valuecodec.decode(bytes:sub(2))
+        local recipe, entries, payload = source.values[1], source.values[2], source.values[3]
+        assert(
+            type(recipe) == "table" and type(entries) == "table" and type(payload) == "string",
+            "nupp: a source worker request is malformed"
+        )
+        admittedCode.replay(recipe)
+        require("nupp.runtime.luaload").preloadSources(entries)
+        bytes = payload as string
+    end
     local packed = valuecodec.decode(bytes, attachments)
     local moduleName, member = packed.values[1], packed.values[2]
     if packed.count < REQUEST_HEAD or type(moduleName) ~= "string" or type(member) ~= "string" then
@@ -274,7 +295,12 @@ end
 -- The module member a request names, required in this instance: an outline
 -- the module defined as it loaded, or one of its exports.
 local function resolved(moduleName: string, member: string): any
-    local loaded: any = _G.require(moduleName)
+    local loaded: any
+    if admittedCode.sources[moduleName] ~= nil then
+        loaded = require("nupp.runtime.luaload").functions.require(moduleName)
+    else
+        loaded = _G.require(moduleName)
+    end
     local outline = outlines[outlineKey(moduleName, member)]
     if outline ~= nil then
         return outline.fn

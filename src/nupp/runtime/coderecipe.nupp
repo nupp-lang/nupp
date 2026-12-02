@@ -1,0 +1,50 @@
+@!internal
+module nupp.runtime.coderecipe
+
+-- Code admitted after the program started. A fresh instance of the same
+-- image replays the chunks in admission order to get the same function IDs.
+
+const hostcalls = require("nupp.runtime.hostcalls")
+
+export type Recipe = {
+    chunks: {string},
+    routes: string?
+}
+
+export type Source = {
+    path: string,
+    entry: integer,
+    module: boolean
+}
+
+-- The admitted entries for source modules. Loading state and exports belong
+-- to each instance. A worker receives these descriptions, not that state.
+export const sources: {[string]: Source} = {}
+
+export function capture(): Recipe
+    local chunks: {string} = {}
+    local cursor: integer? = nil
+    while true do
+        local event = hostcalls.snapshotchunk(cursor)
+        if event == nil then
+            break
+        end
+        local nextId: integer = 0
+        for index = 8, 1, -1 do
+            nextId = nextId * 256 + (event:byte(index) as integer)
+        end
+        cursor = nextId
+        chunks[#chunks + 1] = event:sub(9)
+    end
+
+    return {chunks = chunks, routes = hostcalls.snapshotchunk(-1)}
+end
+
+export function replay(recipe: Recipe): nil
+    for _, chunk in ipairs(recipe.chunks) do
+        assert(hostcalls.install(chunk) ~= nil, "core: cannot replay an admitted chunk")
+    end
+    if recipe.routes ~= nil then
+        assert(hostcalls.hotreplace(recipe.routes, false), "core: cannot replay published routes")
+    end
+end

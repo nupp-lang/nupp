@@ -98,7 +98,7 @@ export function open(path: string, compiler: any): (any, {any}?)
             error("cannot load watched module " .. name, 0)
         end
         local entry = assert(hostcalls.install(built.code), "the core refused watched module " .. name)
-        local value = loader.startInstalled(entry, _G)
+        local value = loader.startSourceModule(name, location, entry, true)
         recordModule(built.manifest, entry)
 
         return true, value

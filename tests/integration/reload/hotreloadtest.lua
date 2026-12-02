@@ -1227,14 +1227,23 @@ end
 local HERE = debug.getinfo(1, "S").source:sub(2):match("^(.*)[/\\]") or "."
 local ROOT = require("nupp.compiler.fs").absolute(HERE .. "/../../..")
 
-local function runWatch(nupp, directory)
+local function runCli(nupp, directory, option)
     local process = require("nupp.compiler.process")
     local output = directory .. "/output.txt"
     local errors = directory .. "/errors.txt"
-    local command = process.command({nupp, "run", "--watch", "main.nupp"}, {cwd = directory})
+    local argv = {nupp, "run"}
+    if option then
+        argv[#argv + 1] = option
+    end
+    argv[#argv + 1] = "main.nupp"
+    local command = process.command(argv, {cwd = directory})
     local status = os.execute(command .. " >" .. process.quote(output) .. " 2>" .. process.quote(errors))
 
     return status, readFile(output):gsub("\r\n", "\n"), readFile(errors)
+end
+
+local function runWatch(nupp, directory)
+    return runCli(nupp, directory, "--watch")
 end
 
 local function watchCommand()
@@ -1414,6 +1423,64 @@ print(snapshot.loadDurable(saved, {application = "watch-snapshot"}).answer)
             testAssert.eq(output, "3\n3\n")
         end
     )
+end
+
+function M.cliWorkersUseTheLoadedSourceGeneration()
+    local nupp = watchCommand()
+    if not nupp then
+        return require("assert").suite.skip("source workers need an installed compiler")
+    end
+
+    local function generation(offset)
+        return (
+            [[
+module watched
+const dependency = require("dependency")
+export function value(base: integer): integer
+    return base + dependency.value() + %s
+end
+]]
+        ):format(offset)
+    end
+
+    local work = [[
+const watched = require("watched")
+do local scope = coroutine.scope(1) ;
+    print(scope:work(10, watched.value):await())
+end
+]]
+    local files = {
+        ["nupp.lua"] = "return {include = {'src'}}\n",
+        ["writer.lua"] = WRITER,
+        ["src/dependency.nupp"] = "module dependency\nexport function value(): integer return 5 end\n",
+        ["src/watched.nupp"] = generation(1),
+        ["main.nupp"] = work,
+    }
+    withProject(files, function(dir)
+        local status, output, stderr = runCli(nupp, dir)
+        testAssert.eq(status, 0, "worker launched from source: " .. stderr)
+        testAssert.eq(output, "16\n")
+    end)
+
+    files[
+        "main.nupp"
+    ] = work .. (
+        [[
+const write = require("writer")
+write("src/watched.nupp", %s)
+assert(debug.reload.poll().kind == "prepared")
+write("src/watched.nupp", %s)
+assert(debug.reload.poll().kind ~= "prepared")
+do local scope = coroutine.scope(1) ;
+    print(scope:work(10, watched.value):await())
+end
+]]
+    ):format(string.format("%q", generation(2)), string.format("%q", generation('"bad"')))
+    withProject(files, function(dir)
+        local status, output, stderr = runWatch(nupp, dir)
+        testAssert.eq(status, 0, "worker launched after native reload: " .. stderr)
+        testAssert.eq(output, "16\n17\n")
+    end)
 end
 
 function M.cliWatchRequiresRestartForMappedNativeReplacement()

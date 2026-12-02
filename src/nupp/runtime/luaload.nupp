@@ -14,6 +14,7 @@ literal's value. A compiled chunk's globals are fields of the environment
 module nupp.runtime.luaload
 
 const hostcalls = require("nupp.runtime.hostcalls")
+const admittedCode = require("nupp.runtime.coderecipe")
 const libraryvalues = require("nupp.runtime.libraryvalues")
 const chunkfiles = require("nupp.runtime.chunkfiles")
 const files = require("nupp.runtime.files")
@@ -255,6 +256,32 @@ export function startInstalled(entry: integer, env: table?): any
     end
 
     return value
+end
+
+local function startSource(name: string, source: admittedCode.Source): any
+    if source.module then
+        return startInstalled(source.entry, libraryvalues.functions._G)
+    end
+    local load: any = startInstalled(source.entry, nil)
+
+    return load(name, source.path)
+end
+
+export function startSourceModule(name: string, path: string, entry: integer, module: boolean): any
+    local source: admittedCode.Source = {path = path, entry = entry, module = module}
+    admittedCode.sources[name] = source
+
+    return startSource(name, source)
+end
+
+export function preloadSources(sources: {[string]: admittedCode.Source}): nil
+    local preload: any = libraryvalues.functions.package.preload
+    for name, source in pairs(sources) do
+        admittedCode.sources[name] = source
+        preload[name] = function(): any
+            return startSource(name, source)
+        end
+    end
 end
 
 -- Binary chunk `bytes` installed and started with environment `env` (Lua's
@@ -598,6 +625,7 @@ local function sourcemodule(name: string): (any, string?)
         -- A module instance publishes its exports as it starts (early
         -- publication); one that raised is not loaded.
         libraryvalues.functions.package.loaded[name] = nil
+        admittedCode.sources[name] = nil
         error(value, 0)
     end
 
@@ -624,15 +652,9 @@ sourcemoduleOnce = function(name: string): (any, string?)
     if bytes == nil then
         error("error loading module '" .. name .. "' from file '" .. path .. "':\n\t" .. tostring(problem), 3)
     end
-    local value: any = nil
-    if module then
-        value = started(bytes, "@" .. path, libraryvalues.functions._G)
-    else
-        local chunk: any = started(bytes, "@" .. path, nil)
-        value = chunk(name, path)
-    end
+    local entry = assert(hostcalls.install(bytes), path .. ": bad binary format (not a chunk this core loads)")
 
-    return libraryvalues.settle(name, value), path
+    return libraryvalues.settle(name, startSourceModule(name, path, entry, module)), path
 end
 
 -- Lua's `require` for chunks: the program's (package.loaded, package.preload,
