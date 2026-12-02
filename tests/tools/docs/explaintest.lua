@@ -75,8 +75,7 @@ local function reportedFor(aot)
     -- An inline module path is one only when it names a declared module.
     local declared = assert(io.open(dir .. "/textutil.nupp", "wb"))
     declared:write(
-        "module textutil\n\n"
-        .. "export function shout(text: string): string\n    return text .. \"!\"\nend\n"
+        "module textutil\n\n" .. "export function shout(text: string): string\n    return text .. \"!\"\nend\n"
     )
     declared:close()
 
@@ -111,7 +110,7 @@ local function reportedFor(aot)
         local file = tostring(diagnostic.file or ""):match("([^/\\]+)$")
         if file and diagnostic.code then
             codes[file] = codes[file] or {}
-            codes[file][diagnostic.code] = true
+            codes[file][diagnostic.code] = diagnostic.message or diagnostic.msg or ""
         end
     end
 
@@ -138,8 +137,10 @@ function M.everyWorkedExampleMatchesItsDiagnosticEntry()
         end
         if entry.right then
             local codes = codesFor(entry, index, "right")
-            if codes[entry.code] then
-                problems[#problems + 1] = entry.code .. ": its `right` example still reports it"
+            local message = codes[entry.code]
+            if message then
+                local detail = message ~= "" and "\n    " .. message or ""
+                problems[#problems + 1] = entry.code .. ": its `right` example still reports it" .. detail
             end
         end
     end
