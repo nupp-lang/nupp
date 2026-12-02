@@ -56,6 +56,15 @@ runs:
         restore-keys: |
           nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
 
+    - name: Discard build locks from the restored toolchain
+      shell: bash
+      run: |
+        # The restored cache comes from another job. Its locks have no owner here.
+        libraries=.nupp-cache/toolchain/c-libraries
+        if [ -d "$libraries" ]; then
+          find "$libraries" -type d -name '*.lock' -prune -exec rm -rf {} +
+        fi
+
     - id: corecli
       uses: actions/cache/restore@v4
       with:

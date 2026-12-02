@@ -198,20 +198,29 @@ build() (
     [ ! -e "$destination" ] || die "corrupt cache entry: $destination"
     mkdir -p "$(dirname "$destination")"
     lock="$destination.lock"
-    attempts=0
+    waited=0
     until mkdir "$lock" 2>/dev/null; do
         if valid "$destination" "$key"; then printf '%s\n' "$destination"; exit 0; fi
-        attempts=$((attempts + 1))
-        [ "$attempts" -lt 180 ] || die "build remains locked: $lock"
+        if ! holder=$(sh "$ROOT/scripts/lock-owner" holder "$lock"); then
+            if valid "$destination" "$key"; then printf '%s\n' "$destination"; exit 0; fi
+            [ -d "$lock" ] || continue
+            die "abandoned $component build lock: $lock"
+        fi
         sleep 1
+        waited=$((waited + 1))
+        if [ "$waited" -eq 3 ] || [ "$((waited % 60))" -eq 0 ]; then
+            note "waiting for $component, which pid $holder is building (${waited}s so far)"
+        fi
     done
+    staged=
+    trap '[ -z "$staged" ] || rm -rf "$staged"; rm -rf "$lock"' EXIT
+    trap 'exit 1' HUP INT TERM
+    sh "$ROOT/scripts/lock-owner" claim "$lock" "$$"
     # Keep build paths short: MSVC's file tracker still rejects deep paths even
     # when the filesystem itself supports long names. Identity stays in the
     # destination and lock, not in every compiler scratch path.
     mkdir -p "$CACHE/.build"
     staged=$(mktemp -d "$CACHE/.build/$component.XXXXXX")
-    trap 'rm -rf "$staged"; rmdir "$lock"' EXIT
-    trap 'exit 1' HUP INT TERM
     if valid "$destination" "$key"; then printf '%s\n' "$destination"; exit 0; fi
     package=$(archive "$asset" "$url" "$sourceHash")
     if [ "$SYSTEM" = windows ] && [ "${package##*.}" = xz ] && ! command -v xz >/dev/null 2>&1; then

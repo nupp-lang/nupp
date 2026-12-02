@@ -26,7 +26,7 @@ function fixture(t) {
     fs.mkdirSync(path.dirname(file), {recursive: true});
     fs.writeFileSync(file, text, mode ? {mode} : undefined);
   };
-  for (const name of ['scripts/native-libraries', 'scripts/host-machine', 'scripts/c-libraries/zlib.sh']) {
+  for (const name of ['scripts/native-libraries', 'scripts/host-machine', 'scripts/lock-owner', 'scripts/c-libraries/zlib.sh']) {
     write(name, fs.readFileSync(path.join(root, name)));
   }
   write('scripts/c-libraries/libcurl.sh', '# unrelated recipe\n');
@@ -220,6 +220,8 @@ test('target mismatch and invalid offline flags fail before a build', t => {
 });
 test('concurrent producers publish one complete artifact', async t => {
   const f = fixture(t);
+  const cmake = fs.readFileSync(path.join(f.directory, 'tools/cmake'), 'utf8');
+  f.write('tools/cmake', cmake.replace('case "$1" in', 'if [ "$1" = --build ]; then sleep 5; fi\ncase "$1" in'), 0o755);
   const run = () => new Promise((resolve, reject) => {
     const child = spawn('sh', f.args, {env: f.env});
     let stdout = '', stderr = '';
@@ -230,6 +232,20 @@ test('concurrent producers publish one complete artifact', async t => {
   });
   const prefixes = await Promise.all([run(), run(), run()]);
   assert.equal(new Set(prefixes.map(result => f.success(result))).size, 1);
+  assert(prefixes.some(result => /waiting for zlib, which pid \d+ is building/.test(result.stderr)));
   const calls = fs.readFileSync(f.env.TEST_BUILD_CALLS, 'utf8').split('\n');
   assert.equal(calls.filter(line => line.startsWith('--build ')).length, 1);
+});
+
+test('an abandoned lock refuses without publishing an artifact', t => {
+  const f = fixture(t), prefix = f.success(f.run());
+  const calls = fs.readFileSync(f.env.TEST_BUILD_CALLS, 'utf8');
+  fs.rmSync(prefix, {recursive: true});
+  fs.mkdirSync(prefix + '.lock');
+  fs.writeFileSync(path.join(prefix + '.lock', 'pid'), 'invalid\n');
+  const result = f.run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /abandoned zlib build lock/);
+  assert.equal(fs.existsSync(prefix), false);
+  assert.equal(fs.readFileSync(f.env.TEST_BUILD_CALLS, 'utf8'), calls);
 });
