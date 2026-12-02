@@ -71,6 +71,9 @@ jobs:
         with:
           path: .nupp-c-library-cache
           key: c-libraries-${{ matrix.target }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/native-libraries', 'scripts/c-libraries/**', 'native/markdown/**', 'native/sqlite/**', 'notices/cmark-gfm-LICENSE.txt', 'notices/sqlite-PUBLIC-DOMAIN.txt') }}
+          # The library builder verifies each artifact against its own inputs.
+          restore-keys: |
+            c-libraries-${{ matrix.target }}-
       - name: Build and verify upstream C artifacts without Rust
         shell: bash
         env:
@@ -136,6 +139,8 @@ jobs:
         with:
           path: .nupp-c-library-cache
           key: libffi-${{ matrix.target }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/native-libraries', 'scripts/c-libraries/libffi.sh', 'scripts/c-libraries/libffiprobe.c') }}
+          restore-keys: |
+            libffi-${{ matrix.target }}-
       - name: Verify pinned libffi headers, calls and closures without Rust
         shell: bash
         env:
@@ -178,6 +183,8 @@ jobs:
         with:
           path: .nupp-c-library-cache
           key: c-libraries-aarch64-pc-windows-gnullvm-${{ hashFiles('scripts/toolchain.pins', 'scripts/native-libraries', 'scripts/host-machine', 'scripts/c-libraries/**', 'native/crc/**', 'native/markdown/**', 'native/yaml/**', 'native/sqlite/**', 'notices/*LICENSE*', 'notices/sqlite-PUBLIC-DOMAIN.txt') }}
+          restore-keys: |
+            c-libraries-aarch64-pc-windows-gnullvm-
       - name: Build the pinned libraries and the core bridge without Rust
         shell: bash
         env:

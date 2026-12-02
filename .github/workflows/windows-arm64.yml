@@ -111,6 +111,8 @@ jobs:
         with:
           path: .nupp-c-library-cache
           key: c-libraries-aarch64-pc-windows-gnullvm-${{ hashFiles('scripts/toolchain.pins', 'scripts/native-libraries', 'scripts/host-machine', 'scripts/c-libraries/**', 'native/crc/**', 'native/markdown/**', 'notices/*LICENSE*') }}
+          restore-keys: |
+            c-libraries-aarch64-pc-windows-gnullvm-
       - uses: actions/download-artifact@v4
         with:
           name: windows-arm64-core-compiler
