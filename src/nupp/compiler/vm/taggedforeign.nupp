@@ -119,7 +119,7 @@ export function descriptor(node: any, signature: any): string
         end
     end
 
-    return table.concat(codes) .. "\0" .. libraryFile(library as string) .. "\0" .. symbol
+    return table.concat(codes) .. "\0" .. libraryFile(node.pinnedForeignLibrary or library as string) .. "\0" .. symbol
 end
 
 -- The scalar slots of nupp.runtime.storagecalls, including pointer-sized

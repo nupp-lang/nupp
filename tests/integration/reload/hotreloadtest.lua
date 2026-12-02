@@ -1547,8 +1547,9 @@ function M.cliWatchRequiresRestartForMappedNativeReplacement()
         },
         function(dir)
             local extension = darwin and ".dylib" or ".so"
-            local current = "libmini" .. extension
-            local replacement = "libmini-next" .. extension
+            local current = "mapped/original" .. extension
+            local replacement = "mapped/replacement" .. extension
+            assert(os.execute(("mkdir -p '%s/mapped'"):format(dir)) == 0)
             local flags = darwin and "-dynamiclib" or "-shared -fPIC"
             assert(
                 os.execute(("cc %s -o '%s/%s' '%s/first.c'"):format(flags, dir, current, dir)),

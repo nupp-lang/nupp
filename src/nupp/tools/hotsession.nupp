@@ -931,7 +931,7 @@ end
 
 -- Pin the declaration operands to the exact artifacts the session observes.
 -- The legacy emitter returns the checked tree to the incremental engine.
-local function pinLibraries(tree: any, libraries: {[string]: string}): {any}
+local function pinLibraries(tree: any, libraries: {[string]: string}, directCalls: boolean?): {any}
     local pinned: {any} = {}
 
     local function pin(node)
@@ -953,6 +953,13 @@ local function pinLibraries(tree: any, libraries: {[string]: string}): {any}
                 token.value = path
                 node.fromLib = token
                 node.resolvedLibrary = path
+            end
+        elseif directCalls and node.cdefCall and node.cdefIdentity then
+            -- A direct call lowers from its checked identity, independently
+            -- of the declaration that supplies its function value.
+            local name = node.cdefIdentity:match("^function%z(.-)%z")
+            if name ~= nil and name ~= "<default>" then
+                node.pinnedForeignLibrary = libraries[name]
             end
         end
         for _, child in ipairs(node) do
@@ -998,7 +1005,7 @@ function Session:compile(path, module)
         local pin: (function(any): nil)? = nil
         if next(self.libraryPaths) ~= nil then
             pin = function(tree: any): nil
-                pinLibraries(tree, self.libraryPaths)
+                pinLibraries(tree, self.libraryPaths, true)
             end
         end
         local built, problem = self.lowerChunk(path, module, pin)
