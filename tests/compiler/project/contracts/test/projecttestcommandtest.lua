@@ -108,6 +108,7 @@ function M.completedTestBuildReusesTheArtifactAndChecksItsBytes()
         end
         assert(not build().testBuildReused)
         local first = read(artifact)
+        local originalProgram = read(retainedProgram(dir))
         modules.session = function()
             error("an unchanged test build entered the checker")
         end
@@ -120,7 +121,7 @@ function M.completedTestBuildReusesTheArtifactAndChecksItsBytes()
         assert(build().testBuildReused)
         fixture.write(dir .. "/src/main.lua", "return 18\n")
         assert(not build().testBuildReused)
-        assert(read(artifact) ~= first)
+        assert(read(retainedProgram(dir)) ~= originalProgram)
         assert(build().testBuildReused)
         fixture.write(dir .. "/fixture", "second")
         assert(not build().testBuildReused)
@@ -278,16 +279,17 @@ function M.testBuildReuseSurvivesSeparateCliProcessesAndToolCallIds()
         local modified = select(3, require("io.internal.files").stat(fixture.executableName(dir .. "/out/tests")))
         assert(modified ~= nil, "the test build wrote its artifact")
 
-        return modified
+        local state = fixture.json.decode(read(dir .. "/out/.nupp-state.json"))
+        local key = assert(state.testBuild and state.testBuild.key, "the test build wrote its input key")
+
+        return key, modified
     end
 
     local ok, why = pcall(function()
-        local first = run("first-transport", "first-setting")
-        testAssert.eq(
-            run("second-transport", "first-setting"),
-            first,
-            "a separate CLI process reuses the finished artifact"
-        )
+        local first, modified = run("first-transport", "first-setting")
+        local reused, reusedModified = run("second-transport", "first-setting")
+        testAssert.eq(reused, first, "transport changes preserve the input key")
+        testAssert.eq(reusedModified, modified, "a separate CLI process reuses the finished artifact")
         assert(run("third-transport", "changed-setting") ~= first, "actual build environment changes still rebuild")
     end)
     remove(dir)

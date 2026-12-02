@@ -152,7 +152,7 @@ local function generationFiles(generation)
 end
 
 -- The generation directory a launcher at `artifact` runs.
-local function generationOf(artifact)
+function closure.generationOf(artifact)
     local generation = (read(artifact .. ".core/current") or ""):match("^([0-9a-f]+)\n$")
     if generation and #generation == 32 then
         return artifact .. ".core/" .. generation
@@ -297,7 +297,7 @@ function closure.run(options)
     -- uses: carries the builtin, its references, its libraries and notices.
     local uses = copyProject(options.uses)
     local usesReport, usesBuilt, usesErrors = closure.build(uses, "", fixture)
-    local usesGeneration = usesBuilt and generationOf(uses .. "/" .. usesReport.artifact) or nil
+    local usesGeneration = usesBuilt and closure.generationOf(uses .. "/" .. usesReport.artifact) or nil
     local exported = {}
     if not usesBuilt or usesGeneration == nil then
         problem("uses did not build: %s", usesErrors:sub(-2000))
@@ -345,7 +345,7 @@ function closure.run(options)
     -- hello: carries none of it, and no binary it stages names its symbols.
     local hello = copyProject(options.hello)
     local helloReport, helloBuilt, helloErrors = closure.build(hello, "", fixture)
-    local helloGeneration = helloBuilt and generationOf(hello .. "/" .. helloReport.artifact) or nil
+    local helloGeneration = helloBuilt and closure.generationOf(hello .. "/" .. helloReport.artifact) or nil
     if not helloBuilt or helloGeneration == nil then
         problem("hello did not build: %s", helloErrors:sub(-2000))
     else
@@ -400,7 +400,7 @@ function closure.run(options)
             run("rm -rf " .. quote(hello .. "/build"))
             local plain = hello
             local plainReport, plainBuilt, plainErrors = closure.build(plain, "", nil)
-            local plainGeneration = plainBuilt and generationOf(plain .. "/" .. plainReport.artifact) or nil
+            local plainGeneration = plainBuilt and closure.generationOf(plain .. "/" .. plainReport.artifact) or nil
             if plainGeneration == nil then
                 problem("hello did not build with nothing registered: %s", plainErrors:sub(-2000))
             else

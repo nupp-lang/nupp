@@ -91,10 +91,9 @@ local function project(name)
 end
 
 local function generation(directory, report)
-    local launcher = assert(read(directory .. "/" .. report.artifact), "no launcher at " .. tostring(report.artifact))
-    local relative = assert(launcher:match('bundle="%$here"/\'([^\']+)\''), launcher)
+    local artifact = directory .. "/" .. report.artifact
 
-    return directory .. "/" .. (report.artifact:match("^(.*)/[^/]+$") or ".") .. "/" .. relative
+    return assert(closure.generationOf(artifact), "no package generation for " .. artifact)
 end
 
 local function fixture()
