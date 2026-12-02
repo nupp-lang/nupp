@@ -13,8 +13,10 @@ if [ "$TARGET" = aarch64-pc-windows-gnullvm ]; then
 elif [ "$TARGET" = x86_64-pc-windows-msvc ]; then
     # Upstream msvcc supplies the x64 assembler and the linked CRT. MSYS2
     # supplies the POSIX build tools while inheriting the Visual Studio SDK.
-    msys_shell="${NUPP_MSYS2_ROOT:-/c/msys64}/usr/bin/bash.exe"
+    msys_bin="${NUPP_MSYS2_ROOT:-/c/msys64}/usr/bin"
+    msys_shell="$msys_bin/bash.exe"
     [ -x "$msys_shell" ] || die "MSYS2 is required at $msys_shell"
+    [ -x "$msys_bin/make.exe" ] || die 'install the MSYS2 make package for x64 libffi'
     [ -n "${VCToolsInstallDir:-}" ] && [ -n "${INCLUDE:-}" ] && [ -n "${LIB:-}" ] ||
         die 'initialize the x64 MSVC build environment for libffi'
     msvc_bin="$(cygpath -u "$VCToolsInstallDir")/bin/Hostx64/x64"
@@ -37,7 +39,9 @@ elif [ "$TARGET" = x86_64-pc-windows-msvc ]; then
             CPPFLAGS="${CPPFLAGS:+$CPPFLAGS }-DFFI_BUILDING_DLL" "$source/configure" \
             --host=x86_64-w64-mingw32 --prefix="$install" --libdir="$install/lib" \
             --disable-static --enable-shared --disable-docs --disable-symvers
-        make -j "$5"
+        # A native Windows make cannot stat the POSIX paths in these
+        # makefiles and tries to regenerate the pinned release inputs.
+        /usr/bin/make -j "$5"
         # With MSVC, libtool installs the DLL under the unversioned .lib
         # name or asks for an import archive it never linked. Stage the
         # DLL and the corresponding import archive written by the linker.

@@ -5,6 +5,7 @@ on:
     paths: &inputs
       - '.github/workflows/c-libraries.yml'
       - '.github/actions/c-assembler/**'
+      - '.github/scripts/select-msvc-x64.ps1'
       - '.github/scripts/test-c-libraries.sh'
       - '.github/scripts/test-libuv.sh'
       - '.github/scripts/test-crc-isal.sh'
@@ -88,6 +89,9 @@ jobs:
           done
           export PATH="$PWD/build/no-rust-tools:$PATH"
           sh .github/scripts/test-c-libraries.sh
+          if [ "$RUNNER_OS" = Windows ]; then
+            sh scripts/native-libraries libffi
+          fi
           sh .github/scripts/test-libuv.sh
           sh .github/scripts/test-markdown.sh
       - uses: actions/upload-artifact@v4

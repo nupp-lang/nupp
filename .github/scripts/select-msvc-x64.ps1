@@ -32,6 +32,15 @@ foreach ($candidate in (Get-Command perl.exe -All -ErrorAction SilentlyContinue)
 if (!$nativePerl) { throw 'A native Windows Perl with the OpenSSL prerequisites is required' }
 $perlBin = [IO.Path]::GetDirectoryName($nativePerl)
 
+$msysBin = 'C:/msys64/usr/bin'
+$make = Join-Path $msysBin 'make.exe'
+if (!(Test-Path $make)) {
+    $bash = Join-Path $msysBin 'bash.exe'
+    if (!(Test-Path $bash)) { throw 'MSYS2 is required at C:/msys64' }
+    & $bash -lc 'pacman -S --needed --noconfirm make'
+    if ($LASTEXITCODE -or !(Test-Path $make)) { throw 'MSYS2 make provisioning failed' }
+}
+
 Add-Content -LiteralPath $env:GITHUB_ENV "NUPP_NATIVE_MSVC_BIN=$compilerBin"
 Add-Content -LiteralPath $env:GITHUB_ENV "NUPP_NATIVE_PERL_BIN=$perlBin"
 Add-Content -LiteralPath $env:GITHUB_PATH $compilerBin
