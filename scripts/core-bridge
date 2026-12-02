@@ -155,8 +155,10 @@ if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link 
         if [ -n "$c_runtime" ]; then
             CC=clang
             compile_runtime "$stage/runtime" --target=x86_64-pc-windows-msvc -fms-runtime-lib=dll
-            link_http -g0 -Xlinker -Brepro -DNUPP_CORE_C_RUNTIME "$common/main.c" "$stage_native"/runtime/*.o \
-                -o "$stage_native/nupp-core.exe"
+            # Clang still asks LINK for a PDB with -g0. Suppress it so the
+            # executable does not record the temporary staging directory.
+            link_http -g0 -Xlinker -Brepro -Xlinker -DEBUG:NONE -DNUPP_CORE_C_RUNTIME \
+                "$common/main.c" "$stage_native"/runtime/*.o -o "$stage_native/nupp-core.exe"
         else
             link_http "$common/main.c" -o "$stage_native/nupp-core.exe"
         fi
@@ -309,7 +311,14 @@ if [ -n "$c_runtime" ]; then
         compile_runtime "$stage/runtime" -target arm64-apple-macos11.0 -isysroot "$SDKROOT" -flto=thin
         set -- -flto=thin
     else
-        compile_runtime "$stage/runtime" -flto=thin
+        (
+            # ELF ThinLTO uses source filenames in its promoted local symbols.
+            # Keep each generated filename independent of the stage directory.
+            objects=$(CDPATH= cd -- "$stage" && pwd)/runtime
+            CDPATH= cd -- "$c_runtime"
+            c_runtime=.
+            compile_runtime "$objects" -flto=thin
+        )
         set -- -flto=thin -fuse-ld=lld -lm
     fi
     # shellcheck disable=SC2086
