@@ -114,7 +114,7 @@ export function request(
         attachments
     )
     if recipe ~= nil then
-        return SOURCE_REQUEST .. valuecodec.encode({values = {recipe, admittedCode.sources, encoded}, count = 3})
+        return SOURCE_REQUEST .. valuecodec.encode({values = {recipe, encoded}, count = 2})
     end
 
     return encoded
@@ -125,13 +125,12 @@ end
 export function decodeRequest(bytes: string, attachments: valuecodec.Attachments?): (string, string, valuecodec.Packed)
     if bytes:sub(1, 1) == SOURCE_REQUEST then
         local source = valuecodec.decode(bytes:sub(2))
-        local recipe, entries, payload = source.values[1], source.values[2], source.values[3]
+        local recipe, payload = source.values[1], source.values[2]
         assert(
-            type(recipe) == "table" and type(entries) == "table" and type(payload) == "string",
+            source.count == 2 and type(recipe) == "table" and type(payload) == "string",
             "nupp: a source worker request is malformed"
         )
-        admittedCode.replay(recipe)
-        require("nupp.runtime.luaload").preloadSources(entries)
+        require("nupp.runtime.luaload").replayRecipe(recipe)
         bytes = payload as string
     end
     local packed = valuecodec.decode(bytes, attachments)

@@ -274,7 +274,12 @@ export function startSourceModule(name: string, path: string, entry: integer, mo
     return startSource(name, source)
 end
 
-export function preloadSources(sources: {[string]: admittedCode.Source}): nil
+export function replayRecipe(recipe: admittedCode.Recipe): nil
+    admittedCode.replay(recipe)
+    local sources = recipe.sources
+    if sources == nil then
+        return
+    end
     local preload: any = libraryvalues.functions.package.preload
     for name, source in pairs(sources) do
         admittedCode.sources[name] = source

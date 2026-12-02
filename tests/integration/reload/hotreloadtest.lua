@@ -1405,10 +1405,13 @@ local saved = snapshot.durable(graph, {
     application = "watch-snapshot",
     version = 1,
     select = function(value: any): any
-        return {answer = value.value()}
+        local moduleName = "watched"
+        return {answer = value.value(), lookup = _G.require(moduleName).value()}
     end
 })
-print(snapshot.loadDurable(saved, {application = "watch-snapshot"}).answer)
+local restored = snapshot.loadDurable(saved, {application = "watch-snapshot"})
+print(restored.answer)
+print(restored.lookup)
 ]]
     withProject(
         {
@@ -1420,7 +1423,7 @@ print(snapshot.loadDurable(saved, {application = "watch-snapshot"}).answer)
         function(dir)
             local status, output, stderr = runWatch(nupp, dir)
             testAssert.eq(status, 0, "snapshot after native reload: " .. stderr)
-            testAssert.eq(output, "3\n3\n")
+            testAssert.eq(output, "3\n3\n3\n")
         end
     )
 end

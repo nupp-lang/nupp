@@ -6,15 +6,16 @@ module nupp.runtime.coderecipe
 
 const hostcalls = require("nupp.runtime.hostcalls")
 
-export type Recipe = {
-    chunks: {string},
-    routes: string?
-}
-
 export type Source = {
     path: string,
     entry: integer,
     module: boolean
+}
+
+export type Recipe = {
+    chunks: {string},
+    routes: string?,
+    sources: {[string]: Source}?
 }
 
 -- The admitted entries for source modules. Loading state and exports belong
@@ -37,7 +38,7 @@ export function capture(): Recipe
         chunks[#chunks + 1] = event:sub(9)
     end
 
-    return {chunks = chunks, routes = hostcalls.snapshotchunk(-1)}
+    return {chunks = chunks, routes = hostcalls.snapshotchunk(-1), sources = next(sources) ~= nil and sources or nil}
 end
 
 export function replay(recipe: Recipe): nil

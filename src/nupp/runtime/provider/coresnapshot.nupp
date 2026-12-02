@@ -672,7 +672,7 @@ local function scratchRequest(graph: string): string
         return "\0" .. graph
     end
 
-    return "\1" .. saveData({chunks = recipe.chunks, routes = recipe.routes, graph = graph})
+    return "\1" .. saveData({recipe = recipe, graph = graph})
 end
 
 local function scratchGraph(bytes: string): string
@@ -682,7 +682,7 @@ local function scratchGraph(bytes: string): string
     end
     assert(kind == 1, "snapshot: invalid scratch request")
     local request = loadData(bytes:sub(2))
-    admittedCode.replay(request)
+    require("nupp.runtime.luaload").replayRecipe(request.recipe)
 
     return request.graph
 end
