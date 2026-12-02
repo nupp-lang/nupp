@@ -513,8 +513,8 @@ core_seed_install() {
     seed_staged="$seed_out.$$"
     rm -rf "$seed_staged"
     mkdir -p "$seed_staged"
-    # shellcheck disable=SC2064
-    trap "rm -rf '$seed_staged'" EXIT HUP INT TERM
+    seed_probe=''
+    trap 'rm -rf "$seed_staged"; if [ -n "$seed_probe" ]; then rm -rf "$seed_probe" || true; fi' EXIT HUP INT TERM
     tar -xzf "$seed_archive" -C "$seed_staged" || die "the core seed archive did not unpack"
     [ -z "$(find "$seed_staged" -mindepth 1 ! -type f ! -path "$seed_staged/lib" ! -path "$seed_staged/notices")" ] \
         || die "the core seed archive holds entries that are not regular files"
@@ -524,10 +524,17 @@ core_seed_install() {
     case "$(sh "$ROOT/scripts/host-machine")" in
         MINGW* | MSYS* | CYGWIN*) cp "$seed_staged/runtime" "$seed_staged/runtime.exe" ;;
     esac
-    core_seed_runs "$seed_staged" || die "the core seed does not run on this host"
+    seed_run="$seed_staged"
+    if [ "$PLATFORM" = windows ]; then
+        # The loader can keep a directory busy after running an executable
+        # from it. Run a copy and publish the verified, untouched directory.
+        seed_probe=$(mktemp -d "$CACHE/core-seed/.probe.XXXXXXXX")
+        cp -RP "$seed_staged/." "$seed_probe/"
+        seed_run="$seed_probe"
+    fi
+    core_seed_runs "$seed_run" || die "the core seed does not run on this host"
     printf 'done\n' > "$seed_staged/.complete"
     if [ "$PLATFORM" = windows ]; then
-        # Windows can briefly deny renaming a directory whose DLLs just ran.
         # Treat a competing install as the destination, never as a parent.
         seed_attempt=0
         until mv -T "$seed_staged" "$seed_out" 2>/dev/null; do
@@ -544,6 +551,9 @@ core_seed_install() {
         [ -f "$seed_out/.complete" ] && core_seed_verify "$seed_out" \
             || die "cannot install the core seed at $seed_out"
         rm -rf "$seed_staged"
+    fi
+    if [ -n "$seed_probe" ]; then
+        rm -rf "$seed_probe" || true
     fi
     trap - EXIT HUP INT TERM
     native_path "$seed_out"
