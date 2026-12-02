@@ -94,7 +94,11 @@ build_catalog() {
     rm -f "$NUPP_CORE_RUNTIME_FACTS" "$NUPP_CORE_RUNTIME_FACTS.tmp"
     unset NUPP_CORE_RUNTIME_FACTS
 
+    if [ "$runtime_status" -ne 0 ]; then
+        printf 'core-self-build: generated runtime build exited with status %s\n' "$runtime_status" >&2
+    fi
     if [ "$compiler_status" -ne 0 ]; then
+        printf 'core-self-build: catalog compiler exited with status %s\n' "$compiler_status" >&2
         return "$compiler_status"
     fi
     if [ "$runtime_status" -ne 0 ]; then
