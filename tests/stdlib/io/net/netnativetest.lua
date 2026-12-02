@@ -84,19 +84,27 @@ function M.aLargeValueCrossesInPieces()
     local served = assert(listener:accept())
 
     local payload = ("abcdefgh"):rep(32768)
-    assert(client:write(payload), "a 256 KiB value is written whole")
-    assert(client:shutdownwrite(), "and the sending half is ended")
+    local tasks = require("coroutine")
+    -- Let the peer drain the receive window while the writer sends.
+    local received = tasks.run(function(scope)
+        scope:spawn(function()
+            assert(client:write(payload), "a 256 KiB value is written whole")
+            assert(client:shutdownwrite(), "and the sending half is ended")
+        end)
 
-    local parts = {}
-    while true do
-        local chunk = assert(served:read(65536))
-        if #chunk == 0 then
-            break
-        end
-        parts[#parts + 1] = chunk
-    end
-    testAssert.eq(#table.concat(parts), #payload, "every byte arrived")
-    testAssert.eq(table.concat(parts), payload, "and in order")
+        return scope:spawn(function()
+            local parts = {}
+            while true do
+                local chunk = assert(served:read(65536))
+                if #chunk == 0 then
+                    return table.concat(parts)
+                end
+                parts[#parts + 1] = chunk
+            end
+        end):await()
+    end)
+    testAssert.eq(#received, #payload, "every byte arrived")
+    testAssert.eq(received, payload, "and in order")
     served:close()
     client:close()
     listener:close()
