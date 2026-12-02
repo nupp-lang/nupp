@@ -267,17 +267,29 @@ static void file_completions (void *self) {
   assert(!read_file(wake, output, sizeof(output)));
   assert(close_file(wake) == -1 && *file_errno() == EBADF);
 
-  /* The imported pool uses the Darwin bit layout on every host. */
-  const uint64_t cloexec = 0x1000000, create = 0x200, directory_only = 0x100000;
-  uint64_t ticket = nuppiosubmit(1, cloexec, (uintptr_t)path, bytes);
+  /* Submit the Windows modes the bridge publishes to hostfiles.nupp. */
+  enum {
+    READ_MODE = 0,
+    READ_WRITE_MODE = 2,
+    NO_INHERIT_MODE = 3,
+    CREATE_MODE = 6,
+    DIRECTORY_MODE = 9
+  };
+
+  const int32_t *modes = nuppwinopenmodes();
+  uint32_t readonly = (uint32_t)(modes[READ_MODE] | modes[NO_INHERIT_MODE]);
+  uint64_t ticket = nuppiosubmit(1, readonly, (uintptr_t)path, bytes);
   wait_for_job(poller, wake, ticket);
   assert((int64_t)nuppiofinish(ticket, 0, 0) == -ENOENT);
 
-  ticket = nuppiosubmit(1, cloexec | directory_only, (uintptr_t)path, bytes);
+  ticket = nuppiosubmit(1, readonly | (uint32_t)modes[DIRECTORY_MODE],
+                        (uintptr_t)path, bytes);
   wait_for_job(poller, wake, ticket);
   assert((int64_t)nuppiofinish(ticket, 0, 0) == -ENOTSUP);
 
-  uint64_t mode = (UINT64_C(0600) << 32) | cloexec | create | 2;
+  uint32_t create = (uint32_t)(modes[READ_WRITE_MODE] | modes[NO_INHERIT_MODE] |
+                               modes[CREATE_MODE]);
+  uint64_t mode = (UINT64_C(0600) << 32) | create;
   ticket = nuppiosubmit(1, mode, (uintptr_t)path, bytes);
   wait_for_job(poller, wake, ticket);
   int64_t file = (int64_t)nuppiofinish(ticket, 0, 0);
