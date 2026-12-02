@@ -187,17 +187,20 @@ local function symbols(file)
         collect("nm -D --defined-only " .. quote(file), defined)
         collect("nm -D --undefined-only " .. quote(file), imported)
     else
-        local text = capture("llvm-objdump -p " .. quote(file) .. " 2>/dev/null")
-        local section = nil
+        local text = capture("llvm-readobj --coff-exports --coff-imports " .. quote(file) .. " 2>/dev/null")
+        local exporting = false
         for _, line in ipairs(lines(text)) do
-            if line:find("Export Table", 1, true) then
-                section = defined
-            elseif line:find("Import Tables", 1, true) then
-                section = imported
-            elseif section ~= nil then
-                local name = line:match("^%s+%d+%s+(%S+)$") or line:match("^%s+%S+%s+%d+%s+(%S+)$")
-                if name then
-                    section[name] = true
+            if line == "Export {" then
+                exporting = true
+            elseif line == "}" then
+                exporting = false
+            else
+                local definition = exporting and line:match("^%s+Name:%s+(%S+)")
+                local import = line:match("^%s+Symbol:%s+(%S+)")
+                if definition then
+                    defined[definition] = true
+                elseif import then
+                    imported[import] = true
                 end
             end
         end
