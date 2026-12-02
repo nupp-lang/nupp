@@ -97,13 +97,21 @@ local function run(options: any): integer
     local compile = require("nupp.tools.cli.compile")
     local projectEnv = require("nupp.compiler.project.env").new(".")
     local loadImage: (function(image: string): (any, string?))? = rawget(_G, "__nupp_load_image")
-    local nativeCompiler = not loadImage and not watching and coreCompiler(projectEnv) or nil
+    local nativeCompiler = not loadImage and coreCompiler(projectEnv) or nil
     local chunk, err
     local watch: Session? = nil
+    local coreWatch: any = nil
     if watching and not loadImage then
-        -- Hot reload patches function bodies in the VM's code; there is no other
-        -- target.
-        return usageError("--watch runs on the VM; install a VM CLI with scripts/vm-cli")
+        if nativeCompiler == nil then
+            return usageError("--watch needs the native chunk compiler")
+        end
+        local diagnostics
+        coreWatch, diagnostics = require("nupp.tools.cli.watchcore").open(path, nativeCompiler)
+        if coreWatch == nil then
+            require("nupp.compiler.diagnostics").report(diagnostics or {})
+            return 1
+        end
+        chunk = coreWatch.run
     elseif watching then
         local session, diagnostics = require("nupp.tools.cli.watch").open(path)
         if not session then
@@ -277,6 +285,9 @@ local function run(options: any): integer
     removeLoader()
     if watch then
         watch.finish(ok)
+    end
+    if coreWatch ~= nil then
+        coreWatch.finish()
     end
     if gpuCostsError ~= nil then
         io.stderr:write(errors.message(gpuCostsError) .. "\n")

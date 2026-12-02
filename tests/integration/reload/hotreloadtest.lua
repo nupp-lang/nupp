@@ -1,8 +1,6 @@
--- Hot reload on the VM: the compiler session that matches a changed module's
--- functions to the running ones, the runtime's body patch (`vm.hotPatch`), and
--- `nupp run --watch` around both. Session cases run on any host, since they only
--- check and lower; the cases that load and patch code need the VM, and the
--- command cases need a launcher whose CLI runs on it.
+-- The compiler matches a changed module's functions to their running
+-- definitions. Exercise that session directly, test VM image patches on
+-- the VM, and run the watch command in a child compiler.
 
 local testAssert = require("assert")
 local hotSession = require("nupp.tools.hotsession")
@@ -1225,14 +1223,24 @@ function M.headerDependencyClosureGrowsAndShrinksAfterNoChange()
     assert(isWatched(nestedPath), "new include joins the dynamic watch set")
 end
 
--- `nupp run --watch` itself, through the launcher. The launcher runs the VM CLI
--- when one is installed or named by `NUPP_VM_CLI_IMAGE`; otherwise it refuses
--- `--watch`, and these cases have nothing to run.
+-- Exercise `nupp run --watch` through the launcher used by this test run.
 local HERE = debug.getinfo(1, "S").source:sub(2):match("^(.*)[/\\]") or "."
-local ROOT = HERE:sub(1, 1) == "/" and (HERE .. "/../../..")
-    or ((os.getenv("PWD") or ".") .. "/" .. HERE .. "/../../..")
+local ROOT = require("nupp.compiler.fs").absolute(HERE .. "/../../..")
+
+local function runWatch(nupp, directory)
+    local process = require("nupp.compiler.process")
+    local output = directory .. "/output.txt"
+    local errors = directory .. "/errors.txt"
+    local command = process.command({nupp, "run", "--watch", "main.nupp"}, {cwd = directory})
+    local status = os.execute(command .. " >" .. process.quote(output) .. " 2>" .. process.quote(errors))
+
+    return status, readFile(output):gsub("\r\n", "\n"), readFile(errors)
+end
 
 local function watchCommand()
+    if os.getenv("NUPP_RUNTIME") == "core" then
+        return ROOT .. "/bin/nupp"
+    end
     local installed = io.open(ROOT .. "/.nupp/vm-cli/current", "rb")
     if installed then
         installed:close()
@@ -1266,7 +1274,7 @@ end
 function M.cliWatchCommitsAndKeepsTheLastGoodGeneration()
     local nupp = watchCommand()
     if not nupp then
-        return require("assert").suite.skip("--watch runs on the VM CLI, and none is installed")
+        return require("assert").suite.skip("--watch needs an installed compiler")
     end
 
     local function watched(body)
@@ -1307,13 +1315,9 @@ function M.cliWatchCommitsAndKeepsTheLastGoodGeneration()
             ),
         },
         function(dir)
-            local output = dir .. "/output.txt"
-            local errors = dir .. "/errors.txt"
-            local command = ("cd '%s' && '%s' run --watch main.nupp > '%s' 2> '%s'"):format(dir, nupp, output, errors)
-            local status = os.execute(command)
-            local stderr = readFile(errors)
+            local status, output, stderr = runWatch(nupp, dir)
             testAssert.eq(status, 0, "nupp run --watch exit status: " .. stderr)
-            testAssert.eq(readFile(output), "1\n2\n2\n2\n", "watch generation output")
+            testAssert.eq(output, "1\n2\n2\n2\n", "watch generation output")
             assert(stderr:find("committed hot generation 2", 1, true), stderr)
             assert(stderr:find("NUPP2002", 1, true), stderr)
             assert(stderr:find("generation 2 remains running", 1, true), stderr)
@@ -1328,7 +1332,7 @@ end
 function M.cliWatchPatchesUnderARunningLoop()
     local nupp = watchCommand()
     if not nupp then
-        return require("assert").suite.skip("--watch runs on the VM CLI, and none is installed")
+        return require("assert").suite.skip("--watch needs an installed compiler")
     end
 
     local function program(message, nextVersion)
@@ -1358,13 +1362,9 @@ function M.cliWatchPatchesUnderARunningLoop()
     local second = program("version two", "''")
     local first = program("version one", string.format("%q", second))
     withProject({["writer.lua"] = WRITER, ["main.nupp"] = first}, function(dir)
-        local output = dir .. "/output.txt"
-        local errors = dir .. "/errors.txt"
-        local command = ("cd '%s' && '%s' run --watch main.nupp > '%s' 2> '%s'"):format(dir, nupp, output, errors)
-        local status = os.execute(command)
-        local stderr = readFile(errors)
+        local status, output, stderr = runWatch(nupp, dir)
         testAssert.eq(status, 0, "nupp run --watch exit status: " .. stderr)
-        testAssert.eq(readFile(output), "version one\nversion two\n", "the edited body runs without a restart")
+        testAssert.eq(output, "version one\nversion two\n", "the edited body runs without a restart")
         assert(stderr:find("committed hot generation 2", 1, true), stderr)
     end)
 end
@@ -1372,7 +1372,7 @@ end
 function M.cliWatchRequiresRestartForMappedNativeReplacement()
     local nupp = watchCommand()
     if not nupp then
-        return require("assert").suite.skip("--watch runs on the VM CLI, and none is installed")
+        return require("assert").suite.skip("--watch needs an installed compiler")
     end
     local windows = package.config:sub(1, 1) == "\\"
     if windows or os.execute("cc --version >/dev/null 2>&1") ~= 0 then
@@ -1414,13 +1414,9 @@ function M.cliWatchRequiresRestartForMappedNativeReplacement()
                     "\n"
                 )
             )
-            local output = dir .. "/output.txt"
-            local errors = dir .. "/errors.txt"
-            local command = ("cd '%s' && '%s' run --watch main.nupp > '%s' 2> '%s'"):format(dir, nupp, output, errors)
-            local status = os.execute(command)
-            local stderr = readFile(errors)
+            local status, output, stderr = runWatch(nupp, dir)
             testAssert.eq(status, 0, "native watch exit status: " .. stderr)
-            testAssert.eq(readFile(output), "1\nrestart-required\n")
+            testAssert.eq(output, "1\nrestart-required\n")
             assert(stderr:find("native artifact for mini at", 1, true), stderr)
         end
     )

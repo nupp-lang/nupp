@@ -1,0 +1,133 @@
+module nupp.tools.cli.watchcore
+
+const fs = require("nupp.compiler.fs")
+const environment = require("nupp.compiler.project.env")
+const hotSession = require("nupp.tools.hotsession")
+const watch = require("nupp.tools.cli.watch")
+const bytes = require("nupp.compiler.vm.imagebytes")
+const hostcalls = require("nupp.runtime.hostcalls")
+const loader = require("nupp.runtime.luaload")
+
+local type Publish = function(): (boolean, string?)
+
+local function stage(session: any, result: any): (Publish?, string?)
+    local pending = session.prepared[result.generation]
+    local changes: {string} = {}
+    for _, chunk in ipairs(pending.chunks) do
+        local previous = session.running[chunk.module]
+        local entry = hostcalls.install(chunk.code)
+        if entry == nil then
+            return nil, "the core refused the changed module " .. chunk.module
+        end
+        local base = entry - chunk.manifest.entry
+        chunk.manifest.base = base
+        local old: {[string]: any} = {}
+        for _, fn in ipairs(previous.functions) do
+            if not fn.chunk then
+                old[fn.key] = fn
+            end
+        end
+        for _, fn in ipairs(chunk.manifest.functions) do
+            local prior = old[fn.key]
+            if prior ~= nil then
+                changes[
+                    #changes + 1
+                ] = bytes.wordbytes(
+                    previous.base + prior.index
+                ) .. bytes.wordbytes(base + fn.index) .. bytes.wordbytes(#fn.captures)
+            end
+        end
+    end
+    local encoded = table.concat(changes)
+    if not hostcalls.hotreplace(encoded, true) then
+        return nil, "the running core refused the replacement layouts"
+    end
+
+    return function(): (boolean, string?)
+        if not hostcalls.hotreplace(encoded, false) then
+            return false, "the running core refused to publish the staged bodies"
+        end
+
+        return true, nil
+    end, nil
+end
+
+export function open(path: string, compiler: any): (any, {any}?)
+    local session: any = hotSession.new(fs.absolute("."), {})
+    local entryPath = fs.absolute(path)
+    local previousEnv = compiler.environmentInUse()
+    compiler.useEnvironment(session.inc.env)
+    session.lowerChunk = function(source: string, module: string): (any, string?)
+        local text, problem = fs.readFile(source)
+        if text == nil then
+            return nil, tostring(problem)
+        end
+        local entry = source == entryPath
+
+        return compiler.compileWatched(text, source, "@" .. source, entry and "main" or module, entry)
+    end
+    local initial = session:initial({entryPath})
+    if initial.kind ~= "initial" then
+        compiler.useEnvironment(previousEnv)
+        return nil, initial.diagnostics or {}
+    end
+    local driver = watch.driver(session, nil, function(result: any): (Publish?, string?)
+        return stage(session, result)
+    end)
+
+    local ambient: any = rawget(_G, "debug")
+    local previousReload: any = nil
+    local previousWatch: any = nil
+    local active = false
+
+    local function recordModule(manifest: any, entry: integer): nil
+        manifest.base = entry - manifest.entry
+        watch.reportNotices(session:loaded(manifest.module, session.generation, manifest))
+        driver.resetInputs()
+    end
+
+    local function loadModule(name: string, source: string): (boolean, any)
+        local location = fs.absolute(source)
+        local module = environment.moduleNameForPath(session.inc.env, location)
+        if module == nil then
+            return false, nil
+        end
+        local built, refusal = session:compile(location, module)
+        if built == nil then
+            require("nupp.compiler.diagnostics").report(refusal.diagnostics or {})
+            error("cannot load watched module " .. name, 0)
+        end
+        local entry = assert(hostcalls.install(built.code), "the core refused watched module " .. name)
+        local value = loader.startInstalled(entry, _G)
+        recordModule(built.manifest, entry)
+
+        return true, value
+    end
+
+    local function run(): any
+        local entry = assert(hostcalls.install(initial.entryCode), "the core refused the watched entry")
+        previousReload = ambient.reload
+        previousWatch = loader.watchSources(loadModule)
+        active = true
+        ambient.reload = {
+            generation = function(): integer
+                return session.generation
+            end,
+            poll = driver.poll
+        }
+        recordModule(initial.entryManifest, entry)
+
+        return loader.startInstalled(entry, _G)
+    end
+
+    local function finish(): nil
+        if active then
+            loader.watchSources(previousWatch)
+            ambient.reload = previousReload
+        end
+        compiler.useEnvironment(previousEnv)
+        session:persist()
+    end
+
+    return {run = run, finish = finish}, nil
+end

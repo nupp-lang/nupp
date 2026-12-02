@@ -65,15 +65,38 @@ end
 
 watch.reportNotices = reportWatchNotices
 
+type watch.Commit = function(): (boolean, string?)
+type watch.Stage = function(result: any): (watch.Commit?, string?)
+
+local function stageImage(result: any): (watch.Commit?, string?)
+    local hotPatch: function(patch: string, validate: boolean?): (any, string?) = rawget(_G, "__nupp_hot_patch")
+    for _, patch in ipairs(result.patches) do
+        local accepted, reason = hotPatch(patch, true)
+        if not accepted then
+            return nil, reason
+        end
+    end
+
+    return function(): (boolean, string?)
+        for _, patch in ipairs(result.patches) do
+            local committed, reason = hotPatch(patch)
+            if not committed then
+                return false, reason
+            end
+        end
+
+        return true, nil
+    end, nil
+end
+
 --- Opens the watching half around a session whose modules are already accounted
 --- for.
 ---
 --- `settle` runs before every prepare. `run --watch` uses it to acknowledge an entry
 --- whose chunk may never return, since a cooperative boundary is the proof that
 --- initialization reached a safe point; a host that attached has nothing to settle.
-function watch.driver(watchSession: any, settle: (function(): nil)?): watch.Driver
-    -- (patch, validate only?) -> what it did, or nil and why the runtime refused.
-    local hotPatch: function(patch: string, validate: boolean?): (any, string?) = rawget(_G, "__nupp_hot_patch")
+function watch.driver(watchSession: any, settle: (function(): nil)?, stage: watch.Stage?): watch.Driver
+    local stagePatch = stage or stageImage
     local fs = require("nupp.compiler.fs")
     local seen: {[string]: any} = {}
 
@@ -122,6 +145,7 @@ function watch.driver(watchSession: any, settle: (function(): nil)?): watch.Driv
     -- nothing in the running process has changed. It waits here until a commit
     -- publishes it, or until a later `prepare` supersedes it.
     local pending: any = nil
+    local commit: watch.Commit? = nil
 
     local function prepare(): any
         if settle then
@@ -132,25 +156,22 @@ function watch.driver(watchSession: any, settle: (function(): nil)?): watch.Driv
             return {kind = "no-change", generation = watchSession.generation}
         end
         pending = nil
+        commit = nil
         local result = watchSession:prepare(changed)
         if result.kind == "prepared" then
-            -- The runtime checks the same identities again, against the code that is
-            -- actually loaded, before anything is committed.
-            for _, patch in ipairs(result.patches) do
-                local accepted, reason = hotPatch(patch, true)
-                if not accepted then
-                    result = {
-                        kind = "restart-required",
-                        diagnostics = {
-                            {
-                                code = "NUPP5001",
-                                msg = tostring(reason),
-                                help = "restart the program to apply this structural change",
-                            }
-                        },
-                    }
-                    break
-                end
+            local prepared, reason = stagePatch(result)
+            commit = prepared
+            if prepared == nil then
+                result = {
+                    kind = "restart-required",
+                    diagnostics = {
+                        {
+                            code = "NUPP5001",
+                            msg = tostring(reason),
+                            help = "restart the program to apply this structural change",
+                        }
+                    },
+                }
             end
         end
         if result.kind == "prepared" then
@@ -169,14 +190,12 @@ function watch.driver(watchSession: any, settle: (function(): nil)?): watch.Driv
             return {kind = "no-change", generation = watchSession.generation}
         end
         local staged = pending
+        local publish = assert(commit)
         pending = nil
-        -- Every patch was validated against the loaded code when it was staged, and
-        -- nothing else changes code in between, so none of these refuses.
-        for _, patch in ipairs(staged.patches) do
-            local committed, reason = hotPatch(patch)
-            if not committed then
-                return {kind = "diagnostics", diagnostics = {{msg = tostring(reason)}}}
-            end
+        commit = nil
+        local committed, reason = publish()
+        if not committed then
+            return {kind = "diagnostics", diagnostics = {{msg = tostring(reason)}}}
         end
         local generation = staged.generation
         reportWatchNotices(watchSession:committed(generation))

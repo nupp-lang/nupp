@@ -119,6 +119,7 @@ record hotSession.Session
     observedInputs: {[string]: any}
     libraryPaths: {[string]: string}
     libraryConfiguredPaths: {[string]: string}
+    lowerChunk: (function(path: string, module: string): (any, string?))?
 
     --- Forwards a file-watcher event to the query graph. `changeType` is the LSP
     --- code, where 3 means the file was deleted.
@@ -957,6 +958,29 @@ function Session:compile(path, module)
         return nil, abiFailure
     end
     applyCUses(abi, module, checked.result)
+    if self.lowerChunk ~= nil then
+        local built, problem = self.lowerChunk(path, module)
+        if built == nil then
+            return nil, diagnosticsFailure({
+                {
+                    filename = path,
+                    line = 1,
+                    col = 1,
+                    offset = 0,
+                    length = 0,
+                    code = "NUPP0001",
+                    msg = tostring(problem),
+                }
+            })
+        end
+        built.manifest.schema = 2
+        built.manifest.module = module
+        built.manifest.path = path
+        built.manifest.abi = abi
+        built.manifest.unverifiedLibraries = abi.unverifiedLibraries or {}
+
+        return built
+    end
     local tree = checked.result.root
     -- A pinned loader name loads the exact file the session observes. The tree is
     -- the query graph's, so the library operands are swapped for this lowering only.
@@ -1113,6 +1137,9 @@ function Session:watchedInputs()
         byPath[path] = {path = path, kind = "source"}
     end
     for _, manifest in pairs(self.running) do
+        if not byPath[manifest.path] then
+            byPath[manifest.path] = {path = manifest.path, kind = "source"}
+        end
         for _, input in pairs(manifest.abi and manifest.abi.inputs or {}) do
             for _, path in ipairs(input.paths or {}) do
                 local prior = byPath[path]
@@ -1147,7 +1174,7 @@ end
 
 function Session:prepare(paths)
     self.observedInputs = {}
-    local patches, candidate = {}, {}
+    local patches, candidate, chunks = {}, {}, {}
     for module, manifest in pairs(self.running) do
         candidate[module] = manifest
     end
@@ -1267,9 +1294,13 @@ function Session:prepare(paths)
                 end
             end
             if changed > 0 then
-                patches[
-                    #patches + 1
-                ] = "patch " .. module .. "\nmap " .. table.concat(map, " ") .. "\n" .. compiled.code
+                if self.lowerChunk ~= nil then
+                    chunks[#chunks + 1] = {module = module, code = compiled.code, manifest = nextManifest}
+                else
+                    patches[
+                        #patches + 1
+                    ] = "patch " .. module .. "\nmap " .. table.concat(map, " ") .. "\n" .. compiled.code
+                end
                 changedCount = changedCount + changed
             end
             if changed > 0 then
@@ -1291,7 +1322,7 @@ function Session:prepare(paths)
         baseGeneration = self.generation,
         generation = generation
     )
-    self.prepared[generation] = {result = result, manifests = candidate}
+    self.prepared[generation] = {result = result, manifests = candidate, chunks = chunks}
 
     return result
 end

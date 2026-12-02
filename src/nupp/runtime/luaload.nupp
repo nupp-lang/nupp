@@ -242,6 +242,21 @@ local function gather(chunk: any): (string?, string?)
     return table.concat(pieces), nil
 end
 
+export function startInstalled(entry: integer, env: table?): any
+    -- A chunk the compiler wrote reads its environment as it starts.
+    local previous = pending
+    pending = env
+    local ok, value = pcall(function(): any
+        return hostcalls.start(entry)
+    end)
+    pending = previous
+    if not ok then
+        error(value, 0)
+    end
+
+    return value
+end
+
 -- Binary chunk `bytes` installed and started with environment `env` (Lua's
 -- _ENV): what its entry answers, or nil and why it does not install.
 local function started(bytes: string, chunkname: string, env: table?): (any, string?)
@@ -250,17 +265,7 @@ local function started(bytes: string, chunkname: string, env: table?): (any, str
         return nil, chunkid(chunkname) .. ": bad binary format (not a chunk this core loads)"
     end
 
-    -- A chunk the compiler wrote reads its environment as it starts.
-    pending = env
-    local ok, value = pcall(function(): any
-        return hostcalls.start(entry)
-    end)
-    pending = nil
-    if not ok then
-        error(value, 0)
-    end
-
-    return value, nil
+    return startInstalled(entry, env), nil
 end
 
 -- The checkout sources are read from: where NUPP_COMPILER_ROOT names, else
@@ -565,6 +570,16 @@ end
 -- before it settles is a cycle, which would start it again without end.
 local loadingSources: {[string]: boolean} = {}
 
+local type SourceWatch = function(name: string, path: string): (boolean, any)
+local sourceWatch: SourceWatch? = nil
+
+export function watchSources(watch: SourceWatch?): SourceWatch?
+    local previous = sourceWatch
+    sourceWatch = watch
+
+    return previous
+end
+
 local sourcemoduleOnce: function(string): (any, string?)
 
 -- Module `name` from its source (sourcefile), which the image does not
@@ -599,6 +614,12 @@ sourcemoduleOnce = function(name: string): (any, string?)
         return nil, nil
     end
     local module = path:sub(-#NUPP_SUFFIX) == NUPP_SUFFIX
+    if module and sourceWatch ~= nil then
+        local handled, value = sourceWatch(name, path)
+        if handled then
+            return libraryvalues.settle(name, value), path
+        end
+    end
     local bytes, problem = compiled(text, "@" .. path, path, module, name)
     if bytes == nil then
         error("error loading module '" .. name .. "' from file '" .. path .. "':\n\t" .. tostring(problem), 3)

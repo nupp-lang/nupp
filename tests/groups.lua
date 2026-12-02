@@ -991,10 +991,8 @@ runnertest/workerJobsRefillTheCanonicalArgvBetweenRuns
 )
 requires(
     "vm",
-    "`nupp run --watch`, which patches a running VM program",
+    "mapped native library reloads in the VM CLI",
     [[
-hotreloadtest/cliWatchCommitsAndKeepsTheLastGoodGeneration
-hotreloadtest/cliWatchPatchesUnderARunningLoop
 hotreloadtest/cliWatchRequiresRestartForMappedNativeReplacement
 ]]
 )
