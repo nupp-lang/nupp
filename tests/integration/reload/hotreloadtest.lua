@@ -1369,6 +1369,53 @@ function M.cliWatchPatchesUnderARunningLoop()
     end)
 end
 
+function M.cliWatchReplaysPublishedBodiesForSnapshots()
+    local nupp = watchCommand()
+    if not nupp then
+        return require("assert").suite.skip("--watch needs an installed compiler")
+    end
+
+    local function generation(value)
+        return ("module watched\nexport function value(): integer return %d end\n"):format(value)
+    end
+
+    local program = [[
+const watched = require("watched")
+const snapshot = require("nupp.snapshot")
+const write = require("writer")
+local graph = {value = watched.value}
+write("src/watched.nupp", %s)
+assert(debug.reload.poll().kind == "prepared")
+local earlier = snapshot.save(graph)
+write("src/watched.nupp", %s)
+assert(debug.reload.poll().kind == "prepared")
+assert(not pcall(snapshot.load, earlier))
+local live = snapshot.load(snapshot.save(graph))
+print(live.value())
+local saved = snapshot.durable(graph, {
+    application = "watch-snapshot",
+    version = 1,
+    select = function(value: any): any
+        return {answer = value.value()}
+    end
+})
+print(snapshot.loadDurable(saved, {application = "watch-snapshot"}).answer)
+]]
+    withProject(
+        {
+            ["nupp.lua"] = "return {include = {'src'}}\n",
+            ["writer.lua"] = WRITER,
+            ["src/watched.nupp"] = generation(1),
+            ["main.nupp"] = program:format(string.format("%q", generation(2)), string.format("%q", generation(3))),
+        },
+        function(dir)
+            local status, output, stderr = runWatch(nupp, dir)
+            testAssert.eq(status, 0, "snapshot after native reload: " .. stderr)
+            testAssert.eq(output, "3\n3\n")
+        end
+    )
+end
+
 function M.cliWatchRequiresRestartForMappedNativeReplacement()
     local nupp = watchCommand()
     if not nupp then

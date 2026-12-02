@@ -448,7 +448,14 @@ export function addChunkDigest(scratch: voidptr, source: voidptr, count: uint64,
     sha256Raw(scratch, pair, DIGEST_PAIR, previous)
 end
 
-local function sha256Text(ctx: voidptr, source: voidptr, count: uint64, chunks: uint64): uint64
+local function sha256Text(
+    ctx: voidptr,
+    source: voidptr,
+    count: uint64,
+    chunks: uint64,
+    reload: uint64,
+    reloadBytes: uint64
+): uint64
     local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = heapOf(ctx)
@@ -459,7 +466,12 @@ local function sha256Text(ctx: voidptr, source: voidptr, count: uint64, chunks: 
             shaState(scratch, source, count)
         else
             sha256Raw(scratch, source, count, out)
-            copyDigest(native.offset(out, SHA_BYTES), native.pointer(chunks))
+            local last = native.offset(out, SHA_BYTES)
+            copyDigest(last, native.pointer(chunks))
+            if reloadBytes ~= 0ULL then
+                sha256Raw(scratch, out, DIGEST_PAIR, out)
+                sha256Raw(scratch, native.pointer(reload), reloadBytes, last)
+            end
             -- The raw digest pair and hex output use the same bytes, after this read.
             shaState(scratch, out, DIGEST_PAIR)
         end
@@ -476,12 +488,19 @@ end
 
 -- SHA-256 of a byte range that stays live during the call, as 64 hex digits.
 export function sha256Bytes(ctx: voidptr, source: voidptr, count: uint64): uint64
-    return sha256Text(ctx, source, count, 0ULL)
+    return sha256Text(ctx, source, count, 0ULL, 0ULL, 0ULL)
 end
 
--- Hashes the original catalog digest together with its admitted chunk digest.
-export function sha256Catalog(ctx: voidptr, source: voidptr, count: uint64, chunks: voidptr): uint64
-    return sha256Text(ctx, source, count, native.address(chunks))
+-- Hashes the original catalog, its admitted chunks and any published routes.
+export function sha256Catalog(
+    ctx: voidptr,
+    source: voidptr,
+    count: uint64,
+    chunks: voidptr,
+    reload: uint64,
+    reloadBytes: uint64
+): uint64
+    return sha256Text(ctx, source, count, native.address(chunks), reload, reloadBytes)
 end
 
 -- hashcalls' operation `operation` on text `a`.

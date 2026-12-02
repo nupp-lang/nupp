@@ -189,6 +189,7 @@ export struct Catalog
     -- Optional, per-function reload routing. Existing frame rows stay fixed.
     reloadRows: uint64
     reloadRoom: uint64
+    reloadRecipeBytes: uint64
 end
 
 export const BOOLEAN: uint64 = 1ULL

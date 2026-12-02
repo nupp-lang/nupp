@@ -684,7 +684,7 @@ local function scratchRequest(graph: string): string
         return "\0" .. graph
     end
 
-    return "\1" .. saveData({chunks = chunks, graph = graph})
+    return "\1" .. saveData({chunks = chunks, routes = hostcalls.snapshotchunk(-1), graph = graph})
 end
 
 local function scratchGraph(bytes: string): string
@@ -696,6 +696,13 @@ local function scratchGraph(bytes: string): string
     local request = loadData(bytes:sub(2))
     for _, chunk in ipairs(request.chunks) do
         assert(hostcalls.install(chunk) ~= nil, "snapshot: cannot replay an admitted chunk")
+    end
+    local routes = request.routes
+    if routes ~= nil then
+        assert(
+            type(routes) == "string" and hostcalls.hotreplace(routes, false),
+            "snapshot: cannot replay published routes"
+        )
     end
 
     return request.graph

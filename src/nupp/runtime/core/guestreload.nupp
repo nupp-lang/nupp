@@ -113,6 +113,18 @@ local function replace(c: voidptr, rows: uint64, previous: uint64, replacement: 
     return true
 end
 
+-- The original publication records follow the routing rows in their mapping.
+export function recipe(c: voidptr): uint64
+    local rows = native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRows"))
+    local room = native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRoom"))
+
+    return rows + room * native.sizeOf<Route>()
+end
+
+export function recipeSize(c: voidptr): uint64
+    return native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRecipeBytes"))
+end
+
 -- Three little-endian words per change: prior owner, fresh owner, and capture
 -- count. Only the checked compiler knows the lexical bindings. The runtime
 -- checks the physical layouts and calling convention in an isolated routing
@@ -130,7 +142,11 @@ export function apply(c: voidptr, changes: voidptr, bytes: uint64, preview: bool
     end
 
     local stride = native.sizeOf<Route>()
-    local extent = count * stride
+    local rowBytes = count * stride
+    local oldRecipe = recipe(c)
+    local oldRecipeBytes = recipeSize(c)
+    local recipeBytes = oldRecipeBytes + bytes
+    local extent = rowBytes + native.chooseWord(preview, 0ULL, recipeBytes)
     local fresh = os.mapPages(extent)
     if fresh == nil then
         return false
@@ -163,11 +179,17 @@ export function apply(c: voidptr, changes: voidptr, bytes: uint64, preview: bool
         return true
     end
 
+    local nextRecipe = next + rowBytes
+    if oldRecipeBytes ~= 0ULL then
+        storage.copybytes(nextRecipe, oldRecipe, oldRecipeBytes)
+    end
+    storage.copybytes(nextRecipe + oldRecipeBytes, native.address(changes), bytes)
+    if oldBytes ~= 0ULL then
+        os.unmapPages(native.pointer(old), oldBytes + oldRecipeBytes)
+    end
     native.store64(c, native.fieldOffset<catalog.Catalog>("reloadRows"), next)
     native.store64(c, native.fieldOffset<catalog.Catalog>("reloadRoom"), count)
-    if oldBytes ~= 0ULL then
-        os.unmapPages(native.pointer(old), oldBytes)
-    end
+    native.store64(c, native.fieldOffset<catalog.Catalog>("reloadRecipeBytes"), recipeBytes)
 
     return true
 end

@@ -8,6 +8,7 @@ const catalog = require("nupp.runtime.core.guestcatalog")
 const ops = require("nupp.runtime.core.guestops")
 const scope = require("nupp.runtime.core.guestscope")
 const hash = require("nupp.runtime.core.guesthash")
+const reload = require("nupp.runtime.core.guestreload")
 const tables = require("nupp.runtime.core.coretables")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 
@@ -15,9 +16,6 @@ const guestvalues = require("nupp.runtime.core.guestvalues")
 -- in installation order, irrespective of virtual addresses.
 export function codeIdentity(ctx: voidptr): uint64
     local c = native.loadPointer(ctx, context.CATALOG)
-    if native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRoom")) ~= 0ULL then
-        error("snapshot: hot-reloaded code has no replay recipe")
-    end
     local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
     local bytes = native.load64(c, native.fieldOffset<catalog.Catalog>("dataBytes"))
     if native.load64(
@@ -28,7 +26,21 @@ export function codeIdentity(ctx: voidptr): uint64
     end
     local chunks = native.offset(c, native.fieldOffset<catalog.Catalog>("chunkCodeDigest"))
 
-    return hash.sha256Catalog(ctx, data, bytes, chunks)
+    return hash.sha256Catalog(ctx, data, bytes, chunks, reload.recipe(c), reload.recipeSize(c))
+end
+
+export function reloadRecipe(ctx: voidptr): uint64
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local bytes = reload.recipeSize(c)
+    if bytes == 0ULL then
+        return values.NIL
+    end
+    local made = scope.makeString(ctx, reload.recipe(c), bytes)
+    if made == 0ULL then
+        error("snapshot: cannot copy the published routes")
+    end
+
+    return values.TAG_OBJ | made
 end
 
 export function functionId(ctx: voidptr, value: uint64): uint64

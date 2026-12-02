@@ -447,6 +447,11 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
     elseif id == snapshotlibrary.SNAPSHOT_CODE_IDENTITY then
         return guestsnapshot.codeIdentity(ctx)
     elseif id == snapshotlibrary.SNAPSHOT_CHUNK then
+        if a == (values.TAG_INTEGER | values.PAYLOAD) then
+            -- -1 names the patches applied after installing the original chunks.
+            return guestsnapshot.reloadRecipe(ctx)
+        end
+
         return loader.snapshotChunk(ctx, a)
     elseif id == snapshotlibrary.SNAPSHOT_FUNCTION_ID then
         return guestsnapshot.functionId(ctx, a)
