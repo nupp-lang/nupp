@@ -71,33 +71,22 @@ STAGE0_IMAGE_TAG=v0.0.15-native-api-seed.6
 STAGE0_IMAGE_SHA256=ab1b144840350699ef459b9b4db218834ffcec94a0f9d1c9597f335370cfc665
 STAGE0_IMAGE_URL='https://github.com/nupp-lang/nupp/releases/download/${STAGE0_IMAGE_TAG}/nupp-stage0-${STAGE0_IMAGE_TAG}.image.gz'
 
-# The flip. A host listed here runs on the native core: its stage zero is the
-# core seed below rather than the VM seed and image above, and bin/nupp, the
-# build and `nupp fixpoint` run on the core through scripts/core-cli, with no
-# fallback to the Rust VM. Hosts not listed keep the VM seed until their
-# target's bring-up moves them (`scripts/stage0-runtime` reads this).
-#
-# A host is listed once three things hold for it: its core seed below is
-# published and pinned; core compiler generations are shared across worktrees
-# by their sources (scripts/core-cli), so a fresh worktree or a rebase that
-# changes no compiler source builds nothing; and `nupp test` and `nupp run`
-# work on the core. Until then NUPP_RUNTIME=core opts a command in. macOS
-# ARM64 and Linux ARM64 are listed. Windows ARM64 and x64 hosts keep the VM
-# until their native core ports are ready.
-STAGE0_CORE_HOSTS='aarch64-apple-darwin aarch64-unknown-linux-gnu aarch64-pc-windows-gnullvm'
+# Native core stage zero. Each supported host starts with a verified compiler
+# and C runtime pair. scripts/stage0-runtime identifies the host triple.
+STAGE0_CORE_HOSTS='aarch64-apple-darwin aarch64-unknown-linux-gnu aarch64-pc-windows-gnullvm x86_64-unknown-linux-gnu x86_64-pc-windows-msvc'
 
-# The core seed for each host: the compiler and C bridge pair `nupp fixpoint
-# --runtime core --package-seed` packages, as the release that publishes it
-# names the archive. The digest is of the archive; `scripts/toolchain
-# core-seed` verifies it before unpacking, and the manifest inside it before
-# running anything. macOS ARM64's is v0.0.15-core-seed.2, Linux ARM64's
-# v0.0.15-core-seed.3 and Windows ARM64's v0.0.15-core-seed.4.
+# The archive digest is verified before unpacking, then scripts/toolchain
+# core-seed checks the manifest and runs the pair before caching it.
 STAGE0_CORE_URL_AARCH64_APPLE_DARWIN=https://github.com/nupp-lang/nupp/releases/download/v0.0.15-core-seed.2/nupp-core-seed-aarch64-apple-darwin-2cf4b2d54da1acdf82233ebfad309a9a99e0504f.tar.gz
 STAGE0_CORE_SHA256_AARCH64_APPLE_DARWIN=a6de0caae3ade1b533fa6a0d56cc2c4f34e253276c8b0d6ef5238ce4f27ae2a5
 STAGE0_CORE_URL_AARCH64_UNKNOWN_LINUX_GNU=https://github.com/nupp-lang/nupp/releases/download/v0.0.15-core-seed.3/nupp-core-seed-aarch64-unknown-linux-gnu-88b0887624e37fc9234203fe8ecd5431e50be42d.tar.gz
 STAGE0_CORE_SHA256_AARCH64_UNKNOWN_LINUX_GNU=f5948521d8c114c88b79def5211323536f35d4ea6769d2dfab8307b71a276a3f
 STAGE0_CORE_URL_AARCH64_PC_WINDOWS_GNULLVM=https://github.com/nupp-lang/nupp/releases/download/v0.0.15-core-seed.4/nupp-core-seed-aarch64-pc-windows-gnullvm-18d8fce25851b70452134a66c4164c86eb4f7b56.tar.gz
 STAGE0_CORE_SHA256_AARCH64_PC_WINDOWS_GNULLVM=9221663e722836a6c7ad636ff32656f3578d32b2787ee0caaa6346c7f14419d2
+STAGE0_CORE_URL_X86_64_UNKNOWN_LINUX_GNU=https://github.com/nupp-lang/nupp/releases/download/v0.0.15-core-seed.5/nupp-core-seed-x86_64-unknown-linux-gnu-2c5460ef5dc5a65b59a770100b8abbb74eef2823.tar.gz
+STAGE0_CORE_SHA256_X86_64_UNKNOWN_LINUX_GNU=655255a3b96cdcbbe132f4d6cac291f65397b4b388e6ad2d61053792e146ea62
+STAGE0_CORE_URL_X86_64_PC_WINDOWS_MSVC=https://github.com/nupp-lang/nupp/releases/download/v0.0.15-core-seed.5/nupp-core-seed-x86_64-pc-windows-msvc-2c5460ef5dc5a65b59a770100b8abbb74eef2823.tar.gz
+STAGE0_CORE_SHA256_X86_64_PC_WINDOWS_MSVC=83f10635ac5a1cda9d630020770cb3e38aa27224bd1b3e347e934c9aec285631
 
 # Shared C libraries used directly by Nupp's checked FFI. Keep one artifact
 # for each dependency across the codec, HTTP, TLS and crypto providers.
