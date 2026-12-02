@@ -1014,6 +1014,10 @@ local function full(scope: any): boolean
 end
 
 local function parkForSlot(scope: any): nil
+    local workers = scope.workerScope
+    if scope.forks > 0 and workers ~= nil and workers._pollForSlot ~= nil and workers._pollForSlot() then
+        return
+    end
     park(
         function(waiter: any): nil
             scope.slots[#scope.slots + 1] = waiter

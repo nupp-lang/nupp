@@ -356,6 +356,17 @@ export function openscope(deadline: number?, observer: any): any
             end
         end
     end
+    -- When the bridge has no wake descriptor, a full scheduler scope must
+    -- poll for any worker to finish before it can admit the next one.
+    scope._pollForSlot = function(): boolean
+        if wakes.descriptor() >= 0 then
+            return false
+        end
+        wakes.park(false, "worker scope slot")
+        refresh()
+
+        return true
+    end
     scope._settleOldest = function(self: any): boolean
         refresh()
         for _, task in ipairs(self.tasks) do
