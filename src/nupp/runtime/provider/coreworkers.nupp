@@ -178,17 +178,17 @@ end
 
 -- The module and member `fn` is, and the values it was bound to: a closure
 -- a sendable literal made, or a function a loaded module exports.
-local function address(fn: any): (string?, string?, support.Packed)
+local function address(fn: any): (string?, string?, support.Packed, any)
     local made = lanes.described(fn)
     if made ~= nil then
-        return made.module, made.member, made.captures
+        return made.module, made.member, made.captures, made.source
     end
     if type(fn) ~= "function" then
-        return nil, nil, support.pack()
+        return nil, nil, support.pack(), nil
     end
     local moduleName, member = support.callableAddress(fn, {}, scanned, package.loaded)
 
-    return moduleName, member, support.pack()
+    return moduleName, member, support.pack(), nil
 end
 
 -- A task's endpoints must be open and this scope's, or the task scope's
@@ -208,11 +208,18 @@ local function submit(self: any, _: boolean, fn: any, ...: any): any
             end
         end
     end
-    local moduleName, member, captures = address(fn)
+    local moduleName, member, captures, sourceOutline = address(fn)
     if moduleName == nil or member == nil then
         error("nupp: this function has no sendable module outline", 2)
     end
-    local request = lanes.request(moduleName as string, member as string, support.pack(...), captures, channels.REQUEST)
+    local request = lanes.request(
+        moduleName as string,
+        member as string,
+        support.pack(...),
+        captures,
+        channels.REQUEST,
+        sourceOutline
+    )
     local id = lanes.start(request)
     local task = setmetatable(
         {

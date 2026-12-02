@@ -883,6 +883,9 @@ export function sendableOutline(ctx: any, stat: any): nil
         ctx.hold(ctx.emit(stat, "K", {pool(ctx, "int64", tostring(stat.captureCount))}, "tagged"))
     }
     held[#held + 1] = ctx.hold(closure(ctx, stat.literal))
+    if stat.sourceOutline then
+        held[#held + 1] = ctx.hold(ctx.emit(stat, "K", {pool(ctx, "true", "")}, "tagged"))
+    end
     lanesCall(ctx, stat, "define", held)
 end
 

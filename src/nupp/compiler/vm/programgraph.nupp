@@ -1094,7 +1094,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
 
         for _, module in ipairs(p.modules) do
             if not p.stubs[module.name] then
-                sendableoutline.apply(module.parsed.root, own)
+                sendableoutline.apply(module.parsed.root, own, p.chunkModule)
                 recordcallables.markworkeraddresses(module.name, module.parsed.root)
             end
         end
@@ -1870,6 +1870,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             local anchor = need(cst.firstToken(node), "an outlined sendable literal lacks its source position")
             local count = node.kind == sendableoutline.SITE and 2 + node.captureCount
                 or node.kind == sendableoutline.EXPORT and 3
+                or node.sourceOutline and 5
                 or 4
             local exprs = {}
             for index = 1, count do

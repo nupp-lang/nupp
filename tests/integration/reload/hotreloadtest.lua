@@ -1494,6 +1494,41 @@ end
     end)
 end
 
+function M.cliSourceEntryCopiesAWorkerOutline()
+    local nupp = watchCommand()
+    if not nupp then
+        return require("assert").suite.skip("source workers need an installed compiler")
+    end
+    withProject(
+        {
+            ["nupp.lua"] = "return {}\n",
+            [
+                "main.nupp"
+            ] = [[
+module main
+local offset: integer = 6
+print("entry")
+local function work(inset: integer): integer
+    do local scope = coroutine.scope(1) ;
+        return scope:work(2, function(value: integer): integer
+            return offset + inset + value
+        end):await()
+    end
+end
+print(work(3))
+]],
+        },
+        function(dir)
+            local status, output, stderr = runCli(nupp, dir)
+            testAssert.eq(status, 0, "worker in a source entry: " .. stderr)
+            testAssert.eq(output, "entry\n11\n")
+            status, output, stderr = runWatch(nupp, dir)
+            testAssert.eq(status, 0, "worker in a watched source entry: " .. stderr)
+            testAssert.eq(output, "entry\n11\n")
+        end
+    )
+end
+
 function M.cliWatchRequiresRestartForMappedNativeReplacement()
     local nupp = watchCommand()
     if not nupp then

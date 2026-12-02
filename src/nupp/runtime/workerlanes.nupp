@@ -84,6 +84,13 @@ export type Outcome = {
     failure: string?
 }
 
+-- Source entry outlines are copied through the same graph codec as a
+-- durable hook. A packaged module can instead be required in the worker.
+local function snapshotProvider(): any
+    local name = "nupp.vm.snapshot"
+    return _G.require(name)
+end
+
 --- The request that calls member `member` of module `moduleName` with
 --- `arguments`, after the `captures` a closure was bound to, carrying the
 --- `attachments` a host adds to the wire form, which writing it moves.
@@ -93,7 +100,8 @@ export function request(
     member: string,
     arguments: valuecodec.Packed,
     captures: valuecodec.Packed?,
-    attachments: valuecodec.Attachments?
+    attachments: valuecodec.Attachments?,
+    sourceOutline: any?
 ): string
     local captured: valuecodec.Packed = captures or {values = {}, count = 0}
     valuecodec.validate(captured, arguments, attachments)
@@ -105,16 +113,17 @@ export function request(
         values[REQUEST_HEAD + captured.count + index] = arguments.values[index]
     end
 
-    local recipe: admittedCode.Recipe? = nil
-    if next(admittedCode.sources) ~= nil then
-        recipe = admittedCode.capture()
+    local copied: string? = nil
+    if sourceOutline ~= nil and admittedCode.sources[moduleName] == nil then
+        copied = snapshotProvider().copyWorkerOutline(sourceOutline)
     end
+    local recipe = (copied ~= nil or next(admittedCode.sources) ~= nil) and admittedCode.capture() or nil
     local encoded = valuecodec.encode(
         {values = values, count = REQUEST_HEAD + captured.count + arguments.count},
         attachments
     )
     if recipe ~= nil then
-        return SOURCE_REQUEST .. valuecodec.encode({values = {recipe, encoded}, count = 2})
+        return SOURCE_REQUEST .. valuecodec.encode({values = {recipe, encoded, copied}, count = 3})
     end
 
     return encoded
@@ -122,15 +131,25 @@ end
 
 --- The module, member and arguments a request names.
 --- @raises string where the bytes are not a request
-export function decodeRequest(bytes: string, attachments: valuecodec.Attachments?): (string, string, valuecodec.Packed)
+export function decodeRequest(
+    bytes: string,
+    attachments: valuecodec.Attachments?
+): (string, string, valuecodec.Packed, any)
+    local callable: any = nil
     if bytes:sub(1, 1) == SOURCE_REQUEST then
         local source = valuecodec.decode(bytes:sub(2))
-        local recipe, payload = source.values[1], source.values[2]
+        local recipe, payload, copied = source.values[1], source.values[2], source.values[3]
         assert(
-            source.count == 2 and type(recipe) == "table" and type(payload) == "string",
+            source.count == 3
+            and type(recipe) == "table"
+            and type(payload) == "string"
+            and (copied == nil or type(copied) == "string"),
             "nupp: a source worker request is malformed"
         )
         require("nupp.runtime.luaload").replayRecipe(recipe)
+        if copied ~= nil then
+            callable = snapshotProvider().restoreWorkerOutline(copied)
+        end
         bytes = payload as string
     end
     local packed = valuecodec.decode(bytes, attachments)
@@ -143,7 +162,7 @@ export function decodeRequest(bytes: string, attachments: valuecodec.Attachments
         arguments[index - REQUEST_HEAD] = packed.values[index]
     end
 
-    return moduleName as string, member as string, {values = arguments, count = packed.count - REQUEST_HEAD}
+    return moduleName as string, member as string, {values = arguments, count = packed.count - REQUEST_HEAD}, callable
 end
 
 local function encodeOutcome(ok: boolean, values: valuecodec.Packed, attachments: valuecodec.Attachments?): string
@@ -205,7 +224,8 @@ end
 -- captured first, and how many values that is.
 local type Outline = {
     fn: any,
-    count: integer
+    count: integer,
+    source: boolean?
 }
 
 --- How a closure an outline made was made: the outline's module and member,
@@ -213,7 +233,8 @@ local type Outline = {
 export type Description = {
     module: string,
     member: string,
-    captures: valuecodec.Packed
+    captures: valuecodec.Packed,
+    source: any?
 }
 
 -- This instance's outlines, by module and member.
@@ -231,8 +252,8 @@ end
 --- takes `count` captured values before its arguments. The statement the
 --- compiler puts beside a sendable literal makes this call as its module
 --- loads, in every instance.
-export function define(moduleName: string, member: string, count: integer, fn: any): nil
-    outlines[outlineKey(moduleName, member)] = {fn = fn, count = count}
+export function define(moduleName: string, member: string, count: integer, fn: any, source: boolean?): nil
+    outlines[outlineKey(moduleName, member)] = {fn = fn, count = count, source = source}
 end
 
 --- The closure a sendable literal makes where it is written: outline
@@ -263,7 +284,12 @@ export function outlined(moduleName: string, member: string, ...: any): any
     end
     descriptions[
         closure
-    ] = {module = moduleName, member = member, captures = {values = captures as {any}, count = count}}
+    ] = {
+        module = moduleName,
+        member = member,
+        captures = {values = captures as {any}, count = count},
+        source = outline.source and fn or nil
+    }
 
     return closure
 end
@@ -319,8 +345,8 @@ export function serve(bytes: string, incoming: valuecodec.Attachments?, outgoing
     local results: valuecodec.Packed = {values = {}, count = 0}
     local ok, problem = xpcall(
         function(): nil
-            local moduleName, member, arguments = decodeRequest(bytes, incoming)
-            local callable = resolved(moduleName, member)
+            local moduleName, member, arguments, copied = decodeRequest(bytes, incoming)
+            local callable = copied ?? resolved(moduleName, member)
             hostcalls.workercancellation(cancellation.create("worker task", nil))
             local values = table.pack(callable(table.unpack(arguments.values, 1, arguments.count)))
             hostcalls.workercancellation(nil)

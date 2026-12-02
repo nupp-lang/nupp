@@ -166,7 +166,7 @@ local function insert(block: any, anchor: any, stat: any, before: boolean): nil
     end
 end
 
-local function outline(item: Found): nil
+local function outline(item: Found, source: boolean?): nil
     local literal = item.literal
     local at = assert(cst.firstToken(literal), "a sendable literal lacks its source position")
     local captures = literal.sendableCaptures
@@ -211,6 +211,7 @@ local function outline(item: Found): nil
         sendableModule = literal.sendableModule,
         sendableMember = literal.sendableMember,
         captureCount = #captures,
+        sourceOutline = source,
         literal
     }
     insert(item.block, item.stat, definition, item.depth == 0 or item.stat.kind == "returnStmt")
@@ -286,11 +287,11 @@ end
 --- Outlines every sendable literal in module tree `root` not outlined yet,
 --- and names the exports of the program's own modules, those `own` answers
 --- true for, that its calls are handed.
-export function apply(root: any, own: function(string): boolean): nil
+export function apply(root: any, own: function(string): boolean, source: boolean?): nil
     nameExports(root, own)
     for _, item in ipairs(find(root)) do
         if item.block ~= nil and item.stat ~= nil then
-            outline(item)
+            outline(item, source)
         end
     end
 end

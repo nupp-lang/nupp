@@ -724,6 +724,24 @@ local function registerCopiedShapes(root: any, objects: {[integer]: any}): nil
     end
 end
 
+local function scratchPayload(bytes: string, carried: ResourceDescriptors): any
+    local value = prepareGraph(bytes, nil, nil, nil, nil, true, carried, registerCopiedShapes)
+    return value
+end
+
+-- The caller transfers the explicit task arguments separately. This graph
+-- holds the outline and its module bindings without rerunning the script.
+export function copyWorkerOutline(callable: any): string
+    return cloneForScratch(callable, {}, reflection.snapshotShapes(), {})
+end
+
+export function restoreWorkerOutline(bytes: string): any
+    local payload = scratchPayload(bytes, {})
+    assert(type(payload.value) == "function", "nupp: invalid worker outline")
+
+    return payload.value
+end
+
 -- The worker entry invokes this in the isolated runtime without entering the
 -- application.
 export function durableScratch(bytes: string): string
@@ -731,7 +749,7 @@ export function durableScratch(bytes: string): string
     -- The live instance captured each descriptor. Hooks see only relocated
     -- placeholders, which keep their identity in every section that uses them.
     local carried: ResourceDescriptors = {}
-    local request = prepareGraph(scratchGraph(bytes), nil, nil, nil, nil, true, carried, registerCopiedShapes)
+    local request = scratchPayload(scratchGraph(bytes), carried)
 
     return durableBytes(request.value, request.options, carried)
 end
