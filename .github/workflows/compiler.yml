@@ -457,6 +457,8 @@ jobs:
     if: needs.classify.outputs.macos-integration == 'true'
     runs-on: macos-15
     timeout-minutes: 120
+    outputs:
+      catalog-kernels-key: ${{ steps.catalog-key.outputs.key }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -480,6 +482,39 @@ jobs:
         uses: ./.github/actions/test-runner
         with:
           save: "true"
+
+      # Every catalog slice selects the same normal, spill and lifecycle
+      # kernels. Prime their content-keyed store once on a cold cache.
+      - name: Identify the catalog kernel cache
+        id: catalog-key
+        if: contains(needs.classify.outputs.macos-legs, '"kind":"core"')
+        shell: bash
+        env:
+          CATALOG_INPUTS: >-
+            ${{ hashFiles('src/nupp/compiler/decls/**', 'src/nupp/runtime/vm/**',
+            'native/crates/vm/decls/**', 'tests/core/units/nupp.lua') }}
+        run: |
+          generation=$(cat .nupp/core-cli/current)
+          printf 'key=nupp-catalog-kernels-v1-%s-%s-%s-%s\n' \
+            "$RUNNER_OS" "$RUNNER_ARCH" "$generation" "$CATALOG_INPUTS" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the catalog kernels
+        id: catalog-kernels
+        if: steps.catalog-key.outputs.key != ''
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/nupp-catalog/kernels
+          key: ${{ steps.catalog-key.outputs.key }}
+
+      - name: Prepare the catalog kernels
+        if: steps.catalog-key.outputs.key != '' && steps.catalog-kernels.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          NUPP_CACHE_HOME: ${{ runner.temp }}/nupp-catalog
+        run: |
+          mkdir -p "$NUPP_CACHE_HOME/kernels"
+          ./bin/nupp run tests/core/guests/acceptance.nupp --ci --target aarch64-apple-darwin --jobs 2 fresh
+          test -n "$(find "$NUPP_CACHE_HOME/kernels" -type f -name '*.json' -print -quit)"
 
   runner-windows:
     name: Build the test runner / Windows x64
@@ -717,6 +752,13 @@ jobs:
           ${{ matrix.shard }} ${{ matrix.shards }} ${{ matrix.batch }} ${{ matrix.jobs }}
           ${{ matrix.select }}
 
+      - name: Restore the prepared catalog kernels
+        if: matrix.kind == 'core'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/nupp-catalog/kernels
+          key: ${{ needs.runner-macos.outputs.catalog-kernels-key }}
+
       # The bridge's own C under AddressSanitizer and UndefinedBehaviorSanitizer:
       # its contracts, then the guest cases that reach the most of it -- C
       # calls through the bridge's imports, aggregates through libffi, an
@@ -726,6 +768,8 @@ jobs:
       - name: Run the bridge under the sanitizers
         if: matrix.kind == 'core' && matrix.select == '--group catalog' && matrix.shard == 1
         shell: bash
+        env:
+          NUPP_CACHE_HOME: ${{ runner.temp }}/nupp-catalog
         run: |
           ./scripts/core-bridge --sanitize --test
           NUPP_CORE_BRIDGE_SANITIZE=1 ./bin/nupp run tests/core/guests/acceptance.nupp \
@@ -740,6 +784,8 @@ jobs:
       - name: Run the core guests and units
         if: matrix.kind == 'core'
         shell: bash
+        env:
+          NUPP_CACHE_HOME: ${{ runner.temp }}/nupp-catalog
         run: >-
           ./bin/nupp run tests/core/guests/acceptance.nupp --ci --target ${{ matrix.target }}
           --part ${{ matrix.shard }}/${{ matrix.shards }} --jobs ${{ matrix.jobs }}
