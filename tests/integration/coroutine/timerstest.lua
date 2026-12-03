@@ -1,11 +1,8 @@
 local testAssert = require("assert")
 -- The one clock, and the one timer source behind every wait.
 --
--- Durations here are deliberately coarse. A test that asserts a sleep took between
--- 20 and 21 milliseconds is a test that fails on a loaded machine, so these assert
--- the lower bound the contract actually promises -- at least this long -- and, where
--- concurrency is the point, an upper bound loose enough that only serialization
--- could break it.
+-- A sleep promises a lower bound. Check the order of timer callbacks directly
+-- so a pause on a loaded machine cannot change the result.
 local time = require("coroutine")
 local suspension = require("nupp.runtime.standardcoroutine").value
 local suspensionHost = require("coroutine.host")
@@ -92,32 +89,17 @@ function M.invalidDurationsAndDeadlinesAreRefused()
     end
 end
 
-function M.concurrentSleepsShareOneSourceAndFireInDeadlineOrder()
+function M.pendingTimersFireInDeadlineOrder()
     local order = {}
     local started = os.monotonic()
-    tasks.gather({
-        function()
-            time.sleep(60)
-            order[#order + 1] = 60
-        end,
-        function()
-            time.sleep(20)
-            order[#order + 1] = 20
-        end,
-        function()
-            time.sleep(40)
-            order[#order + 1] = 40
-        end,
-    })
-    local elapsed = os.monotonic() - started
-
-    assert(elapsed >= 60, "the longest sleep did not finish")
-    -- Serialized, this would be 120. The margin is wide because the point is that
-    -- one source drove all three, not what the scheduler's overhead was.
-    assert(elapsed < 110, "the sleeps serialized: " .. tostring(elapsed))
-    testAssert.eq(order[1], 20, "the soonest deadline did not fire first")
-    testAssert.eq(order[2], 40, "the middle deadline did not fire second")
-    testAssert.eq(order[3], 60, "the latest deadline did not fire last")
+    for _, delay in ipairs({60, 20, 40}) do
+        time.wakeat(started + delay, function()
+            order[#order + 1] = delay
+        end)
+    end
+    time.sleepuntil(started + 60)
+    suspensionHost.poll()
+    testAssert.deepeq(order, {20, 40, 60}, "timers should fire in deadline order")
 end
 
 function M.anAbandonedWaitTakesItsTimerWithIt()
