@@ -66,7 +66,9 @@ composer.platforms = {
             -- leg here, as on macOS below, is all it takes once the core runs.
             {kind = "lane", title = "worker channels", select = "--group=awaits-core", jobs = 1},
             lane("shared", GROUPED, 4, 32),
-            lane("isolated", GROUPED, 4),
+            -- The delivery suite builds native bundles inside each worker.
+            -- A runner shut down when four builds from that suite ran together.
+            lane("isolated", GROUPED, 4, 0, 2),
             lane("shell", GROUPED, 4),
         },
     },
