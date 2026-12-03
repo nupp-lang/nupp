@@ -57,21 +57,24 @@ local function checkRace(): nil
     })
     assert(answer == 1 and winner == 1 and not entered and cleaned[1])
 
-    local cancelled, loserClosed = false, false
+    local loserStarted, loserClosed, cancelled = false, false, false
     do
         local scope = coroutine.scope()
         scope:spawn(function(): nil
             local completed, reason = pcall(function(): nil
                 race({
                     function(): nil
-                        local slept = pcall(coroutine.sleep, 5000)
-                        loserClosed = not slept
+                        loserStarted = true
+                        local slept, reason = pcall(coroutine.sleep, 5000)
+                        loserClosed = not slept and coroutine.iscancelled(reason)
                     end
                 })
             end)
             cancelled = not completed and coroutine.iscancelled(reason) and loserClosed
         end)
-        coroutine.sleep(0)
+        while not loserStarted do
+            coroutine.checkpoint()
+        end
         scope:cancel()
     end
     assert(cancelled)
