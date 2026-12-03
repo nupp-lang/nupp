@@ -1013,19 +1013,12 @@ local function quote(value)
 end
 
 SETUP.catalogtls = "cd " .. quote(ROOT) .. " && "
--- The YAML test suite's data release, an index of its cases and the manifest
--- that classifies them. The normal and spill runs start together, and the
--- release is unpacked by the first of them alone.
+-- The corpus and index were prepared once before the shards started.
 SETUP.yamlsuite = (
-    "until mkdir %s 2>/dev/null; do sleep 1; done; d=$(sh %s yaml-test-suite); rmdir %s; "
-    .. "[ -n \"$d\" ] && i=$(mktemp %s) && (cd \"$d\" && find . -name in.yaml "
-    .. "| sed 's|^\\./||; s|/in\\.yaml$||' | grep -E '^[0-9A-Z]{4}(/[0-9]+)?$' | LC_ALL=C sort) > \"$i\" "
-    .. "&& export NUPP_YAML_SUITE=\"$d\" NUPP_YAML_SUITE_INDEX=\"$i\" NUPP_YAML_SUITE_MANIFEST=%s; "
+    "NUPP_YAML_SUITE=\"$(cat %s)\" NUPP_YAML_SUITE_INDEX=%s NUPP_YAML_SUITE_MANIFEST=%s "
 ):format(
-    quote(OUT .. "/yamlsuite.lock"),
-    quote(ROOT .. "/scripts/toolchain"),
-    quote(OUT .. "/yamlsuite.lock"),
-    quote(OUT .. "/yamlsuite.XXXXXX"),
+    quote(OUT .. "/yamlsuite.directory"),
+    quote(OUT .. "/yamlsuite.index"),
     quote(ROOT .. "/tests/stdlib/serde/yaml/suite-manifest.json")
 )
 
@@ -1249,6 +1242,26 @@ jobTimedOut = function(job)
     check(false, ("%s %s timed out after %ds"):format(job.label or job.case, job.phase, job.limit))
 end
 
+-- Keep corpus provisioning diagnostics separate from the guest's output.
+local function prepareYamlSuite()
+    local status, output = shell("sh " .. quote(ROOT .. "/scripts/toolchain") .. " yaml-test-suite")
+    assert(status == 0, "YAML corpus provisioning failed: " .. output)
+    local corpus = assert(output:match("([^\r\n]+)\r?\n?$"), "YAML corpus provisioning returned no path")
+    local index = quote(OUT .. "/yamlsuite.index")
+    status, output = shell(
+        "(cd " .. quote(
+            corpus
+        )
+        .. " && find . -name in.yaml "
+        .. "| sed 's|^\\./||; s|/in\\.yaml$||' | grep -E '^[0-9A-Z]{4}(/[0-9]+)?$' | LC_ALL=C sort) > "
+        .. index
+        .. " && test -s "
+        .. index
+    )
+    assert(status == 0, "YAML corpus indexing failed: " .. output)
+    write(OUT .. "/yamlsuite.directory", corpus .. "\n")
+end
+
 -- The C bridge and its ABI/scratch guard, built once with its contract tests.
 local function tools(selectedCases)
     -- Kernel FFI imports are artifact-relative. Stage the verified upstream
@@ -1298,6 +1311,8 @@ local function tools(selectedCases)
                 ) .. " && mv " .. quote(library .. ".pending") .. " " .. quote(library)
             )
             assert(status == 0, "artifact-relative fixture build failed: " .. output)
+        elseif case[1] == "yamlsuite" then
+            prepareYamlSuite()
         elseif MARKDOWN[case[1]] then
             needsMarkdown = true
         end
