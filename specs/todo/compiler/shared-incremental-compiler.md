@@ -1,0 +1,345 @@
+---
+repo: nupp
+category: Compiler
+---
+
+# Shared incremental compiler state
+
+## Design
+
+Status: proposed; production daemon conditional on the performance gate below.
+Date: 2026-10-15.
+Current source basis: Nupp `core-dev` at [`b0b437c80`](https://github.com/nupp-lang/nupp/tree/b0b437c80307f3096088327b9a77b3abe4f27331).
+The compiler self-build can reuse [retained module pieces](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/nupp/core/piecestore.nupp),
+and [the regular project build](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/nupp/core/guestbuild.nupp)
+can still assemble a whole-program graph. Treat the earlier
+`codegen-experiment` measurements as historical. Track import interfaces,
+observed compile-time inputs, producer and target identity, and link
+placement when comparing reusable units. Measure regular builds,
+self-builds and hot reload before deciding whether to share long-lived
+compiler state.
+
+### Decision
+
+Measure whether a persistent compiler session shared by CLI, LSP, MCP, and hot
+reload makes development materially faster. Build a production daemon only if
+the experiment passes the performance and correctness gates in this plan.
+
+The candidate retains the existing incremental query graph and compatible
+emission results across requests. Clients use the same semantic operations;
+running programs retain their own reload baselines. Combining LSP and MCP is
+independently possible and does not justify a background process.
+
+The intended cycle is:
+
+```text
+source revision -> invalidate affected queries -> check
+                                            -> diagnostics and semantic queries
+                                            -> emit changed code -> prepare reload
+                                                                 -> commit at safe point
+                                                                 -> runtime acknowledgment
+```
+
+This is a tooling follow-up to [the runtime migration](../runtime/nupp-native-runtime/nupp-native-runtime.md#design), not
+another completion requirement for that migration. VM patching, task migration,
+and state restoration remain owned by that plan and the
+[snapshot and Tecs plan](../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design).
+
+### Existing machinery
+
+These are source observations, not daemon performance results:
+
+- [The incremental compiler](https://github.com/nupp-lang/nupp/blob/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6/src/nupp/compiler/project/incremental.nupp)
+  retains per-file queries and cuts off dependent rechecks when interfaces do
+  not change. It already handles editor overlays and tracked external inputs.
+- [LSP sessions](https://github.com/nupp-lang/nupp/blob/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6/src/nupp/tools/lsp/init.nupp) retain project graphs.
+  [CLI language operations](https://github.com/nupp-lang/nupp/blob/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6/src/nupp/tools/cli/lsp.nupp) reuse the LSP
+  implementation but construct a session for each invocation.
+- [Build caches](https://github.com/nupp-lang/nupp/blob/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6/src/nupp/tools/build/cache.nupp) and the compiler's
+  project store already persist reusable results. The comparison starts with
+  those caches warm and valid.
+- [Hot sessions](https://github.com/nupp-lang/nupp/blob/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6/src/nupp/tools/hotsession.nupp) own an incremental
+  graph, prepare changes against a running generation, and advance their
+  baseline only after the runtime acknowledges a commit.
+  [Watch](https://github.com/nupp-lang/nupp/blob/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6/src/nupp/tools/cli/watch.nupp) and
+  [embedded reload](https://github.com/nupp-lang/nupp/blob/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6/src/nupp/tools/hostreload.nupp) separate preparation
+  from application at a host-selected safe point.
+- The runtime plan records the per-module image cache landing at `6ea81f68b`,
+  and a separate warm-build bottleneck that rechecks for const specialization.
+  Neither its historical timings nor fixing that bottleneck establishes a
+  daemon benefit. VM hot reload remains planned work.
+- [Tecs MCP transport](https://github.com/tecs-dev/tecs/blob/479256d849231d50cc9783897b88640c9592d08d/src/tecs/internal/mcptransport.nupp) schedules
+  tool handlers between world updates. Its engine-specific operations must
+  retain that execution boundary when connected through Nupp.
+
+An already warm LSP or watch session does not become incremental because it
+connects to a daemon. The additional opportunity is avoiding repeated startup,
+cache reconstruction, discovery, and compatible semantic or emission work
+across consumers. Measure how much of each actually remains.
+
+### Performance experiment
+
+#### Baselines and candidate
+
+Pin the compiler sources, installed runtime and image hashes, dependencies,
+target options, corpus, hardware, and concurrency. Use the VM implementation
+for the production decision; LuaJIT can diagnose the architecture but cannot
+prove its VM performance.
+
+Compare three routes with identical semantics and compiler algorithms:
+
+1. Current one-shot CLI commands with warm disk caches, alongside the existing
+   persistent LSP and watch sessions where the workload uses them.
+2. One process retaining the compiler graph behind direct API calls. This
+   estimates the available saving before transport and scheduling costs.
+3. A disposable local server with actual client connection, framing, request
+   dispatch, serialization, cancellation, and reply costs. It may reuse a
+   transport already available in Nupp. It needs no discovery service,
+   autostart, public protocol, or production lifecycle management.
+
+Fix redundant rebuilds, broken cache keys, and unnecessary baseline rechecks
+in both routes first, or exclude and explicitly report the affected workload.
+Do not compare an improved emitter in the candidate against an older baseline.
+The direct-call result is an upper bound on savings, not the shipping verdict.
+
+#### Workloads
+
+Freeze scripts and primary workloads before collecting comparative timings.
+Use Nupp's compiler project and a representative Tecs application on the same
+runtime. A synthetic fixture can develop the harness but cannot replace the
+application acceptance workload. Record separately if a port blocks it.
+
+| Workload | What to measure |
+| --- | --- |
+| Repeated agent loop | Warm check, symbol/reference query, and artifact request, both unchanged and after a body edit |
+| Editor plus agent | The same loop with LSP attached and issuing queries for the same source revision |
+| Body and exported-type edits | Edit-to-diagnostics latency, affected query counts, and dependent rechecks |
+| Watch plus clients | Edit-to-runtime acknowledgment with an attached editor and agent, once equivalent VM reload exists in both routes |
+| Structural inputs | File add/delete/rename, manifest, dependency, generated-source, and external-header changes |
+| Compiler development | Change the compiler itself, replace the toolchain generation, and measure loss and reconstruction of retained state |
+| First use and recovery | Start, reconnect, cache eviction, and daemon restart, including time to the first correct result |
+
+For body edits, distinguish retained checking from incremental emission and
+runtime patch application. Do not credit the daemon with the saving from
+switching a full restart to hot reload. Compare the same reload mechanism.
+Compiler edits must invalidate incompatible state; long-lived sessions cannot
+assume that the compiler under development stays unchanged.
+
+Record end-to-end median and p95 latency, total CPU time, aggregate process RSS
+at peak and quiescence, idle CPU, bytes transferred, and cancellation latency.
+Break time into launch/connect, discovery/fingerprinting, cache decoding,
+query work, emission/linking, queueing, transfer, and runtime commit. Count
+parsed, checked, emitted, reused, and invalidated modules or functions so a
+speedup can be attributed to removed work.
+
+Use alternating baseline/candidate order over at least ten independent session
+pairs, each with twenty measured edit/request cycles after declared warmup.
+Preserve raw samples and bootstrap confidence intervals by session, rather
+than treating correlated requests as independent trials. Run on a quiet host;
+repeat if competing jobs materially affect the result. Measure first-use and
+recovery separately, and include startup when calculating amortization.
+
+#### Go or stop
+
+These are proposed product thresholds, not measured claims. Freeze them before
+the experiment; changing them afterward requires a recorded rationale and a
+new comparison.
+
+Proceed to a production daemon only when all of these hold:
+
+1. The real-transport candidate makes the predefined repeated agent loop at
+   least twice as fast at the median and saves at least 100 ms per loop on
+   Nupp's project. On the representative Tecs application it saves at least
+   25% at the median. Confidence intervals must support the stated gains.
+2. With editor and agent active together, p95 editor latency and cancellation
+   latency regress by no more than the greater of 10% or 10 ms. Unshared cold
+   compilation also stays within that margin. A faster CLI cannot be bought
+   by blocking the editor behind long builds.
+3. Aggregate peak and quiescent RSS, measured separately across all participating
+   processes, stay within the baseline plus the greater of 20% or 128 MiB.
+   Idle CPU stays below 0.5% of one core. A 1,000-revision stress run shows
+   bounded retention after eviction and collection, including disconnected
+   clients and canceled requests.
+4. Startup cost amortizes within ten iterations of the primary workload, and
+   the complete ten-iteration sequence is faster than the baseline.
+5. The correctness gate below passes. A stale answer is a failure regardless
+   of timing.
+
+If the direct-call experiment cannot reach the latency target, stop before
+building the transport pilot. If only the direct-call route wins, investigate
+the measured transport cost within the pilot; do not approve production work
+on the direct-call numbers. Inconclusive or blocked evidence leaves the gate
+open, not passed.
+
+If the gate fails, retain independently useful cache or API improvements and
+stop daemon work. LSP/MCP consolidation and VM hot reload may proceed on their
+own merits. Reopen this decision only with a changed workload or new evidence.
+
+### Shared state contract
+
+#### Ownership and compatibility
+
+Keep compiler and session orchestration in Nupp. Reuse existing runtime and
+host facilities; add Rust bindings only for demonstrated platform or performance
+needs. Replacing the semantic implementation with a Rust server framework is
+outside this plan.
+
+One state owner serves each compatible project configuration. Identity includes
+the canonical checkout/worktree root, compiler/runtime fingerprint, resolved
+dependencies, manifest and target options, and other semantic inputs already
+covered by compiler cache rules. Different worktrees never share mutable
+graphs. Compatible immutable artifacts may share the existing content cache.
+
+The owner retains query results and compatible emitted module/function
+artifacts. A running target separately owns its loaded-module baseline and
+acknowledged generation. Several targets can consume one source revision while
+running different code. Never expose arbitrary compiler heap objects over IPC.
+
+Preserve existing cacheability and effect rules. Compile-time code, generators,
+environment reads, and external resources do not become reusable merely
+because their process remains alive. Capture request-specific working directory
+and environment inputs without mutating shared process globals.
+
+#### Revisions and overlays
+
+Keep these identities distinct and attach the applicable ones to every result:
+
+| Identity | Meaning |
+| --- | --- |
+| Session/configuration | The project and compatible compiler environment |
+| Source revision | The actual source and external-input snapshot analyzed, including overlay selection |
+| Artifact identity | Verified emitted code and its target/runtime compatibility |
+| Runtime instance and generation | The process/VM and code it acknowledged as active |
+
+Source revision is not a Git commit or a file timestamp. Capture the bytes
+used by a request and detect inputs changing during acquisition; retry or
+report supersession instead of publishing a mixed revision. Watch events are
+invalidation hints. Reconcile missed events and watcher overflow against the
+existing content-validation rules, and include that cost in measurements.
+
+Editor overlays belong to client sessions. CLI and MCP default to disk state;
+an explicitly selected overlay can be shared with a request. Identical inputs
+can reuse results, but two editors' divergent buffers cannot overwrite one
+another. Retain bounded revision views or serialize access to distinct graphs
+initially; never swap overlays underneath an active query.
+
+For example, revision 42 can have errors while runtime instance A still runs
+the artifact from revision 41. Diagnostics report 42; inspection reports A's
+acknowledged generation. Neither client may describe the newer source as live.
+
+#### Scheduling and cancellation
+
+Start with a single mutation owner per graph. Reuse existing compiler
+checkpoints and worker protocols; do not assume the mutable checker graph can
+be queried concurrently. Schedule interactive queries ahead of queued bulk work
+with bounded fairness, and measure delay inside an already-running query.
+
+Coalesce equivalent in-flight pure requests. One client canceling its wait
+must not cancel work still needed by another. Bound queues, retained revisions,
+output buffers, and worker memory. Tag every worker result with its input
+identity and reject stale publication. Persist complete compatible cache
+records atomically so concurrent one-shot commands remain correct.
+
+### Hot reload
+
+Reuse the hot session's prepare/commit contract. Checking and emission consume
+the selected shared revision; preparation names an artifact and the target's
+expected base generation. The target applies it at its own safe point and
+acknowledges the resulting generation. Only that acknowledgment advances the
+compiler-side running baseline.
+
+Reject a stale base or superseded preparation without changing the target.
+Failed checking, verification, or state migration leaves the old generation
+running. During lost connections, query the target's committed identity before
+retrying a commit; an unknown outcome is not evidence that nothing happened.
+
+The runtime plan owns function-ID/version mapping, compiled-entry invalidation,
+active-frame policies, and layout migration through prepared replacement.
+Never infer patchability from source text. Sharing checked results does not
+make arbitrary layout or suspended-frame changes safe. Unsupported changes
+continue to report a precise refusal or required restart until those runtime
+contracts pass acceptance.
+
+Keep compilation off the game's update path. Tecs world mutations and patch
+publication still happen at the engine/runtime boundary. Game state belongs
+to the target, not the compiler daemon's heap, and game execution does not
+depend on the compiler connection staying alive.
+
+### Clients and lifecycle
+
+Expose a typed internal API for checking, navigation, artifacts, preparation,
+and runtime status. One-shot CLI, LSP, and MCP adapt that API; LSP's protocol
+session does not own the shared compiler lifetime. Closing an editor or ending
+an MCP session releases that client's state without shutting down other users.
+
+MCP operations select a project and, for runtime work, a target instance. They
+return structured diagnostics, artifact identity, and generation information.
+Use expected revisions for source edits and expected generations for runtime
+mutations. Tecs registers engine-specific operations through an extension
+boundary and retains its between-updates execution rule. Moving its transport
+is a separate adoption step with tool-compatibility tests.
+
+Only after the performance gate, add automatic local attach/start, compatible
+version negotiation, status/stop, bounded idle lifetime, logs, and stale-endpoint
+recovery. Bind to the current user's local access boundary. Connection framing
+and protocol handshakes stay adapter-specific; shared operations do not imply
+one wire protocol for LSP and MCP.
+
+Keep a one-shot execution route through the same core. Read-only operations
+may retry after a lost connection; edits, launches, and commits require an
+operation ID and outcome reconciliation. Restarting or upgrading the compiler
+invalidates incompatible retained state and reconnects to targets by their
+actual identities. This plan does not hot-reload the compiler implementation
+inside its own existing graph.
+
+### Delivery and acceptance
+
+1. **Baseline:** pin sources, fix or isolate known cache defects, freeze scripts
+   and thresholds, and record a phase profile and correctness oracle.
+2. **Retention pilot:** retain the existing graph behind an internal API and
+   run the direct-call experiment. Stop if the upper bound is insufficient.
+3. **Sharing pilot:** add the disposable transport and revision-aware clients;
+   run concurrent editor/agent workloads and publish the go/stop decision.
+   No production daemon is authorized by an incomplete pilot.
+4. **Conditional production:** implement lifecycle and CLI/LSP/MCP adapters;
+   rerun the gate with the complete transport and lifecycle costs included.
+5. **Reload adoption:** connect the accepted VM reload mechanism and a real
+   Tecs application. Compare shared compilation against the same persistent
+   reload path with separate clients, and preserve the latency/memory guards.
+
+The correctness gate compares fresh one-shot results with retained and
+restarted sessions for the same inputs: diagnostics including positions and
+fixes, semantic queries, generated artifacts, and observable runtime behavior.
+Require identical artifact bytes where the existing build is deterministic.
+
+Cover body/interface edits, edit-and-revert, additions/deletions/renames,
+dependency and external-input changes, compiler replacement, two conflicting
+editor overlays, simultaneous CLI/LSP/MCP requests, cancellation during checks,
+missed watcher events, cache eviction, and client/server restart. Reuse the
+existing incremental, LSP CLI, and hot-reload tests and add integration cases
+where separate clients share state.
+
+Reload acceptance also covers two targets on different generations, failed
+preparation, stale patches, lost acknowledgments, active frames, and rejected
+layout changes. Verify Tecs handlers still execute between updates and that a
+daemon restart leaves the game intact. Do not claim VM reload or full Tecs
+acceptance from a Lua patch fixture.
+
+Publish exact revisions, executable/image hashes, scripts, raw measurements,
+query/work counters, aggregate memory, and the threshold verdict together.
+No performance result is claimed by this plan. Implementation remains gated.
+
+## Tasks
+
+### Measure, pilot, and adopt
+
+- [ ] `shared-compiler-baseline` Shared compiler: baseline and retention pilot
+  - Measure an empty-cache self-build, warm unchanged runs, private-body and public-interface edits, and compatible cache reuse in a fresh checkout.
+  - Record phase timing and cache reuse for the current checker, module-piece and link paths.
+
+- [ ] `shared-compiler-sharing-pilot` Shared compiler: sharing pilot and go/stop verdict
+  - Compare retained state and disk cache reuse against the baseline. Verify that cached output and dependent invalidation match a clean build before adopting a long-lived process.
+
+- [ ] `shared-compiler-production` Shared compiler: production daemon (conditional) (**MANUAL**)
+  - The owner verifies the whole package against the design and its component evidence.
+  - Plan steps 4-5, only if the sharing pilot passes: lifecycle and CLI/LSP/MCP adapters, gate rerun with full transport and lifecycle costs, then reload adoption with a real Tecs application.

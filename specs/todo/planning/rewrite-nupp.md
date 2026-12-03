@@ -1,0 +1,54 @@
+---
+repo: nupp
+category: Planning
+---
+
+# Rewrite Nupp
+
+## Requirements
+
+Nupp uses a runtime written in Nupp and a C bridge. The Rust VM and
+Cranelift are removed on `core-dev`, and generated C is the default for all
+five native bootstrap targets. The owner accepted the flip at
+[`e0b815c24`](https://github.com/nupp-lang/nupp/commit/e0b815c24bc79777a6c373be17a758d300dd89b2).
+The [landing receipt](../../done/runtime/native-core-landing.md#native-runtime-landing)
+records the platform, bootstrap, snapshot and worker coverage.
+
+## Design
+
+The [native runtime plan](../runtime/nupp-native-runtime/nupp-native-runtime.md#design)
+records the accepted scope and the current architecture.
+[Required CI](https://github.com/nupp-lang/nupp/actions/runs/47197511688)
+passed on core-dev at b0b437c80. At the reviewed revision, Nupp main still
+contains the Rust workspace. The full hosted macOS catalog and promotion
+to main remain open. SIMD operations stay explicit in the source.
+
+### How the member plans fit together
+
+| Member | Role in the rewrite |
+| --- | --- |
+| [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | Accepted flip, current architecture and runtime follow-ups. |
+| [nupp-api-on-main](../standard-library/nupp-api-on-main.md#design) | Public API ownership, landed batches and current follow-ups. |
+| [nupp-runtime-contracts](../runtime/nupp-native-runtime/nupp-runtime-contracts.md#design) | Value, object, bytecode, collector, execution and suspension contracts. `core-dev` code cites its section numbers. |
+| [core-design-values](../runtime/core-design-values.md#design) | Value representation. |
+| [core-design-tables-and-objects](../runtime/nupp-native-runtime/core-design-tables-and-objects.md#design) | Tables, records and object layout. |
+| [core-design-frames-and-calls](../runtime/core-design-frames-and-calls.md#design) | Frames and calling convention. |
+| [core-design-suspension](../runtime/nupp-native-runtime/core-design-suspension.md#design) | Suspension model. |
+| [core-design-collector](../runtime/core-design-collector.md#design) | Collector. |
+| [single-ir-cfg](../compiler/single-ir-cfg/single-ir-cfg.md#design) | The one graph front end every function goes through. |
+| [nupp-owned-backend](../compiler/single-ir-cfg/nupp-owned-backend.md#design) | Machine IR, instruction selection, register allocation and encoding. |
+| [nupp-allocation-elimination](../performance/nupp-allocation-elimination.md#design) | Allocation and recovery contracts for the performance phase. |
+| [workers-and-channels](../standard-library/workers-and-channels.md#design) | Worker and channel contracts the core adopts. |
+| [vm-snapshots-rewind-tecs](../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design) | Snapshots, replacement, rewind and the Tecs migration. |
+| [struct-references](../runtime/nupp-native-runtime/struct-references.md#design) | Struct and reference semantics (Decision 14). |
+| [nupp-set](../language/nupp-set.md#design) | The `Set<T>` contract and its table kind. |
+| [nupp-text-patterns](../standard-library/nupp-text-patterns.md#design) | Patterns (Decision 7). |
+| [associated-types-adoption](../language/associated-types-adoption.md#design) | Associated types where the library needs them (Decisions 12, 18, 21). |
+
+## Tasks
+
+- [ ] `rewrite-nupp-rollout` Advance the release and runtime follow-ups (**PARALLEL**)
+  - [ ] `core-main-promotion` Promote the accepted native core to Nupp main (**MANUAL**)
+    - Reconcile changes specific to the current main and core-dev branches and validate the actual promotion candidate.
+    - Record the approved revision, required CI and native bootstrap evidence before advancing Nupp main.
+  - [ ] `rewrite-nupp-runtime` Deliver the remaining [native runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md) work
