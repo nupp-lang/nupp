@@ -150,7 +150,7 @@ do
     end)
     coroutine.checkpoint()
     local loose: any = running
-    if loose:await() == 5 and loose:status() == "dead" and loose:isdone() then
+    if loose:await() == 5 and loose:status() == "done" and loose:isdone() and coroutine.status(loose) == "dead" then
         score = score + 32
     end
 end
