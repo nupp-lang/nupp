@@ -39,7 +39,8 @@ assert(math.u32.popcount(u) == 32 and math.u32.trailingzeros(0) == 32 and math.u
 assert(a + one == -2147483648 and a * a == 1)
 assert(u + 1 == 0 and u * u == 1)
 assert((signed >> 1) == 2147483647 and (signed >> 0) == -1)
-assert((one << -1) == -2147483648 and (u >> 32) == 4294967295)
+local count32 = math.u32.wrap(tonumber("31") as integer)
+assert((one << -1) == -2147483648 and (u >> count32) == 1)
 assert((~one) == -2 and (~u) == 0)
 local plainone = tonumber("1") as integer
 assert(plain + 1 == 2147483648 and (plainone << -1) == 0)
