@@ -68,8 +68,15 @@ local EXPLICIT = {compilerselfbuild = true, fixpointcompiler = true}
 -- loaded ARM64 Mac on 2026-11-18; its bound leaves half again. On a loaded
 -- M1 Pro on 2026-11-20 and 21, compilercomptime's bridge run took 1338 s,
 -- compilerderive's 6657 s forcing spills and 11374 s while four other
--- builds ran.
-local BOUNDS = {compilerselfbuild = 7200, compilercomptime = 7200, compilerderive = 14400}
+-- builds ran. On the hosted ARM64 Mac, compilerbuild took 7285 s and
+-- compilercheck was still selecting when its catalog slice timed out.
+local BOUNDS = {
+    compilerselfbuild = 7200,
+    compilercheck = 7200,
+    compilerbuild = 7200,
+    compilercomptime = 7200,
+    compilerderive = 14400
+}
 -- Cases whose program loads the Markdown provider: the renderer itself, and
 -- the ones carrying the CLI, whose documentation host resolves it.
 local MARKDOWN = {

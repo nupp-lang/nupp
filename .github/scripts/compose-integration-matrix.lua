@@ -101,22 +101,13 @@ composer.platforms = {
                 timeout = 330,
                 coreOnly = true
             },
-            -- Each compiler workload builds a nested application. Give
-            -- its normal and spill runs independent budgets and a runner.
+            -- Give each compiler workload its own runner. Its two modes
+            -- share the compiled program and run one after the other.
             {
                 kind = "core",
-                title = "core compiler normal",
-                select = "--group compiler --mode normal",
-                shards = 2,
-                jobs = 1,
-                timeout = 330,
-                coreOnly = true
-            },
-            {
-                kind = "core",
-                title = "core compiler spill",
-                select = "--group compiler --mode spill",
-                shards = 2,
+                title = "core compiler",
+                select = "--group compiler",
+                shards = 4,
                 jobs = 1,
                 timeout = 330,
                 coreOnly = true
