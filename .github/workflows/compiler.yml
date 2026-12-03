@@ -503,18 +503,15 @@ jobs:
         if: steps.catalog-key.outputs.key != ''
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/nupp-catalog/kernels
+          path: ~/.cache/nupp/kernels
           key: ${{ steps.catalog-key.outputs.key }}
 
       - name: Prepare the catalog kernels
         if: steps.catalog-key.outputs.key != '' && steps.catalog-kernels.outputs.cache-hit != 'true'
         shell: bash
-        env:
-          NUPP_CACHE_HOME: ${{ runner.temp }}/nupp-catalog
         run: |
-          mkdir -p "$NUPP_CACHE_HOME/kernels"
           ./bin/nupp run tests/core/guests/acceptance.nupp --ci --target aarch64-apple-darwin --jobs 2 fresh
-          test -n "$(find "$NUPP_CACHE_HOME/kernels" -type f -name '*.json' -print -quit)"
+          test -n "$(find "$HOME/.cache/nupp/kernels" -type f -name '*.json' -print -quit)"
 
   runner-windows:
     name: Build the test runner / Windows x64
@@ -756,7 +753,7 @@ jobs:
         if: matrix.kind == 'core'
         uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}/nupp-catalog/kernels
+          path: ~/.cache/nupp/kernels
           key: ${{ needs.runner-macos.outputs.catalog-kernels-key }}
 
       # The bridge's own C under AddressSanitizer and UndefinedBehaviorSanitizer:
@@ -768,8 +765,6 @@ jobs:
       - name: Run the bridge under the sanitizers
         if: matrix.kind == 'core' && matrix.select == '--group catalog' && matrix.shard == 1
         shell: bash
-        env:
-          NUPP_CACHE_HOME: ${{ runner.temp }}/nupp-catalog
         run: |
           ./scripts/core-bridge --sanitize --test
           NUPP_CORE_BRIDGE_SANITIZE=1 ./bin/nupp run tests/core/guests/acceptance.nupp \
@@ -784,8 +779,6 @@ jobs:
       - name: Run the core guests and units
         if: matrix.kind == 'core'
         shell: bash
-        env:
-          NUPP_CACHE_HOME: ${{ runner.temp }}/nupp-catalog
         run: >-
           ./bin/nupp run tests/core/guests/acceptance.nupp --ci --target ${{ matrix.target }}
           --part ${{ matrix.shard }}/${{ matrix.shards }} --jobs ${{ matrix.jobs }}
