@@ -95,29 +95,27 @@ function M.spawnHandsItsArgumentsToTheBody()
 end
 
 function M.childrenRunConcurrentlyAndAwaitAnswersEachOne()
-    local started = os.monotonic()
+    local started = 0
+
+    local function answer(value)
+        return function()
+            started = started + 1
+            tasks.checkpoint()
+            testAssert.eq(started, 2, "both children must start before either finishes")
+            return value
+        end
+    end
+
     local first, second
     scoped(nil, function(scope)
         -- Library order again: the named overload takes the callable first, and the
         -- compiler routes it to this member so the two need no runtime test.
-        local a = scope:_spawnNamed(
-            function()
-                time.sleep(40)
-                return "a"
-            end,
-            "a"
-        )
-        local b = scope:spawn(function()
-            time.sleep(40)
-            return "b"
-        end)
+        local a = scope:_spawnNamed(answer("a"), "a")
+        local b = scope:spawn(answer("b"))
         first, second = a:await(), b:await()
     end)
     testAssert.eq(first, "a", "the first child's result")
     testAssert.eq(second, "b", "the second child's result")
-    -- Serialized, the two sleeps take at least 80 ms; anything under that ran them
-    -- together, however loaded the machine.
-    assert(os.monotonic() - started < 80, "the children serialized")
 end
 
 function M.awaitingTwiceObservesOneSettlement()
