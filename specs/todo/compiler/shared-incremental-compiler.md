@@ -3,13 +3,11 @@ repo: nupp
 category: Compiler
 ---
 
-# Shared incremental compiler state
+# Compiler build speed and shared incremental state
 
 ## Design
 
-Status: proposed; production daemon conditional on the performance gate below.
-Date: 2026-10-15.
-Current source basis: Nupp `core-dev` at [`b0b437c80`](https://github.com/nupp-lang/nupp/tree/b0b437c80307f3096088327b9a77b3abe4f27331).
+Source baseline: Nupp `core-dev` at [`b0b437c80`](https://github.com/nupp-lang/nupp/tree/b0b437c80307f3096088327b9a77b3abe4f27331).
 The compiler self-build can reuse [retained module pieces](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/nupp/core/piecestore.nupp),
 and [the regular project build](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/nupp/core/guestbuild.nupp)
 can still assemble a whole-program graph. Treat the earlier
@@ -19,11 +17,21 @@ placement when comparing reusable units. Measure regular builds,
 self-builds and hot reload before deciding whether to share long-lived
 compiler state.
 
-### Decision
+### Build speed and shared state
 
-Measure whether a persistent compiler session shared by CLI, LSP, MCP, and hot
-reload makes development materially faster. Build a production daemon only if
-the experiment passes the performance and correctness gates in this plan.
+Measure cold and incremental builds once for both efforts. Use the phase
+profile to reduce work in the current compiler. In parallel, measure the
+additional savings from retaining compiler state across clients.
+
+The [reuse benchmark](../../../bench/compiler-reuse/results.json) measured
+a 326-second cold self-build, with about 150 seconds in checking on one
+macOS trial. [Incremental compiler generations](../../../bench/compiler-reuse/compiler-overlay/default.md)
+already compile eligible edits in two checker modules individually and
+can reuse a compatible compiler restored from CI cache. Use these paths
+and measurements as controls.
+
+Build a production daemon only if sharing compiler state across CLI, LSP,
+MCP and hot reload passes the performance and correctness gates below.
 
 The candidate retains the existing incremental query graph and compatible
 emission results across requests. Clients use the same semantic operations;
@@ -294,18 +302,10 @@ inside its own existing graph.
 
 ### Delivery and acceptance
 
-1. **Baseline:** pin sources, fix or isolate known cache defects, freeze scripts
-   and thresholds, and record a phase profile and correctness oracle.
-2. **Retention pilot:** retain the existing graph behind an internal API and
-   run the direct-call experiment. Stop if the upper bound is insufficient.
-3. **Sharing pilot:** add the disposable transport and revision-aware clients;
-   run concurrent editor/agent workloads and publish the go/stop decision.
-   No production daemon is authorized by an incomplete pilot.
-4. **Conditional production:** implement lifecycle and CLI/LSP/MCP adapters;
-   rerun the gate with the complete transport and lifecycle costs included.
-5. **Reload adoption:** connect the accepted VM reload mechanism and a real
-   Tecs application. Compare shared compilation against the same persistent
-   reload path with separate clients, and preserve the latency/memory guards.
+If both pilots pass, plan daemon lifecycle, CLI/LSP/MCP adapters and a
+rerun of the performance gate with full transport and lifecycle costs.
+With a validated VM reload mechanism, adopt it in a Tecs application.
+Compare against the same persistent reload path with separate clients.
 
 The correctness gate compares fresh one-shot results with retained and
 restarted sessions for the same inputs: diagnostics including positions and
@@ -327,19 +327,22 @@ acceptance from a Lua patch fixture.
 
 Publish exact revisions, executable/image hashes, scripts, raw measurements,
 query/work counters, aggregate memory, and the threshold verdict together.
-No performance result is claimed by this plan. Implementation remains gated.
 
 ## Tasks
 
-### Measure, pilot, and adopt
-
-- [ ] `shared-compiler-baseline` Shared compiler: baseline and retention pilot
-  - Measure an empty-cache self-build, warm unchanged runs, private-body and public-interface edits, and compatible cache reuse in a fresh checkout.
-  - Record phase timing and cache reuse for the current checker, module-piece and link paths.
-
-- [ ] `shared-compiler-sharing-pilot` Shared compiler: sharing pilot and go/stop verdict
-  - Compare retained state and disk cache reuse against the baseline. Verify that cached output and dependent invalidation match a clean build before adopting a long-lived process.
-
-- [ ] `shared-compiler-production` Shared compiler: production daemon (conditional) (**MANUAL**)
-  - The owner verifies the whole package against the design and its component evidence.
-  - Plan steps 4-5, only if the sharing pilot passes: lifecycle and CLI/LSP/MCP adapters, gate rerun with full transport and lifecycle costs, then reload adoption with a real Tecs application.
+- [ ] `compiler-build-baseline` Measure generated-C self-build and incremental reuse
+  - Refresh the existing reuse benchmark from the pinned seed with empty compiler caches on a provisioned host. Compare unchanged runs, eligible private edits, public-interface edits that require a rebuild, and compatible cache reuse in a fresh checkout.
+  - Publish the workload scripts, revision, host and process limits, per-phase timings, reuse counters and clean-build reference outputs. Use the accepted 388.04-second self-build as a dated comparison.
+- [ ] `compiler-build-followups` Improve current builds and test shared state (**PARALLEL**)
+  - [ ] `frontend-build-speed` Reduce checking and lowering work
+    - Use the cold check and lowering profile to target the longest dependency chain and repeated work. Reuse the existing checker, module pieces and linker. Compare clean and incremental workloads and preserve diagnostics, emitted semantics and bootstrap compatibility.
+  - [ ] `cold-rebuild` Reduce cold generated-C self-build time
+    - Use the phase profile to reduce repeated setup, C compilation or linking work. Measure against the same empty-cache workload and report progress toward 120 seconds.
+    - Verify the resulting compiler and byte-identical fixpoint from the pinned seed.
+  - [ ] `shared-compiler-pilots` Test whether retaining and sharing state pays off
+    - [ ] `shared-compiler-baseline` Run the compiler retention pilot
+      - Isolate any known baseline defects and use the same compiler algorithms in both routes. Measure direct calls against retained state and record whether the upper bound warrants testing transport.
+    - [ ] `shared-compiler-sharing-pilot` Run the sharing pilot and publish the go/stop verdict
+      - If the retention result warrants it, measure disposable transport with concurrent clients. Verify diagnostics, artifacts and invalidation against clean builds. Record a stop verdict when the retention result falls short.
+    - [ ] `shared-compiler-production` Decide whether to proceed with a production daemon (**MANUAL**)
+      - Use the performance and correctness gates in the design. Scope production work and reload adoption only after a passing sharing pilot.

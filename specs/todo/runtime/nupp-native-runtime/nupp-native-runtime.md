@@ -28,15 +28,17 @@ reproduced the stage 1 compiler and runtime outputs byte for byte.
 
 The catalog follow-up streams results, shares compiled kernels, and
 splits the compiler workloads across macOS jobs. Focused local Mac
-checks passed. A full hosted run of the repaired catalog remains open.
-The [CI plan](../../testing/ci-reliability-and-speed.md#native-core-ci-follow-up)
-records the measured follow-up work.
+checks passed. The [rollout spec](../../planning/rewrite-nupp.md#tasks)
+owns the remaining hosted run, and the [CI plan](../../testing/ci-reliability-and-speed.md#native-core-ci-follow-up)
+records the timings. The [compiler build plan](../../compiler/shared-incremental-compiler.md#tasks)
+owns self-build and frontend speed work.
 
 ### Current architecture
 
 - The checker and shared graph own language semantics, effects, lowering and
-  optimization. The core uses Nupp handlers and generated C. Future native
-  tiers share those semantics and can use the owned machine backend.
+  optimization. The core uses Nupp handlers and generated C. The
+  [derived native tier](../../compiler/derived-native-tier.md) uses those
+  same semantics.
 - Preserve the checked loader boundary for untrusted program and snapshot
   data. Exercise trusted code through deterministic tests, fault injection
   and runtime stress. Keep the previous pinned image decoder until its
@@ -132,14 +134,8 @@ implementation against the shipped client.
       - Use the Tecs snapshot plan for independent branches, bounded retention, deterministic replay and suppression of repeated external effects.
     - [ ] `cancellation-stale` Reject stale completions across teardown and restore (**MANUAL**)
       - Exercise cancellation at checkpoints and stale native completions across worker teardown, restore and replacement.
-    ### Compiler build speed and measurement
-  - [ ] `runtime-build-speed` Measure compiler build speed and runtime performance (**PARALLEL**)
-    - [ ] `cold-rebuild` Measure and reduce cold compiler self-build to under 120 seconds (**MANUAL**)
-      - Measure a usable generated-C compiler built from the pinned seed on a provisioned host with empty compiler caches.
-      - Report phase timing, machine and process limits. Keep the accepted 388.04-second measurement as a dated comparison.
-    - [ ] `frontend-build-speed` Reduce checking and lowering work (**MANUAL**)
-      - Compare clean, warm unchanged, private-body and exported-interface edits on matching compilers.
-      - Preserve diagnostics, emitted semantics, bootstrap compatibility and reuse the existing checker, pieces and linker.
+    ### Latency and performance measurement
+  - [ ] `runtime-build-speed` Measure LSP latency and runtime performance (**PARALLEL**)
     - [ ] `lsp-rename-latency` Measure compiler-source LSP rename latency
       - Measure a rename in a large compiler module with warm semantic state, and retain the edit-set correctness receipt.
     - [ ] `benchmark-suite` Publish a measured native comparison suite (**MANUAL**)
@@ -176,15 +172,6 @@ implementation against the shipped client.
       - Apply deterministic code and cache budgets and preserve fallback when admission fails.
     - [ ] `http` Evaluate a Nupp HTTP/1.1 client and server (**MANUAL**)
       - Preserve the public HTTP surface and compare against the shipped libcurl client using protocol, readiness, cancellation and resource tests.
-  - [ ] `runtime-derived-tier` Demonstrate a derived native tier
-    - [ ] `residual-loader` Validate residual template loading
-      - Check template operands, provenance, layouts and recovery descriptors before publishing executable code.
-    - [ ] `residual-graphs` Derive residual graphs from shared handlers
-      - Use shared handlers and graph semantics. Compare outputs and exits with interpreter fixtures.
-    - [ ] `baseline-tier` Prototype a residual baseline tier
-      - Run the supported subset with frames, roots, exits and suspensions intact and measure runtime and compilation costs.
-    - [ ] `derived-aot` Verify a compiler build using derived AOT
-      - Exercise a self-build with the derived tier and verify compiler outputs against the generated-C baseline on the affected hosts.
 
 ## Retired migration tasks
 
