@@ -24,13 +24,17 @@ runs:
         TOOLCHAIN: >-
           nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{
           hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
-        CORECLI: >-
-          nupp-corecli-${{ runner.os }}-${{ runner.arch }}-${{
+        CORE_PREFIX: nupp-corecli-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins') }}-
+        CORE_INPUTS: >-
+          ${{
           hashFiles('src/**', 'templates/**', 'native/**', 'runtime/**', 'scripts/**', 'bin/**',
-          'nupp.lua', 'tests/run.lua') }}
+          'nupp.lua', 'notices/**', 'tests/run.lua') }}
       run: |
         echo "toolchain=$TOOLCHAIN" >> "$GITHUB_OUTPUT"
-        echo "corecli=$CORECLI" >> "$GITHUB_OUTPUT"
+        target=$(sh scripts/stage0-runtime --host)
+        prefix="$CORE_PREFIX$target-${ImageOS:-$RUNNER_OS}-${ImageVersion:-$RUNNER_NAME}-"
+        echo "core-prefix=$prefix" >> "$GITHUB_OUTPUT"
+        echo "corecli=$prefix$CORE_INPUTS" >> "$GITHUB_OUTPUT"
         echo "runtime=$(sh scripts/stage0-runtime)" >> "$GITHUB_OUTPUT"
 
     - name: Install the Linux core SDK
@@ -71,7 +75,7 @@ runs:
         path: .nupp/core-cli
         key: ${{ steps.keys.outputs.corecli }}
         restore-keys: |
-          nupp-corecli-${{ runner.os }}-${{ runner.arch }}-
+          ${{ steps.keys.outputs.core-prefix }}
 
     # The LuaRocks pin also provisions its Lua interpreter. The native
     # launcher fetches its own compiler seed only when it needs to build.
@@ -79,8 +83,20 @@ runs:
       shell: bash
       run: ./scripts/toolchain luarocks
 
-    - shell: bash
-      run: ./bin/nupp version
+    - name: Validate the restored compiler against this checkout
+      shell: bash
+      run: |
+        # Rebootstrap if the restored pair cannot execute on this host.
+        if [ -d .nupp/core-cli ] && { [ ! -s .nupp/core-cli/current ] ||
+             ! NUPP_CORE_AUTO_REBUILD=0 ./bin/nupp version > /dev/null; }; then
+          mv .nupp/core-cli "$(mktemp -d)/core-cli"
+        fi
+        # A previous runner's timestamps cannot establish that its sources match.
+        rm -f .nupp/core-cli/stamp .nupp/core-cli/failed
+        ./bin/nupp version
+        if [ "${{ steps.keys.outputs.runtime }}" = core ]; then
+          sh scripts/core-cli current
+        fi
 
     - name: Upload the failed core bootstrap log
       if: failure()

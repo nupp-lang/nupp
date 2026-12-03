@@ -400,6 +400,8 @@ function M.theNoRustLaneRunsForWhatABootstrapRunsThrough()
         "scripts/toolchain",
         "scripts/toolchain.pins",
         "scripts/core-cli",
+        "scripts/core-overlay",
+        "scripts/core-overlay-compile.lua",
         "scripts/core-bridge",
         "scripts/native-libraries",
         "scripts/c-libraries/openssl.sh",

@@ -23,7 +23,7 @@ runs:
         RUNNER: >-
           nupp-testrunner-${{ runner.os }}-${{ runner.arch }}-${{
           hashFiles('src/**', 'native/corebridge/**', 'native/corec/**',
-          'nupp.lua', 'scripts/core-cli', 'scripts/core-self-build', 'scripts/toolchain', 'scripts/toolchain.pins',
+          'nupp.lua', 'scripts/core-cli', 'scripts/core-overlay*', 'scripts/core-self-build', 'scripts/toolchain', 'scripts/toolchain.pins',
           'tests/run.lua', 'tests/cache.lua', 'tests/tools/test/runner/**') }}
       run: echo "runner=$RUNNER" >> "$GITHUB_OUTPUT"
 

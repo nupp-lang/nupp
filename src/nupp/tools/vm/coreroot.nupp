@@ -16,6 +16,8 @@ const _DYNAMIC_REQUIRES = [[
 @requires-dynamically nupp.runtime.provider.corehttp
 ]]
 
+require("nupp.tools.vm.checkeroverlay").install("NUPP_CHECKER_OVERLAY_V1_EMPTY")
+
 local arguments: any = rawget(_G, "arg")
 local argv: {string} = {}
 local index: integer = 1

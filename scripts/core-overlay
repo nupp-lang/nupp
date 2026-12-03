@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""Select changed checker factories and embed their compiled modules in a catalog bundle."""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+WORD = struct.Struct("<Q")
+MARKER = b"NUPP_CHECKER_OVERLAY_V1_EMPTY"
+STRING = 0x7FFE000000000000
+HEADER = 80  # 72-byte transport header and the catalog's single metadata word.
+LIMIT = 1 << 30
+META = "overlay-inputs.json"
+
+
+def need(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def word(data, at):
+    return WORD.unpack_from(data, at)[0]
+
+
+def snapshot(root, paths):
+    names = subprocess.check_output(
+        ["git", "ls-files", "-co", "--exclude-standard", "-z", "--", *paths], cwd=root
+    ).split(b"\0")
+    stable = hashlib.sha256()
+    factories = {}
+    for raw in sorted(set(filter(None, names))):
+        path = root / os.fsdecode(raw)
+        data = path.read_bytes() if path.is_file() else None
+        # These two diagnostic factories are called through the module table for
+        # each new checker. They have no independently captured public functions.
+        match = re.fullmatch(rb"src/nupp/compiler/check/(unused|nosuspend)\.nupp", raw)
+        if (
+            match
+            and data is not None
+            and re.search(
+                rb"^export function install\(c: state\.Checker\)", data, re.MULTILINE
+            )
+        ):
+            factories[match[1].decode()] = data.decode()
+            continue
+        stable.update(
+            raw
+            + b"\0"
+            + (hashlib.sha256(data).digest() if data is not None else b"missing")
+            + b"\0"
+        )
+    return {"format": 1, "stable": stable.hexdigest(), "factories": factories}
+
+
+def catalog(data):
+    need(
+        data.startswith(b"NUPPCORE")
+        and struct.unpack_from("<4Q", data, 8) == (1, 4, 0, 8),
+        "non-catalog compiler",
+    )
+    size = word(data, 40)
+    need(
+        HEADER + size == len(data)
+        and word(data, HEADER) == 8
+        and word(data, HEADER + 8) == size,
+        "unknown catalog layout",
+    )
+    return size
+
+
+def slot(data):
+    marker = WORD.pack(len(MARKER)) + MARKER + b"\0"
+    offset = data.index(marker, HEADER) - HEADER
+    expected = STRING | offset
+    table = word(data, HEADER + 32)
+    slots = []
+    for index in range(word(data, HEADER + 16)):
+        record = (
+            HEADER + table + index * 120
+        )  # coreartifact.Function, fifteen little-endian words
+        constants, count = struct.unpack_from("<2Q", data, record + 64)
+        for n in range(count):
+            at = HEADER + constants + 8 * n
+            if word(data, at) == expected:
+                slots.append(at)
+    need(len(slots) == 1, "compiler lacks a unique module replacement slot")
+    return slots[0], expected
+
+
+def base_and_chunks(data, meta):
+    size = catalog(data)
+    previous = meta.get("packed")
+    if previous is None:
+        need(digest(data) == meta["base"], "base compiler digest changed")
+        at, old = meta["slot"], meta["original"]
+        need(word(data, at) == old, "base compiler slot changed")
+        return data, at, old, {}
+    need(digest(data) == previous["bundle"], "incomplete prior generation")
+    length, at, old = previous["length"], previous["slot"], previous["old"]
+    need(
+        HEADER < length < len(data) and word(data, at) == STRING | (length - HEADER),
+        "invalid module replacement slot",
+    )
+    base = bytearray(data[:length])
+    for field, value in [
+        (at, old),
+        (40, length - HEADER),
+        (HEADER + 8, length - HEADER),
+    ]:
+        WORD.pack_into(base, field, value)
+    need(digest(base) == meta["base"], "wrong base compiler")
+    payload = data[length + 8 : length + 8 + word(data, length)]
+    need(payload.startswith(b"!") and len(payload) <= size, "bad module payload")
+    chunks = {}
+    pos = 1
+    while pos < len(payload):
+        end = payload.index(b"\n", pos)
+        name = payload[pos:end].decode().removeprefix("nupp.compiler.check.")
+        n = int(payload[end + 1 : end + 9], 16)
+        pos = end + 9
+        need(
+            n > 0 and pos + n <= len(payload) and name not in chunks,
+            "bad module extent",
+        )
+        chunks[name] = payload[pos : pos + n]
+        pos += n
+    return bytes(base), at, old, chunks
+
+
+def pack(base, at, chunks):
+    if not chunks:
+        return base
+    packet = bytearray(b"!")
+    for leaf, chunk in sorted(chunks.items()):
+        packet.extend(f"nupp.compiler.check.{leaf}\n{len(chunk):08x}".encode())
+        packet.extend(chunk)
+    extra = WORD.pack(len(packet)) + packet + b"\0"
+    data = bytearray(base + extra + bytes(-len(extra) % 8))
+    size = len(data) - HEADER
+    need(size < LIMIT, "catalog too large")
+    for field, value in [
+        (at, STRING | (len(base) - HEADER)),
+        (40, size),
+        (HEADER + 8, size),
+    ]:
+        WORD.pack_into(data, field, value)
+    return data
+
+
+def checker_project(root, scratch, leaves):
+    """Provide the source imports used to type-check the two replacement factories."""
+    project = scratch / "project"
+    project.mkdir()
+    (project / "nupp.lua").write_text('return {include = {"src"}}\n')
+    shutil.copyfile(root / "scripts/core-overlay-compile.lua", project / "emit.lua")
+    pending = ["nupp.compiler.check." + leaf for leaf in leaves]
+    visited = set()
+    while pending:
+        name = pending.pop()
+        if name in visited:
+            continue
+        visited.add(name)
+        path = Path("src", *name.split("."))
+        locations = (
+            path.with_suffix(".nupp"),
+            path / "init.nupp",
+            path.with_suffix(".lua"),
+            path / "init.lua",
+        )
+        relative = next((p for p in locations if (root / p).is_file()), None)
+        if relative is None:
+            # The native prelude provides ffi. Unknown imports require a full build.
+            need(name == "ffi", "unresolved checker import " + name)
+            continue
+        source = (root / relative).read_bytes()
+        target = project / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(source)
+        # Taking literal requires in comments as well only enlarges the project.
+        pending.extend(
+            m.decode()
+            for m in re.findall(
+                rb"""\brequire\s*\(\s*["']([a-zA-Z_][\w]*(?:\.[\w]+)*)["']\s*\)""",
+                source,
+            )
+        )
+    return project
+
+
+def replace(root, package, output, paths):
+    metadata = json.loads((package / META).read_text())
+    checksum = metadata.pop("checksum")
+    need(
+        checksum == digest(json.dumps(metadata, sort_keys=True).encode()),
+        "invalid input manifest",
+    )
+    current = snapshot(root, paths)
+    need(
+        metadata["format"] == 1
+        and current["stable"] == metadata["stable"]
+        and current["factories"].keys() == metadata["factories"].keys(),
+        "other compiler inputs changed",
+    )
+    changes = {
+        name: text
+        for name, text in current["factories"].items()
+        if text != metadata["factories"][name]
+    }
+    data = (package / "compiler.bundle").read_bytes()
+    base, at, old, prior = base_and_chunks(data, metadata)
+    previous = metadata.pop("packed", {}).get("sources", {})
+    need(changes or prior, "no changed checker factory")
+    hashes = {name: digest(text.encode()) for name, text in changes.items()}
+    chunks = {
+        name: prior[name]
+        for name in changes
+        if name in prior and previous.get(name) == hashes[name]
+    }
+    todo = sorted(changes.keys() - chunks.keys())
+    executable = "runtime.exe" if (package / "runtime.exe").is_file() else "runtime"
+    with tempfile.TemporaryDirectory(dir=output) as temp:
+        scratch = Path(temp)
+        if todo:
+            for name in todo:
+                (scratch / (name + ".old")).write_bytes(
+                    metadata["factories"][name].encode()
+                )
+                (scratch / (name + ".new")).write_bytes(changes[name].encode())
+            (scratch / "todo").write_bytes(("\n".join(todo) + "\n").encode())
+            # Use the original compiler to lower each edit, including edits on top of a replacement.
+            compiler = package / "compiler.bundle"
+            if prior:
+                compiler = scratch / "compiler.bundle"
+                compiler.write_bytes(base)
+                shutil.copytree(package / "lib", scratch / "lib", symlinks=True)
+            # The launcher holds its build lock while this cache is in use.
+            # One canonical producer owns the compiled Lua helper across edits.
+            cache = root / ".nupp/core-cli/overlay-emitter"
+            owner = cache / "producer"
+            if not owner.is_file() or owner.read_text() != metadata["base"]:
+                if cache.exists():
+                    shutil.rmtree(cache)
+                cache.mkdir(parents=True)
+                owner.write_text(metadata["base"])
+            runtime = package / executable
+            env = dict(
+                os.environ,
+                NUPP_CORE_COMPILER=str(compiler),
+                NUPP_CORE_RUNTIME=str(runtime),
+                NUPP_COMPILER_ROOT=str(root),
+                NUPP_RUNTIME="core",
+                NUPP_CORE_CHUNK_CACHE=str(cache),
+                NUPP_CORE_OVERLAY_WORK=str(scratch),
+            )
+            subprocess.run(
+                [
+                    runtime,
+                    compiler,
+                    os.devnull,
+                    os.devnull,
+                    "run",
+                    "emit.lua",
+                ],
+                cwd=checker_project(root, scratch, todo),
+                env=env,
+                check=True,
+            )
+            for name in todo:
+                chunks[name] = (scratch / (name + ".chunk")).read_bytes()
+        packed = pack(base, at, chunks)
+        (output / "compiler.bundle").write_bytes(packed)
+        if chunks:
+            metadata["packed"] = {
+                "length": len(base),
+                "slot": at,
+                "old": old,
+                "bundle": digest(packed),
+                "sources": hashes,
+            }
+        write_manifest(output / META, metadata)
+    # The bridge's loader resolves libraries relative to the image and workers run this same bundle.
+    for child in package.iterdir():
+        if child.name in ("lib", "notices"):
+            shutil.copytree(child, output / child.name, symlinks=True)
+        elif child.name == executable or child.suffix.lower() == ".dll":
+            shutil.copy2(child, output / child.name)
+    noun = "module" if len(changes) == 1 else "modules"
+    print(f"replaced {len(changes)} checker {noun}, compiled {len(todo)}", flush=True)
+
+
+def write_manifest(path, metadata):
+    metadata["checksum"] = digest(json.dumps(metadata, sort_keys=True).encode())
+    path.write_text(json.dumps(metadata))
+
+
+def main():
+    op, raw_root, dest, *args = sys.argv[1:]
+    root = Path(raw_root).resolve()
+    if op == "snapshot":
+        manifest = Path(dest)
+        data = (manifest.parent / "compiler.bundle").read_bytes()
+        catalog(data)
+        at, old = slot(data)
+        metadata = snapshot(root, args)
+        metadata.update(base=digest(data), slot=at, original=old)
+        write_manifest(manifest, metadata)
+    elif op == "replace":
+        package = Path(dest).resolve()
+        replace(root, package, Path(args[0]).resolve(), args[1:])
+    else:
+        raise ValueError("unknown command")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (
+        ValueError,
+        OSError,
+        KeyError,
+        TypeError,
+        IndexError,
+        struct.error,
+        subprocess.SubprocessError,
+    ) as error:
+        sys.exit(str(error))

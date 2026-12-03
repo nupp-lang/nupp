@@ -208,6 +208,7 @@ local rules = {
     {"^scripts/test%-no%-rust$", {"bootstrap"}},
     {"^scripts/toolchain", {"bootstrap"}},
     {"^scripts/core%-cli$", {"bootstrap"}},
+    {"^scripts/core%-overlay", {"bootstrap"}},
     {"^scripts/core%-self%-build$", {"bootstrap"}},
     {"^scripts/core%-bridge", {"bootstrap"}},
     {"^scripts/stage0%-runtime$", {"bootstrap"}},

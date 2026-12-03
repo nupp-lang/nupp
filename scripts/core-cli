@@ -32,13 +32,11 @@ CLI="$ROOT/.nupp/core-cli"
 FORMAT=nupp-core-cli-1
 LOCK="$CLI/build.lock"
 # What a core compiler is built from, beside the compiler that builds it.
-SOURCES='src templates native/corebridge native/corec nupp.lua scripts/core-self-build scripts/core-bridge scripts/core-bridge-builtins
-scripts/core-bridge-windows.sh scripts/core-http-windows-sdk.sh
-scripts/core-http-linux-sdk.sh scripts/native-libraries native/httpcurl
-scripts/c-libraries/libuv.sh scripts/c-libraries/libcurl.sh scripts/c-libraries/openssl.sh
-scripts/c-libraries/libcurl-early-response.patch scripts/c-libraries/zlib.sh scripts/toolchain.pins notices/libuv-LICENSE.txt
-notices/libuv-LICENSE-extra.txt notices/libcurl-LICENSE.txt
-notices/OpenSSL-LICENSE.txt notices/zlib-LICENSE.txt'
+SOURCES='src templates nupp.lua native/corebridge native/corec native/httpcurl native/crc native/markdown
+scripts/core-cli scripts/core-overlay scripts/core-overlay-compile.lua scripts/core-self-build
+scripts/core-bridge scripts/core-bridge-builtins scripts/core-bridge-windows.sh
+scripts/core-http-windows-sdk.sh scripts/core-http-linux-sdk.sh scripts/native-libraries
+scripts/c-libraries scripts/toolchain scripts/toolchain.pins scripts/host-machine notices'
 # What decides how a module lowers, the compiler's lowering of the image's own
 # modules included: a builder whose sources differ here lowers the image
 # differently from the compiler it builds.
@@ -142,6 +140,10 @@ install_pair() (
             && cp "$runtime" "$staged/runtime$suffix" \
             && chmod 755 "$staged/runtime$suffix" \
             && cp "$compiler" "$staged/compiler.bundle" || return 1
+        manifest="$(dirname "$compiler")/overlay-inputs.json"
+        if [ -f "$manifest" ]; then
+            cp "$manifest" "$staged/overlay-inputs.json" || return 1
+        fi
         if [ -d "$libraries" ]; then
             cp -RP "$libraries" "$staged/lib" || return 1
         fi
@@ -309,6 +311,29 @@ prune() {
     done
 }
 
+# Replace private checker callbacks using the last build's recorded inputs.
+# Only publish after the resulting compiler starts and the inputs still match.
+replace_modules() (
+    base=$1
+    [ -f "$base/overlay-inputs.json" ] && command -v python3 >/dev/null || return 1
+    [ "${NUPP_CORE_SECOND_STAGE:-}" != 1 ] || return 1
+    candidate="$CLI/.replace.$$"
+    mkdir "$candidate" || return 1
+    trap 'rm -rf "$candidate"' EXIT
+    : > "$candidate/started"
+    source=$(source_fingerprint)
+    # shellcheck disable=SC2086 # SOURCES is the launcher's input list
+    python3 "$ROOT/scripts/core-overlay" replace "$ROOT" "$base" "$candidate" $SOURCES || return 1
+    runtime="$candidate/runtime"
+    [ ! -f "$runtime.exe" ] || runtime="$runtime.exe"
+    NUPP_COMPILER_ROOT="$ROOT" NUPP_CORE_COMPILER="$candidate/compiler.bundle" NUPP_CORE_RUNTIME="$runtime" \
+        "$runtime" "$candidate/compiler.bundle" /dev/null /dev/null version >/dev/null || return 1
+    lowering=$(lowering_fingerprint)
+    [ "$source" = "$(source_fingerprint)" ] || return 1
+    install_built "$candidate" "$source" "$(cat "$base/builder")" "$lowering" || return 1
+    mv -f "$candidate/started" "$CLI/stamp" && rm -f "$CLI/failed"
+)
+
 # Builds these sources with the core compiler RUNTIME COMPILER and installs
 # what it built. `stamp` keeps the time the build started, so an edit made
 # while it ran is newer; a failed build leaves that time in `failed` instead.
@@ -322,6 +347,20 @@ build_with() {
     lowering=$(lowering_fingerprint)
     builder="core $(cat "$runtime" "$compiler" | digest_stdin)"
     if ! sh "$ROOT/scripts/core-self-build" core "$runtime" "$compiler" "$output" > "$CLI/build.log" 2>&1; then
+        mv -f "$CLI/.started.$$" "$CLI/failed"
+        rm -rf "$output"
+        return 1
+    fi
+    if [ -n "$source" ] && [ -f "$ROOT/scripts/core-overlay" ] && command -v python3 >/dev/null; then
+        # An older compiler or a missing optional tool still yields a full generation.
+        # shellcheck disable=SC2086 # SOURCES is the launcher's input list
+        if ! python3 "$ROOT/scripts/core-overlay" snapshot "$ROOT" "$output/overlay-inputs.json" $SOURCES \
+            >> "$CLI/build.log" 2>&1; then
+            rm -f "$output/overlay-inputs.json"
+        fi
+    fi
+    if [ "$source" != "$(source_fingerprint)" ]; then
+        note "sources changed during the build; discarding this generation" >> "$CLI/build.log"
         mv -f "$CLI/.started.$$" "$CLI/failed"
         rm -rf "$output"
         return 1
@@ -487,9 +526,13 @@ current() {
         # The build this command waited for may have been of these same sources.
         package=$(selected)
         if ! generation_current "$package" && ! reuse; then
-            note "compiler sources changed, rebuilding the core compiler"
-            if ! rebuild "$package"; then
-                note "the core compiler did not build; running the last one that did (see $CLI/build.log)"
+            if replace_modules "$package" > "$CLI/overlay.log" 2>&1; then
+                note "$(tail -n 1 "$CLI/overlay.log")"
+            else
+                note "compiler sources changed, rebuilding the core compiler"
+                if ! rebuild "$package"; then
+                    note "the core compiler did not build; running the last one that did (see $CLI/build.log)"
+                fi
             fi
             package=$(selected)
         fi
