@@ -434,22 +434,28 @@ jobs:
       - name: Prepare the compiler
         uses: ./.github/actions/prepare
 
-      # The newest suite timings any leg of this platform saved, carried in
-      # the runner's cache so every leg deals its shards from the same record
-      # (`.github/scripts/run-suite-shard.sh`). Never an exact match: the key
-      # only names this run.
-      - name: Restore the recorded suite timings
-        uses: actions/cache/restore@v4
-        with:
-          path: build/test-runner/.nupp-test-times.json
-          key: nupp-test-times-${{ runner.os }}-runner-${{ github.sha }}
-          restore-keys: |
-            nupp-test-times-${{ runner.os }}-
-
       - name: Build the test runner
         uses: ./.github/actions/test-runner
         with:
           save: "true"
+
+      # The runner archive can carry older timings. Restore history after it,
+      # then publish one snapshot so each shard deals from the same records.
+      - &restore-timing-history
+        name: Restore the recorded suite timings
+        uses: actions/cache/restore@v4
+        with:
+          path: build/test-runner/.nupp-test-times.json
+          key: nupp-test-times-${{ runner.os }}-history-${{ github.run_id }}
+          restore-keys: |
+            nupp-test-times-${{ runner.os }}-
+
+      - &share-timing-snapshot
+        name: Share the suite timing snapshot
+        uses: actions/cache/save@v4
+        with:
+          path: build/test-runner/.nupp-test-times.json
+          key: nupp-test-deal-${{ runner.os }}-${{ github.run_id }}
 
   runner-macos:
     name: Build the test runner / macOS arm64
@@ -466,22 +472,13 @@ jobs:
       - name: Prepare the compiler
         uses: ./.github/actions/prepare
 
-      # The newest suite timings any leg of this platform saved, carried in
-      # the runner's cache so every leg deals its shards from the same record
-      # (`.github/scripts/run-suite-shard.sh`). Never an exact match: the key
-      # only names this run.
-      - name: Restore the recorded suite timings
-        uses: actions/cache/restore@v4
-        with:
-          path: build/test-runner/.nupp-test-times.json
-          key: nupp-test-times-${{ runner.os }}-runner-${{ github.sha }}
-          restore-keys: |
-            nupp-test-times-${{ runner.os }}-
-
       - name: Build the test runner
         uses: ./.github/actions/test-runner
         with:
           save: "true"
+
+      - *restore-timing-history
+      - *share-timing-snapshot
 
       # Every catalog slice selects the same normal, spill and lifecycle
       # kernels. Prime their content-keyed store once on a cold cache.
@@ -526,22 +523,13 @@ jobs:
       - name: Prepare the compiler
         uses: ./.github/actions/prepare
 
-      # The newest suite timings any leg of this platform saved, carried in
-      # the runner's cache so every leg deals its shards from the same record
-      # (`.github/scripts/run-suite-shard.sh`). Never an exact match: the key
-      # only names this run.
-      - name: Restore the recorded suite timings
-        uses: actions/cache/restore@v4
-        with:
-          path: build/test-runner/.nupp-test-times.json
-          key: nupp-test-times-${{ runner.os }}-runner-${{ github.sha }}
-          restore-keys: |
-            nupp-test-times-${{ runner.os }}-
-
       - name: Build the test runner
         uses: ./.github/actions/test-runner
         with:
           save: "true"
+
+      - *restore-timing-history
+      - *share-timing-snapshot
 
   # Formatting and the checker: what a change can get wrong without running.
   # The suites that used to follow them here are legs of the Linux platform
@@ -655,6 +643,12 @@ jobs:
 
       - name: Restore the test runner
         uses: ./.github/actions/test-runner
+
+      - name: Restore the suite timing snapshot
+        uses: actions/cache/restore@v4
+        with:
+          path: build/test-runner/.nupp-test-times.json
+          key: nupp-test-deal-${{ runner.os }}-${{ github.run_id }}
 
       # Where a dying Windows worker leaves what it was holding: the library
       # each native case built and its phase trace. Both are written by the
