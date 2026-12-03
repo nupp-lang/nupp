@@ -55,7 +55,8 @@ local MODES = {}
 for mode in (os.getenv("NUPP_GUEST_MODES") or "normal,spill"):gmatch("[^,]+") do
     MODES[#MODES + 1] = mode
 end
-local STRESSED = os.getenv("NUPP_GUEST_STRESS") ~= "0"
+local stress = os.getenv("NUPP_GUEST_STRESS")
+local STRESSED = stress ~= "0"
 -- Workloads that run for seconds: their result is checked in both modes,
 -- but the ABI guard, which runs the program again, is left to the others.
 local HEAVY = {workloadLoops = true, compilerselfbuild = true}
@@ -653,7 +654,9 @@ local STRESS = {
     chunkvalues = true,
     loadhostile = true,
     osfilesystem = true,
-    loadsource = true,
+    -- The source fixture collects between compilation and execution. A
+    -- focused run can also collect throughout the embedded compiler.
+    loadsource = stress == "loadsource",
     debuggetinfo = true,
     moduleinstances = true,
     recordruntime = true,
@@ -781,6 +784,12 @@ OUTPUT.testrunner = function(printed)
     return next(counts) == nil
 end
 local SOURCES = {
+    loadsource = {
+        "tests/core/catalog-load-source.lua",
+        stress ~= "loadsource" and "tests/core/catalog-load-file.lua" or nil,
+        stress ~= "loadsource" and "tests/core/catalog-load-instance.nupp" or nil,
+        stress ~= "loadsource" and "src/nupp/gpu/limits.nupp" or nil
+    },
     runnerchunks = {
         "tests/core/runner-chunk-calls.lua",
         "tests/core/runner-chunk-script.nupp",
@@ -1013,6 +1022,11 @@ local function quote(value)
 end
 
 SETUP.catalogtls = "cd " .. quote(ROOT) .. " && "
+local evalChunks = OUT .. "/chunks/loadsource"
+SETUP.loadsource = "NUPP_CORE_CHUNKS=" .. quote(OUT .. "/chunks") .. " "
+if not STRESS.loadsource then
+    SETUP.loadsource = SETUP.loadsource .. "NUPP_GUEST_EVAL_CHUNKS=" .. quote(evalChunks) .. " "
+end
 -- The corpus and index were prepared once before the shards started.
 SETUP.yamlsuite = (
     "NUPP_YAML_SUITE=\"$(cat %s)\" NUPP_YAML_SUITE_INDEX=%s NUPP_YAML_SUITE_MANIFEST=%s "
@@ -1599,6 +1613,45 @@ local function sourceChunk(path, display)
     write(kept .. ".by", compiledBy)
 end
 
+-- Prepare the same named chunks for both guest modes. Each sandboxed chunk
+-- is compiled with the policy it would get from load with an environment.
+local function prepareSourceLoads()
+    local project = OUT .. "/loadsource-check"
+    local modules = project .. "/src/nupp/core"
+    local status, output = shell("mkdir -p " .. quote(evalChunks) .. " " .. quote(modules))
+    assert(status == 0, output)
+
+    -- Exercise source compilation through the installed core once, before
+    -- both bridge modes check the resulting chunks with their own heaps.
+    write(project .. "/nupp.lua", 'return {include = {"src"}}\n')
+    write(modules .. "/catalogloadsource.nupp", assert(read(TESTS .. "/catalog-load-source.nupp")))
+    write(modules .. "/catalogloadhelper.nupp", assert(read(TESTS .. "/catalog-load-helper.nupp")))
+    write(
+        modules .. "/loadsourcecheck.nupp",
+        [[module nupp.core.loadsourcecheck
+const fixture = require("nupp.core.catalogloadsource")
+assert(fixture.result == 0xFFFFFF, tostring(fixture.result))
+]]
+    )
+    local checkout = "NUPP_COMPILER_ROOT=" .. quote(ROOT) .. " "
+    status, output = shell(
+        "cd " .. quote(
+            project
+        ) .. " && unset NUPP_GUEST_EVAL_CHUNKS NUPP_CORE_CHUNKS && " .. checkout .. quote(
+            ROOT .. "/bin/nupp"
+        ) .. " run src/nupp/core/loadsourcecheck.nupp"
+    )
+    assert(status == 0, "source loader checks failed: " .. output)
+
+    local sources = assert(dofile(TESTS .. "/catalog-load-source.lua"))
+    local compiler = require("nupp.compiler.vm.corechunk")
+    for name, source in pairs(sources) do
+        local chunk, problem = compiler.compile(source.text, name, "=" .. name, source.sandboxed == true)
+        assert(chunk, problem)
+        write(evalChunks .. "/" .. name .. ".chunk", chunk)
+    end
+end
+
 -- Runs the cases in NUPP_GUEST_SHARDS processes at once (default 4), each
 -- selecting and running its share: selection is one process's work, so
 -- shards are what spread it. Cases are dealt by what they cost last run; the
@@ -1805,6 +1858,14 @@ local function main()
         for _, case in ipairs(selectedCases) do
             if case[1] == "cataloghttpcurl" then
                 startHttpFixture()
+                break
+            end
+        end
+    end
+    if not EMIT_ONLY and not STRESS.loadsource then
+        for _, case in ipairs(selectedCases) do
+            if case[1] == "loadsource" then
+                prepareSourceLoads()
                 break
             end
         end
@@ -2130,10 +2191,9 @@ local function main()
                     check(printedAs(name, printed), label .. " printed output")
                 end
 
-                if BOUNDS[name] and not HEAVY[name] and not QUICK then
-                    -- The guard runs the same transport and checks status,
-                    -- output words and scratch. Use it for the nested build
-                    -- instead of compiling its project a second time.
+                if (BOUNDS[name] or name == "loadsource") and not HEAVY[name] and not QUICK then
+                    -- The guard checks status, output words and scratch in
+                    -- the same run, including guests that compile sources.
                     guarded(label, bundle, empty, highWater, expected, nil, checkPrinted)
                 else
                     bridgeRun(label, bundle, empty, output, 0, nil, function(printed)

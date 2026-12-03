@@ -11,69 +11,48 @@ const _DYNAMIC_REQUIRES = [[
 ]]
 const helper = require("nupp.core.catalogloadhelper")
 const luaload = require("nupp.runtime.luaload")
--- A name of its own: the harness runs this program in several modes at once,
--- each writing and loading the file.
-const path = (
-    os.getenv("NUPP_GUEST_TEMP") or "/tmp"
-) .. "/catalog-load-source-" .. string.sub(os.tmpname(), -6) .. ".lua"
+const compilerRoot = assert(os.getenv("NUPP_COMPILER_ROOT"))
+const path = compilerRoot .. "/tests/core/catalog-load-file.lua"
 
 local function cites(message: any, text: string): boolean
     return string.find(tostring(message), text, 1, true) ~= nil
 end
 
-const source = [==[
-local base, label = ...
-local helper = require("nupp.core.catalogloadhelper")
-local total = 0
-for i = 1, 10 do
-    total = total + i
-end
-local squares = {}
-for _, v in ipairs({1, 2, 3}) do
-    squares[#squares + 1] = v * v
-end
-local function counter()
-    local n = 0
-    return function()
-        n = n + 1
-        return n
-    end
-end
-local tick = counter()
-tick()
-tick()
-chunkGlobal = (chunkGlobal or 0) + 1
-local ok, message = pcall(function()
-    error("chunk raised")
-end)
-local words = {}
-for word in ("alpha beta gamma"):gmatch("%a+") do
-    words[#words + 1] = word:upper()
-end
-local function count(...)
-    return select("#", ...)
-end
-return {
-    total = total + base,
-    squares = table.concat(squares, ","),
-    ticks = tick(),
-    label = label .. "!",
-    global = chunkGlobal,
-    caught = not ok and message,
-    words = table.concat(words, " "),
-    count = count(1, nil, 3),
-    doubled = helper.double(21),
-    extra = select("#", ...)
+-- Start with a source chunk that has no prepared binary.
+local fresh: any = assert(load("local n = ...; return n + 1", "=fresh"))
+assert(fresh(2) == 3)
+
+-- The host compiles these chunks once with the same sandbox policy that
+-- load uses. Without prepared chunks, the installed CLI checks their source.
+local type EvalSource = {
+    text: string,
+    sandboxed: boolean?
 }
-]==]
+const sources = dofile(compilerRoot .. "/tests/core/catalog-load-source.lua") as {[string]: EvalSource}
+const prepared = os.getenv("NUPP_GUEST_EVAL_CHUNKS")
+
+local function loadFixture(name: string, env: table?): (any, string?)
+    local source = assert(sources[name])
+    assert((source.sandboxed == true) == (env ~= nil))
+    if prepared == nil then
+        return load(source.text, "=" .. name, "t", env)
+    end
+
+    local file = assert(io.open(prepared .. "/" .. name .. ".chunk", "rb"))
+    local bytes = assert(file:read("a"))
+    file:close()
+
+    return load(bytes, "=" .. name, "b", env)
+end
 
 local score: integer = 0
-local make, problem = load(source, "=source")
+local make, problem = loadFixture("source")
 if make ~= nil and problem == nil then
     score = score + 1
 else
     error(problem, 0)
 end
+collectgarbage("collect")
 local answer: any = make(7, "core", "x")
 if answer.total == 62 then
     score = score + 2
@@ -90,7 +69,7 @@ end
 if answer.global == 1 then
     score = score + 32
 end
-if cites(answer.caught, "source:23: chunk raised") then
+if cites(answer.caught, "source:25: chunk raised") then
     score = score + 64
 end
 if answer.words == "ALPHA BETA GAMMA" then
@@ -112,9 +91,6 @@ local bad, badReason = load("return +", "=bad")
 if bad == nil and cites(badReason, "bad") then
     score = score + 4096
 end
-local file = assert(io.open(path, "wb"))
-file:write("local a, b = ...\nreturn (a or 1) + 1, 'two', ...\n")
-file:close()
 local loaded: any = assert(loadfile(path))
 local first, second, third = loaded(4, "three")
 if first == 5 and second == "two" and third == 4 then
@@ -130,7 +106,7 @@ if again.global == 2 and again.total == 56 and helper.count() == 2 then
 end
 
 local sandbox: any = {}
-local fenced: any = load("x = 1\ny = (y or 0) + 2\nreturn x + y, print == nil", "=fenced", "t", sandbox)
+local fenced: any = loadFixture("fenced", sandbox)
 local sum, unprinted = fenced()
 if sum == 3 and unprinted == true and sandbox.x == 1 and rawget(_G, "x") == nil then
     score = score + 65536
@@ -139,13 +115,13 @@ end
 -- A library call through a global calls what the chunk's environment holds:
 -- nothing in an empty one, the environment's own function where it has one,
 -- and the core's where it still holds the program's.
-local unprintable: any = load("print('hidden')", "=unprintable", "t", {})
+local unprintable: any = loadFixture("unprintable", {})
 local printed, printProblem = pcall(unprintable)
 if not printed and cites(printProblem, "a nil value") then
     score = score + 131072
 end
 local captured: any = nil
-local capturing: any = load("print('captured')\nreturn string.format('%d', 7), type(1)", "=capturing", "t", {
+local capturing: any = loadFixture("capturing", {
     print = function(text: any): nil
         captured = text
     end,
@@ -160,7 +136,7 @@ local formatted, typed = capturing()
 if captured == "captured" and formatted == "own format" and typed == "number" then
     score = score + 262144
 end
-local ordinary: any = load("return type(1), string.format('%d', 7), tostring(nil)")
+local ordinary: any = loadFixture("ordinary")
 local kind, seven, none = ordinary()
 if kind == "number" and seven == "7" and none == "nil" then
     score = score + 524288
@@ -169,7 +145,7 @@ end
 -- A guarded library call whose arguments make a call is made through what
 -- the environment holds.
 local nestedPrinted: any = nil
-local nested: any = load("print('a' .. tostring(1))", "=nested", "t", {
+local nested: any = loadFixture("nested", {
     print = function(text: any): nil
         nestedPrinted = text
     end,
@@ -179,34 +155,14 @@ nested()
 if nestedPrinted == "a1" then
     score = score + 1048576
 end
-local named: any = load("return debug.getinfo(1, 'S').source", "=named", "t", {debug = debug})
+local named: any = loadFixture("named", {debug = debug})
 if named() == "=named" then
     score = score + 2097152
 end
 
 -- A Nupp module's source compiled on the core as a module instance: each
 -- instance holds its own state and calls what its environment stands in.
-const instancePath = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-load-instance.nupp"
-local instanceFile = assert(io.open(instancePath, "wb"))
-instanceFile:write(
-    [==[
-module nupp.core.loadinstance
-
-const clock = require("nupp.runtime.clockcalls")
-
-local count: integer = 0
-
-export function bump(): integer
-    count = count + 1
-    return count
-end
-
-export function now(): number
-    return clock.walltime()
-end
-]==]
-)
-instanceFile:close()
+const instancePath = compilerRoot .. "/tests/core/catalog-load-instance.nupp"
 local stood: any = setmetatable(
     {
         require = function(name: string): any
@@ -219,8 +175,10 @@ local stood: any = setmetatable(
     },
     {__index = _G}
 )
-local first: any = luaload.instance(instancePath, stood)
-local second: any = luaload.instance(instancePath, stood)
+const instantiate = luaload.instanceLoader(instancePath)
+collectgarbage("collect")
+local first: any = instantiate(stood)
+local second: any = instantiate(stood)
 if first.bump() == 1 and first.bump() == 2 and second.bump() == 1 and first.now() == 5 then
     score = score + 4194304
 end

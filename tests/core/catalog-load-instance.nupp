@@ -1,0 +1,14 @@
+module nupp.core.loadinstance
+
+const clock = require("nupp.runtime.clockcalls")
+
+local count: integer = 0
+
+export function bump(): integer
+    count = count + 1
+    return count
+end
+
+export function now(): number
+    return clock.walltime()
+end

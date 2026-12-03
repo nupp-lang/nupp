@@ -195,13 +195,8 @@
     {"id": "guest:loadbinary:spill", "status": "pass", "source": "d99f559dadce85c597e729d42d51c807c8c7df281a15099c1577b549431b8f30"},
     {"id": "guest:loadhostile:normal", "status": "pass", "source": "44a35bc8d17045aefa01d862f3ca97dbb3eaaf69fe2f29cad2c8dbf1936b383c"},
     {"id": "guest:loadhostile:spill", "status": "pass", "source": "44a35bc8d17045aefa01d862f3ca97dbb3eaaf69fe2f29cad2c8dbf1936b383c"},
-    {"id": "guest:loadsource:normal", "status": "fail", "owner": "nr-checked-eval-budgets", "source": "ae36fad8d3570c2fa92b151fb285a925dcef916e9bb805b5ad63174a02188e12", "failures": [
-      "bridge stress timed out after 1800s"
-    ]},
-    {"id": "guest:loadsource:spill", "status": "fail", "owner": "nr-checked-eval-budgets", "source": "ae36fad8d3570c2fa92b151fb285a925dcef916e9bb805b5ad63174a02188e12", "failures": [
-      "bridge interleaved timed out after 1800s",
-      "bridge stress timed out after 1800s"
-    ]},
+    {"id": "guest:loadsource:normal", "status": "pass", "source": "5fba1bc0389983735ce36e7c2430a17cdbd17bacf13223dd06ee6230cd024fcd"},
+    {"id": "guest:loadsource:spill", "status": "pass", "source": "5fba1bc0389983735ce36e7c2430a17cdbd17bacf13223dd06ee6230cd024fcd"},
     {"id": "guest:logwarn:normal", "status": "pass", "source": "1ff53a1dc5922b175a376fd74cef23c9121d419da675ca019d4d2d762770c742"},
     {"id": "guest:logwarn:spill", "status": "pass", "source": "1ff53a1dc5922b175a376fd74cef23c9121d419da675ca019d4d2d762770c742"},
     {"id": "guest:loopparameteralias:normal", "status": "pass", "source": "33ab504e2a927e003c5bc6d0fe4f16111632e043b91b5161430b8dfef566d61f"},
