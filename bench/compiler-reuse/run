@@ -1,0 +1,38 @@
+#!/bin/sh
+# Run the macOS experiment in two new worktrees at its measured revision.
+set -eu
+if [ "$#" != 2 ]; then
+    echo "usage: bench/compiler-reuse/run NEW_CHECKOUT NEW_PEER_CHECKOUT" >&2
+    exit 2
+fi
+root=$(git rev-parse --show-toplevel)
+src=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+revision=d8dc9456d463666c59838b7e7e20572e837389a0
+first=$1
+peer=$2
+for dir in "$first" "$peer"; do
+    case "$dir" in /*) ;; *) echo "use absolute checkout paths" >&2; exit 2 ;; esac
+    if [ -e "$dir" ]; then
+        echo "experiment needs a new worktree at $dir" >&2
+        exit 1
+    fi
+done
+NUPP_CACHE_HOME="$first/build/reuse/helper-cache" NUPP_CORE_CLI_STORE="$first/build/reuse/generations" \
+    "$root/scripts/worktree" "codex/reuse-run-$$" "$first" "$revision"
+NUPP_CACHE_HOME="$first/build/reuse/helper-cache" NUPP_CORE_CLI_STORE="$first/build/reuse/generations" \
+    "$root/scripts/worktree" "codex/reuse-peer-$$" "$peer" "$revision"
+NUPP_BENCH_PEER=$(CDPATH= cd -- "$peer" && pwd)
+export NUPP_BENCH_PEER
+cd "$first"
+base="$PWD/build/reuse"
+mkdir -p "$base/logs" "$base/seed-cache"
+cp "$src"/*.py "$src/c-control.sh" "$base/"
+seed=$(scripts/toolchain stage0-seed)
+NUPP_CACHE_HOME="$base/seed-cache" NUPP_CORE_BUILD_JOBS=4 NUPP_NATIVE_JOBS=4 NUPP_CHECK_JOBS=4 \
+    /usr/bin/time -lp sh scripts/core-self-build core "$seed/runtime" "$seed/compiler.bundle" "$base/anchor" >"$base/logs/bootstrap.log" 2>&1
+python3 "$base/matrix.py"
+python3 "$base/app-matrix.py"
+python3 "$base/check-control.py"
+python3 "$base/watch.py"
+sh "$base/c-control.sh" >"$base/logs/c-control.log"
+python3 "$base/report.py"
