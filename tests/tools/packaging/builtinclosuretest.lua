@@ -33,11 +33,9 @@ function M.aFixtureBuiltinIsCarriedOnlyWhereItIsReached()
     assert(#result.problems == 0, "the closure harness found:\n  " .. table.concat(result.problems, "\n  "))
     assert(result.sizes.uses > result.sizes.hello, "uses carries more than hello")
     io.stderr:write(
-        ("builtin closure: hello %d bytes, uses %d bytes, crcfixture %d bytes\n"):format(
-            result.sizes.hello,
-            result.sizes.uses,
-            result.sizes.difference
-        )
+        (
+            "builtin closure: hello %d bytes, uses %d bytes, crcfixture %d bytes\n"
+        ):format(result.sizes.hello, result.sizes.uses, result.sizes.difference)
     )
 end
 
@@ -49,20 +47,27 @@ function M.xmlIsCarriedOnlyWhereItIsReached()
     if why then
         return require("assert").suite.skip(why)
     end
-    for _, hello in ipairs({FIXTURES .. "/hello", FIXTURES .. "/xmlhellojson"}) do
-        local result = closure.run({
+    local hellos = {
+        {source = FIXTURES .. "/hello"},
+        {source = FIXTURES .. "/xmlhellojson", record = os.getenv("NUPP_BUILTIN_CLOSURE_RECORD")},
+    }
+    local results = closure.runMany(
+        {
             name = "xml",
-            hello = hello,
             uses = FIXTURES .. "/xmluses",
             reaches = {"serde.xml", "serde.xml.internal.cursor", "serde.xml.internal.tree"},
             chain = {"src/main.nupp", "src/app/feed.nupp"},
-            record = os.getenv("NUPP_BUILTIN_CLOSURE_RECORD"),
-        })
+        },
+        hellos
+    )
+    for index, result in ipairs(results) do
         assert(#result.problems == 0, "the closure harness found:\n  " .. table.concat(result.problems, "\n  "))
         assert(result.sizes.uses > result.sizes.hello, "uses carries more than hello")
         io.stderr:write(
-            ("builtin closure: %s %d bytes, xml uses %d bytes, serde.xml %d bytes\n"):format(
-                hello:match("([^/]+)$"),
+            (
+                "builtin closure: %s %d bytes, xml uses %d bytes, serde.xml %d bytes\n"
+            ):format(
+                hellos[index].source:match("([^/]+)$"),
                 result.sizes.hello,
                 result.sizes.uses,
                 result.sizes.difference

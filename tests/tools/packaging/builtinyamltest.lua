@@ -16,46 +16,41 @@ local M = {}
 
 local CHAIN = {"src/main.nupp", "src/app/config.nupp"}
 
-local function prove(hello, label)
-    local record = os.getenv("NUPP_BUILTIN_CLOSURE_RECORD")
-    local result = closure.run({
-        name = "yaml",
-        hello = hello,
-        uses = FIXTURES .. "/builtinyaml/uses",
-        reaches = {"serde.yaml", "serde.yaml.internal.reader", "serde.yaml.internal.writer"},
-        chain = CHAIN,
-        record = record and record .. "-" .. label .. ".json" or nil,
-    })
-    assert(#result.problems == 0, "the closure harness found:\n  " .. table.concat(result.problems, "\n  "))
-    -- A program that only prints is the smaller; one using serde.json may
-    -- carry more than the YAML program does.
-    if label == "hello" then
-        assert(result.sizes.uses > result.sizes.hello, "uses carries more than hello")
-    end
-    io.stderr:write(
-        ("builtin closure %s: hello %d bytes, uses %d bytes, yaml %d bytes\n"):format(
-            label,
-            result.sizes.hello,
-            result.sizes.uses,
-            result.sizes.difference
-        )
-    )
-end
-
 function M.yamlIsCarriedOnlyWhereItIsReached()
     local why = closure.unavailable()
     if why then
         return require("assert").suite.skip(why)
     end
-    prove(FIXTURES .. "/builtinclosure/hello", "hello")
-end
-
-function M.aJsonProgramCarriesNoYaml()
-    local why = closure.unavailable()
-    if why then
-        return require("assert").suite.skip(why)
+    local record = os.getenv("NUPP_BUILTIN_CLOSURE_RECORD")
+    local hellos = {
+        {label = "hello", source = FIXTURES .. "/builtinclosure/hello", record = record and record .. "-hello.json"},
+        {label = "json", source = FIXTURES .. "/builtinyaml/jsonhello", record = record and record .. "-json.json"},
+    }
+    local results = closure.runMany(
+        {
+            name = "yaml",
+            uses = FIXTURES .. "/builtinyaml/uses",
+            reaches = {"serde.yaml", "serde.yaml.internal.reader", "serde.yaml.internal.writer"},
+            chain = CHAIN,
+        },
+        hellos
+    )
+    for index, result in ipairs(results) do
+        local label = hellos[index].label
+        assert(
+            #result.problems == 0,
+            "the closure harness found for " .. label .. ":\n  " .. table.concat(result.problems, "\n  ")
+        )
+        -- A program using serde.json may carry more than the YAML program does.
+        if label == "hello" then
+            assert(result.sizes.uses > result.sizes.hello, "uses carries more than hello")
+        end
+        io.stderr:write(
+            (
+                "builtin closure %s: hello %d bytes, uses %d bytes, yaml %d bytes\n"
+            ):format(label, result.sizes.hello, result.sizes.uses, result.sizes.difference)
+        )
     end
-    prove(FIXTURES .. "/builtinyaml/jsonhello", "json")
 end
 
 function M.aBrowserHostCannotProvideIt()

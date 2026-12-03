@@ -253,23 +253,24 @@ local function reported(report, name)
     return nil
 end
 
---- Runs the harness for one builtin. `options`:
----   name     the builtin
----   entry    a fixture registry entry to register for the builds, or nil
----   hello    a project that does not reach the builtin
----   uses     a project that does
----   reaches  modules of the builtin `uses` must carry
----   chain    the files, relative to `uses`, the stripped build must name
----   record   a path to write the result to as JSON, or nil
---- Answers `{problems = {...}, sizes = {...}, ...}`; no problem is a pass.
-function closure.run(options)
+local function problem(result, format, ...)
+    result.problems[#result.problems + 1] = format:format(...)
+end
+
+-- Build `uses` once for a builtin, then check each of its `hellos` projects.
+-- Each hello has a `source` directory and an optional `record` path.
+function closure.runMany(options, hellos)
     local result = {name = options.name, problems = {}, sizes = {}}
-    local problems = result.problems
-
-    local function problem(format, ...)
-        problems[#problems + 1] = format:format(...)
+    local entry = options.entry or require("nupp.compiler.project.builtins").REGISTRY[options.name]
+    if entry == nil then
+        local failed = {}
+        for index in ipairs(hellos) do
+            local missing = {name = options.name, problems = {}, sizes = {}}
+            problem(missing, "%s is not a registered builtin", options.name)
+            failed[index] = missing
+        end
+        return failed
     end
-
     local fixture = nil
     local scratch = os.tmpname()
     os.remove(scratch)
@@ -277,14 +278,6 @@ function closure.run(options)
     if options.entry ~= nil then
         fixture = scratch .. "/builtins.json"
         write(fixture, json.encode({[options.name] = options.entry}))
-    end
-    local entry = options.entry
-    if entry == nil then
-        entry = require("nupp.compiler.project.builtins").REGISTRY[options.name]
-    end
-    if entry == nil then
-        problem("%s is not a registered builtin", options.name)
-        return result
     end
     local files, notices = {}, {}
     for _, library in ipairs(entry.libraries or {}) do
@@ -300,11 +293,11 @@ function closure.run(options)
     local usesGeneration = usesBuilt and closure.generationOf(uses .. "/" .. usesReport.artifact) or nil
     local exported = {}
     if not usesBuilt or usesGeneration == nil then
-        problem("uses did not build: %s", usesErrors:sub(-2000))
+        problem(result, "uses did not build: %s", usesErrors:sub(-2000))
     else
         local carried = reported(usesReport, options.name)
         if carried == nil then
-            problem("uses does not report carrying %s", options.name)
+            problem(result, "uses does not report carrying %s", options.name)
         else
             local modules = {}
             for _, module in ipairs(carried.modules) do
@@ -312,18 +305,18 @@ function closure.run(options)
             end
             for _, module in ipairs(options.reaches or {}) do
                 if not modules[module] then
-                    problem("uses does not carry %s", module)
+                    problem(result, "uses does not carry %s", module)
                 end
             end
         end
         local bundle = read(usesGeneration .. "/" .. usesReport.artifact:match("([^/]+)$") .. ".bundle") or ""
         for _, file in ipairs(files) do
             if not bundle:find("@lib/" .. file, 1, true) then
-                problem("uses's bundle names no @lib/%s", file)
+                problem(result, "uses's bundle names no @lib/%s", file)
             end
             local staged = usesGeneration .. "/lib/" .. file
             if read(staged) == nil then
-                problem("uses's package has no lib/%s", file)
+                problem(result, "uses's package has no lib/%s", file)
             else
                 for name in pairs((symbols(staged))) do
                     exported[name] = true
@@ -332,134 +325,169 @@ function closure.run(options)
         end
         for _, notice in ipairs(notices) do
             if read(usesGeneration .. "/notices/" .. notice) == nil then
-                problem("uses's package has no notices/%s", notice)
+                problem(result, "uses's package has no notices/%s", notice)
             end
         end
         if next(exported) == nil and #files > 0 then
-            problem("the symbols of %s were not read", table.concat(files, ", "))
+            problem(result, "the symbols of %s were not read", table.concat(files, ", "))
         end
         result.sizes.uses = bytesOf(usesGeneration)
         result.usesBuiltins = carried
-    end
-
-    -- hello: carries none of it, and no binary it stages names its symbols.
-    local hello = copyProject(options.hello)
-    local helloReport, helloBuilt, helloErrors = closure.build(hello, "", fixture)
-    local helloGeneration = helloBuilt and closure.generationOf(hello .. "/" .. helloReport.artifact) or nil
-    if not helloBuilt or helloGeneration == nil then
-        problem("hello did not build: %s", helloErrors:sub(-2000))
-    else
-        if reported(helloReport, options.name) ~= nil then
-            problem("hello reports carrying %s", options.name)
-        end
-        local bundle = read(helloGeneration .. "/" .. helloReport.artifact:match("([^/]+)$") .. ".bundle") or ""
-        for _, file in ipairs(files) do
-            if bundle:find("@lib/" .. file, 1, true) then
-                problem("hello's bundle names @lib/%s", file)
-            end
-        end
-        for _, relative in ipairs(generationFiles(helloGeneration)) do
-            for _, file in ipairs(files) do
-                if relative == "lib/" .. file or relative == file then
-                    problem("hello's package stages %s", relative)
-                end
-            end
-            for _, notice in ipairs(notices) do
-                if relative == "notices/" .. notice then
-                    problem("hello's package stages %s", relative)
-                end
-            end
-        end
-        for _, relative in ipairs(binaries(helloGeneration)) do
-            local path = helloGeneration .. "/" .. relative
-            local defined, imported = symbols(path)
-            for name in pairs(exported) do
-                if defined[name] then
-                    problem("hello's %s exports %s", relative, name)
-                end
-                if imported[name] then
-                    problem("hello's %s imports %s", relative, name)
-                end
-            end
-            local loads = dependencies(path)
-            for _, file in ipairs(files) do
-                if loads:find(file, 1, true) then
-                    problem("hello's %s loads %s", relative, file)
-                end
-            end
-        end
-        result.sizes.hello = bytesOf(helloGeneration)
-
-        -- With nothing registered, hello is the same package byte for byte.
-        -- It is built where it was, since a bundle names its sources' paths.
-        if fixture ~= nil then
-            local registered = helloGeneration:match("([^/]+)$")
-            local kept = scratch .. "/hello-registered"
-            run("cp -R " .. quote(helloGeneration) .. " " .. quote(kept))
-            helloGeneration = kept
-            run("rm -rf " .. quote(hello .. "/build"))
-            local plain = hello
-            local plainReport, plainBuilt, plainErrors = closure.build(plain, "", nil)
-            local plainGeneration = plainBuilt and closure.generationOf(plain .. "/" .. plainReport.artifact) or nil
-            if plainGeneration == nil then
-                problem("hello did not build with nothing registered: %s", plainErrors:sub(-2000))
-            else
-                local left, right = generationFiles(helloGeneration), generationFiles(plainGeneration)
-                if table.concat(left, "\n") ~= table.concat(right, "\n") then
-                    problem("hello's package files differ with %s registered", options.name)
-                else
-                    for _, relative in ipairs(left) do
-                        if read(helloGeneration .. "/" .. relative) ~= read(plainGeneration .. "/" .. relative) then
-                            problem("hello's %s differs with %s registered", relative, options.name)
-                        end
-                    end
-                end
-                if registered ~= plainGeneration:match("([^/]+)$") then
-                    problem("hello's generation differs with %s registered", options.name)
-                end
-            end
-        end
     end
 
     -- uses, stripped: refused with the chain, and nothing written.
     local stripped = copyProject(options.uses)
     local strippedReport, strippedBuilt = closure.build(stripped, "--without " .. options.name, fixture)
     if strippedBuilt then
-        problem("uses built --without %s", options.name)
+        problem(result, "uses built --without %s", options.name)
     else
         local diagnostic = (strippedReport.diagnostics or {})[1]
         if diagnostic == nil or diagnostic.code ~= "NUPP0006" then
-            problem("the stripped build did not report NUPP0006: %s", json.encode(strippedReport.diagnostics or {}))
+            problem(
+                result,
+                "the stripped build did not report NUPP0006: %s",
+                json.encode(strippedReport.diagnostics or {})
+            )
         else
             result.refusal = diagnostic.message
             if not diagnostic.message:find("built without " .. options.name, 1, true) then
-                problem("the refusal does not name %s: %s", options.name, diagnostic.message)
+                problem(result, "the refusal does not name %s: %s", options.name, diagnostic.message)
             end
             for _, file in ipairs(options.chain or {}) do
                 if not diagnostic.message:find(file .. ":", 1, true) then
-                    problem("the refusal does not name %s: %s", file, diagnostic.message)
+                    problem(result, "the refusal does not name %s: %s", file, diagnostic.message)
                 end
             end
             if #(diagnostic.related or {}) ~= #(options.chain or {}) then
-                problem("the refusal relates %d places, not %d", #(diagnostic.related or {}), #(options.chain or {}))
+                problem(
+                    result,
+                    "the refusal relates %d places, not %d",
+                    #(diagnostic.related or {}),
+                    #(options.chain or {})
+                )
             end
         end
         if strippedReport.artifact ~= nil or read(stripped .. "/build/binary") ~= nil then
-            problem("the stripped build wrote an artifact")
+            problem(result, "the stripped build wrote an artifact")
         end
     end
-    if usesGeneration ~= nil and helloGeneration ~= nil then
-        result.sizes.difference = result.sizes.uses - result.sizes.hello
-    end
-    for _, directory in ipairs({uses, hello, stripped}) do
-        run("rm -rf " .. quote(directory))
+    run("rm -rf " .. quote(uses))
+    run("rm -rf " .. quote(stripped))
+
+    local results = {}
+    for index, helloProject in ipairs(hellos) do
+        local errors = {}
+        for _, message in ipairs(result.problems) do
+            errors[#errors + 1] = message
+        end
+        local observation = {
+            name = result.name,
+            problems = errors,
+            sizes = {uses = result.sizes.uses},
+            usesBuiltins = result.usesBuiltins,
+            refusal = result.refusal,
+        }
+        -- hello: carries none of it, and no binary it stages names its symbols.
+        local hello = copyProject(helloProject.source)
+        local helloReport, helloBuilt, helloErrors = closure.build(hello, "", fixture)
+        local helloGeneration = helloBuilt and closure.generationOf(hello .. "/" .. helloReport.artifact) or nil
+        if not helloBuilt or helloGeneration == nil then
+            problem(observation, "hello did not build: %s", helloErrors:sub(-2000))
+        else
+            if reported(helloReport, options.name) ~= nil then
+                problem(observation, "hello reports carrying %s", options.name)
+            end
+            local bundle = read(helloGeneration .. "/" .. helloReport.artifact:match("([^/]+)$") .. ".bundle") or ""
+            for _, file in ipairs(files) do
+                if bundle:find("@lib/" .. file, 1, true) then
+                    problem(observation, "hello's bundle names @lib/%s", file)
+                end
+            end
+            for _, relative in ipairs(generationFiles(helloGeneration)) do
+                for _, file in ipairs(files) do
+                    if relative == "lib/" .. file or relative == file then
+                        problem(observation, "hello's package stages %s", relative)
+                    end
+                end
+                for _, notice in ipairs(notices) do
+                    if relative == "notices/" .. notice then
+                        problem(observation, "hello's package stages %s", relative)
+                    end
+                end
+            end
+            for _, relative in ipairs(binaries(helloGeneration)) do
+                local path = helloGeneration .. "/" .. relative
+                local defined, imported = symbols(path)
+                for name in pairs(exported) do
+                    if defined[name] then
+                        problem(observation, "hello's %s exports %s", relative, name)
+                    end
+                    if imported[name] then
+                        problem(observation, "hello's %s imports %s", relative, name)
+                    end
+                end
+                local loads = dependencies(path)
+                for _, file in ipairs(files) do
+                    if loads:find(file, 1, true) then
+                        problem(observation, "hello's %s loads %s", relative, file)
+                    end
+                end
+            end
+            observation.sizes.hello = bytesOf(helloGeneration)
+
+            -- With nothing registered, hello is the same package byte for byte.
+            -- It is built where it was, since a bundle names its sources' paths.
+            if fixture ~= nil then
+                local registered = helloGeneration:match("([^/]+)$")
+                local kept = scratch .. "/hello-registered-" .. index
+                run("cp -R " .. quote(helloGeneration) .. " " .. quote(kept))
+                helloGeneration = kept
+                run("rm -rf " .. quote(hello .. "/build"))
+                local plain = hello
+                local plainReport, plainBuilt, plainErrors = closure.build(plain, "", nil)
+                local plainGeneration = plainBuilt and closure.generationOf(plain .. "/" .. plainReport.artifact) or nil
+                if plainGeneration == nil then
+                    problem(observation, "hello did not build with nothing registered: %s", plainErrors:sub(-2000))
+                else
+                    local left, right = generationFiles(helloGeneration), generationFiles(plainGeneration)
+                    if table.concat(left, "\n") ~= table.concat(right, "\n") then
+                        problem(observation, "hello's package files differ with %s registered", options.name)
+                    else
+                        for _, relative in ipairs(left) do
+                            if read(helloGeneration .. "/" .. relative) ~= read(plainGeneration .. "/" .. relative) then
+                                problem(observation, "hello's %s differs with %s registered", relative, options.name)
+                            end
+                        end
+                    end
+                    if registered ~= plainGeneration:match("([^/]+)$") then
+                        problem(observation, "hello's generation differs with %s registered", options.name)
+                    end
+                end
+            end
+        end
+        if observation.sizes.uses ~= nil and observation.sizes.hello ~= nil then
+            observation.sizes.difference = observation.sizes.uses - observation.sizes.hello
+        end
+        run("rm -rf " .. quote(hello))
+        if helloProject.record ~= nil then
+            write(
+                helloProject.record,
+                json.encode({
+                    name = observation.name,
+                    sizes = observation.sizes,
+                    problems = errors
+                })
+            )
+        end
+        results[index] = observation
     end
     run("rm -rf " .. quote(scratch))
-    if options.record ~= nil then
-        write(options.record, json.encode({name = result.name, sizes = result.sizes, problems = problems}))
-    end
 
-    return result
+    return results
+end
+
+function closure.run(options)
+    return closure.runMany(options, {{source = options.hello, record = options.record}})[1]
 end
 
 return closure
