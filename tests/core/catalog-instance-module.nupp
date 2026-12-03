@@ -46,7 +46,7 @@ export function configured(hooks: Hooks?): boolean
 end
 
 export function qualifiedNow(): number
-    local clock = _G.require("nupp.runtime.clockcalls")
+    local instanceClock = _G.require("nupp.runtime.clockcalls")
 
-    return clock.walltime()
+    return instanceClock.walltime()
 end
