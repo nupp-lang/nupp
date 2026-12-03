@@ -1,0 +1,11 @@
+local patchPath = os.getenv("NUPP_BENCH_COMPILER_PATCH")
+if patchPath then
+    local target: any = require("nupp.compiler.check.unused")
+    local old = target.install
+    local patch = assert(io.open(patchPath, "rb"))
+    local bytes = assert(patch:read("*a"))
+    patch:close()
+    local moduleValue: any = assert(load(bytes, "@" .. patchPath, "b", _G))
+    target.install = assert(moduleValue.install)
+    assert(target.install ~= old)
+end

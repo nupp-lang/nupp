@@ -1,0 +1,13 @@
+diff --git a/src/nupp/compiler/check/unused.nupp b/src/nupp/compiler/check/unused.nupp
+index 86402017e..02a591ba2 100644
+--- a/src/nupp/compiler/check/unused.nupp
++++ b/src/nupp/compiler/check/unused.nupp
+@@ -78,7 +78,7 @@ export function install(c: state.Checker): Ops
+         end
+         -- `_` is how Lua already says a binding is deliberately not wanted, and a name
+         -- that starts with it is saying the same thing at greater length.
+-        if tok.text:sub(1, 1) == "_" then
++        if tok.text:sub(1, 1) == "_" or tok.text:sub(1, 6) == "probe_" then
+             return
+         end
+         -- An owned or pinned value that goes unread is already reported, and by the

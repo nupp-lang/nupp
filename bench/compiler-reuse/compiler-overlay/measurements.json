@@ -1,0 +1,254 @@
+{
+  "compilerSource": "d8dc9456d463666c59838b7e7e20572e837389a0",
+  "host": "macOS 26.6, Apple M5 Pro, 18 cores, 48 GiB",
+  "metric": "Seconds from writing the changed checker source to completion of a fresh native compiler process giving the expected check diagnostics.",
+  "basePreparationSeconds": 280.77,
+  "freshSelfBuildSeconds": 299.71,
+  "overlaySelfBuildSeconds": 285.58,
+  "fullProjectEmitterWarmupSeconds": {
+    "start": 5.310410083999997,
+    "initialModule": 21.908929083000004
+  },
+  "fullProjectResidentMedianSeconds": 1.1502282499999978,
+  "fullProjectResident": [
+    {
+      "prefix": "probe_",
+      "total": 1.1502282499999978,
+      "emit": 0.13112904199999775,
+      "launch": 1.019099208,
+      "sha256": "a66fd267244ed6722508e4bdd5361b66f3f99ed0640d0e5c5394e2464b0d3126",
+      "bytes": 11504
+    },
+    {
+      "prefix": "draft_",
+      "total": 1.1526612920000048,
+      "emit": 0.13345024999999566,
+      "launch": 1.0192110420000091,
+      "sha256": "23d0feca25010d05cf5280a0442a3131254e4540411e76bc5140926e64aa9a15",
+      "bytes": 11504
+    },
+    {
+      "prefix": "spare_",
+      "total": 1.149682999999996,
+      "emit": 0.1283945410000058,
+      "launch": 1.0212884589999902,
+      "sha256": "40fa92489eb67c3e68bac8339a0dd3db82d804664f44424d1b55d3efccdf8379",
+      "bytes": 11504
+    },
+    {
+      "prefix": "other_",
+      "total": 1.1593387500000034,
+      "emit": 0.13559462499999597,
+      "launch": 1.0237441250000074,
+      "sha256": "b59dce31a44a8e7011e93b6db2b8d53398421c58b3131a1324da5e2961ffcca4",
+      "bytes": 11504
+    },
+    {
+      "prefix": "probe_",
+      "total": 1.140219082999991,
+      "emit": 0.12901095799999496,
+      "launch": 1.011208124999996,
+      "sha256": "a66fd267244ed6722508e4bdd5361b66f3f99ed0640d0e5c5394e2464b0d3126",
+      "bytes": 11504
+    }
+  ],
+  "newEmitterWithoutScriptCache": [
+    {
+      "context": "full",
+      "sha256": "a66fd267244ed6722508e4bdd5361b66f3f99ed0640d0e5c5394e2464b0d3126",
+      "total": 27.982631083,
+      "emit": 27.010769583,
+      "launch": 0.9718615000000028
+    },
+    {
+      "context": "full",
+      "sha256": "a66fd267244ed6722508e4bdd5361b66f3f99ed0640d0e5c5394e2464b0d3126",
+      "total": 27.745140499999998,
+      "emit": 26.776580042,
+      "launch": 0.9685604579999989
+    },
+    {
+      "context": "ten-file projection",
+      "sha256": "a66fd267244ed6722508e4bdd5361b66f3f99ed0640d0e5c5394e2464b0d3126",
+      "total": 10.134834375000004,
+      "emit": 9.175478082999994,
+      "launch": 0.9593562920000096
+    },
+    {
+      "context": "ten-file projection",
+      "sha256": "a66fd267244ed6722508e4bdd5361b66f3f99ed0640d0e5c5394e2464b0d3126",
+      "total": 10.150900125000007,
+      "emit": 9.185954957999996,
+      "launch": 0.9649451670000104
+    }
+  ],
+  "tenFileProjectionNewProcess": [
+    {
+      "prefix": "probe_",
+      "seconds": 11.320978166,
+      "emit": 10.493353958,
+      "launch": 0.8276242079999996
+    },
+    {
+      "prefix": "draft_",
+      "seconds": 5.700664917000001,
+      "emit": 5.169045749999999,
+      "launch": 0.5316191670000023
+    },
+    {
+      "prefix": "spare_",
+      "seconds": 5.790567792000001,
+      "emit": 5.247903916999999,
+      "launch": 0.5426638750000023
+    },
+    {
+      "prefix": "other_",
+      "seconds": 5.628687583000001,
+      "emit": 5.108162665999998,
+      "launch": 0.520524917000003
+    }
+  ],
+  "tenFileProjectionResidentWarmupSeconds": 10.268424084000001,
+  "tenFileProjectionResident": [
+    {
+      "prefix": "probe_",
+      "seconds": 1.0258751669999988,
+      "emit": 0.1406007089999992,
+      "launch": 0.8852744579999996
+    },
+    {
+      "prefix": "draft_",
+      "seconds": 0.6961636660000003,
+      "emit": 0.1377680829999992,
+      "launch": 0.5583955830000011
+    },
+    {
+      "prefix": "spare_",
+      "seconds": 0.6875076250000003,
+      "emit": 0.14206191700000126,
+      "launch": 0.545445707999999
+    },
+    {
+      "prefix": "other_",
+      "seconds": 0.692947041,
+      "emit": 0.1428955829999996,
+      "launch": 0.5500514580000004
+    }
+  ],
+  "parallelCheck": {
+    "baseline": {
+      "status": 1,
+      "diagnostics": 5,
+      "checked": 6,
+      "reused": 0,
+      "workers": 4
+    },
+    "patched": {
+      "status": 0,
+      "diagnostics": 0,
+      "checked": 6,
+      "reused": 0,
+      "workers": 4
+    },
+    "fresh": {
+      "status": 0,
+      "diagnostics": 0,
+      "checked": 6,
+      "reused": 0,
+      "workers": 4
+    }
+  },
+  "switchProjectCache": {
+    "before": {
+      "status": 1,
+      "diagnostics": 4,
+      "checked": 1,
+      "reused": 0,
+      "workers": 1
+    },
+    "unversioned": {
+      "status": 1,
+      "diagnostics": 4,
+      "checked": 0,
+      "reused": 1,
+      "workers": null
+    },
+    "repeat": {
+      "status": 1,
+      "diagnostics": 3,
+      "checked": 0,
+      "reused": 1,
+      "workers": null
+    },
+    "after": {
+      "status": 1,
+      "diagnostics": 3,
+      "checked": 1,
+      "reused": 0,
+      "workers": 1
+    }
+  },
+  "reverseSwitch": {
+    "patched": {
+      "status": 0,
+      "diagnostics": 0,
+      "checked": 1,
+      "reused": 0,
+      "workers": 1
+    },
+    "repeat": {
+      "status": 0,
+      "diagnostics": 0,
+      "checked": 0,
+      "reused": 1,
+      "workers": null
+    },
+    "base": {
+      "status": 1,
+      "diagnostics": 1,
+      "checked": 1,
+      "reused": 0,
+      "workers": 1
+    }
+  },
+  "rejectedSourceEdit": {
+    "refusal": "refused src/nupp/compiler/check/unused.nupp:123: expression expected; found \"+\"",
+    "previousChunkPreserved": true
+  },
+  "freshAndOverlayBytecodeListing": {
+    "stdoutSha256": "2bf9dd16feef935e4a5f8c900489fe240ff59bd26f1eac52658abc12c8280cd8",
+    "bytes": 1327
+  },
+  "freshAndOverlayProgramOutput": {
+    "stdoutSha256": "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+    "bytes": 3
+  },
+  "preparedBundleSha256": "08bee477861d5eb4c6a94d566edb8349dba807204884f578f10ca81735a48e07",
+  "byteIdenticalSelfBuildProducts": {
+    "compiler.bundle": "1dd3a9e56fbcaf182def4b01d63d070af253c2912773da61dbb45ac9394c94ac",
+    "lib/libcrypto.3.dylib": "d51aa0df031bcb5e106cc50db4d814e2ec543dfa0a1270cb32b8596c5a737a93",
+    "lib/libcrypto.dylib": "d51aa0df031bcb5e106cc50db4d814e2ec543dfa0a1270cb32b8596c5a737a93",
+    "lib/libcurl.4.8.0.dylib": "c7c4382f60b96166bdc14e4e5e8bf348e7ba4d6da4f6291d8842932168d98291",
+    "lib/libcurl.4.dylib": "c7c4382f60b96166bdc14e4e5e8bf348e7ba4d6da4f6291d8842932168d98291",
+    "lib/libcurl.dylib": "c7c4382f60b96166bdc14e4e5e8bf348e7ba4d6da4f6291d8842932168d98291",
+    "lib/libnupp_crc.dylib": "63d96c355a466b23046e5c2172122af2ce8aac4911778a17f2625c54c689b2a2",
+    "lib/libnupp_markdown.dylib": "80d0d1a0afacdc035ae4059389834cf9d665eb926765980774d7096389e2946b",
+    "lib/libnuppffi": "dff91a5af64da56d6d195d7d1c8f375663448f814be1418e993d367f52d4429e",
+    "lib/libssl.3.dylib": "7755ec0c9e48e77d3566eab8a2fd16007bbbdd1733e2d26a0ee5a0fc315c9d43",
+    "lib/libssl.dylib": "7755ec0c9e48e77d3566eab8a2fd16007bbbdd1733e2d26a0ee5a0fc315c9d43",
+    "lib/libuv.1.0.0.dylib": "5b1127ec90dbcf212b0575ca71fbbdbbafd89c44fdba09b94770d83e11d35fbc",
+    "lib/libuv.1.dylib": "5b1127ec90dbcf212b0575ca71fbbdbbafd89c44fdba09b94770d83e11d35fbc",
+    "lib/libuv.dylib": "5b1127ec90dbcf212b0575ca71fbbdbbafd89c44fdba09b94770d83e11d35fbc",
+    "lib/libz.1.4.dylib": "e8f42b904e4f30449a85ca20e9e5625ab264d150690722b5eb93ad8467bf0fc4",
+    "lib/libz.1.dylib": "e8f42b904e4f30449a85ca20e9e5625ab264d150690722b5eb93ad8467bf0fc4",
+    "lib/libz.dylib": "e8f42b904e4f30449a85ca20e9e5625ab264d150690722b5eb93ad8467bf0fc4",
+    "notices/OpenSSL-LICENSE.txt": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a",
+    "notices/libcurl-LICENSE.txt": "82f2f4427d6545ee5aaac4f0b80428da6cc8ba41c2cf5da3a03680ec327b9681",
+    "notices/libuv-LICENSE-extra.txt": "262c44bd2cdba037e6d2a82fba15f5800d292bc993a6f5d6b6ea487744d02836",
+    "notices/libuv-LICENSE.txt": "16de0c32b265cb7d46a6d3bd614f259dd4d693a5e26b3407b04aae8d73041f0c",
+    "notices/libuv-inet-LICENSE.txt": "94c9ea5ff8756fbd01e307e0a3d44f2a0369df9d7ddc86abb278790e4a63ba0d",
+    "notices/libuv-tree-LICENSE.txt": "05504284dee75c47d712644e7b06c6c1b1ebbaee5d03dd660646716c8be3e5c3",
+    "notices/zlib-LICENSE.txt": "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2",
+    "runtime": "64df58f56fc45b6b5fb962e5d7eec7d3bf179ace5ad628e7fc97e58e92abc8f2"
+  }
+}

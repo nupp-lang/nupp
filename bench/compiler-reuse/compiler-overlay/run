@@ -1,0 +1,43 @@
+#!/bin/sh
+# Start with an immutable native compiler at the pinned revision. Use three new sibling
+# paths so the cold compiler does not discover the experiment's projected sources.
+set -eu
+unset NUPP_BENCH_CHUNK_OUT NUPP_BENCH_COMPILER_PATCH NUPP_BENCH_DISK_RESULTS
+[ "$#" = 4 ] || { echo 'usage: run BUILDER_DIR NEW_RESULTS NEW_EDITED_WORKTREE NEW_LOADER_WORKTREE' >&2; exit 2; }
+builder=$1
+out=$2
+target=$3
+loader=$4
+for path in "$@"; do case "$path" in /*) ;; *) echo "use absolute paths" >&2; exit 2;; esac; done
+[ -x "$builder/runtime" ] && [ -s "$builder/compiler.bundle" ]
+for path in "$out" "$target" "$loader"; do [ ! -e "$path" ] || { echo "$path already exists" >&2; exit 1; }; done
+src=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+repo=$(git -C "$src" rev-parse --show-toplevel)
+revision=d8dc9456d463666c59838b7e7e20572e837389a0
+mkdir -p "$out/logs"
+export PYTHONDONTWRITEBYTECODE=1 NUPP_BENCH_ROOT="$target"
+export NUPP_CACHE_HOME="$out/helper-cache" NUPP_CORE_CLI_STORE="$out/helper-generations"
+export NUPP_CORE_BUILD_JOBS=4 NUPP_NATIVE_JOBS=4 NUPP_CHECK_JOBS=4
+"$repo/scripts/worktree" "codex/compiler-edit-$$" "$target" "$revision"
+"$repo/scripts/worktree" "codex/compiler-loader-$$" "$loader" "$revision"
+git -C "$target" apply "$src/edit.patch"
+python3 - "$loader" "$src" <<'PY'
+import sys
+from pathlib import Path
+root, scripts = map(Path,sys.argv[1:])
+p=root/"src/nupp/tools/vm/coreroot.nupp"
+anchor='local arguments: any = rawget(_G, "arg")'
+text=p.read_text()
+assert text.count(anchor)==1
+p.write_text(text.replace(anchor,(scripts/"entry.nupp").read_text()+"\n"+anchor))
+PY
+(cd "$target" && NUPP_CACHE_HOME="$out/fresh-cache" /usr/bin/time -lp sh scripts/core-self-build core "$builder/runtime" "$builder/compiler.bundle" "$out/fresh") >"$out/logs/fresh.log" 2>&1
+(cd "$loader" && NUPP_CACHE_HOME="$out/prep-cache" /usr/bin/time -lp sh scripts/core-self-build core "$builder/runtime" "$builder/compiler.bundle" "$out/prepared") >"$out/logs/prepare.log" 2>&1
+python3 "$src/projection.py" "$target" "$out/scoped"
+python3 "$src/trial.py" "$out" "$builder" "$out/prepared" "$out/fresh"
+gen=$(cat "$out/generation")
+(cd "$target" && NUPP_BENCH_COMPILER_PATCH="$gen/replacement.chunk" NUPP_CACHE_HOME="$out/selfhost-cache" /usr/bin/time -lp sh scripts/core-self-build core "$gen/runtime" "$gen/compiler.bundle" "$out/selfhost") >"$out/logs/selfhost.log" 2>&1
+python3 "$src/compare.py" "$out"
+python3 "$src/disk_trial.py" "$out" "$loader" "$builder" "$out/prepared"
+python3 "$src/disk_trial.py" "$out" "$loader" "$builder" "$out/prepared" resident
+python3 "$src/record.py" "$out" >"$out/measurements.json"
