@@ -1,30 +1,6 @@
 @!internal
 module nupp.runtime.provider.corerecord
 
--- The program's global `nupp`, which types.reflect installs its runtime on,
--- reached through the globals table package.loaded holds as `_G`: `_G`
--- itself names no binding a program the core builds holds, and a require
--- through it is dynamic, so the compiler that builds this one (stage zero)
--- never compiles the core library modules it would otherwise reach. A
--- program whose require holds no `_G`, one that runs without Lua's loaders
--- as the core compiler does, has no globals: its declarations share the
--- namespace corederive's registry is on (corenamespace).
-local function reflectionNamespace(): any
-    local found, globals = pcall(function(): any
-        return _G.require("_G")
-    end)
-    if not found or type(globals) ~= "table" then
-        return require("nupp.runtime.provider.corenamespace").get()
-    end
-    local made: any = rawget(globals, "nupp")
-    if made == nil then
-        made = {}
-        rawset(globals, "nupp", made)
-    end
-
-    return made
-end
-
 local function copy(value: any): any
     if type(value) ~= "table" then
         return value
@@ -84,18 +60,19 @@ local function admits(owner: any, spec: any, domains: any, value: any): boolean
     return false
 end
 
--- Publishes the address a copy of an instance of `owner` names it by in
--- another instance (`nupp.workers.internal.valuecodec`): the module that
--- exports it and its path there, which the compiler gives the exported
--- records of a program that starts workers, which carries the codec. It is
--- required by name, as reflection is, so a program the core builds without
--- globals names none.
-local function publish(owner: any, spec: any): nil
+-- Workers resolve this address through the program namespace. A source
+-- module can register its records before a program has loaded the codec.
+local function publish(owner: any, spec: any, namespace: function(): any): nil
     if spec.workerModule == nil then
         return
     end
-    local codec: any = _G.require("nupp.workers.internal.valuecodec")
-    codec.publishrecord(owner, (spec.workerModule as string) .. "\0" .. (spec.workerPath as string))
+    local space = namespace()
+    local registry: any = rawget(space, "__workerRecords")
+    if type(registry) ~= "table" then
+        registry = setmetatable({}, {__mode = "k"})
+        rawset(space, "__workerRecords", registry)
+    end
+    registry[owner] = (spec.workerModule as string) .. "\0" .. (spec.workerPath as string)
 end
 
 -- Gives `owner` the kinds of its typed fields, which the core's table store
@@ -123,8 +100,18 @@ export function create(owner: any, spec: any): any
         local shapes = require("nupp.runtime.provider.corereflection").snapshotShapes()
         shapes[owner] = {name = spec.snapshotName, slots = spec.snapshotSlots, key = spec.snapshotKey}
     end
-    require("nupp.runtime.provider.corereflection").attach(owner, spec, reflectionNamespace)
-    publish(owner, spec)
+    local loader = spec.loader
+
+    local function namespace(): any
+        if loader ~= nil then
+            return require("nupp.runtime.provider.corereflection").namespaceThrough(loader)
+        end
+
+        return require("nupp.runtime.provider.corereflection").namespace()
+    end
+
+    require("nupp.runtime.provider.corereflection").attach(owner, spec, namespace)
+    publish(owner, spec, namespace)
     typeFields(owner, spec)
 
     local function construct(_: any, ...: any): any

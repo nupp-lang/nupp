@@ -266,6 +266,8 @@ local function recordOpening(text: string): (string, string)
         "ipairs",
         "getmetatable",
         "setmetatable",
+        "rawget",
+        "rawset",
         "error",
         "tostring",
         "require"
@@ -303,7 +305,7 @@ local function recordOpening(text: string): (string, string)
         end
     end
     assert(exported, "record factory export missing")
-    parts[#parts + 1] = "return create(owner, spec) end "
+    parts[#parts + 1] = "spec.loader = require return create(owner, spec) end "
 
     return table.concat(parts, " "), name
 end
