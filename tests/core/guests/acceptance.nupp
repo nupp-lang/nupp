@@ -21,6 +21,8 @@
 --   --part I/N       only the I-th of N slices of the selections: a CI job
 --                    that splits the run, or an inventory refreshed a
 --                    slice at a time
+--   --group NAME     all, catalog (including units), or compiler workloads
+--   --mode MODE      only normal or spill, for a compiler workload shard
 --   --jobs N         bridge and guard runs at once (default 2)
 --   --shards N       guest processes selecting at once (default 1)
 --
@@ -45,7 +47,7 @@ const CASE_SECONDS = 120
 -- The guest run is one process of this many shards by default, which share
 -- the jobs. Each shard selects in a compiler of its own, gigabytes large.
 const DEFAULT_SHARDS = 1
-const MODES = {"normal", "spill"}
+const ALL_MODES = {"normal", "spill"}
 -- Owner given to a row nothing has been decided for: --ci fails on it.
 const UNOWNED = "unowned"
 -- Hosts a target triple runs on, as scripts/host-machine names them, with
@@ -157,6 +159,8 @@ local options: {
     shards: integer,
     part: integer,
     parts: integer,
+    group: string,
+    mode: string?,
     names: {string}
 } = {
     inventory = false,
@@ -166,6 +170,7 @@ local options: {
     shards = DEFAULT_SHARDS,
     part = 1,
     parts = 1,
+    group = "all",
     names = {}
 }
 do
@@ -205,6 +210,16 @@ do
             options.shards = count(given, value(given))
         elseif given == "--jobs" then
             options.jobs = count(given, value(given))
+        elseif given == "--group" then
+            options.group = value(given)
+            if options.group ~= "all" and options.group ~= "catalog" and options.group ~= "compiler" then
+                fail("--group needs all, catalog, or compiler")
+            end
+        elseif given == "--mode" then
+            options.mode = value(given)
+            if options.mode ~= "normal" and options.mode ~= "spill" then
+                fail("--mode needs normal or spill")
+            end
         elseif given == "--part" then
             local text = value(given)
             local part, parts = text:match("^(%d+)/(%d+)$")
@@ -226,6 +241,14 @@ end
 if options.inventory and options.ci then
     fail("--inventory and --ci are separate runs")
 end
+if options.group ~= "all" and #options.names > 0 then
+    fail("--group and named selections are separate runs")
+end
+if options.mode ~= nil and options.group ~= "compiler" then
+    fail("--mode requires --group compiler")
+end
+const MODES = options.mode == nil and ALL_MODES or {options.mode as string}
+const PARTIAL = options.parts > 1 or options.group ~= "all"
 for _, name in ipairs(SHORTCUTS) do
     local set = os.getenv(name)
     if set ~= nil then
@@ -257,6 +280,7 @@ local type Selection = {
     kind: string,
     name: string,
     explicit: boolean,
+    workloadLimit: integer,
     sources: {string}
 }
 
@@ -302,7 +326,7 @@ local function selections(): ({Selection}, {[string]: Selection})
     local byName: {[string]: Selection} = {}
     local fixtures = guestFixtures()
     for _, line in ipairs(listed(GUESTS, "--list", "^case ")) do
-        local name, how = line:match("^case (%S+) (%a+)$")
+        local name, how, limit = line:match("^case (%S+) (%a+) (%d+)$")
         if name ~= nil then
             local sources: {string} = {}
             local fixture = fixtures[name]
@@ -313,7 +337,13 @@ local function selections(): ({Selection}, {[string]: Selection})
                     sources[2] = twin
                 end
             end
-            local selection: Selection = {kind = "guest", name = name, explicit = how == "explicit", sources = sources}
+            local selection: Selection = {
+                kind = "guest",
+                name = name,
+                explicit = how == "explicit",
+                workloadLimit = assert(math.tointeger(tonumber(limit))),
+                sources = sources
+            }
             all[#all + 1] = selection
             byName[name] = selection
         end
@@ -325,7 +355,13 @@ local function selections(): ({Selection}, {[string]: Selection})
             for path in tostring(paths):gmatch("%S+") do
                 sources[#sources + 1] = path
             end
-            local selection: Selection = {kind = "unit", name = name, explicit = false, sources = sources}
+            local selection: Selection = {
+                kind = "unit",
+                name = name,
+                explicit = false,
+                workloadLimit = 0,
+                sources = sources
+            }
             all[#all + 1] = selection
             byName["unit:" .. name] = selection
         end
@@ -355,7 +391,8 @@ if #options.names > 0 then
     end
 elseif options.inventory or options.ci then
     for _, selection in ipairs(ALL) do
-        if not selection.explicit then
+        local group = selection.workloadLimit > 0 and "compiler" or "catalog"
+        if not selection.explicit and (options.group == "all" or options.group == group) then
             chosen[#chosen + 1] = selection
         end
     end
@@ -513,7 +550,7 @@ end
 
 local function guestScript(names: {string}, shards: integer): string
     return (
-        "cd %s && %sNUPP_COMPILER_ROOT=%s NUPP_GUEST_SHARDS=%d NUPP_GUEST_JOBS=%d NUPP_GUEST_JOB_TIMEOUT=%d %s run run.lua %s"
+        "cd %s && %sNUPP_COMPILER_ROOT=%s NUPP_GUEST_SHARDS=%d NUPP_GUEST_JOBS=%d NUPP_GUEST_JOB_TIMEOUT=%d NUPP_GUEST_MODES=%s %s run run.lua %s"
     ):format(
         quote(GUESTS),
         standardLibraries(),
@@ -521,29 +558,45 @@ local function guestScript(names: {string}, shards: integer): string
         shards,
         options.jobs,
         options.timeout,
+        table.concat(MODES, ","),
         quote(NUPP),
         table.concat(names, " ")
     )
 end
 
--- The guest cases chosen, in one sharded harness run; then any case the run
--- left without a result, alone, so one that stops its process is named.
+-- Allow the compiler workload to reach its own watchdog even in a slice
+-- of one case, with room for setup and selection.
+local function guestLimit(guest: Selection): integer
+    if guest.workloadLimit > 0 then
+        return guest.workloadLimit * #MODES + options.timeout + CASE_SECONDS
+    end
+
+    return options.timeout * PROCESS_TIMEOUTS
+end
+
+-- Run a slice together. Isolate unfinished cases after an early process
+-- exit. A timed-out slice already spent its budget, and its missing results
+-- fail the inventory check below.
 local function runGuests(guests: {Selection}): nil
     if #guests == 0 then
         return
     end
     local names: {string} = {}
+    local limit = options.timeout * PROCESS_TIMEOUTS + CASE_SECONDS * #guests
     for _, selection in ipairs(guests) do
         names[#names + 1] = selection.name
+        limit = math.max(limit, guestLimit(selection))
     end
-    local limit = options.timeout * PROCESS_TIMEOUTS + CASE_SECONDS * #names
     print(("acceptance: %d guest cases, log in %s/guests.log"):format(#names, OUT))
     local _, timedOut, printed = bounded("guests", guestScript(names, options.shards), limit)
     for line in printed:gmatch("[^\n]+") do
         guestLine(line)
     end
     if timedOut then
-        print("acceptance: the guest run outlived its bound of " .. limit .. "s")
+        local problem = ("the guest run outlived its bound of %ds"):format(limit)
+        print("acceptance: " .. problem)
+        addFailure(rowFor(rowId("guest", "harness")), problem)
+        return
     end
     for _, selection in ipairs(guests) do
         local unfinished = false
@@ -555,7 +608,7 @@ local function runGuests(guests: {Selection}): nil
             for _, mode in ipairs(MODES) do
                 rows[rowId("guest", selection.name, mode)] = nil
             end
-            local alone = options.timeout * PROCESS_TIMEOUTS
+            local alone = guestLimit(selection)
             local _, killed, again = bounded("guest-" .. selection.name, guestScript({selection.name}, 1), alone)
             for line in again:gmatch("[^\n]+") do
                 guestLine(line)
@@ -779,7 +832,7 @@ if options.inventory then
     end
     -- A row whose selection is gone goes with it.
     for id, row in pairs(merged) do
-        local kind, name = id:match("^(%a+):([^:]+)")
+        local kind, name, mode = id:match("^(%a+):([^:]+):?(%a*)$")
         if name ~= "harness" and BY_NAME[kind == "unit" and "unit:" .. tostring(name) or tostring(name)] == nil then
             merged[id] = nil
         end
@@ -879,17 +932,17 @@ if options.ci and #options.names == 0 then
         local kind, name = id:match("^(%a+):([^:]+)")
         local selection = name ~= nil and BY_NAME[kind == "unit" and "unit:" .. tostring(name) or tostring(name)]
         local inPart = true
-        if selection and options.parts > 1 then
+        if selection and PARTIAL then
             inPart = false
             for _, item in ipairs(chosen) do
                 inPart = inPart or item == selection
             end
         end
-        if rows[id] == nil and inPart then
+        if rows[id] == nil and inPart and (options.mode == nil or mode == "" or mode == options.mode) then
             if row.status == "explicit" then
                 known[#known + 1] = ("%s (%s): run only when named"):format(id, tostring(row.owner))
             elseif name == "harness" then
-                if row.status ~= "pass" and options.parts == 1 then
+                if row.status ~= "pass" and not PARTIAL then
                     problems[#problems + 1] = id .. " now passes: remove its known failure from the inventory"
                 end
             elseif not selection then

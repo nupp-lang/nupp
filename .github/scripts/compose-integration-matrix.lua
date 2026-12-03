@@ -92,7 +92,35 @@ composer.platforms = {
             -- inventoried baseline (tests/core/guests/acceptance.nupp --ci),
             -- in slices: run only when the selection names the `core` surface
             -- (classify-changes.lua) or the run is a full one.
-            {kind = "core", title = "core guests", shards = 4, jobs = 2, timeout = 330, coreOnly = true},
+            {
+                kind = "core",
+                title = "core guests",
+                select = "--group catalog",
+                shards = 8,
+                jobs = 2,
+                timeout = 330,
+                coreOnly = true
+            },
+            -- Each compiler workload builds a nested application. Give
+            -- its normal and spill runs independent budgets and a runner.
+            {
+                kind = "core",
+                title = "core compiler normal",
+                select = "--group compiler --mode normal",
+                shards = 2,
+                jobs = 1,
+                timeout = 330,
+                coreOnly = true
+            },
+            {
+                kind = "core",
+                title = "core compiler spill",
+                select = "--group compiler --mode spill",
+                shards = 2,
+                jobs = 1,
+                timeout = 330,
+                coreOnly = true
+            },
             -- The worker-channel suites run on the core in a leg of their
             -- own, as on the VM platforms, whenever the lanes run.
             {kind = "lane", title = "worker channels", select = "--group=awaits-core", jobs = 1, fullOnly = true},

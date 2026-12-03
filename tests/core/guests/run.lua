@@ -480,8 +480,10 @@ end
 
 -- The YAML test suite's counts per class, which the run reports.
 OUTPUT.yamlsuite = function(printed)
-    return printed:find("^yaml%-test%-suite: %d+ supported, %d+ errors, %d+ outside the subset, "
-        .. "%d+ libyaml refuses, %d+ decode otherwise\n$") ~= nil
+    return printed:find(
+        "^yaml%-test%-suite: %d+ supported, %d+ errors, %d+ outside the subset, "
+        .. "%d+ libyaml refuses, %d+ decode otherwise\n$"
+    ) ~= nil
 end
 
 -- The uncaught error's report names its chunk as the core does: a long
@@ -1055,10 +1057,11 @@ end
 
 -- The bridge and guard runs are independent processes: each is queued with
 -- what checks its result and starts at once in a pool of NUPP_GUEST_JOBS,
--- while the next case is selected; `drain` waits for the pool and checks
--- each result in queue order.
+-- while the next case is selected. Check completed jobs in queue order so
+-- a stopped harness leaves receipts for the cases it finished.
 local JOBS = math.tointeger(tonumber(os.getenv("NUPP_GUEST_JOBS") or "")) or 8
 local queue = {}
+local issued, checked = 0, 0
 local pool = nil
 -- Records a job the watchdog killed; set once `check` exists.
 local jobTimedOut
@@ -1081,6 +1084,32 @@ waitpid $pid, 0;
 exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
 ]]
 
+local function acceptReady()
+    while checked < issued do
+        local index = checked + 1
+        local job = queue[index]
+        if job.base then
+            local status = read(job.base .. ".status") or ""
+            local code, began, ended = status:match("^(%d+) (%d+) (%d+)\n$")
+            if not code then
+                return
+            end
+            timing.phase, timing.case = job.phase, job.case
+            account(tonumber(ended) - tonumber(began))
+            local printed = read(job.base .. ".out") or ""
+            if job.limit > 0 and tonumber(code) == 124 and printed:find(TIMED_OUT, 1, true) then
+                jobTimedOut(job)
+            else
+                job.done(tonumber(code), printed)
+            end
+        else
+            job.done()
+        end
+        queue[index] = nil
+        checked = index
+    end
+end
+
 local function defer(phase, command, done)
     if EMIT_ONLY then
         return
@@ -1102,8 +1131,9 @@ local function defer(phase, command, done)
         pool = {directory = directory, writer = assert(io.open(directory .. "/queue", "w"))}
     end
     local limit = BOUNDS[timing.case] or JOB_TIMEOUT
-    queue[#queue + 1] = {phase = phase, case = timing.case, label = timing.label, done = done, limit = limit}
-    local base = directory .. "/" .. #queue
+    issued = issued + 1
+    local base = directory .. "/" .. issued
+    queue[issued] = {base = base, phase = phase, case = timing.case, label = timing.label, done = done, limit = limit}
     if limit > 0 then
         write(base .. ".job", command .. "\n")
         command = ("perl -e %s %d %s"):format(quote(WATCHDOG), limit, quote(base .. ".job"))
@@ -1126,26 +1156,20 @@ local function drain()
     local directory = pool.directory
     pool.writer:close()
     pool = nil
-    timing.phase, timing.case = "jobs wait", "jobs"
-    local done = quote(directory .. "/pool.status")
-    shell("while [ ! -f " .. done .. " ]; do sleep 0.2; done")
-    assert(read(directory .. "/pool.status") == "0\n", "job runner failed: " .. (read(directory .. "/pool.log") or ""))
-    local jobs = queue
-    queue = {}
-    for index, job in ipairs(jobs) do
-        local base = directory .. "/" .. index
-        local code, began, ended = (assert(read(base .. ".status"), "job status missing")):match("^(%d+) (%d+) (%d+)")
-        timing.phase, timing.case = job.phase, job.case
-        account(tonumber(ended) - tonumber(began))
-        local printed = read(base .. ".out") or ""
-        -- A run the watchdog killed says only that: what it left half
-        -- written is no result to check.
-        if job.limit > 0 and tonumber(code) == 124 and printed:find(TIMED_OUT, 1, true) then
-            jobTimedOut(job)
-        else
-            job.done(tonumber(code), printed)
+    local began = os.time()
+    local status
+    repeat
+        acceptReady()
+        status = read(directory .. "/pool.status")
+        if not status or status == "" then
+            os.execute("sleep 0.2")
         end
-    end
+    until status and status:sub(-1) == "\n"
+    timing.phase, timing.case = "jobs wait", "jobs"
+    account(os.time() - began)
+    assert(status == "0\n", "job runner failed: " .. (read(directory .. "/pool.log") or ""))
+    acceptReady()
+    assert(checked == issued, "job status missing")
 end
 
 local function u64(value)
@@ -1660,12 +1684,13 @@ local function main()
     local host = os.info()
     local hasHttp = host.arch == "aarch64" and (host.platform == "macos" or host.platform == "linux")
     EXPLICIT.cataloghttpcurl = host.platform == "linux"
-    -- `run.lua --list` names every case, and whether a run of every case
-    -- includes it, for acceptance.nupp's inventory.
+    -- `run.lua --list` names every case, whether the default run includes
+    -- it, and any workload-specific watchdog for acceptance.nupp.
     if arg[1] == "--list" then
         for _, case in ipairs(CASES) do
             if case[1] ~= "cataloghttpcurl" or hasHttp then
-                print(("case %s %s"):format(case[1], EXPLICIT[case[1]] and "explicit" or "default"))
+                local name = case[1]
+                print(("case %s %s %d"):format(name, EXPLICIT[name] and "explicit" or "default", BOUNDS[name] or 0))
             end
         end
         return
@@ -1774,10 +1799,7 @@ local function main()
     timing.jobs = OUT .. "/jobs" .. (shard and "-" .. shard:match("^(%d+)") or "")
     -- Each case is selected as its turn comes, while the runs queued for
     -- the cases before it go on.
-    local selections = {}
     local selectedSeconds = 0
-    -- Each case's profile version, kept beside its selection.
-    local versions = {}
     local kept = 0
 
     local function selection(name, mode)
@@ -1789,22 +1811,20 @@ local function main()
         if ROOTED[name] then
             parts[#parts + 1] = assert(sharedcache.treeDigest(ROOT, {ROOTED[name]}))
         end
-        local held, extra = selectioncache.lookup(ROOT, parts)
-        if held and type(extra) == "table" and math.type(extra.version) == "integer" then
-            selections[name .. "-" .. mode], versions[name] = held, extra.version
+        local selected, version = selectioncache.lookup(ROOT, parts)
+        if selected and type(version) == "table" and math.type(version.version) == "integer" then
+            version = version.version
             kept = kept + 1
         else
             compiler()
-            selections[
-                name .. "-" .. mode
-            ] = producer.selectUnits(name, mode, tostring(SCRATCH), sharedcache.directory("kernels"))
-            versions[name] = guestbuild.version(name)
-            selectioncache.keep(ROOT, parts, selections[name .. "-" .. mode], {version = versions[name]})
+            selected = producer.selectUnits(name, mode, tostring(SCRATCH), sharedcache.directory("kernels"))
+            version = guestbuild.version(name)
+            selectioncache.keep(ROOT, parts, selected, {version = version})
         end
         account(os.time() - began)
         selectedSeconds = selectedSeconds + os.time() - began
 
-        return selections[name .. "-" .. mode]
+        return selected, version
     end
 
     local empty = OUT .. "/empty.bin"
@@ -1839,7 +1859,9 @@ local function main()
         )
     end
 
-    local function guarded(label, bundle, input, highWater, expectedPath, status)
+    local guardPassed = "1 passed; 0 failed; 0 ignored;"
+
+    local function guarded(label, bundle, input, highWater, expectedPath, status, after)
         if QUICK or HEAVY[label:match("^(%w+)")] then
             return
         end
@@ -1861,7 +1883,12 @@ local function main()
         end
         local phase = label:match("^audit") and "audit guard" or "guard"
         defer(phase, env .. quote(guard) .. " --ignored --exact " .. test .. " --test-threads=1", function(_, output)
-            check(output:find("1 passed; 0 failed; 0 ignored;", 1, true) ~= nil, label .. " guard")
+            if check(output:find(guardPassed, 1, true) ~= nil, label .. " guard") and after then
+                local summary = guardPassed .. "\n"
+                if check(output:sub(-#summary) == summary, label .. " guard summary") then
+                    after(output:sub(1, -#summary - 1))
+                end
+            end
         end)
     end
 
@@ -1878,8 +1905,62 @@ local function main()
         end)
     end
 
+    -- Queue each lifecycle audit with its primary case before publishing its result.
+    local function audit(name, mode, expectedWord, primary)
+        if QUICK or EMIT_ONLY or os.getenv("NUPP_GUEST_AUDITS") == "0" then
+            return
+        end
+        for _, item in ipairs(AUDITS) do
+            if item[1] == name then
+                local scenario = item[2]
+                local label = ("audit-%s-%s-%s"):format(name, mode, scenario)
+                timing.case, timing.phase, timing.label = "audit " .. name, "audit select", label
+                local began = os.time()
+                compiler()
+                local selected = producer.selectUnits(
+                    name,
+                    mode,
+                    tostring(SCRATCH),
+                    sharedcache.directory("kernels"),
+                    scenario
+                )
+                account(os.time() - began)
+                check(same(selected.programs, primary.programs), label .. " stream unchanged")
+                check(same(selected.dispatch, primary.dispatch), label .. " dispatch unchanged")
+                local highWater = selected.spillOffset + selected.callBytes
+                local bundleBytes = bundleOf(selected, selected.scratchBytes)
+                local bundle = OUT .. "/" .. label .. ".bundle"
+                write(bundle, bundleBytes)
+                if scenario == "success" then
+                    local expected = OUT .. "/" .. label .. ".expected"
+                    write(expected, u64(expectedWord))
+                    local output = OUT .. "/" .. label .. ".out"
+                    os.remove(output)
+                    bridgeRun(label, bundle, empty, output, 0, nil, function()
+                        check(read(output) == u64(expectedWord), label .. " result")
+                    end)
+                    guarded(label, bundle, empty, highWater, expected)
+                else
+                    local budgets = {
+                        budget0 = {0, 0},
+                        budget1 = {1, 0},
+                        budget2 = {2, 0},
+                        budget4 = {4, 0},
+                        cancel = {0, 1}
+                    }
+                    local input = OUT .. "/" .. label .. ".bin"
+                    write(input, u64(budgets[scenario][1]) .. u64(budgets[scenario][2]))
+                    local status = scenario == "cancel" and 3 or 2
+                    check(selected.audit.expectedStatus == status, label .. " expected status")
+                    guarded(label, bundle, input, highWater, nil, status)
+                end
+            end
+        end
+    end
+
     for _, case in ipairs(selectedCases) do
         local name, expectedWord = case[1], case[2]
+        local normal
         if REFUSED[name] then
             timing.case, timing.phase = name, "select"
             local began = os.time()
@@ -1890,6 +1971,11 @@ local function main()
                 not compiled and tostring(problem):find(REFUSED[name]) ~= nil,
                 name .. " refusal: " .. tostring(problem)
             )
+        elseif #MODES == 1 and MODES[1] == "spill" then
+            local chosen, selected = pcall(selection, name, "normal")
+            if check(chosen, name .. "-spill could not select its normal reference") then
+                normal = selected
+            end
         end
         for _, mode in ipairs(REFUSED[name] and {} or MODES) do
             local label = name .. "-" .. mode
@@ -1897,7 +1983,7 @@ local function main()
             -- A program that does not compile fails its own case, with what
             -- the guest build's inventory says keeps it from compiling, and
             -- the run goes on to the next.
-            local chosen, selected = pcall(selection, name, mode)
+            local chosen, selected, profile = pcall(selection, name, mode)
             if not chosen then
                 check(false, ("%s selection: %s"):format(label, tostring(selected):match("^[^\n]*")))
                 if mode == MODES[1] then
@@ -1930,8 +2016,9 @@ local function main()
                 sourceChunk(source[1], source[2])
             end
             -- A normal program that did not compile has failed already.
-            local normal = selections[name .. "-normal"]
-            if mode == "spill" and normal then
+            if mode == "normal" then
+                normal = selected
+            elseif mode == "spill" and normal then
                 check(same(selected.programs, normal.programs), label .. " stream independent of mode")
                 for _, item in ipairs(selected.metrics) do
                     check(item.integerRegisters == 0 and item.floatRegisters == 0, label .. " spills everything")
@@ -1942,7 +2029,6 @@ local function main()
             local bundleBytes, codeBytes, data = bundleOf(selected, SCRATCH)
             local version = get64(data, 0)
             -- The profile version from v3; before it one module is descriptor v1.
-            local profile = versions[name]
             local modules = (name == "modulePair" or name == "moduleTriple") and 2 or 1
             check(version == (profile >= 3 and profile or modules), label .. " descriptor version")
             local bundle = OUT .. "/" .. label .. ".bundle"
@@ -2025,11 +2111,23 @@ local function main()
                 write(expected, u64(expectedWord))
                 local output = OUT .. "/" .. label .. ".out"
                 os.remove(output)
-                bridgeRun(label, bundle, empty, output, 0, nil, function(printed)
-                    check(read(output) == u64(expectedWord), ("%s result %016x"):format(label, expectedWord))
+
+                local function checkPrinted(printed)
                     check(printedAs(name, printed), label .. " printed output")
-                end)
-                guarded(label, bundle, empty, highWater, expected)
+                end
+
+                if BOUNDS[name] and not HEAVY[name] and not QUICK then
+                    -- The guard runs the same transport and checks status,
+                    -- output words and scratch. Use it for the nested build
+                    -- instead of compiling its project a second time.
+                    guarded(label, bundle, empty, highWater, expected, nil, checkPrinted)
+                else
+                    bridgeRun(label, bundle, empty, output, 0, nil, function(printed)
+                        check(read(output) == u64(expectedWord), ("%s result %016x"):format(label, expectedWord))
+                        checkPrinted(printed)
+                    end)
+                    guarded(label, bundle, empty, highWater, expected)
+                end
                 -- The same result with a collection at every allocation.
                 if STRESSED and (STRESS[name] == true or STRESS[name] == mode) then
                     local input = OUT .. "/" .. label .. "-stress.bin"
@@ -2232,8 +2330,19 @@ local function main()
                     guarded(label .. " completes within budget", bundle, input, highWater, expected)
                 end
             end
+            audit(name, mode, expectedWord, selected)
             ::nextmode::
         end
+        issued = issued + 1
+        queue[issued] = {
+            done = function()
+                for _, mode in ipairs(REFUSED[name] and {} or MODES) do
+                    print(("RESULT %s %s"):format(name, mode))
+                end
+                io.stdout:flush()
+            end
+        }
+        acceptReady()
     end
 
     print(
@@ -2243,71 +2352,6 @@ local function main()
     )
     drain()
     print(("primary checks done at %ds"):format(os.time() - started))
-    -- Supplemental lifecycle audits wrap selected primary programs.
-    for _, mode in ipairs(MODES) do
-        if QUICK or EMIT_ONLY or os.getenv("NUPP_GUEST_AUDITS") == "0" then
-            break
-        end
-        for _, item in ipairs(AUDITS) do
-            local name, scenario = item[1], item[2]
-            local present = false
-            for _, case in ipairs(selectedCases) do
-                present = present or case[1] == name
-            end
-            -- A case whose program did not compile has failed already.
-            if present and selections[name .. "-" .. mode] then
-                local label = ("audit-%s-%s-%s"):format(name, mode, scenario)
-                timing.case, timing.phase, timing.label = "audit " .. name, "audit select", label
-                local began = os.time()
-                compiler()
-                local selected = producer.selectUnits(
-                    name,
-                    mode,
-                    tostring(SCRATCH),
-                    sharedcache.directory("kernels"),
-                    scenario
-                )
-                account(os.time() - began)
-                local primary = selections[name .. "-" .. mode]
-                check(same(selected.programs, primary.programs), label .. " stream unchanged")
-                check(same(selected.dispatch, primary.dispatch), label .. " dispatch unchanged")
-                local highWater = selected.spillOffset + selected.callBytes
-                local bundleBytes = bundleOf(selected, selected.scratchBytes)
-                local bundle = OUT .. "/" .. label .. ".bundle"
-                write(bundle, bundleBytes)
-                if scenario == "success" then
-                    local expectedWord
-                    for _, case in ipairs(CASES) do
-                        if case[1] == name then
-                            expectedWord = case[2]
-                        end
-                    end
-                    local expected = OUT .. "/" .. label .. ".expected"
-                    write(expected, u64(expectedWord))
-                    local output = OUT .. "/" .. label .. ".out"
-                    os.remove(output)
-                    bridgeRun(label, bundle, empty, output, 0, nil, function()
-                        check(read(output) == u64(expectedWord), label .. " result")
-                    end)
-                    guarded(label, bundle, empty, highWater, expected)
-                else
-                    local budgets = {
-                        budget0 = {0, 0},
-                        budget1 = {1, 0},
-                        budget2 = {2, 0},
-                        budget4 = {4, 0},
-                        cancel = {0, 1}
-                    }
-                    local input = OUT .. "/" .. label .. ".bin"
-                    write(input, u64(budgets[scenario][1]) .. u64(budgets[scenario][2]))
-                    local status = scenario == "cancel" and 3 or 2
-                    check(selected.audit.expectedStatus == status, label .. " expected status")
-                    guarded(label, bundle, input, highWater, nil, status)
-                end
-            end
-        end
-    end
-    drain()
     if EMIT_ONLY then
         print("bundle build complete; execution skipped")
     end
@@ -2338,13 +2382,6 @@ local function main()
     summary("seconds by phase", timing.phases, 100)
     summary("slowest cases", timing.cases, 12)
     summary("processor seconds in selection", guestbuild and guestbuild.timings or {}, 100)
-    -- Each case and mode whose every check has run, which acceptance.nupp
-    -- reads beside the failures: a case that has none was never finished.
-    for _, case in ipairs(selectedCases) do
-        for _, mode in ipairs(REFUSED[case[1]] and {} or MODES) do
-            print(("RESULT %s %s"):format(case[1], mode))
-        end
-    end
     print(("%d checks, %d failed, %ds"):format(checks, #failures, os.time() - started))
     if shard then
         print(("shard result %d %d"):format(checks, #failures))

@@ -724,7 +724,7 @@ jobs:
       # shard runs it; the guests' generated code is not instrumented
       # (scripts/core-bridge).
       - name: Run the bridge under the sanitizers
-        if: matrix.kind == 'core' && matrix.shard == 1
+        if: matrix.kind == 'core' && matrix.select == '--group catalog' && matrix.shard == 1
         shell: bash
         run: |
           ./scripts/core-bridge --sanitize --test
@@ -743,6 +743,17 @@ jobs:
         run: >-
           ./bin/nupp run tests/core/guests/acceptance.nupp --ci --target ${{ matrix.target }}
           --part ${{ matrix.shard }}/${{ matrix.shards }} --jobs ${{ matrix.jobs }}
+          ${{ matrix.select }}
+
+      - name: Save core guest diagnostics
+        if: matrix.kind == 'core' && (failure() || cancelled())
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-guests-${{ matrix.id }}
+          path: |
+            build/core-acceptance/*.log
+            build/core-guests/jobs*/pool.log
+          if-no-files-found: ignore
 
       # One shard of one lane. `core_pattern` already pipes to systemd-coredump
       # on the Linux image, but the soft limit is zero, so the kernel writes
