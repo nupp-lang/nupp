@@ -1,0 +1,2 @@
+local reader = require("reader")
+print(reader.value())

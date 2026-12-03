@@ -1,0 +1,242 @@
+{
+  "compilerSource": "d8dc9456d463666c59838b7e7e20572e837389a0",
+  "platform": "macOS 26.6 arm64, Apple M5 Pro",
+  "baseBuildSeconds": 82.16,
+  "loaderBuildSeconds": 163.09,
+  "moduleOverlay": {
+    "base": "0a76648f271abfd5f04d15b4a982ff26cb9df2e5e2ec89016ab4ce99644f2986",
+    "runs": {
+      "module-seven-1": {
+        "output": "7",
+        "seconds": 6.940564834000001,
+        "checkerSeconds": 1.832170125,
+        "moduleCompilerSeconds": 5.047084959,
+        "startSeconds": 0.061309750000000385,
+        "chunkBytes": 45400,
+        "manifestBytes": 176
+      },
+      "module-seven-2": {
+        "output": "7",
+        "seconds": 3.0702521249999997,
+        "checkerSeconds": 1.8855899580000006,
+        "moduleCompilerSeconds": 1.1216789579999986,
+        "startSeconds": 0.06298320900000043,
+        "chunkBytes": 45400,
+        "manifestBytes": 176
+      },
+      "module-seven-3": {
+        "output": "7",
+        "seconds": 3.036863166,
+        "checkerSeconds": 1.836394791,
+        "moduleCompilerSeconds": 1.147627667,
+        "startSeconds": 0.052840707999999736,
+        "chunkBytes": 45400,
+        "manifestBytes": 176
+      },
+      "module-loop": {
+        "output": "10",
+        "seconds": 2.9906914580000006,
+        "checkerSeconds": 1.8075149160000006,
+        "moduleCompilerSeconds": 1.133028125000001,
+        "startSeconds": 0.05014841699999906,
+        "chunkBytes": 45760,
+        "manifestBytes": 176
+      },
+      "module-invalid": {
+        "diagnostics": [
+          {
+            "code": "NUPP2004",
+            "docs": "docs/reference/diagnostics.md#nupp2004",
+            "file": "src/reader.nupp",
+            "fixes": [],
+            "help": "check the receiver type and available fields",
+            "message": "no field \"x\" in Point",
+            "notes": [],
+            "range": {
+              "end": {
+                "column": 30,
+                "line": 6,
+                "offset": 116
+              },
+              "start": {
+                "column": 29,
+                "line": 6,
+                "offset": 115
+              }
+            },
+            "related": [],
+            "severity": "error"
+          }
+        ],
+        "seconds": 1.7319532090000003
+      },
+      "loop-fresh-build": {
+        "seconds": 83.884938417,
+        "output": "10"
+      }
+    },
+    "medianSeconds": 3.0702521249999997
+  },
+  "distinctEdits": {
+    "module-5": {
+      "output": "5",
+      "seconds": 3.057850625,
+      "checkerSeconds": 1.6202008749999999,
+      "moduleCompilerSeconds": 1.386286042,
+      "startSeconds": 0.051363707999999786,
+      "chunkBytes": 45400,
+      "manifestBytes": 176
+    },
+    "module-11": {
+      "output": "11",
+      "seconds": 2.7535967500000003,
+      "checkerSeconds": 1.6329853330000001,
+      "moduleCompilerSeconds": 1.068696792,
+      "startSeconds": 0.051914625000000214,
+      "chunkBytes": 45400,
+      "manifestBytes": 176
+    },
+    "module-13": {
+      "output": "13",
+      "seconds": 2.7899590829999994,
+      "checkerSeconds": 1.6659186249999998,
+      "moduleCompilerSeconds": 1.0778917079999992,
+      "startSeconds": 0.046148750000000405,
+      "chunkBytes": 45400,
+      "manifestBytes": 176
+    }
+  },
+  "publicLayoutFallback": {
+    "output": "3",
+    "fallback": "edit exceeds private-body scope",
+    "seconds": 83.030890792
+  },
+  "ordinaryBundlePatch": {
+    "baseSha256": "a83228b6b3c9b9d0e95335f26538118cad4cfa93f96fc02269beac14e77224fe",
+    "privateMedianSeconds": 20.706547666,
+    "runs": {
+      "private-1": {
+        "seconds": 22.109898041999998,
+        "checkSeconds": 1.7664862499999998,
+        "compileModuleSeconds": 19.046377417000002,
+        "patchSeconds": 0.012173415999995996,
+        "patchBytes": 185,
+        "moduleBytes": 45392,
+        "output": "7",
+        "sha256": "25ba25adc1dd0718a9bab71c9c7b66cd0292312f0147b689ee63c1bda5d4ffb2"
+      },
+      "private-2": {
+        "seconds": 20.706547666,
+        "checkSeconds": 1.7489181660000028,
+        "compileModuleSeconds": 18.933257124999997,
+        "patchSeconds": 0.011814499999999839,
+        "patchBytes": 185,
+        "moduleBytes": 45392,
+        "output": "7",
+        "sha256": "25ba25adc1dd0718a9bab71c9c7b66cd0292312f0147b689ee63c1bda5d4ffb2"
+      },
+      "private-3": {
+        "seconds": 21.107652709000007,
+        "checkSeconds": 1.7452380419999969,
+        "compileModuleSeconds": 19.337062417,
+        "patchSeconds": 0.012045500000013476,
+        "patchBytes": 185,
+        "moduleBytes": 45392,
+        "output": "7",
+        "sha256": "25ba25adc1dd0718a9bab71c9c7b66cd0292312f0147b689ee63c1bda5d4ffb2"
+      },
+      "private-4": {
+        "seconds": 20.311327583000008,
+        "checkSeconds": 1.6767922500000054,
+        "compileModuleSeconds": 18.611004749999992,
+        "patchSeconds": 0.010608250000004205,
+        "patchBytes": 185,
+        "moduleBytes": 45392,
+        "output": "7",
+        "sha256": "25ba25adc1dd0718a9bab71c9c7b66cd0292312f0147b689ee63c1bda5d4ffb2"
+      },
+      "private-5": {
+        "seconds": 20.23129866699999,
+        "checkSeconds": 1.6633267090000032,
+        "compileModuleSeconds": 18.544503207999995,
+        "patchSeconds": 0.010484207999994055,
+        "patchBytes": 185,
+        "moduleBytes": 45392,
+        "output": "7",
+        "sha256": "25ba25adc1dd0718a9bab71c9c7b66cd0292312f0147b689ee63c1bda5d4ffb2"
+      },
+      "ordinary-warm": {
+        "seconds": 84.29798687499999,
+        "output": "7",
+        "sha256": "25ba25adc1dd0718a9bab71c9c7b66cd0292312f0147b689ee63c1bda5d4ffb2"
+      },
+      "ordinary-fresh": {
+        "seconds": 79.52688004200002,
+        "output": "7",
+        "sha256": "25ba25adc1dd0718a9bab71c9c7b66cd0292312f0147b689ee63c1bda5d4ffb2"
+      },
+      "invalid": {
+        "diagnostics": [
+          {
+            "code": "NUPP2004",
+            "docs": "docs/reference/diagnostics.md#nupp2004",
+            "file": "src/reader.nupp",
+            "fixes": [],
+            "help": "check the receiver type and available fields",
+            "message": "no field \"x\" in Point",
+            "notes": [],
+            "range": {
+              "end": {
+                "column": 30,
+                "line": 6,
+                "offset": 116
+              },
+              "start": {
+                "column": 29,
+                "line": 6,
+                "offset": 115
+              }
+            },
+            "related": [],
+            "severity": "error"
+          }
+        ],
+        "seconds": 1.6508197920000498
+      },
+      "invalid-fresh": {
+        "diagnostics": [
+          {
+            "code": "NUPP2004",
+            "docs": "docs/reference/diagnostics.md#nupp2004",
+            "file": "src/reader.nupp",
+            "fixes": [],
+            "help": "check the receiver type and available fields",
+            "message": "no field \"x\" in Point",
+            "notes": [],
+            "range": {
+              "end": {
+                "column": 30,
+                "line": 6,
+                "offset": 116
+              },
+              "start": {
+                "column": 29,
+                "line": 6,
+                "offset": 115
+              }
+            },
+            "related": [],
+            "severity": "error"
+          }
+        ],
+        "seconds": 1.6382015830000114
+      },
+      "valid-fallback": {
+        "seconds": 87.69282799999996,
+        "output": "8",
+        "sha256": "b65b6236599a3c9c5ce7267de3ca7a5e1984c33836431b2d25b131f9ce45dd1e",
+        "fallback": "unsupported source change"
+      }
+    }
+  }
+}

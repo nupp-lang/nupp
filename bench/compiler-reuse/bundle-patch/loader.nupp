@@ -1,0 +1,22 @@
+local base = assert(os.getenv("PATCH_BASE"))
+local packageAPI: any = package
+
+local function start(path: string): any
+    local file = assert(io.open(path, "rb"))
+    local bytes = assert(file:read("*a"))
+    file:close()
+    local value, why = load(bytes, "@" .. path, "b", _G)
+    assert(why == nil, why)
+
+    return value
+end
+
+local function preload(name: string, path: string): nil
+    packageAPI.preload[name] = function(): any
+        return start(path)
+    end
+end
+
+preload("provider", os.getenv("PATCH_PROVIDER") or base .. "/provider.chunk")
+preload("reader", base .. "/reader.chunk")
+start(base .. "/main.chunk")

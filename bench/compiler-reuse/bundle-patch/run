@@ -1,0 +1,13 @@
+#!/bin/sh
+# Reproduce both macOS/APFS trials using the installed core compiler at this revision.
+set -eu
+[ "$#" = 1 ] || { echo "usage: run NEW_RESULT_DIRECTORY" >&2; exit 2; }
+here=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+mkdir "$1"
+results=$(CDPATH= cd -- "$1" && pwd)
+cp -R "$here/fixture" "$results/app"
+export PYTHONDONTWRITEBYTECODE=1
+python3 "$here/trial.py" "$results"
+python3 "$here/overlay.py" "$results"
+python3 "$here/overlay.py" "$results" sweep
+python3 "$here/overlay.py" "$results" layout

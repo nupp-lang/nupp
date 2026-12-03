@@ -1,0 +1,8 @@
+local compiler = require("nupp.compiler.vm.corechunk")
+local fs = require("nupp.compiler.fs")
+local path = assert(os.getenv("PATCH_SOURCE"))
+compiler.checkingRoot(fs.absolute("src"))
+local bytes = assert(compiler.compileModule(assert(fs.readFile(path)), path, "@" .. path))
+local file = assert(io.open(assert(os.getenv("PATCH_OUT")), "wb"))
+assert(file:write(bytes))
+assert(file:close())

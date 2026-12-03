@@ -1,0 +1,14 @@
+module provider
+
+export record Point
+    x: integer
+    y: integer
+end
+
+local function offset(): integer
+    return 3
+end
+
+export function point(): Point
+    return Point(x = offset(), y = 9)
+end
