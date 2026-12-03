@@ -10,6 +10,7 @@ local function count(t: {[string]: integer}, limit: integer): integer
             n += 1
         end
     end
+
     return n
 end
 

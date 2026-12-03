@@ -21,6 +21,7 @@ local function explicit(): integer
     local alias = owner:alias()
     local before = closed
     owner:close()
+
     return before * 10 + closed + (alias ~= nil and 0 or 1000)
 end
 

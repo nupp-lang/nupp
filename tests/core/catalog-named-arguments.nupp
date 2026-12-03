@@ -19,5 +19,7 @@ end
 local t = Table(widths = {})
 t:column("level", minimumwidth = 7):column("ab"):column("x", align = "left", minimumwidth = 4)
 
-export const result = combine(1, c = 3) + combine(2, b = 5, d = 9) * 1000
-    + (t.widths[1] + t.widths[2] + t.widths[3]) * 100000000
+export const result = combine(
+    1,
+    c = 3
+) + combine(2, b = 5, d = 9) * 1000 + (t.widths[1] + t.widths[2] + t.widths[3]) * 100000000

@@ -21,6 +21,6 @@ end
 local position = Vec(x = 1, y = 2, z = 3)
 local sprite = Sprite(x = 4, y = 5, frame = 6)
 
-export const result = draw({x, y} = position)
-    + draw({x, y} = sprite, color = "blue") * 10000
-    + draw({x, y} = position, scale = 7) * 100000000
+export const result = draw(
+    {x, y} = position
+) + draw({x, y} = sprite, color = "blue") * 10000 + draw({x, y} = position, scale = 7) * 100000000
