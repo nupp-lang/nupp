@@ -46,17 +46,15 @@ glob and any remaining pinned-compiler cleanup.
 
 ## Tasks
 
-- [ ] `plan-58cee0af3bf6505ab9` Verify declaration lookup in the embedded browser compiler (**MANUAL**)
-  - Exercise the current packaged compiler request and browser application. Confirm carried imports and the UUID example use the current namespaces.
-
-- [ ] `plan-7b706414d4f136f305` Verify clock and worker bindings in browser packages (**MANUAL**)
-  - Use the current browser artifact and an actual worker. Verify clock and worker resources are carried and unaffected by metadata or doc example changes.
-
-- [ ] `plan-9308575fd30bb1b873` Move eligible CLI table builder callers to the public constructor (**MANUAL**)
-  - Check that the current pinned compiler accepts the public io.cli.table declaration before switching any remaining compiler/tool caller. Keep one implementation.
-
-- [ ] `plan-03c2c20d8040e536ca` Update the public API reference for shipped behavior (**MANUAL**)
-  - Check refreshed examples and Differences from Lua against the branch they document. Put future behavior in the owning spec.
+- [ ] `public-api-independent-checks` Verify independent public API surfaces (**PARALLEL**)
+  - [ ] `plan-58cee0af3bf6505ab9` Verify declaration lookup in the embedded browser compiler (**MANUAL**)
+    - Exercise the current packaged compiler request and browser application. Confirm carried imports and the UUID example use the current namespaces.
+  - [ ] `plan-7b706414d4f136f305` Verify clock and worker bindings in browser packages (**MANUAL**)
+    - Use the current browser artifact and an actual worker. Verify clock and worker resources are carried and unaffected by metadata or doc example changes.
+  - [ ] `plan-9308575fd30bb1b873` Move eligible CLI table builder callers to the public constructor (**MANUAL**)
+    - Check that the current pinned compiler accepts the public io.cli.table declaration before switching any remaining compiler/tool caller. Keep one implementation.
+  - [ ] `plan-03c2c20d8040e536ca` Update the public API reference for shipped behavior (**MANUAL**)
+    - Check refreshed examples and Differences from Lua against the branch they document. Put future behavior in the owning spec.
 
 ## Completed work
 

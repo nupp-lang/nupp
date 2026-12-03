@@ -30,24 +30,21 @@ image decoder and its recorded format guarantees.
 
 ## Tasks
 
-- [ ] `plan-dd4d3e402bf40b2a6c` Retire the remaining legacy lowering callers
-  - Account for each lower.emit caller. Migrate or retire it with CLI, chunk and benchmark coverage. Preserve compatibility for the pinned input image until a valid seed transition.
-
-- [ ] `plan-e3b186e28c096bebdd` Finish structured regions shared by graph consumers
-  - Verify short-circuit joins, terminal arms and loop entry, test and continue identities for graph image and GPU consumers.
-
-- [ ] `plan-74da3d2f7ec7e56969` Reconcile remaining graph consumer contracts
-  - Identify differences in GPU, resume/recovery, hot reload and retained cache consumers. Preserve logical identities, roots and versioned image constraints.
-
-- [ ] `plan-1a6a16d19601611b5a` Extend closure transport coverage under collection
-  - Exercise captures, ownership moves and roots across collection, failure and suspension using executable guests.
-
-- [ ] `plan-17c63eba186cdf318c` Validate retained call, type and effect contracts
-  - Revalidate references and contracts on load for captures, refined types, checked effects and physical ownership. Encode additions in a versioned schema.
-
-- [ ] `plan-caa0f870cbb7ff3da6` Verify raw admission and actual guest execution
-  - Exercise malformed register windows, invalid function and signature references, and failure before publication under both normal and spill modes.
-
+- [ ] `cfg-independent-work` Advance independent CFG work (**PARALLEL**)
+  - [ ] `plan-dd4d3e402bf40b2a6c` Retire the remaining legacy lowering callers
+    - Account for each lower.emit caller. Migrate or retire it with CLI, chunk and benchmark coverage. Preserve compatibility for the pinned input image until a valid seed transition.
+  - [ ] `cfg-regions-and-consumers` Reconcile structured regions and consumers
+    - [ ] `plan-e3b186e28c096bebdd` Finish structured regions shared by graph consumers
+      - Verify short-circuit joins, terminal arms and loop entry, test and continue identities for graph image and GPU consumers.
+    - [ ] `plan-74da3d2f7ec7e56969` Reconcile remaining graph consumer contracts
+      - Identify differences in GPU, resume/recovery, hot reload and retained cache consumers. Preserve logical identities, roots and versioned image constraints.
+  - [ ] `cfg-retained-admission` Extend retained graph contracts and raw admission
+    - [ ] `plan-1a6a16d19601611b5a` Extend closure transport coverage under collection
+      - Exercise captures, ownership moves and roots across collection, failure and suspension using executable guests.
+    - [ ] `plan-17c63eba186cdf318c` Validate retained call, type and effect contracts
+      - Revalidate references and contracts on load for captures, refined types, checked effects and physical ownership. Encode additions in a versioned schema.
+    - [ ] `plan-caa0f870cbb7ff3da6` Verify raw admission and actual guest execution
+      - Exercise malformed register windows, invalid function and signature references, and failure before publication under both normal and spill modes.
 
 ## Completed work
 

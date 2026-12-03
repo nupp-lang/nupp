@@ -86,29 +86,22 @@ The packs cover independent obligations:
 
 ## Tasks
 
-### Test and build costs
-
-- [ ] `plan-9b449d527ce923e807` Measure per-package CPU time
-  - Use ordinary authoritative suite runs to test the 60 CPU-second budget. Record package CPU and wall time separately.
-
-- [ ] `plan-ed9d28dc2f9510f057` Measure and reduce full-suite and batch validation times
-  - Measure the full suite with a warm compiler and a fresh test run. Preserve affected validation when reducing setup or invocation cost.
-
-- [ ] `plan-ec1eda016b9ec04db5` Measure the next stage-zero pin transition
-  - Record real publication, verification and fixpoint times with the resulting source revision.
-
-- [ ] `plan-d1136be09fdea868aa` Preserve coverage when sharing test infrastructure
-  - Keep one implementation of shared runner, selection and cache logic. Preserve runtime, reference, stress and bootstrap obligations on the affected targets.
-
-### SIMD and Wasm conformance
-
-- [ ] `simd-packs-on-core` Run the SIMD obligation packs on the core
-  - Every obligation has a passing named witness on the core or records missing hardware coverage.
-  - Native and scalar routes use the same inputs and an independent oracle. Report artifact identities and entry counters for each.
-
-- [ ] `wasm-pack-on-core` Run Wasmtime semantic packs and a browser delivery pack
-  - Run the full SIMD and scalar Wasm semantic packs on Linux, macOS and Windows.
-  - Run a browser pack that covers packaging, the worker, JavaScript transport and loading.
+- [ ] `test-cost-and-conformance` Measure independent test and delivery obligations (**PARALLEL**)
+  - [ ] `test-package-timing` Measure focused packages and batch validation
+    - [ ] `plan-9b449d527ce923e807` Measure per-package CPU time
+      - Use ordinary authoritative suite runs to test the 60 CPU-second budget. Record package CPU and wall time separately.
+    - [ ] `plan-ed9d28dc2f9510f057` Measure and reduce full-suite and batch validation times
+      - Measure the full suite with a warm compiler and a fresh test run. Preserve affected validation when reducing setup or invocation cost.
+  - [ ] `plan-ec1eda016b9ec04db5` Measure the next stage-zero pin transition
+    - Record real publication, verification and fixpoint times with the resulting source revision.
+  - [ ] `plan-d1136be09fdea868aa` Preserve coverage when sharing test infrastructure
+    - Keep one implementation of shared runner, selection and cache logic. Preserve runtime, reference, stress and bootstrap obligations on the affected targets.
+  - [ ] `simd-packs-on-core` Run the SIMD obligation packs on the core
+    - Every obligation has a passing named witness on the core or records missing hardware coverage.
+    - Native and scalar routes use the same inputs and an independent oracle. Report artifact identities and entry counters for each.
+  - [ ] `wasm-pack-on-core` Run Wasmtime semantic packs and a browser delivery pack
+    - Run the full SIMD and scalar Wasm semantic packs on Linux, macOS and Windows.
+    - Run a browser pack that covers packaging, the worker, JavaScript transport and loading.
 
 ## Completed work
 

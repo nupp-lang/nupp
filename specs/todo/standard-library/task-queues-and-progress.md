@@ -265,65 +265,54 @@ who only need progress reporting to configure a queue.
 
 ## Tasks
 
-- [ ] `plan-16e66373a10c5236fa` Measure representative task queue workloads
-  - Measure short jobs competing with long CPU jobs, uneven tenant backlogs, many request scopes, and cancellation while queued and running.
-
-- [ ] `plan-099d5559ec6562151e` Record throughput, queue-delay percentiles, runnable-task delay, worker
-  - Record throughput, queue-delay percentiles, runnable-task delay, worker utilization, cancellation latency, retained memory, and transport volume.
-
-- [ ] `plan-704b9d3e167dae0ae6` Freeze queue accounting, lifetime rules, nesting/slot lending, overflow
-  - Freeze queue accounting, lifetime rules, nesting/slot lending, overflow behavior, policy failures, and native/browser effect differences.
-
-- [ ] `plan-42c3005cce7a7ca013` Set acceptable performance regressions from measured baselines before implementing scheduler changes
-  - Set acceptable performance regressions from measured baselines before implementing scheduler changes. Keep projections separate from results.
-
-- [ ] `plan-9aa959e0789e2d621c` Expose inspectable task and scope state
-  - Add task/scope snapshots using existing names, wait descriptions, and lifecycle events; retain final state only through existing handles.
-
-- [ ] `plan-0bc2e19cbb19cb570d` Add report fields and checkpoint convenience without changing completion, failure, cancellation, or suspension semantics
-  - Add report fields and checkpoint convenience without changing completion, failure, cancellation, or suspension semantics.
-
-- [ ] `plan-0f31ea835c166c0fcd` Exercise progress reporting edge cases
-  - Test unknown totals, phase transitions, zero totals, invalid counts, no-task calls, nested scopes, final snapshots, and retention bounds.
-
-- [ ] `plan-6421fdf07d023c42bd` Measure disabled inspection, plain checkpoints, frequent reports, and snapshot reads
-  - Measure disabled inspection, plain checkpoints, frequent reports, and snapshot reads. Profile the native core if the hot path regresses.
-
-- [ ] `plan-439a3388c7ebc2f432` Implement bounded, coalesced transport in native and browser providers.
-  - Implement bounded, coalesced transport in native and browser providers.
-
-- [ ] `plan-77587556f7abd491d0` Test progress transport ordering and races
-  - Test delayed polling, stale updates, cancellation races, settlement races, worker failure, full transport queues, and observers that never read.
-
-- [ ] `plan-846c5ce05cd141b432` Verify actual separate-state transport, not only a mocked callback path.
-  - Verify actual separate-state transport, not only a mocked callback path.
-
-- [ ] `plan-40eb4d6342c1b28ec0` Add shared FIFO and scheduling-key fairness with bounded admission.
-  - Add shared FIFO and scheduling-key fairness with bounded admission.
-
-- [ ] `plan-115b530bdaae021298` Verify scheduling order and measure fairness
-  - Prove tenant selection order with deterministic tests; measure latency and throughput separately under mixed-duration jobs.
-
-- [ ] `plan-7fa79d42441173530d` Test rejection/waiting, expired pending jobs, input ownership, canceled
-  - Test rejection/waiting, expired pending jobs, input ownership, canceled queue entries, nested dependencies, queue lifetimes, and transport bounds.
-
-- [ ] `plan-8fca2df5705983f245` Verify that one request failure leaves unrelated request scopes running.
-  - Verify that one request failure leaves unrelated request scopes running.
-
-- [ ] `plan-bcd59af8d39341f689` Compare lane utilization against the existing scheduler when the parent
-  - Compare lane utilization against the existing scheduler when the parent polls frequently, parks, and computes without polling.
-
-- [ ] `plan-475e855a8214750ce7` Implement priority aging and deadline ordering through the extension
-  - Implement priority aging and deadline ordering through the extension boundary; publish a server example with a genuinely custom policy.
-
-- [ ] `plan-ef85b0293304e6f87e` Test invalid tokens, duplicate selection, throwing hooks, cancellation
-  - Test invalid tokens, duplicate selection, throwing hooks, cancellation during policy operations, and bounded starvation behavior of built-ins.
-
-- [ ] `plan-869774b64bf8833cac` Document queue accounting and non-preemption, observation freshness, reporting effects, and costs with concrete examples
-  - Document queue accounting and non-preemption, observation freshness, reporting effects, and costs with concrete examples.
-
-- [ ] `plan-7593af7b9423937316` Follow repository worktree, formatting, focused validation, type-check, and fixpoint requirements
-  - Follow repository worktree, formatting, focused validation, type-check, and fixpoint requirements. Preserve the landed failure-reporting tests.
-
+- [ ] `task-queue-proposal-inputs` Prepare independent queue design inputs (**PARALLEL**)
+  - [ ] `task-queue-baseline` Build measurements and set performance tolerances
+    - [ ] `plan-16e66373a10c5236fa` Measure representative task queue workloads
+      - Measure short jobs competing with long CPU jobs, uneven tenant backlogs, many request scopes, and cancellation while queued and running.
+    - [ ] `plan-099d5559ec6562151e` Record throughput, queue-delay percentiles, runnable-task delay, worker
+      - Record throughput, queue-delay percentiles, runnable-task delay, worker utilization, cancellation latency, retained memory, and transport volume.
+    - [ ] `plan-42c3005cce7a7ca013` Set acceptable performance regressions from measured baselines before implementing scheduler changes
+      - Set acceptable performance regressions from measured baselines before implementing scheduler changes. Keep projections separate from results.
+  - [ ] `plan-704b9d3e167dae0ae6` Freeze queue accounting, lifetime rules, nesting/slot lending, overflow
+    - Freeze queue accounting, lifetime rules, nesting/slot lending, overflow behavior, policy failures, and native/browser effect differences.
+- [ ] `task-queue-delivery` Advance progress reporting and queue scheduling (**PARALLEL**)
+  - [ ] `task-progress-delivery` Expose progress and test separate-state transport
+    - [ ] `plan-9aa959e0789e2d621c` Expose inspectable task and scope state
+      - Add task/scope snapshots using existing names, wait descriptions, and lifecycle events; retain final state only through existing handles.
+    - [ ] `plan-0bc2e19cbb19cb570d` Add report fields and checkpoint convenience without changing completion, failure, cancellation, or suspension semantics
+      - Add report fields and checkpoint convenience without changing completion, failure, cancellation, or suspension semantics.
+    - [ ] `task-progress-checks` Verify local progress and provider transport (**PARALLEL**)
+      - [ ] `plan-0f31ea835c166c0fcd` Exercise progress reporting edge cases
+        - Test unknown totals, phase transitions, zero totals, invalid counts, no-task calls, nested scopes, final snapshots, and retention bounds.
+      - [ ] `plan-6421fdf07d023c42bd` Measure disabled inspection, plain checkpoints, frequent reports, and snapshot reads
+        - Measure disabled inspection, plain checkpoints, frequent reports, and snapshot reads. Profile the native core if the hot path regresses.
+      - [ ] `task-progress-transport` Implement and verify coalesced worker transport
+        - [ ] `plan-439a3388c7ebc2f432` Implement bounded, coalesced transport in native and browser providers.
+          - Implement bounded, coalesced transport in native and browser providers.
+        - [ ] `plan-77587556f7abd491d0` Test progress transport ordering and races
+          - Test delayed polling, stale updates, cancellation races, settlement races, worker failure, full transport queues, and observers that never read.
+        - [ ] `plan-846c5ce05cd141b432` Verify actual separate-state transport, not only a mocked callback path.
+          - Verify actual separate-state transport, not only a mocked callback path.
+  - [ ] `fair-queue-delivery` Implement fair admission and scheduling policy
+    - [ ] `plan-40eb4d6342c1b28ec0` Add shared FIFO and scheduling-key fairness with bounded admission.
+      - Add shared FIFO and scheduling-key fairness with bounded admission.
+    - [ ] `fair-queue-fifo-checks` Verify independent FIFO and admission properties (**PARALLEL**)
+      - [ ] `plan-115b530bdaae021298` Verify scheduling order and measure fairness
+        - Prove tenant selection order with deterministic tests; measure latency and throughput separately under mixed-duration jobs.
+      - [ ] `plan-7fa79d42441173530d` Test rejection/waiting, expired pending jobs, input ownership, canceled
+        - Test rejection/waiting, expired pending jobs, input ownership, canceled queue entries, nested dependencies, queue lifetimes, and transport bounds.
+      - [ ] `plan-8fca2df5705983f245` Verify that one request failure leaves unrelated request scopes running.
+        - Verify that one request failure leaves unrelated request scopes running.
+      - [ ] `plan-bcd59af8d39341f689` Compare lane utilization against the existing scheduler when the parent
+        - Compare lane utilization against the existing scheduler when the parent polls frequently, parks, and computes without polling.
+    - [ ] `plan-475e855a8214750ce7` Implement priority aging and deadline ordering through the extension
+      - Implement priority aging and deadline ordering through the extension boundary; publish a server example with a genuinely custom policy.
+    - [ ] `plan-ef85b0293304e6f87e` Test invalid tokens, duplicate selection, throwing hooks, cancellation
+      - Test invalid tokens, duplicate selection, throwing hooks, cancellation during policy operations, and bounded starvation behavior of built-ins.
+- [ ] `task-queue-publication` Document and validate the resulting task APIs (**PARALLEL**)
+  - [ ] `plan-869774b64bf8833cac` Document queue accounting and non-preemption, observation freshness, reporting effects, and costs with concrete examples
+    - Document queue accounting and non-preemption, observation freshness, reporting effects, and costs with concrete examples.
+  - [ ] `plan-7593af7b9423937316` Follow repository worktree, formatting, focused validation, type-check, and fixpoint requirements
+    - Follow repository worktree, formatting, focused validation, type-check, and fixpoint requirements. Preserve the landed failure-reporting tests.
 - [ ] `plan-ffe3449e9db0fa68ca` Record the final APIs, measurements, and landed commits here
   - Record the final APIs, measurements, and landed commits here. Move the plan to `done/` only after every accepted item is implemented and verified.

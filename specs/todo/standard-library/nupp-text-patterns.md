@@ -288,7 +288,6 @@ optional-capture policy closes in PAT00. Each gate is one task in
   - Every language and result decision has a fixture.
   - Unknown syntax is read the same way by the checker, the static compiler and the runtime parser.
   - The optional-capture policy is decided and tested for strings and Patterns.
-
 - [ ] `nupp-text-patterns-group-1` Complete the prerequisites (**PARALLEL**)
   - [ ] `patterns-checked-eval` PAT01 Add a checked eval path for generated Nupp
     - Generated typed source evaluates through the normal checker and runs on the core.
@@ -296,20 +295,17 @@ optional-capture policy closes in PAT00. Each gate is one task in
   - [ ] `patterns-parser-ast` PAT02 Build the shared pattern parser and immutable AST
     - The same text and settings give equivalent ASTs and diagnostics through literal calls, constructor calls and dynamic strings.
     - Pattern.ast is deeply immutable and unchanged by compilation.
-
 - [ ] `patterns-bounded-matching` PAT03 Generate bounded pattern matchers in Nupp
   - Results agree with corepattern.nupp on Lua-syntax fixtures.
   - Deterministic work counters show the stated bound on hostile ambiguous inputs.
   - Every generated path charges the shared work account and uses fallible scratch.
-
-- [ ] `patterns-string-api` PAT04 Route the string functions and static patterns through Pattern
-  - find, match, gmatch and gsub agree across static and dynamic strings and Patterns, including exact Lua mode and nested callbacks.
-  - A static-only matcher needs no runtime pattern compilation.
-
-- [ ] `patterns-unicode` PAT05 Add explicit UTF-8 pattern mode
-  - Static and dynamic results agree for the specified Unicode feature set.
-  - Table and package costs are published.
-
+- [ ] `patterns-string-and-unicode` Wire string APIs and implement UTF-8 mode (**PARALLEL**)
+  - [ ] `patterns-string-api` PAT04 Route the string functions and static patterns through Pattern
+    - find, match, gmatch and gsub agree across static and dynamic strings and Patterns, including exact Lua mode and nested callbacks.
+    - A static-only matcher needs no runtime pattern compilation.
+  - [ ] `patterns-unicode` PAT05 Add explicit UTF-8 pattern mode
+    - Static and dynamic results agree for the specified Unicode feature set.
+    - Table and package costs are published.
 - [ ] `nupp-text-patterns-group-3` Run independent work (**PARALLEL**)
   - [ ] `patterns-optimization` PAT06 Optimize generated matchers on the derived tiers
     - Outputs and bounded-work properties are unchanged by optimization.

@@ -805,20 +805,19 @@ useful checked integer ranges and byte-string constraints.
 
 ## Tasks
 
-- [ ] `plan-28b5748218844b3034` CT-3: Record and collection stores, derive-generated decoders as the one
-  - CT-3: Record and collection stores, derive-generated decoders as the one authorized inserter, untrusted reads, higher-order calls, cross-module functions, and conservative escape handling. Until then, reject those refined positions when their guarantees cannot be maintained.
-
-- [ ] `plan-fe86cf7d4aaa794cfc` Share refinement obligations across backends
-  - CT-4: The shared obligation path in AOT and other supported backends, with the GPU and `@simd` refusals and the `noraise`/`noalloc` region interactions. Interval and length proofs, and removal of admissions the prover discharges.
-
-- [ ] `plan-2df928f15c1de4879f` CT-5: Syntax, as a followup to the working feature
-  - CT-5: Syntax, as a followup to the working feature. The alias refinement clause, read by `predicate.build` into the same nodes the combinators produce -- new grammar, since today the alias statement ends at its type and `satisfies` after it is reported as "expression is not a statement". Then the lambda argument form, which needs type-position argument lists to accept expression arguments and not only scalar literals; it is refused today as "type expected; found `|`". Neither changes semantics, which is why they come after the representation rather than before it. Note the admission operator needs none of this: `types.admit` works by ordinary inference today.
-
-- [ ] `plan-a9fdc42003f7858603` Specify whole-value PEG refinement
-  - CT-6: Whole-value PEG validation as its own construct: grammar identity, constant validation, runtime materialization, target capability reporting, and pattern tooling.
-
-- [ ] `plan-670e233bb54a6bc4d2` CT-7: Constrained scalar const domains, language and reference examples, and cross-tier validation.
-  - CT-7: Constrained scalar const domains, language and reference examples, and cross-tier validation.
+- [ ] `refinement-independent-paths` Advance scalar and PEG refinements (**PARALLEL**)
+  - [ ] `scalar-refinement-delivery` Extend checked scalar refinement
+    - [ ] `plan-28b5748218844b3034` CT-3: Record and collection stores, derive-generated decoders as the one
+      - CT-3: Record and collection stores, derive-generated decoders as the one authorized inserter, untrusted reads, higher-order calls, cross-module functions, and conservative escape handling. Until then, reject those refined positions when their guarantees cannot be maintained.
+    - [ ] `plan-fe86cf7d4aaa794cfc` Share refinement obligations across backends
+      - CT-4: The shared obligation path in AOT and other supported backends, with the GPU and `@simd` refusals and the `noraise`/`noalloc` region interactions. Interval and length proofs, and removal of admissions the prover discharges.
+    - [ ] `scalar-refinement-frontends` Add scalar syntax and const-domain support (**PARALLEL**)
+      - [ ] `plan-2df928f15c1de4879f` CT-5: Syntax, as a followup to the working feature
+        - CT-5: Syntax, as a followup to the working feature. The alias refinement clause, read by `predicate.build` into the same nodes the combinators produce -- new grammar, since today the alias statement ends at its type and `satisfies` after it is reported as "expression is not a statement". Then the lambda argument form, which needs type-position argument lists to accept expression arguments and not only scalar literals; it is refused today as "type expected; found `|`". Neither changes semantics, which is why they come after the representation rather than before it. Note the admission operator needs none of this: `types.admit` works by ordinary inference today.
+      - [ ] `plan-670e233bb54a6bc4d2` CT-7: Constrained scalar const domains, language and reference examples, and cross-tier validation.
+        - CT-7: Constrained scalar const domains, language and reference examples, and cross-tier validation.
+  - [ ] `plan-a9fdc42003f7858603` Specify whole-value PEG refinement
+    - CT-6: Whole-value PEG validation as its own construct: grammar identity, constant validation, runtime materialization, target capability reporting, and pattern tooling.
 
 ## Completed work
 

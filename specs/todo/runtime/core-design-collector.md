@@ -282,32 +282,28 @@ This review adds no managed-result implementation or native acceptance.
 
 ## Tasks
 
-- [ ] `plan-828a785b1091ac009b` Add checked writes, Header uint8/uint32 loads/stores and their exact loaded representation
-  - Add checked writes, Header uint8/uint32 loads/stores and their exact loaded representation. Derive layout/width/sign from checked Nupp types; the uint64 raw-local proof does not close these forms.
-
-- [ ] `plan-9fa91d61308a0a9cf2` Preserve typed pointer results across lowering
-  - Carry pointer-result INTERNAL signatures, retaining checked pointee and nullability contracts through source, graph and owned sink. A machine pointer class alone must not authorize dereferencing a different physical type.
-
-- [ ] `plan-b58507b1687095e20c` Define final-core allocation/safepoint effects and root publication/recovery
-  - Define final-core allocation/safepoint effects and root publication/recovery against actual State/Frame owners before calling allocating collector services. Nonallocating INTERNAL leaf proofs do not establish managed-call safety. The existing VM recovery helper contract is not authority for a new core tuple; preserve frame ownership verification instead of bypassing it.
-
-- [ ] `plan-77ca4a9d65d9a856a6` Validate page mapping and collector backing growth
-  - Bind only map/unmap/page-size through checked Nupp bridge adapters; test the current bridge and collector backing path. Existing allocator and gray/root backing growth need real nullable/failure paths. Audit `pageRound` and `wordsGrow` overflow and failure atomicity before publication.
-
-- [ ] `plan-77f6470be00e1b7edc` Bind closure function identity to retained, traced code/image ownership.
-  - Bind closure function identity to retained, traced code/image ownership.
-
-- [ ] `plan-65e4f8551f46e2d4af` Add one checked project session for the native linked unit before imported borrowed calls
-  - Add one checked project session for the native linked unit before imported borrowed calls. Current front.checked reparses modules in separate environments; use project.incremental.checkFile results/exports instead. Bind each call's exported member definition to exports.valueDefs and the exact extracted owner; matching module/member names or nominal keys do not establish identity.
-
-- [ ] `plan-0465782f1fad58c23c` Share one validated physical target context among linked physical leaf graphs
-  - Share one validated physical target context among linked physical leaf graphs. Keep physical.same strict; target names/fingerprints alone grant no source or borrow authority. Handler/managed admission remains separately gated.
-
-- [ ] `plan-0b98e2649ecc4ea506` Prove unchanged wordAt/setWordAt through a closed checked caller in normal
-  - Prove unchanged wordAt/setWordAt through a closed checked caller in normal and forced-spill modes, keeping raw unsafe access separate from borrowed access.
-
-- [ ] `plan-b6f67fca3d6e47cc53` Extend permissions to borrowed pointer fields at the checked collector call boundaries
-  - Extend permissions to borrowed pointer fields at the checked collector call boundaries
+- [ ] `collector-independent-boundaries` Verify independent collector boundaries (**PARALLEL**)
+  - [ ] `collector-typed-ops` Cover typed header and pointer operations
+    - [ ] `plan-828a785b1091ac009b` Add checked writes, Header uint8/uint32 loads/stores and their exact loaded representation
+      - Add checked writes, Header uint8/uint32 loads/stores and their exact loaded representation. Derive layout/width/sign from checked Nupp types; the uint64 raw-local proof does not close these forms.
+    - [ ] `plan-9fa91d61308a0a9cf2` Preserve typed pointer results across lowering
+      - Carry pointer-result INTERNAL signatures, retaining checked pointee and nullability contracts through source, graph and owned sink. A machine pointer class alone must not authorize dereferencing a different physical type.
+  - [ ] `collector-root-ownership` Check safepoint roots and closure code ownership
+    - [ ] `plan-b58507b1687095e20c` Define final-core allocation/safepoint effects and root publication/recovery
+      - Define final-core allocation/safepoint effects and root publication/recovery against actual State/Frame owners before calling allocating collector services. Nonallocating INTERNAL leaf proofs do not establish managed-call safety. The existing VM recovery helper contract is not authority for a new core tuple; preserve frame ownership verification instead of bypassing it.
+    - [ ] `plan-77f6470be00e1b7edc` Bind closure function identity to retained, traced code/image ownership.
+      - Bind closure function identity to retained, traced code/image ownership.
+  - [ ] `plan-77ca4a9d65d9a856a6` Validate page mapping and collector backing growth
+    - Bind only map/unmap/page-size through checked Nupp bridge adapters; test the current bridge and collector backing path. Existing allocator and gray/root backing growth need real nullable/failure paths. Audit `pageRound` and `wordsGrow` overflow and failure atomicity before publication.
+  - [ ] `collector-linked-borrows` Verify linked borrowed collector operations
+    - [ ] `plan-65e4f8551f46e2d4af` Add one checked project session for the native linked unit before imported borrowed calls
+      - Add one checked project session for the native linked unit before imported borrowed calls. Current front.checked reparses modules in separate environments; use project.incremental.checkFile results/exports instead. Bind each call's exported member definition to exports.valueDefs and the exact extracted owner; matching module/member names or nominal keys do not establish identity.
+    - [ ] `plan-0465782f1fad58c23c` Share one validated physical target context among linked physical leaf graphs
+      - Share one validated physical target context among linked physical leaf graphs. Keep physical.same strict; target names/fingerprints alone grant no source or borrow authority. Handler/managed admission remains separately gated.
+    - [ ] `plan-0b98e2649ecc4ea506` Prove unchanged wordAt/setWordAt through a closed checked caller in normal
+      - Prove unchanged wordAt/setWordAt through a closed checked caller in normal and forced-spill modes, keeping raw unsafe access separate from borrowed access.
+    - [ ] `plan-b6f67fca3d6e47cc53` Extend permissions to borrowed pointer fields at the checked collector call boundaries
+      - Extend permissions to borrowed pointer fields at the checked collector call boundaries
 
 ## Completed work
 
