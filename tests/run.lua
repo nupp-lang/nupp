@@ -2449,9 +2449,9 @@ end
 -- expect nothing of each other, so the split is only a matter of handing each lane a
 -- list of names and adding up what comes back.
 --
--- It stays serial for a single named suite, for `--jobs=1`, inside a shard, and while
--- coverage is collected -- the shards would race each other for the one counter file
--- that `NUPP_COVERAGE_FILE` names.
+-- A single named suite stays serial by default. A lane or an explicit worker
+-- count can split it when case timings are available. Coverage runs in one
+-- process because every shard would write the same `NUPP_COVERAGE_FILE`.
 
 --- How many workers to make by default: one per processor.
 ---
@@ -3417,12 +3417,33 @@ local function isolatedAmongOthers()
     return false
 end
 
+local function measuredSingleSuiteWorkers()
+    if #suites ~= 1 or jobs == 1 or (jobs == nil and lane == nil) then
+        return nil
+    end
+    local cases = recordedCaseTimings(suites[1].name)
+    local first = next(cases)
+    if first == nil or next(cases, first) == nil then
+        return nil
+    end
+    local workers = jobs or defaultJobs()
+
+    return workers > 1 and workers or nil
+end
+
+local singleSuiteWorkers = #shard == 0
+    and chosenCaseCount == 0
+    and not coverage
+    and not audit
+    and measuredSingleSuiteWorkers()
+    or nil
 if #shard == 0
     and #suites > 0
     and chosenCaseCount == 0
     and (
         (workerHost and not processIsolated(only and byName[only]))
         or (#chosen ~= 1 and #suites > 1 and (jobs ~= 1 or isolatedAmongOthers()))
+        or singleSuiteWorkers ~= nil
     )
     and not coverage
     and not audit
@@ -3793,17 +3814,18 @@ then
         -- Prepare a dynamically-fed queue for either Nupp worker states or process
         -- workers. Starting and collecting are separate so the shell queue can join
         -- the end of the Nupp queue without involving process-global suites.
-        local function prepareQueue(list, isolated, count, executionLane, order, prediction, workerLimit)
+        local workerCount = singleSuiteWorkers or jobs or defaultJobs()
+
+        local function prepareQueue(list, isolated, executionLane)
             if #list == 0 then
                 return nil
             end
-            if not order then
-                order, prediction = planWork(list, count, recordedTimings())
-            end
+            local count = singleSuiteWorkers or math.min(workerCount, #list)
+            local order, prediction = planWork(list, count, recordedTimings())
             -- The plan starts from suite concurrency, then may split a heavy suite
             -- into several runnable pieces. Those pieces are real parallel work, so
             -- the worker pool is capped by the plan rather than by the suite count.
-            local runnable = math.min(workerLimit or count, #order)
+            local runnable = math.min(workerCount, #order)
             prediction.lanes = runnable
             prediction.floor = math.max(
                 runnable > 0 and prediction.planned / runnable or prediction.planned,
@@ -3876,34 +3898,9 @@ then
             end
         end
 
-        local workerCount = jobs or defaultJobs()
-        local isolatedQueue = prepareQueue(
-            alone,
-            true,
-            math.min(workerCount, #alone),
-            "isolated",
-            nil,
-            nil,
-            workerCount
-        )
-        local sharedQueue = prepareQueue(
-            shareable,
-            false,
-            math.min(workerCount, #shareable),
-            "shared",
-            nil,
-            nil,
-            workerCount
-        )
-        local shellQueue = prepareQueue(
-            shelling,
-            true,
-            math.min(workerCount, #shelling),
-            "shell",
-            nil,
-            nil,
-            workerCount
-        )
+        local isolatedQueue = prepareQueue(alone, true, "isolated")
+        local sharedQueue = prepareQueue(shareable, false, "shared")
+        local shellQueue = prepareQueue(shelling, true, "shell")
         if isolatedQueue then
             beginPhase(("%d isolated suites across %d process workers"):format(#alone, #isolatedQueue.lanes))
         elseif sharedQueue then

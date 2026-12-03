@@ -1264,6 +1264,36 @@ return M
     os.execute("rm -rf " .. string.format("%q", dir))
 end
 
+function M.oneMeasuredIsolatedSuiteFillsItsWorkers()
+    local dir = copiedRunner()
+    write(
+        dir .. "/tests/bundletest.lua",
+        [[
+return {alpha = function() end, beta = function() end, gamma = function() end, delta = function() end}
+]]
+    )
+    write(
+        dir .. "/build/.nupp-test-times.json",
+        [[
+{"suites":{"bundletest":4000},"cases":{"bundletest":{"alpha":1000,"beta":1000,"gamma":1000,"delta":1000}}}
+]]
+    )
+
+    local parallel = decode(runJson(dir, "bundletest --lane=isolated --jobs=4 --json"))
+    test.eq(#parallel.shards, 4, "the four cases can run on four process workers")
+    test.eq(parallel.passed, 4)
+    local seen = {}
+    for _, record in ipairs(parallel.tests) do
+        test.eq(seen[record.id], nil, "each case ran once")
+        seen[record.id] = true
+    end
+
+    local serial = decode(runJson(dir, "bundletest --lane=isolated --jobs=1 --json"))
+    test.eq(#serial.shards, 0, "one job stays serial")
+    test.eq(serial.passed, 4)
+    os.execute("rm -rf " .. string.format("%q", dir))
+end
+
 function M.runnerColorsOnlyWhenAskedDownAPipe()
     local dir = twoSuites()
     local colored = run(dir, "onecasetest --jobs=1 --timings=0 --color=always")
@@ -2096,15 +2126,15 @@ function M.runtimeRequirementsHoldBackWhatTheEngineCannotRun()
     write(
         dir .. "/tests/mixedtest.lua",
         'return {vmcase = function() error("a held-back case ran") end, '
-            .. 'corecase = function() error("a held-back case ran") end, plain = function() end}\n'
+        .. 'corecase = function() error("a held-back case ran") end, plain = function() end}\n'
     )
     write(
         dir .. "/tests/groups.lua",
         "return {}, {scopes = {vmonlytest = 'unit', coreonlytest = 'unit', mixedtest = 'unit'}, runtimes = {"
-            .. "vmonlytest = {runtime = 'vm', reason = 'vm reason'}, "
-            .. "coreonlytest = {runtime = 'core', reason = 'core reason'}, "
-            .. "['mixedtest/vmcase'] = {runtime = 'vm', reason = 'vm case'}, "
-            .. "['mixedtest/corecase'] = {runtime = 'core', reason = 'core case'}}}\n"
+        .. "vmonlytest = {runtime = 'vm', reason = 'vm reason'}, "
+        .. "coreonlytest = {runtime = 'core', reason = 'core reason'}, "
+        .. "['mixedtest/vmcase'] = {runtime = 'vm', reason = 'vm case'}, "
+        .. "['mixedtest/corecase'] = {runtime = 'core', reason = 'core case'}}}\n"
     )
     local json = require("testjson")
     local report = json.decode(runJson(dir, "--jobs=1 --fresh --json"))
@@ -2127,7 +2157,7 @@ function M.runtimeRequirementsHoldBackWhatTheEngineCannotRun()
     write(
         dir .. "/tests/groups.lua",
         "return {}, {scopes = {vmonlytest = 'unit', coreonlytest = 'unit', mixedtest = 'unit'}, runtimes = {"
-            .. "gonetest = {runtime = 'vm', reason = 'stale'}}}\n"
+        .. "gonetest = {runtime = 'vm', reason = 'stale'}}}\n"
     )
     test.matches(run(dir, "--list-suites"), "gonetest, which names no suite")
     os.execute(("rm -rf %q"):format(dir))
