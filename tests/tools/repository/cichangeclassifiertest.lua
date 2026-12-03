@@ -306,10 +306,22 @@ function M.theCoreLegsRunOnlyOnMacosWhenTheCoreIsSelected()
             local legs = coreLegs(platform, false, true)
             test(#legs > 0, "a core change should add the core legs")
             test.eq(#coreLegs(platform, true, false), #legs)
-            for index, leg in ipairs(legs) do
-                test.eq(leg.shard, index)
-                test.eq(leg.shards, #legs)
+            local groups = {
+                ["--group catalog"] = {},
+                ["--group compiler --mode normal"] = {},
+                ["--group compiler --mode spill"] = {}
+            }
+            for _, leg in ipairs(legs) do
+                local group = assert(groups[leg.select], "unexpected core group: " .. leg.select)
+                group[#group + 1] = leg
+                test.eq(leg.shard, #group)
                 test.eq(leg.target, "aarch64-apple-darwin")
+            end
+            for select, group in pairs(groups) do
+                test(#group > 0, "missing core group: " .. select)
+                for _, leg in ipairs(group) do
+                    test.eq(leg.shards, #group)
+                end
             end
         else
             test.eq(#coreLegs(platform, true, true), 0)
