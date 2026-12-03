@@ -60,19 +60,14 @@ local function admits(owner: any, spec: any, domains: any, value: any): boolean
     return false
 end
 
--- Workers resolve this address through the program namespace. A source
--- module can register its records before a program has loaded the codec.
-local function publish(owner: any, spec: any, namespace: function(): any): nil
+-- A source module can register its records before the codec loads.
+local function publish(owner: any, spec: any): nil
     if spec.workerModule == nil then
         return
     end
-    local space = namespace()
-    local registry: any = rawget(space, "__workerRecords")
-    if type(registry) ~= "table" then
-        registry = setmetatable({}, {__mode = "k"})
-        rawset(space, "__workerRecords", registry)
-    end
-    registry[owner] = (spec.workerModule as string) .. "\0" .. (spec.workerPath as string)
+    require(
+        "nupp.runtime.provider.corenamespace"
+    ).publishWorkerRecord(owner, (spec.workerModule as string) .. "\0" .. (spec.workerPath as string))
 end
 
 -- Gives `owner` the kinds of its typed fields, which the core's table store
@@ -111,7 +106,7 @@ export function create(owner: any, spec: any): any
     end
 
     require("nupp.runtime.provider.corereflection").attach(owner, spec, namespace)
-    publish(owner, spec, namespace)
+    publish(owner, spec)
     typeFields(owner, spec)
 
     local function construct(_: any, ...: any): any

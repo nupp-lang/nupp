@@ -6,7 +6,18 @@ module nupp.runtime.provider.corenamespace
 -- members reach (`__reflect`, `__derive`), on a table of this module's own.
 local namespace: any = {}
 
+-- Worker addresses belong to the record declaration and its program.
+local workerRecords = setmetatable({}, {__mode = "k"}) as {[any]: string}
+
 -- The program's namespace table.
 export function get(): any
     return namespace
+end
+
+export function publishWorkerRecord(owner: any, address: string): nil
+    workerRecords[owner] = address
+end
+
+export function workerRecordAddress(owner: any): string?
+    return workerRecords[owner]
 end

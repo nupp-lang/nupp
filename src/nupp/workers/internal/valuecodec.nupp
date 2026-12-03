@@ -55,22 +55,18 @@ export type TransferState = {
     attachments: Attachments?
 }
 
--- The addresses record factories published here (`publishrecord`), by
--- declaration table, weakly so a released module releases its records.
-local published = setmetatable({}, {__mode = "k"}) as {[any]: string}
-
 --- Publishes `address`, the declaring module and the record's path among its
 --- exports, as the address of record declaration `metatable`: the core's
 --- record factory does, for the exported records of a program that starts
 --- workers.
 export function publishrecord(metatable: any, address: string): nil
-    published[metatable] = address
+    require("nupp.runtime.provider.corenamespace").publishWorkerRecord(metatable, address)
 end
 
 --- The stable address published for an exported record table: by its
 --- factory, or by code generation on `_G.nupp.__workerRecords`.
 local function recordAddress(metatable: any): string?
-    local found = published[metatable]
+    local found = require("nupp.runtime.provider.corenamespace").workerRecordAddress(metatable)
     if found ~= nil then
         return found
     end
