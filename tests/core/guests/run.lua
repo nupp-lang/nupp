@@ -676,6 +676,8 @@ local SETUP = {
     compilerbuild = (
         "d=$(mktemp -d '%s/build.XXXXXX') && cd \"$d\" && export NUPP_COMPILER_ROOT='%s'; "
     ):format(OUT, ROOT),
+    -- The nested apps use the generated-C runtime exported by bin/nupp.
+    -- The plain bridge used to run the fixture cannot load their bundles.
     compilercomptime = (
         "d=$(mktemp -d '%s/comptime.XXXXXX') && cd \"$d\" && export NUPP_COMPILER_ROOT='%s'; "
     ):format(OUT, ROOT),
@@ -1777,16 +1779,6 @@ local function main()
         end
     end
 
-    local function setupFor(name)
-        local setup = SETUP[name] or ""
-        if name == "compilercomptime" or name == "compilerderive" then
-            -- The nested build packages the same bridge running this guest.
-            setup = setup .. "export NUPP_CORE_RUNTIME=" .. quote(bridge) .. "; "
-        end
-
-        return setup
-    end
-
     if not EMIT_ONLY then
         for _, case in ipairs(selectedCases) do
             if case[1] == "cataloghttpcurl" then
@@ -1838,8 +1830,8 @@ local function main()
         local arguments = ARGUMENTS[label:match("^(%w+)")]
         defer(
             phase,
-            setupFor(
-                label:match("^(%w+)")
+            (
+                SETUP[label:match("^(%w+)")] or ""
             ) .. (
                 environment or GUEST_ENV
             ) .. (
@@ -1865,8 +1857,8 @@ local function main()
         if QUICK or HEAVY[label:match("^(%w+)")] then
             return
         end
-        local env = setupFor(
-            label:match("^(%w+)")
+        local env = (
+            SETUP[label:match("^(%w+)")] or ""
         ) .. GUEST_ENV .. (
             "CORE_TEST_BUNDLE=%s CORE_TEST_INPUT=%s CORE_TEST_HIGH_WATER=%d "
         ):format(quote(bundle), quote(input), highWater)
@@ -2053,8 +2045,8 @@ local function main()
                     write(output, sentinel)
                     defer(
                         "bridge raise",
-                        setupFor(
-                            name
+                        (
+                            SETUP[name] or ""
                         ) .. GUEST_ENV .. (
                             "%s %s %s %s %s"
                         ):format(quote(bridge), quote(bundle), quote(run[2]), quote(output), raise[1]),
@@ -2086,8 +2078,8 @@ local function main()
                     write(output, sentinel)
                     defer(
                         "bridge exit",
-                        setupFor(
-                            name
+                        (
+                            SETUP[name] or ""
                         ) .. GUEST_ENV .. (
                             "%s %s %s %s"
                         ):format(
