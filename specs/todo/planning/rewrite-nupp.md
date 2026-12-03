@@ -20,8 +20,9 @@ The [native runtime plan](../runtime/nupp-native-runtime/nupp-native-runtime.md#
 records the accepted scope and the current architecture.
 [Required CI](https://github.com/nupp-lang/nupp/actions/runs/47197511688)
 passed on core-dev at b0b437c80. At the reviewed revision, Nupp main still
-contains the Rust workspace. The full hosted macOS catalog and promotion
-to main remain open. SIMD operations stay explicit in the source.
+contains the Rust workspace. Run the repaired hosted macOS catalog while
+preparing the promotion candidate. Both results inform the owner's
+promotion decision. SIMD operations stay explicit in the source.
 
 ### How the member plans fit together
 
@@ -48,7 +49,14 @@ to main remain open. SIMD operations stay explicit in the source.
 ## Tasks
 
 - [ ] `rewrite-nupp-rollout` Advance the release and runtime follow-ups (**PARALLEL**)
-  - [ ] `core-main-promotion` Promote the accepted native core to Nupp main (**MANUAL**)
-    - Reconcile changes specific to the current main and core-dev branches and validate the actual promotion candidate.
-    - Record the approved revision, required CI and native bootstrap evidence before advancing Nupp main.
+  - [ ] `core-main-delivery` Validate and promote the native core
+    - [ ] `core-main-readiness` Collect promotion evidence (**PARALLEL**)
+      - [ ] `macos-hosted-catalog-followup` Complete the repaired hosted macOS catalog
+        - Run every configured catalog and compiler-workload shard on one exact source revision, including normal and spill coverage. Resolve failures and timeouts and retain the expected-case inventory.
+        - Publish the workflow run, covered revision, shard durations and cache reuse. See the [CI measurements](../testing/ci-reliability-and-speed.md#native-core-ci-follow-up).
+      - [ ] `core-main-candidate` Prepare and validate the native core promotion candidate
+        - Reconcile current main and core-dev in a candidate revision. Record its SHA, required CI and native bootstrap evidence.
+    - [ ] `core-main-promotion` Promote the accepted native core to Nupp main (**MANUAL**)
+      - Review both results. If the candidate changes inputs covered by the catalog receipt, rerun the affected shards on the candidate before promotion.
+      - Record the approved candidate and advance Nupp main to that revision.
   - [ ] `rewrite-nupp-runtime` Deliver the remaining [native runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md) work

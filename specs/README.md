@@ -1,8 +1,15 @@
 # Nupp specs
 
-Start with [the native core rollout](todo/planning/rewrite-nupp.md).
-The [accepted native core landing](done/runtime/native-core-landing.md)
-records the tested revision and release evidence.
+Start with the [native core rollout](todo/planning/rewrite-nupp.md#tasks).
+Run the hosted macOS catalog and prepare the promotion candidate in
+parallel. Both feed the owner's decision to promote to `main`. The
+[accepted core-dev landing](done/runtime/native-core-landing.md) records
+the earlier flip and its evidence.
+
+Start the [compiler build baseline](todo/compiler/shared-incremental-compiler.md#tasks)
+alongside rollout work. [CI cost measurements](todo/testing/ci-reliability-and-speed.md#tasks)
+can also proceed independently. The [derived native tier](todo/compiler/derived-native-tier.md)
+is a standalone experiment.
 
 - [Todo](todo/) contains active specifications by category.
 - [Done](done/) contains specifications whose task checklists are complete.

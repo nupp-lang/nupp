@@ -40,15 +40,13 @@ The four earlier hosted macOS catalog jobs hit their 330-minute limit.
 The follow-up splits the catalog and compiler workloads, emits progress
 per case, and prepares compiled kernels once for reuse across shards.
 The same 72-case shard passed locally in 40m11s cold and 20m23s when a
-fresh checkout restored the kernel cache. The full repaired hosted
-catalog and the multi-run p95 targets remain open.
+fresh checkout restored the kernel cache. The [rollout spec](../planning/rewrite-nupp.md#tasks)
+owns the full hosted run. The measurements below track general CI costs
+and feedback times.
 
 ## Tasks
 
 - [ ] `ci-independent-followups` Advance independent CI reliability work (**PARALLEL**)
-  - [ ] `macos-hosted-catalog-followup` Complete the repaired hosted macOS catalog
-    - Use one exact current source revision and run every configured catalog and compiler-workload shard, keeping normal and spill coverage.
-    - Record job durations, cache reuse and any diagnosed failure or timeout. Publish the run and the selected inventory.
   - [ ] `ci-platform-cost-and-deadlines` Measure platform costs and tune healthy deadlines
     - [ ] `ci-independent-measurements` Measure platform baselines, cache, latency and resource costs (**PARALLEL**)
       - [ ] `plan-57dd69507bf878ce27` Measure native CI baselines by platform
