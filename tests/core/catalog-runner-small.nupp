@@ -35,7 +35,7 @@ do
 end
 
 do
-    local name = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/runner-small.txt"
+    local name = os.tmpname()
     local out = assert(io.open(name, "w"))
     out:write("abcdef")
     out:close()

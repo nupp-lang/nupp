@@ -136,7 +136,7 @@ local UNITS = {
                 {"growth", {0, 4096}, 0},
                 {"growth", {0, 5000}, 0},
                 {"arrayGrowth", {0}, 0},
-                {"terminalGuard", {0}, 0}
+                {"terminalGuard", {0}, 0, refusal = "ok\nnupp-core: guest backing retained after cleanup refusal\n"}
             }
         end
     },
@@ -1485,6 +1485,7 @@ do
         "src/nupp/compiler/vm/lower.nupp",
         "src/nupp/compiler/vm/nativegraph.nupp",
         "src/nupp/compiler/vm/functiongraph.nupp",
+        "src/nupp/compiler/vm/coregraphexecutable.nupp",
         "src/nupp/compiler/check/init.nupp",
         "src/nupp/compiler/s0/select.nupp",
         "src/nupp/runtime/vm/intrinsics.d.nupp"
@@ -1493,13 +1494,9 @@ do
             problems[#problems + 1] = path .. " is no input"
         end
     end
-    for _, path in ipairs({
-        "src/nupp/compiler/vm/taggedprofile.nupp",
-        "src/nupp/compiler/vm/coregraphexecutable.nupp"
-    }) do
-        if covered[path] then
-            problems[#problems + 1] = path .. " is an input"
-        end
+    local guestProfile = "src/nupp/compiler/vm/taggedprofile.nupp"
+    if covered[guestProfile] then
+        problems[#problems + 1] = guestProfile .. " is an input"
     end
 
     local function edited(target)
@@ -1664,14 +1661,26 @@ for _, unit in ipairs(UNITS) do
                     values[#values + 1] = value
                 end
                 write(input, words(values))
-                os.remove(output)
+                local sentinel = "refused unit left output unchanged"
+                if case.refusal then
+                    write(output, sentinel)
+                else
+                    os.remove(output)
+                end
                 local stdin = case[4] and " < " .. quote(case[4]) or ""
                 local status, text = shell(
                     run[3] .. ("%s %s %s %s%s"):format(quote(run[1]), quote(run[2]), quote(input), quote(output), stdin)
                 )
                 local bytes = read(output)
                 local label = ("%s %s %s %s(%s)"):format(unit.name, mode, run[4], case[1], table.concat(case[2], ", "))
-                if status ~= 0 or not bytes or #bytes ~= 16 then
+                if case.refusal then
+                    if status == 1 and text == case.refusal and bytes == sentinel then
+                        passed = passed + 1
+                    else
+                        failures = failures + 1
+                        print("FAIL " .. label .. ": expected refusal with unchanged output: " .. text)
+                    end
+                elseif status ~= 0 or not bytes or #bytes ~= 16 then
                     failures = failures + 1
                     print("FAIL " .. label .. ": bridge " .. tostring(status) .. " " .. text)
                 else
