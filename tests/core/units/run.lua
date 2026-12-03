@@ -1269,78 +1269,49 @@ UNITS[#UNITS + 1] = {
     end
 }
 
--- The workloads whose heap traces the replay checks, recorded once from the
--- Rust heap by the VM that runs them, as tests/nativeheaptest.lua records them.
+-- The frozen traces recorded from the reference heap.
 local WORKLOADS = {"fib", "loops", "tables", "strings", "records", "closures"}
-
-local function vmPackage()
-    local runtime = os.getenv("NUPP_VM_BINARY") or ""
-    local image = os.getenv("NUPP_VM_CLI_IMAGE") or ""
-    if runtime ~= "" or image ~= "" then
-        assert(runtime ~= "" and image ~= "", "heap replay requires both NUPP_VM_BINARY and NUPP_VM_CLI_IMAGE")
-        return runtime, image
-    end
-    local generation = read(ROOT .. "/.nupp/vm-cli/current"):gsub("%s+$", "")
-    local package = ROOT .. "/.nupp/vm-cli/" .. generation
-
-    return package .. "/runtime", package .. "/compiler.image"
+local TRACE_INPUTS = {}
+for _, name in ipairs(WORKLOADS) do
+    TRACE_INPUTS[#TRACE_INPUTS + 1] = "tests/fixtures/nativeheap/traces/" .. name .. ".trace.gz"
 end
 
--- The trace of workload `name`, recorded the first time it is asked for.
-function workloadTrace(name)
-    local traces = BUILD .. "/traces"
-    local trace = traces .. "/" .. name .. ".trace"
-    if read(trace) then
-        return trace
+local replayCases
+
+local function replayInputs()
+    if replayCases then
+        return replayCases
     end
-    local project = BUILD .. "/workloads"
-    os.execute("mkdir -p " .. quote(project .. "/src/wl") .. " " .. quote(traces))
-    write(project .. "/nupp.lua", 'return {name = "wl", include = {"src"}}\n')
-    for _, workload in ipairs(WORKLOADS) do
-        write(
-            project .. "/src/wl/" .. workload .. ".nupp",
-            assert(read(FIXTURES .. "/workloads/" .. workload .. ".nupp"))
+    local traces = BUILD .. "/replay-traces"
+    local created, problem = shell("mkdir -p " .. quote(traces))
+    assert(created == 0, "cannot prepare replay inputs: " .. problem)
+    -- No input is the magic word missing.
+    local cases = {{"replayTrace", {}, -2, "/dev/null"}}
+    for index, name in ipairs(WORKLOADS) do
+        local trace = traces .. "/" .. name .. ".trace"
+        local unpacked, output = shell(
+            ("{ gzip -dc %s > %s; }"):format(quote(ROOT .. "/" .. TRACE_INPUTS[index]), quote(trace))
         )
+        assert(unpacked == 0, "unpacking " .. name .. ": " .. output)
+        cases[#cases + 1] = {"replayTrace", {}, 0, trace}
     end
-    local runtime, compiler = vmPackage()
-    local image = project .. "/" .. name .. ".image"
-    local status, output = shell(
-        (
-            "%s run %s nupp.tools.vm.project emit %s wl.%s '' --output %s"
-        ):format(quote(runtime), quote(compiler), quote(project), name, quote(image))
-    )
-    assert(status == 0, "emitting " .. name .. ": " .. output)
-    local recorded = BUILD .. "/trace-" .. name
-    os.execute("rm -rf " .. quote(recorded) .. " && mkdir -p " .. quote(recorded))
-    status, output = shell(
-        ("NO_AOT=1 NUPP_HEAP_TRACE=%s %s run %s wl.%s main"):format(quote(recorded), quote(runtime), quote(image), name)
-    )
-    assert(status == 0, "running " .. name .. ": " .. output)
-    local _, listing = shell("ls " .. quote(recorded))
-    local file = assert(listing:match("([^\n]+)"), "no trace recorded for " .. name)
-    os.execute("mv " .. quote(recorded .. "/" .. file) .. " " .. quote(trace))
+    replayCases = cases
 
-    return trace
+    return cases
 end
 
--- The differential replay (tests/nativeheaptest.lua's): a trace recorded from
--- the Rust heap, on standard input, replayed into the core's collector. A case
--- names its trace as a fourth field; the answer is the disagreements, zero.
-UNITS[#UNITS + 1] = {
+-- The core collector replays each frozen trace from standard input. A case
+-- names its trace as a fourth field and requires zero disagreements.
+UNITS[
+    #UNITS + 1
+] = {
     name = "replay",
     modules = {"replay", "unitentry"},
     paths = {replay = FIXTURES .. "/nupp/core/replay.nupp"},
+    inputs = TRACE_INPUTS,
     include = "tests/fixtures/nativeheap",
     entries = {{"replay", "replayTrace", 0}},
-    cases = function()
-        -- No input is the magic word missing.
-        local cases = {{"replayTrace", {}, -2, "/dev/null"}}
-        for _, name in ipairs(WORKLOADS) do
-            cases[#cases + 1] = {"replayTrace", {}, 0, workloadTrace(name)}
-        end
-
-        return cases
-    end
+    cases = replayInputs
 }
 
 -- `run.lua list` names every unit and its fixture modules, for
@@ -1351,6 +1322,9 @@ if arg[1] == "list" then
         for _, name in ipairs(unit.modules) do
             local path = unit.paths and unit.paths[name] or HERE .. "/nupp/core/" .. name .. ".nupp"
             paths[#paths + 1] = path:sub(1, #ROOT + 1) == ROOT .. "/" and path:sub(#ROOT + 2) or path
+        end
+        for _, path in ipairs(unit.inputs or {}) do
+            paths[#paths + 1] = path
         end
         print(("unit %s %s"):format(unit.name, table.concat(paths, " ")))
     end

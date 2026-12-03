@@ -57,6 +57,8 @@ end
 const INPUT_BYTES: uint64 = 1048576
 const BUFFER_CLASSES: uint64 = 18
 const RUST_DEAD: uint64 = 128
+-- NHT1 record payloads ended with four words after the inline slots.
+const REFERENCE_RECORD_TAIL_BYTES: uint64 = 32
 
 -- ---- input -------------------------------------------------------------------------
 
@@ -252,6 +254,17 @@ local function allocateAgain(r: Replay*, kind: uint64, size: uint64): nil
         if size > heap.HEADER_BYTES then
             inline = size - heap.HEADER_BYTES
         end
+        -- Reference tables and records predate the native backing owners.
+        -- Reserve the current layout before writing any of its fields.
+        local slots: uint64 = 0
+        if kind == heap.KIND_TABLE then
+            inline = native.sizeOf<heap.TableBody>()
+        elseif kind == heap.KIND_RECORD then
+            if inline >= REFERENCE_RECORD_TAIL_BYTES then
+                slots = (inline - REFERENCE_RECORD_TAIL_BYTES) // 8
+            end
+            inline = slots * 8 + native.sizeOf<heap.RecordTail>()
+        end
         local o = heap.allocRaw(h, kind, inline)
         local body = native.address(o as voidptr) + heap.HEADER_BYTES
         if kind == heap.KIND_TABLE then
@@ -266,13 +279,10 @@ local function allocateAgain(r: Replay*, kind: uint64, size: uint64): nil
             t.hashLen = 0
             t.hashOrder = 0
             t.hashRank = 0
+            t.hashOwner = 0
             t.meta = values.NIL
             o.auxPtr = 0
         elseif kind == heap.KIND_RECORD then
-            local slots: uint64 = 0
-            if inline >= native.sizeOf<heap.RecordTail>() then
-                slots = (inline - native.sizeOf<heap.RecordTail>()) // 8
-            end
             o.auxLen = slots
             fillNil(body, slots)
             local tail = native.pointer(body + slots * 8) as heap.RecordTail*
