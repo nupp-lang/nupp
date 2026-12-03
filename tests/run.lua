@@ -1984,11 +1984,11 @@ local function groupedWorker(worker, errors)
     )
 end
 
--- Windows CRT descriptors cannot be named across process boundaries. Its
--- workers report through inherited stderr, which is copied to the crash log
--- while the final JSON keeps its own stdout pipe.
-local function workerErrors(command, errors)
-    if progressFd == nil or package.config:sub(1, 1) == "\\" then
+-- Windows workers report through inherited stderr. An isolated piece also
+-- forwards stderr so the queue worker's watchdog can see its case markers.
+-- Keep the child's own log and its separate report stream in both cases.
+local function workerErrors(command, errors, forward)
+    if forward or progressFd == nil or package.config:sub(1, 1) == "\\" then
         return ("{ { %s; } 2>&1 1>&3 | tee %s >&2; } 3>&1"):format(command, shellQuote(errors))
     end
 
@@ -4327,7 +4327,8 @@ local function runFreshPiece(spec)
     )
     local command = workerErrors(
         ("%s; printf '\n__piece_status__:%%d\n' $nupp_status"):format(groupedWorker(worker, errors)),
-        errors
+        errors,
+        true
     )
     local pipe = io.popen(command, "r")
     if not pipe then
