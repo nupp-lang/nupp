@@ -224,18 +224,14 @@ claimed performance improvements have recorded evidence.
 
 - [ ] `plan-4ab86ef2239bd99359` Inventory table capacities across the supported runtimes
   - T0: Refresh the source inventory and settle backend capacity-unit mappings, existing API ownership, receiver admission, and main/rewrite task assignment.
-
-- [ ] `plan-b2ab168f05b8807bdf` T1: Add fill declarations, shared implementation, documentation, and focused behavior checks
-  - T1: Add fill declarations, shared implementation, documentation, and focused behavior checks. Cover default and explicit ranges, nil clearing, empty ranges, invalid bounds, sparse keys, shared reference values, and raw-entry behavior.
-
-- [ ] `plan-7f41e39485268cc56f` T2: Implement reserve/capacity in supporting runtimes
-  - T2: Implement reserve/capacity in supporting runtimes. Cover independent region requests, rounded growth, already-satisfied requests, clear/refill cycles, overflow/refusal, unchanged entries, and allocation-failure ownership.
-
-- [ ] `plan-5da5e27c840a2342b4` T3: Optimize move/clone only where measurements show useful improvements
-  - T3: Optimize move/clone only where measurements show useful improvements. Cover both overlap directions, self-copy, distinct destinations, holes, metatables, weak entries, and collection stress where supported.
-
+- [ ] `table-operation-implementations` Implement independent table operations (**PARALLEL**)
+  - [ ] `plan-b2ab168f05b8807bdf` T1: Add fill declarations, shared implementation, documentation, and focused behavior checks
+    - T1: Add fill declarations, shared implementation, documentation, and focused behavior checks. Cover default and explicit ranges, nil clearing, empty ranges, invalid bounds, sparse keys, shared reference values, and raw-entry behavior.
+  - [ ] `plan-7f41e39485268cc56f` T2: Implement reserve/capacity in supporting runtimes
+    - T2: Implement reserve/capacity in supporting runtimes. Cover independent region requests, rounded growth, already-satisfied requests, clear/refill cycles, overflow/refusal, unchanged entries, and allocation-failure ownership.
+  - [ ] `plan-5da5e27c840a2342b4` T3: Optimize move/clone only where measurements show useful improvements
+    - T3: Optimize move/clone only where measurements show useful improvements. Cover both overlap directions, self-copy, distinct destinations, holes, metatables, weak entries, and collection stress where supported.
 - [ ] `plan-bd4076f4679685a790` T4: Measure equivalent workloads before and after: repeated fill, range
   - T4: Measure equivalent workloads before and after: repeated fill, range clearing, clear/refill, growing versus reserved construction, overlapping move, copying into a reusable destination, and dense/hash/mixed clones.
-
 - [ ] `plan-293bcf985a28e3d0ed` Integrate the table operations with docs and tests
   - Validate each supported runtime and document the arithmetic, capacity units and unsupported targets.

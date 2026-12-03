@@ -490,120 +490,93 @@ percentage of eliminated allocations across every Nupp program.
 
 - [ ] `plan-330e13137891a2a1e9` Pin an integrated native-core runtime, compiler image, workload inputs, feature settings and source hashes
   - Pin an integrated native-core runtime, compiler image, workload inputs, feature settings and source hashes. Keep the same core in control and candidate; allocation work must not inherit unrelated port speedups.
-
-- [ ] `plan-96d4d6b7b65e283d7a` Use allocation-metrics with NUPP_ALLOCATION_STATS=1 for diagnostic
-  - Use allocation-metrics with NUPP_ALLOCATION_STATS=1 for diagnostic
-
-- [ ] `plan-499e699b620f4bc96a` Add diagnostic allocation-site attribution if the existing kind counts
-  - Add diagnostic allocation-site attribution if the existing kind counts cannot identify candidates: source/function/body/operation identity, mapped consistently across the interpreter and supported compiled tiers. Do not count a failed fast path and its allocating fallback twice.
-
-- [ ] `plan-1ff10a0004fdc79e30` Report allocation candidates and refusal reasons
-  - Produce an analysis report with each candidate's refusal reason: unknown call, retained argument, publication, dynamic field, identity, cleanup, suspension, unsupported join, or other explicit reason.
-
-- [ ] `plan-882be8967dd982d8f4` Profile cold compiler check, parser/checker work, repeated incremental
-  - Profile cold compiler check, parser/checker work, repeated incremental work, six VM workloads and a task/checkpoint workload. Select one real workload and one mechanism fixture for A1 before editing the optimizer.
-
-- [ ] `plan-36754f5cd5b6bd0b85` Admit a fixed, known record shape with scalar fields and fully understood local uses
-  - Admit a fixed, known record shape with scalar fields and fully understood local uses. Initially require a single basic block and no calls, suspension, identity observation, weak references, metatable behavior, foreign exposure, finalization or cleanup obligations while it is live.
-
-- [ ] `plan-8a4aeebc6a7ee53fb4` Track the allocation's definition and aliases through permitted moves; either prove every use or refuse the site
-  - Track the allocation's definition and aliases through permitted moves; either prove every use or refuse the site. A mutable register name alone is not an allocation identity.
-
-- [ ] `plan-07fe723a2d8dcb4262` Replace local record allocation with scalar operations
-  - Replace field stores/loads with scalar definitions/uses and delete the construction when no observable object use remains. Preserve initializer order, exceptions, checks, evaluation count and numeric semantics.
-
-- [ ] `plan-5cec6487b082aa43c5` Use the existing scalar/register representations; do not add a stack-object runtime representation for this first pass
-  - Use the existing scalar/register representations; do not add a stack-object runtime representation for this first pass.
-
-- [ ] `plan-8d37a4eee4d82eb1c9` Run the transformed image on the native core and any affected compiled tier
-  - Run the transformed image on the native core and any affected compiled tier. Confirm that the emitted image itself no longer contains the candidate allocation, rather than relying on native code generation to remove it.
-
-- [ ] `plan-e7a73a911d3a462e71` Extend allocation identities and field values across joins, then loops
-  - Extend allocation identities and field values across joins, then loops. A fresh object on each iteration remains fresh: never merge distinct identities merely because the allocation instruction is the same.
-
-- [ ] `plan-320c810e15b10cb88c` Infer conservative call summaries
-  - Add conservative call summaries for argument retention, returned aliases, field mutation, allocation, reentry, throwing and suspension. Compute recursive summaries to a bounded fixpoint; unresolved cases escape.
-
-- [ ] `plan-0e36473d0ba412395e` Treat returning a value as escape from that callee, not necessarily from the whole optimized caller
-  - Treat returning a value as escape from that callee, not necessarily from the whole optimized caller. Start with resolved callees and small, allocation-removing inlining candidates, with code-size and compile-time limits.
-
-- [ ] `plan-89c5726561a6c5d4e2` Tie summaries to function-body/dependency identities
-  - Tie summaries to function-body/dependency identities. Hot replacement must invalidate assumptions or force an appropriate checked entry; a direct call cannot silently rely on an old callee's nonretention proof.
-
-- [ ] `plan-8fa5ab477f932583c0` Infer, in the checker, whether each function can retain each parameter
-  - Infer, in the checker, whether each function can retain each parameter or its result, without annotations, and store the fact in module interfaces. The interpreter, AOT code and calls across modules then use it, not only inlined JIT code. Non-retaining callbacks such as sort comparators and iterator bodies become frame-allocation candidates. Hot replacement checks that a new body keeps the facts its callers rely on.
-
-- [ ] `plan-5bace75401ae9945f8` Reuse one effects description for analysis and lowering
-  - Reuse one effects description for analysis and lowering. Unknown effects include retention/exposure until proved otherwise; the current coarse allocation/mutation/throw/reentry flags alone do not describe escape.
-
-- [ ] `plan-71fe320820917e50b1` Preserve exact signed/unsigned integers in typed registers through arithmetic and understood calls
-  - Preserve exact signed/unsigned integers in typed registers through arithmetic and understood calls. Box only where an observable generic value is required; preserve overflow, rounding, shifts and signedness.
-
-- [ ] `plan-a6797a6b9ab58bc002` Distinguish immediate NaN-boxed numbers from allocated exact-integer objects
-  - Distinguish immediate NaN-boxed numbers from allocated exact-integer objects. The current `IBox` fast path can already avoid allocation for exactly representable values; deleting that opcode is not automatically a heap-allocation win.
-
-- [ ] `plan-40f12a372e6d960b20` Preserve roots and exact values at interpreter boundaries
-  - Preserve roots and exact values at interpreter boundaries. Initially retain boxing before any boundary the current recovery recipes cannot reconstruct; extend recipes only through A4's protocol.
-
-- [ ] `plan-79a9d6cf1f03f492d8` Represent virtual objects by identity, shape and field values
-  - Represent virtual objects by identity, shape and field values. Insert materialization before publication, unknown/retaining calls, foreign exposure or any unsupported observable use.
-
-- [ ] `plan-936d882707ab8d1dab` Support scalar fields and simple aliases first
-  - Support scalar fields and simple aliases first. Every alias must refer to the same materialized object; allocate once, not once per alias.
-
-- [ ] `plan-e5eed6dc212f79f837` Root all live managed values before any materialization can allocate
-  - Root all live managed values before any materialization can allocate. Root partially built objects across subsequent allocations; publish the completed graph only after required initialization and barriers.
-
-- [ ] `plan-64551feb838962ee65` Add recovery recipes for virtual objects and unboxed values
-  - Add recovery recipes for virtual objects and unboxed values. Check each recipe against the current body, resume point and live-value map.
-
-- [ ] `plan-ed2c0606780dc5f8d6` Materialize before suspension/checkpoint/debugger inspection whenever those interfaces require concrete objects
-  - Materialize before suspension/checkpoint/debugger inspection whenever those interfaces require concrete objects. Preserve pre-operation state on guard failure so fallback cannot replay side effects.
-
-- [ ] `plan-77ce15c64b4d0c991d` Initially refuse nested cycles, weak/finalizable objects and unsupported identity-sensitive uses
-  - Initially refuse nested cycles, weak/finalizable objects and unsupported identity-sensitive uses. Admit them only with explicit identity maps, initialization/rooting order and dedicated tests.
-
-- [ ] `plan-6e72884d7d97fe57c0` Reuse construction storage under unique ownership
-  - Admit a construction when the consumed value is uniquely owned (`takes`, or a local owner with no live alias), has the same layout or a layout the new value fits, and has no observable identity use after the construction begins: no weak references, finalizers, identity keys or cleanup obligations of its own.
-
-- [ ] `plan-5d5942ed44e7a6f0b1` Order the reads: every field of the old value the construction needs is
-  - Order the reads: every field of the old value the construction needs is read before the first field of the new value is written, keeping temporaries where a field feeds a later one. Refuse when the order cannot be established.
-
-- [ ] `plan-fa59b62709758a600f` Share the reuse transformation in the graph across execution tiers
-  - Share the reuse transformation in the graph across execution tiers. The reused object keeps its allocation; no free and allocate pair reaches the collector, and the write barrier rules for the new fields are the ordinary store rules.
-
-- [ ] `plan-754c8d72f2f5a0977c` Operators that build a new value from an owned operand of the same kind
-  - Operators that build a new value from an owned operand of the same kind reuse it too: `a = a | b` on a uniquely owned set that is dead after the operation updates `a` in place ([Set plan](../language/nupp-set.md#design) decision 7), and the same holds for compound assignment. Loops that grow a set, map or other accumulator through such operators then allocate nothing.
-
-- [ ] `plan-a381ac688b8323fbf4` Structs need no new machinery: a struct whose source is consumed is
-  - Structs need no new machinery: a struct whose source is consumed is already updated in place by move semantics (Decision 14 of the native runtime plan); verify the lowering does so.
-
-- [ ] `plan-a4aec93ab8d71acec7` Recursive functional updates (tree insert and delete, list map over an
-  - Recursive functional updates (tree insert and delete, list map over an owned list) are the acceptance workloads, compared with the same algorithm written to mutate in place.
-
-- [ ] `plan-2042cb6671801e2681` Task data stacks. Each task owns a small fixed number of data stacks
-  - Task data stacks. Each task owns a small fixed number of data stacks
-
-- [ ] `plan-205d551db6c89d8ee8` Frame-resident objects. An object proven not to outlive its function
-  - Frame-resident objects. An object proven not to outlive its function
-
-- [ ] `plan-5afde5314d1470e7cf` Ownership regions allocate. A region scope becomes an arena: values
-  - Ownership regions allocate. A region scope becomes an arena: values
-
-- [ ] `plan-36e5c02115390fdee4` Stack assignment like register allocation. Within a function and its
-  - Stack assignment like register allocation. Within a function and its
-
-- [ ] `plan-7040ad3aa6377c999a` One growable value on top, checked at run time. Growing a value whose
-  - One growable value on top, checked at run time. Growing a value whose
-
-- [ ] `plan-b4648061ec07b7f013` Results built at their destination. The Nupp calling convention
-  - Results built at their destination. The Nupp calling convention
-
-- [ ] `plan-7f08630c5bf855f92c` Nested data inline for typed data. A record may end in one growable
-  - Nested data inline for typed data. A record may end in one growable
-
-- [ ] `plan-97f0a548ed3e4201a6` Trace managed references in scoped storage
-  - GC references inside scoped storage are traced through their frame or task data stack's root range; storage holding no managed references is skipped. Checkpoint, cancellation, raises, foreign borrows and cross-worker transfer have explicit ownership behavior for each storage kind. Never individually free an object still registered with the collector.
-
-- [ ] `plan-03e71eac6e1cff6960` Compare scoped and collected execution
-  - Differential runs compare each program with scoped storage on and off, across the interpreter and supported compiled tiers, under GC stress, suspension, cancellation and snapshot restore.
+- [ ] `allocation-diagnostic-paths` Measure allocation causes (**PARALLEL**)
+  - [ ] `allocation-attribution` Keep and refine diagnostic attribution
+    - [ ] `plan-96d4d6b7b65e283d7a` Use allocation-metrics with NUPP_ALLOCATION_STATS=1 for diagnostic
+      - Use allocation-metrics with NUPP_ALLOCATION_STATS=1 for diagnostic
+    - [ ] `plan-499e699b620f4bc96a` Add diagnostic allocation-site attribution if the existing kind counts
+      - Add diagnostic allocation-site attribution if the existing kind counts cannot identify candidates: source/function/body/operation identity, mapped consistently across the interpreter and supported compiled tiers. Do not count a failed fast path and its allocating fallback twice.
+    - [ ] `plan-1ff10a0004fdc79e30` Report allocation candidates and refusal reasons
+      - Produce an analysis report with each candidate's refusal reason: unknown call, retained argument, publication, dynamic field, identity, cleanup, suspension, unsupported join, or other explicit reason.
+  - [ ] `plan-882be8967dd982d8f4` Profile cold compiler check, parser/checker work, repeated incremental
+    - Profile cold compiler check, parser/checker work, repeated incremental work, six VM workloads and a task/checkpoint workload. Select one real workload and one mechanism fixture for A1 before editing the optimizer.
+- [ ] `allocation-core-tracks` Advance independent allocation improvements (**PARALLEL**)
+  - [ ] `allocation-scalar-and-escape` Eliminate local allocations and derive escape facts
+    - [ ] `plan-36754f5cd5b6bd0b85` Admit a fixed, known record shape with scalar fields and fully understood local uses
+      - Admit a fixed, known record shape with scalar fields and fully understood local uses. Initially require a single basic block and no calls, suspension, identity observation, weak references, metatable behavior, foreign exposure, finalization or cleanup obligations while it is live.
+    - [ ] `plan-8a4aeebc6a7ee53fb4` Track the allocation's definition and aliases through permitted moves; either prove every use or refuse the site
+      - Track the allocation's definition and aliases through permitted moves; either prove every use or refuse the site. A mutable register name alone is not an allocation identity.
+    - [ ] `plan-07fe723a2d8dcb4262` Replace local record allocation with scalar operations
+      - Replace field stores/loads with scalar definitions/uses and delete the construction when no observable object use remains. Preserve initializer order, exceptions, checks, evaluation count and numeric semantics.
+    - [ ] `plan-5cec6487b082aa43c5` Use the existing scalar/register representations; do not add a stack-object runtime representation for this first pass
+      - Use the existing scalar/register representations; do not add a stack-object runtime representation for this first pass.
+    - [ ] `plan-8d37a4eee4d82eb1c9` Run the transformed image on the native core and any affected compiled tier
+      - Run the transformed image on the native core and any affected compiled tier. Confirm that the emitted image itself no longer contains the candidate allocation, rather than relying on native code generation to remove it.
+    - [ ] `escape-control-and-calls` Extend local and cross-call escape analysis (**PARALLEL**)
+      - [ ] `plan-e7a73a911d3a462e71` Extend allocation identities and field values across joins, then loops
+        - Extend allocation identities and field values across joins, then loops. A fresh object on each iteration remains fresh: never merge distinct identities merely because the allocation instruction is the same.
+      - [ ] `escape-call-summaries` Establish reusable retention and effect summaries
+        - [ ] `plan-320c810e15b10cb88c` Infer conservative call summaries
+          - Add conservative call summaries for argument retention, returned aliases, field mutation, allocation, reentry, throwing and suspension. Compute recursive summaries to a bounded fixpoint; unresolved cases escape.
+        - [ ] `plan-0e36473d0ba412395e` Treat returning a value as escape from that callee, not necessarily from the whole optimized caller
+          - Treat returning a value as escape from that callee, not necessarily from the whole optimized caller. Start with resolved callees and small, allocation-removing inlining candidates, with code-size and compile-time limits.
+        - [ ] `plan-89c5726561a6c5d4e2` Tie summaries to function-body/dependency identities
+          - Tie summaries to function-body/dependency identities. Hot replacement must invalidate assumptions or force an appropriate checked entry; a direct call cannot silently rely on an old callee's nonretention proof.
+        - [ ] `plan-8fa5ab477f932583c0` Infer, in the checker, whether each function can retain each parameter
+          - Infer, in the checker, whether each function can retain each parameter or its result, without annotations, and store the fact in module interfaces. The interpreter, AOT code and calls across modules then use it, not only inlined JIT code. Non-retaining callbacks such as sort comparators and iterator bodies become frame-allocation candidates. Hot replacement checks that a new body keeps the facts its callers rely on.
+        - [ ] `plan-5bace75401ae9945f8` Reuse one effects description for analysis and lowering
+          - Reuse one effects description for analysis and lowering. Unknown effects include retention/exposure until proved otherwise; the current coarse allocation/mutation/throw/reentry flags alone do not describe escape.
+    - [ ] `escape-recovery-and-storage` Extend recovery and scoped storage (**PARALLEL**)
+      - [ ] `escape-object-materialization` Materialize virtual objects at observable boundaries
+        - [ ] `plan-79a9d6cf1f03f492d8` Represent virtual objects by identity, shape and field values
+          - Represent virtual objects by identity, shape and field values. Insert materialization before publication, unknown/retaining calls, foreign exposure or any unsupported observable use.
+        - [ ] `plan-936d882707ab8d1dab` Support scalar fields and simple aliases first
+          - Support scalar fields and simple aliases first. Every alias must refer to the same materialized object; allocate once, not once per alias.
+        - [ ] `plan-e5eed6dc212f79f837` Root all live managed values before any materialization can allocate
+          - Root all live managed values before any materialization can allocate. Root partially built objects across subsequent allocations; publish the completed graph only after required initialization and barriers.
+        - [ ] `plan-64551feb838962ee65` Add recovery recipes for virtual objects and unboxed values
+          - Add recovery recipes for virtual objects and unboxed values. Check each recipe against the current body, resume point and live-value map.
+        - [ ] `plan-ed2c0606780dc5f8d6` Materialize before suspension/checkpoint/debugger inspection whenever those interfaces require concrete objects
+          - Materialize before suspension/checkpoint/debugger inspection whenever those interfaces require concrete objects. Preserve pre-operation state on guard failure so fallback cannot replay side effects.
+        - [ ] `plan-77ce15c64b4d0c991d` Initially refuse nested cycles, weak/finalizable objects and unsupported identity-sensitive uses
+          - Initially refuse nested cycles, weak/finalizable objects and unsupported identity-sensitive uses. Admit them only with explicit identity maps, initialization/rooting order and dedicated tests.
+      - [ ] `escape-scoped-storage` Implement scoped storage and validate placement
+        - [ ] `plan-2042cb6671801e2681` Task data stacks. Each task owns a small fixed number of data stacks
+          - Task data stacks. Each task owns a small fixed number of data stacks
+        - [ ] `plan-205d551db6c89d8ee8` Frame-resident objects. An object proven not to outlive its function
+          - Frame-resident objects. An object proven not to outlive its function
+        - [ ] `plan-5afde5314d1470e7cf` Ownership regions allocate. A region scope becomes an arena: values
+          - Ownership regions allocate. A region scope becomes an arena: values
+        - [ ] `plan-36e5c02115390fdee4` Stack assignment like register allocation. Within a function and its
+          - Stack assignment like register allocation. Within a function and its
+        - [ ] `plan-7040ad3aa6377c999a` One growable value on top, checked at run time. Growing a value whose
+          - One growable value on top, checked at run time. Growing a value whose
+        - [ ] `plan-b4648061ec07b7f013` Results built at their destination. The Nupp calling convention
+          - Results built at their destination. The Nupp calling convention
+        - [ ] `plan-7f08630c5bf855f92c` Nested data inline for typed data. A record may end in one growable
+          - Nested data inline for typed data. A record may end in one growable
+        - [ ] `plan-97f0a548ed3e4201a6` Trace managed references in scoped storage
+          - GC references inside scoped storage are traced through their frame or task data stack's root range; storage holding no managed references is skipped. Checkpoint, cancellation, raises, foreign borrows and cross-worker transfer have explicit ownership behavior for each storage kind. Never individually free an object still registered with the collector.
+        - [ ] `plan-03e71eac6e1cff6960` Compare scoped and collected execution
+          - Differential runs compare each program with scoped storage on and off, across the interpreter and supported compiled tiers, under GC stress, suspension, cancellation and snapshot restore.
+  - [ ] `allocation-exact-scalars` Keep exact scalar values unboxed
+    - [ ] `plan-71fe320820917e50b1` Preserve exact signed/unsigned integers in typed registers through arithmetic and understood calls
+      - Preserve exact signed/unsigned integers in typed registers through arithmetic and understood calls. Box only where an observable generic value is required; preserve overflow, rounding, shifts and signedness.
+    - [ ] `plan-a6797a6b9ab58bc002` Distinguish immediate NaN-boxed numbers from allocated exact-integer objects
+      - Distinguish immediate NaN-boxed numbers from allocated exact-integer objects. The current `IBox` fast path can already avoid allocation for exactly representable values; deleting that opcode is not automatically a heap-allocation win.
+    - [ ] `plan-40f12a372e6d960b20` Preserve roots and exact values at interpreter boundaries
+      - Preserve roots and exact values at interpreter boundaries. Initially retain boxing before any boundary the current recovery recipes cannot reconstruct; extend recipes only through A4's protocol.
+  - [ ] `allocation-owned-reuse` Reuse storage with proven unique ownership
+    - [ ] `plan-6e72884d7d97fe57c0` Reuse construction storage under unique ownership
+      - Admit a construction when the consumed value is uniquely owned (`takes`, or a local owner with no live alias), has the same layout or a layout the new value fits, and has no observable identity use after the construction begins: no weak references, finalizers, identity keys or cleanup obligations of its own.
+    - [ ] `plan-5d5942ed44e7a6f0b1` Order the reads: every field of the old value the construction needs is
+      - Order the reads: every field of the old value the construction needs is read before the first field of the new value is written, keeping temporaries where a field feeds a later one. Refuse when the order cannot be established.
+    - [ ] `plan-fa59b62709758a600f` Share the reuse transformation in the graph across execution tiers
+      - Share the reuse transformation in the graph across execution tiers. The reused object keeps its allocation; no free and allocate pair reaches the collector, and the write barrier rules for the new fields are the ordinary store rules.
+    - [ ] `allocation-reuse-consumers` Evaluate independent reuse consumers (**PARALLEL**)
+      - [ ] `plan-754c8d72f2f5a0977c` Operators that build a new value from an owned operand of the same kind
+        - Operators that build a new value from an owned operand of the same kind reuse it too: `a = a | b` on a uniquely owned set that is dead after the operation updates `a` in place ([Set plan](../language/nupp-set.md#design) decision 7), and the same holds for compound assignment. Loops that grow a set, map or other accumulator through such operators then allocate nothing.
+      - [ ] `plan-a381ac688b8323fbf4` Structs need no new machinery: a struct whose source is consumed is
+        - Structs need no new machinery: a struct whose source is consumed is already updated in place by move semantics (Decision 14 of the native runtime plan); verify the lowering does so.
+      - [ ] `plan-a4aec93ab8d71acec7` Recursive functional updates (tree insert and delete, list map over an
+        - Recursive functional updates (tree insert and delete, list map over an owned list) are the acceptance workloads, compared with the same algorithm written to mutate in place.

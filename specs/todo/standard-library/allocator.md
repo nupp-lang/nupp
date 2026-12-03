@@ -188,24 +188,19 @@ and cleanup behavior. The sketches above are not evidence of landed support.
 
 - [ ] `plan-86795130c4a2eefc41` Identify the consumer and record the comparison with buffer reuse or caller-supplied spans
   - Identify the consumer and record the comparison with buffer reuse or caller-supplied spans. Keep this work deferred without a justified consumer.
-
 - [ ] `plan-bbb798d75d36c1f4fb` Prototype the smallest contract and ownership representation against that consumer
   - Prototype the smallest contract and ownership representation against that consumer. Confirm that Lua/Nupp implementations and repeated allocations work.
-
-- [ ] `plan-26a1a4f3ab0dd9fea2` Preserve existing calls; add optional arguments to heap/SoA and update SoA's compiler lowering
-  - Preserve existing calls; add optional arguments to heap/SoA and update SoA's compiler lowering. Forward the argument through the chosen consumer.
-
-- [ ] `plan-8d9dc0290e50e30033` Demonstrate system and byte-arena implementations plus a policy wrapper
-  - Demonstrate system and byte-arena implementations plus a policy wrapper. Verify matching cleanup, allocation failures, zero counts, alignment, partial construction failure and no double release on explicit drop or scope exit.
-
-- [ ] `plan-40d59f210bf9a86501` Test multiple live blocks, live views, reset refusal, page reuse, and allocator lifetime
-  - Test multiple live blocks, live views, reset refusal, page reuse, and allocator lifetime. Preserve typed-row arena behavior on supported backends.
-
-- [ ] `plan-285a7fa7a4a0cf5df1` Keep ordinary worker moves working and cover rejection of unsupported
-  - Keep ordinary worker moves working and cover rejection of unsupported allocation provenance, including cancellation and failed-message cleanup.
-
-- [ ] `plan-f5f652e4bc798f5281` Measure backing allocation counts, retained memory, guest wrapper allocation and elapsed time against the baseline
-  - Measure backing allocation counts, retained memory, guest wrapper allocation and elapsed time against the baseline. State which benefit was demonstrated.
-
+- [ ] `allocator-implementation-tracks` Implement allocator implementations and their call sites (**PARALLEL**)
+  - [ ] `plan-26a1a4f3ab0dd9fea2` Preserve existing calls; add optional arguments to heap/SoA and update SoA's compiler lowering
+    - Preserve existing calls; add optional arguments to heap/SoA and update SoA's compiler lowering. Forward the argument through the chosen consumer.
+  - [ ] `plan-8d9dc0290e50e30033` Demonstrate system and byte-arena implementations plus a policy wrapper
+    - Demonstrate system and byte-arena implementations plus a policy wrapper. Verify matching cleanup, allocation failures, zero counts, alignment, partial construction failure and no double release on explicit drop or scope exit.
+- [ ] `allocator-lifetime-checks` Verify independent allocator ownership boundaries (**PARALLEL**)
+  - [ ] `plan-40d59f210bf9a86501` Test multiple live blocks, live views, reset refusal, page reuse, and allocator lifetime
+    - Test multiple live blocks, live views, reset refusal, page reuse, and allocator lifetime. Preserve typed-row arena behavior on supported backends.
+  - [ ] `plan-285a7fa7a4a0cf5df1` Keep ordinary worker moves working and cover rejection of unsupported
+    - Keep ordinary worker moves working and cover rejection of unsupported allocation provenance, including cancellation and failed-message cleanup.
+  - [ ] `plan-f5f652e4bc798f5281` Measure backing allocation counts, retained memory, guest wrapper allocation and elapsed time against the baseline
+    - Measure backing allocation counts, retained memory, guest wrapper allocation and elapsed time against the baseline. State which benefit was demonstrated.
 - [ ] `plan-c09640c0426c04a2cf` Run focused tests and the repository's required formatting, fixpoint and diff checks for affected compiler/runtime code
   - Run focused tests and the repository's required formatting, fixpoint and diff checks for affected compiler/runtime code. Report target coverage rather than assuming native results establish Wasm/browser support.

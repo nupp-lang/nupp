@@ -154,11 +154,11 @@ themselves. Restore the typed export when the pin moves.
 
 ## Tasks
 
-- [ ] `plan-b125e87a76692f0739` Stream glob results through the filesystem provider
-  - Replace the current eager array result with the agreed iterator. Exercise traversal order, failures, early close, bounded storage and affected callers on each platform.
-
-- [ ] `plan-2be830da09a38d79da` Retire filesystem helpers retained for stage zero
-  - Check which private compiler and tool calls the pinned seed still needs. Move eligible callers to the public os surface and verify a cold rebuild before deleting the old entry points.
+- [ ] `filesystem-independent-followups` Advance glob and seed compatibility independently (**PARALLEL**)
+  - [ ] `plan-b125e87a76692f0739` Stream glob results through the filesystem provider
+    - Replace the current eager array result with the agreed iterator. Exercise traversal order, failures, early close, bounded storage and affected callers on each platform.
+  - [ ] `plan-2be830da09a38d79da` Retire filesystem helpers retained for stage zero
+    - Check which private compiler and tool calls the pinned seed still needs. Move eligible callers to the public os surface and verify a cold rebuild before deleting the old entry points.
 
 ## Completed work
 

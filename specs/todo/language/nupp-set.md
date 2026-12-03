@@ -203,20 +203,17 @@ refuse writes; collect-at-every-allocation and snapshot round trips.
 
 ## Tasks
 
-- [ ] `plan-6392b957193a142a70` Implement the counted table-set kind
-  - Maintain count across insertion and deletion. Verify fallback to an ordinary table on a non-true value and add table.createset.
-
-- [ ] `plan-73ee2ae3b7e286c986` Define the Set contract and membership behavior
-  - Check membership, length and iteration, including record implementations with colliding field names.
-
+- [ ] `set-representation-and-contract` Establish independent set foundations (**PARALLEL**)
+  - [ ] `plan-6392b957193a142a70` Implement the counted table-set kind
+    - Maintain count across insertion and deletion. Verify fallback to an ordinary table on a non-true value and add table.createset.
+  - [ ] `plan-73ee2ae3b7e286c986` Define the Set contract and membership behavior
+    - Check membership, length and iteration, including record implementations with colliding field names.
 - [ ] `plan-99ca1898f31481667b` Implement set operators and in-place operations
   - Compare operators and default implementations against plain-table controls. Verify result kinds, deterministic display and self-operations.
-
-- [ ] `plan-9e239917c730784675` Add bitset conformance and keyset views
-  - Compare word-wide bitset overrides with generic operations and verify that keyset views retain the source table's keys.
-
-- [ ] `plan-ae46d93b01a6cf0aac` Measure storage reuse for a uniquely owned set
-  - Compare repeated union with and without storage reuse and verify equivalent results and allocation counts.
-
-- [ ] `plan-0da410593829311eed` Document the Set contract and built-in kind
-  - Cover implementation, default overrides, equality and the diagnostics for refused operations.
+- [ ] `set-adoption-and-coverage` Extend set adoption, reuse and documentation (**PARALLEL**)
+  - [ ] `plan-9e239917c730784675` Add bitset conformance and keyset views
+    - Compare word-wide bitset overrides with generic operations and verify that keyset views retain the source table's keys.
+  - [ ] `plan-ae46d93b01a6cf0aac` Measure storage reuse for a uniquely owned set
+    - Compare repeated union with and without storage reuse and verify equivalent results and allocation counts.
+  - [ ] `plan-0da410593829311eed` Document the Set contract and built-in kind
+    - Cover implementation, default overrides, equality and the diagnostics for refused operations.

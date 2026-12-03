@@ -398,15 +398,13 @@ for any vector or masked route that relies on a shared cursor proof.
 
 ## Tasks
 
-- [ ] `plan-f469bfb4e21f9bc196` Verify raw instruction admission capacities
-  - Keep trusted checked-source derivation separate from raw loading. Exercise malformed operands, register windows and bounded output before publication.
-
+- [ ] `frame-admission-boundaries` Verify independent admission and publication boundaries (**PARALLEL**)
+  - [ ] `plan-f469bfb4e21f9bc196` Verify raw instruction admission capacities
+    - Keep trusted checked-source derivation separate from raw loading. Exercise malformed operands, register windows and bounded output before publication.
+  - [ ] `plan-4cd59971a5494f3d11` Validate native derivation and publication
+    - Keep executable catalog lifetime tied to validated views, exact output size and accepted entry identity.
 - [ ] `plan-6bafcbf90870b1c2c4` Verify agreement between admission and execution
   - Use normal and forced-spill guests for accepted boundaries and adversarial refusals. Cover wrapped offsets in any scalar cursor calculation used to prove a span access. Preserve observable output on a refusal.
-
-- [ ] `plan-4cd59971a5494f3d11` Validate native derivation and publication
-  - Keep executable catalog lifetime tied to validated views, exact output size and accepted entry identity.
-
 
 ## Completed work
 

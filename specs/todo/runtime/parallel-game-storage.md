@@ -274,56 +274,49 @@ outside this delivery and remain explicit separate work.
 
 ## Tasks
 
-- [ ] `plan-7a4d0954a99cef240e` Retain serial transform/culling and independent component-update workloads
-  - Retain serial transform/culling and independent component-update workloads over existing spans/SoA columns, with explicit read/write sets and results.
-
-- [ ] `plan-50ad404949cfb904fc` Specify the synchronous partition operation and structured batch surface using current ownership syntax
-  - Specify the synchronous partition operation and structured batch surface using current ownership syntax. Include valid and intentionally invalid examples.
-
-- [ ] `plan-e26bdf73e147e4c349` Record why current workers/owned moves do not express concurrent borrowed slices without changing ownership or copying
-  - Record why current workers/owned moves do not express concurrent borrowed slices without changing ownership or copying. Retain them as distinct controls.
-
-- [ ] `plan-c39f3cdadb0f8e44c8` Freeze rules for job effects, cancellation, partial writes, results, and unsupported targets before implementation.
-  - Freeze rules for job effects, cancellation, partial writes, results, and unsupported targets before implementation.
-
-- [ ] `plan-c0e7278d400980078e` Implement trusted dynamic partitions and submission/join borrow retention.
-  - Implement trusted dynamic partitions and submission/join borrow retention.
-
-- [ ] `plan-e0740f938fde50c374` Refuse overlapping access and premature owner mutation
-  - Reject overlapping writers, read/write overlap, owner reset/drop/resize, escaped handles, temporary-root escape, hidden captured aliases, and unsafe conversions that attempt to bypass an ordinary checked submission.
-
-- [ ] `plan-ec4744439821e05d19` Admit disjoint sibling fields/partitions and overlapping readers, including nonzero offsets and empty regions
-  - Admit disjoint sibling fields/partitions and overlapping readers, including nonzero offsets and empty regions. Cover early returns and every cleanup path.
-
-- [ ] `plan-8c69f147cf63f8ebce` Reuse or implement the single shared native scheduler/ABI described above.
-  - Reuse or implement the single shared native scheduler/ABI described above.
-
-- [ ] `plan-3ce04d9493f29b47dc` Add descriptor validation, root/code retention, memory visibility, bounded
-  - Add descriptor validation, root/code retention, memory visibility, bounded scratch, queue backpressure, nested-work policy, and joined shutdown.
-
+- [ ] `partition-baseline-and-api` Prepare workload controls and API constraints (**PARALLEL**)
+  - [ ] `plan-7a4d0954a99cef240e` Retain serial transform/culling and independent component-update workloads
+    - Retain serial transform/culling and independent component-update workloads over existing spans/SoA columns, with explicit read/write sets and results.
+  - [ ] `partition-api-contract` Specify partitioning and document current worker limitations
+    - [ ] `plan-50ad404949cfb904fc` Specify the synchronous partition operation and structured batch surface using current ownership syntax
+      - Specify the synchronous partition operation and structured batch surface using current ownership syntax. Include valid and intentionally invalid examples.
+    - [ ] `plan-e26bdf73e147e4c349` Record why current workers/owned moves do not express concurrent borrowed slices without changing ownership or copying
+      - Record why current workers/owned moves do not express concurrent borrowed slices without changing ownership or copying. Retain them as distinct controls.
+    - [ ] `plan-c39f3cdadb0f8e44c8` Freeze rules for job effects, cancellation, partial writes, results, and unsupported targets before implementation.
+      - Freeze rules for job effects, cancellation, partial writes, results, and unsupported targets before implementation.
+- [ ] `partition-runtime-and-checker` Implement checker and runtime foundations (**PARALLEL**)
+  - [ ] `partition-checked-borrows` Implement and test partition borrowing
+    - [ ] `plan-c0e7278d400980078e` Implement trusted dynamic partitions and submission/join borrow retention.
+      - Implement trusted dynamic partitions and submission/join borrow retention.
+    - [ ] `partition-positive-and-negative` Cover disjoint and overlapping accesses (**PARALLEL**)
+      - [ ] `plan-e0740f938fde50c374` Refuse overlapping access and premature owner mutation
+        - Reject overlapping writers, read/write overlap, owner reset/drop/resize, escaped handles, temporary-root escape, hidden captured aliases, and unsafe conversions that attempt to bypass an ordinary checked submission.
+      - [ ] `plan-ec4744439821e05d19` Admit disjoint sibling fields/partitions and overlapping readers, including nonzero offsets and empty regions
+        - Admit disjoint sibling fields/partitions and overlapping readers, including nonzero offsets and empty regions. Cover early returns and every cleanup path.
+  - [ ] `partition-runtime-foundations` Prepare the shared scheduler and descriptor checks
+    - [ ] `plan-8c69f147cf63f8ebce` Reuse or implement the single shared native scheduler/ABI described above.
+      - Reuse or implement the single shared native scheduler/ABI described above.
+    - [ ] `plan-3ce04d9493f29b47dc` Add descriptor validation, root/code retention, memory visibility, bounded
+      - Add descriptor validation, root/code retention, memory visibility, bounded scratch, queue backpressure, nested-work policy, and joined shutdown.
 - [ ] `plan-2e76f0f12cf3596341` Implement synchronous partition execution first, then structured batches.
   - Implement synchronous partition execution first, then structured batches.
-
-- [ ] `plan-d6e76eda29998c80ff` Test cancellation and partially submitted jobs
-  - Test cancellation before start and during work, partial submission failure, nested jobs, runtime shutdown, and result ordering under adversarial scheduling.
-
-- [ ] `plan-541a852f0f7ddc47a9` Adapt one transform/culling or component-update phase to typed borrowed
-  - Adapt one transform/culling or component-update phase to typed borrowed columns without changing entity identity, query meaning, or storage layout.
-
-- [ ] `plan-fc78cf209784b8e177` Exercise structural mutation attempts while jobs run and publication after join
-  - Exercise structural mutation attempts while jobs run and publication after join. Preserve the serial phase as a correctness oracle and small-work option.
-
-- [ ] `plan-3f208e16b0d0547d90` Verify conflicting-system ordering and deterministic command/result merge.
-  - Verify conflicting-system ordering and deterministic command/result merge.
-
-- [ ] `plan-ad8d64b87554e12354` Measure submission, joining and data movement
-  - Record submission/join latency, allocation counts, payload-copy counts, retained memory, throughput curves, and frame-time distributions by job size.
-
-- [ ] `plan-ce9484ce5f5190d3b7` Compare serial native-core execution, partitioned native work, current worker transport where
-  - Compare serial native-core execution, partitioned native work, current worker transport where applicable, and a matching native control on the same workloads.
-
-- [ ] `plan-7220ea5e8b2f222d53` Measure load imbalance, false sharing, nested work, and small-job crossover
-  - Measure load imbalance, false sharing, nested work, and small-job crossover. Keep parallelism explicit here; feed evidence into automatic-loop selection.
-
+- [ ] `partition-delivery-checks` Check scheduler failure and adopt the API (**PARALLEL**)
+  - [ ] `plan-d6e76eda29998c80ff` Test cancellation and partially submitted jobs
+    - Test cancellation before start and during work, partial submission failure, nested jobs, runtime shutdown, and result ordering under adversarial scheduling.
+  - [ ] `partition-tecs-adoption` Port one Tecs phase and verify its ordering
+    - [ ] `plan-541a852f0f7ddc47a9` Adapt one transform/culling or component-update phase to typed borrowed
+      - Adapt one transform/culling or component-update phase to typed borrowed columns without changing entity identity, query meaning, or storage layout.
+    - [ ] `partition-tecs-verification` Check storage lifetime and deterministic merge (**PARALLEL**)
+      - [ ] `plan-fc78cf209784b8e177` Exercise structural mutation attempts while jobs run and publication after join
+        - Exercise structural mutation attempts while jobs run and publication after join. Preserve the serial phase as a correctness oracle and small-work option.
+      - [ ] `plan-3f208e16b0d0547d90` Verify conflicting-system ordering and deterministic command/result merge.
+        - Verify conflicting-system ordering and deterministic command/result merge.
+- [ ] `partition-measurements` Measure costs and scalability (**PARALLEL**)
+  - [ ] `plan-ad8d64b87554e12354` Measure submission, joining and data movement
+    - Record submission/join latency, allocation counts, payload-copy counts, retained memory, throughput curves, and frame-time distributions by job size.
+  - [ ] `plan-ce9484ce5f5190d3b7` Compare serial native-core execution, partitioned native work, current worker transport where
+    - Compare serial native-core execution, partitioned native work, current worker transport where applicable, and a matching native control on the same workloads.
+  - [ ] `plan-7220ea5e8b2f222d53` Measure load imbalance, false sharing, nested work, and small-job crossover
+    - Measure load imbalance, false sharing, nested work, and small-job crossover. Keep parallelism explicit here; feed evidence into automatic-loop selection.
 - [ ] `plan-fa851aa32f6006e48b` Document the partitioned execution contract
   - Document failure/lifetime semantics, target support, supported job types, examples, and the division between Nupp checks and Tecs scheduling policy.

@@ -45,49 +45,42 @@ catalog and the multi-run p95 targets remain open.
 
 ## Tasks
 
-- [ ] `macos-hosted-catalog-followup` Complete the repaired hosted macOS catalog
-  - Use one exact current source revision and run every configured catalog and compiler-workload shard, keeping normal and spill coverage.
-  - Record job durations, cache reuse and any diagnosed failure or timeout. Publish the run and the selected inventory.
-
-- [ ] `plan-57dd69507bf878ce27` Measure native CI baselines by platform
-  - Record the required workflow and the expensive supplemental jobs on representative revisions with source, cache state, queue time and suite timing.
-
-- [ ] `plan-ed95656d35713d1d20` Measure cache transfer and reuse costs
-  - Compare restored cache cost with the exact work skipped, and bound disk and memory growth.
-
-- [ ] `plan-66162e916d4ed4eb64` Set and verify job deadlines from healthy runs
-  - Use measured runner variance and investigate every timeout before changing its bound. Preserve useful per-case progress and retained logs.
-
-- [ ] `plan-752882457083089452` Set regression thresholds from representative measurements
-  - Retain timing and resource receipts with worker counts, workload, scope and cache state.
-
-- [ ] `plan-92ed7c3f41ae881387` Repair reproducible nondeterministic failures
-  - Retain a deterministic test for the underlying cause where possible and keep genuine failures visible.
-
-- [ ] `plan-4d2be3cc7ff616f29a` Measure reliability across consecutive trunk revisions
-  - Record 30 consecutive revisions and classify genuine assertion failures, interruptions, and nondeterministic failures.
-
-- [ ] `plan-c4f10a9e708acbb9d4` Measure ordinary CI feedback against the 20-minute p95 target
-  - Use at least 30 representative ordinary changes, with queue and execution time recorded separately.
-
-- [ ] `plan-1eec170ab3836e7de4` Measure broad CI against the 45-minute p95 target
-  - Use at least 15 broad compiler/runtime changes and include all required platform jobs in the critical path.
-
-- [ ] `plan-bd04dcce11f8a9a79c` Reduce broad CI runner time
-  - Compare the required workflow with the 175-runner-minute target, excluding independently scheduled measurements.
-
-- [ ] `plan-2d4214a866468dc6df` Keep normal queue delay below five minutes at p95
-  - Report superseded runs separately and preserve results for revisions that still require validation.
-
-- [ ] `plan-fa75c8f609c838ad00` Keep docs-only routing focused
-  - Verify docs-only changes avoid unrelated compiler, native, GPU and delivery provisioning.
-
-- [ ] `plan-12a57fb0e443916a9a` Maintain affected-surface classifier coverage
-  - Exercise compiler, runtime, browser, GPU, packaging, toolchain, test-harness and workflow changes through the current classifier.
-
-- [ ] `plan-fc7110d279c0bb7705` Verify retained platform and fixpoint obligations
-  - For each affected boundary, retain the exact source, byte-identical fixpoint evidence and the platform or release checks required by the classifier.
-
+- [ ] `ci-independent-followups` Advance independent CI reliability work (**PARALLEL**)
+  - [ ] `macos-hosted-catalog-followup` Complete the repaired hosted macOS catalog
+    - Use one exact current source revision and run every configured catalog and compiler-workload shard, keeping normal and spill coverage.
+    - Record job durations, cache reuse and any diagnosed failure or timeout. Publish the run and the selected inventory.
+  - [ ] `ci-platform-cost-and-deadlines` Measure platform costs and tune healthy deadlines
+    - [ ] `ci-independent-measurements` Measure platform baselines, cache, latency and resource costs (**PARALLEL**)
+      - [ ] `plan-57dd69507bf878ce27` Measure native CI baselines by platform
+        - Record the required workflow and the expensive supplemental jobs on representative revisions with source, cache state, queue time and suite timing.
+      - [ ] `plan-ed95656d35713d1d20` Measure cache transfer and reuse costs
+        - Compare restored cache cost with the exact work skipped, and bound disk and memory growth.
+      - [ ] `plan-c4f10a9e708acbb9d4` Measure ordinary CI feedback against the 20-minute p95 target
+        - Use at least 30 representative ordinary changes, with queue and execution time recorded separately.
+      - [ ] `plan-1eec170ab3836e7de4` Measure broad CI against the 45-minute p95 target
+        - Use at least 15 broad compiler/runtime changes and include all required platform jobs in the critical path.
+      - [ ] `plan-bd04dcce11f8a9a79c` Reduce broad CI runner time
+        - Compare the required workflow with the 175-runner-minute target, excluding independently scheduled measurements.
+      - [ ] `plan-2d4214a866468dc6df` Keep normal queue delay below five minutes at p95
+        - Report superseded runs separately and preserve results for revisions that still require validation.
+    - [ ] `ci-measured-limits` Set workflow deadlines and regression thresholds (**PARALLEL**)
+      - [ ] `plan-66162e916d4ed4eb64` Set and verify job deadlines from healthy runs
+        - Use measured runner variance and investigate every timeout before changing its bound. Preserve useful per-case progress and retained logs.
+      - [ ] `plan-752882457083089452` Set regression thresholds from representative measurements
+        - Retain timing and resource receipts with worker counts, workload, scope and cache state.
+  - [ ] `ci-flake-and-trunk-reliability` Fix reproducible flakes and observe trunk reliability
+    - [ ] `plan-92ed7c3f41ae881387` Repair reproducible nondeterministic failures
+      - Retain a deterministic test for the underlying cause where possible and keep genuine failures visible.
+    - [ ] `plan-4d2be3cc7ff616f29a` Measure reliability across consecutive trunk revisions
+      - Record 30 consecutive revisions and classify genuine assertion failures, interruptions, and nondeterministic failures.
+  - [ ] `ci-routing-and-coverage` Maintain change routing and required coverage
+    - [ ] `ci-routing-checks` Check documentation and classifier routing (**PARALLEL**)
+      - [ ] `plan-fa75c8f609c838ad00` Keep docs-only routing focused
+        - Verify docs-only changes avoid unrelated compiler, native, GPU and delivery provisioning.
+      - [ ] `plan-12a57fb0e443916a9a` Maintain affected-surface classifier coverage
+        - Exercise compiler, runtime, browser, GPU, packaging, toolchain, test-harness and workflow changes through the current classifier.
+    - [ ] `plan-fc7110d279c0bb7705` Verify retained platform and fixpoint obligations
+      - For each affected boundary, retain the exact source, byte-identical fixpoint evidence and the platform or release checks required by the classifier.
 
 ## Completed work
 

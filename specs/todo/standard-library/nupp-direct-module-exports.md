@@ -29,28 +29,19 @@ a file. New modules join the inventory after a binding and identity audit.
 
 ## Tasks
 
-### Conversion tools and inventory
-
-- [ ] `plan-60f55617207cac0438` Improve the shared direct-export converter
-  - Use the same transformation in the LSP action and repository tool. Cover cases that actually remain in the current inventory.
-
-- [ ] `plan-de1067a21fcea00dd6` Preserve binding identity across direct export conversion
-  - Check recursive functions, nested and generic scopes, captured values and private collisions. Return a precise refusal when identity cannot be preserved.
-
+- [ ] `direct-export-preparation` Prepare converter and inventory independently (**PARALLEL**)
+  - [ ] `direct-export-tooling` Improve the converter and preserve binding identity
+    - [ ] `plan-60f55617207cac0438` Improve the shared direct-export converter
+      - Use the same transformation in the LSP action and repository tool. Cover cases that actually remain in the current inventory.
+    - [ ] `plan-de1067a21fcea00dd6` Preserve binding identity across direct export conversion
+      - Check recursive functions, nested and generic scopes, captured values and private collisions. Return a precise refusal when identity cannot be preserved.
+  - [ ] `direct-export-value-inventory` Refresh and classify the export inventory
+    - [ ] `plan-044c82435dfd7d3f39` Refresh and reconcile the export ledger
+      - Compare the current source inventory with the per-file work, record verified conversions and explicit retained values, and remove deleted or already converted files.
+    - [ ] `plan-c5a22949b74b5ded27` Classify remaining exported values and providers
+      - Record true aliases, mutable or callable values and dynamic registries with their consumers, identity contract and acceptance coverage.
 - [ ] `plan-9e1ee9f4c98ac553f3` Convert record-shaped namespace containers
   - Separate namespace containers from public instantiated types and constructors. Validate nominal identity and checked callers.
-
-- [ ] `plan-c5a22949b74b5ded27` Classify remaining exported values and providers
-  - Record true aliases, mutable or callable values and dynamic registries with their consumers, identity contract and acceptance coverage.
-
-- [ ] `plan-044c82435dfd7d3f39` Refresh and reconcile the export ledger
-  - Compare the current source inventory with the per-file work, record verified conversions and explicit retained values, and remove deleted or already converted files.
-
-- [ ] `plan-8b6d3a64a69c95cb4c` Add a guard for new assembled namespace exports
-  - Allow explicit retained values. Exercise the converter, checker/LSP behavior and tooling or runtime behavior affected by each batch.
-
-### Conversion batches
-
 - [ ] `direct-module-export-batches` Convert independently validated module families (**PARALLEL**)
   - [ ] `direct-export-compiler` Reconcile compiler namespaces
     - Batch compatible compiler declarations and preserve binder, type and retained interface identity. Verify the affected checker and compiler builds.
@@ -58,6 +49,8 @@ a file. New modules join the inventory after a binding and identity audit.
     - Preserve command descriptors, discovery, LSP and tool initialization. Use focused tool coverage for each batch.
   - [ ] `direct-export-runtime` Reconcile library, runtime and provider namespaces
     - Preserve nominal, callable and target provider identity. Record the required retained values and check the relevant native, browser or library behavior.
+- [ ] `plan-8b6d3a64a69c95cb4c` Add a guard for new assembled namespace exports
+  - Allow explicit retained values. Exercise the converter, checker/LSP behavior and tooling or runtime behavior affected by each batch.
 
 ## Remaining file inventory
 
