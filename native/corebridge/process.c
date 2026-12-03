@@ -49,10 +49,11 @@ typedef struct Child {
 
   /* Whether the child leads a process group, which a kill then ends. */
   int grouped;
+  int killsignal;
 #ifdef _WIN32
   HANDLE job;
   uv_timer_t jobtimer;
-  int jobclosed, killsignal;
+  int jobclosed;
 #endif
 } Child;
 
@@ -997,9 +998,23 @@ int64_t nupp_process_kill (uint64_t id, uint64_t signal) {
   return 0;
 #else
 
+  /* Darwin can return EPERM for a group whose members are already exiting.
+   * Once SIGKILL succeeds, leave libuv to collect the pending exit. */
+  if (signal == KILL_SIGNAL && child->killsignal == KILL_SIGNAL) {
+    return 0;
+  }
+
   pid_t target = child->grouped ? -child->handle.pid : child->handle.pid;
 
-  return kill(target, (int)signal) ? -errno : 0;
+  if (kill(target, (int)signal)) {
+    return -errno;
+  }
+
+  if (signal == KILL_SIGNAL) {
+    child->killsignal = KILL_SIGNAL;
+  }
+
+  return 0;
 #endif
 }
 
