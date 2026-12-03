@@ -75,11 +75,12 @@ if point:sum() == 7 and getmetatable(point) == shapes.Point then
 end
 
 record shapes.Pair
-    x: number
+    x: number?
     y: number
 end
 
--- pairs names the fields; a copy given the record's metatable keeps its own.
+-- pairs names the fields. Removing the copy's optional field leaves the
+-- original record's fields intact.
 local pair = shapes.Pair(x = 3, y = 4)
 local seen: {[string]: number} = {}
 local count = 0
