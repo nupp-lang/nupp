@@ -302,6 +302,15 @@ export const modules: {[string]: {[string]: any}} = {
         end,
         install = function(a1: any, a2: any): any
             return taskcalls.install(a1, a2)
+        end,
+        setclock = function(a1: any): any
+            return taskcalls.setclock(a1)
+        end,
+        hasclock = function(): any
+            return taskcalls.hasclock()
+        end,
+        waituntil = function(a1: any): any
+            return taskcalls.waituntil(a1)
         end
     },
     ["nupp.runtime.timecalls"] = {
