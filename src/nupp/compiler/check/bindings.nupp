@@ -11,6 +11,8 @@ the module's own table, what publishes a member of it.
 ]]
 module nupp.compiler.check.bindings
 
+local lexer = require("nupp.compiler.syntax.lexer")
+
 local apiidentity = require("nupp.compiler.apiidentity")
 local native = require("nupp.compiler.native")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
@@ -1592,10 +1594,7 @@ export function install(c: state.Checker): state.StatHandlers
         -- whether that result can be stored through the target capability.
         local resultT = valueT
         if op ~= "??" and operandsFit then
-            local token = {}
-            for key, item in pairs(opTok) do
-                token[key] = item
-            end
+            local token = lexer.copyToken(opTok)
             token.kind, token.text = op, op
             -- Its operands are its children too, so it has a source position.
             local operation: any = {kind = "binop", op = token, lhs = assignTarget, rhs = value, assignTarget, value}

@@ -92,6 +92,33 @@ function M.triviaArenaProvidersShareOneContract()
     end
 end
 
+function M.packedFieldsAndPlainCopies()
+    local source = '  local name = "café"\n-- trailing\n'
+    local tokens, errors = lexer.lex(source)
+    testAssert.eq(#errors, 0)
+    local word = tokens[1]
+    testAssert.eq(rawget(word, "offset"), nil)
+    testAssert.eq(word.kind, "local")
+    testAssert.eq(word.text, "local")
+    testAssert.eq(word.offset, 3)
+    testAssert.eq(word.line, 1)
+    testAssert.eq(word.col, 3)
+
+    local eof = tokens[#tokens]
+    testAssert.eq(eof.line, 3)
+    testAssert.eq(eof.col, 1)
+    testAssert.eq(eof.text, "")
+    testAssert.eq(lexer.textOf(tokens), source)
+
+    word.definition = {name = "example"}
+    local copy = lexer.copyToken(word)
+    testAssert.eq(rawget(copy, "offset"), 3)
+    testAssert.eq(copy.trivia, word.trivia)
+    testAssert.eq(copy.definition, word.definition)
+    copy.text = "return"
+    testAssert.eq(word.text, "local")
+end
+
 function M.roundtripCorpus()
     for _, src in ipairs(CORPUS) do
         assertRoundtrip(src)

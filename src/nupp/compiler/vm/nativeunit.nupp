@@ -210,7 +210,7 @@ local function validateCleanup(saved: any): nil
         and saved.arguments[2] == saved.terminal
         and recordSame(saved.terminal, saved.terminalMap)
         and saved.token.definition == saved.definition
-        and mapSame(saved.token, saved.tokenMap)
+        and recordSame(saved.token, saved.tokenRecord)
         and not saved.definition.reassigned,
         "cleanup annotation declaration changed"
     )
@@ -467,7 +467,7 @@ export function session(projectRoot: string, requested: any, target: string, inc
                                     terminal = terminal,
                                     terminalMap = copyRecord(terminal),
                                     token = named,
-                                    tokenMap = copyMap(named),
+                                    tokenRecord = copyRecord(named),
                                     definition = named.definition,
                                     target = target,
                                     targetBody = target.body,

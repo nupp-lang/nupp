@@ -1,0 +1,98 @@
+@!internal
+module nupp.compiler.syntax.tokenarena
+
+const ROW = {}
+const OFFSET = 1
+const LENGTH = 2
+const LINE = 3
+const TRIVIA_FIRST = 4
+const TRIVIA_COUNT = 5
+const UINT32_MAX = 4294967295
+const COLUMNS = {offset = OFFSET, line = LINE, triviaFirst = TRIVIA_FIRST, triviaCount = TRIVIA_COUNT}
+
+local function words(wide: boolean): any
+    if wide then
+        local out: {integer} = {}
+        return out
+    end
+    local out: {uint32} = {}
+
+    return out
+end
+
+-- Tokens retain their identity and their writable parser and checker hints.
+-- The shared metatable reaches the file's source and packed position columns.
+export function new(source: string, trivia: any): any
+    local wide = #source >= UINT32_MAX
+    local rows, starts = words(wide), words(wide)
+    starts[1] = 1
+    local sub = string.sub
+    local meta = {
+        __index = function(token: any, field: any): any
+            local column = COLUMNS[field]
+            if column then
+                return rows[token[ROW] + column]
+            elseif field == "text" then
+                local row = token[ROW]
+                local offset = rows[row + OFFSET]
+                return sub(source, offset, offset + rows[row + LENGTH] - 1)
+            elseif field == "trivia" then
+                return trivia
+            elseif field == "col" then
+                local row = token[ROW]
+                return rows[row + OFFSET] - starts[rows[row + LINE]] + 1
+            end
+
+            return nil
+        end,
+    }
+
+    local function append(
+        kind: string,
+        offset: integer,
+        length: integer,
+        line: integer,
+        first: integer,
+        count: integer,
+        name: string?
+    ): any
+        local row = #rows
+        rows[row + OFFSET] = offset
+        rows[row + LENGTH] = length
+        rows[row + LINE] = line
+        rows[row + TRIVIA_FIRST] = first
+        rows[row + TRIVIA_COUNT] = count
+
+        -- Names already passed through string interning for keyword lookup.
+        -- Keep the hot fields used by the checker on the token itself.
+
+        return setmetatable({[ROW] = row, kind = kind, text = name}, meta)
+    end
+
+    return {append = append, starts = starts}
+end
+
+-- Copies the visible token fields into a plain, independently writable token.
+-- Synthetic tokens and callers that transport fields use this boundary.
+export function copy(token: any): any
+    local result: any = {}
+    if token == nil then
+        return result
+    end
+    if rawget(token, ROW) ~= nil then
+        result.text = token.text
+        result.offset = token.offset
+        result.line = token.line
+        result.col = token.col
+        result.trivia = token.trivia
+        result.triviaFirst = token.triviaFirst
+        result.triviaCount = token.triviaCount
+    end
+    for key, value in pairs(token) do
+        if key ~= ROW then
+            result[key] = value
+        end
+    end
+
+    return result
+end
