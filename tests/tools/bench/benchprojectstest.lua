@@ -13,11 +13,8 @@
 -- packages (`pkgConfig`) this machine's pkg-config cannot resolve: checking it reads
 -- their flags, and CI's runners carry neither simdjson nor a luajit.pc.
 --
--- Each check starts cold in CI and reads the standard library it reaches.
--- Even two checks ran for over thirty minutes together on a three-core macOS
--- runner, so keep a benchmark project's check from competing with another.
-local CONCURRENT_CHECKS = 1
-
+-- Name each check so CI can deal independent benchmark projects to different
+-- runners. Each project still checks its own manifest and source tree.
 local HERE = require("helpers.paths").absoluteTests
 if HERE:sub(1, 1) ~= "/" and not HERE:match("^%a:[/\\]") then
     local pipe = assert(io.popen("pwd"))
@@ -72,55 +69,38 @@ end
 
 local function projects()
     local pipe = assert(io.popen("cd '" .. ROOT .. "/bench' && ls -d */"))
-    local names, found = {}, 0
+    local names = {}
     for line in pipe:lines() do
         local name = line:gsub("/$", "")
         local dir = ROOT .. "/bench/" .. name
         if exists(dir .. "/nupp.lua") and not exists(dir .. "/prepare.sh") then
-            found = found + 1
-            if nativePackagesResolve(read(dir .. "/nupp.lua")) then
-                names[#names + 1] = name
-            end
+            names[#names + 1] = name
         end
     end
     pipe:close()
     table.sort(names)
 
-    return names, found
+    return names
 end
 
-function M.everyBenchmarkProjectChecks()
-    -- The floor guards the discovery, not the machine: a project whose
-    -- pkg-config packages this host lacks is found and then set aside.
-    local names, found = projects()
-    assert(found >= 4, "the benchmark projects were found: " .. found)
-    local scratch = os.tmpname()
-    os.remove(scratch)
-    assert(os.execute("mkdir -p '" .. scratch .. "'") == 0)
-    for first = 1, #names, CONCURRENT_CHECKS do
-        local commands = {}
-        for index = first, math.min(#names, first + CONCURRENT_CHECKS - 1) do
-            local name = names[index]
-            commands[
-                #commands + 1
-            ] = (
-                "(cd '%s/bench/%s' && NO_COLOR=1 '%s' check >'%s/%s.log' 2>&1; echo $? >'%s/%s.status') &"
-            ):format(ROOT, name, NUPP, scratch, name, scratch, name)
+local names = projects()
+
+function M.benchmarkProjectsAreDiscovered()
+    assert(#names >= 4, "the benchmark projects were found: " .. #names)
+end
+
+for _, name in ipairs(names) do
+    M["check_" .. name] = function()
+        local directory = ROOT .. "/bench/" .. name
+        if not nativePackagesResolve(read(directory .. "/nupp.lua")) then
+            return require("assert").suite.skip("native packages for " .. name .. " are unavailable")
         end
-        commands[#commands + 1] = "wait"
-        os.execute(table.concat(commands, "\n"))
+        local command = ("cd %q && NO_COLOR=1 %q check 2>&1"):format(directory, NUPP)
+        local pipe = assert(io.popen(command))
+        local output = pipe:read("*a")
+        local ok, _, status = pipe:close()
+        assert(ok == true or ok == 0 or status == 0, ("bench/%s did not check:\n%s"):format(name, output))
     end
-    local problems = {}
-    for _, name in ipairs(names) do
-        local status = read(scratch .. "/" .. name .. ".status"):match("%d+")
-        if status ~= "0" then
-            problems[
-                #problems + 1
-            ] = ("bench/%s (status %s):\n%s"):format(name, tostring(status), read(scratch .. "/" .. name .. ".log"))
-        end
-    end
-    os.execute("rm -rf '" .. scratch .. "'")
-    assert(#problems == 0, #problems .. " benchmark projects do not check:\n" .. table.concat(problems, "\n"))
 end
 
 return M

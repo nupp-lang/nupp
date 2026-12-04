@@ -36,17 +36,19 @@ if [ "${NUPP_CI_PR_PROFILE:-}" = true ]; then
 fi
 
 timings=${TIMINGS:-build/test-runner/.nupp-test-times.json}
-case_suite=""
+case_selection=""
 case "${1:-}" in
-    --case-shards=*) case_suite=${1#*=}; shift ;;
+    --case-shards=*) case_selection=${1#*=}; shift ;;
 esac
+IFS=, read -r -a case_suites <<< "$case_selection"
 
 recorded=""
-if [ -n "$case_suite" ]; then
-    listed=$("${runner[@]}" --scope=all "$case_suite" --list-cases | tr -d '\r' | LC_ALL=C sort)
+if [ -n "$case_selection" ]; then
+    listed=$("${runner[@]}" --scope=all "${case_suites[@]}" --list-cases | tr -d '\r' | LC_ALL=C sort)
     if [ -f "$timings" ] && command -v jq > /dev/null 2>&1; then
-        recorded=$(jq -r --arg suite "$case_suite" '
-            .cases[$suite] // {} | to_entries[] | "\($suite)/\(.key) \(.value)"
+        recorded=$(jq -r '
+            .cases // {} | to_entries[] | .key as $suite |
+            .value | to_entries[] | "\($suite)/\(.key) \(.value)"
         ' "$timings" 2>/dev/null || true)
     fi
 else
@@ -65,7 +67,7 @@ fi
 mine=$({
     printf '%s\n' "$recorded" | sed 's/^/time /'
     printf '%s\n' "$listed" | sed 's/^/suite /'
-} | awk -v n="$shards" -v k="$shard" -v cases="$case_suite" '
+} | awk -v n="$shards" -v k="$shard" -v cases="$case_selection" '
     $1 == "time" && NF == 3 && $3 + 0 > 0 { known[$2] = $3; next }
     $1 == "suite" && NF == 2 { names[++count] = $2 }
     END {
@@ -111,12 +113,12 @@ if [ "$jobs" -gt 0 ]; then
     workers=(--jobs="$jobs")
 fi
 
-if [ -n "$case_suite" ]; then
+if [ -n "$case_selection" ]; then
     arguments=()
     while IFS= read -r id; do
         arguments+=("--case=$id")
     done <<< "$mine"
-    "${runner[@]}" --fresh --scope=all ${workers[@]+"${workers[@]}"} "$case_suite" "${arguments[@]}"
+    "${runner[@]}" --fresh --scope=all ${workers[@]+"${workers[@]}"} "${case_suites[@]}" "${arguments[@]}"
     exit
 fi
 

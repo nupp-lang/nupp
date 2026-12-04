@@ -55,8 +55,48 @@ pages = api_json(f"repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/j
 jobs = [job for page in pages for job in page.get("jobs", [])]
 
 created = instant(run.get("created_at"))
-started = instant(run.get("run_started_at"))
 now = datetime.datetime.now(datetime.timezone.utc)
+
+
+def job_timing(job):
+    queued_at = instant(job.get("created_at"))
+    job_start = instant(job.get("started_at"))
+    elapsed = seconds(job_start, instant(job.get("completed_at")))
+    eligible = job.get("conclusion") != "skipped" and job_start is not None
+    return {
+        "name": job.get("name"),
+        "conclusion": job.get("conclusion"),
+        "labels": job.get("labels", []),
+        "createdAt": job.get("created_at"),
+        "startedAt": job.get("started_at"),
+        "completedAt": job.get("completed_at"),
+        "queueSeconds": seconds(queued_at, job_start) if eligible else None,
+        "seconds": elapsed if eligible else None,
+        "runnerMinutes": round(elapsed / 60, 1) if eligible and elapsed is not None else None,
+        "steps": [
+            {
+                "name": step.get("name"),
+                "conclusion": step.get("conclusion"),
+                "seconds": seconds(instant(step.get("started_at")), instant(step.get("completed_at"))),
+            }
+            for step in job.get("steps") or []
+        ],
+    }
+
+
+# GitHub's workflow-start timestamp can precede the first hosted runner.
+# Keep both times so dependency and runner queues can be examined separately.
+started = min(
+    (instant(job["started_at"]) for job in jobs
+     if job.get("conclusion") != "skipped" and job.get("started_at")),
+    default=instant(run.get("run_started_at")),
+)
+critical = max(
+    (job for job in jobs if job.get("completed_at") and job.get("conclusion") != "skipped"
+     and job.get("name") != "required-ci"),
+    key=lambda job: instant(job["completed_at"]),
+    default=None,
+)
 
 # A failed step is what a person opening a red run is looking for, and the one
 # thing a conclusion alone never says.
@@ -81,26 +121,14 @@ record = {
     "ref": os.environ.get("GITHUB_REF"),
     "revision": os.environ.get("GITHUB_SHA"),
     "createdAt": run.get("created_at"),
-    "startedAt": run.get("run_started_at"),
+    "workflowStartedAt": run.get("run_started_at"),
+    "startedAt": started.isoformat() if started else None,
+    "criticalJob": critical.get("name") if critical else None,
     "recordedAt": now.isoformat(),
     "queueSeconds": seconds(created, started),
     "executionSeconds": seconds(started, now),
     "selection": json.loads(os.environ["SELECTION"]) if os.environ.get("SELECTION") else None,
-    "jobs": [
-        {
-            "name": job.get("name"),
-            "conclusion": job.get("conclusion"),
-            "startedAt": job.get("started_at"),
-            "completedAt": job.get("completed_at"),
-            "seconds": seconds(instant(job.get("started_at")), instant(job.get("completed_at"))),
-            "runnerMinutes": (
-                None
-                if seconds(instant(job.get("started_at")), instant(job.get("completed_at"))) is None
-                else round(seconds(instant(job.get("started_at")), instant(job.get("completed_at"))) / 60, 1)
-            ),
-        }
-        for job in jobs
-    ],
+    "jobs": [job_timing(job) for job in jobs],
     "failedSteps": failures,
 }
 
@@ -125,5 +153,5 @@ with open(sys.argv[1], "w", encoding="utf-8") as handle:
 
 print(json.dumps({key: record[key] for key in
                   ("revision", "event", "queueSeconds", "executionSeconds",
-                   "runnerMinutes", "conclusion")}, indent=2))
+                   "criticalJob", "runnerMinutes", "conclusion")}, indent=2))
 PY

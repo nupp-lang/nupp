@@ -329,18 +329,21 @@ function M.theCoreLegsRunOnlyOnMacosWhenTheCoreIsSelected()
     end
 end
 
-function M.workerChannelDeliveryRunsInALegOfItsOwnOnEveryPlatform()
+function M.workerChannelDeliveryRunsInDedicatedLegsOnEveryPlatform()
     local composer = dofile(".github/scripts/compose-integration-matrix.lua")
     for _, platform in ipairs(composer.platforms) do
+        local expected = platform.key == "macos" and 1 or 2
         local count = 0
         for _, entry in ipairs(composer.compose(platform, true, true)) do
             if entry.select == "--group=awaits-core" then
                 test.eq(entry.kind, "lane")
                 test.eq(entry.jobs, 1)
                 count = count + 1
+                test.eq(entry.shard, count)
+                test.eq(entry.shards, expected)
             end
         end
-        test.eq(count, 1)
+        test.eq(count, expected)
     end
 end
 
@@ -502,6 +505,14 @@ function M.designSpecsAreOutsideThePublishedSite()
     test(jobsFor(spec, "docs/learn/projects/build.md")["docs-site"])
     test(jobsFor(spec, "src/nupp/compiler/check/callexpr.nupp").fixpoint)
     test(classifier().surfacesOf("specs/tool.sh").unclassified)
+end
+
+function M.avoozlMetadataDoesNotBuildTheCompiler()
+    local metadata = ".github/avoozl-toolkit.json"
+    local selection = classifier().classify({metadata})
+    test(selection.surfaces.automation)
+    test(next(selection.jobs) == nil, "task coordination does not select compiler jobs")
+    test(jobsFor(metadata, ".github/workflows/compiler.yml").fixpoint)
 end
 
 function M.documentationOnlyChangesProvisionNoPlatform()

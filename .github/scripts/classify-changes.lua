@@ -225,12 +225,20 @@ local rules = {
     {"^rust%-toolchain%.toml$", {"bootstrap"}},
     {"^%.cargo/", {"bootstrap"}},
 
+    -- Avoozl reads this for task coordination. The compiler matrix only
+    -- consumes the source and CI files reached by the tasks it queues.
+    {"^%.github/avoozl%-toolkit%.json$", {"automation"}},
+
     -- Everything below decides how the whole tree is built, tested or released,
     -- so it has no smaller blast radius than "all of it".
     {
         "^%.github/",
         {"everything"},
-        {[".github/scripts/wgpu-conformance.lua"] = true, [".github/scripts/test-wgpu-conformance.py"] = true}
+        {
+            [".github/avoozl-toolkit.json"] = true,
+            [".github/scripts/wgpu-conformance.lua"] = true,
+            [".github/scripts/test-wgpu-conformance.py"] = true
+        }
     },
     {"^%.githooks/", {"everything"}},
     {"^scripts/toolchain", {"everything"}},

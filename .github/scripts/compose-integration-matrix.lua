@@ -20,17 +20,29 @@ local composer = {}
 
 -- What a platform's lanes leave to the legs that run a group by name.
 local GROUPED = "external-corpus,measurement,native-runtime,awaits-core"
+-- The fast checks already require canonical formatting for the whole tree.
+if os.getenv("SELECTED_FAST_CHECKS") == "true" then
+    GROUPED = GROUPED .. ",tree-format"
+end
+
+-- These suites own each fixture within its case. Deal their cases together so
+-- the longest packaging case does not also receive a whole benchmark suite.
+local SHELL_CASES = "benchprojectstest,referencetest,buildtest,bundlethreadtest,builtinyamltest,sqliteclosuretest"
+
+local function shellCaseLeg(shards)
+    return {kind = "lane", title = "shell cases", select = "--case-shards=" .. SHELL_CASES, shards = shards, jobs = 1}
+end
 
 --- A lane's legs. `shards` is how many jobs the lane is dealt across; `batch`
 --- bounds how many suites one set of workers lives through (0: all of them),
 --- which is what bounds memory in the shared lane (#115); `jobs` is the worker
 --- count (0: the runner's own, one per core).
 --- `fullOnly` keeps the lane out of a run that is not a full one.
-local function lane(name, excluded, shards, batch, jobs, fullOnly)
+local function lane(name, excluded, shards, batch, jobs, fullOnly, suites)
     return {
         kind = "lane",
         title = name,
-        select = ("--lane=%s --exclude-group=%s"):format(name, excluded),
+        select = ("--lane=%s --exclude-group=%s%s"):format(name, excluded, suites and " --exclude=" .. suites or ""),
         shards = shards,
         batch = batch or 0,
         jobs = jobs or 0,
@@ -64,7 +76,7 @@ composer.platforms = {
             -- subset ran failed, and the full shards were stopped at forty
             -- minutes by the runner's shutdown signal (19 November). A `core`
             -- leg here, as on macOS below, is all it takes once the core runs.
-            {kind = "lane", title = "worker channels", select = "--group=awaits-core", jobs = 1},
+            {kind = "lane", title = "worker channels", select = "--group=awaits-core", shards = 2, jobs = 1},
             {
                 kind = "lane",
                 title = "shared",
@@ -99,7 +111,8 @@ composer.platforms = {
                 jobs = 2
             },
             {kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 6, jobs = 2},
-            lane("shell", GROUPED, 4),
+            lane("shell", GROUPED, 3, 0, 0, false, SHELL_CASES),
+            shellCaseLeg(6),
         },
     },
     {
@@ -160,10 +173,10 @@ composer.platforms = {
         timeout = 120,
         -- The native core waits on the object's unwind and stack-walking
         -- behavior here, and these legs wait on an ARM64 Windows toolchain,
-        -- seed and C libraries to move to ARM64 runners (#134). The preflight
-        -- group runs in the gates leg.
+        -- seed and C libraries to move to ARM64 runners (#134).
         legs = {
-            lane("shell", GROUPED .. ",windows-preflight", 8, 0, 2),
+            lane("shell", GROUPED .. ",windows-preflight", 6, 0, 2, false, SHELL_CASES),
+            shellCaseLeg(7),
             {kind = "check", title = "check"},
             {kind = "gates", title = "native gates"},
             {
@@ -174,7 +187,7 @@ composer.platforms = {
                 jobs = 2
             },
             {kind = "lane", title = "runner", select = "--case-shards=runnertest", shards = 2, jobs = 2},
-            {kind = "lane", title = "worker channels", select = "--group=awaits-core", jobs = 1},
+            {kind = "lane", title = "worker channels", select = "--group=awaits-core", shards = 2, jobs = 1},
             -- A changed compiler took 37 minutes to build on this runner.
             -- The three lanes then took 102, 79 and 79 runner-minutes. Deal
             -- those suites across jobs targeting 15-18 minutes of work each.

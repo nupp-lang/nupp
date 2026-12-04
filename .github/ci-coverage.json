@@ -70,33 +70,13 @@
         }
       ]
     },
-    "runner-linux": {
-      "platforms": ["linux"],
-      "selectedBy": "linux-integration",
-      "steps": [
-        {
-          "name": "Build the test runner",
-          "guarantees": ["the manifest's test runner builds from these sources, once, for every Linux leg"]
-        }
-      ]
-    },
     "runner-macos": {
       "platforms": ["macos"],
       "selectedBy": "macos-integration",
       "steps": [
         {
-          "name": "Build the test runner",
-          "guarantees": ["the manifest's test runner builds from these sources, once, for every macOS leg"]
-        }
-      ]
-    },
-    "runner-windows": {
-      "platforms": ["windows"],
-      "selectedBy": "windows-integration",
-      "steps": [
-        {
-          "name": "Build the test runner",
-          "guarantees": ["the manifest's test runner builds from these sources, once, for every Windows leg"]
+          "name": "Prepare the catalog kernels",
+          "guarantees": ["the macOS core guest legs reuse one validated set of catalog kernels"]
         }
       ]
     },
@@ -191,7 +171,7 @@
           "name": "Run the compiler suite",
           "lanes": ["shared", "isolated", "shell"],
           "excludes": {
-            "groups": ["external-corpus", "windows-preflight", "measurement", "native-runtime", "awaits-core"]
+            "groups": ["external-corpus", "windows-preflight", "measurement", "native-runtime", "awaits-core", "tree-format"]
           },
           "guarantees": [
             "every suite no group-named step of this job runs, each lane dealt across shards that partition it"

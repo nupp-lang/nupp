@@ -374,6 +374,7 @@ jobs:
         env:
           SELECTED_LINUX: ${{ steps.classify.outputs.linux-integration }}
           SELECTED_MACOS: ${{ steps.classify.outputs.macos-integration }}
+          SELECTED_FAST_CHECKS: ${{ steps.classify.outputs.fast-checks }}
           SELECTED_WINDOWS: ${{ steps.classify.outputs.windows-integration }}
           SELECTED_WINDOWS_COMPILER: ${{ steps.classify.outputs.gpu-windows }}
           # The full macOS lanes: nightly, a dispatch asking for them, a pushed
@@ -496,31 +497,8 @@ jobs:
             echo "Windows compiler setup took ${elapsed}s. This PR has ${remaining} minutes for Windows preflight, bridge, reload and packaging checks. The full matrix runs on the trunk." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-  # The full matrix builds the manifest's test executable once per platform
-  # and shares it with the integration jobs. PR shards invoke the harness
-  # carried by the compiler and skip the standalone runner build.
-  runner-linux:
-    name: Build the test runner / Linux arm64
-    needs: [classify, build-linux]
-    if: needs.classify.outputs.linux-integration == 'true'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 1 || 75 }}
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v5
-
-      - name: Prepare the compiler
-        if: needs.classify.outputs.pr-profile != 'true'
-        uses: ./.github/actions/prepare
-
-      - name: Build the test runner
-        if: needs.classify.outputs.pr-profile != 'true'
-        uses: ./.github/actions/test-runner
-        with:
-          save: "true"
-
   runner-macos:
-    name: Build the test runner / macOS arm64
+    name: Prepare macOS guest prerequisites
     needs: [classify, build-macos]
     if: needs.classify.outputs.macos-integration == 'true'
     runs-on: macos-15
@@ -533,11 +511,6 @@ jobs:
 
       - name: Prepare the compiler
         uses: ./.github/actions/prepare
-
-      - name: Build the test runner
-        uses: ./.github/actions/test-runner
-        with:
-          save: "true"
 
       # Every catalog slice selects the same normal, spill and lifecycle
       # kernels. Prime their content-keyed store once on a cold cache.
@@ -568,26 +541,6 @@ jobs:
         run: |
           ./bin/nupp run tests/core/guests/acceptance.nupp --ci --target aarch64-apple-darwin --jobs 2 fresh
           test -n "$(find "$HOME/.cache/nupp/kernels" -type f -name '*.json' -print -quit)"
-
-  runner-windows:
-    name: Build the test runner / Windows x64
-    needs: [classify, build-windows]
-    if: needs.classify.outputs.windows-integration == 'true'
-    runs-on: windows-2022
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 1 || 120 }}
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v5
-
-      - name: Prepare the compiler
-        if: needs.classify.outputs.pr-profile != 'true'
-        uses: ./.github/actions/prepare
-
-      - name: Build the test runner
-        if: needs.classify.outputs.pr-profile != 'true'
-        uses: ./.github/actions/test-runner
-        with:
-          save: "true"
 
   # Formatting and the checker: what a change can get wrong without running.
   # The suites that used to follow them here are legs of the Linux platform
@@ -651,13 +604,12 @@ jobs:
 
   # One leg of one platform: its native gates, or a shard of one of its lanes
   # (`.github/scripts/compose-integration-matrix.lua` is the list). A leg
-  # waits only on its own platform's test runner, so nothing here is behind
-  # the fast checks, and no platform is behind another -- which is why there
-  # are three jobs. They share one list of steps: the two below alias this
-  # one's.
+  # starts with the harness the compiler already carries. macOS guest
+  # legs also use the prepared catalog kernels. The platform jobs share
+  # one list of steps.
   integration-linux:
     name: ${{ matrix.name }}
-    needs: [classify, runner-linux]
+    needs: [classify, build-linux]
     if: needs.classify.outputs.linux-integration == 'true'
     runs-on: ubuntu-24.04-arm
     # A timeout is here to end a hang, so it has to sit above the work rather
@@ -699,9 +651,6 @@ jobs:
         id: compiler
         uses: ./.github/actions/prepare
 
-      - name: Restore the test runner
-        uses: ./.github/actions/test-runner
-
       - name: Restore the suite timing snapshot
         if: needs.classify.outputs.timing-snapshot != ''
         uses: actions/download-artifact@v4
@@ -727,8 +676,7 @@ jobs:
       # Where a dying Windows worker leaves what it was holding: the library
       # each native case built and its phase trace. Both are written by the
       # suite itself, which is why they arrive at all -- four rounds of Windows
-      # crashes were diagnosed out of these and none out of a minidump. The test
-      # shells are named by the test-runner action, which needs them first.
+      # crashes were diagnosed out of these and none out of a minidump.
       - name: Name the Windows test shells
         if: runner.os == 'Windows'
         shell: bash
@@ -736,7 +684,12 @@ jobs:
           set -euo pipefail
           dumps="$RUNNER_TEMP/nupp-worker-dumps"
           mkdir -p "$dumps"
+          bash_path=$(command -v bash)
+          sh_path=$(dirname "$bash_path")/sh.exe
+          test -f "$sh_path"
           {
+            echo "NUPP_TEST_BASH=$(cygpath -w "$bash_path")"
+            echo "NUPP_TEST_SH=$(cygpath -w "$sh_path")"
             echo "NUPP_TEST_AOT_TRACE=1"
             echo "NUPP_TEST_AOT_ARTIFACTS=$(cygpath -w "$dumps")"
           } >> "$GITHUB_ENV"
@@ -889,7 +842,8 @@ jobs:
             fi
           }
           case "${{ matrix.id }}" in
-            windows-native-preflight-*|windows-runner-*) export NUPP_TEST_TRACE_CASES=1 ;;
+            windows-bundle-cases-*|windows-native-preflight-*|windows-runner-*)
+              export NUPP_TEST_TRACE_CASES=1 ;;
           esac
           if [[ "${{ startsWith(matrix.id, 'windows-shell-') }}" == true ]]; then
             export NUPP_BUILD_TRACE_DIR="$(cygpath -am "$RUNNER_TEMP/nupp-build-trace")"
@@ -1033,7 +987,7 @@ jobs:
 
   integration-windows:
     name: ${{ matrix.name }}
-    needs: [classify, build-windows, runner-windows]
+    needs: [classify, build-windows]
     if: needs.classify.outputs.windows-integration == 'true'
     runs-on: windows-2022
     timeout-minutes: ${{ needs.build-windows.outputs.smoke-timeout != '' && fromJSON(needs.build-windows.outputs.smoke-timeout) || (needs.classify.outputs.pr-profile == 'true' && 22 || matrix.timeout) }}
@@ -1322,9 +1276,7 @@ jobs:
       - build-linux
       - build-macos
       - build-windows
-      - runner-linux
       - runner-macos
-      - runner-windows
       - fast-checks
       - integration-linux
       - integration-macos
@@ -1354,7 +1306,10 @@ jobs:
 
       - name: Restore the latest suite history for this ref
         id: latest-suite-history
-        if: ${{ !cancelled() && (needs.runner-linux.result == 'success' || needs.runner-macos.result == 'success' || needs.runner-windows.result == 'success') }}
+        if: >-
+          !cancelled() && (needs.classify.outputs.linux-integration == 'true'
+          || needs.classify.outputs.macos-integration == 'true'
+          || needs.classify.outputs.windows-integration == 'true')
         uses: actions/cache/restore@v4
         with:
           path: build/ci-timings

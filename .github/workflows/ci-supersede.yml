@@ -49,13 +49,29 @@ jobs:
           MACOS_WAIT_MINUTES: "30"
         run: |
           set -euo pipefail
-          runs=$(gh api --paginate "repos/$REPO/actions/workflows/compiler.yml/runs?event=push&per_page=100" \
+
+          # A transient Actions API failure should not leave obsolete runs
+          # occupying a workflow slot until the next scheduled sweep.
+          read_api() {
+            local delay response
+            for delay in 1 3; do
+              if response=$(gh api "$@"); then
+                printf '%s\n' "$response"
+                return
+              fi
+              sleep "$delay"
+            done
+            gh api "$@"
+          }
+
+          runs=$(read_api --paginate "repos/$REPO/actions/workflows/compiler.yml/runs?event=push&per_page=100" \
             --jq '.workflow_runs[] | select(.status != "completed") | [.id, .head_branch, .created_at] | @tsv')
           [ -n "$runs" ] || { echo "nothing in flight"; exit 0; }
           # Newest first per branch; every run after a branch's first is superseded.
           printf '%s\n' "$runs" | sort -t "$(printf '\t')" -k2,2 -k3,3r | awk -F '\t' '$2 == last { print $1 "\t" $2 } { last = $2 }' |
           while IFS="$(printf '\t')" read -r id branch; do
-            executing=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '[.jobs[] | select(.status == "in_progress")] | length')
+            executing=$(read_api --paginate --slurp "repos/$REPO/actions/runs/$id/jobs?per_page=100" \
+              | jq '[.[].jobs[] | select(.status == "in_progress")] | length')
             if [ "$executing" -eq 0 ]; then
               echo "cancel $id on $branch: superseded, nothing executing"
               gh api -X POST "repos/$REPO/actions/runs/$id/cancel" >/dev/null || echo "  could not cancel $id"
@@ -68,8 +84,8 @@ jobs:
           cutoff=$(date -u -d "-$MACOS_WAIT_MINUTES minutes" +%Y-%m-%dT%H:%M:%SZ)
           printf '%s\n' "$runs" | while IFS="$(printf '\t')" read -r id branch created; do
             case "$branch" in main | "$TRUNK") continue ;; esac
-            verdict=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '
-              [.jobs[] | select(.status != "completed")] as $open
+            verdict=$(read_api --paginate --slurp "repos/$REPO/actions/runs/$id/jobs?per_page=100" | jq -r '
+              [.[].jobs[] | select(.status != "completed")] as $open
               | if ($open | length) > 0
                   and all($open[]; .status == "queued" and (.labels | join(",") | test("macos"))
                                     and .created_at < "'"$cutoff"'")

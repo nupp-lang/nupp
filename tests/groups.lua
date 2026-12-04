@@ -56,6 +56,7 @@ local groups = {
     },
 
     ["fmt"] = {"fmt*test"},
+    ["tree-format"] = {"fmttreetest", "fmttree2test", "fmttree3test", "fmttree4test"},
 
     -- Browser delivery: the worker seam and generated browser templates.
     [
