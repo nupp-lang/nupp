@@ -39,15 +39,37 @@ function M.copyelements(destination, source, count)
     foreign.C.memmove(destination, source, width * count)
 end
 
-function M.packed(element, count)
+local function packedSize(element, count)
     countOf(count)
     local width = foreign.sizeof(element)
     assert(width > 0 and count <= nativeLimit / width, "nupp: array byte size is too large")
-    local owner = foreign.C.malloc(math.max(1, width * count))
-    assert(owner ~= nil, "nupp: array allocation failed")
-    local pointerSpec = "$ *"
+    return width * count
+end
 
-    return {pointer = foreign.cast(foreign.typeof(pointerSpec, element), owner), owner = owner, count = count}
+function M.packedExtent(element, count)
+    return packedSize(element, count), foreign.alignof(element)
+end
+
+function M.packedPointer(element, bytes)
+    local pointerSpec = "$ *"
+    return foreign.cast(foreign.typeof(pointerSpec, element), bytes)
+end
+
+function M.packed(element, count)
+    local bytes = packedSize(element, count)
+    local owner = foreign.C.malloc(math.max(1, bytes))
+    assert(owner ~= nil, "nupp: array allocation failed")
+
+    return {pointer = M.packedPointer(element, owner), owner = owner, count = count}
+end
+
+function M.columnPointers(element, instance, base)
+    local columns = {}
+    for ordinal, segment in ipairs(instance.segments) do
+        columns[ordinal] = foreign.cast(segment.field.pointerType, base + segment.offset)
+    end
+
+    return columns
 end
 
 function M.columns(element, count, layout)
@@ -60,12 +82,14 @@ function M.columns(element, count, layout)
     local addressType, bytePointer = "uintptr_t", "uint8_t *"
     local remainder = assert(tonumber(foreign.cast(addressType, owner) % alignment))
     local base = foreign.cast(bytePointer, owner) + (alignment - remainder) % alignment
-    local columns = {}
-    for ordinal, segment in ipairs(instance.segments) do
-        columns[ordinal] = foreign.cast(segment.field.pointerType, base + segment.offset)
-    end
 
-    return {owner = owner, count = count, element = element, layout = layout, columns = columns}
+    return {
+        owner = owner,
+        count = count,
+        element = element,
+        layout = layout,
+        columns = M.columnPointers(element, instance, base)
+    }
 end
 
 function M.dispose(allocation)
@@ -101,9 +125,15 @@ local boxSpec = "void *[1]"
 local pointerBox = foreign.new(boxSpec)
 local pointerSize = foreign.sizeof("void *")
 function M.movable(value)
-    if value.closed or value.storagekind ~= "packed" or not value.allocation or not value.allocation.owner then
+    if value.closed
+        or value.storagekind ~= "packed"
+        or value.dispose ~= M.dispose
+        or not value.allocation
+        or not value.allocation.owner
+    then
         return nil
     end
+
     return tags[tostring(foreign.typeof(value.pointer))]
 end
 

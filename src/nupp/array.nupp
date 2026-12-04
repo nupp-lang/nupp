@@ -4,6 +4,8 @@ module nupp.array
 local {type Span, type Writable, type WriteSpan} = require("nupp.mem.span")
 local {type Layout as ColumnLayout} = require("nupp.array.internal.layout")
 local layoutFacts = require("nupp.array.internal.layout")
+local contract = require("bytes.internal.allocatorcontract")
+local blockStorage = require("bytes.internal.allocatorstorage")
 const _STORAGE_REQUIRES = "@requires-dynamically nupp.array.internal.storage"
 local nativeStorage: any = nil
 
@@ -62,13 +64,14 @@ export function destroyarray<T is ArrayToken>(takes array: T): nil
             return
         end
         state.closed = true
-        if state.allocation ~= nil then
-            local dispose: @nosuspend function(borrows allocation: any): nil = state.dispose as any
-            dispose(state.allocation)
-        end
+        local allocation = state.allocation
         state.pointer = nil
-        state.columns = {}
+        state.columns = nil
         state.allocation = nil
+        if allocation ~= nil then
+            local dispose: @nosuspend function(borrows allocation: any): nil = state.dispose as any
+            dispose(allocation)
+        end
     end
 end
 
@@ -195,51 +198,112 @@ end
 
 export const bytes = byteAllocator(uint8)
 
-local function allocPacked<T>(element: ctype<T>, count: integer, layout: string?): affine(Array<T>, destroyarray)
-    if layout ~= nil and layout ~= "packed" then
-        error("nupp: columnar allocation requires compiler lowering", 2)
-    end
-    local provider = storage()
-    local data = provider.packed(element, count)
-
+local function packedArray<T>(
+    element: ctype<T>,
+    count: integer,
+    pointer: any,
+    allocation: any,
+    dispose: any
+): ArrayImpl<T, "packed">
     return ArrayImpl(
-        pointer = data.pointer as T[?],
+        pointer = pointer as T[?],
         element = element,
         descriptor = nil,
         columns = {},
-        allocation = data,
-        dispose = provider.dispose,
+        allocation = allocation,
+        dispose = dispose,
         closed = false,
         count = count,
         storagekind = "packed",
         fingerprint = ""
-    ) as Array<T>
+    )
 end
 
-export const alloc: function<T>(ctype<T>, integer): affine(Array<T>, destroyarray)
-    & function<T>(ctype<T>, integer, "packed"): affine(Array<T>, destroyarray)
-    & function<T>(ctype<T>, integer, "columnar"): affine(Array<T, "columnar">, destroyarray) = allocPacked as any
-
---- Compiler lowering target for the columnar layout option.
-export function _allocateColumns<T>(
+local function allocPacked<T>(
     element: ctype<T>,
     count: integer,
-    rawLayout: table
-): affine(Array<T, "columnar">, destroyarray)
-    local descriptor = layoutFacts._layout(rawLayout)
+    layout: string?,
+    allocator: contract.Allocator?
+): affine(Array<T>, destroyarray)
+    if layout ~= nil and layout ~= "packed" then
+        error("nupp: columnar allocation requires compiler lowering", 2)
+    end
     local provider = storage()
-    local data = provider.columns(element, count, descriptor)
+    if allocator ~= nil then
+        local extent, alignment = provider.packedExtent(element, count)
+        local block = allocator:allocate(extent, alignment)
+        local pointer = provider.packedPointer(element, blockStorage.pointer(block, extent, alignment))
+        local array = packedArray(element, count, pointer, nil, blockStorage.dispose)
+        array.allocation = @unsafe own.release(block)
+        return array as Array<T>
+    end
+    local data = provider.packed(element, count)
+
+    return packedArray(element, count, data.pointer, data, provider.dispose) as Array<T>
+end
+
+export const alloc: function<T>(
+    element: ctype<T>,
+    count: integer,
+    layout: "packed"?,
+    allocator: contract.Allocator?
+): affine(Array<T>, destroyarray)
+    & function<T>(
+        element: ctype<T>,
+        count: integer,
+        layout: "columnar",
+        allocator: contract.Allocator?
+    ): affine(Array<T, "columnar">, destroyarray) = allocPacked as any
+
+--- Compiler lowering target for the columnar layout option.
+local function columnarArray<T>(
+    element: ctype<T>,
+    count: integer,
+    descriptor: ColumnLayout,
+    columns: {any},
+    allocation: any,
+    dispose: any
+): ArrayImpl<T, "columnar">
     return ArrayImpl(
         pointer = (nil as any) as T[?],
         element = element,
         descriptor = descriptor,
-        columns = data.columns as {any},
-        allocation = data,
-        dispose = provider.dispose,
+        columns = columns,
+        allocation = allocation,
+        dispose = dispose,
         closed = false,
         count = count,
         storagekind = "columnar",
         fingerprint = descriptor.fingerprint
+    )
+end
+
+export function _allocateColumns<T>(
+    element: ctype<T>,
+    count: integer,
+    rawLayout: table,
+    allocator: contract.Allocator?
+): affine(Array<T, "columnar">, destroyarray)
+    local descriptor = layoutFacts._layout(rawLayout)
+    local provider = storage()
+    if allocator ~= nil then
+        local instance = descriptor:forcount(count)
+        local block = allocator:allocate(instance.bytesize, descriptor.alignment)
+        local pointer = blockStorage.pointer(block, instance.bytesize, descriptor.alignment)
+        local columns = provider.columnPointers(element, instance, pointer) as {any}
+        local array = columnarArray(element, count, descriptor, columns, nil, blockStorage.dispose)
+        array.allocation = @unsafe own.release(block)
+        return array as Array<T, "columnar">
+    end
+    local data = provider.columns(element, count, descriptor)
+
+    return columnarArray(
+        element,
+        count,
+        descriptor,
+        data.columns as {any},
+        data,
+        provider.dispose
     ) as Array<T, "columnar">
 end
 

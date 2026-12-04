@@ -218,15 +218,10 @@ local function providerCall(ctx: any, node: any): integer?
     local layout = described.layout
     local spec = derivedmembers.plainData(ctx, node, {name = layout.name, spec = layout.spec, printed = layout.printed})
     local values: {integer} = {}
-    if described.specFirst then
-        values[1] = spec
-    end
     for _, handle in ipairs(held) do
         values[#values + 1] = ctx.readHeld(handle)
     end
-    if not described.specFirst then
-        values[#values + 1] = spec
-    end
+    table.insert(values, described.specAt, spec)
     for index = #held, 1, -1 do
         ctx.release(held[index])
     end

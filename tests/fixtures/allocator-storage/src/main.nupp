@@ -1,0 +1,97 @@
+local bytes = require("bytes")
+local contract = require("bytes.allocator")
+local span = require("bytes.span")
+local allocateBytes = table.Array.bytes as @nosuspend function(count: integer): table.Array<uint8>
+
+local record Requests
+    allocated: integer
+    closed: integer
+    extent: integer
+    alignment: integer
+    short: boolean
+end
+
+local record Block is contract.Block
+    @readonly size: integer
+    @readonly alignment: integer
+    @private data: table.Array<uint8>
+    @private requests: Requests
+
+    function read(borrows self): span.Span<uint8> borrows (self)
+        return self.data:read()
+    end
+
+    function write(exclusive self): span.Writable<uint8> borrows (self)
+        return self.data:write()
+    end
+
+    function close(takes self): nil
+        self.requests.closed = self.requests.closed + 1
+        table.Array.destroy(self.data)
+    end
+end
+
+local function recording(requests: Requests): contract.Allocator
+    local allocate: @nosuspend function(
+        self: contract.Allocator,
+        extent: integer,
+        alignment: integer
+    ): contract.Block = function(_: contract.Allocator, extent: integer, alignment: integer): contract.Block
+        local data = allocateBytes(requests.short and 0 or extent)
+        requests.allocated = requests.allocated + 1
+        requests.extent = extent
+        requests.alignment = alignment
+
+        return Block(size = extent, alignment = alignment, data = data, requests = requests)
+    end
+
+    return {allocate = allocate}
+end
+
+local struct Sample
+    x: uint32
+    y: float32
+end
+
+local requests = Requests(allocated = 0, closed = 0, extent = 0, alignment = 0, short = false)
+local allocator = recording(requests)
+do
+    local packed = table.Array.alloc(ffi.typeof<Sample>(), 3, allocator = allocator)
+    assert(requests.allocated == 1 and requests.extent == 24 and requests.alignment == 4)
+    do
+        local rows = packed:write()
+        rows[2] = Sample(11 as uint32, 24.0)
+    end
+    assert(packed:read()[2].x == (11 as uint32))
+end
+assert(requests.closed == 1)
+
+do
+    local columns = table.Array.alloc(ffi.typeof<Sample>(), 3, layout = "columnar", allocator = allocator)
+    assert(requests.allocated == 2 and requests.extent == 24 and requests.alignment == 4)
+    assert(columns.storagekind == "columnar")
+    do
+        local rows = columns:write()
+        rows[2] = Sample(17 as uint32, 24.0)
+        rows[2].y = 38.0
+    end
+    assert(columns:read()[2].x == (17 as uint32) and columns:read()[2].y == 38.0)
+    table.Array.destroy(columns)
+end
+assert(requests.closed == 2)
+
+do
+    local buffer = bytes.Buffer.create("abc", allocator)
+    assert(requests.allocated == 3 and requests.extent == 3 and requests.alignment == 1)
+    requests.short = true
+    local grow = bytes.Buffer.ensure as function(exclusive buffer: bytes.Buffer, count: integer): any
+    local ok = pcall(grow, buffer, 128)
+    assert(not ok and requests.allocated == 4 and requests.closed == 3)
+    assert(buffer:tostring() == "abc" and buffer:capacity() == 3)
+    requests.short = false
+    buffer:put("def")
+    assert(requests.allocated == 5 and requests.closed == 4)
+    assert(buffer:tostring() == "abcdef")
+    buffer:close()
+end
+assert(requests.closed == 5)
