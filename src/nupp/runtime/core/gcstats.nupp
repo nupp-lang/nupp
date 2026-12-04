@@ -1,12 +1,16 @@
 module nupp.runtime.core.gcstats
 
 -- `GC_STATS` writes the heap's collection counters at guest close.
--- `NUPP_ALLOCATION_STATS=1` also enables per-kind and collector counters.
+-- `NUPP_ALLOCATION_STATS=1` enables per-kind and collector counters.
+-- `NUPP_ALLOCATION_SITES=1` also reports the operations allocating objects.
 -- Each line has the form `gc NAME VALUE`. A leaf has no data, so each
 -- name is its bytes as one little-endian word.
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
 const arena = require("nupp.runtime.vm.arena")
+const sites = require("nupp.runtime.vm.allocationsites")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const values = require("nupp.runtime.vm.values")
 
 cdef function getenv(borrows name: voidptr): voidptr
 cdef function calloc(count: uint64, size: uint64): voidptr
@@ -38,24 +42,42 @@ const KIND_TENS_SHIFT: uint64 = 24ULL
 const KIND_ONES_SHIFT: uint64 = 32ULL
 const METRIC_SHIFT: uint64 = 40ULL
 
-local struct OptionName
-    first: uint64
-    second: uint64
-    third: uint64
+const OPTION_BYTES: uint64 = 24ULL
+
+local function enabled(name: voidptr, suffix: uint64): boolean
+    @unsafe do
+        native.store64(name, 16, suffix)
+        local value = getenv(name)
+
+        return native.address(value) ~= 0ULL and native.load8(value, 0) == 49 and native.load8(value, 1) == 0ULL
+    end
 end
 
 export function configure(h: heap.Heap*, storage: arena.Arena*): nil
+    local locations = false
     @unsafe do
-        -- "NUPP_ALLOCATION_STATS", with a trailing NUL.
-        local name = OptionName(0x4c4c415f5050554eULL, 0x5f4e4f495441434fULL, 0x5354415453ULL)
-        local option = name as OptionName*
-        local value = getenv(option as voidptr)
-        if native.address(value) ~= 0ULL
-            and native.load8(value, 0) == ZERO + 1ULL
-            and native.load8(value, 1) == 0ULL
-        then
-            heap.enableAllocationMetrics(h, storage)
+        local name = calloc(OPTION_BYTES, 1ULL)
+        if native.address(name) == 0ULL then
+            return
         end
+        -- "NUPP_ALLOCATION_" followed by the suffix and a NUL.
+        native.store64(name, 0, 0x4c4c415f5050554eULL)
+        native.store64(name, 8, 0x5f4e4f495441434fULL)
+        locations = enabled(name, 0x5345544953ULL) -- SITES
+        local counts = locations or enabled(name, 0x5354415453ULL) -- STATS
+        free(name)
+        if not counts then
+            return
+        end
+        heap.enableAllocationMetrics(h, storage)
+    end
+    local metrics = @unsafe h.allocationMetrics
+    if locations and metrics ~= nil then
+        local rows = sites.open(storage)
+        if rows == nil then
+            error("heap: allocation site metadata did not fit the arena")
+        end
+        @unsafe metrics.sites = rows
     end
 end
 
@@ -137,16 +159,124 @@ local function allocations(buffer: voidptr, metrics: heap.AllocationMetrics*): n
     end
 end
 
+-- Appends a decimal field and its trailing space.
+local function field(buffer: voidptr, at: uint64, value: uint64): uint64
+    local first = at
+    local after = at
+    local n = value
+    repeat
+        native.store8(buffer, native.index(after), ZERO + n % BASE)
+        after = after + 1ULL
+        n = n // BASE
+    until n == 0ULL
+    local left = first
+    local right = after - 1ULL
+    while left < right do
+        local a = native.word(native.load8(buffer, native.index(left)))
+        local b = native.word(native.load8(buffer, native.index(right)))
+        native.store8(buffer, native.index(left), b)
+        native.store8(buffer, native.index(right), a)
+        left = left + 1ULL
+        right = right - 1ULL
+    end
+    native.store8(buffer, native.index(after), SPACE)
+
+    return after + 1ULL
+end
+
+const SITE_BUFFER_BYTES: uint64 = 512ULL
+const WORD_BYTES: uint64 = 8ULL
+const HEX_LETTERS: uint64 = 87ULL
+
+local function hexDigit(value: uint64): uint64
+    return value + native.chooseWord(value < BASE, ZERO, HEX_LETTERS)
+end
+
+-- The debug source is a length-prefixed byte string, passed through hex so
+-- even a source name containing a newline stays in one diagnostic record.
+local function source(buffer: voidptr, start: uint64, address: uint64): nil
+    local at = start
+    @unsafe do
+        if address == 0ULL then
+            native.store8(buffer, native.index(at), 45ULL) -- -
+            at = at + 1ULL
+        else
+            local base = native.pointer(address + WORD_BYTES)
+            local length = native.load64(native.pointer(address), 0)
+            local index: uint64 = 0ULL
+            while index < length do
+                if at + 2ULL > SITE_BUFFER_BYTES - 1ULL then
+                    local _ = write(STDERR, buffer, at)
+                    at = 0ULL
+                end
+                local value = native.word(native.load8(base, native.index(index)))
+                native.store8(buffer, native.index(at), hexDigit(value >> 4ULL))
+                native.store8(buffer, native.index(at + 1ULL), hexDigit(value & 15ULL))
+                at = at + 2ULL
+                index = index + 1ULL
+            end
+        end
+        native.store8(buffer, native.index(at), NEWLINE)
+        local _ = write(STDERR, buffer, at + 1ULL)
+    end
+end
+
+local function allocationSite(buffer: voidptr, borrows row: sites.Site*): nil
+    local operation = sites.operation(row)
+    local record = native.pointer(operation.record)
+    local address: uint64 = 0ULL
+    local position: uint64 = 0ULL
+    local lines = native.load64(record, native.fieldOffset<catalog.Function>("lines"))
+    if lines ~= 0ULL then
+        local data = native.pointer(operation.catalogData + lines)
+        position = native.load64(data, native.index(operation.pc * WORD_BYTES))
+        local count = native.load64(record, native.fieldOffset<catalog.Function>("instructionCount"))
+        local name = native.load64(data, native.index((count + catalog.LINE_SOURCE) * WORD_BYTES))
+        if name ~= 0ULL then
+            address = operation.functionData + (name & values.PAYLOAD)
+        end
+    end
+    -- "allocsite " followed by function, body, PC, opcode, line, kind,
+    -- allocations, requested bytes, rounded bytes and the hex source name.
+    local at = bytes(buffer, bytes(buffer, 0ULL, 0x746973636f6c6c61ULL), 0x2065ULL)
+    at = field(buffer, at, operation.functionId)
+    at = field(buffer, at, operation.bodyId)
+    at = field(buffer, at, operation.pc)
+    at = field(buffer, at, operation.opcode)
+    at = field(buffer, at, position)
+    at = field(buffer, at, row.kind)
+    at = field(buffer, at, row.objects)
+    at = field(buffer, at, row.requested)
+    at = field(buffer, at, row.rounded)
+    source(buffer, at, address)
+end
+
+local function allocationSites(buffer: voidptr, borrows profile: sites.Sites*): nil
+    local index: uint64 = 0ULL
+    local count: uint64 = 0ULL
+    while index < profile.capacity do
+        local row = sites.row(profile, index)
+        if row.objects ~= 0ULL then
+            allocationSite(buffer, row)
+            count = count + 1ULL
+        end
+        index = index + 1ULL
+    end
+    line(buffer, 0x7365746973ULL, count) -- sites
+    line(buffer, 0x6564697374756fULL, sites.outside(profile)) -- outside
+    line(buffer, 0x646570706f7264ULL, sites.dropped(profile)) -- dropped
+end
+
 -- Reports the enabled counters before the heap's final teardown collection.
 export function report(h: heap.Heap*): nil
     @unsafe do
+        local metrics = h.allocationMetrics
         local buffer = calloc(LINE_BYTES, 1ULL)
         if native.address(buffer) == 0ULL then
             return
         end
         native.store64(buffer, 0, VARIABLE)
         native.store8(buffer, 8, 0ULL)
-        local metrics = h.allocationMetrics
         if metrics ~= nil or native.address(getenv(buffer)) ~= 0ULL then
             line(buffer, 0x73656c637963ULL, h.stats.cycles) -- cycles
             line(buffer, 0x73726f6e696dULL, h.stats.minors) -- minors
@@ -170,6 +300,14 @@ export function report(h: heap.Heap*): nil
         end
         if metrics ~= nil then
             allocations(buffer, metrics)
+            local locations = metrics.sites
+            if locations ~= nil then
+                local reportBuffer = calloc(SITE_BUFFER_BYTES, 1ULL)
+                if native.address(reportBuffer) ~= 0ULL then
+                    allocationSites(reportBuffer, locations)
+                    free(reportBuffer)
+                end
+            end
         end
         free(buffer)
     end

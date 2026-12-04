@@ -1494,6 +1494,43 @@ local function bundleOf(selected, scratch)
     return bundle.encode("aarch64", selected.entry, code, data, scratch, 1), #code, data
 end
 
+-- Both transports run the wide integer fallback from the same checked
+-- program. A refused immediate multiplication creates no object. Its wide
+-- fallback creates one box at the original Mul site.
+local function allocationProfile(printed, label)
+    local rows = {}
+    local total, fallback = 0, 0
+    local mul = require("nupp.compiler.vm.corebytecode").describe("Mul").id
+    for numbers, encoded in printed:gmatch("allocsite ([%d ]+) (%S+)") do
+        local fields = {}
+        for number in numbers:gmatch("%d+") do
+            fields[#fields + 1] = tonumber(number)
+        end
+        if check(#fields == 9, label .. " profile row shape") then
+            local owner, body, _, opcode, line, kind, objects, requested, rounded = table.unpack(fields)
+            rows[#rows + 1] = numbers .. " " .. encoded
+            total = total + objects
+            if opcode == mul and line == 3 and kind == 12 then
+                local source = encoded ~= "-" and fromHex(encoded) or ""
+                check(
+                    owner == body and source:match("catalog%-integers%-wide%.nupp$") ~= nil,
+                    label .. " wide allocation identifies its function, body, and source"
+                )
+                check(requested == 32 and rounded == 32, label .. " wide allocation byte counts")
+                fallback = fallback + objects
+            end
+        end
+    end
+    local outside = tonumber(printed:match("gc outside (%d+)"))
+    local expected = tonumber(printed:match("gc alloc (%d+)"))
+    check(#rows > 0 and fallback == 1, label .. " one box for the wide multiplication fallback")
+    check(printed:match("gc dropped 0\n") ~= nil, label .. " no dropped allocation sites")
+    check(outside ~= nil and outside + total == expected, label .. " allocations reconcile with the heap total")
+    table.sort(rows)
+
+    return table.concat(rows, "\n")
+end
+
 -- The generated case: six blocks of a hundred local functions, each
 -- calling the one before it and adding its own number, so the program has
 -- six hundred functions and the sum of 1 to 600 (180300) for its result.
@@ -1907,7 +1944,7 @@ local function main()
 
     -- Queues a bridge run; `after` gets what it printed, its output and
     -- errors together.
-    local function bridgeRun(label, bundle, input, output, expectedStatus, environment, after)
+    local function bridgeRun(label, bundle, input, output, expectedStatus, environment, after, runtime)
         local kind = label:match(" (%a+)") or "bridge"
         local phase = label:match("^audit") and "audit bridge" or ("bridge " .. kind)
         local arguments = ARGUMENTS[label:match("^(%w+)")]
@@ -1920,7 +1957,7 @@ local function main()
             ) .. (
                 "%s %s %s %s"
             ):format(
-                quote(bridge),
+                quote(runtime or bridge),
                 quote(bundle),
                 quote(input),
                 quote(output)
@@ -1932,6 +1969,61 @@ local function main()
                 end
             end
         )
+    end
+
+    local function allocationChecks(label, nativeBundle, bundleBytes, expected)
+        local options = GUEST_ENV .. "NUPP_ALLOCATION_SITES=1 NUPP_ALLOCATION_STATS=0 "
+        local catalog = OUT .. "/" .. label .. "-allocation-sites.catalog.bundle"
+        write(catalog, require("nupp.core.transportbundle").promoteBootstrap(bundleBytes))
+        local first
+
+        local function trace(backend, path, runtime)
+            local output = OUT .. "/" .. label .. "-allocation-sites-" .. backend .. ".out"
+            bridgeRun(
+                label .. " allocations " .. backend,
+                path,
+                empty,
+                output,
+                0,
+                options,
+                function(printed)
+                    check(
+                        read(output) == expected,
+                        label .. " " .. backend .. " allocations leave the result unchanged"
+                    )
+                    local rows = allocationProfile(printed, label .. " " .. backend)
+                    if first then
+                        check(first == rows, label .. " identical allocation sites on the two runtimes")
+                    else
+                        first = rows
+                    end
+                end,
+                runtime
+            )
+        end
+
+        trace("native", nativeBundle)
+        local runtime = os.getenv("NUPP_CORE_RUNTIME")
+        if runtime then
+            trace("catalog", catalog, runtime)
+            local output = OUT .. "/" .. label .. "-kind-stats.out"
+            bridgeRun(
+                label .. " allocation kinds",
+                catalog,
+                empty,
+                output,
+                0,
+                GUEST_ENV .. "NUPP_ALLOCATION_SITES=0 NUPP_ALLOCATION_STATS=1 ",
+                function(printed)
+                    check(read(output) == expected, label .. " kind counts leave the result unchanged")
+                    check(
+                        printed:find("gc obj12cnt ", 1, true) ~= nil and printed:find("allocsite ", 1, true) == nil,
+                        label .. " kind-only mode emits its existing counts"
+                    )
+                end,
+                runtime
+            )
+        end
     end
 
     local guardPassed = "1 passed; 0 failed; 0 ignored;"
@@ -2201,6 +2293,9 @@ local function main()
                         checkPrinted(printed)
                     end)
                     guarded(label, bundle, empty, highWater, expected)
+                end
+                if name == "integersWide" and mode == "normal" and not EMIT_ONLY then
+                    allocationChecks(label, bundle, bundleBytes, u64(expectedWord))
                 end
                 -- The same result with a collection at every allocation.
                 if STRESSED and (STRESS[name] == true or STRESS[name] == mode) then

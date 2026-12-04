@@ -9,11 +9,14 @@
 #include "frames.h"
 #include "guestcatalog.h"
 #include "guestentry.h"
+#include "guestops.h"
 #include "guestscope.h"
 #include "guestuncaught.h"
 #include "instances.h"
 #include "nuppedges.h"
 #include "../corebridge/entrypacket.h"
+
+#include <stdbool.h>
 
 extern const nupp_handler nupp_dispatch[256];
 
@@ -62,13 +65,27 @@ static uint64_t maximumFrame (const guestcatalog_Descriptor *descriptor) {
   return largest;
 }
 
+/* Only a tracing guest dispatches through this handler. */
+static NUPP_HANDLER uint64_t traceoperation (void *pc, void *regs, void *ints,
+                                             void *floats, void *ctx,
+                                             void *frame) {
+  guestops_allocationSite(ctx, frame, pc);
+  NUPP_MUSTTAIL return nupp_dispatch[*(const uint8_t *)pc](pc, regs, ints,
+                                                           floats, ctx, frame);
+}
+
 /* Runs the handlers of `frame` from `pc` until one returns. */
-static void run (void *ctx, frames_Frame *frame, uint64_t pc) {
+static void run (void *ctx, frames_Frame *frame, uint64_t pc, bool tracing) {
   void *code = (void *)(uintptr_t)pc;
-  nupp_dispatch[*(const uint8_t *)code](code, (void *)(uintptr_t)frame->values,
-                                        (void *)(uintptr_t)frame->integers,
-                                        (void *)(uintptr_t)frame->floats, ctx,
-                                        frame);
+  const nupp_handler *table =
+      (const nupp_handler *)native_loadPointer(ctx, CONTEXT_DISPATCH_TABLE);
+  table[*(const uint8_t *)code](code, (void *)(uintptr_t)frame->values,
+                                (void *)(uintptr_t)frame->integers,
+                                (void *)(uintptr_t)frame->floats, ctx, frame);
+
+  if (tracing) {
+    guestops_allocationSite(ctx, NULL, NULL);
+  }
 }
 
 uint64_t nupp_c_entry (const uint64_t *packet, uint64_t *output) {
@@ -190,13 +207,16 @@ uint64_t nupp_c_entry (const uint64_t *packet, uint64_t *output) {
   native_storePointer(ctx, CONTEXT_SERVICE_SCOPE, services);
   uint64_t serial = native_load64(ctx, CONTEXT_ROOT_SERIAL);
 
+  bool tracing = held->allocationSites != 0;
+
   for (uint64_t index = 0; index < DISPATCH_ENTRIES; ++index) {
+    nupp_handler handler = tracing ? traceoperation : nupp_dispatch[index];
     native_storePointer(table, (int64_t)(index * DISPATCH_ENTRY_BYTES),
-                        (void *)nupp_dispatch[index]);
+                        (void *)handler);
   }
 
   native_store64(ctx, CONTEXT_CODE_START, root->code);
-  run(ctx, root, root->code);
+  run(ctx, root, root->code, tracing);
 
   for (;;) {
     uint64_t resume = guestuncaught_recover(ctx, scope);
@@ -206,7 +226,7 @@ uint64_t nupp_c_entry (const uint64_t *packet, uint64_t *output) {
     }
 
     frames_State *state = native_loadPointer(ctx, CONTEXT_STATE);
-    run(ctx, (frames_Frame *)(uintptr_t)state->active, resume);
+    run(ctx, (frames_Frame *)(uintptr_t)state->active, resume, tracing);
   }
 
   uint64_t status = native_load64(ctx, CONTEXT_STATUS);
