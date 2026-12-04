@@ -5,9 +5,11 @@ category: Graphics
 
 # Graphics surface
 
-The [GPU design](gpu-graphics-surface.md) describes the graphics
-transport and surface lifetime. The [device design](device-surface.md)
+The [GPU design](gpu-graphics-surface.md) describes graphics transport
+and surface lifetime for `io.gpu`. The [device design](device-surface.md)
 and [window design](window-design.md) cover presentation and input.
+
+## Tasks
 
 - [ ] `graphics-transport-viability` Measure viability of native graphics command transport
   - Run GG-1 from the GPU design on a representative Tecs frame. Compare the current renderer, a checked direct builder ABI and a checked packet replay against the same offscreen target.
