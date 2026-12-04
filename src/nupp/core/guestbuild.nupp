@@ -1151,7 +1151,7 @@ end
 -- One project for the process's multi-module programs: the library modules
 -- they carry are checked once, not once per case. Its staged fixtures are
 -- written before the first case and not changed after.
-local sharedProject: any = nil
+local sharedProjects: {[string]: any} = {}
 -- Whether the project binds its native libraries beside the bundle, as
 -- `@lib/FILE` (`packageLibraries`), rather than where this machine keeps them.
 local packagedLibraries = false
@@ -1199,14 +1199,15 @@ local function opensslName(directory: string?, base: string): string
     return base
 end
 
-export function checkedProject(root: string): any
-    if sharedProject == nil then
+export function checkedProject(root: string, libraryOnly: boolean?): any
+    local directory = libraryOnly and root .. "/src" or root
+    if sharedProjects[directory] == nil then
         local openssl = os.getenv("NUPP_CRYPTO_LIBRARY") == nil and opensslLibraries(root) or nil
         local opensslSearch: {string}? = openssl ~= nil and {openssl as string} or nil
         local incremental: any = require("nupp.compiler.project.incremental")
         require("nupp.compiler.project.projectconfig")
         require("nupp.compiler.hash")
-        local markdownSearch = {"build/core-guests/lib"}
+        local markdownSearch = {libraryOnly and root .. "/build/core-guests/lib" or "build/core-guests/lib"}
         local runtime = os.getenv("NUPP_CORE_RUNTIME")
         if runtime ~= nil then
             local fs = require("nupp.compiler.fs")
@@ -1239,12 +1240,19 @@ export function checkedProject(root: string): any
                 nuppcurl = {name = "curl", env = "NUPP_CURL_LIBRARY", dependencies = {"nuppssl", "nuppcrypto"}},
             },
         }
+        -- A packaged project's imports come from its own resolver and the
+        -- compiler library. Guest fixtures and other checkout files belong
+        -- only to the compiler's own guest project.
+        if libraryOnly then
+            config.include = {}
+            config.build = {outDir = ".nupp/build"}
+        end
         if packagedLibraries then
             local libraries: any = require("nupp.compiler.project.libraries")
             packagedBindings = libraries.resolve(root, config, {packaged = true}).bindings
             config._nativeLibraryBindings = packagedBindings
         end
-        sharedProject = incremental.new(root, {
+        sharedProjects[directory] = incremental.new(directory, {
             -- The project index is built from the headers the shared store
             -- keeps by content: reading them back is what keeps an unchanged
             -- project from being parsed again by every build.
@@ -1255,7 +1263,7 @@ export function checkedProject(root: string): any
         })
     end
 
-    return sharedProject
+    return sharedProjects[directory]
 end
 
 --- Binds the native libraries of every program this process builds beside
@@ -1266,7 +1274,7 @@ export function packageLibraries(): nil
     if packagedLibraries then
         return
     end
-    assert(sharedProject == nil, "native libraries are packaged before the first guest build")
+    assert(next(sharedProjects) == nil, "native libraries are packaged before the first guest build")
     packagedLibraries = true
 end
 
@@ -1963,7 +1971,7 @@ local function programCatalog(
     local project: any = nil
     local follow = projectEntry ~= nil or declared ~= nil and declared.follow == true
     if #names > 1 or follow then
-        project = checkedProject(root)
+        project = checkedProject(root, projectEntry ~= nil)
     end
     local staging = declared ~= nil and declared.staged == true
     local projectNames: {[string]: string} = {}
@@ -2344,6 +2352,7 @@ local function compileProgram(
         local ok, linked = pcall(function(): any
             local pieces, reused = require("nupp.core.projectpieces").compile(catalog, profile, store)
             progress(("project pieces: reused %d of %d\n"):format(reused, #pieces))
+
             return corelink.link(pieces, catalog.modules[catalog.entry + 1].name, projectEntry.pathBudget)
         end)
         if os.getenv("NUPP_GUEST_PIECES") == "compare" then
@@ -2621,7 +2630,7 @@ export function guest(
         cached = compileProgram(caseName, case.fixture, case.version)
         programs[key] = cached
         if single then
-            sharedProject = nil
+            sharedProjects = {}
             memory("program")
         end
     end

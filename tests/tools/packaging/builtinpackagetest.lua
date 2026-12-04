@@ -125,6 +125,9 @@ function M.identicalProjectsReuseTheProgramBeforeLowering()
         return assert(read(generationDir .. "/" .. report.artifact:match("([^/]+)$") .. ".bundle")), progress
     end
 
+    local unrelated, created = capture("mktemp -d " .. quote(ROOT .. "/build/packaging-reuse-XXXXXX"))
+    assert(created, unrelated)
+    unrelated = unrelated:gsub("[\r\n]+$", "")
     local ok, err = pcall(function()
         local _, made = capture("mkdir -p " .. quote(dir .. "/cache"))
         assert(made)
@@ -133,6 +136,8 @@ function M.identicalProjectsReuseTheProgramBeforeLowering()
             assert(copied)
         end
         local first = build("one")
+        -- Another package writes generated code while both projects are unchanged.
+        write(unrelated .. "/generated.lua", "return 42")
         local again, progress = build("longer-copy")
         assert(again == first and progress:find("0 modules lowered", 1, true), progress)
         write(dir .. "/longer-copy/src/main.nupp", 'print("different")\n')
@@ -140,7 +145,7 @@ function M.identicalProjectsReuseTheProgramBeforeLowering()
         assert(changed ~= first and not rebuild:find("0 modules lowered", 1, true), rebuild)
         assert(build("longer-copy", "NUPP_GUEST_PIECE_STORE=0") == changed)
     end)
-    capture("rm -rf " .. quote(dir))
+    capture("rm -rf " .. quote(dir) .. " " .. quote(unrelated))
     assert(ok, err)
 end
 

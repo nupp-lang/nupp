@@ -214,7 +214,7 @@ export function projectBundle(
         local okay, cache = pcall(function(): any
             return require(
                 "nupp.core.projectbundlecache"
-            ).open(root, entry, path, inc, guestbuild.checkedProject(root), embedded, rocks)
+            ).open(root, entry, path, inc, guestbuild.checkedProject(root, true), embedded, rocks)
         end)
         if not okay then
             if os.getenv("NUPP_GUEST_PROGRESS") == "1" then
