@@ -42,6 +42,9 @@ evidence show whether an allocation disappeared.
    machine IR of the
    [owned backend](../compiler/single-ir-cfg/nupp-owned-backend.md#design)
    is a CPU representation. No second semantic IR or Rust service is added.
+   The [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
+   produces graphs this plan's passes consume; its core form is desugared
+   input, not a semantic IR, and escape analysis stays a graph pass.
 4. **The collector contract holds.** Moving where an object lives does not
    change tagged-pointer, barrier, root, identity, weak-reference or
    persistence behavior. An arena address is never passed as an ordinary

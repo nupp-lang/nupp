@@ -74,6 +74,9 @@ These are source observations, not daemon performance results:
   from application at a host-selected safe point.
 - The runtime plan records the per-module image cache landing at `6ea81f68b`,
   and a separate warm-build bottleneck that rechecks for const specialization.
+  The [partial-evaluation compiler](partial-evaluation-compiler.md#design)
+  replaces const specialization with its specialization cache, keyed by the
+  identities this plan defines.
   Neither its historical timings nor fixing that bottleneck establishes a
   daemon benefit. VM hot reload remains planned work.
 - [Tecs MCP transport](https://github.com/tecs-dev/tecs/blob/479256d849231d50cc9783897b88640c9592d08d/src/tecs/internal/mcptransport.nupp) schedules
