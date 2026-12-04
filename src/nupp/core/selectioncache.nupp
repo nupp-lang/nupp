@@ -15,15 +15,20 @@ local sharedcache = require("nupp.core.sharedcache")
 local kernelcompiler = require("nupp.core.kernelcompiler")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 
--- Entries are the host's durable data encoding (`nupp.vm.persist`), which a
--- program carrying the compiler (some 150 MB of selection) reads in about a
--- second where JSON took a minute, and writes as fast where JSON took two. Its
--- records restore as plain tables in any process. A host without it keeps
--- nothing.
+-- Use the same data codecs as the module pieces. The core carries the plain
+-- codec rather than the VM's persist module.
 local persisted, persist = pcall(require, "nupp.vm.persist")
+local saveData: function(any): string
+local loadData: function(string): any
+if persisted then
+    saveData, loadData = persist.saveData, persist.loadData
+else
+    local plain: any = rawget(_G, "__nupp_plain_codec") or require("nupp.compiler.project.nativeplaincodec")
+    saveData, loadData = plain.encode, plain.decode
+end
 
 -- Bumped when an entry's shape or meaning changes.
-const FORMAT = "guest-selection/3"
+const FORMAT = "guest-selection/4"
 const KIND = "programs"
 -- The trees the guest project (tests/core/units/nupp.lua) resolves
 -- modules from, relative to the checkout root.
@@ -37,6 +42,10 @@ local contentDigest = fingerprint.contentDigest(true)
 -- The installed generation the producer runs on, when the image and runtime
 -- are one generation's pair; anything else keeps nothing.
 local function generation(): string?
+    local core = fingerprint.coreCompilerIdentity()
+    if core then
+        return core
+    end
     local image, runtime = os.getenv("NUPP_VM_CLI_IMAGE"), os.getenv("NUPP_VM_BINARY")
     if image == nil or runtime == nil then
         return nil
@@ -55,7 +64,7 @@ local disabled = false
 -- What every key in this process shares, computed once; nil when nothing may
 -- be kept.
 local function shared(root: string): string?
-    if disabled or not persisted then
+    if disabled then
         return nil
     end
     if base then
@@ -150,7 +159,7 @@ local function encodePieces(selection: any, extra: any): {string}?
     end
     local pieces: {string} = {}
     for index, value in ipairs(values) do
-        local encoded, bytes = pcall(persist.saveData, value)
+        local encoded, bytes = pcall(saveData, value)
         if not encoded then
             return nil
         end
@@ -162,13 +171,13 @@ end
 
 -- The selection and `extra` the pieces encode, or nil.
 local function decodePieces(pieces: {string}): (any, any)
-    local decoded, first = pcall(persist.loadData, pieces[1] or "")
+    local decoded, first = pcall(loadData, pieces[1] or "")
     if not decoded or type(first) ~= "table" or type(first.selection) ~= "table" then
         return nil, nil
     end
     local selection, programs = first.selection, {}
     for index = 2, #pieces do
-        local ok, chunk = pcall(persist.loadData, pieces[index])
+        local ok, chunk = pcall(loadData, pieces[index])
         if not ok or type(chunk) ~= "table" then
             return nil, nil
         end
@@ -197,7 +206,7 @@ export function lookup(root: string, parts: {string}): (any, any)
     local opened, envelope = false, nil
     if length then
         local at = #tostring(length) + 2
-        opened, envelope = pcall(persist.loadData, text:sub(at, at + length - 1))
+        opened, envelope = pcall(loadData, text:sub(at, at + length - 1))
         envelope = opened and type(envelope) == "table" and envelope or nil
         if envelope then
             envelope.body = text:sub(at + length)
@@ -205,6 +214,7 @@ export function lookup(root: string, parts: {string}): (any, any)
     end
     if not envelope
         or envelope.format ~= FORMAT
+        or envelope.key ~= key
         or type(envelope.lengths) ~= "table"
         or envelope.seal ~= contentDigest(envelope.body)
     then
@@ -247,7 +257,7 @@ export function keep(root: string, parts: {string}, selection: any, extra: any):
         lengths[index] = #piece
     end
     local body = table.concat(pieces as {string})
-    local header = persist.saveData({format = FORMAT, seal = contentDigest(body), lengths = lengths})
+    local header = saveData({format = FORMAT, key = key, seal = contentDigest(body), lengths = lengths})
     local kept = sharedcache.put(
         sharedcache.directory(KIND),
         key as string,

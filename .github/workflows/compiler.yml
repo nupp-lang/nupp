@@ -804,6 +804,17 @@ jobs:
           path: ~/.cache/nupp/kernels
           key: ${{ needs.runner-macos.outputs.catalog-kernels-key }}
 
+      - name: Restore compiled macOS guest selections
+        id: guest-selections
+        if: matrix.kind == 'core'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/nupp/programs
+          key: >-
+            nupp-guest-selections-v1-${{ matrix.id }}-${{
+            hashFiles('.nupp/core-cli/current', 'src/**', 'native/**', 'nupp.lua',
+            'tests/core/**', 'tests/fixtures/nativeheap/**') }}
+
       # The bridge's own C under AddressSanitizer and UndefinedBehaviorSanitizer:
       # its contracts, then the guest cases that reach the most of it -- C
       # calls through the bridge's imports, aggregates through libffi, an
@@ -831,6 +842,14 @@ jobs:
           ./bin/nupp run tests/core/guests/acceptance.nupp --ci --target ${{ matrix.target }}
           --part ${{ matrix.shard }}/${{ matrix.shards }} --jobs ${{ matrix.jobs }}
           ${{ matrix.select }}
+
+      - name: Save compiled macOS guest selections
+        if: matrix.kind == 'core' && steps.guest-selections.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ~/.cache/nupp/programs
+          key: ${{ steps.guest-selections.outputs.cache-primary-key }}
 
       - name: Save core guest diagnostics
         continue-on-error: true
