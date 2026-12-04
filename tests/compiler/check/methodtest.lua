@@ -468,6 +468,23 @@ function M.instancesAreRecognisedThroughTheirPrototype()
     )
 end
 
+function M.borrowedAnyStillTestsTheRecordAtRuntime()
+    testAssert.eq(
+        run(
+            [[
+local record Item
+    text: string
+end
+local function matches(borrows value: any): boolean
+    return value is Item
+end
+return matches(Item(text = "present")) and not matches({text = "lookalike"}) and not matches(42)
+]]
+        ),
+        true
+    )
+end
+
 -- `is` against an interface has no runtime test to run unless the interface
 -- says what one is. When the subject's own type already declares the interface,
 -- there is nothing to run: the declaration answered it.
