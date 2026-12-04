@@ -1,4 +1,5 @@
 local test = require("assert")
+local lexer = require("nupp.compiler.syntax.lexer")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
@@ -2159,21 +2160,13 @@ function M.checkedBuiltinProjectionRevalidatesItsExactPreludeAnchors()
     mutation(node, "standardRoot", "os")
     mutation(node, "qualifiedModule", "nupp.runtime.standardos")
     mutation(node, "qualifiedMembers", {"functions", "io"})
+    mutation(node, "token", lexer.copyToken(token))
     local clone = {}
-    for key, value in pairs(token) do
-        clone[key] = value
-    end
-    mutation(node, "token", clone)
-    clone = {}
     for key, value in pairs(token.definition) do
         clone[key] = value
     end
     mutation(token, "definition", clone)
-    clone = {}
-    for key, value in pairs(token.definition.token) do
-        clone[key] = value
-    end
-    mutation(token.definition, "token", clone)
+    mutation(token.definition, "token", lexer.copyToken(token.definition.token))
     mutation(site.builtin.members, 1, "functions")
     mutation(site, "builtin", nil, "qualified path lacks its checked module")
     mutation(site, "initializers", nil, "checked builtin initializers are missing")

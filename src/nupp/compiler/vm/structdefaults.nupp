@@ -1,5 +1,7 @@
 module nupp.compiler.vm.structdefaults
 
+local lexer = require("nupp.compiler.syntax.lexer")
+
 -- A struct's instance on the core is its bytes, with no name a field is
 -- found by when the program runs. An interface's default method reads its
 -- receiver's fields through the interface, so the default a struct takes is
@@ -88,7 +90,8 @@ local function copier(entry: any, moduleNodes: {[any]: boolean}): function(any):
         end
         local made: any = {}
         copies[value] = made
-        for key, item in pairs(value) do
+        local fields = cst.isToken(value) and lexer.copyToken(value) or value
+        for key, item in pairs(fields) do
             made[copy(key)] = copy(item)
         end
         if cst.isToken(value) and value.definition and value.definition.implicitSelf then

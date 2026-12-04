@@ -2022,10 +2022,7 @@ export function install(c: state.Checker): state.StatHandlers
             local first = cst.firstToken(stat)
 
             local function tokenLike(base, kind, spelling)
-                local tok: any = {}
-                for key, value in pairs(base or {}) do
-                    tok[key] = value
-                end
+                local tok = lexer.copyToken(base)
                 tok.kind, tok.text = kind, spelling
                 tok.definition = nil
                 tok.triviaFirst, tok.triviaCount = 0, 0
@@ -2137,10 +2134,7 @@ export function install(c: state.Checker): state.StatHandlers
             if ownershipKind(vt) == "affine" and #((vt as T.Affine).cleanups or {}) > 0 and stat.body then
                 stat.loopOwnerNames = stat.loopOwnerNames or {}
                 if not stat.loopOwnerNames[j] then
-                    local hidden: any = {}
-                    for key, value in pairs(nameTok) do
-                        hidden[key] = value
-                    end
+                    local hidden = lexer.copyToken(nameTok)
                     c.loopOwnerCount = (c.loopOwnerCount or 0) + 1
                     hidden.text = ("__nuppLoopOwner%d"):format(c.loopOwnerCount)
                     hidden.definition = nil
@@ -2265,14 +2259,8 @@ export function install(c: state.Checker): state.StatHandlers
             iteratorCallNode = original
             local first = cst.firstToken(original)
             local last = cst.lastToken(original)
-            local doTok: any = {}
-            local endTok: any = {}
-            for key, value in pairs(first or {}) do
-                doTok[key] = value
-            end
-            for key, value in pairs(last or {}) do
-                endTok[key] = value
-            end
+            local doTok = lexer.copyToken(first)
+            local endTok = lexer.copyToken(last)
             doTok.kind, doTok.text, doTok.triviaCount = "do", "do", 0
             endTok.kind, endTok.text, endTok.triviaCount = "end", "end", 0
             -- The loop node becomes a do statement in place, so it changes

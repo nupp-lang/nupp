@@ -24,6 +24,7 @@ const {type Arena} = require("nupp.compiler.syntax.triviaarena")
 
 local lexer = {}
 local triviaarena = require("nupp.compiler.syntax.triviaarena")
+local tokenarena = require("nupp.compiler.syntax.tokenarena")
 
 ----------------------------------------------------------------------------
 -- Trivia
@@ -523,6 +524,8 @@ function lexer.lex(source: string, filename: string?): {lexer.Token}, {lexer.Lex
     local tokens: {lexer.Token} = {}
     local errors: {lexer.LexError} = {}
     local arena = lexer.arena(source)
+    local packed = tokenarena.new(source, arena)
+    local appendToken, lineStarts = packed.append, packed.starts
     local pos: integer = 1
     local line: integer = 1
     local lineStart: integer = 1 -- offset of the first byte of the current line
@@ -547,6 +550,7 @@ function lexer.lex(source: string, filename: string?): {lexer.Token}, {lexer.Lex
         while nextNewline < endpos do
             line = line + 1
             lineStart = nextNewline + 1
+            lineStarts[line] = lineStart
             nextNewline = find(source, "\n", nextNewline + 1, true) or (len + 1)
         end
     end
@@ -829,18 +833,7 @@ function lexer.lex(source: string, filename: string?): {lexer.Token}, {lexer.Lex
             if #interp > 0 then
                 addError(pos, line, colOf(pos), "unterminated interpolated string")
             end
-            tokens[
-                #tokens + 1
-            ] = {
-                kind = "eof",
-                text = "",
-                offset = pos,
-                line = line,
-                col = colOf(pos),
-                trivia = arena,
-                triviaFirst = triviaFirst,
-                triviaCount = triviaCount
-            }
+            tokens[#tokens + 1] = appendToken("eof", pos, 0, line, triviaFirst, triviaCount, nil)
             break
         end
 
@@ -848,9 +841,7 @@ function lexer.lex(source: string, filename: string?): {lexer.Token}, {lexer.Lex
         local l, c = line, colOf(pos)
         local ch = byte(source, pos)
         local kind
-        -- Set by any branch that already knows the bytes it consumed, so the token can
-        -- be built without cutting them out of the source a second time. Every operator
-        -- and every keyword knows them: the text is the table key that matched.
+        -- Keep the interned identifier from the keyword lookup on name tokens.
         local text: string? = nil
 
         if isNameStart(ch) then
@@ -922,7 +913,6 @@ function lexer.lex(source: string, filename: string?): {lexer.Token}, {lexer.Lex
             if matched then
                 pos = pos + #matched
                 kind = matched
-                text = matched
             else
                 pos = pos + 1
                 kind = "error"
@@ -937,16 +927,7 @@ function lexer.lex(source: string, filename: string?): {lexer.Token}, {lexer.Lex
         kind = CUSTOMARY[kind] or kind
         tokens[
             #tokens + 1
-        ] = {
-            kind = kind,
-            text = text or sub(source, start, pos - 1),
-            offset = start,
-            line = l,
-            col = c,
-            trivia = arena,
-            triviaFirst = triviaFirst,
-            triviaCount = triviaCount
-        }
+        ] = appendToken(kind, start, pos - start, l, triviaFirst, triviaCount, kind == "name" and text or nil)
         advanceLines(pos)
     end
 
@@ -956,6 +937,9 @@ end
 ----------------------------------------------------------------------------
 -- Reading a token's trivia
 ----------------------------------------------------------------------------
+
+-- Materializes a plain token where a caller needs to copy or override fields.
+lexer.copyToken = tokenarena.copy
 
 local function triviaIndex(tok: lexer.Token, index: integer): integer
     return tok.triviaFirst + index - 1
