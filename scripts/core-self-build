@@ -41,13 +41,13 @@ not_ready() {
     exit 3
 }
 
-# Workers retain their checked trees and imported arenas. Budget 1.5 GiB per
-# worker and leave three GiB for the coordinator, runtime build and desktop.
+# Workers retain their checked trees and imported arenas. Budget two GiB per
+# worker and leave 2.5 GiB for the coordinator, runtime build and desktop.
 plan_workers() {
     parallel_memory=8192
     available=$(sh "$ROOT/scripts/available-memory" 2>/dev/null) || available=0
     case "$available" in "" | *[!0-9]*) available=0 ;; esac
-    compiler_jobs=$(((available - 3072) / 1536))
+    compiler_jobs=$(((available - 2560) / 2048))
     [ "$compiler_jobs" -ge 1 ] || compiler_jobs=1
     [ "$compiler_jobs" -le 16 ] || compiler_jobs=16
     native_jobs=1
