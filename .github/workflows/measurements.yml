@@ -15,7 +15,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export NUPP_TEST_BASH="$(cygpath -w "$(command -v bash)")" NUPP_TEST_SH="$(cygpath -w "$(command -v sh)")"
           export NUPP_CORE_AUTO_REBUILD=0 NUPP_GUEST_PROGRESS=1
           export NUPP_CACHE_HOME="$(cygpath -am "$RUNNER_TEMP/sharing-cache")"
           reports="$RUNNER_TEMP/sharing-report"
