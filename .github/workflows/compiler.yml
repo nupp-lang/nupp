@@ -791,8 +791,9 @@ jobs:
       # Each shard keeps the module pieces its fixture builds produced. Other
       # shards can seed a new cache when they ran the same compiler generation.
       - name: Restore project module pieces
+        id: project-pieces
         if: matrix.kind == 'lane'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/nupp/project-pieces
           key: project-pieces-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ matrix.id }}-${{ github.sha }}
@@ -805,13 +806,32 @@ jobs:
       # nothing and the shell still says "core dumped". Raising it here is what
       # makes the step below able to ask a crashed worker anything at all.
       - name: Run the compiler suite
+        id: suite
         if: matrix.kind == 'lane'
         shell: bash
         run: |
+          piece_keys() {
+            local dir="$HOME/.cache/nupp/project-pieces"
+            if [[ -d "$dir" ]]; then
+              (cd "$dir" && find . -name '*.bin' | LC_ALL=C sort)
+            fi
+          }
+          piece_keys > "$RUNNER_TEMP/pieces-before"
           ulimit -c unlimited 2>/dev/null || true
           .github/scripts/run-suite-shard.sh \
             ${{ matrix.shard }} ${{ matrix.shards }} ${{ matrix.batch }} ${{ matrix.jobs }} \
             ${{ matrix.select }}
+          piece_keys > "$RUNNER_TEMP/pieces-after"
+          if [[ -s "$RUNNER_TEMP/pieces-after" ]] && ! cmp -s "$RUNNER_TEMP/pieces-before" "$RUNNER_TEMP/pieces-after"; then
+            echo "pieces-changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save new project module pieces
+        if: steps.suite.outputs.pieces-changed == 'true' && steps.project-pieces.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/nupp/project-pieces
+          key: ${{ steps.project-pieces.outputs.cache-primary-key }}
 
       # A run that stops making progress is cancelled by the job timeout with
       # nothing said about where it stood: every macOS leg from a7deafd88 on
