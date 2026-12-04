@@ -39,7 +39,7 @@ runs:
         full="$prefix$CORE_INPUTS"
         mode=full
         key=$full
-        if [ "$RUNNER_OS" = Windows ] && [ "${NUPP_CI_WINDOWS_SINGLE_STAGE:-}" = true ]; then
+        if [ "$RUNNER_OS" = Windows ] && [ "${NUPP_CI_PR_PROFILE:-}" = true ]; then
           mode=single
           single_prefix="nupp-corecli-single-${prefix#nupp-corecli-v3-}"
           key="$single_prefix$CORE_INPUTS"

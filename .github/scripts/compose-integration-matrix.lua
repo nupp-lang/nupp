@@ -68,7 +68,14 @@ composer.platforms = {
             lane("shared", GROUPED, 4, 32),
             -- The delivery suite builds native bundles inside each worker.
             -- A runner shut down when four builds from that suite ran together.
-            lane("isolated", GROUPED, 4, 0, 2),
+            {
+                kind = "lane",
+                title = "isolated",
+                select = "--lane=isolated --exclude-group=" .. GROUPED .. " --exclude=bundletest",
+                shards = 4,
+                jobs = 2
+            },
+            {kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 6, jobs = 2},
             lane("shell", GROUPED, 4),
         },
     },
@@ -138,7 +145,7 @@ composer.platforms = {
             -- A changed compiler took 37 minutes to build on this runner.
             -- The three lanes then took 102, 79 and 79 runner-minutes. Deal
             -- those suites across jobs targeting 15-18 minutes of work each.
-            lane("shared", GROUPED .. ",windows-preflight", 7, 32),
+            lane("shared", GROUPED .. ",windows-preflight", 10, 32),
             {
                 kind = "lane",
                 title = "isolated",
