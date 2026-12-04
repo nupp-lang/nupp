@@ -126,9 +126,9 @@ themselves. The typed export returns when the pin moves.
 ## Tasks
 
 - [ ] `filesystem-independent-followups` Advance glob and seed compatibility independently (**PARALLEL**)
-  - [ ] `plan-b125e87a76692f0739` Stream glob results through the filesystem provider
+  - [ ] `filesystem-glob-streaming` Stream glob results through the filesystem provider
     - `os.glob` returns the iterator described above through the native and browser providers, and its callers use it.
     - Tests cover traversal order, every pattern form, zero matches, opening and traversal failures, early abandonment and bounded retained storage on each platform.
-  - [ ] `plan-2be830da09a38d79da` Retire filesystem helpers retained for stage zero
+  - [ ] `filesystem-stage-zero-helpers` Retire filesystem helpers retained for stage zero
     - Compiler, tool and benchmark callers use `os.*`, the four retired native exports are deleted from Rust and the header, and the files binding has its typed export again.
     - A cold rebuild from the pinned stage zero succeeds. This task starts only once `STAGE0_IMAGE_TAG` names a release that has the `os` filesystem functions.

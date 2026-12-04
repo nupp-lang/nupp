@@ -201,7 +201,7 @@ close those gates. Target-provenance analysis is not an equality or CSE proof.
 
 ## Tasks
 
-- [ ] `plan-4b89044e8dfa2313c7` Bind native raw-loader output to the same authenticated executable/entry lifetime
+- [ ] `values-raw-loader-lifetime` Bind native raw-loader output to the same authenticated executable/entry lifetime
   - Bind native raw-loader output to the same authenticated executable/entry lifetime. Persistent graph validity alone does not establish executable authority.
 
 ## Completed work

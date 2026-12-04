@@ -207,98 +207,98 @@ correctly. It does not mean no GC or a fixed share of eliminated allocations.
 
 ## Tasks
 
-The longest chain is 10 leaves (`plan-330e13137891a2a1e9` through
-`plan-03e71eac6e1cff6960`) because each stage builds on the analysis of the
+The longest chain is 10 leaves (`allocation-pinned-baseline` through
+`scoped-storage-comparison`) because each stage builds on the analysis of the
 one before it, and A0 picks the candidates every pass starts from.
 
-- [ ] `plan-330e13137891a2a1e9` Pin an integrated native-core runtime, compiler image, workload inputs, feature settings and source hashes
+- [ ] `allocation-pinned-baseline` Pin an integrated native-core runtime, compiler image, workload inputs, feature settings and source hashes
   - A checked-in baseline names the runtime, image, inputs, settings and source hashes, and control and candidate use the same core.
 - [ ] `allocation-diagnostic-paths` Measure allocation causes (**PARALLEL**)
   - [ ] `allocation-attribution` Keep and refine diagnostic attribution
-    - [ ] `plan-96d4d6b7b65e283d7a` Record baseline allocation metrics with NUPP_ALLOCATION_STATS=1
+    - [ ] `allocation-baseline-metrics` Record baseline allocation metrics with NUPP_ALLOCATION_STATS=1
       - The baseline report gives allocations by kind, requested and rounded bytes, external capacity, reclamation, root and child visits and GC time, states the metrics' exclusions, and gives RSS from a separate uninstrumented run.
-    - [ ] `plan-499e699b620f4bc96a` Add allocation-site attribution where kind counts cannot identify candidates
+    - [ ] `allocation-site-attribution` Add allocation-site attribution where kind counts cannot identify candidates
       - Diagnostic runs attribute allocations to source, function, body and operation, consistently across the interpreter and supported compiled tiers, without counting a failed fast path and its fallback twice.
-    - [ ] `plan-1ff10a0004fdc79e30` Report allocation candidates and refusal reasons
+    - [ ] `allocation-candidate-report` Report allocation candidates and refusal reasons
       - The analysis report lists each candidate with an explicit refusal reason: unknown call, retained argument, publication, dynamic field, identity, cleanup, suspension, unsupported join or another named reason.
-  - [ ] `plan-882be8967dd982d8f4` Profile cold compiler check, parser/checker work, repeated incremental work and VM workloads
+  - [ ] `allocation-workload-profiles` Profile cold compiler check, parser/checker work, repeated incremental work and VM workloads
     - Profiles cover cold compiler check, parser and checker work, repeated incremental work, six VM workloads and a task/checkpoint workload, and name one real workload and one mechanism fixture for A1.
 - [ ] `allocation-core-tracks` Advance independent allocation improvements (**PARALLEL**)
   - [ ] `allocation-scalar-and-escape` Eliminate local allocations and derive escape facts
     - [ ] `allocation-local-and-summaries` Remove local records and build call summaries (**PARALLEL**)
       - [ ] `allocation-local-record` Remove a provably local record
-        - [ ] `plan-36754f5cd5b6bd0b85` Admit a fixed, known record shape with scalar fields and fully understood local uses
+        - [ ] `allocation-local-record-admission` Admit a fixed, known record shape with scalar fields and fully understood local uses
           - The analysis admits a fixed record shape with scalar fields in one basic block, with no calls, suspension, identity observation, weak references, metatable behavior, foreign exposure, finalization or cleanup while live.
           - It tracks the allocation's definition and aliases through permitted moves and either proves every use or refuses the site with a reason; a register name alone is not an allocation identity.
-        - [ ] `plan-07fe723a2d8dcb4262` Replace local record allocation with scalar operations
+        - [ ] `allocation-local-record-scalars` Replace local record allocation with scalar operations
           - Field stores and loads become scalar definitions and uses, and the construction is deleted, using the existing scalar and register representations with no stack-object representation.
           - Initializer order, exceptions, checks, evaluation count and numeric semantics are unchanged, and refused sites behave as before.
           - The emitted image no longer contains the fixture's allocation, results and errors match in every tier, and the A1 workload passes the measurement gates.
-        - [ ] `plan-e7a73a911d3a462e71` Extend allocation identities and field values across joins, then loops
+        - [ ] `allocation-joins-and-loops` Extend allocation identities and field values across joins, then loops
           - Admitted branch and loop cases allocate nothing, and a fresh object per iteration is never merged with another iteration's object.
       - [ ] `escape-call-summaries` Establish reusable retention and effect summaries
-        - [ ] `plan-320c810e15b10cb88c` Infer conservative call summaries
+        - [ ] `escape-summary-inference` Infer conservative call summaries
           - Summaries describe argument retention, returned aliases, field mutation, allocation, reentry, throwing and suspension, computed to a bounded fixpoint for recursion, with unresolved cases treated as escaping.
           - Returning a value escapes the callee, not necessarily the optimized caller; resolved callees and small allocation-removing inlining candidates come first, within code-size and compile-time limits.
           - Analysis and lowering read one effects description, and unknown effects include retention and exposure.
         - [ ] `escape-summary-uses` Apply summaries across bodies and modules (**PARALLEL**)
-          - [ ] `plan-89c5726561a6c5d4e2` Tie summaries to function-body/dependency identities
+          - [ ] `escape-summary-identities` Tie summaries to function-body/dependency identities
             - Hot replacement invalidates summaries that a new body breaks or forces a checked entry, and a test shows a direct call does not keep an old callee's nonretention proof.
-          - [ ] `plan-8fa5ab477f932583c0` Infer, in the checker, whether each function can retain each parameter
+          - [ ] `escape-parameter-retention` Infer, in the checker, whether each function can retain each parameter
             - Module interfaces record whether each function can retain each parameter or its result, inferred without annotations, and the interpreter, AOT code and cross-module calls use the fact.
             - Hot replacement checks that a new body keeps the facts its callers rely on, with tests for aliases, mutation, recursion and unknown callbacks.
     - [ ] `escape-recovery-and-storage` Extend recovery and scoped storage (**PARALLEL**)
       - [ ] `escape-object-materialization` Materialize virtual objects at observable boundaries
-        - [ ] `plan-79a9d6cf1f03f492d8` Represent virtual objects by identity, shape and field values
+        - [ ] `escape-virtual-objects` Represent virtual objects by identity, shape and field values
           - Virtual objects with scalar fields and simple aliases are materialized once before publication, unknown or retaining calls, foreign exposure or any unsupported use, and every alias refers to that object.
           - Live managed values are rooted before materialization can allocate, partly built objects stay rooted across later allocations, and the graph is published only after initialization and barriers.
           - Nested cycles, weak or finalizable objects and identity-sensitive uses are refused.
           - The nonescaping path allocates zero objects and the escaping path allocates each object exactly once, under GC stress.
         - [ ] `escape-materialization-extensions` Add recovery and suspension materialization (**PARALLEL**)
-          - [ ] `plan-64551feb838962ee65` Add recovery recipes for virtual objects and unboxed values
+          - [ ] `escape-recovery-recipes` Add recovery recipes for virtual objects and unboxed values
             - Each recipe is checked against the current body, resume point and live-value map, every exit is forced in tests, and an allocating recovery does not recursively deoptimize.
-          - [ ] `plan-ed2c0606780dc5f8d6` Materialize before suspension/checkpoint/debugger inspection whenever those interfaces require concrete objects
+          - [ ] `escape-suspension-materialization` Materialize before suspension/checkpoint/debugger inspection whenever those interfaces require concrete objects
             - Suspension, checkpoint and debugger inspection see concrete objects, and a guard failure keeps pre-operation state so fallback replays no side effect.
       - [ ] `escape-scoped-storage` Implement scoped storage and validate placement
         - [ ] `scoped-storage-kinds` Add scoped storage kinds (**PARALLEL**)
-          - [ ] `plan-2042cb6671801e2681` Task data stacks
+          - [ ] `scoped-storage-task-stacks` Task data stacks
             - Each task owns a small fixed number of data stacks beside its frame stack: reserved address space committed on touch, a bump pointer and a guard gap.
             - Stacks pop at scope exit, survive suspension, are captured by snapshots with their task, and pop to the scope's mark on cancellation and raises.
             - Managed references in them are traced through the stack's root range, and differential runs with scoped storage on and off match under GC stress, suspension, cancellation and snapshot restore.
-          - [ ] `plan-205d551db6c89d8ee8` Frame-resident objects
+          - [ ] `scoped-storage-frame-objects` Frame-resident objects
             - An object proven not to outlive its function lives in its frame's object area, is freed by the return and is traced with the frame's root range.
             - No heap object points to it, frame stores need no barrier because the collector rescans frames before marking ends, and differential runs match with the feature on and off.
-          - [ ] `plan-5afde5314d1470e7cf` Ownership regions allocate
+          - [ ] `scoped-storage-regions` Ownership regions allocate
             - Values created in a region scope are freed together when it closes, the ownership checker proves none escapes, and managed references in the region are traced while it is open.
             - Checkpoint, cancellation, raises, foreign borrows and cross-worker transfer have tested behavior for regions, and no object still registered with the collector is freed individually.
-          - [ ] `plan-7f08630c5bf855f92c` Nested data inline for typed data
+          - [ ] `scoped-storage-nested-inline` Nested data inline for typed data
             - A record may end in one growable tail, and a typed container stores an array of strings as one block of bytes plus offsets; dynamic tables keep pointers.
         - [ ] `scoped-storage-placement` Place values in scoped storage (**PARALLEL**)
-          - [ ] `plan-36e5c02115390fdee4` Stack assignment like register allocation
+          - [ ] `scoped-storage-stack-assignment` Stack assignment like register allocation
             - Within a function and its inlined callees, values live at the same time get distinct data stacks and values live one after another share one, using the backend's linear scan; values go to the heap when stacks run out.
-          - [ ] `plan-7040ad3aa6377c999a` One growable value on top, checked at run time
+          - [ ] `scoped-storage-growable-top` One growable value on top, checked at run time
             - Growing a value whose end is its stack's top bumps the pointer and moves nothing; otherwise it moves to the heap, and string building and loop-built arrays use this path.
-          - [ ] `plan-b4648061ec07b7f013` Results built at their destination
+          - [ ] `scoped-storage-destination-results` Results built at their destination
             - The calling convention carries a hidden destination (caller frame, task data stack or heap), unknown callers, C and `any` call sites pass the heap, and a callee that retains its result ignores the destination.
             - Escape analysis picks the destination per call site, and the JIT specializes only hot sites.
-        - [ ] `plan-03e71eac6e1cff6960` Compare scoped and collected execution
+        - [ ] `scoped-storage-comparison` Compare scoped and collected execution
           - Tracing skips scoped storage holding no managed references, and a GC stress run across every storage kind finds no dangling or missed reference.
           - On the selected phase, scoped storage reduces allocations and tracing and whole-process time under the gates, without excessive retained memory, including incremental edits and cache reuse.
-  - [ ] `plan-71fe320820917e50b1` Preserve exact signed/unsigned integers in typed registers through arithmetic and understood calls
+  - [ ] `allocation-exact-integers` Preserve exact signed/unsigned integers in typed registers through arithmetic and understood calls
     - Values are boxed only where an observable generic value is needed, preserving overflow, rounding, shifts and signedness.
     - Immediate NaN-boxed numbers are counted apart from allocated exact-integer objects.
     - Roots and exact values are preserved at interpreter boundaries, and boxing stays before any boundary the current recipes cannot rebuild.
     - A measured workload shows fewer allocated boxes and helper calls, with tests beyond the exact-double range and across interpreter, JIT and AOT crossings.
   - [ ] `allocation-owned-reuse` Reuse storage with proven unique ownership
-    - [ ] `plan-6e72884d7d97fe57c0` Reuse construction storage under unique ownership
+    - [ ] `allocation-construction-reuse` Reuse construction storage under unique ownership
       - A construction reuses the consumed value's storage when it is uniquely owned (`takes`, or a local owner with no live alias), its layout fits, and it has no weak references, finalizers, identity keys or cleanups.
       - Every needed field of the old value is read before the first new field is written, with temporaries where needed, and the site is refused when that order cannot be kept.
       - The graph transformation serves the interpreter, JIT and AOT; no free and allocate pair reaches the collector and new fields use the ordinary store barrier.
       - Refused cases name their reason (aliasing, identity use, layout, field order), and results and errors match the non-reusing build in every tier.
     - [ ] `allocation-reuse-consumers` Evaluate independent reuse consumers (**PARALLEL**)
-      - [ ] `plan-754c8d72f2f5a0977c` Reuse owned operands in operators and compound assignment
+      - [ ] `allocation-operator-reuse` Reuse owned operands in operators and compound assignment
         - `a = a | b` on a uniquely owned set dead after the operation updates `a` in place ([Set plan](../language/nupp-set.md#design) decision 7), compound assignment does the same, and a loop growing a set or map this way allocates nothing per step.
-      - [ ] `plan-a381ac688b8323fbf4` Verify consumed structs update in place
+      - [ ] `allocation-struct-in-place` Verify consumed structs update in place
         - A test shows a struct whose source is consumed is updated in place by move semantics, with no new allocation.
-      - [ ] `plan-a4aec93ab8d71acec7` Measure recursive functional updates against in-place versions
+      - [ ] `allocation-functional-updates` Measure recursive functional updates against in-place versions
         - Tree insert and delete and list map over an owned list allocate nothing new per rebuilt object, measured against the same algorithms written to mutate in place.
