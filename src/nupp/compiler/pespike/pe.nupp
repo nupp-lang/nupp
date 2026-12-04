@@ -37,12 +37,49 @@ local fold = {
     end,
     ["=="] = function(a: integer, b: integer): integer
         return a == b and 1 or 0
+    end,
+    ["*"] = function(a: integer, b: integer): integer
+        return a * b
+    end,
+    [">"] = function(a: integer, b: integer): integer
+        return a > b and 1 or 0
+    end,
+    [">="] = function(a: integer, b: integer): integer
+        return a >= b and 1 or 0
+    end,
+    ["~="] = function(a: integer, b: integer): integer
+        return a ~= b and 1 or 0
     end
 }
-local arithmetic = {["+"] = "IAdd", ["-"] = "ISub"}
+local arithmetic = {["+"] = "IAdd", ["-"] = "ISub", ["*"] = "NativeIMul"}
 
 local function static(v: any): boolean
     return type(v) == "number"
+end
+
+-- Where the graph stands, so speculative work can be taken back.
+local function mark(st: any): any
+    local counts = {}
+    for class, count in pairs(st.g.counts) do
+        counts[class] = count
+    end
+
+    return {block = st.block, ops = #st.block.op, values = #st.g.types, counts = counts, emitted = st.emitted}
+end
+
+-- Takes back everything emitted since `m`, when it all landed in one block.
+local function rollback(st: any, m: any): nil
+    if st.block ~= m.block then
+        return
+    end
+    local b, g = m.block, st.g
+    for i = #b.op, m.ops + 1, -1 do
+        b.op[i], b.dst[i], b.args[i], b.pos[i], b.cert[i] = nil, nil, nil, nil, nil
+    end
+    for id = #g.types, m.values + 1, -1 do
+        g.types[id], g.slots[id], g.exactTypes[id] = nil, nil, nil
+    end
+    g.counts, st.emitted = m.counts, m.emitted
 end
 
 local function emit(st: any, op: string, args: any, kind: string): any
@@ -90,10 +127,16 @@ local function copy(env: any): any
     return result
 end
 
-local function sortedDynamic(env: any): {string}
+-- Function parameters are visible in every block, so only other dynamic
+-- values need to travel as block parameters.
+local function threaded(st: any, v: any): boolean
+    return not static(v) and v.id > st.g.nparams
+end
+
+local function sortedDynamic(st: any, env: any): {string}
     local names: {string} = {}
     for name, v in pairs(env) do
-        if not static(v) then
+        if threaded(st, v) then
             names[#names + 1] = name
         end
     end
@@ -156,12 +199,12 @@ local function merge(st: any, outer: any, paths: any): any
     local kinds = {}
     for name in pairs(outer) do
         local first = paths[1].env[name]
-        local same = static(first)
+        local same = not threaded(st, first)
         local kind: string? = nil
         for _, path in ipairs(paths) do
             local value = path.env[name]
             same = same and value == first
-            if not static(value) then
+            if threaded(st, value) then
                 kind = kind == nil and value.kind or kind == value.kind and kind or "int64"
             end
         end
@@ -298,7 +341,7 @@ exec = function(st: any, program: any, body: any, env: any, fn: any, depth: inte
             else
                 -- Closed blocks: each arm reads the dynamic variables as its
                 -- parameters.
-                local names = sortedDynamic(env)
+                local names = sortedDynamic(st, env)
                 local entry = st.block
                 local yesEnv, noEnv = copy(env), copy(env)
                 local yesBlock = enter(st, names, yesEnv)
@@ -327,6 +370,7 @@ exec = function(st: any, program: any, body: any, env: any, fn: any, depth: inte
             end
         elseif tag == "while" then
             -- Unroll while the condition stays known; that is interpretation.
+            local saved = mark(st)
             local condition = eval(st, program, s[2], env, depth)
             while static(condition) and condition ~= 0 do
                 st.unrolled = st.unrolled + 1
@@ -335,9 +379,13 @@ exec = function(st: any, program: any, body: any, env: any, fn: any, depth: inte
                 if st.block == nil then
                     return env
                 end
+                saved = mark(st)
                 condition = eval(st, program, s[2], env, depth)
             end
             if not static(condition) then
+                -- The test is re-evaluated in the loop header, so a copy
+                -- left in this block is dead.
+                rollback(st, saved)
                 -- Residual loop. Variables the body assigns are generalized
                 -- to parameters of the header; the others stay static, so
                 -- loop invariants are folded into the body.
@@ -350,7 +398,14 @@ exec = function(st: any, program: any, body: any, env: any, fn: any, depth: inte
                         end
                     end
                 end
-                local names = sortedDynamic(env)
+                -- A parameter the body reassigns has to travel too.
+                local names = sortedDynamic(st, env)
+                for name in pairs(writes) do
+                    if env[name] ~= nil and not static(env[name]) and not threaded(st, env[name]) then
+                        names[#names + 1] = name
+                    end
+                end
+                table.sort(names)
                 local headEnv = copy(env)
                 local head = enter(st, names, headEnv)
                 jump(st, head, names, env)
@@ -374,6 +429,80 @@ exec = function(st: any, program: any, body: any, env: any, fn: any, depth: inte
     end
 
     return env
+end
+
+-- The checked syntax tree of a function, read into the evaluator's terms.
+-- Only the subset the evaluator handles is accepted.
+local expression: any
+
+local function statements(block: any): any
+    local out = {}
+    for _, stat in ipairs(block.stats) do
+        local kind = stat.kind
+        if kind == "localStmt" then
+            assert(#stat.names == 1, "one local per statement")
+            out[
+                #out + 1
+            ] = {"let", stat.names[1].text, stat.exprs and stat.exprs[1] and expression(stat.exprs[1]) or {"num", 0}}
+        elseif kind == "assignStmt" then
+            assert(#stat.targets == 1 and stat.targets[1].kind == "name", "one plain assignment target")
+            out[#out + 1] = {"set", stat.targets[1].token.text, expression(stat.exprs[1])}
+        elseif kind == "returnStmt" then
+            assert(#stat.exprs == 1, "one returned value")
+            out[#out + 1] = {"return", expression(stat.exprs[1])}
+        elseif kind == "whileStmt" then
+            out[#out + 1] = {"while", expression(stat.cond), statements(stat.body)}
+        elseif kind == "ifStmt" then
+            local rest = stat.elseClause and statements(stat.elseClause.body) or {}
+            for i = #stat.clauses, 1, -1 do
+                local clause = stat.clauses[i]
+                rest = {{"if", expression(clause.cond), statements(clause.body), rest}}
+            end
+            out[#out + 1] = rest[1]
+        else
+            error("unsupported statement " .. tostring(kind))
+        end
+    end
+
+    return out
+end
+
+expression = function(node: any): any
+    local kind = node.kind
+    if kind == "number" then
+        return {"num", math.tointeger(tonumber(node.token.text))}
+    elseif kind == "name" then
+        return {"var", node.token.text}
+    elseif kind == "paren" then
+        return expression(node.expr)
+    elseif kind == "binop" then
+        return {node.op.text, expression(node.lhs), expression(node.rhs)}
+    elseif kind == "unop" and node.op.text == "-" then
+        local operand = expression(node.operand)
+        if operand[1] == "num" then
+            return {"num", -operand[2]}
+        end
+        return {"-", {"num", 0}, operand}
+    elseif kind == "call" then
+        assert(node.obj.kind == "name", "direct calls only")
+        local call = {"call", node.obj.token.text}
+        for _, argument in ipairs(node.args.exprs or {}) do
+            call[#call + 1] = expression(argument)
+        end
+        return call
+    end
+    error("unsupported expression " .. tostring(kind))
+end
+
+--- One function of a checked syntax tree, as the evaluator's program entry.
+function pe.fromSyntax(node: any): any
+    local body = node.body
+    local params: {string} = {}
+    for i, parameter in ipairs(body.params) do
+        params[i] = parameter.name.text
+    end
+
+    return {params = params, body = statements(body.block or body.body)}
 end
 
 --- Runs `program`'s function `name` on `inputs`: integers are static, the
@@ -427,17 +556,24 @@ local compare = {
     end,
     ["~="] = function(a: integer, b: integer): boolean
         return a ~= b
+    end,
+    [">"] = function(a: integer, b: integer): boolean
+        return a > b
+    end,
+    [">="] = function(a: integer, b: integer): boolean
+        return a >= b
     end
 }
 
--- Executes a residual graph: the check on the compiled output.
-function pe.execute(g: any, args: {integer}): integer
+-- Executes a graph: the check on the compiled output. Answers the result
+-- and how many instructions, terminators included, ran.
+function pe.execute(g: any, args: {integer}): (integer, integer)
     local values = {}
     for i, v in ipairs(args) do
         values[i] = v
     end
     local block = g.blocks[1]
-    local steps = 0
+    local steps: integer = 0
     while true do
         for i, op in ipairs(block.op) do
             steps = steps + 1
@@ -451,6 +587,8 @@ function pe.execute(g: any, args: {integer}): integer
                 result = values[a[1]] + values[a[2]]
             elseif op == "ISub" then
                 result = values[a[1]] - values[a[2]]
+            elseif op == "NativeIMul" then
+                result = values[a[1]] * values[a[2]]
             elseif op == "NativeICmp" then
                 result = compare[a[3]](values[a[1]], values[a[2]])
             elseif op == "NativeSelect" then
@@ -461,8 +599,9 @@ function pe.execute(g: any, args: {integer}): integer
             values[block.dst[i]] = result
         end
         local term = block.term
+        steps = steps + 1
         if term.kind == "return" then
-            return values[term.value]
+            return values[term.value], steps
         end
         local edge = term.edges[1]
         if term.kind == "branch" and not values[term.value] then

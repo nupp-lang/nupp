@@ -1,0 +1,218 @@
+-- Reads real checked Nupp, lowers each function twice -- through the
+-- hand-written lowerer (functiongraph with the native leaf profile) and
+-- through the partial evaluator -- then verifies both graphs, runs both on
+-- sample inputs and compares their size. Also specializes a few functions
+-- on known arguments, which the lowerer cannot do.
+local parser = require("nupp.compiler.syntax.parser")
+local checker = require("nupp.compiler.check")
+local environment = require("nupp.compiler.project.env")
+local trivia = require("nupp.compiler.syntax.triviaarena")
+local provider = require("nupp.compiler.syntax.triviaarena.table")
+local graph = require("nupp.compiler.vm.graph")
+local lower = require("nupp.compiler.vm.lower")
+local profile = require("nupp.compiler.vm.nativegraph")
+local pe = require("nupp.compiler.pespike.pe")
+
+local PATH = "src/nupp/compiler/pespike/fixture.nupp"
+
+local function read(path: string): string
+    local file = assert(io.open(path, "rb"))
+    local text = file:read("a") as string
+    file:close()
+    return text
+end
+
+trivia.installDefault(provider)
+local parsed: any = parser.parse(read("src/nupp/compiler/pespike/fixture.txt"), PATH)
+assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
+local env = environment.new(".", {cache = false, config = {include = {"src"}}})
+local diagnostics: any = (checker.check(parsed, PATH, env as any, {}))
+for _, diagnostic in ipairs(diagnostics) do
+    assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+end
+
+local scope: any = {name = "nupp.compiler.pespike.fixture", path = PATH, functions = {}}
+local order: {string} = {}
+local program: any = {}
+for _, block in ipairs(parsed.root.blocks) do
+    for _, stat in ipairs(block.stats) do
+        if stat.kind == "localFuncStmt" then
+            local body, kinds = stat.body, {}
+            for index, param in ipairs(body.params) do
+                kinds[index] = param.type.resolvedType.tag
+            end
+            local result = body.signatureType.rets[1]
+            local name = stat.name.text
+            scope.functions[
+                name
+            ] = {
+                name = name,
+                node = stat,
+                body = body,
+                scope = scope,
+                paramKinds = kinds,
+                resultKind = result and result.tag or "nil",
+                nativeABI = "leaf"
+            }
+            program[name] = pe.fromSyntax(stat)
+            order[#order + 1] = name
+        end
+    end
+end
+
+local samples: {{integer}} = {{6, 7, 1, 2}, {0, 3, 3, 5}, {-4, 2, 9, 1}, {12, 18, 2, 7}, {100, 4, 1, 3}, {21, 14, 3, 0}}
+
+local function abs(x: integer): integer
+    return x < 0 and -x or x
+end
+
+local function inputsFor(name: string, sample: {integer}): {integer}
+    local count = #program[name].params
+    local args: {integer} = {}
+    for i = 1, count do
+        args[i] = sample[i]
+    end
+    -- Keep the loops finite: gcd wants positive inputs, sumTo a small bound.
+    if name == "gcd" then
+        args[1], args[2] = abs(args[1]) + 1, abs(args[2]) + 1
+    elseif name == "mul" or name == "sumTo" then
+        args[#args] = abs(args[#args]) % 20
+    end
+
+    return args
+end
+
+local function describe(g: any): string
+    local ops, blocks = pe.size(g)
+    return string.format("%3d ops %3d blocks", ops, blocks)
+end
+
+local failures = 0
+
+-- Verifies `g` and runs it on every sample; answers the instructions run.
+local function check(label: string, g: any, name: string, known: any): integer
+    graph.verify(g)
+    local total: integer = 0
+    for _, sample in ipairs(samples) do
+        local full = inputsFor(name, sample)
+        local args: {integer} = {}
+        for i, value in ipairs(full) do
+            if known and known[i] ~= nil then
+                full[i] = known[i]
+            else
+                args[#args + 1] = value
+            end
+        end
+        local expected = pe.run(program, name, full).value
+        local ok, got, steps = pcall(pe.execute, g, args)
+        total = total + (ok and steps as integer or 0)
+        if not ok or got ~= expected then
+            failures = failures + 1
+            print(
+                string.format(
+                    "  %s MISMATCH on %s: got %s, want %s",
+                    label,
+                    table.concat(full, ","),
+                    tostring(got),
+                    tostring(expected)
+                )
+            )
+        end
+    end
+
+    return total
+end
+
+local function dump(g: any): nil
+    for _, b in ipairs(g.blocks) do
+        local params: {string} = {}
+        for i, v in ipairs(b.params) do
+            params[i] = "v" .. tostring(v)
+        end
+        print(string.format("  b%d(%s)", b.id, table.concat(params, ", ")))
+        for i, op in ipairs(b.op) do
+            local args: {string} = {}
+            for j, a in ipairs(b.args[i]) do
+                args[j] = tostring(a)
+            end
+            print(string.format("    v%s = %s %s", tostring(b.dst[i]), op, table.concat(args, " ")))
+        end
+        local t = b.term
+        local edges: {string} = {}
+        for i, e in ipairs(t.edges) do
+            local args: {string} = {}
+            for j, a in ipairs(e.args) do
+                args[j] = "v" .. tostring(a)
+            end
+            edges[i] = "b" .. tostring(e.target) .. "(" .. table.concat(args, ", ") .. ")"
+        end
+        print(
+            string.format(
+                "    %s %s %s",
+                t.kind,
+                t.value and ("v" .. tostring(t.value)) or "",
+                table.concat(edges, " ")
+            )
+        )
+    end
+end
+
+local dumpName = os.getenv("PE_DUMP")
+if dumpName then
+    print("lowerer:")
+    dump(lower.functionGraph(scope.functions[dumpName], {abi = "leaf"}, profile))
+    local dynamic: any = {}
+    for i = 1, #program[dumpName].params do
+        dynamic[i] = "?"
+    end
+    print("partial evaluator:")
+    dump(pe.run(program, dumpName, dynamic).graph)
+    os.exit(0)
+end
+
+print("function   lowerer                        partial evaluator")
+for _, name in ipairs(order) do
+    local ok, baseline = pcall(lower.functionGraph, scope.functions[name], {abi = "leaf"}, profile)
+    local dynamic: any = {}
+    for i = 1, #program[name].params do
+        dynamic[i] = "?"
+    end
+    local residual = pe.run(program, name, dynamic).graph
+    local ran = ok and check("lowerer", baseline, name, nil) or 0
+    local left = ok and string.format("%s %5d ran", describe(baseline), ran) or ("refused: " .. tostring(baseline))
+    print(
+        string.format("%-10s %-30s %s %5d ran", name, left, describe(residual), check("evaluator", residual, name, nil))
+    )
+end
+
+print("\nspecialized by the partial evaluator")
+local specializations: {
+    any
+} = {
+    {"mul", {"?", 5}},
+    {"sumTo", {10}},
+    {"clamp", {"?", 0, 100}},
+    {"gcd", {"?", 12}},
+    {"run", {1, 3, 2, "?"}},
+    {"run", {2, 2, "?", "?"}}
+}
+for _, case in ipairs(specializations) do
+    local name: string, inputs: any = case[1], case[2]
+    local known: any = {}
+    local shown: {string} = {}
+    for i, value in ipairs(inputs) do
+        if value ~= "?" then
+            known[i] = value
+        end
+        shown[i] = tostring(value)
+    end
+    local result = pe.run(program, name, inputs)
+    local label = string.format("%s(%s)", name, table.concat(shown, ", "))
+    if result.graph then
+        local ran = check(label, result.graph, name, known)
+        print(string.format("%-22s %s %5d ran", label, describe(result.graph), ran))
+    else
+        print(string.format("%-22s interpreted -> %d", label, result.value))
+    end
+end
+print(failures == 0 and "\nall graphs verify and agree with interpretation" or ("\n" .. failures .. " mismatches"))

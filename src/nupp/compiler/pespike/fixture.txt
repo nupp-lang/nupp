@@ -1,0 +1,75 @@
+module nupp.compiler.pespike.fixture
+
+local function mul(a: int64, k: int64): int64
+    local r: int64 = 0
+    local i: int64 = 0
+    while i < k do
+        r = r + a
+        i = i + 1
+    end
+    return r
+end
+
+local function sumTo(n: int64): int64
+    local total: int64 = 0
+    local i: int64 = 1
+    while i <= n do
+        total = total + i * i
+        i = i + 1
+    end
+    return total
+end
+
+local function clamp(x: int64, lo: int64, hi: int64): int64
+    if x < lo then
+        return lo
+    end
+    if x > hi then
+        return hi
+    end
+    return x
+end
+
+local function sign(x: int64): int64
+    if x < 0 then
+        return -1
+    elseif x == 0 then
+        return 0
+    else
+        return 1
+    end
+end
+
+local function gcd(a: int64, b: int64): int64
+    while a ~= b do
+        if a > b then
+            a = a - b
+        else
+            b = b - a
+        end
+    end
+    return a
+end
+
+-- A bytecode interpreter: three opcodes, one accumulator.
+-- 1: acc + acc   2: acc - 1   3: acc * 10   anything else: acc
+local function run(op1: int64, op2: int64, op3: int64, acc: int64): int64
+    local pc: int64 = 1
+    while pc <= 3 do
+        local op: int64 = op3
+        if pc == 1 then
+            op = op1
+        elseif pc == 2 then
+            op = op2
+        end
+        if op == 1 then
+            acc = acc + acc
+        elseif op == 2 then
+            acc = acc - 1
+        elseif op == 3 then
+            acc = acc * 10
+        end
+        pc = pc + 1
+    end
+    return acc
+end
