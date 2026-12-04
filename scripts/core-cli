@@ -369,6 +369,8 @@ remember_builder() {
     mkdir -p "$STORE" 2>/dev/null || return 0
     [ -d "$STORE/${2##*/}" ] || copy_generation "$2" "$STORE/${2##*/}"
     [ -d "$STORE/${2##*/}" ] || return 0
+    # Publishing prunes by last use. An active anchor can predate many edits.
+    touch "$STORE/${2##*/}" 2>/dev/null || return 0
     mkdir -p "$STORE/builders" 2>/dev/null || return 0
     printf '%s\n' "${2##*/}" > "$STORE/builders/$1.$$" && mv -f "$STORE/builders/$1.$$" "$STORE/builders/$1" || return 0
 }
@@ -384,7 +386,6 @@ build_from_store() (
     anchor="$CLI/$key"
     [ -f "$anchor/compiler.bundle" ] && [ -s "$anchor/source" ] || return 1
     "$anchor/runtime" 2>&1 | grep -q '^nupp-core: usage: nupp-core BUNDLE INPUT OUTPUT' || return 1
-    touch "$STORE/$key"
     remember_builder "$pin" "$anchor"
     note "building changed compiler sources with the stored builder"
     anchored_build "$anchor" "$pin"
