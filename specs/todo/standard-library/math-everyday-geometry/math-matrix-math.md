@@ -252,4 +252,5 @@ is the typed surface and the storage question rather than the arithmetic.
 
 ## Implementation
 
-This spec provides design or historical context. Its implementation work is tracked in the owning spec.
+This document gives design context for
+[Everyday geometry](math-everyday-geometry.md#tasks), which holds the tasks.

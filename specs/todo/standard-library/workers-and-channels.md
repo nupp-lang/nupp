@@ -5,37 +5,24 @@ category: Standard library
 
 # Workers and channels
 
+The core's worker channels hold up under allocation and scheduling stress,
+and coordinated checkpoints capture worker and channel state.
+
 ## Design
 
-Use one worker foundation for pooled jobs and dedicated, long-lived programs,
-with typed channels for communication during execution. The public
-contract is on main and the worker foundation has landed on the core.
+One worker foundation runs pooled jobs and dedicated, long-lived programs,
+with typed channels for communication during execution. The public contract
+is on main, and the core runs pooled and dedicated workers on isolated native
+instances with typed channels and endpoint moves. The
+[workers and channels guide](https://github.com/nupp-lang/nupp/blob/main/docs/learn/runtime/concurrency/workers.md)
+documents it, and the
+[acceptance record](https://github.com/nupp-lang/nupp/blob/main/bench/workers/results/macos-arm64-workers-and-channels.md)
+holds the native and real-browser measurements.
 
-WC-M1 through WC-M5 landed on main at
-`e8b2fe5cc9c6958cee4eda1e87fbd1b544dd36d4` on 2026-11-07. On
-[`core-dev` at `e0b815c24`](https://github.com/nupp-lang/nupp/commit/e0b815c24bc79777a6c373be17a758d300dd89b2),
-the core runs pooled and dedicated workers on isolated native instances
-and supports typed channels and endpoint moves. Both `awaits-core` cases
-passed separately on macOS ARM64. The worker-channel gates passed on
-[Linux ARM64](https://github.com/nupp-lang/nupp/actions/runs/46960473712/job/143761729855)
-and [Windows x64](https://github.com/nupp-lang/nupp/actions/runs/46960473712/job/143756551314).
-Coordinated worker and channel checkpoint state, channel stress acceptance,
-and Tecs integration remain open. The plan started from main `b5646cb02`.
-
-The public contract is documented in the
-[workers and channels guide](https://github.com/nupp-lang/nupp/blob/main/docs/learn/runtime/concurrency/workers.md).
-The [acceptance record](https://github.com/nupp-lang/nupp/blob/main/bench/workers/results/macos-arm64-workers-and-channels.md)
-contains native and real-browser evidence, the before/after measurements, and
-remaining transfer and memory costs. All 2,463 final shared-suite checks pass;
-the pinned-bootstrap compiler fixpoint rebuilds byte-identically. The initial
-broad run's 12 distinct failed cases pass after correction; four unavailable
-Wasm/browser checks are recorded separately from the real Chromium channel
-acceptance run.
-
-The proposed calls have this shape (API sketch, not compilable examples):
+The calls have this shape:
 
 ```text
-scope:work(arguments..., job)       -> Task<F>  # existing pooled work
+scope:work(arguments..., job)       -> Task<F>  # pooled work
 scope:worker(arguments..., entry)   -> Task<F>  # dedicated execution
 scope:channel<T>(messages, bytes)   -> Sender<T>, Receiver<T>
 ```
@@ -44,15 +31,7 @@ Both execution methods accept the same sendable functions and return the
 same task contract. Channels are explicit arguments, independent of the
 task's final result. A pair of channels supplies two-way communication.
 
-### Starting point
-
-At the plan's baseline, main ran sendable functions in isolated LuaJIT states on OS threads,
-or in isolated browser workers. `coroutine.Scope.work` submits jobs to a
-shared, bounded pool. A lane runs one job at a time and replies after its
-entry function returns. A long loop can occupy a lane, but the public API has
-no channel through which that loop can communicate while running.
-
-The existing mechanisms are the starting point:
+### Implementation
 
 - `src/nupp/tasks.nupp` owns task scopes, admission, cancellation and the
   public `work` surface.
@@ -60,18 +39,10 @@ The existing mechanisms are the starting point:
   worker task contracts.
 - `src/nupp/runtime/provider/workers.nupp` owns the native lane scheduler,
   private channels, value transfer and the task/reply protocol.
-- `native/crates/host/src/worker_adapter.rs` and
-  `native/crates/host/c/worker_shim.c` connect isolated states to native
-  channels and threads; `native/crates/host/src/workers.rs` supplies bounded
-  queues and thread machinery.
+- `native/corebridge/worker.c` connects isolated core instances to OS threads
+  and the host waits they need.
 - `src/nupp/runtime/browser/workers.nupp` and
-  `runtime/wasm/worker-pool.mjs` implement the browser job pool. Its existing
-  page-mediated transport is not sufficient for independent audio delivery.
-
-These are current source locations, not instructions to preserve each layer.
-The runtime plan's older `scope:worker` description meant pooled work. Main
-has since settled on `scope:work`; this plan keeps that name and proposes
-`scope:worker` for dedicated execution.
+  `runtime/wasm/worker-pool.mjs` implement the browser workers.
 
 ### Worker model
 
@@ -101,7 +72,7 @@ Decision 18 for both modes together.
 Channels may also be passed to pooled jobs. This does not make blocking
 pooled jobs safe from pool exhaustion: dependencies must not require a job
 queued behind all blocked lanes. Persistent services use dedicated workers.
-Initially retain the current prohibition on a worker creating more workers;
+Keep the prohibition on a worker creating more workers;
 local cooperative tasks inside a dedicated worker are supported. Nested
 worker creation is a separate admission-policy change.
 
@@ -127,7 +98,7 @@ capabilities at dynamic boundaries. The compiler's existing transferable
 owner rule must be extended deliberately for endpoints; they are not plain
 records containing queue addresses.
 
-Proposed operations and their required behavior:
+Operations and their required behavior:
 
 | Operation | Behavior |
 | --- | --- |
@@ -220,114 +191,25 @@ No `SharedArrayBuffer` or cross-origin isolation requirement is introduced
 for general channels. A future shared-memory transport is an optimization
 with its own measured benefit and deployment requirements.
 
-### Tecs audio consumer
+### Core
 
-Tecs uses these general facilities behind its existing audio backend
-abstraction. Gameplay calling code is shared between native and browser
-targets. The mixer, synthesis, fades, voice state and audio scheduling live
-in Nupp; native code supplies platform mechanisms and optional codec bindings.
+The core implements the same public contract in Nupp, with OS thread creation
+and the host waits it needs in the minimal bridge. Worker isolation and
+owning-heap publication of compiled code hold on the core. Channels follow
+[byte-types.md](../runtime/nupp-native-runtime/byte-types.md#design):
+`io.SharedBytes` stays on main until long strings can share storage across
+workers; channels alone do not remove it.
 
-```text
-game thread --commands--> Nupp audio worker --PCM blocks--> device adapter
-            <--events---                                  / AudioWorklet
-```
+Coordinated snapshots include dedicated workers, endpoints, queued messages,
+pending waits, credits and cancellation state. A restore recreates identities
+and routes rather than persisting OS handles. Live device streams follow the
+runtime's external-resource policy; an audio device is not silently
+checkpointable. Reload applies at each worker's safe points under the
+existing reload contract.
 
-The audio worker follows the device sample clock, keeps a bounded amount of
-audio prepared, and continues producing when no commands arrive. Loading
-and streaming decoders must not block the render loop on file I/O. The
-device-facing path consumes preallocated sample buffers without waiting on
-game state, allocating or taking a mixer mutex. A reusable block pool or
-single-producer/single-consumer PCM ring belongs behind the device stream;
-general serialized message channels are for commands and events, not a
-mandatory PCM transport.
-
-Browser setup can happen on the page and may require user activation, but
-steady sample delivery connects the producer directly to the AudioWorklet.
-The current `runtime/wasm/audio.mjs` page relay must change for this consumer.
-Provide a common readiness/resume contract for browser startup. Port the
-existing Rust mixer behavior to Nupp with offline sample-output comparisons;
-adding a Nupp worker around the Rust mixer does not complete that migration.
-
-Commands are bounded and ordered. Related changes can be submitted as one
-batch. Status can be coalesced; completion events need an explicit policy
-that never stalls sample production when the game stops draining events.
-Playback scheduling, looping and fades continue through a game-frame stall;
-new commands the stalled game has not sent cannot take effect yet.
-
-Buffer depth is a latency budget to measure, not a fixed promised number.
-Test deliberate stalls of both the main Nupp state and the browser page,
-separately and together, for longer than the PCM buffer duration. Count
-underruns while the producer remains live, under CPU pressure as well as an
-idle main thread. Report device format, buffer depth, callback deadlines,
-worker pause times and end-to-end command latency. Real device and browser
-tests are required before claiming uninterrupted playback.
-
-This is a separate Tecs integration after Nupp's worker/channel acceptance;
-the generic library has no audio-specific worker class or command protocol.
-
-### Main milestones
-
-Each milestone lands independently with focused coverage. These changes are
-not all library-only: endpoint transfer, native bootstrap and browser
-transport need host and checker work. Verify the pinned stage zero can
-compile new library declarations before using them in compiler sources.
-
-- [x] **WC-M1: Contracts.** Add checked API examples and diagnostics for
-  dedicated execution, scope lifetime, typed endpoints, ownership moves and
-  failed sends. Finalize tagged result declarations against the current
-  checker. Keep existing `work` behavior and names. Add the public surfaces
-  to the builtin namespace and package discovery together.
-- [x] **WC-M2: Shared foundation.** Extract worker bootstrap, transfer and
-  channel mechanisms from job scheduling. Run existing pooled tests on the
-  extracted implementation; preserve scalar, `SharedBytes` and array paths.
-  Remove the replaced private implementations rather than keep two engines.
-- [x] **WC-M3: Native services.** Add dedicated execution, endpoint transfer,
-  readiness, bounded admission and cancellation-aware waits. Exercise real
-  stamped applications, not only mocked providers. No new language syntax.
-- [x] **WC-M4: Browser services.** Add dedicated guests, direct ports,
-  bounded credits, worker-local waits and cleanup. Test actual browser
-  packages, including a blocked page after connections are established.
-- [x] **WC-M5: Acceptance and docs.** Publish one workers/channels guide,
-  migrate pool plumbing to the common contract, and document lifetime,
-  closure and target-specific payload restrictions. Record before/after
-  pooled throughput, latency, startup cost and retained memory using the
-  same workloads. Run formatter, applicable suites and compiler fixpoint
-  for checker/compiler changes; validate native and browser packaging.
-
-Do not present a public API as portable before WC-M4 passes. Each commit
-must either implement its exposed behavior or keep incomplete entry points
-internal. Development can stage the contracts as fixtures before exports.
-
-### Core adoption
-
-The new core implements the same public contract in Nupp under W3. The
-main LuaJIT host may gain the mechanisms its implementation needs; this does
-not authorize adding a second service runtime to the frozen Rust VM.
-
-- [ ] **WC-C1: Merge the API.** Bring each main milestone into the native
-  branch with main's API winning. Keep the frozen tool able to build the
-  compiler using only necessary compatibility support. New worker behavior
-  is tested on the core, not declared supported by an unexecuted VM stub.
-  Follow the branch's current integration and validation rules.
-- [ ] **WC-C2: Core workers.** Implement the common worker entry, dedicated
-  execution, pooled dispatcher and per-heap event loop in Nupp. Keep OS
-  thread creation and necessary host waits in the minimal bridge. Preserve
-  worker isolation and owning-heap publication of compiled code.
-- [ ] **WC-C3: Core channels.** Implement queues, identities, endpoint moves,
-  roots, resource bounds and cancellation using core storage. Run the main
-  contract suite with scheduling and allocation stress. Follow
-  [byte-types.md](../runtime/nupp-native-runtime/byte-types.md#design): `io.SharedBytes` stays on main until long
-  strings can share storage across workers; channels alone do not remove it.
-- [ ] **WC-C4: Checkpoints and reload.** Include dedicated workers, endpoints,
-  queued messages, pending waits, credits and cancellation state in
-  coordinated snapshots. Recreate identities and routes rather than persist
-  OS handles. Live device streams require the runtime's external-resource
-  policy; an audio device is not silently checkpointable. Apply reload at
-  each worker's safe points under the existing reload contract.
-
-W3 cannot be called complete with only task/reply workers. Performance tuning
-on the core follows the runtime plan's existing phase rules; main's pooled
-regression measurements do not create a new core performance gate.
+A Tecs audio worker built on these channels is a Tecs change, outside this
+spec. The generic library has no audio-specific worker class or command
+protocol.
 
 ### Acceptance cases
 
@@ -362,41 +244,15 @@ See [nupp-native-runtime.md](../runtime/nupp-native-runtime/nupp-native-runtime.
 for core scheduling and adoption. See [byte-types.md](../runtime/nupp-native-runtime/byte-types.md#design) for
 storage transfer and the eventual removal of `io.SharedBytes`.
 
-The proposed worker model resembles
+The worker model resembles
 [LÖVE threads and channels](https://www.love2d.org/wiki/love.thread), with
-Nupp's typed transfers and structured lifetimes. The audio consumer follows
-the separate rendering and device-consumption paths described in
-[Unreal's audio mixer](https://dev.epicgames.com/documentation/unreal-engine/audio-mixer-overview-in-unreal-engine)
-and [FMOD's threading documentation](https://www.fmod.com/docs/2.04/api/studio-api-threads.html).
+Nupp's typed transfers and structured lifetimes.
 
 ## Tasks
 
-### Core concurrency
-
-- [ ] `worker-core-channels` Core channels and endpoint ownership (**MANUAL**)
-  - The native worker and channel foundation is shipped. Exercise queue bounds, moved identity, roots and endpoint teardown under allocation and scheduling stress.
-  - Record checkpoint-based cancellation and the lifetime of endpoints dropped outside a scope, including expected close and refusal behavior.
-
-### Core snapshots
-
-- [ ] `worker-core-checkpoints` Worker state in checkpoints and reload (**MANUAL**)
-  - The owner resolves the recorded deferred state before confirming the acceptance below.
-  - Capture endpoints, queued messages, pending waits, credits and cancellation, reconstructing identities instead of OS handles.
-
-## Completed work
-
-These tasks were marked complete before the toolkit migration. Their IDs
-and acceptance criteria are kept with the spec.
-
-- [x] `plan-95b10caf1a7e109118` WC-M1: Contracts. Add checked API examples and diagnostics for
-- [x] `plan-598828b1f8bcac36c1` WC-M2: Shared foundation. Extract worker bootstrap, transfer and
-- [x] `plan-4f02d9f2dad8e3754c` WC-M3: Native services. Add dedicated execution, endpoint transfer,
-- [x] `plan-19428de2de4f2bf6d6` WC-M4: Browser services. Add dedicated guests, direct ports,
-- [x] `plan-7c329a0f9c8a47746e` WC-M5: Acceptance and docs. Publish one workers/channels guide,
-- [x] `worker-core-contract` Core worker API contract adoption (**MANUAL**)
-  - The owner resolves the recorded deferred state before confirming the acceptance below.
-  - Main APIs and thread<F> declarations are merged; core execution and frozen-tool compatibility remain scoped to explicit supported behavior.
-
-- [x] `worker-core-entry` Common core worker execution (**MANUAL**)
-  - The owner resolves the recorded deferred state before confirming the acceptance below.
-  - Implement the worker entry, dedicated execution, pooled dispatcher and per-heap event loop in Nupp; preserve isolated heaps and owning-heap code publication.
+- [ ] `worker-core-channels` Core channels and endpoint ownership
+  - A stress test runs the worker channel contract suite on the core with a collection at every allocation and randomized scheduling, covering queue bounds, moved identity, roots and endpoint teardown.
+  - Tests show cancellation at checkpoints and endpoints dropped outside their scope, with the expected close and refusal behavior.
+- [ ] `worker-core-checkpoints` Worker state in checkpoints and reload
+  - A coordinated snapshot taken while a dedicated worker has queued messages, a pending wait, outstanding credits and a cancellation request restores with the same observable channel state, rebuilding identities and routes instead of OS handles.
+  - A snapshot that holds a live device stream is refused under the runtime's external-resource policy, and reload applies at each worker's safe points.
