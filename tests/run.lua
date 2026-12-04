@@ -857,6 +857,7 @@ local function hostFfi()
         fflush = {params = {"pointer"}, result = int},
         write = {params = {int, text, "uint64"}, result = "int64"},
         isatty = {params = {int}, result = int},
+        setenv = {params = {text, text, int}, result = int},
         unsetenv = {params = {text}, result = int},
         usleep = {params = {"uint32"}, result = int},
         _dup = {params = {int}, result = int},
@@ -904,6 +905,7 @@ end
 -- terminal on the other side of the fork.
 local progressFd = nil
 local sharedProgressStream = false
+local buildTrace = nil
 -- Read before the block below stops exporting it, so this process still traces
 -- while the nested runners its cases launch do not.
 local traceCases = os.getenv("NUPP_TEST_TRACE_CASES") ~= nil
@@ -936,12 +938,43 @@ do
             int fflush(void *);
             long write(int, const void *, unsigned long);
             int isatty(int);
+            int setenv(const char *, const char *, int);
             int unsetenv(const char *);
             int usleep(unsigned int);
          ]]
             )
         end
         local C = ffi.C
+        local traceDir = os.getenv("NUPP_BUILD_TRACE_DIR")
+        if traceDir and traceDir ~= "" then
+            local inherited = os.getenv("NUPP_BUILD_TRACE_CASE")
+            buildTrace = function(suite, name, elapsed)
+                local label = suite .. "/" .. name
+                local value = elapsed == nil and label or inherited
+                if ffi.os == "Windows" then
+                    C._putenv_s("NUPP_BUILD_TRACE_CASE", value or "")
+                elseif value then
+                    C.setenv("NUPP_BUILD_TRACE_CASE", value, 1)
+                else
+                    C.unsetenv("NUPP_BUILD_TRACE_CASE")
+                end
+                if elapsed ~= nil then
+                    local file = io.open(traceDir .. "/cases-" .. tostring(processId) .. ".jsonl", "ab")
+                    if file then
+                        file:write(
+                            testJson.encode({
+                                kind = "case",
+                                case = label,
+                                pid = processId,
+                                durationMs = elapsed
+                            }),
+                            "\n"
+                        )
+                        file:close()
+                    end
+                end
+            end
+        end
         local create = ffi.os == "Windows" and 0x0100 or (ffi.os == "OSX" and 0x200 or 0x40)
         local exclusive = ffi.os == "Windows" and 0x0400 or (ffi.os == "OSX" and 0x800 or 0x80)
         local truncate = ffi.os == "Windows" and 0x0200 or (ffi.os == "OSX" and 0x400 or 0x200)
@@ -4116,6 +4149,9 @@ local function runSuite(suiteInfo, slices)
             if workerReportPath or sharedProgressStream or traceCases then
                 io.stderr:write("__case__:", name, "\n")
             end
+            if buildTrace then
+                pcall(buildTrace, suiteInfo.name, name)
+            end
             local caseBefore = now()
             if worktrace then
                 worktrace.case(suiteInfo.name, name)
@@ -4131,6 +4167,9 @@ local function runSuite(suiteInfo, slices)
             end)
             rawset(_G, "__NUPP_TEST_CASE_CONTEXT", nil)
             local caseElapsed = now() - caseBefore
+            if buildTrace then
+                pcall(buildTrace, suiteInfo.name, name, caseElapsed)
+            end
             casesElapsed = casesElapsed + caseElapsed
             if caseElapsed > slowestCaseMs then
                 slowestCase, slowestCaseMs = name, caseElapsed

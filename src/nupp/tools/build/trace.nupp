@@ -1,0 +1,57 @@
+module nupp.tools.build.trace
+
+local stable = require("nupp.compiler.stable")
+local fs = require("nupp.compiler.fs")
+local json = require("serde.json")
+local hostpid = require("nupp.compiler.hostpid")
+local clock = require("nupp.runtime.provider.wallclock")
+local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)
+
+local directory = os.getenv("NUPP_BUILD_TRACE_DIR")
+export const enabled = directory ~= nil and directory ~= ""
+
+-- A worker writes its own file even if the parent captures both its streams.
+-- Tracing is observational: an unwritable directory cannot change a build.
+export function event(kind: string, fields: any): nil
+    if not enabled then
+        return
+    end
+    pcall(function(): nil
+        local pid = assert(hostpid.get())
+        fields.kind = kind
+        fields.pid = pid
+        fields.timeMs = clock.now()
+        fields.case = os.getenv("NUPP_BUILD_TRACE_CASE")
+        local line = json.encodevalue(fields)
+        local file = io.open(fs.join(directory as string, tostring(pid) .. ".jsonl"), "ab")
+        if file ~= nil then
+            file:write(line, "\n")
+            file:close()
+        end
+    end)
+end
+
+-- Returns the next phase's start time so adjacent spans do not overlap.
+export function phase(name: string, began: number?, entry: string): number?
+    if not enabled then
+        return nil
+    end
+    local now = clock.now()
+    if began ~= nil then
+        event("bundle-phase", {phase = name, entry = entry, durationMs = now - began})
+    end
+
+    return now
+end
+
+-- Snapshots stay local to the runner. The CI artifact carries only the names
+-- of inputs that changed. Separate files let repeated lookups share large maps.
+export function snapshot(value: any): string
+    local id = digest(stable(value))
+    local path = fs.join(directory as string, id .. ".json")
+    if not fs.exists(path) then
+        fs.writeFile(path, json.encodevalue(value))
+    end
+
+    return id
+end

@@ -816,6 +816,10 @@ jobs:
               (cd "$dir" && find . -name '*.bin' | LC_ALL=C sort)
             fi
           }
+          if [[ "${{ startsWith(matrix.id, 'windows-shell-') }}" == true ]]; then
+            export NUPP_BUILD_TRACE_DIR="$(cygpath -am "$RUNNER_TEMP/nupp-build-trace")"
+            mkdir -p "$NUPP_BUILD_TRACE_DIR"
+          fi
           piece_keys > "$RUNNER_TEMP/pieces-before"
           ulimit -c unlimited 2>/dev/null || true
           .github/scripts/run-suite-shard.sh \
@@ -825,6 +829,24 @@ jobs:
           if [[ -s "$RUNNER_TEMP/pieces-after" ]] && ! cmp -s "$RUNNER_TEMP/pieces-before" "$RUNNER_TEMP/pieces-after"; then
             echo "pieces-changed=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Summarize Windows shell builds
+        if: always() && startsWith(matrix.id, 'windows-shell-')
+        shell: bash
+        env:
+          RESTORED_PIECES: ${{ steps.project-pieces.outputs.cache-matched-key }}
+        run: |
+          python .github/scripts/summarize-build-trace.py "$RUNNER_TEMP/nupp-build-trace" \
+            "$RUNNER_TEMP/build-report.json" --summary "$GITHUB_STEP_SUMMARY" \
+            --restored-cache "$RESTORED_PIECES" --before "$RUNNER_TEMP/pieces-before" --after "$RUNNER_TEMP/pieces-after"
+
+      - name: Upload Windows shell build report
+        if: always() && startsWith(matrix.id, 'windows-shell-')
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-report-${{ matrix.id }}
+          path: ${{ runner.temp }}/build-report.json
+          retention-days: 7
 
       - name: Save new project module pieces
         if: steps.suite.outputs.pieces-changed == 'true' && steps.project-pieces.outputs.cache-hit != 'true'

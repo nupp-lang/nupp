@@ -22,6 +22,9 @@ const MACHINE_VARIABLES: {[string]: boolean} = {RUNNER_OS = true, RUNNER_ARCH = 
 --- or what systemd tells the service a CI runner runs as about the process it
 --- started.
 local function transport(name: string): boolean
+    if name == "NUPP_BUILD_TRACE_DIR" or name == "NUPP_BUILD_TRACE_CASE" then
+        return true
+    end
     if name == "CODEX_TOOL_CALL_ID"
         or name == "TRACEPARENT"
         or name == "TRACESTATE"

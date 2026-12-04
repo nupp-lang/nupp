@@ -211,11 +211,20 @@ export function projectBundle(
 ): string
     if os.getenv("NUPP_CORE_CATALOG") == "1" then
         local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
+        local trace = require("nupp.tools.build.trace")
+        local began = trace.phase("", nil, entry)
         local okay, cache = pcall(function(): any
             return require(
                 "nupp.core.projectbundlecache"
             ).open(root, entry, path, inc, guestbuild.checkedProject(root, true), embedded, rocks)
         end)
+        began = trace.phase("cache inputs", began, entry)
+        if trace.enabled and (not okay or cache == nil) then
+            trace.event("bundle-unavailable", {
+                entry = entry,
+                reason = okay and "cache disabled or unavailable" or "input collection failed"
+            })
+        end
         if not okay then
             if os.getenv("NUPP_GUEST_PROGRESS") == "1" then
                 io.stderr:write("project bundle: cache unavailable: ", tostring(cache), "\n")
@@ -224,6 +233,7 @@ export function projectBundle(
         end
         if cache ~= nil then
             local found, record = pcall(cache.restore)
+            began = trace.phase("restore", began, entry)
             if found and record ~= nil then
                 if inspect ~= nil then
                     inspect(record.modules, record.entry)
@@ -249,12 +259,13 @@ export function projectBundle(
             growth = bytes
         end
 
-        local bytes = catalogBytes(
-            guestbuild.projectGuest(entry, path, inc, embedded, observe, rocks, true, pathBudget),
-            1048576
-        )
+        local guest = guestbuild.projectGuest(entry, path, inc, embedded, observe, rocks, true, pathBudget)
+        began = trace.phase("compile and link", began, entry)
+        local bytes = catalogBytes(guest, 1048576)
+        began = trace.phase("encode", began, entry)
         if cache ~= nil and carried ~= nil then
             pcall(cache.save, bytes, carried, actualEntry, growth)
+            trace.phase("save", began, entry)
         end
         return bytes
     end

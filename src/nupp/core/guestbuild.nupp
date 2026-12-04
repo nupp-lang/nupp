@@ -2351,6 +2351,14 @@ local function compileProgram(
         end
         local ok, linked = pcall(function(): any
             local pieces, reused = require("nupp.core.projectpieces").compile(catalog, profile, store)
+            local trace = require("nupp.tools.build.trace")
+            if trace.enabled then
+                trace.event("module-emission", {
+                    entry = projectEntry.module,
+                    lowered = #pieces - reused,
+                    reused = reused
+                })
+            end
             progress(("project pieces: reused %d of %d\n"):format(reused, #pieces))
 
             return corelink.link(pieces, catalog.modules[catalog.entry + 1].name, projectEntry.pathBudget)

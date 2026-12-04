@@ -3,6 +3,7 @@ module nupp.core.projectbundlecache
 local fs = require("nupp.compiler.fs")
 local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)
 local stable = require("nupp.compiler.stable")
+local trace = require("nupp.tools.build.trace")
 local builds = require("nupp.tools.build.testbuild")
 
 -- Snapshot both module search spaces, including files previously absent or
@@ -133,6 +134,38 @@ export function open(
         )
     )
 
+    if trace.enabled then
+        pcall(function(): nil
+            local settings = {}
+            for _, item in ipairs(variables) do
+                local name = item:match("^([!=]%a:)=") or item:match("^([^=]+)=")
+                if name ~= nil then
+                    settings[name] = digest(item)
+                end
+            end
+            local sections = {
+                program = digest(
+                    stable({
+                        entry,
+                        portable(path)
+                    })
+                ),
+                compilerRoot = digest(root),
+                environment = trace.snapshot(settings),
+                project = digest(stable(config)),
+                library = digest(stable(library.env.config)),
+                rocks = digest(stable(rockPaths)),
+                files = trace.snapshot(files),
+            }
+            trace.event("bundle-key", {
+                key = key,
+                entry = entry,
+                source = files[portable(fs.absolute(path))],
+                inputs = sections
+            })
+        end)
+    end
+
     -- File queries also see headers, derived inputs and absent paths outside
     -- the indexed trees. Validate those exact observations on every hit.
     local function observations(): any
@@ -158,39 +191,48 @@ export function open(
         return observed
     end
 
-    local function valid(record: any): boolean
+    local function refusal(record: any, missing: string?): string?
+        if record == nil then
+            return missing or "no record for key"
+        end
         if type(record) ~= "table"
             or type(record.bytes) ~= "string"
             or type(record.modules) ~= "table"
             or type(record.inputs) ~= "table"
             or type(record.bindings) ~= "table"
             or type(record.maxRootBytes) ~= "number"
-            or #base > record.maxRootBytes
             or record.entry ~= entry
         then
-            return false
+            return "invalid record"
+        end
+        if #base > record.maxRootBytes then
+            return "checkout exceeds admitted path length"
         end
         for index, project in ipairs({inc, library}) do
             for name, value in pairs(record.bindings[index]) do
                 if stable(bindings(project)[name]) ~= value then
-                    return false
+                    return "native binding changed: " .. name
                 end
             end
         end
         for file, value in pairs(record.inputs) do
             local text = fs.readFile(builds.located(file, base))
             if (text ~= nil and "file:" .. digest(text) or "absent") ~= value then
-                return false
+                return "external input changed: " .. file
             end
         end
 
-        return true
+        return nil
     end
 
     return {
         restore = function(): any
-            local record = store.program(key)
-            if valid(record) then
+            local record, missing = store.program(key)
+            local reason = refusal(record, missing)
+            if trace.enabled then
+                trace.event("bundle-lookup", {key = key, entry = entry, hit = reason == nil, reason = reason})
+            end
+            if reason == nil then
                 record.modules = builds.located(record.modules, base)
                 return record
             end

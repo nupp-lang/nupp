@@ -17,6 +17,7 @@ cdef function close(descriptor: int32): int32
 cdef function fflush(stream: voidptr?): int32
 cdef function write(descriptor: int32, text: string, count: uint64): int64
 cdef function isatty(descriptor: int32): int32
+cdef function setenv(name: string, value: string, overwrite: int32): int32
 cdef function unsetenv(name: string): int32
 cdef function usleep(microseconds: uint32): int32
 
@@ -100,6 +101,9 @@ export function calls(): {[string]: any}
         end,
         isatty = function(descriptor: integer): integer
             return isatty(descriptor as int32)
+        end,
+        setenv = function(name: string, value: string, overwrite: integer): integer
+            return setenv(name, value, overwrite as int32)
         end,
         unsetenv = function(name: string): integer
             return unsetenv(name)

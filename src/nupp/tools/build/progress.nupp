@@ -105,6 +105,7 @@ export type Timing = {
 --- report stays something a reader takes in at a glance.
 export const SLOWEST = 5
 
+local trace = require("nupp.tools.build.trace")
 local clock = require("nupp.runtime.provider.wallclock")
 
 --- Milliseconds on a wall clock. Its zero is the epoch where the platform's clock was
@@ -360,6 +361,9 @@ export record Reporter
     --- themselves rather than as one phrasing bent to cover both.
     function finish(self, verb: string, what: string?): nil
         self:at("other")
+        if trace.enabled then
+            trace.event("build", {operation = verb, target = what, timing = self:timing()})
+        end
         if not self.showing then
             return
         end
