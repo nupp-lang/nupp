@@ -88,34 +88,290 @@ Two more problems apply to every project:
 ## Design direction
 
 The design task records the decisions. These are the proposals it starts
-from:
+from. The examples show the proposed behavior, not what Nupp does today.
+Error codes are written `NUPPxxxx` until the design assigns them.
 
-- **D1 Project dependencies.** Add a dependency kind instead of a new
-  top-level key: `dependencies = { model = { kind = "project", path =
-  "../smithy-model" } }`. That puts Nupp projects beside the existing C,
-  Cargo and LuaRocks dependency kinds and needs no workspace. Reject a
-  path with no `nupp.lua`, a dependency cycle, and a project that depends
-  on itself, naming the whole chain in each error.
-- **D2 Visibility.** A project imports modules from itself and its direct
-  dependencies. Transitive dependencies are loaded at run time but can't be
-  imported unless they are declared. The design confirms or replaces this
-  rule.
-- **D3 Interface consumption.** A dependency is built first in its own
-  outDir. A dependent reads the dependency's recorded module headers
-  instead of its sources. The design picks the artifact, either an
-  existing state record or a new interface file, and its invalidation key.
-- **D4 Test dependencies.** Add `test.dependencies` with the same entries
-  as D1. A project publishes test helpers through a declared root, such as
-  `test.helpers = { "tests/helpers" }`, which only `test.dependencies` can
-  reach.
-- **D5 Workspace.** Add a top-level `workspace = { members = { "packages/*",
-  "services/slice" } }`. A workspace root may also be a project. Members are
-  the directories its globs match that hold a `nupp.lua`. Add `--member
-  NAME` (repeatable) and `--affected REV` to the fan-out commands.
-- **D6 Discovery.** A command walks up from the current directory to the
-  nearest `nupp.lua`. From a workspace root it runs across the members.
-  Keep a single `--root DIR` flag that every command accepts, as `nupp lsp`
-  does today.
+The examples share one layout, a cut-down smithy-nupp:
+
+```text
+smithy/
+  nupp.lua                    workspace root
+  packages/
+    model/      nupp.lua  src/smithy/model/shape.nupp
+    schema/     nupp.lua  src/smithy/schema/init.nupp        uses model
+    http/       nupp.lua  src/smithy/http/request.nupp
+    client/     nupp.lua  src/smithy/client/init.nupp        uses schema, http
+                          tests/helpers/fakes/transport.nupp
+                          tests/clienttest.nupp
+    dynamic/    nupp.lua  src/smithy/dynamic/init.nupp       uses client
+                          tests/dynamictest.nupp             uses client's fakes
+  services/
+    slice/      nupp.lua  src/slice/main.nupp                uses dynamic
+```
+
+### D1 Project dependencies
+
+Add a dependency kind instead of a new top-level key. That puts Nupp
+projects beside the existing C, Cargo and LuaRocks dependency kinds and
+works without a workspace. The dependency's key is the name the project
+uses for it in diagnostics and on the command line. Its `path` is relative
+to the declaring manifest.
+
+```lua
+-- packages/schema/nupp.lua
+return {
+   name = "smithy-schema",
+   include = { "src" },
+   dependencies = {
+      model = { kind = "project", path = "../model" }
+   },
+   build = { outDir = "build" }
+}
+```
+
+```lua
+-- packages/client/nupp.lua: lists schema and http, not model
+return {
+   name = "smithy-client",
+   include = { "src" },
+   dependencies = {
+      schema = { kind = "project", path = "../schema" },
+      http = { kind = "project", path = "../http" }
+   },
+   build = { outDir = "build" }
+}
+```
+
+Today the same client manifest has to list the source root of every
+project in the closure, and smithy-nupp's `bootstrap.sh` generates it:
+
+```lua
+return { include = { "src", "../model/src", "../schema/src", "../http/src" }, build = { outDir = "build" } }
+```
+
+The validator rejects a path with no manifest, a cycle and a
+self-dependency. Each error names the full chain:
+
+```text
+packages/client/nupp.lua: NUPPxxxx: dependency "http" has no nupp.lua at packages/htpp
+packages/model/nupp.lua: NUPPxxxx: project dependency cycle: smithy-model -> smithy-schema -> smithy-model
+packages/model/nupp.lua: NUPPxxxx: project "smithy-model" depends on itself through "model"
+```
+
+### D2 Visibility
+
+A project imports modules from itself and its direct dependencies. A
+transitive dependency is loaded at run time, but its modules can't be
+imported unless the project declares it. In `packages/client`:
+
+```nupp
+module smithy.client
+
+local schema = require("smithy.schema")    -- direct dependency: allowed
+local request = require("smithy.http.request")
+local shape = require("smithy.model.shape")  -- model comes only through schema
+```
+
+```text
+src/smithy/client/init.nupp:5:15: NUPPxxxx: module "smithy.model.shape" belongs to
+  project "smithy-model", which smithy-client does not depend on directly
+  (it arrives through smithy-schema). Add it to dependencies to import it.
+```
+
+A module name that two projects in one closure both define is an error in
+the project that brings them together:
+
+```text
+packages/client/nupp.lua: NUPPxxxx: module "smithy.util" is defined twice:
+  packages/schema/src/smithy/util.nupp (smithy-schema)
+  packages/http/src/smithy/util.nupp (smithy-http)
+```
+
+The design confirms or replaces this visibility rule.
+
+### D3 Interface consumption
+
+Each dependency is checked and built first, in its own outDir. A
+dependent reads the dependency's checked interface (its exported types,
+signatures and records) instead of compiling its sources again. The
+design picks the artifact, either an existing state record or a new
+interface file such as `build/.nupp-interface.buf`, and its cache key.
+
+Checking `dynamic` with nothing built yet checks each project in its
+closure once:
+
+```text
+$ cd packages/dynamic && nupp check
+checked smithy-model    (12 modules)
+checked smithy-http     (9 modules)
+checked smithy-schema   (31 modules)
+checked smithy-client   (18 modules)
+checked smithy-dynamic  (7 modules)
+```
+
+A second run with no edits rechecks nothing. A private edit stops at the
+edited project, and a change to an exported signature reaches its
+dependents:
+
+```text
+$ $EDITOR packages/model/src/smithy/model/shape.nupp   # private function body
+$ nupp check
+checked smithy-model    (1 module)
+up to date smithy-http, smithy-schema, smithy-client, smithy-dynamic
+
+$ $EDITOR packages/model/src/smithy/model/shape.nupp   # exported signature
+$ nupp check
+checked smithy-model    (1 module)
+checked smithy-schema   (4 modules importing smithy.model.shape)
+up to date smithy-http, smithy-client, smithy-dynamic
+```
+
+`smithy-client` is up to date in the last run because the interface it
+reads from `smithy-schema` did not change.
+
+### D4 Test dependencies
+
+`test.dependencies` takes the same entries as `dependencies` and applies
+only to test suites. A project publishes test helpers through
+`test.helpers`, and only projects that reach it through
+`test.dependencies` can import those modules.
+
+```lua
+-- packages/client/nupp.lua
+return {
+   name = "smithy-client",
+   include = { "src" },
+   dependencies = {
+      schema = { kind = "project", path = "../schema" },
+      http = { kind = "project", path = "../http" }
+   },
+   test = {
+      helpers = { "tests/helpers" }   -- publishes fakes.transport
+   },
+   build = { outDir = "build" }
+}
+```
+
+```lua
+-- packages/dynamic/nupp.lua
+return {
+   name = "smithy-dynamic",
+   include = { "src" },
+   dependencies = {
+      client = { kind = "project", path = "../client" }
+   },
+   test = {
+      dependencies = {
+         -- the same project again, to reach its test helpers
+         client = { kind = "project", path = "../client" }
+      }
+   },
+   build = { outDir = "build" }
+}
+```
+
+```nupp
+-- packages/dynamic/tests/dynamictest.nupp
+local transport = require("fakes.transport")   -- allowed in a test suite
+```
+
+```nupp
+-- packages/dynamic/src/smithy/dynamic/init.nupp
+local transport = require("fakes.transport")
+```
+
+```text
+src/smithy/dynamic/init.nupp:3:19: NUPPxxxx: module "fakes.transport" is a test
+  helper of smithy-client and can only be imported from smithy-dynamic's tests
+```
+
+Today smithy-nupp puts `../smithy-client/tests/helpers` in smithy-dynamic's
+`include`, so the fakes are part of its build.
+
+### D5 Workspace
+
+A top-level `workspace` key names member directories by path or glob. A
+member is a matched directory that holds a `nupp.lua`. A workspace root
+can also be a project of its own. Here it is only a workspace with tasks:
+
+```lua
+-- smithy/nupp.lua
+return {
+   include = { "scripts" },
+   workspace = {
+      members = { "packages/*", "services/slice" }
+   },
+   tasks = {
+      ["check-all"] = {
+         description = "Check, build, and test every member",
+         argv = { "nupp", "test" }
+      }
+   }
+}
+```
+
+From the workspace root, `check`, `build`, `test` and `fmt` cover every
+member in dependency order and run independent members in parallel:
+
+```text
+$ nupp test
+ok    smithy-model     41 tests
+ok    smithy-http      22 tests
+ok    smithy-schema    63 tests
+FAIL  smithy-client    1 of 35 tests failed (tests/clienttest.nupp:88)
+skip  smithy-dynamic   depends on smithy-client, which failed
+skip  slice            depends on smithy-dynamic, which was skipped
+4 of 6 members passed; exit status 1
+```
+
+`--member` selects members and their dependencies, and `--affected`
+selects members whose files, or whose dependencies' files, changed since
+a revision:
+
+```text
+$ nupp check --member smithy-client
+checked smithy-model, smithy-http, smithy-schema, smithy-client
+
+$ git diff --name-only origin/main
+packages/http/src/smithy/http/request.nupp
+$ nupp test --affected origin/main
+ok    smithy-http      22 tests
+ok    smithy-client    35 tests
+ok    smithy-dynamic   14 tests
+ok    slice            6 tests
+```
+
+smithy-nupp's `check-all.sh`, with its fixed `PACKAGES` order and its
+`cd packages/$pkg && nupp check && nupp build && nupp test` loop, becomes
+`nupp check && nupp build && nupp test` at the root.
+
+### D6 Discovery and boundaries
+
+A command walks up from the current directory to the nearest `nupp.lua`,
+and `--root DIR` overrides the walk on every command, as `nupp lsp` already
+allows. From a workspace root, a command runs across the members:
+
+```text
+$ cd packages/client/src/smithy/client
+$ nupp check                      # project: packages/client
+$ nupp test --root ../../../../model   # project: packages/model
+$ cd ~/smithy && nupp check       # workspace: all six members
+```
+
+A directory with its own `nupp.lua` is a project boundary. An enclosing
+project skips it while walking sources and building its index, whether or
+not it is a workspace member:
+
+```text
+repo/
+  nupp.lua                        include = { "src", "bench" }
+  src/app.nupp                    part of repo
+  bench/
+    harness.nupp                  part of repo
+    spike/
+      nupp.lua                    a separate project
+      spike.nupp                  part of spike only; today also part of repo
+```
 
 ## Tasks
 
@@ -127,6 +383,8 @@ from:
     which parts of its `bootstrap.sh` and `check-all.sh` the design
     replaces.
   - It describes how the new keys ship under the pinned-image rule in R9.
+  - Each example under Design direction is either confirmed or rewritten to
+    match the decision, including real codes in place of `NUPPxxxx`.
 - [ ] `workspaces-foundations` Build the project model (**PARALLEL**)
   - [ ] `workspaces-project-graph` Resolve project dependencies
     - [ ] `workspaces-project-deps` Add `kind = "project"` dependencies
@@ -189,6 +447,9 @@ from:
       to the build guide and the manifest reference.
     - The language server guide's "A workspace of packages" section matches
       the new resolution rule.
+    - Each page has runnable examples for its section, taken from the
+      monorepo fixture where one exists. Each diagnostic code has an
+      example in `docs/reference/diagnostics.md`.
   - [ ] `workspaces-monorepo-fixture` Test a monorepo modeled on smithy-nupp
     - A checked-in fixture with at least five members, a diamond
       dependency, shared test helpers and a member outside the root
