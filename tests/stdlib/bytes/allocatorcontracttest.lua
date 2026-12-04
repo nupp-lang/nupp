@@ -7,6 +7,10 @@ function M.growableStorageUsesBothProviders()
     project.run("src/main.nupp")
 end
 
+function M.systemArenaAndLimitUseMatchingCleanup()
+    project.run("src/providers.nupp")
+end
+
 function M.blockCannotCloseWhileItsViewIsLive()
     local ok, diagnostics = project.check({"invalid/borrowafterclose.nupp"})
     assert(not ok and #diagnostics == 1, "expected the live view to prevent closing the block")

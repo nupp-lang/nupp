@@ -1,0 +1,49 @@
+module bytes.internal.allocatorpages
+
+local {type Block} = require("bytes.internal.allocatorcontract")
+local span = require("bytes.span")
+local closeWriter = span.destroywritespan as @nosuspend function(takes writer: span.Writable<uint8>): nil
+
+-- The page owns both the backing block and its writable view. Its leases
+-- lend only disjoint ranges of that view, with the page as their root.
+export record Page
+    capacity: integer
+    alignment: integer
+    used: integer
+    _block: any
+    _writer: any
+    _pointer: any
+    _opening: boolean
+end
+
+export record ArenaState
+    pages: {Page}
+    leased: integer
+    closed: boolean
+end
+
+export const release: @nosuspend function(
+    ArenaState,
+    boolean?
+): nil = function(state: ArenaState, closing: boolean?): nil
+    @nosuspend do
+        if closing then
+            state.closed = true
+        end
+        if not state.closed or state.leased ~= 0 then
+            return
+        end
+        for index = #state.pages, 1, -1 do
+            local page = state.pages[index]
+            state.pages[index] = nil
+            local writer = page._writer
+            local block = page._block
+            page._writer, page._block, page._pointer = nil, nil, nil
+            if writer ~= nil then
+                closeWriter(@unsafe own.adopt<span.Writable<uint8>>(writer))
+            end
+            local backing: Block = @unsafe own.adopt<Block>(block)
+            backing:close()
+        end
+    end
+end

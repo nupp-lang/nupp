@@ -191,6 +191,7 @@ local RESOURCES = {
         source = "src/bytes/internal/allocatorcontract.nupp",
         output = "nupp/compiler/bytes/internal/allocatorcontract.nupp"
     },
+    {source = "src/bytes/internal/allocatorpages.nupp", output = "nupp/compiler/bytes/internal/allocatorpages.nupp"},
     {source = "src/bytes/internal/sharedbytes.nupp", output = "nupp/compiler/bytes/internal/sharedbytes.nupp"},
     {
         source = "src/nupp/runtime/provider/coresharedbytes.nupp",
