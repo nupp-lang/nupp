@@ -110,6 +110,7 @@ export function scanStrong(h: heap.Heap*, o: heap.Header*): uint64
     objecttable.coredeadkeys(h, o, 0ULL, 0xffffffffffffffffULL)
     @unsafe do
         local state = childwalk.Cursor(0ULL, 0ULL, values.NIL)
+        local metrics = h.allocationMetrics
         -- Tables, closures and cells, most of what is marked, in line: their
         -- value runs, a table's live pairs, then its metatable.
         local kind = o.kind as uint64
@@ -126,6 +127,9 @@ export function scanStrong(h: heap.Heap*, o: heap.Header*): uint64
                 end
             end
             o.color = heap.COLOR_BLACK
+            if metrics ~= nil then
+                metrics.childVisits = metrics.childVisits + walked
+            end
 
             return walked
         end
@@ -140,6 +144,9 @@ export function scanStrong(h: heap.Heap*, o: heap.Header*): uint64
             end
         end
         o.color = heap.COLOR_BLACK
+        if metrics ~= nil then
+            metrics.childVisits = metrics.childVisits + children
+        end
         return children
     end
 end
