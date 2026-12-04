@@ -1,0 +1,42 @@
+local contract = require("contract.allocator")
+local luaallocator = require("contract.luaallocator")
+local nuppallocator = require("contract.nuppallocator")
+
+local function grow(allocator: contract.Allocator, capacity: integer): nil
+    local original = allocator:allocate(capacity, 1)
+    do
+        local values = original:write()
+        for index = 1, capacity do
+            values[index] = 42
+        end
+    end
+
+    local replacement = allocator:allocate(capacity * 2, 1)
+    assert(replacement.size == capacity * 2 and replacement.alignment == 1)
+    do
+        local source, destination = original:read(), replacement:write()
+        for index = 1, capacity do
+            destination[index] = source[index]
+        end
+        destination[capacity + 1] = 17
+    end
+    original:close()
+
+    local values = replacement:read()
+    for index = 1, capacity do
+        assert(values[index] == 42)
+    end
+    assert(values[capacity + 1] == 17)
+end
+
+local function run(allocator: contract.Allocator, counters: contract.Counters): nil
+    for _, capacity in ipairs({512, 1024, 2048}) do
+        grow(allocator, capacity)
+    end
+    assert(counters.allocated == 6 and counters.closed == 6)
+end
+
+local luaCounters = {allocated = 0, closed = 0}
+run(luaallocator.new(luaCounters), luaCounters)
+local nuppCounters = {allocated = 0, closed = 0}
+run(nuppallocator.new(nuppCounters), nuppCounters)

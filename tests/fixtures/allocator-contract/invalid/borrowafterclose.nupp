@@ -1,0 +1,10 @@
+local contract = require("contract.allocator")
+
+local function invalid(allocator: contract.Allocator): integer
+    local block = allocator:allocate(64, 1)
+    local view = block:read()
+    block:close()
+    return view[1]
+end
+
+return invalid
