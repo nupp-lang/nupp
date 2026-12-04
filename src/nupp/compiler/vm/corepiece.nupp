@@ -411,11 +411,16 @@ end
 
 -- Finishes each started module in `waiting` that is `ready`, in order, telling
 -- `finished` its index and piece; answers the ones still waiting.
-export function finishReady(state: any, waiting: {integer}, finished: function(integer, any): nil): {integer}
+export function finishReady(
+    state: any,
+    waiting: {integer},
+    finished: function(integer, any): nil,
+    retainInstructionDetails: boolean?
+): {integer}
     local still: {integer} = {}
     for _, index in ipairs(waiting) do
         if ready(state, index) then
-            finished(index, finish(state, index))
+            finished(index, finish(state, index, retainInstructionDetails))
         else
             still[#still + 1] = index
         end

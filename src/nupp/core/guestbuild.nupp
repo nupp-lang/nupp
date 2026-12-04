@@ -2256,7 +2256,14 @@ end
 -- A compiled module is finished and kept as soon as the modules it reads
 -- allow (`corepiece.ready`), so its lowering is not held while the rest of
 -- the program starts.
-local function piecesOf(catalog: any, profile: any, store: any, keys: {string?}, fresh: boolean): ({any}?, integer)
+local function piecesOf(
+    catalog: any,
+    profile: any,
+    store: any,
+    keys: {string?},
+    fresh: boolean,
+    retainInstructionDetails: boolean
+): ({any}?, integer)
     local began = os.clock()
     local state = corepiece.program(catalog, profile)
     local pieces: {any} = {}
@@ -2286,10 +2293,10 @@ local function piecesOf(catalog: any, profile: any, store: any, keys: {string?},
             corepiece.start(state, index)
             waiting[#waiting + 1] = index
         end
-        waiting = corepiece.finishReady(state, waiting, finished)
+        waiting = corepiece.finishReady(state, waiting, finished, retainInstructionDetails)
     end
     for _, index in ipairs(waiting) do
-        finished(index, corepiece.finish(state, index))
+        finished(index, corepiece.finish(state, index, retainInstructionDetails))
     end
     if store then
         store.close()
@@ -2375,9 +2382,17 @@ local function compileProgram(
         return linked
     end
     local store, keys = pieceKeys(catalog)
+    -- Native catalog bundles only read the encoded code and line tables.
+    -- Whole-program comparisons still inspect decoded instruction details.
+    local retainInstructionDetails = not (
+        single
+        and caseName == "corecompiler"
+        and os.getenv("NUPP_CORE_CATALOG") == "1"
+        and os.getenv("NUPP_GUEST_PIECES") ~= "compare"
+    )
     local pieces: {any}?, reused = nil, 0
     if not catalog.kept or keptcatalog.unchanged(catalog, store) then
-        pieces, reused = piecesOf(catalog, profile, store, keys, false)
+        pieces, reused = piecesOf(catalog, profile, store, keys, false, retainInstructionDetails)
     end
     if pieces == nil then
         -- What the kept catalog stands for changed, or a piece it needs is
@@ -2403,7 +2418,7 @@ local function compileProgram(
         -- module is compiled again, so what is refused is what a fresh
         -- build refuses.
         progress("guest pieces: compiling ", caseName, " afresh: ", tostring(result), "\n")
-        pieces = assert(piecesOf(catalog, profile, store, keys, true))
+        pieces = assert(piecesOf(catalog, profile, store, keys, true, retainInstructionDetails))
         result = corelink.link(pieces, entry)
     elseif not ok then
         error(result, 0)
