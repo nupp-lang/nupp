@@ -811,8 +811,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/nupp/project-pieces
-          key: project-pieces-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ matrix.id }}-${{ github.sha }}
+          key: project-pieces-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ matrix.id }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
+            project-pieces-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ matrix.id }}-${{ github.sha }}-
             project-pieces-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ matrix.id }}-
             project-pieces-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-
 
@@ -837,13 +838,15 @@ jobs:
           fi
           piece_keys > "$RUNNER_TEMP/pieces-before"
           ulimit -c unlimited 2>/dev/null || true
+          status=0
           .github/scripts/run-suite-shard.sh \
             ${{ matrix.shard }} ${{ matrix.shards }} ${{ matrix.batch }} ${{ matrix.jobs }} \
-            ${{ matrix.select }}
+            ${{ matrix.select }} || status=$?
           piece_keys > "$RUNNER_TEMP/pieces-after"
           if [[ -s "$RUNNER_TEMP/pieces-after" ]] && ! cmp -s "$RUNNER_TEMP/pieces-before" "$RUNNER_TEMP/pieces-after"; then
             echo "pieces-changed=true" >> "$GITHUB_OUTPUT"
           fi
+          exit "$status"
 
       - name: Summarize Windows shell builds
         if: always() && startsWith(matrix.id, 'windows-shell-')
@@ -864,7 +867,8 @@ jobs:
           retention-days: 7
 
       - name: Save new project module pieces
-        if: steps.suite.outputs.pieces-changed == 'true' && steps.project-pieces.outputs.cache-hit != 'true'
+        # A failed assertion still leaves complete, content-validated pieces.
+        if: ${{ !cancelled() && steps.suite.outputs.pieces-changed == 'true' && steps.project-pieces.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/nupp/project-pieces
