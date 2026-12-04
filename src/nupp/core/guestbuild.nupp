@@ -1333,6 +1333,7 @@ local type ProjectEntry = {
     inc: any,
     embedded: string?,
     inspect: function({any}, string)?,
+    pathBudget: function(integer)?,
     -- The Lua modules the target's rock dependencies bundle, by name.
     rocks: {[string]: string}?
 }
@@ -2343,7 +2344,7 @@ local function compileProgram(
         local ok, linked = pcall(function(): any
             local pieces, reused = require("nupp.core.projectpieces").compile(catalog, profile, store)
             progress(("project pieces: reused %d of %d\n"):format(reused, #pieces))
-            return corelink.link(pieces, catalog.modules[catalog.entry + 1].name)
+            return corelink.link(pieces, catalog.modules[catalog.entry + 1].name, projectEntry.pathBudget)
         end)
         if os.getenv("NUPP_GUEST_PIECES") == "compare" then
             assert(ok, tostring(linked))
@@ -2534,7 +2535,8 @@ export function projectGuest(
     embedded: string?,
     inspect: function({any}, string)?,
     rocks: {[string]: string}?,
-    catalog: boolean?
+    catalog: boolean?,
+    pathBudget: function(integer)?
 ): any
     local fixture = require("nupp.compiler.fs").absolute(path)
     local caseName = "project:" .. fixture
@@ -2543,6 +2545,7 @@ export function projectGuest(
         inc = inc,
         embedded = embedded,
         inspect = inspect,
+        pathBudget = pathBudget,
         rocks = rocks,
     })
     if catalog then

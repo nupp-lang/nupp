@@ -256,7 +256,7 @@ end
 
 -- The program executable `pieces` make, in program order with the entry
 -- module, `entry`, last.
-export function link(pieces: {any}, entry: string): any
+export function link(pieces: {any}, entry: string, pathBudget: function(integer)?): any
     local count = #pieces
     need(count > 0 and count <= bounds.modules, "program module budget exceeded")
     local definition = schema.describe(corepiece.VERSION)
@@ -370,6 +370,11 @@ export function link(pieces: {any}, entry: string): any
     bytes += shared.bytes
     need(items <= bounds.treeitems, "semantic expansion limit exceeded")
     need(bytes <= bounds.treetext, "semantic string expansion limit exceeded")
+    if pathBudget ~= nil then
+        -- Each occurrence of a source path costs at least one semantic item.
+        -- Growing every one by this many bytes still fits the admitted tree.
+        pathBudget(math.floor((bounds.treetext - bytes) / items) as integer)
+    end
     local tables = {
         schema = definition,
         entry = count - 1,

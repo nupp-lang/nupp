@@ -94,11 +94,16 @@ export function open(
     -- Use the exact configuration and native bindings. Only the working
     -- directory in the shell environment is incidental to a copied project.
     local variables: {string} = {}
+    local directory = fs.canonical(base)
     for item in environment:gmatch("([^%z]+)") do
         if not item:match("^NUPP_BUILTIN_FIXTURE=") then
-            local cwd = item:match("^PWD=(.+)$")
-            local here = cwd ~= nil and fs.canonical(fs.fromShell(cwd as string)) == fs.canonical(base)
-            variables[#variables + 1] = here and "PWD=<root>" or item
+            local name, cwd = item:match("^(PWD)=(.+)$")
+            if name == nil and package.config:sub(1, 1) == "\\" then
+                -- MSYS also exports the current directory for each drive.
+                name, cwd = item:match("^([!=]%a:)=(.+)$")
+            end
+            local here = cwd ~= nil and fs.canonical(fs.fromShell(cwd as string)) == directory
+            variables[#variables + 1] = here and (name as string) .. "=<root>" or item
         end
     end
 
@@ -118,7 +123,6 @@ export function open(
             stable({
                 entry,
                 portable(path),
-                #base,
                 root,
                 table.concat(variables, "\0"),
                 config,
@@ -160,6 +164,8 @@ export function open(
             or type(record.modules) ~= "table"
             or type(record.inputs) ~= "table"
             or type(record.bindings) ~= "table"
+            or type(record.maxRootBytes) ~= "number"
+            or #base > record.maxRootBytes
             or record.entry ~= entry
         then
             return false
@@ -191,7 +197,7 @@ export function open(
 
             return nil
         end,
-        save = function(bytes: string, modules: {any}, actualEntry: string): nil
+        save = function(bytes: string, modules: {any}, actualEntry: string, growth: integer): nil
             local inputs = observations()
             if inputs ~= nil and actualEntry == entry and not bytes:find(base, 1, true) then
                 local resolved = {}
@@ -201,7 +207,12 @@ export function open(
                         resolved[index][name] = stable(binding)
                     end
                 end
+                -- The graph also limits individual source strings to 1 MiB.
+                for _, module in ipairs(modules) do
+                    growth = math.min(growth, 1048576 - #module.path) as integer
+                end
                 store.keep(key, {
+                    maxRootBytes = #base + growth,
                     bytes = bytes,
                     modules = builds.portable(modules, base),
                     inputs = inputs,

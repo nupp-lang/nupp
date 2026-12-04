@@ -243,9 +243,18 @@ export function projectBundle(
             carried, actualEntry = modules, name
         end
 
-        local bytes = catalogBytes(guestbuild.projectGuest(entry, path, inc, embedded, observe, rocks, true), 1048576)
+        local growth: integer = 0
+
+        local function pathBudget(bytes: integer): nil
+            growth = bytes
+        end
+
+        local bytes = catalogBytes(
+            guestbuild.projectGuest(entry, path, inc, embedded, observe, rocks, true, pathBudget),
+            1048576
+        )
         if cache ~= nil and carried ~= nil then
-            pcall(cache.save, bytes, carried, actualEntry)
+            pcall(cache.save, bytes, carried, actualEntry, growth)
         end
         return bytes
     end
