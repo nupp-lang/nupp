@@ -1,0 +1,53 @@
+#!/bin/sh
+# Print the available memory in MiB for a compiler self-build.
+set -eu
+
+linux_memory() {
+    available=$(awk '/^MemAvailable:/ { print int($2 / 1024); exit }' /proc/meminfo)
+    [ -n "$available" ] || exit 1
+    mount=/sys/fs/cgroup
+    limit_file=memory.max
+    used_file=memory.current
+    group=$(awk -F: '$1 == "0" && $2 == "" { print $3; exit }' /proc/self/cgroup)
+    if [ -z "$group" ]; then
+        mount=/sys/fs/cgroup/memory
+        limit_file=memory.limit_in_bytes
+        used_file=memory.usage_in_bytes
+        group=$(awk -F: '$2 ~ /(^|,)memory(,|$)/ { print $3; exit }' /proc/self/cgroup)
+    fi
+    directory=$mount${group%/}
+    [ -d "$directory" ] || directory=$mount
+    while :; do
+        if [ -r "$directory/$limit_file" ] && [ -r "$directory/$used_file" ]; then
+            read -r limit < "$directory/$limit_file"
+            read -r used < "$directory/$used_file"
+            reclaimable=$(awk '$1 == "inactive_file" || $1 == "total_inactive_file" { value = $2 }
+                END { print value + 0 }' "$directory/memory.stat" 2>/dev/null) || reclaimable=0
+            available=$(awk -v host="$available" -v limit="$limit" -v used="$used" -v reclaim="$reclaimable" '
+                BEGIN {
+                    if (limit ~ /^[0-9]+$/ && used ~ /^[0-9]+$/) {
+                        remaining = int((limit - used + reclaim) / 1048576)
+                        if (remaining < host) host = remaining > 0 ? remaining : 0
+                    }
+                    printf "%.0f\n", host
+                }')
+        fi
+        [ "$directory" != "$mount" ] || break
+        directory=${directory%/*}
+    done
+    printf '%s\n' "$available"
+}
+
+case "$(uname -s)" in
+    Linux) linux_memory ;;
+    Darwin)
+        total=$(sysctl -n hw.memsize)
+        LC_ALL=C memory_pressure -Q | awk -v total="$total" '
+            /^System-wide memory free percentage:/ { printf "%.0f\n", int(total * ($5 + 0) / 104857600) }'
+        ;;
+    MINGW* | MSYS* | CYGWIN*)
+        powershell.exe -NoProfile -NonInteractive -Command \
+            '[math]::Floor((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1024)' | tr -d '\r'
+        ;;
+    *) exit 1 ;;
+esac

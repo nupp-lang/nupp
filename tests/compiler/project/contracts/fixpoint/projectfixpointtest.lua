@@ -248,6 +248,7 @@ function M.coreSelfBuildRunsTheSwitchOnTheCorePair()
     local root = require("helpers.paths").absoluteTests .. "/.."
     local dir = tempProject({
         ["scripts/core-self-build"] = assert(read(root .. "/scripts/core-self-build")),
+        ["scripts/available-memory"] = "printf '6144\\n'\n",
         [
             "scripts/core-bridge"
         ] = [[
@@ -267,10 +268,12 @@ printf '%s\n' "$NUPP_CORE_BRIDGE_DIR"
                 "#!/bin/sh",
                 'if [ "$1" = --catalog-runtime ]; then exit 0; fi',
                 'test "$NUPP_CORE_CATALOG" = 1 || exit 1',
+                'test "$NUPP_CORE_BUILD_JOBS:$NUPP_NATIVE_JOBS" = 2:1 || exit 1',
                 'if [ "$4" = __core-c ]; then',
                 '    printf "generated runtime\\n" > "$5/generated.c"',
                 '    exit 0',
                 'fi',
+                'test -f "$5/.native-stage/runtime" || exit 1',
                 ("printf '%%s\\n' \"$@\" > '%s/arguments'"):format(dir),
                 ("printf '%%s\\n' \"$NUPP_CORE_RUNTIME\" \"$NUPP_CORE_COMPILER\" > '%s/pair'"):format(dir),
                 'printf "NUPPCORE\\n" > "$5/compiler.bundle"',
@@ -280,9 +283,22 @@ printf '%s\n' "$NUPP_CORE_BRIDGE_DIR"
         )
     )
     process.run({"chmod", "755", runtime})
-    local status = process.run({"sh", "./scripts/core-self-build", "core", "nupp-core", "compiler.bundle", "out"}, {
-        cwd = dir
-    })
+    local status = process.run(
+        {
+            "env",
+            "-u",
+            "NUPP_CORE_BUILD_JOBS",
+            "-u",
+            "NUPP_NATIVE_JOBS",
+            "sh",
+            "./scripts/core-self-build",
+            "core",
+            "nupp-core",
+            "compiler.bundle",
+            "out"
+        },
+        {cwd = dir}
+    )
     local arguments, pair = read(dir .. "/arguments"), read(dir .. "/pair")
     local builtRuntime = read(dir .. "/out/runtime")
     remove(dir)

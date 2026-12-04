@@ -41,6 +41,29 @@ not_ready() {
     exit 3
 }
 
+# Workers retain their checked trees and imported arenas. Budget 1.5 GiB per
+# worker and leave three GiB for the coordinator, runtime build and desktop.
+plan_workers() {
+    parallel_memory=8192
+    available=$(sh "$ROOT/scripts/available-memory" 2>/dev/null) || available=0
+    case "$available" in "" | *[!0-9]*) available=0 ;; esac
+    compiler_jobs=$(((available - 3072) / 1536))
+    [ "$compiler_jobs" -ge 1 ] || compiler_jobs=1
+    [ "$compiler_jobs" -le 16 ] || compiler_jobs=16
+    native_jobs=1
+    if [ "$available" -ge 12288 ]; then
+        native_jobs=4
+    elif [ "$available" -ge "$parallel_memory" ]; then
+        native_jobs=2
+    fi
+    export NUPP_CORE_BUILD_JOBS=${NUPP_CORE_BUILD_JOBS-$compiler_jobs}
+    export NUPP_NATIVE_JOBS=${NUPP_NATIVE_JOBS:-$native_jobs}
+    if [ "$available" -gt 0 ] && [ "$available" -lt "$parallel_memory" ]; then
+        printf 'core-self-build: %s MiB available, using at most %s compiler workers and %s native jobs\n' \
+            "$available" "$NUPP_CORE_BUILD_JOBS" "$NUPP_NATIVE_JOBS" >&2
+    fi
+}
+
 # A stage ships the generated C executor beside its catalog and libraries.
 build_runtime() {
     c_source="$output/.runtime-source"
@@ -85,10 +108,20 @@ build_catalog() {
     ) > "$runtime_log" 2>&1 &
     runtime_pid=$!
 
-    compiler_status=0
-    "$@" __core-compiler "$output" || compiler_status=$?
     runtime_status=0
-    wait "$runtime_pid" || runtime_status=$?
+    # On a constrained machine, finish the runtime before starting the
+    # compiler workers. The compiler then reads the same checked facts.
+    if [ "$available" -lt "$parallel_memory" ]; then
+        wait "$runtime_pid" || runtime_status=$?
+        runtime_pid=
+    fi
+    compiler_status=0
+    if [ "$runtime_status" -eq 0 ]; then
+        "$@" __core-compiler "$output" || compiler_status=$?
+    fi
+    if [ -n "$runtime_pid" ]; then
+        wait "$runtime_pid" || runtime_status=$?
+    fi
     cat "$runtime_log" >&2
     rm -f "$runtime_log"
     # The installed compiler uses these facts to package ordinary programs.
@@ -138,6 +171,7 @@ case "${1:-}" in
         NUPP_CORE_COMPILER=$(absolute "$3")
         NUPP_COMPILER_ROOT="$ROOT"
         export NUPP_COMPILER_ROOT NUPP_CORE_RUNTIME NUPP_CORE_COMPILER
+        plan_workers
         if "$NUPP_CORE_RUNTIME" --catalog-runtime >/dev/null 2>&1; then
             export NUPP_CORE_CATALOG=1
             build_catalog "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
