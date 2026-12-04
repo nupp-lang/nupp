@@ -285,6 +285,27 @@ on `PATH` or uses the executable named by `CBMC`. See
   day (17 November) while their runs queued and were cancelled. Open a PR only
   when a person has asked to review the change.
 
+## Work Avoozl runs
+
+An Avoozl assignment names a task in an approved spec, its branch and its
+start commit. Its worker follows these rules where they differ from "Making
+changes" and "Verification" above.
+
+- Work in the task's worktree on the assigned branch. Implement and test the
+  task's acceptance criteria, and nothing past them.
+- Run `./bin/nupp fmt --write` on changed code and `scripts/test-changed
+  origin/core-dev` before each push.
+- Before pushing, check that the spec issue's newest claim comment for the
+  task still has your generation and no release. Stop on a changed claim or
+  a material spec change.
+- Push to the assigned branch by name, without force, and open or update its
+  PR to `core-dev`. Write `Part of nupp-lang/nupp#N` for the spec issue in
+  the body, never `Closes`.
+- Leave the boxes in `specs/` alone; Avoozl ticks them. Don't merge the PR;
+  the driver or a person lands it. Never start a PR or issue comment with `/avoozl`.
+- On a stop request, stop and keep the branch and PR. Return the attempt ID,
+  PR URL and head commit, or the blocker, to whoever dispatched you.
+
 ## Speed
 
 Commands reuse what the last one worked out, so a check of an unchanged
