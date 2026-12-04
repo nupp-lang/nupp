@@ -14,12 +14,12 @@ The agreed target has four byte concepts. Representation and lifetime belong to 
 runtime and the type system; they are not separate types.
 Read-only byte views use `Span<uint8>` directly, without a dedicated alias.
 
-| Concept | Is | Replaces |
-|---|---|---|
-| `string` | Immutable bytes. Long strings are stored out of line in shared, refcounted storage. | `bytes.SharedBytes`, `io.ByteView` |
-| `{T}` (written as `table.Array<T>` while the migration runs) | Mutable typed elements. Ownership comes from `affine(...)`, and the runtime picks the storage. | `nupp.array.Array`, `nupp.array.Bytes`, `heap.Array`; `soa` becomes a layout option |
-| `Span<T>` / `WriteSpan<T>` | A borrowed window over a string (read-only) or an array. | `io.ByteView`, `SharedBytes:view`, `Buffer:readspan()` |
-| `io.Reader` / `io.Writer` | Streams over any of the above. | (kept) |
+| Concept | Public surface and role |
+|---|---|
+| Immutable bytes | `string`. The target is shared backing for long strings. `bytes.SharedBytes` remains available for explicit shared storage. |
+| Mutable typed elements | `table.Array<T>` supports packed and columnar layouts. The target uses `{T}` with `affine(...)` for ownership. |
+| Borrowed storage views | `bytes.span.Span<T>` and `bytes.span.WriteSpan<T>` borrow storage. Read-only byte sources include strings and `bytes.SharedBytes`. |
+| Streams | `io.Reader` and `io.Writer` operate over byte sources and sinks. |
 
 `bytes.Buffer` is a growable `{uint8}` with a read cursor. It replaces
 `string.buffer` and the former byte builder. Its `tostring()` makes the string
@@ -34,9 +34,8 @@ Buffer and SharedBytes storage offsets are zero-based. Span indices and
 the unread window; `buffer:span(1, 3)` views its first three unread bytes.
 
 The public types are `bytes.Buffer`, `bytes.BufferWriteLease` and
-`bytes.SharedBytes`; `io.Reader` and `io.Writer` remain streams. Main's typed
-lazy `bytes.Buffer` facade retains the canonical nominal origin
-`nupp.io.internal.bytes`, including freeze effects.
+`bytes.SharedBytes`. The `bytes.Buffer` facade retains the private nominal
+origin `nupp.io.internal.bytes`, including freeze effects.
 
 - `Buffer.create(initial: integer | string?)`; `#buf`; `reset()`. The affine destroy frees it.
 - `put(...)` appends strings, numbers, spans and buffers; `putf(fmt, ...)`

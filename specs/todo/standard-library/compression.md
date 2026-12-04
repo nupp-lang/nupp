@@ -7,8 +7,9 @@ category: Standard library
 
 ## Design
 
-The checked Nupp [compression facade](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/nupp/compression.nupp)
-publishes `compress`, `formats`, and the `CompressionFormat` contract.
+The public [bytes API](https://github.com/nupp-lang/nupp/blob/core-dev/src/bytes/init.nupp)
+exposes `bytes.compress`, `bytes.formats("compression")`, and
+`bytes.CompressionFormat`.
 On the core, the [native provider](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/nupp/runtime/provider/nativecompression.nupp)
 steps gzip, zlib and raw DEFLATE over the repository-pinned zlib.
 It reads and writes bounded spans and owns each encoder or decoder

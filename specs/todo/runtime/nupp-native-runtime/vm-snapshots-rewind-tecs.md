@@ -183,10 +183,10 @@ launcher supplies the supervisor, so a game needs no host code for it.
 
 #### Public operations
 
-The public names are not decided. Native Decision 10 removes every `nupp.*`
-name, so the frozen VM's `nupp.snapshot` and `nupp.vm` cannot carry over, and
-the Decision 10 table gives snapshots no home yet. The operations below are
-named by role:
+`nupp.snapshot` exposes graph save, load and prepared restore on the core.
+Packaged supervised games use `nupp.vm` for capture, replacement and fork.
+Public names for coordinated worker restore and rewind remain open. The
+operations below are named by role.
 
 | Operation | Behavior |
 |---|---|

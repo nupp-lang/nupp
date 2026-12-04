@@ -37,8 +37,8 @@ frame/task root description. Heap references into shorter-lived regions are
 forbidden by the escape proof. Unknown lifetimes use the heap. Typed container
 specializations may hold nested bytes plus offsets; ordinary dynamic tables
 keep reference semantics. No layout forces a later bulk operation to copy
-through a provider wrapper: table.fill/move/clone operate on the array region,
-while io.Buffer and string.buffer share growable storage.
+through a provider wrapper. `table.fill`, `table.move` and `table.clone`
+operate on the array region. `bytes.Buffer` owns growable byte storage.
 
 Rejected alternatives: Rust HashMap/Vec payload ownership keeps runtime policy
 in the bridge. Treating structs as implicit value copies breaks observable
@@ -175,12 +175,11 @@ sweeping/reusing its address. No dictionary may retain a stale intern pointer.
 Creating a long string and an interned string with the same bytes must preserve
 equality and table-key identity even if their allocations differ.
 
-`io.Buffer` and `string.buffer` own growable mutable byte storage; they are not
-mutable string objects. Freezing, slicing and foreign borrows have explicit
-owner/extent contracts. A retained slice traces its owner and cannot allow an
-unrelated reserve to invalidate its bytes. First correctness may copy when
-freezing; later sharing or SIMD is separate measured work, not a requirement
-for this workload rung.
+`bytes.Buffer` owns growable mutable byte storage. Freezing, slicing and
+foreign borrows have explicit owner and extent contracts. A retained slice
+traces its owner, and its bytes must survive an unrelated reserve. The
+initial implementation may copy when freezing. Measure sharing or SIMD
+separately.
 
 ### Closures, cells and module ownership
 

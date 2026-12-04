@@ -7,9 +7,9 @@ category: Standard library
 
 ## Design
 
-The public API uses the names below: `tasks.queue`, the `queue` and `key`
-arguments of `tasks.open`, `tasks.checkpoint` with report fields, and
-`tasks.report`.
+The proposed API adds `coroutine.queue` and `coroutine.report`, plus queue
+and key arguments for `coroutine.scope` and report fields for
+`coroutine.checkpoint`.
 
 ### Decision
 
@@ -30,7 +30,7 @@ independently.
 
 These are source observations, not latency measurements:
 
-- `nupp.tasks.open` owns coroutine and worker children, supports bounded fan-out
+- `coroutine.scope` owns coroutine and worker children, supports bounded fan-out
   and deadlines, and lends capacity when a child submits dependent work.
 - Coroutine scheduling uses FIFO runnable queues and a bounded number of
   activations per host turn. One activation can still run indefinitely.
@@ -38,7 +38,7 @@ These are source observations, not latency measurements:
   executes one job at a time; equal counts do not imply equal remaining work.
 - Native and browser worker transports already have bounds. Application-level
   admission must compose with those bounds rather than replace them.
-- `checkpoint()` observes cancellation and deadlines. It does not currently
+- `coroutine.checkpoint()` observes cancellation and deadlines. It does not currently
   accept progress fields. Audit the browser lane checkpoint exchange alongside
   the documented non-suspension contract before extending the API.
 - Task names and lifecycle states exist. A public snapshot of task ancestry,
@@ -69,9 +69,9 @@ weight.
 Scope attachment:
 
 ```nupp
-local requests = tasks.queue(limit = 256)
+local requests = coroutine.queue(limit = 256)
 
-with scope = tasks.open(queue = requests, key = request.tenantId) do
+with scope = coroutine.scope(queue = requests, key = request.tenantId) do
     scope:fork(input, jobs.process):await()
 end
 ```
@@ -171,12 +171,12 @@ when detailed inspection is disabled.
 Keep application detail separate from lifecycle state:
 
 ```nupp
-tasks.checkpoint(phase = "indexing", completed = i, total = count)
+coroutine.checkpoint(phase = "indexing", completed = i, total = count)
 ```
 
-Plain `checkpoint()` keeps its current behavior and inexpensive cancellation
-path. A reporting overload checks cancellation, then updates the latest report.
-Provide `tasks.report(...)` for an update without an added cancellation check.
+Plain `coroutine.checkpoint()` keeps its inexpensive cancellation path.
+A reporting overload checks cancellation, then updates the latest report.
+Provide `coroutine.report(...)` for an update without an added cancellation check.
 Reporting itself must not introduce a new suspension point, including inside a
 `@nosuspend` region. Reconcile the existing browser checkpoint behavior before
 claiming that guarantee for the combined overload.
@@ -227,7 +227,7 @@ describe the finished queue.
     - [ ] `plan-9aa959e0789e2d621c` Expose inspectable task and scope state
       - Task and scope snapshots report the fields in "Task inspection and progress" from existing names, wait descriptions and lifecycle events, and a completed task's final snapshot is kept only through its existing handle.
     - [ ] `plan-0bc2e19cbb19cb570d` Add report fields and checkpoint convenience without changing completion, failure, cancellation, or suspension semantics
-      - `tasks.checkpoint` accepts report fields and `tasks.report` updates the latest report. Existing completion, failure, cancellation and suspension tests pass unchanged, and reporting adds no suspension point inside `@nosuspend`.
+      - `coroutine.checkpoint` accepts report fields and `coroutine.report` updates the latest report. Existing completion, failure, cancellation and suspension tests pass unchanged, and reporting adds no suspension point inside `@nosuspend`.
     - [ ] `task-progress-checks` Verify local progress and provider transport (**PARALLEL**)
       - [ ] `plan-0f31ea835c166c0fcd` Exercise progress reporting edge cases
         - Tests cover unknown totals, phase transitions, zero totals, invalid counts, no-task calls, nested scopes, final snapshots and retention bounds.
@@ -251,9 +251,9 @@ describe the finished queue.
         - [ ] `plan-42c3005cce7a7ca013` Set acceptable performance regressions from measured baselines before implementing scheduler changes
           - The Design section's Delivery part states the allowed regression for each reported metric, derived from the measured baseline.
       - [ ] `plan-704b9d3e167dae0ae6` Write the queue contract into the Design section
-        - The Shared queues section states queue accounting, lifetime rules, nesting and slot lending, overflow behavior, policy failures and native/browser effect differences, with the `tasks.queue` parameters.
+        - The Shared queues section states queue accounting, lifetime rules, nesting and slot lending, overflow behavior, policy failures and native/browser effect differences, with the `coroutine.queue` parameters.
     - [ ] `plan-40eb4d6342c1b28ec0` Add shared FIFO and scheduling-key fairness with bounded admission.
-      - `tasks.queue` provides FIFO with fairness between scheduling keys and bounded admission: with 100 pending jobs for one key and one for another, the second key's job starts before the first key's backlog drains.
+      - `coroutine.queue` provides FIFO with fairness between scheduling keys and bounded admission: with 100 pending jobs for one key and one for another, the second key's job starts before the first key's backlog drains.
     - [ ] `fair-queue-followups` Check the shared queue and add policies (**PARALLEL**)
       - [ ] `fair-queue-fifo-checks` Verify independent FIFO and admission properties (**PARALLEL**)
         - [ ] `plan-115b530bdaae021298` Verify scheduling order and measure fairness

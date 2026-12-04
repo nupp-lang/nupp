@@ -133,9 +133,8 @@ An embedded field declared `T`, where `T` is a struct, and an element of
 physical struct storage contain bytes. `body.pos = s` and `storage[i] = s`
 copy contents into that existing place. Reading either destination yields
 a reference to the place, never a contents copy. Ordinary Lua arrays are
-not physical storage arrays. Explicit `new T(s)` and `nupp.mem.copy` remain
-copies; a by-value C parameter copies according to the ABI. No new `inline`
-modifier is required.
+separate from physical storage arrays. An explicit `new T(s)` copies the
+contents. A by-value C parameter copies according to the ABI.
 
 Plain struct field construction keeps zero-initialization and declared
 defaults. Named construction evaluates supplied expressions once in written
@@ -221,10 +220,10 @@ inside the record) carries them as an array part after its slots: `#`,
 numeric index, `ipairs` and `table.insert` address it, and the marker and
 the serializer walk it.
 
-2.12 Sparse storage. `nupp.sparse<L>(pageSize)`, for a plain struct `L`
-and a power-of-two page size, is one storage object whose payload is a native
-table of page pointers. A page is allocated on first write and freed when its
-live count reaches zero; every unallocated or freed page index points at one
+2.12 Sparse storage. A proposed sparse storage object for a plain struct `L`
+and a power-of-two page size holds a native table of page pointers. Allocate a
+page on first write and free it when its live count reaches zero. Each
+unallocated or freed page index points at one
 shared read-only page of the dead sentinel, so a read is two dependent loads
 and never branches on a missing page. The typed tier lowers `s[id]` to those
 loads; `id & (pageSize - 1)` is a proved index. The collector never walks it,
@@ -319,7 +318,7 @@ re-derives it per access (prototype: `LoadU8K`, `lower_ir.rs` 3.4b).
 Measured on the Base64 encoder: the sixteen lookups per twelve input bytes
 were 40% of the time checked; the remaining checked word reads and stores
 on the input and the scratch cost nothing measurable. Helper functions the
-kernel IR lists without bodies (`nupp.math.u32`) lower by name to the
+kernel IR lists without bodies (`math.u32`) lower by name to the
 integer opcodes.
 
 3.5 Aliasing. An elided bound and a hoisted load may rely on a span's count
@@ -635,9 +634,9 @@ exit, where the runtime raises the cancellation error. Unwinding executes the
 affine drop regions of every frame it leaves, interpreted or compiled, in
 order; drop regions are instructions in the image so the verifier sees them
 and the JIT emits them. A task inside a `CCALL` is cancelled when it returns.
-Deadlines are checked at the same points. The existing `nupp.tasks` surface,
-`open(limit, timeoutMs)`, `spawn`, `fork`, `await`, `cancel`, `checkpoint`,
-`deadline`, maps onto this without change.
+Deadlines are checked at the same points. `coroutine.scope`, `coroutine.run`,
+`coroutine.checkpoint`, `coroutine.deadline`, and the methods of
+`coroutine.Scope` and `coroutine.Task` use this contract.
 
 6.5a The embedding scheduler is implemented (2026-10-12). It dispatches FIFO
 batches until park/completion and isolates terminal errors. `TaskId` carries a VM

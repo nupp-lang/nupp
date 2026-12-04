@@ -104,8 +104,8 @@ constraints exist; [the associated types plan](associated-types-adoption.md#desi
    hash keys, so membership is exactly as fast as a plain table. Storing a
    non-`true` value switches the table to the general kind, as packed arrays do.
 3. **The constructor is `table.createset(...)`.** It returns a plain-table kind,
-   so it belongs with `table.create`; the `new` prefix (`table.newpool`,
-   `math.newrandom`) is for objects with methods. Variadic only: a list form
+   so it belongs with `table.create`. Use `table.newpool` as the example of
+   the `new` prefix for objects with methods. Variadic only: a list form
    waits for a real need, because `table.unpack` of a large array overflows the
    argument stack and a loop is three lines. With constant arguments the
    compiler builds the set at compile time, as it would a table literal; with
@@ -146,7 +146,7 @@ constraints exist; [the associated types plan](associated-types-adoption.md#desi
    `table.setunion(a, b)`, `table.setintersect(a, b)` and
    `table.setsubtract(a, b)`, which change `a` and return it; they accept any
    `Set<T>` on the right.
-8. **`binary.Bitset` implements `Set<integer>`,** with word-wide overrides for
+8. **`bytes.Bitset` implements `Set<integer>`,** with word-wide overrides for
    every operator, instead of being a separate set capability.
 9. **One built-in view: `table.keyset(t)`,** a live `Set<K>` over a table's
    keys with no copying, as Java's `keySet()`. Further views and sorted or
@@ -163,7 +163,7 @@ constraints exist; [the associated types plan](associated-types-adoption.md#desi
 - **Iteration.** `pairs(s)` yields `element, true`, in Nupp's deterministic
   order for the built-in kind; record implementations define their order.
 - **One name per capability.** `Set<T>` is the only set contract, and
-  `table.Set<T>` the only built-in implementation; `binary.Bitset` is one more
+  `table.Set<T>` the only built-in implementation; `bytes.Bitset` is one more
   implementation, not a parallel concept.
 
 ### Stages
@@ -177,7 +177,7 @@ constraints exist; [the associated types plan](associated-types-adoption.md#desi
 - [ ] **S3: operators.** The nine metamethods for the built-in kind, default
       implementations for any `Set<T>`, result-kind rules, `tostring` order,
       and the three in-place `table` functions.
-- [ ] **S4: implementations.** `binary.Bitset` as `Set<integer>` with
+- [ ] **S4: implementations.** `bytes.Bitset` as `Set<integer>` with
       word-wide overrides; `table.keyset(t)`.
 - [ ] **S5: reuse.** Confirm allocation elimination A4b rewrites `a = a | b`
       in place for uniquely owned `a`, with a benchmark loop that grows a set

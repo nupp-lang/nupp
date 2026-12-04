@@ -29,22 +29,14 @@ as a prerequisite.
 
 ### Existing implementation
 
-- [heap.allocate](https://github.com/nupp-lang/nupp/blob/635de296307e2b07f5c0290cf39c0f463e16afd0/src/nupp/mem/heap.nupp) calls `malloc`; its owner
-  cleanup calls `free`.
-- [soa.allocate / soa._allocate](https://github.com/nupp-lang/nupp/blob/635de296307e2b07f5c0290cf39c0f463e16afd0/src/nupp/mem/soa.nupp) allocate an
-  aligned slab through `malloc` and free the original pointer. The public call
-  also passes through compiler lowering.
-- [arena.Arena<S>](https://github.com/nupp-lang/nupp/blob/635de296307e2b07f5c0290cf39c0f463e16afd0/src/nupp/mem/arena.nupp) allocates pages of one struct
-  type through [runtime storage](https://github.com/nupp-lang/nupp/blob/635de296307e2b07f5c0290cf39c0f463e16afd0/src/nupp/runtime/storage.nupp), caches
-  row references, zeroes acquired rows, and refuses reset with live leases.
-  It does not provide arbitrary sized, aligned byte blocks.
-- Heap worker attachments currently carry a pointer, element count and layout
-  tag. Both [heap transport hooks](https://github.com/nupp-lang/nupp/blob/635de296307e2b07f5c0290cf39c0f463e16afd0/src/nupp/mem/heap.nupp) and
-  [native attachment cleanup](https://github.com/nupp-lang/nupp/blob/635de296307e2b07f5c0290cf39c0f463e16afd0/native/crates/host/src/worker_adapter.rs)
-  assume the pointer can be released with `free`.
-
-An arena created by a caller cannot currently redirect a library's heap/SoA
-allocations. The missing capability alone does not justify implementing it.
+- [`table.Array.alloc`](https://github.com/nupp-lang/nupp/blob/core-dev/docs/learn/runtime/data/structure-of-arrays.md)
+  creates owned packed or columnar storage. An allocator argument has to
+  reach both allocation paths, including compiler lowering for columnar storage.
+- The [earlier typed-row arena](https://github.com/nupp-lang/nupp/blob/635de296307e2b07f5c0290cf39c0f463e16afd0/src/nupp/mem/arena.nupp)
+  cached and zeroed rows and refused reset with live leases. A byte arena
+  needs arbitrary-sized aligned blocks and explicit cleanup provenance.
+- A worker move must preserve the backing allocation's cleanup. The receiving
+  worker needs a compatible release operation before accepting a custom block.
 
 ### Policy
 
@@ -64,18 +56,20 @@ allocations. The missing capability alone does not justify implementing it.
 
 ### Public surface
 
-The library uses these names and signatures. The prototype task confirms
-that the owner and borrow signatures check as written; a change to them is a
-revision of this spec. A block's cleanup travels with it.
+The proposed module is `bytes.allocator`. The prototype task confirms the
+owner and borrow signatures. A block's cleanup travels with it.
 
 ```nupp
--- nupp.mem.allocator declarations; span is nupp.mem.span.
-export affine interface Block is nupp.Closeable
+module bytes.allocator
+
+local span = bytes.span
+
+export affine interface Block is own.Closeable
     readonly size: integer
     readonly alignment: integer
 
     read: function(borrows self: Block):
-        span.ByteSpan borrows (self)
+        span.Span<uint8> borrows (self)
 
     write: function(exclusive self: Block):
         span.Writable<uint8> borrows (self)
@@ -90,7 +84,7 @@ export interface Allocator
 end
 ```
 
-`allocator.system` supplies the default implementation. Containers take ownership
+`bytes.allocator.system` supplies the default implementation. Containers take ownership
 of the block; their destruction closes it. A block privately retains the base
 address, backing owner, allocator state or lease token needed for its cleanup.
 An aligned user pointer need not equal the address that must be freed.
@@ -98,14 +92,14 @@ An aligned user pointer need not equal the address that must be freed.
 Caller code, with the usual module bindings:
 
 ```nupp
-local values = heap.allocate(ffi.typeof<float>(), 1024)
-local scratch = arena.bytes(pageSize = 65536)
+local values = table.Array.alloc(ffi.typeof<float>(), 1024)
+local scratch = bytes.allocator.arena(pageSize = 65536)
 
 do
-    local xs = heap.allocate(
+    local xs = table.Array.alloc(
         ffi.typeof<float>(), 1024, allocator = scratch
     )
-    local ys = heap.allocate(
+    local ys = table.Array.alloc(
         ffi.typeof<float>(), 1024, allocator = scratch
     )
     -- Use the existing read/write span APIs.
@@ -114,8 +108,8 @@ end -- Array cleanup ends both leases.
 scratch:reset()
 ```
 
-`soa.allocate(..., allocator = scratch)` follows the same convention.
-`arena.bytes(..., allocator = backing)` selects the allocator for its pages.
+`table.Array.alloc(..., "columnar", allocator = scratch)` follows the same convention.
+`bytes.allocator.arena(..., allocator = backing)` selects the allocator for its pages.
 A custom request-size limiter can reject oversized requests and return
 `backing:allocate(bytes, alignment)` directly, retaining the backing block's
 cleanup without adding a wrapper. Plain Lua implementations need declarations
@@ -123,7 +117,7 @@ or a checked adapter for the public contract.
 
 ### Lifecycle and cost
 
-- Blocks have a fixed size; the current heap/SoA constructors need no resize.
+- Blocks have a fixed size. `table.Array.alloc` accepts an element count.
   Reset is an arena operation.
 - Invalid size or alignment, overflow and exhaustion raise, as existing
   constructors do. A zero-size request returns a valid empty block. Valid block
@@ -172,10 +166,10 @@ implementations.
 - [ ] `plan-bbb798d75d36c1f4fb` Prototype the smallest contract and ownership representation against that consumer
   - The `Block` and `Allocator` declarations above check, and a test allocates repeatedly from a Lua and a Nupp implementation for the chosen consumer.
 - [ ] `allocator-implementation-tracks` Implement allocator implementations and their call sites (**PARALLEL**)
-  - [ ] `plan-26a1a4f3ab0dd9fea2` Preserve existing calls; add optional arguments to heap/SoA and update SoA's compiler lowering
-    - `heap.allocate` and `soa.allocate` accept an optional `allocator`, SoA's compiler lowering forwards it, and existing calls behave as before. The chosen consumer forwards the argument.
+  - [ ] `plan-26a1a4f3ab0dd9fea2` Add an optional allocator to table.Array.alloc
+    - Preserve existing calls. Carry the allocator through packed and columnar storage, including compiler lowering, and forward it through the chosen consumer.
   - [ ] `plan-8d9dc0290e50e30033` Demonstrate system and byte-arena implementations plus a policy wrapper
-    - Tests cover matching cleanup, allocation failures, zero counts, alignment, partial construction failure and no double release on explicit drop or scope exit for `allocator.system`, `arena.bytes` and a size-limiting wrapper.
+    - Tests cover matching cleanup, allocation failures, zero counts, alignment, partial construction failure and no double release on explicit drop or scope exit for `bytes.allocator.system`, `bytes.allocator.arena` and a size-limiting wrapper.
 - [ ] `allocator-lifetime-checks` Verify independent allocator ownership boundaries (**PARALLEL**)
   - [ ] `plan-40d59f210bf9a86501` Test multiple live blocks, live views, reset refusal, page reuse, and allocator lifetime
     - Tests cover multiple live blocks, live views, reset refusal, page reuse and allocator lifetime. Typed-row arena tests pass unchanged on supported backends.
