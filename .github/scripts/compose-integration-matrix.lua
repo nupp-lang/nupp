@@ -25,12 +25,13 @@ if os.getenv("SELECTED_FAST_CHECKS") == "true" then
     GROUPED = GROUPED .. ",tree-format"
 end
 
--- These suites own each fixture within its case. Deal their cases together so
--- the longest packaging case does not also receive a whole benchmark suite.
+-- These suites own each fixture within its case. Dealing their cases
+-- together prevents the largest suites from setting the runtime of a shard.
 local SHELL_CASES = "benchprojectstest,referencetest,buildtest,bundlethreadtest,builtinyamltest,sqliteclosuretest"
+local SHARED_CASES = "serdedocumentcontracttest,serdebindingcontracttest,serdeprotocolcontracttest,builtinclosuretest"
 
-local function shellCaseLeg(shards)
-    return {kind = "lane", title = "shell cases", select = "--case-shards=" .. SHELL_CASES, shards = shards, jobs = 1}
+local function caseLeg(title, suites, shards)
+    return {kind = "lane", title = title, select = "--case-shards=" .. suites, shards = shards, jobs = 1}
 end
 
 --- A lane's legs. `shards` is how many jobs the lane is dealt across; `batch`
@@ -77,30 +78,9 @@ composer.platforms = {
             -- minutes by the runner's shutdown signal (19 November). A `core`
             -- leg here, as on macOS below, is all it takes once the core runs.
             {kind = "lane", title = "worker channels", select = "--group=awaits-core", shards = 2, jobs = 1},
-            {
-                kind = "lane",
-                title = "shared",
-                select = "--lane=shared --exclude-group="
-                .. GROUPED
-                .. " --exclude=serdedocumentcontracttest,serdebindingcontracttest,lsptest",
-                shards = 4,
-                batch = 32
-            },
-            {
-                kind = "lane",
-                title = "serde document cases",
-                select = "--case-shards=serdedocumentcontracttest",
-                shards = 3,
-                jobs = 2
-            },
-            {
-                kind = "lane",
-                title = "serde binding cases",
-                select = "--case-shards=serdebindingcontracttest",
-                shards = 3,
-                jobs = 2
-            },
-            {kind = "lane", title = "LSP cases", select = "--case-shards=lsptest", shards = 3},
+            lane("shared", GROUPED, 4, 32, 0, false, SHARED_CASES),
+            caseLeg("shared cases", SHARED_CASES, 7),
+            caseLeg("LSP cases", "lsptest", 3),
             -- The delivery suite builds native bundles inside each worker.
             -- A runner shut down when four builds from that suite ran together.
             {
@@ -111,8 +91,8 @@ composer.platforms = {
                 jobs = 2
             },
             {kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 6, jobs = 2},
-            lane("shell", GROUPED, 3, 0, 0, false, SHELL_CASES),
-            shellCaseLeg(6),
+            lane("shell", GROUPED, 3, 0, 0, false, SHELL_CASES .. ",lsptest"),
+            caseLeg("shell cases", SHELL_CASES, 6),
         },
     },
     {
@@ -176,7 +156,7 @@ composer.platforms = {
         -- seed and C libraries to move to ARM64 runners (#134).
         legs = {
             lane("shell", GROUPED .. ",windows-preflight", 6, 0, 2, false, SHELL_CASES),
-            shellCaseLeg(7),
+            caseLeg("shell cases", SHELL_CASES, 7),
             {kind = "check", title = "check"},
             {kind = "gates", title = "native gates"},
             {
@@ -191,29 +171,8 @@ composer.platforms = {
             -- A changed compiler took 37 minutes to build on this runner.
             -- The three lanes then took 102, 79 and 79 runner-minutes. Deal
             -- those suites across jobs targeting 15-18 minutes of work each.
-            {
-                kind = "lane",
-                title = "shared",
-                select = "--lane=shared --exclude-group="
-                .. GROUPED
-                .. ",windows-preflight --exclude=serdedocumentcontracttest,serdebindingcontracttest",
-                shards = 12,
-                batch = 32
-            },
-            {
-                kind = "lane",
-                title = "serde document cases",
-                select = "--case-shards=serdedocumentcontracttest",
-                shards = 3,
-                jobs = 2
-            },
-            {
-                kind = "lane",
-                title = "serde binding cases",
-                select = "--case-shards=serdebindingcontracttest",
-                shards = 4,
-                jobs = 2
-            },
+            lane("shared", GROUPED .. ",windows-preflight", 12, 32, 0, false, SHARED_CASES),
+            caseLeg("shared cases", SHARED_CASES, 8),
             {
                 kind = "lane",
                 title = "isolated",

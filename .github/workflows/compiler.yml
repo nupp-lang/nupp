@@ -1135,9 +1135,9 @@ jobs:
       - name: Build the documentation
         run: ./bin/nupp build --target docs
 
-      # On the runner the compiler carries, so a documentation change builds
-      # no test runner: eight suites cost less than building one.
+      # Mixed changes run these suites in the Linux integration matrix.
       - name: Regenerate and verify the documentation
+        if: needs.classify.outputs.linux-integration != 'true'
         run: ./bin/nupp test --internal-runner --fresh --scope=all --group=docs
 
   gpu-conformance:
