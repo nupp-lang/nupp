@@ -51,6 +51,9 @@ owns self-build and frontend speed work.
   `io.File` for filesystem operations. See the
   [API plan](../../standard-library/nupp-api-on-main.md#design) for remaining
   public-surface work.
+- The [byte storage API](byte-types.md#design) uses `bytes.Buffer`,
+  `bytes.SharedBytes` and `bytes.span`. Packaged graph saves use
+  `nupp.snapshot`. Supervised game capture uses `nupp.vm`.
 - The [runtime contracts](nupp-runtime-contracts.md#design),
   [snapshot plan](vm-snapshots-rewind-tecs.md#design), and
   [allocation plan](../../performance/nupp-allocation-elimination.md#design)
