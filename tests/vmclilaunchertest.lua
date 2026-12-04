@@ -80,7 +80,15 @@ case "$1" in
         printf '%s\n' "${NUPP_CORE_DISCOVERY_PROBE-default}" >> "$root/corebuildmodes.log"
         [ ! -f "$root/fail-build" ] || exit 1
         count=$(wc -l < "$root/corebuilds.log" | tr -d ' ')
-        { printf 'NUPPCORE'; head -c 64 /dev/zero; printf 'cg%02d' "$count"; } > "$2/compiler.bundle"
+        if [ -f "$root/keep-compiler" ]; then
+            cp "$bundle" "$2/compiler.bundle"
+        else
+            { printf 'NUPPCORE'; head -c 64 /dev/zero; printf 'cg%02d' "$count"; } > "$2/compiler.bundle"
+        fi
+        if [ -f "$root/runtime-sidecar" ]; then
+            mkdir -p "$2/lib"
+            cp "$root/runtime-sidecar" "$2/lib/source"
+        fi
         ;;
     __core-c) printf 'generated runtime\n' > "$2/runtime.c" ;;
     *) printf 'CORE %s %s\n' "$(tail -c 4 "$bundle")" "$*" ;;
@@ -184,6 +192,27 @@ function M.aFailedRebuildKeepsThePreviousCoreGeneration()
     assert(out:find("the core compiler did not build", 1, true), out)
     assert(out:find("CORE cg02 check", 1, true) and out:find("exit=0", 1, true), out)
     assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\ncg01\n")
+    remove(dir)
+end
+
+function M.aRebuildOnlyRepeatsWhenCompilerOutputChanges()
+    local dir, plant = coreTree()
+    assert(ran(dir, "check"):find("CORE cg02 check", 1, true))
+    assert(os.execute(("mkdir -p '%s/src/nupp/core'"):format(dir)) == 0)
+
+    local function rebuild(source)
+        plant("src/nupp/core/lowering.nupp", source)
+        assert(os.execute(("touch -t 202001010000 '%s/.nupp/core-cli/stamp'"):format(dir)) == 0)
+        local out = ran(dir, "check", "NUPP_CORE_SECOND_STAGE=1")
+        assert(out:find("CORE cg01 check", 1, true) and out:find("exit=0", 1, true), out)
+    end
+
+    plant("keep-compiler", "")
+    rebuild("-- A change that preserves both outputs\n")
+    assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\ncg01\n")
+    plant("runtime-sidecar", "A changed library")
+    rebuild("-- A change that adds a runtime file\n")
+    assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\ncg01\ncg01\ncg01\n")
     remove(dir)
 end
 

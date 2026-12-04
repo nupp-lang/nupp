@@ -408,14 +408,23 @@ second_stage() {
     [ -n "${CI:-}" ] && [ "$CI" != false ] && [ "$CI" != 0 ]
 }
 
+# Compare the installed files the compiler can use. The metadata identifies
+# how the generation was built and is allowed to differ.
+same_compiler_outputs() (
+    previous=$1 candidate=$2
+    for path in "$previous"/* "$candidate"/*; do
+        name=${path##*/}
+        case "$name" in builder | format | lowering | source) continue ;; esac
+        diff -qr "$previous/$name" "$candidate/$name" > /dev/null 2>&1 || return 1
+    done
+)
+
 # Builds with ANCHOR, the builder kept when PIN names a seed. It lowers all
 # the image carries, and so the modules bundled into it that programs run
 # (`simd` among them) are lowered as the builder lowers. Where the sources
-# under LOWERING changed since it was built, a second stage (second_stage)
-# makes the generation it built the builder and builds once more, which costs
-# a full build; edits that change no lowering source then reuse that
-# builder's pieces. Without one, the build says its bundled modules may be
-# stale. The compiler's own code is correct either way.
+# under LOWERING changed since it was built, check whether the generation
+# changed the compiler or any of its runtime files. In that case a second
+# stage (second_stage) can rebuild the bundled modules with the new compiler.
 anchored_build() {
     anchor=$1 pin=$2
     build_with "$anchor/runtime" "$anchor/compiler.bundle" || return 1
@@ -425,6 +434,10 @@ anchored_build() {
     if "$anchor/runtime" --catalog-runtime > /dev/null 2>&1 ||
         ! "$stage/runtime" --catalog-runtime > /dev/null 2>&1; then
         [ "$(cat "$anchor/lowering" 2>/dev/null)" != "$(lowering_fingerprint)" ] || return 0
+        if same_compiler_outputs "$anchor" "$stage"; then
+            note "the rebuilt compiler and its runtime files agree with its builder"
+            return 0
+        fi
         if ! second_stage; then
             note "modules bundled into this core compiler were lowered by an older builder;" \
                 "NUPP_CORE_SECOND_STAGE=1 sh scripts/core-cli build lowers them with this one"
