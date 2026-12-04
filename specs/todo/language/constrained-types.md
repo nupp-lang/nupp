@@ -62,7 +62,9 @@ a const parameter. Grammar constraints use a separate construct (see
 
 `predicate.satisfiedBy` returns exactly these three answers. The compiler
 never inserts a check on the program's behalf; the only exception is a
-derived decoder (see [Admission positions](#admission-positions)). This
+derived decoder (see [Admission positions](#admission-positions)). A JIT
+speculation guard is not such a check: it exits to the interpreter and never
+changes which programs are accepted or how they fail. This
 matches `int32`: `NUPP2011` refuses an unestablished `int32` and names
 `math.i32.wrap` and the other establishing forms.
 
