@@ -1062,6 +1062,9 @@ jobs:
     timeout-minutes: ${{ needs.build-windows.outputs.smoke-timeout != '' && fromJSON(needs.build-windows.outputs.smoke-timeout) || (needs.classify.outputs.pr-profile == 'true' && 22 || matrix.timeout) }}
     strategy:
       fail-fast: false
+      # A scheduled matrix can otherwise occupy the Windows runners a push
+      # needs. Keep running every nightly shard at a lower concurrency.
+      max-parallel: ${{ github.event_name == 'schedule' && 20 || 256 }}
       matrix:
         include: ${{ fromJSON(needs.build-windows.outputs.smoke-timeout != '' && needs.classify.outputs.windows-smoke || needs.classify.outputs.windows-legs) }}
     steps: *leg-steps
