@@ -77,6 +77,7 @@ shift 3
 case "$1" in
     __core-compiler)
         printf '%s\n' "$(tail -c 4 "$bundle")" >> "$root/corebuilds.log"
+        printf '%s\n' "${NUPP_CORE_DISCOVERY_PROBE-default}" >> "$root/corebuildmodes.log"
         [ ! -f "$root/fail-build" ] || exit 1
         count=$(wc -l < "$root/corebuilds.log" | tr -d ' ')
         { printf 'NUPPCORE'; head -c 64 /dev/zero; printf 'cg%02d' "$count"; } > "$2/compiler.bundle"
@@ -144,9 +145,10 @@ end
 function M.aFreshX64CheckoutBuildsTwiceFromTheCoreSeed()
     local dir = coreTree()
     assert(capture(("cd '%s' && sh scripts/stage0-runtime"):format(dir)) == "core\n")
-    local out = ran(dir, "check src")
+    local out = ran(dir, "check src", "env -u NUPP_CORE_DISCOVERY_PROBE")
     assert(out:find("CORE cg02 check src", 1, true) and out:find("exit=0", 1, true), out)
     assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\n")
+    assert(readFile(dir .. "/corebuildmodes.log") == "default\nretain\n")
     assert(ran(dir, "version"):find("CORE cg02 version", 1, true))
     assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\n")
     assert(readFile(dir .. "/builds.log") == nil, "the VM builder ran")

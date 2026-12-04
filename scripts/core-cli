@@ -330,9 +330,15 @@ build_with() {
     source=$(source_fingerprint)
     lowering=$(lowering_fingerprint)
     builder="core $(cat "$runtime" "$compiler" | digest_stdin)"
-    # Earlier builders keep pieces on their serial discovery path. Newer ones
-    # also keep the pieces their parallel workers linked.
-    if ! NUPP_CORE_DISCOVERY_PROBE=${NUPP_CORE_DISCOVERY_PROBE-retain} sh "$ROOT/scripts/core-self-build" core "$runtime" "$compiler" "$output" > "$CLI/build.log" 2>&1; then
+    # The pinned seed is used for the first build only. Let it choose its
+    # cold path. Keep pieces when the compiler built from these sources runs
+    # so the next edit can reuse them.
+    if ! (
+        if [ "${3:-}" != seed ]; then
+            export NUPP_CORE_DISCOVERY_PROBE=${NUPP_CORE_DISCOVERY_PROBE-retain}
+        fi
+        sh "$ROOT/scripts/core-self-build" core "$runtime" "$compiler" "$output"
+    ) > "$CLI/build.log" 2>&1; then
         mv -f "$CLI/.started.$$" "$CLI/failed"
         rm -rf "$output"
         return 1
@@ -451,7 +457,7 @@ rebuild() {
     fi
     if [ -n "$previous_pin" ] && [ "$previous_pin" != "$anchor_pin" ]; then
         anchor_seed=$(sh "$ROOT/scripts/toolchain" core-seed) || return 1
-        build_with "$anchor_seed/runtime" "$anchor_seed/compiler.bundle" || return 1
+        build_with "$anchor_seed/runtime" "$anchor_seed/compiler.bundle" seed || return 1
         remember_builder "$anchor_pin" "$(selected)"
         anchored_build "$(selected)" "$anchor_pin"
         return
@@ -493,7 +499,7 @@ unlock() {
 bootstrap() {
     note "no core compiler in this checkout; building one from the pinned core seed"
     seed=$(sh "$ROOT/scripts/toolchain" stage0-seed) || die "the pinned core seed is unavailable"
-    if ! build_with "$seed/runtime" "$seed/compiler.bundle"; then
+    if ! build_with "$seed/runtime" "$seed/compiler.bundle" seed; then
         tail -n 20 "$CLI/build.log" | sed 's/^/  /' >&2
         die "the core compiler did not build from the pinned seed (see $CLI/build.log)"
     fi
