@@ -420,36 +420,3 @@ emission time, memory and runtime separately. Cranelift comparisons are stopped.
 ## Implementation
 
 This spec provides design or historical context. Its implementation work is tracked in the owning spec.
-
-## Prior task records
-
-
-- `plan-23b2be9d8cb42cb5e6` Define the scalar machine IR, builder/interpreter, owned allocator and ARM64 selector/encoder; retain their source and operation proofs. (recorded complete)
-- `plan-c37113d06ab45c903b` Lower the bounded checked Nupp handler graph directly to machine IR. Integer arithmetic, comparisons and multiple blocks/edges now execute with arena spills on the standalone core. (recorded complete)
-- `plan-2d33fe59304a8700cf` Extend direct lowering to raw F64 slots, arithmetic, comparisons, bitcasts and conversions;44 cases /88 normal-spill native executions pass. (recorded complete)
-- `plan-cdfe62d1da0bc3fcaf` Extend checked artifacts for float results/F32 and boxed values, constants, logical calls/results, closures, heap services and all required shared graph operations. Preserve the semantic graph as authority.
-- `plan-1ca19e83916b1f927e` Route every native emission path through machine IR and retire the old emitters at the flip. A MIR-to-CLIF printer is not a deliverable.
-- `plan-31a7985b0147f22d34` Complete one Nupp frame/entry/recovery convention across interpreter, calls and later compiled tiers. Current entry installs context, frame, dispatch/import state and arena spill base in the reserved roles.
-- `plan-cbb318abc5c33d5780` Write the ARM64 target description and encoders, with golden data. Isolated S0: 748 assembler cases and 62 invalid operands pass. (recorded complete)
-- `plan-7e8d88f3619220b8cb` Write linear scan, edge moves and the allocation checker. Spill slots are frame slots in the arena-backed frame, sized per compiled frame. All eight frozen corpora pass, including irreducible allocation and paired results. (recorded complete)
-- `plan-f075ef0d1596815569` Write ARM64 selection for the54 scalar machine IR operations, including direct/closed-target indirect calls and tail calls, with arena spill-base transport. All54 have explicit native fixtures;42 numeric operations have three-way coverage. General unknown indirect extents still refuse. (recorded complete)
-- `plan-9e57a04b58f48da2f9` Do the ARM64 machine-level work: immediate/producer selection, rematerialization, RPO layout, compare/branch fusion, empty-target bypass, paired copies and constant sequences. Composed proof passes16,036 native and552 Cranelift executions; retained ARM64 code reaches 2,200/2,200 after parallel-call transport. (recorded complete)
-- `plan-06752b8a6515e7f99a` Load results into executable memory through the bridge. Scalar/control tests and the full 105-export runtime provider execute on owned ARM64. (recorded complete)
-- `plan-fbd151a96b32c5a9d7` Execute first checked integer programs and bounded control flow with normal/forced spills, work/cancellation failures, C ABI and arena guards. (recorded complete)
-- `plan-c789c64ae5fafcc734` Carry every required handler and Nupp service into the standalone core; execute the six workloads, generated reference subset comparisons, full suite/stress, platforms and compiler in the runtime plan's ladder order.
-- `plan-3336b6291d0d1104b0` Lower remaining64-bit multiply, shifts, division/remainder, negation and bitwise not directly through shared Nupp semantics and existing machine operations. Preserve exact numeric/error/evaluation and cold-bootstrap contracts; avoid another interpreter implementation.
-- `plan-5cb9f7151993679386` Remove per-function hot closures and reuse per-function arrays with explicit ownership/reset rules. Replace the comparator sort with stable bounded ordering, and remove repeated per-use assertions where construction proves their contracts. Keep invariant checks at the verified boundary.
-- `plan-8ef3479d912584debb` Make shifts, count-trailing-zeros and population count directly selectable on the target, with target-feature/expansion facts recorded. Only then start allocator/liveness bitsets. No bitset work while these still call wide helpers.
-- `plan-8a99dff2e848a450c7` Replace the allocator's per-value register scan and the selector's 96-entry occupied/used arrays with per-class 64-bit masks (Decision 3): candidates, hints, call constraints, victim narrowing and spill-slot first fit. Verify with the allocation checker and byte-identical output across rebuilds; measure compile time against the scan.
-- `plan-d07d6778c9a2da9c3c` Try block liveness as bitsets on the corpus, including the two largest handlers. Adopt them only where they measure faster than the current single-pass liveness.
-- `plan-92d77a7addab87ca93` Write the Mach-O writer: sections, symbols, and relocations for helper calls and data.
-- `plan-5773ec0046d52078fb` Build runtime.o with the owned backend and link the installed compiler
-- `plan-bf9c57b76b14608839` Write the x86-64 target, encoders with golden data, and selection, including its machine-level work.
-- `plan-d7cb329ef91875b82b` Add SysV and Win64 boundaries, including Win64 shadow space and its saved vector registers. Native stack frames exist only at these boundaries.
-- `plan-2451a54861f853130a` Write the ELF and COFF writers.
-- `plan-c62dfeb32cc44f1bf8` Point the runtime plan's derived baseline and optimizing tiers at machine IR directly.
-- `plan-db57e0a9d60d21e2a8` Add exits with recovery maps in register locations and a generic exit stub that resumes in the instruction's handler.
-- `plan-47bd4510eed9ebaa59` Add patch sites of fixed length, with alignment and cache flushing, for inline caches and call targets.
-- `plan-ad45c2cc5f4e236171` Select NEON and SSE/AVX for the vector family, and move `simd_jit.rs`'s remaining work onto machine IR.
-- `plan-59ed2f9d02c39fd481` Delete the CLIF printer, the Cranelift crates and `cranelift-reader`, and the Cranelift portions of `native_glue.rs`, `native_jit.rs`, `jit_glue.rs`, `jit.rs`, `simd_jit.rs` and `main.rs`.
-- `plan-aa4694103ff6fbbff7` Recount the remaining Rust lines and crates.

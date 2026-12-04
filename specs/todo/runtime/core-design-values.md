@@ -203,14 +203,3 @@ close those gates. Target-provenance analysis is not an equality or CSE proof.
 
 - [ ] `values-raw-loader-lifetime` Bind native raw-loader output to the same authenticated executable/entry lifetime
   - Bind native raw-loader output to the same authenticated executable/entry lifetime. Persistent graph validity alone does not establish executable authority.
-
-## Completed work
-
-These tasks were marked complete before the toolkit migration. Their IDs
-and acceptance criteria are kept with the spec.
-
-- [x] `plan-28ba3e8ac4984c6fe2` Native-prove bounded registry mechanics at d0cd11095: repeated creation
-  - Native-prove bounded registry mechanics at `d0cd11095`: repeated creation versus copy identity, used/live/owner/target lookup, exhaustion, stale same-world values and atomic refusal pass in normal/forced-spill probes. Trusted mapped descriptors and immutable catalog lifetime remain caller preconditions; retirement only changes registry phase. Receipt `native/core/receipts/instances-2026-10-29.json`.
-
-- [x] `plan-14b415ca15abbe259d` Bind actual guest callee authentication and entry/catalog lifetime to the
-  - Bind actual guest callee authentication and entry/catalog lifetime to the trusted checked-source catalog, enforcing that handles cannot escape the run. Accepted at `65e638015`; current gate status and receipt are in the [native runtime validation](nupp-native-runtime/nupp-native-runtime.md#post-landing-validation).
