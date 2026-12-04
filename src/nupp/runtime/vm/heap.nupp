@@ -297,7 +297,7 @@ export const POOLED_WORDS: uint64 = 4096ULL
 
 --- Listed hash parts (objecttable) come in rooms of 2, 3, 4, 6 and 8
 --- entries, each from a pool of its own.
-export const LISTED_POOL_CLASSES: uint64 = 5ULL
+export const LISTED_POOL_CLASSES: uint64 = 6ULL
 
 export struct ValueArray
     owner: uint64

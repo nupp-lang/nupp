@@ -658,7 +658,7 @@ end
 -- keeps its entry, as a hashed part does, until the list is copied.
 export const LISTED: uint64 = 0xffffffffffffffffULL
 
-export const LISTED_ENTRIES: uint64 = 8ULL
+export const LISTED_ENTRIES: uint64 = 12ULL
 
 -- A list comes from a pool for its room (heap.listedPools), so it needs no
 -- prefix saying where it goes back: its capacity says.
@@ -697,9 +697,11 @@ end
 -- The address of the pool lists of `entries` (a room) come from, made when
 -- first wanted; 0 when the arena is full.
 local function listedPool(owner: uint64, entries: uint64): uint64
-    -- Rooms 2, 3 and 4 are classes 0 to 2; 6 and 8 are 3 and 4.
+    -- Rooms 2, 3, 4, 6, 8 and 12 use consecutive pooled classes.
     local class = entries - 2ULL
-    if entries > 4ULL then
+    if entries == LISTED_ENTRIES then
+        class = heap.LISTED_POOL_CLASSES - 1ULL
+    elseif entries > 4ULL then
         class = entries >> 1ULL
     end
     @unsafe do
