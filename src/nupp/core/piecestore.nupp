@@ -262,9 +262,7 @@ local function storeOf(root: string, made: string, p: any, observed: any?): any
         return contentDigest(made .. "\0project/1\0" .. digest) .. ".bin"
     end
 
-    function store.programKey(digest: string): string
-        return contentDigest(made .. "\0project-bundle/1\0" .. digest) .. ".bin"
-    end
+    store.programProducer = contentDigest(made .. "\0project-bundle/2")
 
     function store.program(key: string): (any, string?)
         local bytes = sharedcache.get(sharedcache.directory(kind), key)

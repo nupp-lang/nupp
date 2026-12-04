@@ -1,11 +1,9 @@
 module nupp.tools.build.trace
 
-local stable = require("nupp.compiler.stable")
 local fs = require("nupp.compiler.fs")
 local json = require("serde.json")
 local hostpid = require("nupp.compiler.hostpid")
 local clock = require("nupp.runtime.provider.wallclock")
-local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)
 
 local directory = os.getenv("NUPP_BUILD_TRACE_DIR")
 export const enabled = directory ~= nil and directory ~= ""
@@ -46,12 +44,9 @@ end
 
 -- Snapshots stay local to the runner. The CI artifact carries only the names
 -- of inputs that changed. Separate files let repeated lookups share large maps.
-export function snapshot(value: any): string
-    local id = digest(stable(value))
+export function snapshot(id: string, value: any): nil
     local path = fs.join(directory as string, id .. ".json")
     if not fs.exists(path) then
         fs.writeFile(path, json.encodevalue(value))
     end
-
-    return id
 end
