@@ -259,6 +259,15 @@ function M.changedCleanupTerminalDefinitionAndSignatureRefuse()
             "annotation declaration changed"
         )
         terminal.definition = definition
+        local originalLine = rawget(terminal, "line")
+        terminal.line = terminal.line + 1
+        refuses(
+            function()
+                unit.cleanupTarget(owner, site, t, t.cleanups[1])
+            end,
+            "annotation declaration changed"
+        )
+        rawset(terminal, "line", originalLine)
         local signature = t.cleanups[1].functionType
         t.cleanups[1].functionType = scope.functions.identity.checkedSignature
         refuses(
