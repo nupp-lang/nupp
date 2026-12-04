@@ -1,9 +1,9 @@
 module nupp.runtime.core.gcstats
 
--- `GC_STATS`: when the variable is set, a heap's collection counters are
--- written to standard error as it closes, one `gc NAME VALUE` line each, as
--- the Rust VM reported them. A leaf has no data, so each name is its bytes
--- as one little-endian word.
+-- `GC_STATS` writes the heap's collection counters at guest close.
+-- `NUPP_ALLOCATION_STATS=1` also enables per-kind and collector counters.
+-- Each line has the form `gc NAME VALUE`. A leaf has no data, so each
+-- name is its bytes as one little-endian word.
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
 const arena = require("nupp.runtime.vm.arena")
@@ -31,6 +31,33 @@ const PREFIX: uint64 = 0x206367ULL
 const POOL: uint64 = 0x6c6f6f70ULL
 const TENS_SHIFT: uint64 = 32ULL
 const ONES_SHIFT: uint64 = 40ULL
+
+-- "obj", a two-digit object kind, and a three-character counter name.
+const OBJECT: uint64 = 0x6a626fULL
+const KIND_TENS_SHIFT: uint64 = 24ULL
+const KIND_ONES_SHIFT: uint64 = 32ULL
+const METRIC_SHIFT: uint64 = 40ULL
+
+local struct OptionName
+    first: uint64
+    second: uint64
+    third: uint64
+end
+
+export function configure(h: heap.Heap*, storage: arena.Arena*): nil
+    @unsafe do
+        -- "NUPP_ALLOCATION_STATS", with a trailing NUL.
+        local name = OptionName(0x4c4c415f5050554eULL, 0x5f4e4f495441434fULL, 0x5354415453ULL)
+        local option = name as OptionName*
+        local value = getenv(option as voidptr)
+        if native.address(value) ~= 0ULL
+            and native.load8(value, 0) == ZERO + 1ULL
+            and native.load8(value, 1) == 0ULL
+        then
+            heap.enableAllocationMetrics(h, storage)
+        end
+    end
+end
 
 -- Stores the bytes of `word` at `at` up to its first zero byte, and answers
 -- where the next byte goes.
@@ -86,7 +113,31 @@ local function pools(buffer: voidptr, h: heap.Heap*): nil
     end
 end
 
--- Reports `h`'s counters when `GC_STATS` is set.
+local function allocations(buffer: voidptr, metrics: heap.AllocationMetrics*): nil
+    @unsafe do
+        local kind: uint64 = 0ULL
+        while kind < heap.OBJECT_KIND_COUNT do
+            local name = OBJECT | ((ZERO + kind // BASE) << KIND_TENS_SHIFT) | ((ZERO + kind % BASE) << KIND_ONES_SHIFT)
+            local row = heap.allocationKind(metrics, kind)
+            line(buffer, name | (0x746e63ULL << METRIC_SHIFT), row.objects) -- cnt
+            line(buffer, name | (0x716572ULL << METRIC_SHIFT), row.requestedBytes) -- req
+            line(buffer, name | (0x6d656dULL << METRIC_SHIFT), row.slotBytes) -- mem
+            line(buffer, name | (0x657266ULL << METRIC_SHIFT), row.retiredObjects) -- fre
+            line(buffer, name | (0x746572ULL << METRIC_SHIFT), row.recycledBytes) -- ret
+            kind = kind + 1ULL
+        end
+        line(buffer, 0x776f7267747865ULL, metrics.externalGrowth) -- extgrow
+        line(buffer, 0x65657266747865ULL, metrics.externalRelease) -- extfree
+        line(buffer, 0x6576696c747865ULL, metrics.externalLive) -- extlive
+        line(buffer, 0x6b616570747865ULL, metrics.externalPeak) -- extpeak
+        line(buffer, 0x65726672616cULL, metrics.unmappedLarge) -- larfre
+        line(buffer, 0x736976746f6f72ULL, metrics.rootVisits) -- rootvis
+        line(buffer, 0x736976646c696863ULL, metrics.childVisits) -- childvis
+        line(buffer, 0x736f6e616e6367ULL, metrics.gcNanos) -- gcnanos
+    end
+end
+
+-- Reports the enabled counters before the heap's final teardown collection.
 export function report(h: heap.Heap*): nil
     @unsafe do
         local buffer = calloc(LINE_BYTES, 1ULL)
@@ -95,7 +146,8 @@ export function report(h: heap.Heap*): nil
         end
         native.store64(buffer, 0, VARIABLE)
         native.store8(buffer, 8, 0ULL)
-        if native.address(getenv(buffer)) ~= 0ULL then
+        local metrics = h.allocationMetrics
+        if metrics ~= nil or native.address(getenv(buffer)) ~= 0ULL then
             line(buffer, 0x73656c637963ULL, h.stats.cycles) -- cycles
             line(buffer, 0x73726f6e696dULL, h.stats.minors) -- minors
             line(buffer, 0x636f6c6c61ULL, h.stats.allocated) -- alloc
@@ -115,6 +167,9 @@ export function report(h: heap.Heap*): nil
             line(buffer, 0x70616d6b6e756863ULL, h.stats.chunkBytesMapped) -- chunkmap
             line(buffer, 0x656772616cULL, h.stats.large) -- large
             pools(buffer, h)
+        end
+        if metrics ~= nil then
+            allocations(buffer, metrics)
         end
         free(buffer)
     end

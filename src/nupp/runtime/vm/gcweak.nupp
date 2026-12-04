@@ -36,6 +36,7 @@ list and recycles it.
 
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
 const weakindex = require("nupp.runtime.vm.weakindex")
 const weakentries = require("nupp.runtime.vm.weakentries")
 const marking = require("nupp.runtime.vm.marking")
@@ -101,6 +102,10 @@ export function weakCycleScan(h: heap.Heap*, o: heap.Header*, mode: uint64): nil
         markLiveEntries(h, o, mode)
         local t = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
         grayIfWhite(h, t.meta)
+        local metrics = h.allocationMetrics
+        if metrics ~= nil and t.meta ~= values.NIL then
+            metrics.childVisits = metrics.childVisits + 1ULL
+        end
         weakCycleRemember(h, o, mode)
         o.color = heap.COLOR_BLACK
     end

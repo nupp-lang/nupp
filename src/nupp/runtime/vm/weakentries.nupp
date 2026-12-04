@@ -60,6 +60,7 @@ export function weakMarkViews(
             i = i + 1ULL
         end
         i = 0ULL
+        local visited = length
         while i < capacity do
             local key = native.load64(buckets, native.index(i * 16ULL))
             local item = native.load64(buckets, native.index(i * 16ULL + 8ULL))
@@ -69,6 +70,7 @@ export function weakMarkViews(
             -- weak-values table's key is not marked while its value is
             -- dead: the entry is cleared, and nothing would reach the key.
             if key ~= values.NIL and item ~= values.NIL then
+                visited = visited + 2ULL
                 if (not weakKeys or weakHolds(key, mode)) and (not weakValues or weakHolds(item, mode)) then
                     if marking.shadeValue(h, key) then
                         grayed = true
@@ -79,6 +81,10 @@ export function weakMarkViews(
                 end
             end
             i = i + 1ULL
+        end
+        local metrics = h.allocationMetrics
+        if metrics ~= nil then
+            metrics.childVisits = metrics.childVisits + visited
         end
         return grayed
     end

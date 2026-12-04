@@ -49,6 +49,8 @@ export const KIND_INTEGER: uint64 = 12
 export const KIND_CORE_STORAGE: uint64 = 13
 export const KIND_CORE_VIEW: uint64 = 14
 
+export const OBJECT_KIND_COUNT: uint64 = 15ULL
+
 export const COLOR_WHITE: uint64 = 0
 export const COLOR_GRAY: uint64 = 1
 export const COLOR_BLACK: uint64 = 2
@@ -470,6 +472,25 @@ export struct Stats
     cardmarks: uint64
 end
 
+export struct AllocationKind
+    objects: uint64
+    requestedBytes: uint64
+    slotBytes: uint64
+    retiredObjects: uint64
+    recycledBytes: uint64
+end
+
+export struct AllocationMetrics
+    externalGrowth: uint64
+    externalRelease: uint64
+    externalLive: uint64
+    externalPeak: uint64
+    unmappedLarge: uint64
+    rootVisits: uint64
+    childVisits: uint64
+    gcNanos: uint64
+end
+
 --- The heap: the allocator's state, the collector's, and the roots it walks.
 --- It lives in the caller's arena, as everything it points to does but the
 --- chunks, the large objects and the vectors' own mappings.
@@ -611,6 +632,9 @@ export struct Heap
     --- The pools listed hash parts come from (objecttable), an
     --- ArrayPoolSlot per room (LISTED_POOL_CLASSES), each 0 until made.
     listedPools: uint64
+
+    -- Opt-in native allocation counters followed by one row per object kind.
+    allocationMetrics: AllocationMetrics*?
 end
 
 -- ---- words over mappings ---------------------------------------------------
@@ -1099,6 +1123,27 @@ export function create(borrows a: arena.Arena*): Heap* borrows (a)
     end
 end
 
+export function enableAllocationMetrics(h: Heap*, a: arena.Arena*): nil
+    @unsafe do
+        local bytes = native.sizeOf<AllocationMetrics>() + OBJECT_KIND_COUNT * native.sizeOf<AllocationKind>()
+        local block = arena.alloc(a, bytes, native.alignmentOf<AllocationMetrics>())
+        if block == nil then
+            error("heap: the arena is full")
+        end
+        h.allocationMetrics = block as AllocationMetrics*
+    end
+end
+
+export function allocationKind(borrows metrics: AllocationMetrics*, kind: uint64): AllocationKind* borrows (metrics)
+    @unsafe do
+        if kind >= OBJECT_KIND_COUNT then
+            kind = 0ULL
+        end
+        local offset = native.sizeOf<AllocationMetrics>() + kind * native.sizeOf<AllocationKind>()
+        return borrowFrom(native.offset(metrics as voidptr, native.index(offset)) as AllocationKind*, metrics)
+    end
+end
+
 local function releaseLarge(h: Heap*): nil
     @unsafe do
         local i: uint64 = 0
@@ -1307,6 +1352,15 @@ local function reservereleased(h: Heap*): nil
     end
 end
 
+local function roundedSlotBytes(h: Heap*, address: uint64, class: uint64): uint64
+    @unsafe do
+        if class == CLASS_LARGE then
+            return native.load64(native.pointer(address - LARGE_PREFIX), 8)
+        end
+        return classAt(h, class).slotBytes
+    end
+end
+
 --- Allocates an object of `kind` with `inlineBytes` of payload and answers
 --- its header, colored for where the collector stands. Nothing collects
 --- here: the collector's `allocate` runs its safepoint first. The payload is
@@ -1345,6 +1399,13 @@ export function allocRaw(h: Heap*, kind: uint64, inlineBytes: uint64): Header*
         h.liveBytes = h.liveBytes + size
         h.debt = h.debt + size
         h.stats.allocated = h.stats.allocated + 1
+        local metrics = h.allocationMetrics
+        if metrics ~= nil then
+            local row = allocationKind(metrics, o.kind as uint64)
+            row.objects = row.objects + 1ULL
+            row.requestedBytes = row.requestedBytes + size
+            row.slotBytes = row.slotBytes + roundedSlotBytes(h, header, class)
+        end
         -- Young until two minor collections pass it (Decision 20).
         if listed then
             local list = h.young
@@ -1360,11 +1421,25 @@ end
 --- `Heap::account_resize` does: growth is allocation debt.
 export function accountResize(h: Heap*, before: uint64, after: uint64): nil
     @unsafe do
+        local metrics = h.allocationMetrics
         if after >= before then
-            h.liveBytes = h.liveBytes + (after - before)
-            h.debt = h.debt + (after - before)
+            local growth = after - before
+            h.liveBytes = h.liveBytes + growth
+            h.debt = h.debt + growth
+            if metrics ~= nil then
+                metrics.externalGrowth = metrics.externalGrowth + growth
+                metrics.externalLive = metrics.externalLive + growth
+                if metrics.externalLive > metrics.externalPeak then
+                    metrics.externalPeak = metrics.externalLive
+                end
+            end
         else
-            h.liveBytes = h.liveBytes - (before - after)
+            local released = before - after
+            h.liveBytes = h.liveBytes - released
+            if metrics ~= nil then
+                metrics.externalRelease = metrics.externalRelease + released
+                metrics.externalLive = metrics.externalLive - released
+            end
         end
     end
 end
@@ -1377,6 +1452,11 @@ export function retire(h: Heap*, o: Header*): nil
         h.liveBytes = h.liveBytes - (o.size as uint64)
         h.liveCount = h.liveCount - 1
         h.stats.freed = h.stats.freed + 1
+        local metrics = h.allocationMetrics
+        if metrics ~= nil then
+            local row = allocationKind(metrics, o.kind as uint64)
+            row.retiredObjects = row.retiredObjects + 1ULL
+        end
         o.aux = o.kind
         o.kind = KIND_FREED
         o.color = COLOR_WHITE
@@ -1396,14 +1476,24 @@ export function recycle(h: Heap*, o: Header*): nil
             h.stats.tombstones = h.stats.tombstones + 1
             return
         end
-        if o.sizeClass as uint64 == CLASS_LARGE then
+        local class = o.sizeClass as uint64
+        local metrics = h.allocationMetrics
+        if metrics ~= nil then
+            local bytes = roundedSlotBytes(h, address, class)
+            local row = allocationKind(metrics, o.aux as uint64)
+            row.recycledBytes = row.recycledBytes + bytes
+            if class == CLASS_LARGE then
+                metrics.unmappedLarge = metrics.unmappedLarge + bytes
+            end
+        end
+        if class == CLASS_LARGE then
             local base = address - LARGE_PREFIX
             setWordAt(h.large, native.load64(native.pointer(base), 0), 0)
             setRemove(h.largeSet, address)
             unmapAt(base, native.load64(native.pointer(base), 8))
             return
         end
-        local c = classAt(h, o.sizeClass as uint64)
+        local c = classAt(h, class)
         o.flags = 0
         o.auxPtr = c.free
         c.free = address
