@@ -1703,9 +1703,60 @@ local function discoverModules(
     return modules, requests
 end
 
+-- Keep the same checked inputs and locally numbered pieces as a serial build.
+-- The workers supplied the trees' summaries and the exact bytes they linked.
+local function keepCold(
+    root: string,
+    caseName: string,
+    names: {string},
+    version: integer,
+    project: any,
+    plan: any,
+    result: any,
+    pieces: {any}
+): nil
+    local observed = piecestore.observe(root, project, plan.modules, true)
+    if observed == nil then
+        return
+    end
+    local catalog: any = {
+        modules = plan.modules,
+        entry = #plan.modules - 1,
+        requests = plan.requests,
+        openingRequests = names,
+        checkedProject = project,
+        cyclic = forwardedexports.cyclic(plan.modules),
+        stubs = {},
+        dynamicModules = plan.dynamicModules,
+        moduleWitnesses = {}
+    }
+    local store = piecestore.open(root, catalog, observed)
+    if store == nil then
+        return
+    end
+    local keys: {string?} = {}
+    for index, module in ipairs(plan.modules) do
+        local facts = store.observed(index)
+        local key = store.key(index)
+        if key == nil
+            or facts.source ~= module.source
+            or not store.keep(key, pieces[index], result.coreBodies[module.name])
+        then
+            store.close()
+
+            return
+        end
+        keys[index] = key
+        catalog.moduleWitnesses[module.name] = module.witnesses
+    end
+    keptcatalog.remember(root, caseName, version, catalog, store, keys, pieces)
+    store.close()
+end
+
 -- Ask workers for the checked requests before choosing catalog order.
 local function discoverCold(
     root: string,
+    caseName: string,
     names: {string},
     fixture: string,
     project: any,
@@ -1799,6 +1850,10 @@ local function discoverCold(
             pieces[index] = assert(result.corePieces[module.name])
         end
         linked = corelink.link(pieces, plan.entry)
+        local kept, problem = pcall(keepCold, root, caseName, names, version, project, plan, result, pieces)
+        if not kept then
+            progress("guest cold catalog: could not keep pieces: ", tostring(problem), "\n")
+        end
     end
     progress(
         (
@@ -2044,7 +2099,7 @@ local function programCatalog(
         local planned, plannedRequests = nil, nil
         if project ~= nil and compileJobs ~= nil then
             local probe = os.getenv("NUPP_CORE_DISCOVERY_PROBE")
-            local automatic = probe == nil
+            local automatic = (probe == nil or probe == "retain")
                 and caseName == "corecompiler"
                 and version == corepiece.VERSION
                 and os.getenv("NUPP_GUEST_PIECES") ~= "compare"
@@ -2052,6 +2107,7 @@ local function programCatalog(
                 local linked, declined
                 planned, plannedRequests, linked, declined = discoverCold(
                     root,
+                    caseName,
                     names,
                     fixture,
                     project,

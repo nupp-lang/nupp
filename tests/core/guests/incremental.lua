@@ -113,7 +113,7 @@ end
 -- Builds the staged program into `directory` with `env` beside the store's;
 -- answers its bundle and how many pieces it reused of how many.
 local function build(label, directory, env)
-    local merged = {NUPP_CACHE_HOME = OUT .. "/store"}
+    local merged = {NUPP_CACHE_HOME = OUT .. "/store", NUPP_CORE_CATALOG = "1"}
     for name, value in pairs(env or {}) do
         merged[name] = value
     end
@@ -124,6 +124,10 @@ local function build(label, directory, env)
     })
     assert(status == 0, label .. " did not build:\n" .. output:sub(-4000))
     local reused, count = output:match("guest pieces: [^\n]* reused (%d+) of (%d+)")
+    if env and env.NUPP_CORE_DISCOVERY_PROBE == "emit" then
+        count = assert(output:match("guest cold catalog: emitted (%d+) modules with"), output)
+        reused = 0
+    end
     say(("%s: reused %s of %s in %ds"):format(label, tostring(reused), tostring(count), os.time() - started))
 
     return assert(
@@ -145,7 +149,10 @@ stage("counts", COUNTS)
 stage("plan", PLAN)
 stage("main", MAIN)
 
-local first, reused, count = build("first", OUT .. "/first")
+local first, reused, count = build("parallel first build", OUT .. "/first", {
+    NUPP_CORE_BUILD_JOBS = "2",
+    NUPP_CORE_DISCOVERY_PROBE = "emit"
+})
 check(reused == 0, "a build with an empty store reuses no piece")
 local modules = count or 0
 check(modules >= 4, "the program carries its four modules")

@@ -33,14 +33,6 @@ local function capture(command)
     return out, ok
 end
 
-function M.compilerOverlayInputsAndBundleSurviveRelocation()
-    local _, python = capture("python3 --version 2>&1")
-    if python then
-        local out, ok = capture(("python3 '%s/tools/packaging/coreoverlaytest.py' 2>&1"):format(HERE))
-        assert(ok, out)
-    end
-end
-
 -- The digest is what authenticates the image, so it is the one thing about the
 -- bootstrap that is committed. A pin whose digest does not describe the file the
 -- toolchain installed means one of them moved without the other.

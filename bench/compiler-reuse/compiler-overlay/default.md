@@ -1,5 +1,17 @@
 # Incremental compiler generations
 
+Run `./bin/nupp` after a compiler edit. The launcher selects an exact compiler generation when one exists. Otherwise it invokes the compiler, whose linker can reuse each module according to the inputs its check and lowering read. New modules use the same rules. A change to an exported interface may also rebuild its callers. A missing or incompatible catalog takes the ordinary build path.
+
+The parallel build keeps the module pieces, checked interfaces, and dependency records in the shared cache. GitHub Actions restores those inputs on a generation miss. An exact generation hit only downloads the runnable compiler. The retained catalog currently includes the absolute checkout path, so another runner can reuse it at the same checkout path. Jobs with a different path can still reuse an exact compiler generation.
+
+On an Apple M5 Pro with four workers, changing the unknown-code diagnostic in `nupp.tools.cli.explain` took **61.56 seconds** through the default launcher. It checked and lowered **1 of 622 modules**. A fresh self-build from the same compiler and checkout took **250.07 seconds**. All 25 products matched byte for byte. The initial build with cache recording took 524.93 seconds while other validation ran.
+
+With the checkout's build directory empty, restoring a previous compiler and 108 MiB of uncompressed linker inputs let the launcher rebuild the private `unused` edit below in **99.80 seconds**, including the diagnostic check. That local restore experiment excludes archive transfer. In the four-module application fixture, a private edit reused 36 of 37 linked pieces, and an exported interface edit reused 34 of 37. Both bundles matched fresh builds.
+
+## Historical checker overlay
+
+The measurements and commands below describe the earlier checker-specific implementation. Use revision `95f1c230b` to reproduce them.
+
 Run a command such as `./bin/nupp check` after editing a compiler source. The launcher checks for an exact generation first. When a private callback in `nupp.compiler.check.unused` or `nupp.compiler.check.nosuspend` changes, it can compile that module and install it in a new generation. Other compiler edits use the ordinary self-build. `sh scripts/core-cli build` explicitly requests a full rebuild.
 
 A full build records the two factory sources, the digest of the other compiler inputs, and the location of the replacement string in the v8 catalog. The base compiler checks the old and new factories, compares their top-level code, callback signatures and discovered dependencies, and emits each changed module. The launcher verifies the original bundle, retains any previously compiled module whose source still matches, and starts the assembled compiler before selecting it. Workers open the same self-contained bundle. A missing Python interpreter, an unsupported catalog or a rejected edit takes the full-build path.

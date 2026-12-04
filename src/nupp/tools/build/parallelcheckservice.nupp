@@ -701,7 +701,13 @@ local function describeColdCore(context: any, request: any): any
     local catalog, descriptions, support = describeCoreGroup(context, checked)
     context.coldCatalog = catalog
 
-    return {ok = true, dynamic = catalog.dynamicRequires == true, descriptions = descriptions, support = support}
+    return {
+        ok = true,
+        dynamic = catalog.dynamicRequires == true,
+        dynamicModules = catalog.dynamicModules,
+        descriptions = descriptions,
+        support = support
+    }
 end
 
 local function prepareColdCore(context: any, dynamic: boolean): (any, any)

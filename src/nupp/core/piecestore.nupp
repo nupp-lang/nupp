@@ -203,7 +203,7 @@ end
 
 -- A semantic query can recheck a module and replace facts on its tree. Read
 -- the cache inputs before the catalog records the identities of those facts.
-export function observe(root: string, project: any?, modules: {any}): any
+export function observe(root: string, project: any?, modules: {any}, checkedByWorkers: boolean?): any
     if project == nil or producerOf(root) == nil then
         return nil
     end
@@ -221,10 +221,15 @@ export function observe(root: string, project: any?, modules: {any}): any
     end
 
     local jobs = tonumber(os.getenv("NUPP_CORE_BUILD_JOBS") or "") or 1
-    local closure, interfaceOf = checkinputs.readers(project, nil, nil, jobs > 1 and capture or nil)
+    local closure, interfaceOf = checkinputs.readers(
+        project,
+        nil,
+        nil,
+        (checkedByWorkers or jobs > 1) and capture or nil
+    )
     local byPath: {[string]: any} = {}
     for _, module in ipairs(modules) do
-        if not module.stub then
+        if not module.stub or checkedByWorkers then
             local path = module.path
             local source = project.fileText(path) or fs.readFile(path)
             local inputs = closure(path)

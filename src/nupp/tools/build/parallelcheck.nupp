@@ -96,7 +96,11 @@ local function lowerColdProgram(
         describe[lane] = {kind = "describe-core", modules = program.modules, entry = program.entry, assigned = names}
     end
     local dynamic = false
+    program.dynamicModules = {}
     for lane, answer in pairs(request(describe)) do
+        for _, name in ipairs(assert(assigned[lane])) do
+            program.dynamicModules[name] = answer.dynamicModules[name]
+        end
         dynamic = dynamic or answer.dynamic == true
         if tracing() then
             io.stderr:write(

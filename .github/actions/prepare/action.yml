@@ -24,7 +24,7 @@ runs:
         TOOLCHAIN: >-
           nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{
           hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
-        CORE_PREFIX: nupp-corecli-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins') }}-
+        CORE_PREFIX: nupp-corecli-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins') }}-
         CORE_INPUTS: >-
           ${{
           hashFiles('src/**', 'templates/**', 'native/**', 'runtime/**', 'scripts/**', 'bin/**',
@@ -77,6 +77,16 @@ runs:
         restore-keys: |
           ${{ steps.keys.outputs.core-prefix }}
 
+    # An exact generation needs no linker inputs. Only a build restores them.
+    - id: pieces
+      if: steps.corecli.outputs.cache-hit != 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: .nupp-cache/compiler-build/pieces
+        key: pieces-${{ steps.keys.outputs.corecli }}
+        restore-keys: |
+          pieces-${{ steps.keys.outputs.core-prefix }}
+
     # The LuaRocks pin also provisions its Lua interpreter. The native
     # launcher fetches its own compiler seed only when it needs to build.
     - if: steps.keys.outputs.runtime == 'core'
@@ -85,7 +95,10 @@ runs:
 
     - name: Validate the restored compiler against this checkout
       shell: bash
+      env:
+        NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/compiler-build
       run: |
+        mkdir -p .nupp-cache/compiler-build
         # Rebootstrap if the restored pair cannot execute on this host.
         if [ -d .nupp/core-cli ] && { [ ! -s .nupp/core-cli/current ] ||
              ! NUPP_CORE_AUTO_REBUILD=0 ./bin/nupp version > /dev/null; }; then
@@ -113,6 +126,13 @@ runs:
       with:
         path: .nupp/core-cli
         key: ${{ steps.keys.outputs.corecli }}
+
+    - if: inputs.save == 'true' && steps.corecli.outputs.cache-hit != 'true' && steps.pieces.outputs.cache-hit != 'true' && hashFiles('.nupp-cache/compiler-build/pieces/*.record') != ''
+      uses: actions/cache/save@v4
+      continue-on-error: true
+      with:
+        path: .nupp-cache/compiler-build/pieces
+        key: pieces-${{ steps.keys.outputs.corecli }}
 
     - if: inputs.save == 'true' && steps.toolchain.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
