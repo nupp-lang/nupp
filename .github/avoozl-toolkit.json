@@ -6,8 +6,9 @@
       "repository": "nupp-lang/nupp",
       "base": "core-dev",
       "checks": ["required-ci"],
-      "reviews": 1,
-      "landing": "human"
+      "reviews": 0,
+      "landing": "human",
+      "method": "rebase"
     }
   },
   "progress": "pull",
