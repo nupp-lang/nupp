@@ -7,108 +7,111 @@ category: Compiler
 
 ## Design
 
-The shipped core uses generated C. This design describes the owned
-machine backend for direct emission and future native execution tiers.
-The [native runtime validation](../../../done/runtime/native-core-landing.md#native-runtime-landing)
-records the generated-C delivery.
+Ahead-of-time code is generated C, compiled by the platform C compiler. The
+[native runtime validation](../../../done/runtime/native-core-landing.md#native-runtime-landing)
+records that delivery, and this backend does not compete with it. The owned
+backend exists for code generated while a program runs: the
+[derived tiers](../derived-native-tier.md), their exits into the interpreter,
+and the patchable code their inline caches need. Emitting C can't do that
+without shipping a C compiler and paying milliseconds per function.
 
-Nupp owns machine IR, instruction selection, register allocation,
-and encoding. Measure compiled tiers against the generated-C baseline
-on the same workloads. The early ARM64 proof exercised bounded arenas,
-C ABI preservation, normal and forced spilling, and floating-point
-handlers. Its measurements cover those fixtures.
+Nupp owns the machine IR, instruction selection, register allocation and
+encoding, and writes the encoded bytes straight into executable memory. It
+does not write object files.
 
 ### Purpose
 
-Own native code generation in Nupp, with one calling convention across the
-interpreter and future compiled tiers. Correctness drives the current core
-work. After the flip, measure whole-program performance and improve machine
-code and compiler speed without reopening the backend decision.
+Generate native code at run time, fast enough to compile a function the
+moment it gets hot and good enough to run well ahead of the interpreter. Use
+one calling convention for interpreter handlers and compiled code.
 
-What owning the backend buys, beyond removing the dependency:
+The bar is a baseline JIT, the kind LuaJIT sets, not clang `-O3`. Matching
+an optimizing C compiler on AOT code is the generated-C path's job. Trying to
+match it here is what made the earlier backend work slow without paying for
+itself.
 
-- **Compile latency.** Direct machine IR avoids textual emission and parsing.
-  Historical host timings are diagnostic; measure the self-hosted core after
-  the flip before making compile-speed claims.
+What owning the backend buys:
+
+- **Compile latency.** Direct machine IR, with no textual emission and no
+  external process, at a few microseconds per instruction. The September
+  spike measured 1 to 6 us.
 - **One calling convention for Nupp code.** Interpreter handlers, compiled
   functions and calls between them share pinned registers for the context,
   frame and dispatch table. Platform conventions apply only at C boundaries.
   Tier crossings stop spilling through the heap frame.
 - **Exits into the interpreter.** A failed guard jumps to the handler for its
-  instruction after a generic stub restores the slots its exit map names. No
-  exit-word protocol.
+  instruction after a generic stub restores the slots its exit map names, with
+  no exit-word protocol.
 - **Recovery from register locations,** instead of spilling every live value at
   every safepoint.
 - **Patchable code** for inline caches and call targets.
-- **No Rust in code generation,** which removes the Cranelift crates from the
-  Rust inventory and moves Nupp closer to self-hosting.
+
+### Non-goals
+
+- **Ahead-of-time objects.** No Mach-O, ELF or COFF writers, and no owned
+  `runtime.o`. The runtime and the compiler ship as generated C.
+- **Parity with clang on AOT code.** Compiled tiers are measured against the
+  interpreter and against generated C on the same workload. Generated C is the
+  ceiling, not the target.
+- **Semantic optimization in the backend.** That belongs to the graph (see
+  "Small" below).
 
 What Nupp's design already removes from the usual cost of a backend:
 
-- **Unwind tables.** Raises never unwind native frames (contracts 6.4a) and the
-  collector finds roots in logical arena frames. Unwind data matters only to debuggers and
-  profilers, so it is optional and late.
+- **Unwind tables.** Raises never unwind native frames (contracts 6.4a), and
+  the collector finds roots in logical arena frames. Unwind data matters only
+  to debuggers and profilers, so it is optional and comes late.
 - **Legalization.** The operation set is chosen to be legal on both
   architectures. Narrow integers exist only as load and store widths.
 - **A native stack frame.** Frame stacks live in bump arenas over mapped pages,
-  so the
-  active frame is contiguous, hot and outside the collected heap, and a spill
-  there is a plain store with no barrier. The frame is every guest value's
-  home, and by default the allocator adds spill slots for temporaries at the
-  end of each compiled frame (see the call-cost risk below). Compiled Nupp code then needs no native stack frame except at
-  C calls: no prologue beyond the frame protocol, nothing to save at
-  suspension, and no stack probes.
+  so the active frame is contiguous, hot and outside the collected heap, and a
+  spill there is a plain store with no barrier. The frame is every guest
+  value's home, and by default the allocator adds spill slots for temporaries
+  at the end of each compiled frame (see the call-cost risk below). Compiled
+  Nupp code needs no native stack frame except at C calls: no prologue beyond
+  the frame protocol, nothing to save at suspension, and no stack probes.
 - **A large operation set.** The frozen ABI28 runtime corpus has 438 functions
-  using the spike's 54 canonical scalar machine operations, including memory,
-  control flow, calls and tail calls. The historical 227-handler count is not
-  the current coverage limit.
-- **A separate correctness oracle.** Compiled code is derived from handlers that
-  the interpreter also runs, so differential runs check the backend directly.
+  using 54 canonical scalar machine operations, including memory, control
+  flow, calls and tail calls.
+- **A separate correctness oracle.** Compiled code is derived from handlers
+  that the interpreter also runs, so differential runs check the backend
+  directly.
 
 ### Prior evidence
 
-A September spike did most of E1 for SIMD kernels, in Rust:
-the abandoned direct native backend plan (removed),
-branch `spike-direct-backend` (head `f37f0a754`, `spike/README.md`). It lowered
-Nupp's old AOT IR straight to ARM64 with `regalloc2`, a hand-written encoder
-checked against the system assembler, and a 42-line loader. Results on five
-`bench/simd11` kernels, bit-identical to clang's output:
+A September spike lowered Nupp's old AOT IR straight to ARM64 in Rust
+(branch `spike-direct-backend`, head `f37f0a754`, `spike/README.md`), using
+`regalloc2`, a hand-written encoder checked against the system assembler, and
+a 42-line loader. On five `bench/simd11` kernels it compiled in 0.1-0.3 ms per
+kernel (1 to 6 us per machine instruction) and matched clang `-O3` on explicit
+SIMD. Getting to parity took hoisted constants, rotated loops, fused compares,
+pointer induction variables and tail masks. The plan was dropped on 2026-10-15
+when its AOT tier was deleted. Its encoder and selection patterns were ported
+to Nupp as E0 and E1 below.
 
-- **Compile time** 0.1-0.3 ms per kernel, lowering through encoding. The
-  kernels are 16 to 192 machine instructions, so this is about 1 to 6 us per
-  instruction. It is not comparable with the 16 ms Cranelift figure, which was
-  measured on guest functions emitting about 47 CLIF lines per guest op, with
-  the same `regalloc2` allocator.
-- **Explicit SIMD at parity with clang `-O3`.** Scalar `refine` was 1.15x;
-  scalar `map` lost 2-3x to clang's auto-vectorization, by policy.
-- **Size** 2,223 lines of Rust for about 35 operations on one target.
-- **What parity took:** constants hoisted once, rotated loops, compare and
-  conditional-compare fusion, pointer induction variables, and tail masks.
-- **x86-64 AVX2** images ran bit-identical under Rosetta. AVX-512 does not run
-  under Rosetta and was checked by decoding only.
-
-The plan was abandoned on 2026-10-15 because the AOT tier it served was deleted
-for the VM, not because the backend failed. Its encoder, selection patterns and
-golden tests are the starting point for E1 and E4, ported to Nupp. Its
-`regalloc2` use is replaced by Decision 3's linear scan.
+The Nupp port lives in `src/nupp/compiler/s0/`: machine IR, its interpreter
+oracle, linear scan with an allocation checker, and ARM64 and Win64 x86-64
+selection. The core's guest artifacts use it today. Later iteration on it was
+slow mostly because every edit paid for a long build and compile cycle. The
+build baseline work has since shortened that cycle.
 
 ### Decisions
 
 1. **One machine IR, below the semantic graph.** The Nupp graph stays the only
-   place for semantic optimization. The machine IR
-   is what the graph lowers to: typed virtual registers, blocks with arguments,
-   explicit memory widths, calls with a named convention, tail calls, exits with
-   recovery maps, and patch sites. Only the machine-level work below is done
-   on it.
-2. **One machine IR boundary.** Both the core interpreter and the [derived tiers](../derived-native-tier.md) lower the
-   shared semantic graph directly to machine IR. The owned backend is selected;
-   there is no fallback backend or MIR-to-CLIF deliverable.
+   place for semantic optimization. The machine IR is what the graph lowers
+   to: typed virtual registers, blocks with arguments, explicit memory widths,
+   calls with a named convention, tail calls, exits with recovery maps, and
+   patch sites. Only the machine-level work below is done on it.
+2. **One machine IR boundary for run-time code.** The interpreter handlers the
+   tiers derive from, and the derived tiers themselves, lower the shared
+   semantic graph directly to machine IR. There is no fallback backend.
+   Generated C is the AOT path and does not go through machine IR.
 3. **One register allocator.** Linear scan over SSA, in block order, with
    intervals that have no holes at first and splitting at uses only when a
-   measured function needs it. It serves the interpreter handlers, the baseline
-   tier and the optimizing tier. A second allocator needs a measured reason.
-   The trace-style backward allocator LuaJIT uses does not fit control flow
-   graphs with merges, which every Nupp tier has.
+   measured function needs it. It serves the handlers, the baseline tier and
+   the optimizing tier. A second allocator needs a measured reason. The
+   trace-style backward allocator LuaJIT uses does not fit control flow graphs
+   with merges, which every Nupp tier has.
 
    Register sets are bitmasks (2026-10-28), as in LuaJIT, Go's compiler and
    most production backends:
@@ -136,19 +139,23 @@ golden tests are the starting point for E1 and E4, ported to Nupp. Its
    backward pass with loop extension, allocate in one linear pass, emit forward
    and patch branch fixups. Block layout and pair formation happen inside these
    passes. No fixpoint dataflow, no general rewrite framework, no pattern
-   language.
+   language. This is what keeps compile latency in microseconds.
 5. **Targets are data.** Each architecture provides a register file, its
    conventions (Nupp, SysV, AAPCS64 with Apple's variadic rule, Win64), its
-   scratch registers, and one encoding function per instruction form named after
-   its manual mnemonic. Selection is one hand-written switch over machine IR
-   operations per architecture.
+   scratch registers, and one encoding function per instruction form named
+   after its manual mnemonic. Selection is one hand-written switch over machine
+   IR operations per architecture.
 6. **Two backends.** ARM64 and x86-64. Linux, macOS and Windows share each one
-   and differ only in conventions and object format. The browser
-   target is Wasm and does not use this backend. RISC-V is out of scope until a
-   target needs it.
+   and differ only in their C-boundary conventions. The browser target is Wasm
+   and does not use this backend. RISC-V is out of scope until a target needs
+   it.
 7. **The bridge does not grow.** Executable memory, the macOS JIT write toggle
    and instruction cache flushes stay in the existing bridge. Encoding,
-   relocation, patching policy and object layout are Nupp.
+   relocation and patching policy are Nupp.
+8. **Pulled by the derived tier.** Backend work beyond what exists lands when
+   a [derived tier](../derived-native-tier.md) task needs it. The tier's
+   baseline prototype decides whether compiled tiers pay for themselves. The
+   backend is not built ahead of that answer.
 
 ### Small
 
@@ -158,15 +165,20 @@ excluding tests and golden data.
 
 | Component | Budget |
 | --- | --- |
-| Machine IR, builder, printer and CLIF printer | 900 |
+| Machine IR, builder and printer | 800 |
 | Machine IR interpreter, the test oracle | 400 |
 | Liveness, linear scan, edge moves | 1,200 |
 | Allocation checker | 300 |
 | ARM64 target, selection and encoding | 2,200 |
 | x86-64 target, selection and encoding | 3,200 |
-| Mach-O, ELF and COFF writers | 1,500 |
+| Exits, recovery maps and patch sites | 800 |
 | SIMD selection for both architectures | 2,000 |
-| Total, with the CLIF printer deleted at the end | about 11,000 |
+| Total | about 10,900 |
+
+The allocator (`allocate.nupp`, about 2,000 lines) and ARM64 selection
+(`select.nupp` and `arm64.nupp`, about 2,900) are already past their budgets.
+Review them before either grows: the mask work under "Deferred compiler
+performance work" is expected to shrink the allocator.
 
 Rules that keep it there:
 
@@ -175,18 +187,17 @@ Rules that keep it there:
   forms nothing selects and fails on them.
 - **Only machine-level optimization in the backend.** Anything the graph can
   express belongs to the graph: folding, redundancy removal, loop-invariant
-  motion, dead code and strength reduction. The backend does the work that only
-  exists once instructions and registers do, listed under "Machine-level
+  motion, dead code and strength reduction. The backend does the work that
+  only exists once instructions and registers do, listed under "Machine-level
   work". Scheduling is excluded, because out-of-order cores leave it little to
   win.
 - **No unwind, debug-info or profiler formats until a named need.** The first
-  is a Linux perf map file, about 30 lines.
+  is a Linux perf map file, about 30 lines, so profilers can name JIT code.
 
 ### Machine-level work
 
-The following machine-code improvements belong to the performance phase after
-correctness and the flip. Existing implemented patterns remain; no missing
-pattern blocks a correctness rung.
+Existing patterns stay. Additions need a measured hot function in a compiled
+tier that shows the win, and belong in selection or allocation.
 
 - **Selection patterns over single-use values.** Addressing modes, immediate
   folding and compares fused into branches. On ARM64 also shifted operands,
@@ -208,25 +219,19 @@ pattern blocks a correctness rung.
   constant, including `movz` and `movk` choices on ARM64 and the shortest
   immediate forms on x86-64.
 
-After the flip, profile gaps against this list. Additions need a measured
-function that shows the win and belong in selection or allocation.
-
 ### Fast
 
-Compile speed is performance-phase work. The interim host dominated historical
-latency, so those measurements cannot predict native backend latency by simply
-subtracting sampled overhead. Before the flip, run nongating smoke measurements
-at milestones and protect the frozen-tool development loop.
+Compile speed is a primary goal, because a JIT pays it on every hot function
+while the program waits.
 
-- **Flat storage.** Keep numeric machine IR arrays and reuse opportunities
-  without tuning them ahead of correctness.
+- **Flat storage.** Keep machine IR in numeric arrays and reuse them between
+  functions with explicit reset rules.
 - **Opcode dispatch.** Use switches for selection and emission; dense switches
   must reach table dispatch through the compiler.
-- **Bounded passes.** Keep pass costs explicit; measure actual large functions
-  after the backend runs as typed native-shape code.
-- **Whole-process measurement after the flip.** Report emission, allocation,
-  encoding, complete rebuild time, memory and generated runtime behavior
-  separately. Compare product workloads with LuaJIT as the runtime plan requires.
+- **Bounded passes.** Every pass is linear in the function's instructions, or
+  states its bound. Measure the largest handlers.
+- **Report the parts separately:** selection, liveness, allocation, encoding,
+  installation, memory, and per-instruction cost.
 
 ### Maintainable
 
@@ -243,24 +248,22 @@ at milestones and protect the frozen-tool development loop.
   machine IR interpreter.
 - **An allocation checker** replays each allocated function symbolically and
   proves that every use reads the value its virtual register named. It runs on
-  every compilation in tests and on demand in the product, and catches allocator
-  bugs at the function that has them rather than in a later miscompile.
+  every compilation in tests and on demand in the product, and catches
+  allocator bugs at the function that has them rather than in a later
+  miscompile.
 - **Random program testing.** Generate valid machine IR functions, run them in
-  the machine IR interpreter and through owned native code, and compare results. A failure
-  shrinks to a minimal function and is committed as a regression case.
-- **Whole-system correctness.** Run each standalone ladder rung on the core.
-  Generated Lua-subset programs use reference Lua 5.5 as their oracle. Stress
-  collection, scheduling and cancellation before claiming runtime acceptance.
+  the machine IR interpreter and through owned native code, and compare
+  results. A failure shrinks to a minimal function and is committed as a
+  regression case.
+- **Differential tier testing.** Every compiled tier runs against the
+  interpreter on the same programs, including forced exits at every guard.
 
 ### Stages
 
-Each stage lands on the migration branch with its tests and a receipt under
-`native/core/`. Earlier spike receipts remain at their historical paths.
-
-The owned backend is selected by Direction 2. Build E0/E3-E6 for the
-standalone core in correctness order; retain earlier spike results as history.
-Cranelift comparisons stop. Tuning waits for the performance phase. E7's
-deletion happens at the runtime plan's flip.
+E0 to E2 built the backend on the standalone core and are kept as history and
+as the starting point. E3 (an owned AOT `runtime.o` and object writers) was
+dropped when generated C became the AOT path. The live work is E5, pulled by
+the derived tier, with E4 and E6 following what it needs.
 
 #### E0: Machine IR boundary for the standalone core
 
@@ -270,18 +273,17 @@ deletion happens at the runtime plan's flip.
       Integer arithmetic, comparisons and multiple blocks/edges now execute
       with arena spills on the standalone core.
 - [x] Extend direct lowering to raw F64 slots, arithmetic, comparisons, bitcasts
-      and conversions;44 cases /88 normal-spill native executions pass.
+      and conversions; 44 cases / 88 normal-spill native executions pass.
 - [ ] Extend checked artifacts for float results/F32 and boxed values,
-      constants, logical calls/results, closures, heap services and all required
-      shared graph operations. Preserve the semantic graph as authority.
-- [ ] Route every native emission path through machine IR and retire the old
-      emitters at the flip. A MIR-to-CLIF printer is not a deliverable.
+      constants, logical calls/results, closures, heap services and the shared
+      graph operations the derived tier's handlers use. Preserve the semantic
+      graph as authority.
 - [ ] Complete one Nupp frame/entry/recovery convention across interpreter,
-      calls and later compiled tiers. Current entry installs context, frame,
+      calls and compiled tiers. Current entry installs context, frame,
       dispatch/import state and arena spill base in the reserved roles.
 
-Exit: the standalone core executes all required language/runtime capabilities
-through graph→MIR→owned code. No CLIF identity or Cranelift comparison gate.
+Exit: the handlers the derived tier's first subset needs execute through
+graph→MIR→owned code.
 
 #### E1: ARM64 encoding and execution
 
@@ -290,36 +292,34 @@ through graph→MIR→owned code. No CLIF identity or Cranelift comparison gate.
 - [x] Write linear scan, edge moves and the allocation checker. Spill slots are
       frame slots in the arena-backed frame, sized per compiled frame. All eight
       frozen corpora pass, including irreducible allocation and paired results.
-- [x] Write ARM64 selection for the54 scalar machine IR operations, including
+- [x] Write ARM64 selection for the 54 scalar machine IR operations, including
       direct/closed-target indirect calls and tail calls, with arena spill-base
-      transport. All54 have explicit native fixtures;42 numeric operations have
-      three-way coverage. General unknown indirect extents still refuse.
+      transport. All 54 have explicit native fixtures; 42 numeric operations
+      have three-way coverage. General unknown indirect extents still refuse.
 - [x] Do the ARM64 machine-level work: immediate/producer selection,
       rematerialization, RPO layout, compare/branch fusion, empty-target bypass,
-      paired copies and constant sequences. Composed proof passes16,036 native
-      and552 Cranelift executions; retained ARM64 code reaches
-      2,200/2,200 after parallel-call transport.
+      paired copies and constant sequences. The composed proof passes 16,036
+      native executions.
 - [x] Load results into executable memory through the bridge. Scalar/control
       tests and the full 105-export runtime provider execute on owned ARM64.
 
 Exit: per-operation tests and random program tests pass against the
-interpreter. Record per-instruction work/projection inputs and host diagnostics;
-the final compile-speed verdict waits for typed native-shape execution.
+interpreter.
 
 #### E2: Standalone interpreter correctness
 
 - [x] Execute first checked integer programs and bounded control flow with
       normal/forced spills, work/cancellation failures, C ABI and arena guards.
-- [ ] Carry every required handler and Nupp service into the standalone core;
-      execute the six workloads, generated reference subset comparisons, full
-      suite/stress, platforms and compiler in the runtime plan's ladder order.
 
-The backend is selected. Historical comparison receipts remain archived;
-there is no decision gate or linked-Rust-runtime acceptance to complete.
+The rest of the standalone-core ladder is carried by generated C. Owned-code
+execution of further handlers is pulled in by E0 and E5 as the derived tier
+needs them.
 
 #### Deferred compiler performance work
 
-- [ ] Lower remaining64-bit multiply, shifts, division/remainder, negation and
+These shorten compile latency and bring the allocator back toward its budget.
+
+- [ ] Lower remaining 64-bit multiply, shifts, division/remainder, negation and
       bitwise not directly through shared Nupp semantics and existing machine
       operations. Preserve exact numeric/error/evaluation and cold-bootstrap
       contracts; avoid another interpreter implementation.
@@ -339,63 +339,61 @@ there is no decision gate or linked-Rust-runtime acceptance to complete.
       handlers. Adopt them only where they measure faster than the current
       single-pass liveness.
 
-SIMD performance work belongs to runtime string handling, the lexer and the
-collector, separately from this scalar backend work. Existing promised SIMD
-opcode/backend coverage remains its own later matrix, not an S0 prerequisite.
-
-#### E3: AOT runtime object on macOS ARM64
-
-- [ ] Write the Mach-O writer: sections, symbols, and relocations for helper
-      calls and data.
-- [ ] Build `runtime.o` with the owned backend and link the installed compiler
-      with it.
-
-Exit: cold bootstrap and the three-stage fixpoint pass on a compiler whose
-runtime was built without Cranelift.
-
-#### E4: x86-64
-
-- [ ] Write the x86-64 target, encoders with golden data, and selection,
-      including its machine-level work.
-- [ ] Add SysV and Win64 boundaries, including Win64 shadow space and its saved
-      vector registers. Native stack frames exist only at these boundaries.
-- [ ] Write the ELF and COFF writers.
-
-Exit: E1 to E3's tests pass under Rosetta and on the Linux and Windows CI legs.
-
 #### E5: Compiled tiers on the owned backend
 
-- [ ] Point the runtime plan's derived baseline and optimizing tiers at machine IR directly.
+- [ ] Point the derived baseline tier at machine IR directly, then the
+      optimizing tier once the baseline pays for itself.
 - [ ] Add exits with recovery maps in register locations and a generic exit stub
       that resumes in the instruction's handler.
 - [ ] Add patch sites of fixed length, with alignment and cache flushing, for
       inline caches and call targets.
+- [ ] Write a Linux perf map for compiled code.
 
-Exit: the derived tiers' differential and recovery tests pass. After the flip, measure
-compile latency and runtime behavior against the product goals and LuaJIT
-comparison in the runtime plan; these do not block pre-flip correctness.
+Exit: the derived tiers' differential and recovery tests pass on ARM64, with
+compile latency and run time reported against the interpreter and generated C.
+
+#### E4: x86-64
+
+- [ ] Write the x86-64 target, encoders with golden data, and selection for
+      the operations the compiled tiers use, including its machine-level work.
+- [ ] Add SysV and Win64 C boundaries, including Win64 shadow space and its
+      saved vector registers. Native stack frames exist only at these
+      boundaries.
+
+Exit: E1 and E5's tests pass under Rosetta and on the Linux and Windows CI
+legs.
 
 #### E6: SIMD
 
-- [ ] Select and test NEON and SSE/AVX for the vector family in the machine backend.
+- [ ] Select and test NEON and SSE/AVX for the vector family, once a compiled
+      tier emits vector operations.
 
-Exit: the SIMD correctness matrix passes on both target architectures. Paired
-kernel timings belong to the performance phase.
+Exit: the SIMD correctness matrix passes on both target architectures.
 
 ### Measurement
 
-Before the flip, record a few nongating smoke timings at each runnable core
-milestone. After the flip, use paired interleaved product runs with serialized
-builds/timing and the runtime plan's practical margins. Report compile time,
-emission time, memory and runtime separately. Cranelift comparisons are stopped.
+Report, per workload:
+
+- Compile latency per function and per machine instruction, split by pass.
+- Run time on the interpreter, on the compiled tier, and as generated C. The
+  tier should sit well clear of the interpreter. Generated C is the ceiling.
+- Total time including compilation, which decides whether a tier pays.
+- Comparison with LuaJIT where the runtime plan names a workload.
+
+Use paired, interleaved runs with serialized builds and the runtime plan's
+practical margins.
 
 ### Risks
 
-- **Missing machine patterns can add instructions.** After the flip, profile
-  hot handlers and inspect owned output before choosing a tuning change.
-- **Linear scan without splitting may spill too much in large handlers.** The
-  performance phase measures it. The possible remedy is splitting at uses
-  within the allocator's budget.
+- **The derived tier may not pay.** If the baseline tier's run-time win does
+  not cover its compile cost on product workloads, E5 stops and the backend
+  stays at its current size. Decision 8 is there so this is learned before
+  E4 and E6 are built.
+- **Missing machine patterns can add instructions.** Profile hot compiled code
+  and inspect owned output before choosing a tuning change.
+- **Linear scan without splitting may spill too much in large handlers.**
+  Measure it. The possible remedy is splitting at uses within the allocator's
+  budget.
 - **x86-64 encoding is where the size goes.** Variable-length forms, REX and VEX
   prefixes. Keep the form list driven by selection's needs, and add AVX only in
   E6.
@@ -405,8 +403,8 @@ emission time, memory and runtime separately. Cranelift comparisons are stopped.
 - **Frames off the native stack cost memory traffic at calls and can cost
   return prediction.** LuaJIT shows the remedy: its Lua stack is heap memory,
   but traces inline calls and write slots back only at exits, and its spills go
-  to the native stack. Nupp's equivalent, settled in E5 with the runtime plan's frame
-  promotion: the arena frame is the logical frame, and compiled code
+  to the native stack. Nupp's equivalent, settled in E5 with the runtime plan's
+  frame promotion: the arena frame is the logical frame, and compiled code
   materializes it only at exits, observable safepoints and suspension. Calls
   between compiled functions use native call and return so returns stay
   predicted, pass arguments in registers, and only bump the frame pointer.
@@ -419,4 +417,5 @@ emission time, memory and runtime separately. Cranelift comparisons are stopped.
 
 ## Implementation
 
-This spec provides design or historical context. Its implementation work is tracked in the owning spec.
+This spec provides design context. Its implementation work is tracked in the
+[derived native tier](../derived-native-tier.md#tasks).
