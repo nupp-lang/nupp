@@ -102,7 +102,7 @@ jobs:
   # minute added to every path through the graph.
   # A Windows PR that spends more than 28 minutes building the compiler
   # runs the smoke matrix. Its worst-case execution budget is 4 minutes for
-  # classification, 45 for the build, 1 for the handoff, 7 for the checks
+  # classification, 52 split between compiler and tests, 1 for the handoff
   # and 3 for the verdict. The full test matrix runs on trunk and on dispatch.
   # GitHub controls the time spent waiting for a hosted runner.
   classify:
@@ -467,7 +467,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 45 || 90 }}
     outputs:
-      smoke: ${{ steps.windows-budget.outputs.smoke }}
+      smoke-timeout: ${{ steps.windows-budget.outputs.smoke-timeout }}
     steps:
       - name: Start the Windows build clock
         id: windows-clock
@@ -490,8 +490,12 @@ jobs:
         run: |
           elapsed=$(($(date +%s) - START))
           if [ "$elapsed" -gt 1680 ] || [ "$NUPP_CI_COLD_WINDOWS" = true ]; then
-            echo "smoke=true" >> "$GITHUB_OUTPUT"
-            echo "Windows compiler setup took ${elapsed}s. This PR runs Windows preflight, bridge, reload and packaging checks. The full matrix runs on the trunk." >> "$GITHUB_STEP_SUMMARY"
+            remaining=$((52 - (elapsed + 59) / 60))
+            if [ "$remaining" -gt 22 ]; then
+              remaining=22
+            fi
+            echo "smoke-timeout=$remaining" >> "$GITHUB_OUTPUT"
+            echo "Windows compiler setup took ${elapsed}s. This PR has ${remaining} minutes for Windows preflight, bridge, reload and packaging checks. The full matrix runs on the trunk." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   # The full matrix builds the manifest's test executable once per platform
@@ -1034,11 +1038,11 @@ jobs:
     needs: [classify, build-windows, runner-windows]
     if: needs.classify.outputs.windows-integration == 'true'
     runs-on: windows-2022
-    timeout-minutes: ${{ needs.build-windows.outputs.smoke == 'true' && 7 || (needs.classify.outputs.pr-profile == 'true' && 22 || matrix.timeout) }}
+    timeout-minutes: ${{ needs.build-windows.outputs.smoke-timeout != '' && fromJSON(needs.build-windows.outputs.smoke-timeout) || (needs.classify.outputs.pr-profile == 'true' && 22 || matrix.timeout) }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.build-windows.outputs.smoke == 'true' && needs.classify.outputs.windows-smoke || needs.classify.outputs.windows-legs) }}
+        include: ${{ fromJSON(needs.build-windows.outputs.smoke-timeout != '' && needs.classify.outputs.windows-smoke || needs.classify.outputs.windows-legs) }}
     steps: *leg-steps
 
   # Byte-identical self-hosting, which is about the compiler's own sources and
@@ -1146,7 +1150,7 @@ jobs:
     needs: [classify, build-windows]
     if: needs.classify.outputs.gpu-windows == 'true'
     runs-on: windows-2022
-    timeout-minutes: ${{ needs.build-windows.outputs.smoke == 'true' && 8 || (needs.classify.outputs.pr-profile == 'true' && 23 || 240) }}
+    timeout-minutes: ${{ needs.build-windows.outputs.smoke-timeout != '' && fromJSON(needs.build-windows.outputs.smoke-timeout) || (needs.classify.outputs.pr-profile == 'true' && 23 || 240) }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5

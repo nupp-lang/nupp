@@ -40,7 +40,7 @@ runs:
         key="$prefix$CORE_INPUTS"
         if [ "$RUNNER_OS" = Windows ] && [ "${NUPP_CI_COLD_WINDOWS:-}" = true ]; then
           mode=cold
-          key="$key-cold-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          key="$key-cold-$GITHUB_RUN_ID"
         fi
         echo "mode=$mode" >> "$GITHUB_OUTPUT"
         echo "corecli=$key" >> "$GITHUB_OUTPUT"

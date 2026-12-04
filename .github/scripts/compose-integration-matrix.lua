@@ -272,10 +272,11 @@ if invokedDirectly then
                     {
                         kind = "lane",
                         title = "native preflight",
-                        select = "--group=windows-preflight",
-                        shards = 3,
+                        select = "--group=windows-preflight --exclude=runnertest",
+                        shards = 2,
                         jobs = 2
                     },
+                    {kind = "lane", title = "runner smoke", select = "--case-shards=runnertest", shards = 4, jobs = 2},
                     {
                         kind = "lane",
                         title = "reload smoke",
