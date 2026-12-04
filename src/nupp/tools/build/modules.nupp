@@ -685,6 +685,7 @@ local function copyModuleRecord(record)
         sourcePath = record.sourcePath,
         sourceHash = record.sourceHash,
         interfaceHash = record.interfaceHash,
+        checkInterfaces = record.checkInterfaces,
         artifactHash = record.artifactHash,
         dependencies = dependencies,
         runtimeModules = runtimeModules,
@@ -1919,6 +1920,28 @@ local function buildModules(root: string, outDir: string, config: Config, target
     --- than one being missed.
     processQueue()
 
+    -- Staged compiler dependencies used only for checking have no output
+    -- record. Keep what their readers actually saw, including diagnostics.
+    local stagedInterfaces: {[string]: string} = {}
+
+    local function stagedInterface(name: string, path: string): string
+        local saved = stagedInterfaces[name]
+        if saved == nil then
+            local checked = inc.checkFile(path)
+            saved = contentDigest(
+                stable({
+                    path,
+                    sourceContentHash(path),
+                    modules.interfaceHash(checked.moduleType, checked.exports, nil, contentDigest),
+                    checked.diags,
+                })
+            )
+            stagedInterfaces[name] = saved
+        end
+
+        return saved
+    end
+
     local invalidated = true
     while invalidated do
         invalidated = false
@@ -1934,7 +1957,12 @@ local function buildModules(root: string, outDir: string, config: Config, target
                     if depPath and not (parallelChecked[name] and not parallelChecked[depName]) then
                         local current = records[depName]
                         local previous = oldState.modules[depName]
-                        if not current or not previous or current.interfaceHash ~= previous.interfaceHash then
+                        if not current and packagedCheckSources[depName] then
+                            if (record.checkInterfaces or {})[depName] ~= stagedInterface(depName, depPath) then
+                                dependencyChanged = true
+                                break
+                            end
+                        elseif not current or not previous or current.interfaceHash ~= previous.interfaceHash then
                             dependencyChanged = true
                             break
                         end
@@ -1982,6 +2010,20 @@ local function buildModules(root: string, outDir: string, config: Config, target
     -- depends on the family's, directly or not, and mentions one of its names. The
     -- verdict is kept under those callers' sources, so an unchanged project lowers
     -- nothing again, and only an edit among them checks the rest to collect calls.
+    for _, name in ipairs(order) do
+        if not reused[name] and not carriedRuntime[name] then
+            local record = records[name]
+            for _, depName in ipairs(record.dependencies or {}) do
+                if not records[depName] and packagedCheckSources[depName] then
+                    local path = inc.modulePath(depName)
+                    if path ~= nil then
+                        record.checkInterfaces = record.checkInterfaces or {}
+                        record.checkInterfaces[depName] = stagedInterface(depName, path)
+                    end
+                end
+            end
+        end
+    end
     -- Counted here rather than where reuse is decided, because a module reused early
     -- can be invalidated by a dependency later and recompiled; only once the loop above
     -- settles is `reused` the answer. A check counts the same way a build does, which

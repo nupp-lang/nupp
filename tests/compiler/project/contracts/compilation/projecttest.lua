@@ -179,6 +179,24 @@ return {
     remove(dir)
 end
 
+function M.warmBuildReusesReadersOfCheckOnlyRuntimeModules()
+    local dir = tempProject({
+        ["nupp.lua"] = [[return {include = {"src"}}]],
+        ["src/main.nupp"] = [[
+local file = io.open("data.txt", "rb")
+if file then file:close() end
+return true
+]],
+    })
+    local cold, warm = {}, {}
+    testAssert.eq(project.build(dir, {stats = cold}), 0)
+    testAssert.eq(project.build(dir, {stats = warm}), 0)
+    assert(cold.checkedModules > 1, "io.open brings in the file runtime")
+    testAssert.eq(warm.checkedModules, 0, "check-only runtime imports can be reused")
+    testAssert.eq(warm.reusedModules, cold.checkedModules)
+    remove(dir)
+end
+
 function M.moduleBuildCacheUsesDependencyInterfaces()
     local depV1 = table.concat(
         {"local function answer(): number", "   return 1", "end", "return { answer = answer }",},

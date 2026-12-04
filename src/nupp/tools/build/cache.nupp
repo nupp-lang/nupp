@@ -41,6 +41,7 @@ export type ModuleRecord = {
     sourcePath: string?,
     sourceHash: string?,
     interfaceHash: string?,
+    checkInterfaces: {[string]: string}?,
     artifactHash: string?,
     specializationHash: string?,
     dependencies: {string}?,
