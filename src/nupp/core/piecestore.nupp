@@ -262,6 +262,14 @@ local function storeOf(root: string, made: string, p: any, observed: any?): any
         return contentDigest(made .. "\0project/1\0" .. digest) .. ".bin"
     end
 
+    function store.programKey(digest: string): string
+        return contentDigest(made .. "\0project-bundle/1\0" .. digest) .. ".bin"
+    end
+
+    function store.program(key: string): any
+        return unsealed(key, sharedcache.get(sharedcache.directory(kind), key))
+    end
+
     -- The key of a piece whose checked inputs are already known.
     function store.keyFor(module: any, source: string, reads: string?, deps: {any}?, externals: {any}?): string
         local parts = {program, module.name, module.path, source}

@@ -210,7 +210,45 @@ export function projectBundle(
     rocks: {[string]: string}?
 ): string
     if os.getenv("NUPP_CORE_CATALOG") == "1" then
-        return catalogBytes(guestbuild.projectGuest(entry, path, inc, embedded, inspect, rocks, true), 1048576)
+        local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
+        local okay, cache = pcall(function(): any
+            return require(
+                "nupp.core.projectbundlecache"
+            ).open(root, entry, path, inc, guestbuild.checkedProject(root), embedded, rocks)
+        end)
+        if not okay then
+            if os.getenv("NUPP_GUEST_PROGRESS") == "1" then
+                io.stderr:write("project bundle: cache unavailable: ", tostring(cache), "\n")
+            end
+            cache = nil
+        end
+        if cache ~= nil then
+            local found, record = pcall(cache.restore)
+            if found and record ~= nil then
+                if inspect ~= nil then
+                    inspect(record.modules, record.entry)
+                end
+                if os.getenv("NUPP_GUEST_PROGRESS") == "1" then
+                    io.stderr:write("project bundle: reused checked program; 0 modules lowered\n")
+                end
+                return record.bytes
+            end
+        end
+        local carried, actualEntry = nil, nil
+
+        local function observe(modules: {any}, name: string): nil
+            if inspect ~= nil then
+                inspect(modules, name)
+            end
+            carried, actualEntry = modules, name
+        end
+
+        local bytes = catalogBytes(guestbuild.projectGuest(entry, path, inc, embedded, observe, rocks, true), 1048576)
+        if cache ~= nil and carried ~= nil then
+            pcall(cache.save, bytes, carried, actualEntry)
+        end
+        return bytes
     end
+
     return bundleBytes(guestbuild.projectGuest(entry, path, inc, embedded, inspect, rocks), 1048576)
 end

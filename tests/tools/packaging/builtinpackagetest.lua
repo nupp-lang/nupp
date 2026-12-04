@@ -103,6 +103,47 @@ local function fixture()
     return path
 end
 
+function M.identicalProjectsReuseTheProgramBeforeLowering()
+    local why = closure.unavailable()
+    if why then
+        return require("assert").suite.skip(why)
+    end
+    local dir = scratch()
+
+    local function build(copy, options)
+        local command = "cd " .. quote(
+            dir .. "/" .. copy
+        ) .. " && env NUPP_GUEST_PROGRESS=1 NUPP_CACHE_HOME=" .. quote(
+            dir .. "/cache"
+        ) .. " " .. (options or "") .. " " .. quote(ROOT .. "/bin/nupp") .. " build --json > report.json 2> progress"
+        local output, ok = capture(command)
+        local progress = read(dir .. "/" .. copy .. "/progress") or output
+        assert(ok, progress)
+        local report = json.decode(assert(read(dir .. "/" .. copy .. "/report.json")))
+        local generationDir = generation(dir .. "/" .. copy, report)
+
+        return assert(read(generationDir .. "/" .. report.artifact:match("([^/]+)$") .. ".bundle")), progress
+    end
+
+    local ok, err = pcall(function()
+        local _, made = capture("mkdir -p " .. quote(dir .. "/cache"))
+        assert(made)
+        for _, copy in ipairs({"one", "two"}) do
+            local _, copied = capture("cp -R " .. quote(FIXTURES .. "/hello") .. " " .. quote(dir .. "/" .. copy))
+            assert(copied)
+        end
+        local first = build("one")
+        local again, progress = build("two")
+        assert(again == first and progress:find("0 modules lowered", 1, true), progress)
+        write(dir .. "/two/src/main.nupp", 'print("different")\n')
+        local changed, rebuild = build("two")
+        assert(changed ~= first and not rebuild:find("0 modules lowered", 1, true), rebuild)
+        assert(build("two", "NUPP_GUEST_PIECE_STORE=0") == changed)
+    end)
+    capture("rm -rf " .. quote(dir))
+    assert(ok, err)
+end
+
 function M.aBundleThatBindsTheLibraryStagesItWithItsNotices()
     local why = closure.unavailable()
     if why then

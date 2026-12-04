@@ -1,0 +1,212 @@
+module nupp.core.projectbundlecache
+
+local fs = require("nupp.compiler.fs")
+local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)
+local stable = require("nupp.compiler.stable")
+local builds = require("nupp.tools.build.testbuild")
+
+-- Snapshot both module search spaces, including files previously absent or
+-- shadowed. Keep paths outside the project distinct. The lengths of physical
+-- source paths count toward the program's admission budget.
+export function open(
+    root: string,
+    entry: string,
+    path: string,
+    inc: any,
+    library: any,
+    embedded: string?,
+    rocks: any
+): any
+    local store = require("nupp.core.piecestore").project(root)
+    if store == nil or os.getenv("NUPP_GUEST_PIECES") == "compare" then
+        return nil
+    end
+    local environment = builds.environment()
+    if environment == nil then
+        return nil
+    end
+    local base = fs.absolute(inc.env.rootDir)
+
+    local function portable(file: string): string
+        if file:sub(1, #base + 1) == base .. "/" then
+            return "<root>" .. file:sub(#base + 1)
+        end
+        return file
+    end
+
+    local files: {[string]: string} = {}
+
+    local function add(file: string, text: string?): nil
+        files[portable(fs.absolute(file))] = text ~= nil and "file:" .. digest(text) or "absent"
+    end
+
+    local function sources(project: any): nil
+        local projectRoot = fs.absolute(project.env.rootDir)
+        local config = project.env.config
+        local target = config._target or config.build or {}
+        local output = fs.absolute(fs.join(projectRoot, target.outDir or "build"))
+
+        local function skip(name: string, directory: string): boolean
+            return name:sub(1, 1) == "." or fs.absolute(directory) == output
+        end
+
+        local function tree(directory: string, declarations: boolean): nil
+            for _, file in ipairs(fs.listFiles(directory, skip)) do
+                local key = portable(fs.absolute(file))
+                if files[key] == nil and (declarations or file:match("%.nupp$") or file:match("%.lua$")) then
+                    add(file, (fs.readFile(file)))
+                end
+            end
+        end
+
+        for _, directory in ipairs(project.env.roots or {}) do
+            tree(directory, false)
+        end
+        for _, directories in ipairs({
+            project.env.typeRoots or {},
+            project.env.ambientTypeRoots or {},
+            project.env.runtimeSourceRoots or {},
+            {project.env.vmDeclarations}
+        }) do
+            for _, directory in ipairs(directories) do
+                tree(directory, true)
+            end
+        end
+    end
+
+    sources(inc)
+    sources(library)
+    local runtime = assert(os.getenv("NUPP_CORE_RUNTIME"))
+    local layout = fs.join(fs.dirname(runtime), "catalog-facts")
+    if not fs.exists(layout) then
+        return nil
+    end
+    add(layout, (fs.readFile(layout)))
+    add(path, inc.fileText(path))
+    if embedded ~= nil then
+        add(embedded, inc.fileText(embedded))
+    end
+    local rockPaths = {}
+    for name, file in pairs(rocks or {}) do
+        rockPaths[name] = portable(file)
+        add(file, (fs.readFile(file)))
+    end
+    -- Use the exact configuration and native bindings. Only the working
+    -- directory in the shell environment is incidental to a copied project.
+    local variables: {string} = {}
+    for item in environment:gmatch("([^%z]+)") do
+        if not item:match("^NUPP_BUILTIN_FIXTURE=") then
+            variables[#variables + 1] = item == "PWD=" .. base and "PWD=<root>" or item
+        end
+    end
+
+    local function bindings(project: any): any
+        return project.env.config._nativeLibraryBindings or {}
+    end
+
+    local config = {}
+    for name, setting in pairs(inc.env.config) do
+        -- The closure validator applies the current exclusions even on a hit.
+        if name ~= "_without" then
+            config[name] = setting
+        end
+    end
+    local key = store.programKey(
+        digest(
+            stable({
+                entry,
+                portable(path),
+                #base,
+                root,
+                table.concat(variables, "\0"),
+                config,
+                library.env.config,
+                rockPaths,
+                files,
+            })
+        )
+    )
+
+    -- File queries also see headers, derived inputs and absent paths outside
+    -- the indexed trees. Validate those exact observations on every hit.
+    local function observations(): any
+        local observed = {}
+        for _, project in ipairs({inc, library}) do
+            for _, query in ipairs({"externalFile", "fileText"}) do
+                for file in pairs(project.q.memo[query] or {}) do
+                    local named = portable(fs.absolute(file))
+                    local text = project.q:get(query, file)
+                    local value = text ~= nil and "file:" .. digest(text) or "absent"
+                    if files[named] ~= nil and files[named] ~= value
+                        or observed[named] ~= nil and observed[named] ~= value
+                    then
+                        return nil
+                    end
+                    if files[named] == nil then
+                        observed[named] = value
+                    end
+                end
+            end
+        end
+
+        return observed
+    end
+
+    local function valid(record: any): boolean
+        if type(record) ~= "table"
+            or type(record.bytes) ~= "string"
+            or type(record.modules) ~= "table"
+            or type(record.inputs) ~= "table"
+            or type(record.bindings) ~= "table"
+            or record.entry ~= entry
+        then
+            return false
+        end
+        for index, project in ipairs({inc, library}) do
+            for name, value in pairs(record.bindings[index]) do
+                if stable(bindings(project)[name]) ~= value then
+                    return false
+                end
+            end
+        end
+        for file, value in pairs(record.inputs) do
+            local text = fs.readFile(builds.located(file, base))
+            if (text ~= nil and "file:" .. digest(text) or "absent") ~= value then
+                return false
+            end
+        end
+
+        return true
+    end
+
+    return {
+        restore = function(): any
+            local record = store.program(key)
+            if valid(record) then
+                record.modules = builds.located(record.modules, base)
+                return record
+            end
+
+            return nil
+        end,
+        save = function(bytes: string, modules: {any}, actualEntry: string): nil
+            local inputs = observations()
+            if inputs ~= nil and actualEntry == entry and not bytes:find(base, 1, true) then
+                local resolved = {}
+                for index, project in ipairs({inc, library}) do
+                    resolved[index] = {}
+                    for name, binding in pairs(bindings(project)) do
+                        resolved[index][name] = stable(binding)
+                    end
+                end
+                store.keep(key, {
+                    bytes = bytes,
+                    modules = builds.portable(modules, base),
+                    inputs = inputs,
+                    bindings = resolved,
+                    entry = entry
+                })
+            end
+        end,
+    }
+end

@@ -1199,7 +1199,7 @@ local function opensslName(directory: string?, base: string): string
     return base
 end
 
-local function checkedProject(root: string): any
+export function checkedProject(root: string): any
     if sharedProject == nil then
         local openssl = os.getenv("NUPP_CRYPTO_LIBRARY") == nil and opensslLibraries(root) or nil
         local opensslSearch: {string}? = openssl ~= nil and {openssl as string} or nil

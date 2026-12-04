@@ -131,6 +131,31 @@ function reuse.located(record: any, root: string): any
     end)
 end
 
+-- The process settings that may affect a compilation.
+function reuse.environment(): string?
+    local pipe = io.popen("env -0", "r")
+    if not pipe then
+        return nil
+    end
+    local environment = pipe:read("*a") or ""
+    local closed = pipe:close()
+    if not closed or not environment:find("\0", 1, true) then
+        return nil
+    end
+    local values = {}
+    for item in environment:gmatch("([^%z]+)") do
+        -- Transport cannot affect source compilation; native drivers still
+        -- validate their inputs.
+        local name = item:match("^([^=]+)=")
+        if not (name and transport(name)) then
+            values[#values + 1] = item
+        end
+    end
+    table.sort(values)
+
+    return table.concat(values, "\0")
+end
+
 -- This is a completed test build, above the module cache. Dependency resolution
 -- and generators still run before lookup; native providers and the host are
 -- refreshed before accepting a hit. Unknown input surfaces use the normal build.
@@ -158,25 +183,10 @@ function reuse.input(
             return nil
         end
     end
-    local pipe = io.popen("env -0", "r")
-    if not pipe then
+    local environment = reuse.environment()
+    if environment == nil then
         return nil
     end
-    local environment = pipe:read("*a") or ""
-    local closed = pipe:close()
-    if not closed or not environment:find("\0", 1, true) then
-        return nil
-    end
-    local values = {}
-    for item in environment:gmatch("([^%z]+)") do
-        -- Transport cannot affect source compilation; native drivers still
-        -- validate their inputs.
-        local name = item:match("^([^=]+)=")
-        if not (name and transport(name)) then
-            values[#values + 1] = item
-        end
-    end
-    table.sort(values)
     local absoluteRoot = fs.absolute(root)
 
     local function portable(text: string): string
@@ -199,7 +209,7 @@ function reuse.input(
         stable(state.dependencies),
         stable(state.generators),
         buildLibraries.input(config._nativeLibraryBindings or {}, state.nativeLibraries or {}, digest, portable),
-        table.concat(values, "\0"),
+        environment,
         tostring(jit and jit.os),
         tostring(jit and jit.arch)
     }
