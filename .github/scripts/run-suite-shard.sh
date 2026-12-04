@@ -50,14 +50,14 @@ mine=$({
     printf '%s\n' "$recorded" | sed 's/^/time /'
     printf '%s\n' "$listed" | sed 's/^/suite /'
 } | awk -v n="$shards" -v k="$shard" '
-    $1 == "time" && NF == 3 { known[$2] = $3; next }
+    $1 == "time" && NF == 3 && $3 + 0 > 0 { known[$2] = $3; next }
     $1 == "suite" && NF == 2 { names[++count] = $2 }
     END {
         # The median of the suites listed here that have a record.
         m = 0
         for (i = 1; i <= count; i++) if (names[i] in known) values[++m] = known[names[i]]
         for (i = 2; i <= m; i++) { v = values[i]; for (j = i - 1; j >= 1 && values[j] > v; j--) values[j + 1] = values[j]; values[j + 1] = v }
-        median = m > 0 ? values[int((m + 1) / 2)] : 1
+        median = m > 0 ? values[int((m + 1) / 2)] : 1000
         for (i = 1; i <= count; i++) {
             weight[i] = names[i] in known ? known[names[i]] : median
             order[i] = i
@@ -77,7 +77,8 @@ mine=$({
             sum += weight[order[i]]
             if (best == k) print names[order[i]]
         }
-        printf "shard %d of %d: about %.0f of %.0f suite-seconds\n", k, n, load[k] / 1000, sum / 1000 > "/dev/stderr"
+        printf "shard %d of %d: about %.0f of %.0f suite-seconds (%d/%d suites measured)\n",
+            k, n, load[k] / 1000, sum / 1000, m, count > "/dev/stderr"
     }' | LC_ALL=C sort)
 count=$(printf '%s\n' "$mine" | grep -c . || true)
 echo "shard $shard of $shards: $count of $total suites"

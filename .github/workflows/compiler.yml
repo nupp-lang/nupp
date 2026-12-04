@@ -33,6 +33,10 @@ on:
         description: Run the full macOS lanes, not only its gates and native core
         type: boolean
         default: false
+      cold_pr:
+        description: Measure the Windows PR path with an empty compiler cache
+        type: boolean
+        default: false
   # The affected-surface classifier is deliberately conservative, but it is a
   # judgement all the same. Run the whole matrix nightly whatever changed, so a
   # gap in the classification is found by this backstop rather than by a user.
@@ -84,6 +88,13 @@ concurrency:
 # longer than that seven percent returns.
 env:
   NUPP_VM_AUTO_LINK: "0"
+  NUPP_CI_WINDOWS_SINGLE_STAGE: >-
+    ${{ (github.event_name == 'push'
+      && github.ref_type == 'branch' && github.ref_name != 'main'
+      && github.ref_name != github.event.repository.default_branch)
+      || github.event_name == 'pull_request'
+      || (github.event_name == 'workflow_dispatch' && inputs.cold_pr) }}
+  NUPP_CI_COLD_WINDOWS: ${{ github.event_name == 'workflow_dispatch' && inputs.cold_pr }}
 
 jobs:
   # Everything a run can decide before it provisions anything. This is the job
@@ -103,6 +114,7 @@ jobs:
       actions: read
     outputs:
       trunk-run: ${{ steps.changed.outputs.trunk-run }}
+      timing-snapshot: ${{ steps.timing-history.outputs.cache-matched-key != '' && github.run_attempt || '' }}
       docs-site: ${{ steps.classify.outputs.docs-site }}
       fast-checks: ${{ steps.classify.outputs.fast-checks }}
       linux-integration: ${{ steps.classify.outputs.linux-integration }}
@@ -325,7 +337,9 @@ jobs:
       # They are two files, so the only thing that keeps them agreeing is this
       # check, which runs before anything expensive is provisioned.
       - name: Validate selected-job aggregation
-        run: python3 .github/scripts/test-required-ci.py
+        run: |
+          python3 .github/scripts/test-required-ci.py
+          python3 .github/scripts/test-merge-suite-timings.py
 
       - name: Validate the workflow against the classifier
         run: luajit .github/scripts/validate-ci-coverage.lua
@@ -337,6 +351,7 @@ jobs:
           SELECTED_LINUX: ${{ steps.classify.outputs.linux-integration }}
           SELECTED_MACOS: ${{ steps.classify.outputs.macos-integration }}
           SELECTED_WINDOWS: ${{ steps.classify.outputs.windows-integration }}
+          SELECTED_WINDOWS_COMPILER: ${{ steps.classify.outputs.gpu-windows }}
           # The full macOS lanes: nightly, a dispatch asking for them, a pushed
           # commit saying `[ci macos]`, or a pull request labeled `ci:macos`.
           MACOS_FULL: >-
@@ -357,6 +372,23 @@ jobs:
             || steps.classify.outputs.proofs == 'true'
             || steps.classify.outputs.fixpoint == 'true' }}
         run: luajit .github/scripts/compose-integration-matrix.lua
+
+      - name: Restore merged suite history
+        id: timing-history
+        if: steps.matrix.outputs.linux-legs != '[]' || steps.matrix.outputs.windows-legs != '[]' || steps.matrix.outputs.macos-legs != '[]'
+        uses: actions/cache/restore@v4
+        with:
+          path: build/ci-timings
+          key: nupp-suite-history-v1-${{ github.run_id }}_${{ github.run_attempt }}
+          restore-keys: nupp-suite-history-v1-
+
+      - name: Publish the suite timing snapshot
+        if: steps.timing-history.outputs.cache-matched-key != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: suite-history-${{ github.run_attempt }}
+          path: build/ci-timings/*.json
+          retention-days: 2
 
       # Only on a cold cache, where this job has just built LuaJIT from source
       # and every job behind it is about to do the same. A build job saves the
@@ -454,24 +486,6 @@ jobs:
         with:
           save: "true"
 
-      # The runner archive can carry older timings. Restore history after it,
-      # then publish one snapshot so each shard deals from the same records.
-      - &restore-timing-history
-        name: Restore the recorded suite timings
-        uses: actions/cache/restore@v4
-        with:
-          path: build/test-runner/.nupp-test-times.json
-          key: nupp-test-times-${{ runner.os }}-history-${{ github.run_id }}
-          restore-keys: |
-            nupp-test-times-${{ runner.os }}-
-
-      - &share-timing-snapshot
-        name: Share the suite timing snapshot
-        uses: actions/cache/save@v4
-        with:
-          path: build/test-runner/.nupp-test-times.json
-          key: nupp-test-deal-${{ runner.os }}-${{ github.run_id }}
-
   runner-macos:
     name: Build the test runner / macOS arm64
     needs: [classify, build-macos]
@@ -491,9 +505,6 @@ jobs:
         uses: ./.github/actions/test-runner
         with:
           save: "true"
-
-      - *restore-timing-history
-      - *share-timing-snapshot
 
       # Every catalog slice selects the same normal, spill and lifecycle
       # kernels. Prime their content-keyed store once on a cold cache.
@@ -542,9 +553,6 @@ jobs:
         uses: ./.github/actions/test-runner
         with:
           save: "true"
-
-      - *restore-timing-history
-      - *share-timing-snapshot
 
   # Formatting and the checker: what a change can get wrong without running.
   # The suites that used to follow them here are legs of the Linux platform
@@ -660,10 +668,23 @@ jobs:
         uses: ./.github/actions/test-runner
 
       - name: Restore the suite timing snapshot
-        uses: actions/cache/restore@v4
+        if: needs.classify.outputs.timing-snapshot != ''
+        uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
-          path: build/test-runner/.nupp-test-times.json
-          key: nupp-test-deal-${{ runner.os }}-${{ github.run_id }}
+          name: suite-history-${{ needs.classify.outputs.timing-snapshot }}
+          path: build/ci-timings
+
+      - name: Use the common timing snapshot
+        shell: bash
+        run: |
+          mkdir -p build/test-runner
+          history="build/ci-timings/$RUNNER_OS-$RUNNER_ARCH.json"
+          if [ -f "$history" ]; then
+            cp "$history" build/test-runner/.nupp-test-times.json
+          else
+            rm -f build/test-runner/.nupp-test-times.json
+          fi
 
       # Where a dying Windows worker leaves what it was holding: the library
       # each native case built and its phase trace. Both are written by the
@@ -943,17 +964,22 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      # Saved whatever the suite concluded. A failing run still measured every
-      # suite that ran, and the next run's deal is better for having it than
-      # for relearning it from nothing. The runner job restores the newest of
-      # these for the next run's legs.
-      - name: Save the recorded suite timings
-        if: always() && matrix.kind != 'gates'
-        uses: actions/cache/save@v4
-        continue-on-error: true
+      - name: Record this shard's suite timings
+        if: ${{ !cancelled() && matrix.kind != 'core' }}
+        shell: bash
+        run: |
+          python .github/scripts/merge-suite-timings.py delta \
+            "build/ci-timings/$RUNNER_OS-$RUNNER_ARCH.json" \
+            build/test-runner/.nupp-test-times.json "build/timing-delta/$RUNNER_OS-$RUNNER_ARCH.json"
+
+      - name: Upload this shard's suite timings
+        if: ${{ !cancelled() && matrix.kind != 'core' }}
+        uses: actions/upload-artifact@v4
         with:
-          path: build/test-runner/.nupp-test-times.json
-          key: nupp-test-times-${{ runner.os }}-${{ matrix.id }}-${{ github.sha }}
+          name: suite-timings-${{ github.run_attempt }}-${{ matrix.id }}
+          path: build/timing-delta/*.json
+          if-no-files-found: ignore
+          retention-days: 2
 
   integration-macos:
     name: ${{ matrix.name }}
@@ -1081,7 +1107,7 @@ jobs:
 
   gpu-conformance-windows:
     name: GPU conformance / Windows DX12
-    needs: classify
+    needs: [classify, build-windows]
     if: needs.classify.outputs.gpu-windows == 'true'
     runs-on: windows-2022
     timeout-minutes: 240
@@ -1234,6 +1260,45 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           SELECTION: ${{ needs.classify.outputs.selection }}
         run: .github/scripts/require-selected-jobs.py
+
+      - name: Restore the latest suite history for this ref
+        id: latest-suite-history
+        if: ${{ !cancelled() && (needs.runner-linux.result == 'success' || needs.runner-macos.result == 'success' || needs.runner-windows.result == 'success') }}
+        uses: actions/cache/restore@v4
+        with:
+          path: build/ci-timings
+          key: nupp-suite-history-v1-${{ github.run_id }}_${{ github.run_attempt }}
+          restore-keys: nupp-suite-history-v1-
+
+      - name: Collect the suite timing snapshots
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: suite-*
+          path: build/timing-artifacts
+
+      - name: Merge the platform timing histories
+        id: merge-timings
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          compgen -G "build/timing-artifacts/suite-timings-*" >/dev/null || exit 0
+          mkdir -p build/ci-timings
+          baseline="build/timing-artifacts/suite-history-${{ needs.classify.outputs.timing-snapshot }}"
+          if [ "${{ steps.latest-suite-history.outputs.cache-matched-key }}" = "" ] && [ -d "$baseline" ]; then
+            cp "$baseline/"*.json build/ci-timings/
+          fi
+          python3 .github/scripts/merge-suite-timings.py merge build/ci-timings build/timing-artifacts
+          echo "merged=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save the merged suite history
+        if: ${{ !cancelled() && steps.merge-timings.outputs.merged == 'true' }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: build/ci-timings
+          key: nupp-suite-history-v1-${{ github.run_id }}_${{ github.run_attempt }}
 
       # One row per required run, so queue delay, execution time and the failed
       # step are answerable from retained data rather than from whichever run

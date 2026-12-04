@@ -62,7 +62,7 @@
     },
     "build-windows": {
       "platforms": ["windows"],
-      "selectedBy": "windows-integration",
+      "selectedBy": "windows-integration, gpu-windows",
       "steps": [
         {
           "name": "Build the compiler",

@@ -36,7 +36,22 @@ runs:
         prefix="$family${ImageVersion:-$RUNNER_NAME}-"
         echo "core-family=$family" >> "$GITHUB_OUTPUT"
         echo "core-prefix=$prefix" >> "$GITHUB_OUTPUT"
-        echo "corecli=$prefix$CORE_INPUTS" >> "$GITHUB_OUTPUT"
+        full="$prefix$CORE_INPUTS"
+        mode=full
+        key=$full
+        if [ "$RUNNER_OS" = Windows ] && [ "${NUPP_CI_WINDOWS_SINGLE_STAGE:-}" = true ]; then
+          mode=single
+          single_prefix="nupp-corecli-single-${prefix#nupp-corecli-v3-}"
+          key="$single_prefix$CORE_INPUTS"
+          if [ "${NUPP_CI_COLD_WINDOWS:-}" = true ]; then
+            mode=cold
+            key="$key-cold-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          fi
+          echo "single-prefix=$single_prefix" >> "$GITHUB_OUTPUT"
+        fi
+        echo "mode=$mode" >> "$GITHUB_OUTPUT"
+        echo "full=$full" >> "$GITHUB_OUTPUT"
+        echo "corecli=$key" >> "$GITHUB_OUTPUT"
         echo "runtime=$(sh scripts/stage0-runtime)" >> "$GITHUB_OUTPUT"
 
     - name: Install the Linux core SDK
@@ -71,23 +86,35 @@ runs:
           find "$libraries" -type d -name '*.lock' -prune -exec rm -rf {} +
         fi
 
+    # An exact full compiler also satisfies the PR job. A first-stage build
+    # has its own cache family so it cannot supply a trunk job's compiler.
+    - id: full
+      if: steps.keys.outputs.mode == 'single'
+      uses: actions/cache/restore@v4
+      with:
+        path: .nupp/core-cli
+        key: ${{ steps.keys.outputs.full }}
+
     - id: corecli
+      if: steps.full.outputs.cache-hit != 'true'
       uses: actions/cache/restore@v4
       with:
         path: .nupp/core-cli
         key: ${{ steps.keys.outputs.corecli }}
         restore-keys: |
-          ${{ steps.keys.outputs.core-prefix }}
-          ${{ steps.keys.outputs.core-family }}
+          ${{ steps.keys.outputs.mode == 'single' && steps.keys.outputs.single-prefix || '' }}
+          ${{ steps.keys.outputs.mode != 'cold' && steps.keys.outputs.core-prefix || '' }}
+          ${{ steps.keys.outputs.mode != 'cold' && steps.keys.outputs.core-family || '' }}
 
     # An exact generation needs no linker inputs. Only a build restores them.
     - id: pieces
-      if: steps.corecli.outputs.cache-hit != 'true'
+      if: steps.full.outputs.cache-hit != 'true' && steps.corecli.outputs.cache-hit != 'true' && steps.keys.outputs.mode != 'cold'
       uses: actions/cache/restore@v4
       with:
         path: .nupp-cache/compiler-build/pieces
         key: pieces-${{ steps.keys.outputs.corecli }}
         restore-keys: |
+          ${{ steps.keys.outputs.mode == 'single' && format('pieces-{0}', steps.keys.outputs.single-prefix) || '' }}
           pieces-${{ steps.keys.outputs.core-prefix }}
           pieces-${{ steps.keys.outputs.core-family }}
 
@@ -101,6 +128,8 @@ runs:
       shell: bash
       env:
         NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/compiler-build
+        NUPP_CORE_SECOND_STAGE: ${{ (steps.keys.outputs.mode == 'single' || steps.keys.outputs.mode == 'cold') && '0' || '1' }}
+        NUPP_CORE_BOOTSTRAP_SINGLE_STAGE: ${{ (steps.keys.outputs.mode == 'single' || steps.keys.outputs.mode == 'cold') && '1' || '' }}
       run: |
         mkdir -p .nupp-cache/compiler-build
         # Rebootstrap if the restored pair cannot execute on this host.
@@ -110,6 +139,9 @@ runs:
         fi
         # A previous runner's timestamps cannot establish that its sources match.
         rm -f .nupp/core-cli/stamp .nupp/core-cli/failed
+        if [ "$NUPP_CORE_BOOTSTRAP_SINGLE_STAGE" = 1 ]; then
+          echo "Windows PR validation uses one compiler stage. The full self-build runs on the trunk."
+        fi
         ./bin/nupp version
         if [ "${{ steps.keys.outputs.runtime }}" = core ]; then
           sh scripts/core-cli current
@@ -124,14 +156,14 @@ runs:
         include-hidden-files: true
         if-no-files-found: ignore
 
-    - if: inputs.save == 'true' && steps.corecli.outputs.cache-hit != 'true'
+    - if: inputs.save == 'true' && steps.full.outputs.cache-hit != 'true' && steps.corecli.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       continue-on-error: true
       with:
         path: .nupp/core-cli
         key: ${{ steps.keys.outputs.corecli }}
 
-    - if: inputs.save == 'true' && steps.corecli.outputs.cache-hit != 'true' && steps.pieces.outputs.cache-hit != 'true' && hashFiles('.nupp-cache/compiler-build/pieces/*.record') != ''
+    - if: inputs.save == 'true' && steps.full.outputs.cache-hit != 'true' && steps.corecli.outputs.cache-hit != 'true' && steps.pieces.outputs.cache-hit != 'true' && steps.keys.outputs.mode != 'cold' && hashFiles('.nupp-cache/compiler-build/pieces/*.record') != ''
       uses: actions/cache/save@v4
       continue-on-error: true
       with:

@@ -217,7 +217,7 @@ if invokedDirectly then
     local builds = {
         linux = selected.linux or os.getenv("SELECTED_LINUX_COMPILER") == "true",
         macos = selected.macos,
-        windows = selected.windows,
+        windows = selected.windows or os.getenv("SELECTED_WINDOWS_COMPILER") == "true",
     }
 
     local output = os.getenv("GITHUB_OUTPUT")

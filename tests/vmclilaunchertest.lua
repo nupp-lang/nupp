@@ -153,6 +153,14 @@ function M.aFreshX64CheckoutBuildsTwiceFromTheCoreSeed()
     remove(dir)
 end
 
+function M.aSingleStageCheckUsesTheCompilerBuiltFromTheCheckout()
+    local dir = coreTree()
+    local out = ran(dir, "check src", "NUPP_CORE_BOOTSTRAP_SINGLE_STAGE=1")
+    assert(out:find("CORE cg01 check src", 1, true) and out:find("exit=0", 1, true), out)
+    assert(readFile(dir .. "/corebuilds.log") == "seed\n")
+    remove(dir)
+end
+
 function M.aMissingCoreSeedDoesNotFallBackToTheVm()
     local dir = coreTree()
     assert(os.remove(dir .. "/seed/compiler.bundle"))

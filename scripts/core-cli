@@ -392,8 +392,7 @@ build_from_store() (
 )
 
 # Whether a build lowers the modules bundled into the image with the compiler
-# it builds: NUPP_CORE_SECOND_STAGE=1 asks for it, =0 refuses it, and CI,
-# where the image's correctness matters more than the build's time, has it.
+# it builds: NUPP_CORE_SECOND_STAGE=1 asks for it, =0 refuses it, and CI uses it by default.
 second_stage() {
     case "${NUPP_CORE_SECOND_STAGE:-}" in
         1) return 0 ;;
@@ -505,6 +504,10 @@ bootstrap() {
     stage=$(selected)
     pin=$(seed_pin) || die "the host's core seed digest is unavailable"
     remember_builder "$pin" "$stage"
+    if [ "${NUPP_CORE_BOOTSTRAP_SINGLE_STAGE:-}" = 1 ] && "$stage/runtime" --catalog-runtime > /dev/null 2>&1; then
+        note "using the first compiler stage built from the pinned seed"
+        return 0
+    fi
     note "building the core compiler again with itself, so these sources lower all it carries"
     if ! build_with "$stage/runtime" "$stage/compiler.bundle"; then
         tail -n 20 "$CLI/build.log" | sed 's/^/  /' >&2
