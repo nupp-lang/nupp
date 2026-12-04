@@ -96,7 +96,9 @@ export function open(
     local variables: {string} = {}
     for item in environment:gmatch("([^%z]+)") do
         if not item:match("^NUPP_BUILTIN_FIXTURE=") then
-            variables[#variables + 1] = item == "PWD=" .. base and "PWD=<root>" or item
+            local cwd = item:match("^PWD=(.+)$")
+            local here = cwd ~= nil and fs.canonical(fs.fromShell(cwd as string)) == fs.canonical(base)
+            variables[#variables + 1] = here and "PWD=<root>" or item
         end
     end
 
