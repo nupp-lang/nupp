@@ -101,8 +101,8 @@ jobs:
   # that must stay cheap: every other job waits on it, so a minute here is a
   # minute added to every path through the graph.
   # The default PR path has an execution budget of one hour. The longest
-  # allowance is 4 minutes for classification, 34 for the Windows build,
-  # 1 for its runner handoff, 18 for the parallel tests and 3 for the verdict.
+  # allowance is 4 minutes for classification, 30 for the Windows build,
+  # 1 for its runner handoff, 22 for the parallel tests and 3 for the verdict.
   # GitHub controls the time spent waiting for a hosted runner.
   classify:
     name: Classify the change
@@ -462,7 +462,7 @@ jobs:
     needs: classify
     if: needs.classify.outputs.build-windows == 'true'
     runs-on: windows-2022
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 34 || 90 }}
+    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 30 || 90 }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -1009,7 +1009,7 @@ jobs:
     needs: [classify, runner-windows]
     if: needs.classify.outputs.windows-integration == 'true'
     runs-on: windows-2022
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 18 || matrix.timeout }}
+    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 22 || matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
@@ -1121,7 +1121,7 @@ jobs:
     needs: [classify, build-windows]
     if: needs.classify.outputs.gpu-windows == 'true'
     runs-on: windows-2022
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 19 || 240 }}
+    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 23 || 240 }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5

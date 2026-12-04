@@ -145,7 +145,29 @@ composer.platforms = {
             -- A changed compiler took 37 minutes to build on this runner.
             -- The three lanes then took 102, 79 and 79 runner-minutes. Deal
             -- those suites across jobs targeting 15-18 minutes of work each.
-            lane("shared", GROUPED .. ",windows-preflight", 12, 32),
+            {
+                kind = "lane",
+                title = "shared",
+                select = "--lane=shared --exclude-group="
+                .. GROUPED
+                .. ",windows-preflight --exclude=serdedocumentcontracttest,serdebindingcontracttest",
+                shards = 12,
+                batch = 32
+            },
+            {
+                kind = "lane",
+                title = "serde document cases",
+                select = "--case-shards=serdedocumentcontracttest",
+                shards = 3,
+                jobs = 2
+            },
+            {
+                kind = "lane",
+                title = "serde binding cases",
+                select = "--case-shards=serdebindingcontracttest",
+                shards = 4,
+                jobs = 2
+            },
             {
                 kind = "lane",
                 title = "isolated",
