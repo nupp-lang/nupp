@@ -1,0 +1,6 @@
+module bytes.allocator
+
+local contract = require("bytes.internal.allocatorcontract")
+
+export type Block = contract.Block
+export type Allocator = contract.Allocator
