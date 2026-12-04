@@ -41,7 +41,7 @@ What owning the backend buys, beyond removing the dependency:
   every safepoint.
 - **Patchable code** for inline caches and call targets.
 - **No Rust in code generation,** which removes the Cranelift crates from the
-  Decision 2 inventory and moves Nupp closer to self-hosting.
+  Rust inventory and moves Nupp closer to self-hosting.
 
 What Nupp's design already removes from the usual cost of a backend:
 
@@ -50,8 +50,8 @@ What Nupp's design already removes from the usual cost of a backend:
   profilers, so it is optional and late.
 - **Legalization.** The operation set is chosen to be legal on both
   architectures. Narrow integers exist only as load and store widths.
-- **A native stack frame.** Frame stacks live in bump arenas over mapped pages
-  (Nupp VM in Nupp Decision 4; that plan is removed, and [Nupp native runtime](../../runtime/nupp-native-runtime/nupp-native-runtime.md#design) restates the rule), so the
+- **A native stack frame.** Frame stacks live in bump arenas over mapped pages,
+  so the
   active frame is contiguous, hot and outside the collected heap, and a spill
   there is a plain store with no barrier. The frame is every guest value's
   home, and by default the allocator adds spill slots for temporaries at the
@@ -95,12 +95,12 @@ golden tests are the starting point for E1 and E4, ported to Nupp. Its
 ### Decisions
 
 1. **One machine IR, below the semantic graph.** The Nupp graph stays the only
-   place for semantic optimization (native runtime Decision 5). The machine IR
+   place for semantic optimization. The machine IR
    is what the graph lowers to: typed virtual registers, blocks with arguments,
    explicit memory widths, calls with a named convention, tail calls, exits with
    recovery maps, and patch sites. Only the machine-level work below is done
    on it.
-2. **One machine IR boundary.** Both the core interpreter and the derived tiers (runtime W7) lower the
+2. **One machine IR boundary.** Both the core interpreter and the [derived tiers](../derived-native-tier.md) lower the
    shared semantic graph directly to machine IR. The owned backend is selected;
    there is no fallback backend or MIR-to-CLIF deliverable.
 3. **One register allocator.** Linear scan over SSA, in block order, with
@@ -452,4 +452,4 @@ This spec provides design or historical context. Its implementation work is trac
 - `plan-47bd4510eed9ebaa59` Add patch sites of fixed length, with alignment and cache flushing, for inline caches and call targets.
 - `plan-ad45c2cc5f4e236171` Select NEON and SSE/AVX for the vector family, and move `simd_jit.rs`'s remaining work onto machine IR.
 - `plan-59ed2f9d02c39fd481` Delete the CLIF printer, the Cranelift crates and `cranelift-reader`, and the Cranelift portions of `native_glue.rs`, `native_jit.rs`, `jit_glue.rs`, `jit.rs`, `simd_jit.rs` and `main.rs`.
-- `plan-aa4694103ff6fbbff7` Recount Decision 2's Rust lines and crates.
+- `plan-aa4694103ff6fbbff7` Recount the remaining Rust lines and crates.

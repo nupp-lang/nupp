@@ -34,7 +34,7 @@ threads sharing a green-thread heap.
 The Nupp reactor owns pending I/O, timers, waiters and completion ordering.
 The bridge supplies page/thread/platform primitives, not a second scheduler.
 Per-target implementations are chosen at build time. io/os/coroutine are the
-public surfaces from Decisions 9-13; new runtime services are written directly
+public surfaces; new runtime services are written directly
 for that model as the test ladder needs them.
 
 Snapshots serialize logical identities, code offsets, roots, arena contents and
@@ -58,8 +58,7 @@ resumers, cancellation at every park, randomized schedules, cleanup order,
 callback reentry, GC while parked, snapshot/restore, and failure atomicity.
 Smoke benchmarks report loop mistakes but never block correctness progress.
 
-Source of requirements: runtime Decisions 9-15, runtime contracts 6,
-allocation elimination A6, and snapshot/rewind resource policy.
+Source of requirements: runtime contracts 6, allocation elimination A6, and snapshot/rewind resource policy.
 
 ## Implementation
 

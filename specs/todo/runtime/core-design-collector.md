@@ -69,8 +69,7 @@ claiming heap correctness, run collect-at-every-allocation, cycles/weak tables,
 barrier mutation, cancellation roots, shared views, allocation failures,
 worker transfers, and bounded-retention tests. Smoke timings gate nothing.
 
-Source of requirements: runtime Decision 20 and W2, runtime contracts 4, allocation elimination
-A6-A7, and the existing Nupp heap/collector/weak/visitor modules.
+Source of requirements: runtime contracts 4, allocation elimination A6-A7, and the existing Nupp heap/collector/weak/visitor modules.
 
 ### Cell and closure heap gates
 

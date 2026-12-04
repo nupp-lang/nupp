@@ -48,7 +48,7 @@ origin `nupp.io.internal.bytes`, including freeze effects.
 - `tostring()` / `tostring(buf)` makes a string from `[read, len)`.
 - `reader()` reads from the buffer; `writer()` appends to it. A writer that
   clears first is `reset():writer()`.
-- Luau's typed reads and writes, `copy` and `fill` (Decision 11) stay as
+- Luau's typed reads and writes, `copy` and `fill` stay as
   methods. Serialization (`encode`/`decode`) moves to serde.
 
 **The no-copy rule:**
@@ -93,8 +93,8 @@ current provider before claiming the target no-copy model.
 
 ### Differences from Lua
 
-None. `string.buffer` is a LuaJIT extension, so its removal joins
-Decision 12's list of removed LuaJIT extensions. Long strings not being
+None. `string.buffer` is a LuaJIT extension, so it is removed with the
+other LuaJIT extensions. Long strings not being
 interned cannot be observed from Lua.
 
 ## Implementation

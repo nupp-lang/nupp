@@ -45,8 +45,7 @@ milestone uses raw windows and allocates no objects. Before enabling boxed
 values, test all tags, integer endpoints, signed zero, NaN canonicalization,
 exact mixed equality/ordering, and rejection of oversized addresses.
 
-Source of requirements: runtime contracts 1.1-1.3; runtime Decisions 13, 19
-and 21. No Rust compatibility export or generated mirror is required.
+Source of requirements: runtime contracts 1.1-1.3. No Rust compatibility export or generated mirror is required.
 
 ### Tagged allocation gate
 

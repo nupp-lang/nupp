@@ -98,7 +98,7 @@ constraints exist; [the associated types plan](associated-types-adoption.md#desi
 2. **The built-in kind lives in the core, not in a Lua metatable trick.** A
    metatable-only set cannot track its size: `__newindex` fires only when a key
    is added, so `s[k] = nil` notifies nothing and `#s` would count every time.
-   The core's table kinds (native runtime Decision 15) already include a packed
+   The core's table kinds already include a packed
    array part; a set kind keeps its element count in the table header, updated
    by the core's own insert and delete paths, and stores elements as ordinary
    hash keys, so membership is exactly as fast as a plain table. Storing a
@@ -156,7 +156,7 @@ constraints exist; [the associated types plan](associated-types-adoption.md#desi
 
 - **Collector.** The built-in kind is a table: its hash part gets card bitsets
   when large and old, and a frozen set is permanently old (generational
-  collector, native runtime Decision 20).
+  collector).
 - **Snapshots and workers.** The built-in kind is captured and transferred as a
   table with its kind; the count is recomputed or carried, never trusted from a
   foreign heap without checking. Record implementations follow record rules.

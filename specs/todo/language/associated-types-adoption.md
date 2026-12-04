@@ -8,7 +8,7 @@ category: Language
 ## Design
 
 Status: adoption proposal. The compiler already implements associated types and has checker and tooling coverage. Equality constraints and the conversions below are the proposed work. Related plans:
-[native runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) (Decisions 12, 18 and 21),
+[native runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design),
 [Set](nupp-set.md#design).
 
 ### Why this plan
@@ -81,7 +81,7 @@ it cannot claim to be both a `Source<Frame>` and a `Source<string>`.
      answers. No recursive or computed constraints.
    - **Cost:** erased, as associated types already are; no runtime test.
    - **Placement relative to protocol clauses:** `where` follows the return
-     type, after `yields(...)` and `resumes(...)` (native runtime Decision 17),
+     type, after `yields(...)` and `resumes(...)`,
      so the signature reads parameters, effects, results, constraints.
 3. **One iteration contract: `Iterable`, with `associated type Item`.**
    - Arrays `{T}` answer `Item = T`, sets answer their element type, typed
@@ -90,7 +90,7 @@ it cannot claim to be both a `Source<Frame>` and a `Source<string>`.
    - Library algorithms take `Iterable` (`take`, `map`, `filter`, `zip` with an
      equality constraint, `collect`), so they work on every iterable and infer
      their results.
-   - Generator fusion (native runtime Decision 21) works through these
+   - Generator fusion works through these
      algorithms: a chain of them over a visible generator still fuses into one
      loop, because projections resolve statically once the concrete type is
      known.
@@ -133,7 +133,7 @@ it cannot claim to be both a `Source<Frame>` and a `Source<string>`.
       typed generators and readers, and the first algorithms (`take`, `map`,
       `filter`, `zip`, `collect`), with inference tests that check result types
       at call sites with no annotations. Coordinate with the typed
-      `coroutine.wrap` work in native runtime W3.
+      `coroutine.wrap` work in the [native runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#tasks).
 - [ ] **AT3: library conversions.** `simd.Reducer`, then `serde`'s contracts,
       then the `events` review, each landing with before and after call sites
       in its receipt.

@@ -26,8 +26,9 @@ system dependencies, entity movement, phase policy, and command publication.
   proved disjoint.
 - [Ownership analysis](https://github.com/nupp-lang/nupp/blob/0b8748fef88c966cdd9afc3d5d79aac0e880acdc/src/nupp/compiler/check/ownership.nupp) tracks
   roots, loans, exact intervals, audited partitions, and loop-carried capabilities.
-- [SoA storage](https://github.com/nupp-lang/nupp/blob/f99001f9867513170542b6291e493e68ab782cd1/src/nupp/mem/soa.nupp) already supplies typed row and
-  column views; direct native CPU field access is implemented.
+- [Columnar `table.Array` storage](https://github.com/nupp-lang/nupp/blob/core-dev/docs/learn/runtime/data/structure-of-arrays.md)
+  already supplies typed row and column views; direct native CPU field
+  access is implemented.
 - [Workers](https://github.com/nupp-lang/nupp/blob/0b8748fef88c966cdd9afc3d5d79aac0e880acdc/docs/learn/runtime/concurrency/workers.md) have bounded
   scheduling and structured lifetimes. They isolate Lua states, copy ordinary
   values, move supported owned buffers, and share immutable byte regions.
