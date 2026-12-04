@@ -102,6 +102,13 @@ local function lowerColdProgram(
             program.dynamicModules[name] = answer.dynamicModules[name]
         end
         dynamic = dynamic or answer.dynamic == true
+        if answer.heap ~= nil then
+            io.stderr:write(
+                (
+                    "guest memory worker %d checker %.0f MiB catalog %.0f MiB\n"
+                ):format(lane, answer.heap, answer.catalogHeap)
+            )
+        end
         if tracing() then
             io.stderr:write(
                 (
@@ -116,9 +123,16 @@ local function lowerColdProgram(
         prepare[lane] = {kind = "prepare-core", dynamic = dynamic}
     end
     local dependencies: {[string]: {string}} = {}
-    for _, answer in pairs(request(prepare)) do
+    for lane, answer in pairs(request(prepare)) do
         for name, names in pairs(answer.dependencies) do
             dependencies[name] = names
+        end
+        if answer.heap ~= nil then
+            io.stderr:write(
+                (
+                    "guest memory worker %d prepared %.0f MiB emission %.0f MiB\n"
+                ):format(lane, answer.heap, answer.emissionHeap)
+            )
         end
     end
     local prepared = os.monotonic()

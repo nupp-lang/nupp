@@ -689,38 +689,48 @@ local function lowerPendingCore(): any
     return {ok = true, pieces = pieces, coreRecords = pending.records, lowerMs = os.monotonic() - started}
 end
 
+local function coldHeap(): number?
+    if os.getenv("NUPP_GUEST_MEMORY") ~= "1" then
+        return nil
+    end
+    collectgarbage("collect")
+
+    return collectgarbage("count") / 1024
+end
+
 -- Use the checked trees already held here, with summaries for the other lanes.
-local function describeColdCore(context: any, request: any): any
+local function describeColdCore(context: any, request: any): (any, any)
     assert(context.coreProgram.discovery)
     context.coreProgram.modules, context.coreProgram.entry = request.modules, request.entry
     local checked: {[string]: any} = {}
+    local assigned: {[string]: boolean} = {}
     for _, name in ipairs(request.assigned) do
         checked[name] = assert(context.coreDiscovered[name], "cold checker no longer holds " .. name)
+        assigned[name] = true
     end
-    context.coldAssigned = checked
     local catalog, descriptions, support = describeCoreGroup(context, checked)
-    context.coldCatalog = catalog
 
     return {
         ok = true,
         dynamic = catalog.dynamicRequires == true,
         dynamicModules = catalog.dynamicModules,
         descriptions = descriptions,
-        support = support
-    }
+        support = support,
+        heap = coldHeap(),
+    }, {catalog = catalog, assigned = assigned, version = context.coreProgram.version}
 end
 
-local function prepareColdCore(context: any, dynamic: boolean): (any, any)
+local function prepareColdCore(preparation: any, dynamic: boolean): (any, any)
     local corepiece = require("nupp.compiler.vm.corepiece")
     local tagged = require("nupp.compiler.vm.taggedprofile")
-    local catalog = assert(context.coldCatalog)
+    local catalog = preparation.catalog
     catalog.dynamicRequires = dynamic
-    local state = corepiece.program(catalog, tagged.forVersion(context.coreProgram.version))
+    local state = corepiece.program(catalog, tagged.forVersion(preparation.version))
     local assigned: {[string]: integer} = {}
     local dependencies: {[string]: {string}} = {}
     local remaining: integer = 0
     for index, module in ipairs(catalog.modules) do
-        if context.coldAssigned[module.name] ~= nil then
+        if preparation.assigned[module.name] then
             corepiece.prepare(state, index)
             assigned[module.name] = index
             dependencies[module.name] = corepiece.initializerDependencies(state, index)
@@ -730,7 +740,8 @@ local function prepareColdCore(context: any, dynamic: boolean): (any, any)
 
     return {
         ok = true,
-        dependencies = dependencies
+        dependencies = dependencies,
+        heap = coldHeap(),
     }, {coldState = corepiece.emissionState(state), coldIndices = assigned, coldRemaining = remaining,}
 end
 
@@ -787,12 +798,17 @@ local function serve(request: any): any
     if request.kind == "lower" then
         return lowerPendingCore()
     elseif request.kind == "describe-core" then
-        return describeColdCore(assert(workerContext), request)
+        -- The catalog holds the checked trees lowering reads. The checker
+        -- session and cached imports can go before lowering allocates graphs.
+        local answer, preparation = describeColdCore(assert(workerContext), request)
+        workerContext = preparation
+        answer.catalogHeap = coldHeap()
+
+        return answer
     elseif request.kind == "prepare-core" then
-        -- The lowering state owns what emission still reads. Release the
-        -- checker session and its imported arenas when this lane is done.
         local answer, emission = prepareColdCore(assert(workerContext), request.dynamic)
         workerContext = emission
+        answer.emissionHeap = coldHeap()
 
         return answer
     elseif request.kind == "settle-core" then
