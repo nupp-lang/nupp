@@ -169,7 +169,7 @@ jsonpolicytest valuebuildertest standardtabletest typefactoriestest
 end
 for name in (
     [[
-aotinstructionstest aotrelationstest aotsimdindicestest aottest aottexttest
+allocatorcontracttest aotinstructionstest aotrelationstest aotsimdindicestest aottest aottexttest
 aotverifytest aotvisittest allowtest apishortnamestest argumentplucktest
 associatedcompletetest associatedcomposetest associatedconformancetest associatedcycletest associateddecltest
 associatedgradualtest associatedlookuptest associatedmetadatatest associatedprojectiontest associatedsyntaxtest
