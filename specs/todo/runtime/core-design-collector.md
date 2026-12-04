@@ -200,6 +200,8 @@ Keep nullable allocation results, pointee types and ownership facts
 through lowering. Check allocation size and page rounding before
 changing the heap. A failed mapping or backing-array growth leaves
 the old storage readable and owned by the original heap.
+Retained parameter and result types grant no borrowed or nullable
+access, and a zero-result call never gets a made-up scalar result.
 A root or range descriptor becomes visible only after its bounds
 and layout are valid.
 
@@ -303,17 +305,3 @@ This review adds no managed-result implementation or native acceptance.
       - Prove unchanged wordAt/setWordAt through a closed checked caller in normal and forced-spill modes, keeping raw unsafe access separate from borrowed access.
     - [ ] `collector-borrowed-fields` Extend permissions to borrowed pointer fields at the checked collector call boundaries
       - Extend permissions to borrowed pointer fields at the checked collector call boundaries
-
-## Completed work
-
-These tasks were marked complete before the toolkit migration. Their IDs
-and acceptance criteria are kept with the spec.
-
-- [x] `plan-c765fd5ad36c29f822` Retain resolved parameter/result types in native/core/.../core/source
-  - Retain resolved parameter/result types in `native/core/.../core/source` at `c9ca7fa7b`, including annotation and actual binding types, parameter modes, checked declarations and signature/result identities beside machine kinds. Typed/optional pointee and ownership metadata stay intact; retaining them grants no borrowed or nullable access permission.
-
-- [x] `plan-a245c770e304b94e9a` Lower checked raw-local pointer casts and uint64 Words.base/count reads
-  - Lower checked raw-local pointer casts and uint64 Words.base/count reads through the common walker, native profile, graph verification and owned sink at `c9ca7fa7b`. All 164 focused cases pass; normal/spill physical probes pass two outputs, two ABI/high-water guards and ten short-region refusals. All 14 program streams and both 21-handler production selections remain exact. Receipt `native/core/receipts/physical-fields-2026-10-28.json`. Leaf-only; mapped storage ownership remains the caller's precondition. Composed shared/cold acceptance follows at `62574fad3`: 2,248 shared tests/136 suites/zero skips and pinned source-cold three-stage byte identity. Receipt `native/core/receipts/call-field-contract-integration-2026-10-29.json`.
-
-- [x] `plan-dd86c16ad66255b9d4` Carry actual zero-result INTERNAL signatures through native frontend
-  - Carry actual zero-result INTERNAL signatures through native frontend admission, graph signature/call/return verification and the owned sink. Keep existing uint64/boolean calls intact; never fabricate an unused scalar result. Native acceptance at `110ccafcf` passes 133 focused cases, normal/spill/ABI proof, root/frame regressions and exact production selections. Receipt `native/core/void-leaf-validation.json`; composed shared/fixpoint acceptance passes at `ae8dfe569`.
