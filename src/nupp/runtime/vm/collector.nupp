@@ -44,6 +44,7 @@ const childwalk = require("nupp.runtime.vm.childwalk")
 const objectwalk = require("nupp.runtime.vm.objectwalk")
 const backing = require("nupp.runtime.vm.backing")
 const objecttable = require("nupp.runtime.vm.objecttable")
+cdef function nupp_core_monotonic_nanos(): uint64
 
 --- Whether the core's heaps run minor collections (Decision 20): the switch
 --- that turns them off, which leaves the incremental collector as it was.
@@ -269,6 +270,10 @@ end
 
 local function rootRun(h: heap.Heap*, base: uint64, count: uint64, stack: heap.Words*?): nil
     @unsafe do
+        local metrics = h.allocationMetrics
+        if metrics ~= nil and stack == nil then
+            metrics.rootVisits = metrics.rootVisits + count
+        end
         local i: uint64 = 0
         while i < count do
             rootFor(h, native.load64(native.pointer(base), native.index(i * 8)), stack)
@@ -344,6 +349,10 @@ local function rootFrames(h: heap.Heap*, task: Task*, stack: heap.Words*?): nil
             local h0 = native.load64(native.pointer(frame), 0)
             local window = native.load64(native.pointer(h.windows), native.index((h0 & values.LOW_WORD) * 8))
             rootRun(h, frame + 32, window, stack)
+            local metrics = h.allocationMetrics
+            if metrics ~= nil and stack == nil then
+                metrics.rootVisits = metrics.rootVisits + 1ULL
+            end
             rootFor(h, native.load64(native.pointer(frame), 16), stack)
             local varargs = native.load64(native.pointer(frame), 24) >> 49
             rootRun(h, frame - varargs * 8, varargs, stack)
@@ -872,14 +881,30 @@ end
 -- ---- cycles
 -- --------------------------------------------------------------------------
 
+local function startGCTime(metrics: heap.AllocationMetrics*?): uint64
+    if metrics ~= nil then
+        return nupp_core_monotonic_nanos()
+    end
+    return 0ULL
+end
+
+local function recordGCTime(metrics: heap.AllocationMetrics*?, started: uint64): nil
+    if metrics ~= nil then
+        @unsafe metrics.gcNanos = metrics.gcNanos + (nupp_core_monotonic_nanos() - started)
+    end
+end
+
 --- Starts a cycle: marking from every root, constants included.
 export function startCycle(h: heap.Heap*): nil
     @unsafe do
+        local metrics = h.allocationMetrics
+        local started = startGCTime(metrics)
         h.phase = heap.PHASE_MARKING
         h.marking = 1
         h.stats.cycles = h.stats.cycles + 1
         weak.weakCycleReset(h)
         walkRoots(h, true, nil)
+        recordGCTime(metrics, started)
     end
 end
 
@@ -950,6 +975,8 @@ end
 --- the sweep is set at the first slot. Answers the budget left.
 local function markSome(h: heap.Heap*, budget: uint64): uint64
     @unsafe do
+        local metrics = h.allocationMetrics
+        local started = startGCTime(metrics)
         local left = budget
         while true do
             while left > 0 do
@@ -961,6 +988,7 @@ local function markSome(h: heap.Heap*, budget: uint64): uint64
                 left = left - 1
             end
             if left == 0 then
+                recordGCTime(metrics, started)
                 return 0
             end
             walkRoots(h, false, nil)
@@ -972,6 +1000,7 @@ local function markSome(h: heap.Heap*, budget: uint64): uint64
         h.phase = heap.PHASE_SWEEPING
         h.marking = 0
         objectwalk.sweepBegin(h, h.stats.cycles)
+        recordGCTime(metrics, started)
         return left
     end
 end
@@ -980,6 +1009,8 @@ end
 --- and the next threshold is twice what survived (4.10).
 local function sweepPart(h: heap.Heap*, work: uint64): nil
     @unsafe do
+        local metrics = h.allocationMetrics
+        local started = startGCTime(metrics)
         if sweepSome(h, work) then
             heap.compactLarge(h)
             h.phase = heap.PHASE_IDLE
@@ -992,6 +1023,7 @@ local function sweepPart(h: heap.Heap*, work: uint64): nil
             end
             afterfull(h)
         end
+        recordGCTime(metrics, started)
     end
 end
 
@@ -1091,6 +1123,10 @@ local function arrayslots(h: heap.Heap*, t: heap.TableBody*, card: uint64, scan:
         if last > t.arrayLen then
             last = t.arrayLen
         end
+        local metrics = h.allocationMetrics
+        if metrics ~= nil and scan and last > i then
+            metrics.childVisits = metrics.childVisits + last - i
+        end
         while i < last do
             local value = native.load64(native.pointer(t.arrayPtr), native.index(i * 8ULL))
             if scan then
@@ -1119,11 +1155,13 @@ local function hashslots(h: heap.Heap*, o: heap.Header*, t: heap.TableBody*, car
         if scan then
             objecttable.coredeadkeys(h, o, b, last)
         end
+        local visited: uint64 = 0ULL
         while b < last do
             local key = native.load64(native.pointer(t.hashPtr), native.index(b * 16ULL))
             local value = native.load64(native.pointer(t.hashPtr), native.index(b * 16ULL + 8ULL))
             if key ~= values.NIL and value ~= values.NIL then
                 if scan then
+                    visited = visited + 2ULL
                     marking.shadeValue(h, key)
                     marking.shadeValue(h, value)
                 elseif fresh(key) or fresh(value) then
@@ -1131,6 +1169,10 @@ local function hashslots(h: heap.Heap*, o: heap.Header*, t: heap.TableBody*, car
                 end
             end
             b = b + 1ULL
+        end
+        local metrics = h.allocationMetrics
+        if metrics ~= nil then
+            metrics.childVisits = metrics.childVisits + visited
         end
         return false
     end
@@ -1313,6 +1355,8 @@ export function minorcycle(h: heap.Heap*): nil
         if h.generational == 0ULL or h.phase ~= heap.PHASE_IDLE then
             return
         end
+        local metrics = h.allocationMetrics
+        local started = startGCTime(metrics)
         h.stats.minors = h.stats.minors + 1ULL
         h.sincefull = h.sincefull + 1ULL
         h.minor = 1ULL
@@ -1330,6 +1374,7 @@ export function minorcycle(h: heap.Heap*): nil
         cardkeep(h)
         sweepyoung(h)
         h.minor = 0ULL
+        recordGCTime(metrics, started)
     end
 end
 

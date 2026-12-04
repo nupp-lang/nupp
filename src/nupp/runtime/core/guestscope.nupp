@@ -357,6 +357,7 @@ local function initializeHeap(
 ): uint64
     @unsafe do
         local h = heap.create(a)
+        gcstats.configure(h, a)
         -- Generations (Decision 20) are kept from the first allocation on.
         h.generational = collector.GENERATIONAL
         native.store64(services, native.fieldOffset<Services>("stacks"), slotstorage)
