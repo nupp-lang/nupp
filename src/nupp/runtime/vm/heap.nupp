@@ -1146,6 +1146,17 @@ export function destroy(h: Heap*): nil
             end
             i = i + 6ULL
         end
+        i = 0
+        while i < ARRAY_POOL_CLASSES do
+            local address = native.load64(
+                native.pointer(h.arrayPools),
+                native.index(i * native.sizeOf<ArrayPoolSlot>())
+            )
+            if address ~= 0ULL then
+                arena.destroyWordPool(native.pointer(address) as arena.WordPool*)
+            end
+            i = i + 1ULL
+        end
         wordsRelease(h.young)
         wordsRelease(h.remembered)
         wordsRelease(h.cards)

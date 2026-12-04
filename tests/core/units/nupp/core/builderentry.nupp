@@ -36,6 +36,29 @@ export function prepare(base: voidptr, bytes: uint64): uint64
     return native.address(scope)
 end
 
+local function reclaimsWordSlab(borrows a: arena.Arena*): boolean
+    local words = arena.wordPool(a, 131072ULL)
+    if words == nil then
+        return false
+    end
+    @unsafe do
+        local first = arena.takeWordBacking(words)
+        local second = arena.takeWordBacking(words)
+        if first == 0ULL or second == 0ULL then
+            arena.destroyWordPool(words)
+            return false
+        end
+        native.store64(native.pointer(second), 0, 42ULL)
+        local separate = words.first ~= words.last and words.live == 2ULL
+        arena.releaseWordBacking(first)
+        local reclaimed = words.first == words.last and words.live == 1ULL
+        local preserved = native.load64(native.pointer(second), 0) == 42ULL
+        arena.releaseWordBacking(second)
+        arena.destroyWordPool(words)
+        return separate and reclaimed and preserved and words.live == 0ULL
+    end
+end
+
 -- The caller invokes this only after the failing native frames have returned.
 -- Clear the observed sticky status before running the test's explicit teardown.
 export function finish(scope: voidptr): uint64
@@ -117,11 +140,12 @@ export function finish(scope: voidptr): uint64
                     native.index(class * native.sizeOf<heap.ArrayPoolSlot>())
                 )
                 if address ~= 0ULL then
-                    balanced = balanced and (native.pointer(address) as arena.Pool*).live == 0
+                    balanced = balanced and (native.pointer(address) as arena.WordPool*).live == 0ULL
                 end
                 class = class + 1ULL
             end
-            if h.liveCount == 0ULL and h.released.count == 0ULL and balanced then
+            local memory = arena.open(4096ULL)
+            if h.liveCount == 0ULL and h.released.count == 0ULL and balanced and reclaimsWordSlab(memory) then
                 answer = answer | 32ULL
             end
             heap.destroy(h)

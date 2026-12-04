@@ -77,9 +77,9 @@ local function pools(buffer: voidptr, h: heap.Heap*): nil
                 native.index(class * native.sizeOf<heap.ArrayPoolSlot>())
             )
             if address ~= 0ULL then
-                local pool = native.pointer(address) as arena.Pool*
+                local pool = native.pointer(address) as arena.WordPool*
                 local name = POOL | ((ZERO + class // BASE) << TENS_SHIFT) | ((ZERO + class % BASE) << ONES_SHIFT)
-                line(buffer, name, native.word(pool.live) * pool.slotBytes)
+                line(buffer, name, pool.live * pool.slotBytes)
             end
             class = class + 1ULL
         end

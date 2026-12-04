@@ -282,10 +282,159 @@ export function give(p: Pool*, slot: voidptr): nil
     end
 end
 
--- Prefix shared by pooled and directly mapped word backing.
+-- Word backing lives in reclaimable, size-segregated slabs. A pool keeps
+-- its nonfull slabs before its full ones, so allocation can use the first.
+export struct WordPool
+    first: uint64
+    last: uint64
+    slotBytes: uint64
+    slabBytes: uint64
+    slots: uint64
+    live: uint64
+end
+
+local struct WordSlab
+    pool: uint64
+    previous: uint64
+    next: uint64
+    free: uint64
+    used: uint64
+    live: uint64
+end
+
+-- Pooled backing names its slab. A direct mapping names its own extent.
 export struct WordBacking
     pool: uint64
     mapped: uint64
+end
+
+const WORD_SLAB_BYTES: uint64 = 262144ULL
+
+export function wordPool(borrows a: Arena*, slotBytes: uint64): WordPool*? borrows (a)
+    local bytes = roundUp(WORD_SLAB_BYTES, os.pageSize())
+    local slots = (bytes - native.sizeOf<WordSlab>()) // slotBytes
+    local raw = alloc(a, native.sizeOf<WordPool>(), native.alignmentOf<WordPool>())
+    if raw == nil then
+        return @unsafe borrowFrom(nil as WordPool*?, a)
+    end
+    local ownerPool = raw as WordPool*
+    @unsafe do
+        ownerPool.first = 0ULL
+        ownerPool.last = 0ULL
+        ownerPool.slotBytes = slotBytes
+        ownerPool.slabBytes = bytes
+        ownerPool.slots = slots
+        ownerPool.live = 0ULL
+    end
+
+    return ownerPool
+end
+
+local function detach(ownerPool: WordPool*, slab: WordSlab*): nil
+    @unsafe do
+        if slab.previous == 0ULL then
+            ownerPool.first = slab.next
+        else
+            (native.pointer(slab.previous) as WordSlab*).next = slab.next
+        end
+        if slab.next == 0ULL then
+            ownerPool.last = slab.previous
+        else
+            (native.pointer(slab.next) as WordSlab*).previous = slab.previous
+        end
+    end
+end
+
+local function prepend(ownerPool: WordPool*, slab: WordSlab*): nil
+    local address = native.address(slab as voidptr)
+    @unsafe do
+        slab.previous = 0ULL
+        slab.next = ownerPool.first
+        if ownerPool.first == 0ULL then
+            ownerPool.last = address
+        else
+            (native.pointer(ownerPool.first) as WordSlab*).previous = address
+        end
+        ownerPool.first = address
+    end
+end
+
+local function append(ownerPool: WordPool*, slab: WordSlab*): nil
+    local address = native.address(slab as voidptr)
+    @unsafe do
+        slab.previous = ownerPool.last
+        slab.next = 0ULL
+        if ownerPool.last == 0ULL then
+            ownerPool.first = address
+        else
+            (native.pointer(ownerPool.last) as WordSlab*).next = address
+        end
+        ownerPool.last = address
+    end
+end
+
+export function takeWordBacking(ownerPool: WordPool*): uint64
+    @unsafe do
+        local address = ownerPool.first
+        if address == 0ULL or (native.pointer(address) as WordSlab*).live == ownerPool.slots then
+            local raw = os.mapPages(ownerPool.slabBytes)
+            if raw == nil then
+                return 0ULL
+            end
+            local fresh = raw as WordSlab*
+            fresh.pool = native.address(ownerPool as voidptr)
+            prepend(ownerPool, fresh)
+            address = native.address(raw)
+        end
+        local slab = native.pointer(address) as WordSlab*
+        local base = slab.free
+        if base == 0ULL then
+            base = address + native.sizeOf<WordSlab>() + slab.used * ownerPool.slotBytes
+            slab.used = slab.used + 1ULL
+        else
+            slab.free = native.load64(native.pointer(base), 0)
+        end
+        slab.live = slab.live + 1ULL
+        ownerPool.live = ownerPool.live + 1ULL
+        if slab.live == ownerPool.slots and address ~= ownerPool.last then
+            detach(ownerPool, slab)
+            append(ownerPool, slab)
+        end
+        local prefix = native.pointer(base) as WordBacking*
+        prefix.pool = address
+        return base + native.sizeOf<WordBacking>()
+    end
+end
+
+local function giveWordBacking(slab: WordSlab*, raw: voidptr): nil
+    @unsafe do
+        local ownerPool = native.pointer(slab.pool) as WordPool*
+        local wasFull = slab.live == ownerPool.slots
+        slab.live = slab.live - 1ULL
+        ownerPool.live = ownerPool.live - 1ULL
+        if slab.live == 0ULL and ownerPool.first ~= ownerPool.last then
+            detach(ownerPool, slab)
+            os.unmapPages(slab as voidptr, ownerPool.slabBytes)
+            return
+        end
+        if wasFull and ownerPool.first ~= native.address(slab as voidptr) then
+            detach(ownerPool, slab)
+            prepend(ownerPool, slab)
+        end
+        native.store64(raw, 0, slab.free)
+        slab.free = native.address(raw)
+    end
+end
+
+export function destroyWordPool(ownerPool: WordPool*): nil
+    @unsafe do
+        local address = ownerPool.first
+        while address ~= 0ULL do
+            local slab = native.pointer(address) as WordSlab*
+            address = slab.next
+            os.unmapPages(slab as voidptr, ownerPool.slabBytes)
+        end
+    end
 end
 
 export function releaseWordBacking(base: uint64): nil
@@ -294,9 +443,9 @@ export function releaseWordBacking(base: uint64): nil
             return
         end
         local raw = native.pointer(base - native.sizeOf<WordBacking>())
-        local poolAddress = native.load64(raw, 0)
-        if poolAddress ~= 0ULL then
-            give(native.pointer(poolAddress) as Pool*, raw)
+        local slabAddress = native.load64(raw, 0)
+        if slabAddress ~= 0ULL then
+            giveWordBacking(native.pointer(slabAddress) as WordSlab*, raw)
         else
             os.unmapPages(raw, native.load64(raw, 8))
         end
