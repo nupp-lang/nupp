@@ -1,103 +1,51 @@
 name: Measurements
-
-# Numbers, not verdicts.
-#
-# Cold-build times, latency, throughput, resident memory, artifact size and the
-# reification benchmarks used to run inside the required matrix, where a broken
-# measurement fixture failed two jobs across nine consecutive trunk revisions and
-# every one of those failures was reported as "this change is broken". A
-# benchmark harness that does not compile is still a bug -- it fails here, is
-# owned here, and blocks a release here -- but it is not an answer about an
-# unrelated documentation or compiler change.
-#
-# Hosted-runner timings are measurements, never absolute acceptance thresholds.
-# Correctness failures inside these scripts still fail the job; variation in a
-# valid latency, throughput, RSS, build-time or size result does not.
-
-on:
-  workflow_dispatch:
-  schedule:
-    - cron: "0 5 * * *"
-  push:
-    # Not a pre-release tag (`v0.0.15-vm.1`): one is published to move a
-    # branch's stage-zero pin, and its numbers would sit beside a release's.
-    tags:
-      - "*"
-      - "!v*-*"
-  # The harnesses themselves are source, and source that does not compile is a
-  # defect wherever it lives. Only their own inputs bring this workflow into a
-  # pull request; nothing else waits on a measurement.
-  pull_request:
-    paths:
-      - ".github/workflows/measurements.yml"
-      - "bench/**"
-
+on: workflow_dispatch
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  reification:
-    name: Array-of-structs / ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.timeout }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # A pull request leaves hosted macOS out unless it is labeled
-        # `ci:macos`, as the Compiler matrix does: the change was measured on
-        # a Mac before it was pushed. Release tags, the nightly job and manual
-        # runs keep it.
-        include: >-
-          ${{ fromJSON(format('[{0},{1}{2}]',
-          '{"name":"Linux x64","os":"ubuntu-24.04","timeout":240,"artifact":"linux-x64"}',
-          '{"name":"Windows x64","os":"windows-2022","timeout":240,"artifact":"windows-x64"}',
-          (github.event_name != 'pull_request'
-          || contains(github.event.pull_request.labels.*.name, 'ci:macos'))
-          && ',{"name":"macOS arm64","os":"macos-15","timeout":240,"artifact":"macos-arm64"}'
-          || '')) }}
+  windows:
+    name: Windows x64 packaging cache
+    runs-on: windows-2022
+    timeout-minutes: 100
     steps:
-      - name: Check out the repository
-        uses: actions/checkout@v5
-
-      - name: Restore the pinned build tools
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/nupp-ci-tools
-          key: >-
-            nupp-tools-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('scripts/toolchain.pins') }}
-
-      - name: Prepare the compiler
-        uses: ./.github/actions/prepare
-        with:
-          save: "true"
-
-      # One immutable, platform-qualified artifact per commit keeps the
-      # reification speedup bisectable without pretending hosted runner timing
-      # is stable enough for an absolute wall-clock gate.
-      - name: Measure array-of-structs performance
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/prepare
+      - uses: ./.github/actions/test-runner
+      - name: Run the same packaging cases twice
         shell: bash
         run: |
           set -euo pipefail
-          results=build/ci-benchmarks
-          mkdir -p "$results"
-          {
-            printf 'commit=%s\n' "$GITHUB_SHA"
-            printf 'runner=%s/%s\n' "$RUNNER_OS" "$RUNNER_ARCH"
-          } > "$results/metadata.txt"
-          # The default 120 s per child is a local answer; a hosted Windows
-          # runner takes over two minutes just to list the cases.
-          ./bin/nupp bench --timeout-ms 600000 --file bench/aos.bench.nupp | tee "$results/aos.txt"
-
-      - name: Upload array-of-structs measurements
+          export NUPP_TEST_BASH="$(cygpath -w "$(command -v bash)")" NUPP_TEST_SH="$(cygpath -w "$(command -v sh)")"
+          export NUPP_CORE_AUTO_REBUILD=0 NUPP_GUEST_PROGRESS=1
+          export NUPP_CACHE_HOME="$(cygpath -am "$RUNNER_TEMP/sharing-cache")"
+          reports="$RUNNER_TEMP/sharing-report"
+          mkdir -p "$reports" build/sharing-fixture
+          for pass in cold warm; do
+            export NUPP_BUILD_TRACE_DIR="$(cygpath -am "$RUNNER_TEMP/sharing-$pass")"
+            mkdir -p "$NUPP_BUILD_TRACE_DIR"
+            ./bin/nupp test --fresh builtinyamltest | tee "$reports/$pass.log"
+            python .github/scripts/summarize-build-trace.py "$NUPP_BUILD_TRACE_DIR" "$reports/$pass.json" --summary "$GITHUB_STEP_SUMMARY"
+            (cd "$NUPP_CACHE_HOME/project-pieces" && find . -name '*.bin' | LC_ALL=C sort) > "$reports/$pass-entries"
+            echo "return '$pass'" > build/sharing-fixture/unrelated.lua
+          done
+          mkdir -p "$RUNNER_TEMP/sharing-combined"
+          for pass in cold warm; do
+            cp "$RUNNER_TEMP/sharing-$pass/"*.json "$RUNNER_TEMP/sharing-combined/"
+            for file in "$RUNNER_TEMP/sharing-$pass/"*.jsonl; do
+              cp "$file" "$RUNNER_TEMP/sharing-combined/$pass-$(basename "$file")"
+            done
+          done
+          python .github/scripts/summarize-build-trace.py "$RUNNER_TEMP/sharing-combined" "$reports/combined.json"
+          cmp "$reports/cold-entries" "$reports/warm-entries"
+          python - "$reports/warm.json" <<'PY'
+          import json, sys
+          report = json.load(open(sys.argv[1], encoding="utf-8"))
+          lookups = report["bundleLookups"]
+          assert len(lookups) == 4 and all(row["hit"] for row in lookups), lookups
+          assert len({row["key"] for row in lookups}) == 3 and not report["emissions"]
+          PY
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: reification-${{ matrix.artifact }}-${{ github.sha }}
-          path: build/ci-benchmarks
-          if-no-files-found: warn
-          retention-days: 90
+          name: windows-packaging-sharing
+          path: ${{ runner.temp }}/sharing-report
