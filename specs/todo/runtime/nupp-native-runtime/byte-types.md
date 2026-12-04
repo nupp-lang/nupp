@@ -100,4 +100,4 @@ interned cannot be observed from Lua.
 
 ## Implementation
 
-This spec provides design or historical context. Its implementation work is tracked in the owning spec.
+This document provides design context. The owning spec tracks its implementation work.

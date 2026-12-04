@@ -245,4 +245,4 @@ reported without a gate, and no Rust layout reader or behavior is the oracle.
 
 ## Implementation
 
-This spec provides design or historical context. Its implementation work is tracked in the owning spec.
+This document provides design context. The owning spec tracks its implementation work.
