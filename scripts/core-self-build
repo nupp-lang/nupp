@@ -107,6 +107,20 @@ build_catalog() {
     fi
     cp -RP "$runtime_stage/." "$output/"
     rm -rf "$runtime_stage"
+
+    # Older seeds emit the same facts with unordered table keys. Serialize
+    # them with the compiler this stage built so every stage publishes the
+    # same bytes for the same facts.
+    facts="$output/catalog-facts"
+    if [ -f "$facts" ]; then
+        runtime="$output/runtime"
+        [ ! -f "$runtime.exe" ] || runtime="$runtime.exe"
+        compiler="$output/compiler.bundle"
+        NUPP_CORE_RUNTIME="$runtime" NUPP_CORE_COMPILER="$compiler" \
+            "$runtime" "$compiler" /dev/null /dev/null run \
+            "$ROOT/scripts/order-core-facts.lua" "$facts" "$facts.ordered"
+        mv -f "$facts.ordered" "$facts"
+    fi
 }
 
 case "${1:-}" in
