@@ -714,6 +714,57 @@ function M.anotherProjectsStagedSourcesStayOutsideTheProjectIndex()
     )
 end
 
+-- A directory with its own manifest is another project. The enclosing
+-- project neither compiles nor indexes it, whether its root walk or one of
+-- its include roots reaches it.
+local function nestedProjectLayout()
+    return {
+        ["src/app.nupp"] = "export const value: integer = 1\n",
+        ["bench/harness.nupp"] = "export const value: integer = 2\n",
+        ["bench/spike/nupp.lua"] = "return {}\n",
+        ["bench/spike/spike.nupp"] = "export const value: integer = 3\n",
+        ["bench/spike/deep/inner.nupp"] = "export const value: integer = 4\n",
+    }
+end
+
+function M.aProjectWithoutIncludeSkipsNestedProjects()
+    withProject(nestedProjectLayout(), function(dir)
+        local env = envMod.new(dir, {config = {}, cache = false})
+        local expected = {dir .. "/bench/harness.nupp", dir .. "/src/app.nupp"}
+        testAssert.deepeq(envMod.listSourceFiles(env), expected, "the source walk stops at bench/spike")
+        testAssert.deepeq(envMod.listProjectFiles(env), expected, "the project index stops at bench/spike")
+        local modules = env.ensureProjectIndex(env).modules
+        testAssert.eq(modules["bench.harness"], dir .. "/bench/harness.nupp")
+        testAssert.eq(modules["bench.spike.spike"], nil, "a nested project's module is not indexed")
+        testAssert.eq(modules["bench.spike.deep.inner"], nil, "nor anything below it")
+    end)
+end
+
+function M.anIncludeRootSkipsTheNestedProjectsInsideIt()
+    withProject(nestedProjectLayout(), function(dir)
+        local env = envMod.new(dir, {config = {include = {"src", "bench"}}, cache = false})
+        local expected = {dir .. "/bench/harness.nupp", dir .. "/src/app.nupp"}
+        testAssert.deepeq(envMod.listSourceFiles(env), expected, "the include root stops at bench/spike")
+        testAssert.deepeq(envMod.listProjectFiles(env), expected, "the project index stops at bench/spike")
+        local modules = env.ensureProjectIndex(env).modules
+        testAssert.eq(modules["harness"], dir .. "/bench/harness.nupp")
+        testAssert.eq(modules["spike.spike"], nil, "a nested project's module is not indexed")
+    end)
+end
+
+-- An include root is an explicit root even when it names another project's
+-- directory, so it is still walked.
+function M.anIncludeRootThatIsAProjectIsStillWalked()
+    withProject(nestedProjectLayout(), function(dir)
+        local env = envMod.new(dir, {config = {include = {"src", "bench/spike"}}, cache = false})
+        testAssert.deepeq(envMod.listSourceFiles(env), {
+            dir .. "/bench/spike/deep/inner.nupp",
+            dir .. "/bench/spike/spike.nupp",
+            dir .. "/src/app.nupp",
+        })
+    end)
+end
+
 function M.moduleWithChildrenRequiresInitSource()
     withProject(
         {
