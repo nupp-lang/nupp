@@ -392,19 +392,14 @@ build_from_store() (
 )
 
 # Whether a build lowers the modules bundled into the image with the compiler
-# it builds: NUPP_CORE_SECOND_STAGE=1 asks for it, =0 refuses it, and CI uses it by default.
+# it builds: NUPP_CORE_SECOND_STAGE=1 asks for it, =0 refuses it, and CI,
+# where the image's correctness matters more than the build's time, has it.
 second_stage() {
     case "${NUPP_CORE_SECOND_STAGE:-}" in
         1) return 0 ;;
         0) return 1 ;;
     esac
     [ -n "${CI:-}" ] && [ "$CI" != false ] && [ "$CI" != 0 ]
-}
-
-# The first catalog can run checks once its runtime has been emitted by the
-# new compiler. Only the PR profile explicitly asks for this.
-pr_stage_ready() {
-    [ "${NUPP_CORE_BOOTSTRAP_SINGLE_STAGE:-}" = 1 ] && "$1/runtime" --catalog-runtime > /dev/null 2>&1
 }
 
 # Builds with ANCHOR, the builder kept when PIN names a seed. It lowers all
@@ -419,10 +414,6 @@ anchored_build() {
     anchor=$1 pin=$2
     build_with "$anchor/runtime" "$anchor/compiler.bundle" || return 1
     stage=$(selected)
-    if pr_stage_ready "$stage"; then
-        note "using the first compiler stage with its refreshed runtime"
-        return 0
-    fi
     # On transition from an older runtime, rebuild with the catalog runtime
     # so the compiler just built lowers the modules in the bundle.
     if "$anchor/runtime" --catalog-runtime > /dev/null 2>&1 ||
@@ -461,13 +452,8 @@ rebuild() {
     if [ -n "$previous_pin" ] && [ "$previous_pin" != "$anchor_pin" ]; then
         anchor_seed=$(sh "$ROOT/scripts/toolchain" core-seed) || return 1
         build_with "$anchor_seed/runtime" "$anchor_seed/compiler.bundle" || return 1
-        stage=$(selected)
-        remember_builder "$anchor_pin" "$stage"
-        if pr_stage_ready "$stage"; then
-            note "using the first compiler stage built from the new pinned seed"
-            return 0
-        fi
-        anchored_build "$stage" "$anchor_pin"
+        remember_builder "$anchor_pin" "$(selected)"
+        anchored_build "$(selected)" "$anchor_pin"
         return
     fi
     case "$anchor_generation" in "" | *[!0-9a-f]*) anchor_generation= ;; esac
@@ -519,10 +505,6 @@ bootstrap() {
     stage=$(selected)
     pin=$(seed_pin) || die "the host's core seed digest is unavailable"
     remember_builder "$pin" "$stage"
-    if pr_stage_ready "$stage"; then
-        note "using the first compiler stage built from the pinned seed"
-        return 0
-    fi
     note "building the core compiler again with itself, so these sources lower all it carries"
     if ! build_with "$stage/runtime" "$stage/compiler.bundle"; then
         tail -n 20 "$CLI/build.log" | sed 's/^/  /' >&2

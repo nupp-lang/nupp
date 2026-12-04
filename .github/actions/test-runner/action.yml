@@ -92,12 +92,6 @@ runs:
           sudo swapon "$swapfile"
         fi
 
-    # The PR compiler already carries the same harness. Only the full matrix
-    # needs to build the manifest's independently stamped test executable.
-    - if: env.NUPP_CI_PR_PROFILE == 'true'
-      shell: bash
-      run: ./bin/nupp test --internal-runner --list-groups
-
     # Stream the runner build so its progress survives a hosted runner shutdown.
     # On Linux, log resources even during a phase that has nothing to print.
     - if: env.NUPP_CI_PR_PROFILE != 'true'

@@ -81,12 +81,7 @@ case "$1" in
         count=$(wc -l < "$root/corebuilds.log" | tr -d ' ')
         { printf 'NUPPCORE'; head -c 64 /dev/zero; printf 'cg%02d' "$count"; } > "$2/compiler.bundle"
         ;;
-    __core-c)
-        printf 'generated runtime\n' > "$2/runtime.c"
-        if [ -n "${NUPP_CORE_RUNTIME_FACTS:-}" ]; then
-            tail -c 4 "$bundle" > "$NUPP_CORE_RUNTIME_FACTS"
-        fi
-        ;;
+    __core-c) printf 'generated runtime\n' > "$2/runtime.c" ;;
     *) printf 'CORE %s %s\n' "$(tail -c 4 "$bundle")" "$*" ;;
 esac
 ]=]
@@ -155,16 +150,6 @@ function M.aFreshX64CheckoutBuildsTwiceFromTheCoreSeed()
     assert(ran(dir, "version"):find("CORE cg02 version", 1, true))
     assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\n")
     assert(readFile(dir .. "/builds.log") == nil, "the VM builder ran")
-    remove(dir)
-end
-
-function M.aSingleStageCheckUsesTheCompilerBuiltFromTheCheckout()
-    local dir = coreTree()
-    local out = ran(dir, "check src", "NUPP_CORE_BOOTSTRAP_SINGLE_STAGE=1")
-    assert(out:find("CORE cg01 check src", 1, true) and out:find("exit=0", 1, true), out)
-    assert(readFile(dir .. "/corebuilds.log") == "seed\n")
-    local generation = assert(readFile(dir .. "/.nupp/core-cli/current")):match("%x+")
-    assert(readFile(dir .. "/.nupp/core-cli/" .. generation .. "/catalog-facts") == "cg01")
     remove(dir)
 end
 

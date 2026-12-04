@@ -105,27 +105,6 @@ build_catalog() {
     if [ "$runtime_status" -ne 0 ]; then
         return "$runtime_status"
     fi
-    # A PR can use the first-stage compiler catalog. The runtime and its
-    # packaging facts must come from the new emitter, which knows any new
-    # fields and library calls the seed did not emit.
-    if [ "${NUPP_CORE_BOOTSTRAP_SINGLE_STAGE:-}" = 1 ]; then
-        refreshed="$output/.refreshed-runtime"
-        mkdir "$refreshed"
-        (
-            NUPP_CORE_RUNTIME="$runtime_stage/runtime"
-            if [ -f "$NUPP_CORE_RUNTIME.exe" ]; then
-                NUPP_CORE_RUNTIME="$NUPP_CORE_RUNTIME.exe"
-            fi
-            NUPP_CORE_COMPILER="$output/compiler.bundle"
-            NUPP_CORE_RUNTIME_FACTS="$refreshed/catalog-facts"
-            export NUPP_CORE_RUNTIME NUPP_CORE_COMPILER NUPP_CORE_RUNTIME_FACTS
-            output=$refreshed
-            printf '%s\n' 'core-self-build: emitting runtime and packaging facts with the new compiler' >&2
-            build_runtime "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
-        )
-        rm -rf "$runtime_stage"
-        runtime_stage=$refreshed
-    fi
     cp -RP "$runtime_stage/." "$output/"
     rm -rf "$runtime_stage"
 }
@@ -161,10 +140,6 @@ case "${1:-}" in
             fi
             NUPP_CORE_COMPILER="$output/compiler.bundle"
             bootstrap_bundle="$NUPP_CORE_COMPILER"
-            if [ "${NUPP_CORE_BOOTSTRAP_SINGLE_STAGE:-}" = 1 ]; then
-                NUPP_CORE_RUNTIME_FACTS="$output/catalog-facts"
-                export NUPP_CORE_RUNTIME_FACTS
-            fi
             build_runtime "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
             rm -rf "$output/.seed-bridge"
         fi
