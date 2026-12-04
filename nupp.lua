@@ -176,6 +176,7 @@ local RESOURCES = {
     {source = "src/io/gpu/init.nupp", output = "nupp/compiler/io/gpu/init.nupp"},
     {source = "src/math/internal/random.nupp", output = "nupp/compiler/math/internal/random.nupp"},
     {source = "src/bytes/init.nupp", output = "nupp/compiler/bytes/init.nupp"},
+    {source = "src/bytes/allocator.nupp", output = "nupp/compiler/bytes/allocator.nupp"},
     {source = "src/nupp/runtime/entropy.nupp", output = "nupp/compiler/nupp/runtime/entropy.nupp"},
     {source = "src/nupp/runtime/reflectionshape.nupp", output = "nupp/compiler/nupp/runtime/reflectionshape.nupp"},
     {source = "src/nupp/runtime/hotreload.nupp", output = "nupp/compiler/nupp/runtime/hotreload.nupp"},
@@ -186,6 +187,10 @@ local RESOURCES = {
         output = "nupp/compiler/nupp/serde/internal/valuebuilder.nupp"
     },
     {source = "src/bytes/internal/bytestypes.nupp", output = "nupp/compiler/bytes/internal/bytestypes.nupp"},
+    {
+        source = "src/bytes/internal/allocatorcontract.nupp",
+        output = "nupp/compiler/bytes/internal/allocatorcontract.nupp"
+    },
     {source = "src/bytes/internal/sharedbytes.nupp", output = "nupp/compiler/bytes/internal/sharedbytes.nupp"},
     {
         source = "src/nupp/runtime/provider/coresharedbytes.nupp",
