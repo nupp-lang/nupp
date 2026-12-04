@@ -319,23 +319,23 @@ needs doctest coverage.
         - `types.gte`, `gt`, `lte`, `lt`, `eq`, `len`, `allOf`, `anyOf`, `negate` and `refine` build predicates, and comptime builders such as `Between` accept deferred const arguments.
         - Combinator and sugar spellings of one constraint produce one normalized node and one fingerprint, including in generated and imported aliases.
         - Tests cover inclusive endpoints, contradictory declarations, unsupported bases, empty strings, embedded NULs, multibyte UTF-8, and `int32` admitted by a range without `wrap`.
-      - [ ] `plan-28b5748218844b3034` Admit constrained stores, decoders and untrusted reads
+      - [ ] `ct-constrained-stores` Admit constrained stores, decoders and untrusted reads
         - Typed stores into constrained record fields and collection elements require proof or admission, and escaping containers invalidate stored evidence.
         - A JSON or Serde decode into a constrained field validates, attributed to the field declaration, and no other construct inserts a check.
         - Higher-order calls and cross-module functions keep evidence or require admission; positions whose guarantee cannot be kept are refused.
       - [ ] `ct-admission-tooling` Add the admission quick fix and artifact report
         - Every admission position's refusal offers a quick fix wrapping the expression in `types.admit`, and the fixed source compiles.
         - Artifact inspection lists each written admission as kept or discharged.
-    - [ ] `plan-fe86cf7d4aaa794cfc` Share refinement obligations across backends
+    - [ ] `ct-shared-obligations` Share refinement obligations across backends
       - AOT and other supported backends emit admissions from the shared obligation representation, and artifact tests show nothing emitted for proved operations and one guard per kept admission.
       - `types.admit` in a GPU kernel body and in a `@simd` loop each give a construct-named build error; an unproved admission fails a `noraise do` region; a range or length admission compiles in `noalloc do`.
       - Interval and length proofs discharge admissions, with tests for NaN, infinities, nonintegral input, signed zero, division and modulo by zero, and wrapping.
       - Checking outcomes match at every optimization level.
     - [ ] `scalar-refinement-frontends` Add scalar syntax and const-domain support (**PARALLEL**)
-      - [ ] `plan-2df928f15c1de4879f` Parse the alias refinement clause and lambda arguments
+      - [ ] `ct-alias-refinement-syntax` Parse the alias refinement clause and lambda arguments
         - `local type T = integer satisfies |self| -> ...` and `types.refine(integer, |i| -> ...)` produce the same normalized node and fingerprint as the equivalent combinators.
-      - [ ] `plan-670e233bb54a6bc4d2` Support constrained const domains and cross-tier validation
+      - [ ] `ct-const-domains` Support constrained const domains and cross-tier validation
         - `<const N: ShiftCount>` accepts a proved constant and refuses an unknown or runtime-validated one.
         - Admission behavior matches across the native core, compiled tiers and browser lanes, and language and reference docs show constrained aliases with doctests.
-  - [ ] `plan-a9fdc42003f7858603` Specify whole-value PEG refinement
+  - [ ] `ct-peg-refinement` Specify whole-value PEG refinement
     - A grammar-constrained string type matches the whole value, refuses captures and callbacks, reports invalid grammars at compile time, materializes its recognizer once, and checks known strings within a reported budget.

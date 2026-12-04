@@ -48,11 +48,11 @@ glob and any remaining pinned-compiler cleanup.
 ## Tasks
 
 - [ ] `public-api-independent-checks` Verify independent public API surfaces (**PARALLEL**)
-  - [ ] `plan-58cee0af3bf6505ab9` Verify declaration lookup in the embedded browser compiler
+  - [ ] `public-api-browser-lookup` Verify declaration lookup in the embedded browser compiler
     - A browser integration test sends a compiler request to the current packaged compiler in the browser application and shows that carried imports and the UUID example resolve to the current namespaces.
-  - [ ] `plan-7b706414d4f136f305` Verify clock and worker bindings in browser packages
+  - [ ] `public-api-browser-bindings` Verify clock and worker bindings in browser packages
     - A browser integration test runs the current browser artifact with a real worker and shows clock and worker resources are carried, independent of metadata and doc example changes.
-  - [ ] `plan-9308575fd30bb1b873` Move eligible CLI table builder callers to the public constructor
+  - [ ] `public-api-table-builder` Move eligible CLI table builder callers to the public constructor
     - Compiler and tool callers that the pinned compiler can build use the public `io.cli.table` constructor, and one table builder implementation remains.
-  - [ ] `plan-03c2c20d8040e536ca` Update the public API reference for shipped behavior
+  - [ ] `public-api-reference` Update the public API reference for shipped behavior
     - The API reference's examples and its Differences from Lua section match `core-dev`, and behavior not yet shipped is described only in its owning spec.

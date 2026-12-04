@@ -161,16 +161,16 @@ it cannot claim to be both a `Source<Frame>` and a `Source<string>`.
 
 ## Tasks
 
-- [ ] `plan-b7acd80f704ae55aba` Support associated-type equality constraints
+- [ ] `associated-equality-constraints` Support associated-type equality constraints
   - Test checked projection equalities, mismatched call refusals, interface serialization, editor feedback and formatting.
 - [ ] `associated-adoption-experiments` Evaluate independent uses of associated types (**PARALLEL**)
-  - [ ] `plan-300b06d599dde1fd33` Add the Iterable contract and adapters
+  - [ ] `associated-iterable-contract` Add the Iterable contract and adapters
     - Use arrays, sets, typed generators and readers. Verify inference for take, map, filter, zip and collect.
-  - [ ] `plan-c9affc152781fd002e` Convert result types chosen by library implementors
+  - [ ] `associated-result-types` Convert result types chosen by library implementors
     - Compare the SIMD reducer and serde contracts before and after. Keep only conversions that improve call sites or inference.
-  - [ ] `plan-844f18f56f45a1ef31` Evaluate associated element types for Set
+  - [ ] `associated-set-elements` Evaluate associated element types for Set
     - Write the same generic Set operations with both designs and compare call sites and constraints.
-- [ ] `plan-84925ce670e7c614e2` Explain resolved projections in diagnostics and docs
+- [ ] `associated-projection-diagnostics` Explain resolved projections in diagnostics and docs
   - Show resolved types in hovers and errors when available. Keep the erasure lint and add a guide for deciding who chooses a type.
-- [ ] `plan-c6659b2b7643deae78` Review associated-type adoption
+- [ ] `associated-adoption-review` Review associated-type adoption
   - Count real uses outside the compiler and Tecs and compare the benefit with the implementation and maintenance costs.

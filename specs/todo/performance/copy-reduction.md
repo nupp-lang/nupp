@@ -30,19 +30,19 @@ progress against independent correctness controls.
 
 ## Tasks
 
-- [ ] `plan-13202a64103773a3e8` Measure current native byte paths
+- [ ] `byte-path-baseline` Measure current native byte paths
   - Use independent processes and interleaved benchmarks for file, process, network, HTTP, compression and scalar I/O. Record wall time, copies, temporary bytes, no-progress behavior and retained memory.
 - [ ] `byte-path-providers` Improve independent byte paths (**PARALLEL**)
   - [ ] `byte-path-read-leases` Improve read polling and destination storage
-    - [ ] `plan-010adefb90896543e6` Remove measured no-progress allocations
+    - [ ] `byte-path-no-progress-allocations` Remove measured no-progress allocations
       - Start from reproduced pending and partial operations. Keep cancellation, readiness, EOF and stall deadlines correct.
-    - [ ] `plan-b8f26fd006c9cc2c84` Use direct destination leases on supported read paths
+    - [ ] `byte-path-destination-leases` Use direct destination leases on supported read paths
       - Prove bounds and lifetime for file, process or network providers that accept caller-owned storage. Cover partial progress and failure before commit.
-  - [ ] `plan-568b7188c93623ef4e` Verify direct HTTP body transfer paths
+  - [ ] `byte-path-http-bodies` Verify direct HTTP body transfer paths
     - Exercise the current libcurl transport with readSpan, readInto and transferTo. Preserve retry ownership, redirect semantics and bounded buffering.
-  - [ ] `plan-0481c26baf5053afe2` Measure direct codec output
+  - [ ] `byte-path-codec-output` Measure direct codec output
     - Compare the existing span-stepping provider with lease output on representative chunks. Preserve expansion limits, flush and trailer semantics.
-  - [ ] `plan-686b17e60e2620ab1f` Remove measured copies in digest updates
+  - [ ] `byte-path-digest-copies` Remove measured copies in digest updates
     - Compare string and span inputs, preserve output width and avoid retaining caller storage.
-  - [ ] `plan-152d44b04fe3afa4d4` Audit transfer and view retention across concrete endpoints
+  - [ ] `byte-path-retention-audit` Audit transfer and view retention across concrete endpoints
     - Optimize only measured hot paths. Preserve public snapshot semantics for retained buffer views and readers.

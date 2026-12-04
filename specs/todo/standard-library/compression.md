@@ -32,15 +32,15 @@ candidate. The current native provider supplies the comparison.
 ## Tasks
 
 - [ ] `codec-baseline` Prepare codec correctness and performance controls (**PARALLEL**)
-  - [ ] `plan-ed520f6130fadfa955` Extend differential codec coverage
+  - [ ] `codec-differential-coverage` Extend differential codec coverage
     - Run independent vectors against the facade, native provider and any candidate at partial chunk sizes, including finish, abort, limits, trailers and errors.
-  - [ ] `plan-d0aff3655dd39337fd` Measure codec throughput, copies and footprint
+  - [ ] `codec-throughput` Measure codec throughput, copies and footprint
     - Measure both directions on small and large values, compressible and incompressible data, and real stream chunking. Record package closure, the offline build and notices.
 - [ ] `codec-delivery-options` Evaluate independent codec alternatives (**PARALLEL**)
   - [ ] `codec-portable-and-browser` Evaluate a portable provider and browser delivery
-    - [ ] `plan-405ba8d7c2acd27e47` Evaluate a portable Nupp provider
+    - [ ] `codec-portable-provider` Evaluate a portable Nupp provider
       - Start with decoding and extend only when the measured benefit justifies it. Match the existing format and ownership behavior.
-    - [ ] `plan-4252f39a32924b54fe` Evaluate browser delivery
+    - [ ] `codec-browser-delivery` Evaluate browser delivery
       - Test a real browser program. Compare a bounded host pump with the portable provider and report target availability and failure behavior.
-  - [ ] `plan-033d40428108390ce9` Add zstd if the shared codec contract supports it
+  - [ ] `codec-zstd` Add zstd if the shared codec contract supports it
     - Preserve the DEFLATE contract. Add independent zstd fixtures, resource limits, package closure and optional-format behavior.
