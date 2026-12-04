@@ -127,7 +127,7 @@ jobs:
     outputs:
       trunk-run: ${{ steps.changed.outputs.trunk-run }}
       pr-profile: ${{ env.NUPP_CI_PR_PROFILE }}
-      timing-snapshot: ${{ steps.timing-history.outputs.cache-matched-key != '' && github.run_attempt || '' }}
+      timing-snapshot: ${{ steps.publish-timings.outcome == 'success' && github.run_attempt || '' }}
       docs-site: ${{ steps.classify.outputs.docs-site }}
       fast-checks: ${{ steps.classify.outputs.fast-checks }}
       linux-integration: ${{ steps.classify.outputs.linux-integration }}
@@ -409,11 +409,14 @@ jobs:
           restore-keys: nupp-suite-history-v1-
 
       - name: Publish the suite timing snapshot
+        id: publish-timings
         if: steps.timing-history.outputs.cache-matched-key != ''
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: suite-history-${{ github.run_attempt }}
           path: build/ci-timings/*.json
+          if-no-files-found: error
           retention-days: 2
 
   # The compiler for these sources, once per platform. Every job below runs
@@ -670,9 +673,18 @@ jobs:
         uses: ./.github/actions/prepare
 
       - name: Restore the suite timing snapshot
+        id: suite-timing-snapshot
         if: needs.classify.outputs.timing-snapshot != ''
         uses: actions/download-artifact@v4
         continue-on-error: true
+        with:
+          name: suite-history-${{ needs.classify.outputs.timing-snapshot }}
+          path: build/ci-timings
+
+      # Every shard must use the same weights or their selections can overlap.
+      - name: Retry the suite timing download
+        if: needs.classify.outputs.timing-snapshot != '' && steps.suite-timing-snapshot.outcome == 'failure'
+        uses: actions/download-artifact@v4
         with:
           name: suite-history-${{ needs.classify.outputs.timing-snapshot }}
           path: build/ci-timings
@@ -821,6 +833,7 @@ jobs:
           ${{ matrix.select }}
 
       - name: Save core guest diagnostics
+        continue-on-error: true
         if: matrix.kind == 'core' && (failure() || cancelled())
         uses: actions/upload-artifact@v4
         with:
@@ -880,6 +893,7 @@ jobs:
           exit "$status"
 
       - name: Summarize Windows shell builds
+        continue-on-error: true
         if: always() && startsWith(matrix.id, 'windows-shell-')
         shell: bash
         env:
@@ -890,6 +904,7 @@ jobs:
             --restored-cache "$RESTORED_PIECES" --before "$RUNNER_TEMP/pieces-before" --after "$RUNNER_TEMP/pieces-after"
 
       - name: Upload Windows shell build report
+        continue-on-error: true
         if: always() && startsWith(matrix.id, 'windows-shell-')
         uses: actions/upload-artifact@v4
         with:
@@ -898,6 +913,7 @@ jobs:
           retention-days: 7
 
       - name: Save new project module pieces
+        continue-on-error: true
         # A failed assertion still leaves complete, content-validated pieces.
         if: ${{ !cancelled() && steps.suite.outputs.pieces-changed == 'true' && steps.project-pieces.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
@@ -966,6 +982,7 @@ jobs:
           Get-ChildItem $dumpDirectory | Format-Table Name, Length
 
       - name: Upload Windows worker crash diagnostics
+        continue-on-error: true
         if: failure() && runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
@@ -975,6 +992,7 @@ jobs:
           retention-days: 7
 
       - name: Record this shard's suite timings
+        continue-on-error: true
         if: ${{ !cancelled() && matrix.kind != 'core' }}
         shell: bash
         run: |
@@ -983,6 +1001,7 @@ jobs:
             build/test-runner/.nupp-test-times.json "build/timing-delta/$RUNNER_OS-$RUNNER_ARCH.json"
 
       - name: Upload this shard's suite timings
+        continue-on-error: true
         if: ${{ !cancelled() && matrix.kind != 'core' }}
         uses: actions/upload-artifact@v4
         with:
@@ -1161,6 +1180,7 @@ jobs:
         run: .github/scripts/test-gpu-conformance.sh
 
       - name: Upload GPU conformance receipt
+        continue-on-error: true
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -1203,6 +1223,7 @@ jobs:
         run: .github/scripts/test-gpu-conformance-windows.sh
 
       - name: Upload GPU conformance receipt
+        continue-on-error: true
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -1343,6 +1364,7 @@ jobs:
           path: build/timing-artifacts
 
       - name: Merge the platform timing histories
+        continue-on-error: true
         id: merge-timings
         if: ${{ !cancelled() }}
         shell: bash
@@ -1368,6 +1390,7 @@ jobs:
       # step are answerable from retained data rather than from whichever run
       # somebody happens to still have open.
       - name: Record the run
+        continue-on-error: true
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1375,6 +1398,7 @@ jobs:
         run: .github/scripts/record-required-run.sh
 
       - name: Upload the run record
+        continue-on-error: true
         if: always()
         uses: actions/upload-artifact@v4
         with:

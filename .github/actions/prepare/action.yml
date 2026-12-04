@@ -169,6 +169,7 @@ runs:
         tar -C .nupp --exclude=core-cli/chunks -cf "$temp/core-cli.tar" core-cli
 
     - name: Publish the prepared compiler
+      continue-on-error: true
       if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true' && steps.keys.outputs.runtime == 'core'
       uses: actions/upload-artifact@v4
       with:
@@ -179,6 +180,7 @@ runs:
         if-no-files-found: error
 
     - name: Upload the failed core bootstrap log
+      continue-on-error: true
       if: failure()
       uses: actions/upload-artifact@v4
       with:
