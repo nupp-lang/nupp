@@ -1513,7 +1513,7 @@ local function allocationProfile(printed, label)
             if opcode == mul and line == 3 and kind == 12 then
                 local source = encoded ~= "-" and fromHex(encoded) or ""
                 check(
-                    owner == body and source:match("catalog%-integers%-wide%.nupp$") ~= nil,
+                    owner == body and source:match("catalogintegerswide%.nupp$") ~= nil,
                     label .. " wide allocation identifies its function, body, and source"
                 )
                 check(requested == 32 and rounded == 32, label .. " wide allocation byte counts")
