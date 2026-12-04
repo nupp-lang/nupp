@@ -32,7 +32,9 @@ runs:
       run: |
         echo "toolchain=$TOOLCHAIN" >> "$GITHUB_OUTPUT"
         target=$(sh scripts/stage0-runtime --host)
-        prefix="$CORE_PREFIX$target-${ImageOS:-$RUNNER_OS}-${ImageVersion:-$RUNNER_NAME}-"
+        family="$CORE_PREFIX$target-${ImageOS:-$RUNNER_OS}-"
+        prefix="$family${ImageVersion:-$RUNNER_NAME}-"
+        echo "core-family=$family" >> "$GITHUB_OUTPUT"
         echo "core-prefix=$prefix" >> "$GITHUB_OUTPUT"
         echo "corecli=$prefix$CORE_INPUTS" >> "$GITHUB_OUTPUT"
         echo "runtime=$(sh scripts/stage0-runtime)" >> "$GITHUB_OUTPUT"
@@ -76,6 +78,7 @@ runs:
         key: ${{ steps.keys.outputs.corecli }}
         restore-keys: |
           ${{ steps.keys.outputs.core-prefix }}
+          ${{ steps.keys.outputs.core-family }}
 
     # An exact generation needs no linker inputs. Only a build restores them.
     - id: pieces
@@ -86,6 +89,7 @@ runs:
         key: pieces-${{ steps.keys.outputs.corecli }}
         restore-keys: |
           pieces-${{ steps.keys.outputs.core-prefix }}
+          pieces-${{ steps.keys.outputs.core-family }}
 
     # The LuaRocks pin also provisions its Lua interpreter. The native
     # launcher fetches its own compiler seed only when it needs to build.

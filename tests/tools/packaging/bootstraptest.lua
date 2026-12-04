@@ -607,6 +607,26 @@ local function buildASecondStage(pinned)
                 readFile(cli .. "/" .. kept .. "/compiler.bundle") == "NUPPCORE built by NUPPCORE seed",
                 "the first stage is the builder"
             )
+            local other = dir .. "/other"
+            assert(
+                os.execute(
+                    (
+                        "mkdir -p '%s' && cp -R '%s/bin' '%s/scripts' '%s/src' '%s/'"
+                    ):format(other, checkout, checkout, checkout, other)
+                ) == 0
+            )
+            assert(os.execute(("git -C '%s' init -q"):format(other)) == 0)
+            plant("other/src/a.nupp", "private edit\n")
+            local command = ("%s sh '%s/bin/nupp' version 2>&1"):format(environment, other)
+            local changed, okay = capture(command)
+            assert(okay and changed:find("with the stored builder", 1, true), changed)
+            local repeated, again = capture(command)
+            assert(again, repeated)
+            local calls = assert(readFile(dir .. "/builders"))
+            local _, count = calls:gsub("\n", "")
+            assert(count == 3, "a new checkout with an edit builds once, then runs without rebuilding")
+            assert(readFile(fromShell(assert(calls:match("([^\n]+)\n$")))) == readFile(builders[2]))
+
         else
             assert(readFile(cli .. "/builder") == nil, "an unpinned install has no pinned builder")
         end

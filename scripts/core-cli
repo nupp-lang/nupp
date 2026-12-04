@@ -353,7 +353,29 @@ seed_pin() {
 remember_builder() {
     printf '%s %s\n' "$1" "${2##*/}" > "$CLI/.builder.$$"
     mv -f "$CLI/.builder.$$" "$CLI/builder"
+    # Share only a generation the build actually produced from recorded sources.
+    [ -s "$2/source" ] && [ -d "$STORE/${2##*/}" ] || return 0
+    mkdir -p "$STORE/builders"
+    printf '%s\n' "${2##*/}" > "$STORE/builders/$1.$$"
+    mv -f "$STORE/builders/$1.$$" "$STORE/builders/$1"
 }
+
+# A checkout whose exact generation is missing can still have a builder for
+# this host and seed. Stage it without changing current until the build works.
+build_from_store() (
+    pin=$(seed_pin) || return 1
+    key=$(cat "$STORE/builders/$pin" 2>/dev/null) || return 1
+    case "$key" in "" | *[!0-9a-f]*) return 1 ;; esac
+    [ "${#key}" -eq 64 ] && [ "$(cat "$STORE/$key/format" 2>/dev/null)" = "$FORMAT" ] || return 1
+    [ -d "$CLI/$key" ] || copy_generation "$STORE/$key" "$CLI/$key"
+    anchor="$CLI/$key"
+    [ -f "$anchor/compiler.bundle" ] && [ -s "$anchor/source" ] || return 1
+    "$anchor/runtime" 2>&1 | grep -q '^nupp-core: usage: nupp-core BUNDLE INPUT OUTPUT' || return 1
+    touch "$STORE/$key"
+    remember_builder "$pin" "$anchor"
+    note "building changed compiler sources with the stored builder"
+    anchored_build "$anchor" "$pin"
+)
 
 # Whether a build lowers the modules bundled into the image with the compiler
 # it builds: NUPP_CORE_SECOND_STAGE=1 asks for it, =0 refuses it, and CI,
@@ -484,7 +506,7 @@ current() {
         lock
         package=$(selected) || package=
         if [ -z "$package" ]; then
-            reuse || bootstrap
+            reuse || build_from_store || bootstrap
             package=$(selected)
         fi
         unlock
