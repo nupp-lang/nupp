@@ -130,7 +130,10 @@ printf '%s\n' "$NUPP_CORE_BRIDGE_DIR"
     return dir, plant
 end
 
-local ENV = "NUPP_VM_CLI_IMAGE= NUPP_VM_BINARY= NUPP_RUNTIME= NUPP_CORE_AUTO_REBUILD=1 NUPP_CORE_SECOND_STAGE=0"
+-- Each fixture asks about a cold checkout. Its concurrent callers still
+-- share the store inside that checkout.
+local ENV = 'NUPP_CORE_CLI_STORE="$PWD/.nupp/core-store" '
+    .. "NUPP_VM_CLI_IMAGE= NUPP_VM_BINARY= NUPP_RUNTIME= NUPP_CORE_AUTO_REBUILD=1 NUPP_CORE_SECOND_STAGE=0"
 
 local function ran(dir, command, env)
     return capture(
