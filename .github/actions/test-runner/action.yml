@@ -32,6 +32,7 @@ runs:
     # and native core object its build is content-addressed by, so a leg's
     # freshness check finds them rather than linking them again.
     - id: runner
+      if: env.NUPP_CI_PR_PROFILE != 'true'
       uses: actions/cache/restore@v4
       with:
         path: |
@@ -64,7 +65,8 @@ runs:
     # restored the runner rebuilds it anyway, comparing this with the runner
     # job's names the variable responsible. The prefixes are the ones the key
     # leaves out (`nupp.tools.build.testbuild`).
-    - shell: bash
+    - if: env.NUPP_CI_PR_PROFILE != 'true'
+      shell: bash
       run: |
         hasher="sha256sum"
         command -v sha256sum > /dev/null 2>&1 || hasher="shasum -a 256"
@@ -79,7 +81,7 @@ runs:
 
     # The cold bundle build can consume the runner's physical memory. Give
     # jobs that have no exact runner cache room to finish it.
-    - if: runner.os == 'Linux' && steps.runner.outputs.cache-hit != 'true'
+    - if: env.NUPP_CI_PR_PROFILE != 'true' && runner.os == 'Linux' && steps.runner.outputs.cache-hit != 'true'
       shell: bash
       run: |
         if [ "$(awk '/^SwapTotal:/ { print $2 }' /proc/meminfo)" -lt 8388608 ]; then
@@ -90,9 +92,16 @@ runs:
           sudo swapon "$swapfile"
         fi
 
+    # The PR compiler already carries the same harness. Only the full matrix
+    # needs to build the manifest's independently stamped test executable.
+    - if: env.NUPP_CI_PR_PROFILE == 'true'
+      shell: bash
+      run: ./bin/nupp test --internal-runner --list-groups
+
     # Stream the runner build so its progress survives a hosted runner shutdown.
     # On Linux, log resources even during a phase that has nothing to print.
-    - shell: bash
+    - if: env.NUPP_CI_PR_PROFILE != 'true'
+      shell: bash
       env:
         NUPP_PROGRESS: always
       run: |
@@ -113,7 +122,7 @@ runs:
         fi
         ./bin/nupp test --list-groups
 
-    - if: inputs.save == 'true' && steps.runner.outputs.cache-hit != 'true'
+    - if: env.NUPP_CI_PR_PROFILE != 'true' && inputs.save == 'true' && steps.runner.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       continue-on-error: true
       with:

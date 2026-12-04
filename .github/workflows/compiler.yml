@@ -101,8 +101,8 @@ jobs:
   # that must stay cheap: every other job waits on it, so a minute here is a
   # minute added to every path through the graph.
   # The default PR path has an execution budget of one hour. The longest
-  # allowance is 4 minutes for classification, 26 for the Windows build,
-  # 5 for its runner, 22 for the parallel tests and 3 for the verdict.
+  # allowance is 4 minutes for classification, 34 for the Windows build,
+  # 1 for its runner handoff, 18 for the parallel tests and 3 for the verdict.
   # GitHub controls the time spent waiting for a hosted runner.
   classify:
     name: Classify the change
@@ -462,7 +462,7 @@ jobs:
     needs: classify
     if: needs.classify.outputs.build-windows == 'true'
     runs-on: windows-2022
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 26 || 90 }}
+    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 34 || 90 }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -472,26 +472,25 @@ jobs:
         with:
           save: "true"
 
-  # The test runner for these sources, once per platform, for the reason the
-  # compiler is built once: every leg runs it, and building it is twenty-five
-  # minutes and most of a runner's memory (`.github/actions/test-runner`). It
-  # is a job of its own rather than the tail of the build so that what needs
-  # only the compiler -- the fast checks, the documentation, the fixpoint --
-  # does not wait for it.
+  # The full matrix builds the manifest's test executable once per platform
+  # and shares it with the integration jobs. PR shards invoke the harness
+  # carried by the compiler and skip the standalone runner build.
   runner-linux:
     name: Build the test runner / Linux arm64
     needs: [classify, build-linux]
     if: needs.classify.outputs.linux-integration == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 5 || 75 }}
+    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 1 || 75 }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
 
       - name: Prepare the compiler
+        if: needs.classify.outputs.pr-profile != 'true'
         uses: ./.github/actions/prepare
 
       - name: Build the test runner
+        if: needs.classify.outputs.pr-profile != 'true'
         uses: ./.github/actions/test-runner
         with:
           save: "true"
@@ -551,15 +550,17 @@ jobs:
     needs: [classify, build-windows]
     if: needs.classify.outputs.windows-integration == 'true'
     runs-on: windows-2022
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 5 || 120 }}
+    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 1 || 120 }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
 
       - name: Prepare the compiler
+        if: needs.classify.outputs.pr-profile != 'true'
         uses: ./.github/actions/prepare
 
       - name: Build the test runner
+        if: needs.classify.outputs.pr-profile != 'true'
         uses: ./.github/actions/test-runner
         with:
           save: "true"
@@ -637,7 +638,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     # A timeout is here to end a hang, so it has to sit above the work rather
     # than across it. A killed job also skips its post steps.
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 24 || matrix.timeout }}
+    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 26 || matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
@@ -729,7 +730,7 @@ jobs:
         shell: bash
         env:
           NUPP_TEST_TRACE_CASES: 1
-        run: ./bin/nupp test --fresh --scope=all --jobs=1 --group=windows-preflight
+        run: ./bin/nupp test ${{ needs.classify.outputs.pr-profile == 'true' && '--internal-runner' || '' }} --fresh --scope=all --jobs=1 --group=windows-preflight
 
       - name: Run the native platform bridge contracts
         if: matrix.kind == 'gates'
@@ -757,7 +758,7 @@ jobs:
             xmlts=$(cygpath -m "$xmlts")
           fi
           export NUPP_XMLTS="$xmlts"
-          ./bin/nupp test --fresh --scope=all --jobs=1 --group=external-corpus
+          ./bin/nupp test ${{ needs.classify.outputs.pr-profile == 'true' && '--internal-runner' || '' }} --fresh --scope=all --jobs=1 --group=external-corpus
 
       # Three minutes of starting child processes, and the only thing that can
       # change what they answer is bench code. `measurement` is the surface every
@@ -774,7 +775,7 @@ jobs:
           matrix.kind == 'gates' && runner.os == 'Linux'
           && contains(needs.classify.outputs.selection, '"measurement"')
         shell: bash
-        run: ./bin/nupp test --fresh --scope=all --jobs=1 --group=measurement
+        run: ./bin/nupp test ${{ needs.classify.outputs.pr-profile == 'true' && '--internal-runner' || '' }} --fresh --scope=all --jobs=1 --group=measurement
 
       # The Nupp-authored interpreter core: the handler sources lowered to CLIF,
       # compiled into an object by the glue, and the runtime's native contract
@@ -1008,7 +1009,7 @@ jobs:
     needs: [classify, runner-windows]
     if: needs.classify.outputs.windows-integration == 'true'
     runs-on: windows-2022
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 22 || matrix.timeout }}
+    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 18 || matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
@@ -1120,7 +1121,7 @@ jobs:
     needs: [classify, build-windows]
     if: needs.classify.outputs.gpu-windows == 'true'
     runs-on: windows-2022
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 24 || 240 }}
+    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 19 || 240 }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5

@@ -31,6 +31,9 @@ jobs=$4
 shift 4
 
 runner=(./bin/nupp test)
+if [ "${NUPP_CI_PR_PROFILE:-}" = true ]; then
+    runner+=(--internal-runner)
+fi
 
 timings=${TIMINGS:-build/test-runner/.nupp-test-times.json}
 case_suite=""
