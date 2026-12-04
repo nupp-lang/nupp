@@ -1,0 +1,160 @@
+-- Runs the partial-evaluation spike: each program is interpreted, compiled
+-- and specialized by the same `pe.run`, and every graph is verified and
+-- executed against the interpreted answer.
+local graph = require("nupp.compiler.vm.graph")
+local pe = require("nupp.compiler.pespike.pe")
+
+local function v(name: string): any
+    return {"var", name}
+end
+
+local function n(value: integer): any
+    return {"num", value}
+end
+
+local program = {
+    -- a * k by repeated addition: k static unrolls, a static folds.
+    mul = {
+        params = {"a", "k"},
+        body = {
+            {"let", "r", n(0)},
+            {"let", "i", n(0)},
+            {"while", {"<", v("i"), v("k")}, {{"set", "r", {"+", v("r"), v("a")}}, {"set", "i", {"+", v("i"), n(1)}}}},
+            {"return", v("r")}
+        }
+    },
+    -- x ^ e through inlined calls to mul.
+    pow = {
+        params = {"x", "e"},
+        body = {
+            {"let", "r", n(1)},
+            {
+                "while",
+                {"<", n(0), v("e")},
+                {{"set", "r", {"call", "mul", v("x"), v("r")}}, {"set", "e", {"-", v("e"), n(1)}}}
+            },
+            {"return", v("r")}
+        }
+    },
+    -- A dispatch loop: the interpreter for a tiny stack-free bytecode, given
+    -- as three opcodes encoded in one integer per step. Specializing it on a
+    -- static program is the first Futamura projection.
+    run = {
+        params = {"op1", "op2", "op3", "acc"},
+        body = {
+            {"let", "pc", n(1)},
+            {
+                "while",
+                {"<=", v("pc"), n(3)},
+                {
+                    {"let", "op", n(0)},
+                    {"if", {"==", v("pc"), n(1)}, {{"set", "op", v("op1")}}, {}},
+                    {"if", {"==", v("pc"), n(2)}, {{"set", "op", v("op2")}}, {}},
+                    {"if", {"==", v("pc"), n(3)}, {{"set", "op", v("op3")}}, {}},
+                    -- 1: acc + acc   2: acc - 1   3: acc + 10
+                    {
+                        "if",
+                        {"==", v("op"), n(1)},
+                        {{"set", "acc", {"+", v("acc"), v("acc")}}},
+                        {
+                            {
+                                "if",
+                                {"==", v("op"), n(2)},
+                                {{"set", "acc", {"-", v("acc"), n(1)}}},
+                                {{"set", "acc", {"+", v("acc"), n(10)}}}
+                            }
+                        }
+                    },
+                    {"set", "pc", {"+", v("pc"), n(1)}}
+                }
+            },
+            {"return", v("acc")}
+        }
+    },
+    -- Early returns from both arms, reached through an inlined call.
+    clamp = {
+        params = {"x", "lo", "hi"},
+        body = {
+            {"if", {"<", v("x"), v("lo")}, {{"return", v("lo")}}, {}},
+            {"if", {"<", v("hi"), v("x")}, {{"return", v("hi")}}, {}},
+            {"return", v("x")}
+        }
+    },
+    clamped = {params = {"x"}, body = {{"return", {"+", {"call", "clamp", v("x"), n(0), n(100)}, n(1)}}}}
+}
+
+local cases: {
+    any
+} = {
+    {"mul", {6, 7}},
+    {"mul", {"?", 7}},
+    {"mul", {6, "?"}},
+    {"mul", {"?", "?"}},
+    {"pow", {3, 4}},
+    {"pow", {"?", 4}},
+    {"pow", {"?", "?"}},
+    {"run", {1, 2, 3, 5}},
+    {"run", {1, 2, 3, "?"}},
+    {"run", {"?", "?", "?", "?"}},
+    {"clamp", {"?", 0, 100}},
+    {"clamped", {"?"}},
+    {"clamped", {250}}
+}
+
+-- Concrete values for the dynamic inputs of each case.
+local samples: {{integer}} = {{-5, 0, 1, 2}, {3, 4, 5, 6}, {7, 2, 1, 250}, {2, 1, 3, 9}, {1, 1, 1, 0}}
+
+local function show(inputs: any): string
+    local parts: {string} = {}
+    for i, value in ipairs(inputs) do
+        parts[i] = tostring(value)
+    end
+
+    return table.concat(parts, ", ")
+end
+
+local failures = 0
+for _, case in ipairs(cases) do
+    local name: string, inputs: any = case[1], case[2]
+    local result = pe.run(program, name, inputs)
+    if result.value ~= nil then
+        print(string.format("%-8s (%s) interpreted -> %d", name, show(inputs), result.value))
+    else
+        graph.verify(result.graph)
+        local ops, blocks = pe.size(result.graph)
+        print(string.format("%-8s (%s) residual: %d ops, %d blocks", name, show(inputs), ops, blocks))
+        for _, sample in ipairs(samples) do
+            local full: any, args: {integer}, used: integer = {}, {}, 0
+            for i, value in ipairs(inputs) do
+                if value == "?" then
+                    used = used + 1
+                    full[i] = sample[used]
+                    args[used] = sample[used]
+                else
+                    full[i] = value
+                end
+            end
+            -- e must stay small and non-negative for pow's loop to end.
+            if name == "pow" then
+                full[2] = math.abs(full[2]) % 5
+                if inputs[2] == "?" then
+                    args[2] = full[2]
+                end
+            end
+            local expected = pe.run(program, name, full).value
+            local got = pe.execute(result.graph, args)
+            if got ~= expected then
+                failures = failures + 1
+                print(
+                    string.format(
+                        "  MISMATCH (%s): residual %s, interpreted %s",
+                        show(full),
+                        tostring(got),
+                        tostring(expected)
+                    )
+                )
+            end
+        end
+    end
+end
+print(failures == 0 and "all residual graphs agree with interpretation" or (failures .. " mismatches"))
