@@ -403,14 +403,27 @@ jobs:
         id: timing-history
         if: steps.matrix.outputs.linux-legs != '[]' || steps.matrix.outputs.windows-legs != '[]' || steps.matrix.outputs.macos-legs != '[]'
         uses: actions/cache/restore@v4
+        continue-on-error: true
         with:
           path: build/ci-timings
           key: nupp-suite-history-v1-${{ github.run_id }}_${{ github.run_attempt }}
           restore-keys: nupp-suite-history-v1-
 
+      - name: Recover suite history from a trunk
+        id: shared-timing-history
+        if: steps.timing-history.outcome != 'skipped' && steps.timing-history.outputs.cache-matched-key == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          bash .github/scripts/restore-trunk-artifact.sh nupp-suite-timings-v1 build/ci-timings
+          if compgen -G "build/ci-timings/*.json" >/dev/null; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish the suite timing snapshot
         id: publish-timings
-        if: steps.timing-history.outputs.cache-matched-key != ''
+        if: steps.timing-history.outputs.cache-matched-key != '' || steps.shared-timing-history.outputs.found == 'true'
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
@@ -1431,6 +1444,16 @@ jobs:
         with:
           path: build/ci-timings
           key: nupp-suite-history-v1-${{ github.run_id }}_${{ github.run_attempt }}
+
+      - name: Publish the merged suite history across trunks
+        if: steps.merge-timings.outputs.merged == 'true' && github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'core-dev' || github.ref_name == github.event.repository.default_branch)
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: nupp-suite-timings-v1
+          path: build/ci-timings/*.json
+          overwrite: true
+          retention-days: 14
 
       # One row per required run, so queue delay, execution time and the failed
       # step are answerable from retained data rather than from whichever run
