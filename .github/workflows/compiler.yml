@@ -102,6 +102,7 @@ jobs:
       contents: read
       actions: read
     outputs:
+      trunk-run: ${{ steps.changed.outputs.trunk-run }}
       docs-site: ${{ steps.classify.outputs.docs-site }}
       fast-checks: ${{ steps.classify.outputs.fast-checks }}
       linux-integration: ${{ steps.classify.outputs.linux-integration }}
@@ -215,6 +216,18 @@ jobs:
               git fetch --no-tags origin "$name" 2>/dev/null || continue
               candidate=$(git merge-base FETCH_HEAD "$HEAD_SHA" 2>/dev/null || true)
               usable "$candidate" || continue
+              if [ "$candidate" = "$HEAD_SHA" ]; then
+                # A branch created at a trunk commit needs that commit's verdict.
+                # A missing run or an API error leaves the normal checks in place.
+                owner=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs" \
+                  -f branch="$name" -f event=push -f head_sha="$HEAD_SHA" -F per_page=10 \
+                  --jq '[.workflow_runs[] | select(.conclusion != "cancelled" and .conclusion != "skipped")] | first | .html_url // empty') || owner=''
+                if [ -n "$owner" ]; then
+                  echo "trunk-run=$owner" >> "$GITHUB_OUTPUT"
+                  echo "This branch points at the commit covered by [the $name run]($owner)." >> "$GITHUB_STEP_SUMMARY"
+                  exit 0
+                fi
+              fi
               ahead=$(git rev-list --count "$candidate..$HEAD_SHA")
               if [ -z "$distance" ] || [ "$ahead" -lt "$distance" ]; then
                 base=$candidate
@@ -248,6 +261,7 @@ jobs:
       # still checks.
       - name: Name the C changes
         id: c-changed
+        if: steps.changed.outputs.trunk-run == ''
         run: |
           if [ ! -s changed-paths.txt ] || grep -Eq \
               '\.(c|h|cmake)$|(^|/)CMakeLists\.txt$|^\.(clang-format|clang-tidy|uncrustify\.cfg|gersemirc)$|^scripts/(format-c|lint-c)$|^scripts/toolchain(\.pins)?$' \
@@ -289,6 +303,7 @@ jobs:
 
       - name: Classify the affected surfaces
         id: classify
+        if: steps.changed.outputs.trunk-run == ''
         # With the NUPP_LINUX_ONLY variable 'true', every run but the nightly
         # one leaves out macOS and Windows. Unset, every platform runs.
         env:
@@ -1174,11 +1189,12 @@ jobs:
   # job being skipped: a job the classifier selected and that did not succeed
   # fails this, and so does a classification that failed to happen at all.
   required-ci:
-    name: required-ci
+    name: ${{ needs.classify.result == 'success' && needs.classify.outputs.trunk-run && 'Trunk run covers this commit' || 'required-ci' }}
     # Declined with `classify`, for the same event and the same reason: a run
     # that tested nothing has no status to give.
     if: >-
-      always() && (github.event_name != 'pull_request'
+      always() && (needs.classify.result != 'success' || needs.classify.outputs.trunk-run == '')
+      && (github.event_name != 'pull_request'
       || github.event.pull_request.head.repo.full_name != github.repository)
     needs:
       - classify
