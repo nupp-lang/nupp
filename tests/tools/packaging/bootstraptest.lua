@@ -568,7 +568,7 @@ local function buildASecondStage(pinned)
 
     local ok, problem = pcall(function()
         local cli = checkout .. "/.nupp/core-cli"
-        local environment = ("%s NUPP_CORE_CLI_STORE='%s/store'"):format(NO_VM_CLI, dir)
+        local environment = ("%s NUPP_CORE_CLI_STORE= NUPP_CACHE_HOME='%s/cache'"):format(NO_VM_CLI, dir)
         local seed = dir .. "/seed/compiler.bundle"
         local out
         if pinned then
