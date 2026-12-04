@@ -42,12 +42,20 @@ def write(path, data):
 def changes(snapshot, shard):
     baseline = timing_record(snapshot)
     current = timing_record(shard)
-    return {
-        section: {
-            name: value for name, value in current[section].items()
-            if value != baseline[section].get(name)
+    changed_cases = {}
+    for suite, cases in current["cases"].items():
+        changed = {
+            name: value for name, value in cases.items()
+            if value != baseline["cases"].get(suite, {}).get(name)
         }
-        for section in ("suites", "cases")
+        if changed:
+            changed_cases[suite] = changed
+    return {
+        "suites": {
+            name: value for name, value in current["suites"].items()
+            if value != baseline["suites"].get(name)
+        },
+        "cases": changed_cases,
     }
 
 

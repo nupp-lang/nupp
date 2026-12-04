@@ -36,10 +36,12 @@ class SuiteHistory(unittest.TestCase):
                 data = timings.changes(windows, runner)
                 self.assertEqual(data["suites"], {"shell": attempt})
                 timings.write(second / f"suite-timings-{attempt}-windows-shell-1" / windows.name, data)
+            timings.write(second / "suite-timings-2-windows-shell-2" / windows.name,
+                          {"cases": {"shell": {"initial": 99}}})
             timings.merge(history, second)
             updated = timings.timing_record(windows)
             self.assertEqual(updated["suites"], {"shell": 11, "shared": 10, "isolated": 10})
-            self.assertEqual(updated["cases"]["shell"], {"initial": 8, "additional": 11})
+            self.assertEqual(updated["cases"]["shell"], {"initial": 99, "additional": 11})
             self.assertEqual(timings.timing_record(linux)["suites"], {"shell": 3})
 
     def test_invalid_weights_are_discarded(self):

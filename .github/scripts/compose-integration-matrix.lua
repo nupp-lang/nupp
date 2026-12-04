@@ -139,7 +139,15 @@ composer.platforms = {
             -- The three lanes then took 102, 79 and 79 runner-minutes. Deal
             -- those suites across jobs targeting 15-18 minutes of work each.
             lane("shared", GROUPED .. ",windows-preflight", 7, 32),
-            lane("isolated", GROUPED .. ",windows-preflight", 5),
+            {
+                kind = "lane",
+                title = "isolated",
+                select = "--lane=isolated --exclude-group=" .. GROUPED .. ",windows-preflight --exclude=bundletest",
+                shards = 5
+            },
+            -- The isolated bundle suite once occupied two workers for over
+            -- an hour. Its cases each own their fixtures and can run apart.
+            {kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 8, jobs = 2},
             lane("shell", GROUPED .. ",windows-preflight", 6, 0, 2),
         },
     },

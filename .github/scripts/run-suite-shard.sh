@@ -33,13 +33,26 @@ shift 4
 runner=(./bin/nupp test)
 
 timings=${TIMINGS:-build/test-runner/.nupp-test-times.json}
-recorded=""
-if [ -f "$timings" ] && command -v jq > /dev/null 2>&1; then
-    recorded=$(jq -r '.suites // {} | to_entries[] | "\(.key) \(.value)"' "$timings" 2>/dev/null || true)
-fi
+case_suite=""
+case "${1:-}" in
+    --case-shards=*) case_suite=${1#*=}; shift ;;
+esac
 
-listed=$("${runner[@]}" --scope=all "$@" --list-suites | tr -d '\r' \
-    | grep -E '^[A-Za-z0-9_./-]+$' | LC_ALL=C sort)
+recorded=""
+if [ -n "$case_suite" ]; then
+    listed=$("${runner[@]}" --scope=all "$case_suite" --list-cases | tr -d '\r' | LC_ALL=C sort)
+    if [ -f "$timings" ] && command -v jq > /dev/null 2>&1; then
+        recorded=$(jq -r --arg suite "$case_suite" '
+            .cases[$suite] // {} | to_entries[] | "\($suite)/\(.key) \(.value)"
+        ' "$timings" 2>/dev/null || true)
+    fi
+else
+    listed=$("${runner[@]}" --scope=all "$@" --list-suites | tr -d '\r' \
+        | grep -E '^[A-Za-z0-9_./-]+$' | LC_ALL=C sort)
+    if [ -f "$timings" ] && command -v jq > /dev/null 2>&1; then
+        recorded=$(jq -r '.suites // {} | to_entries[] | "\(.key) \(.value)"' "$timings" 2>/dev/null || true)
+    fi
+fi
 total=$(printf '%s\n' "$listed" | grep -c . || true)
 if [ "$total" -eq 0 ]; then
     echo "the selection $* lists no suites" >&2
@@ -49,7 +62,7 @@ fi
 mine=$({
     printf '%s\n' "$recorded" | sed 's/^/time /'
     printf '%s\n' "$listed" | sed 's/^/suite /'
-} | awk -v n="$shards" -v k="$shard" '
+} | awk -v n="$shards" -v k="$shard" -v cases="$case_suite" '
     $1 == "time" && NF == 3 && $3 + 0 > 0 { known[$2] = $3; next }
     $1 == "suite" && NF == 2 { names[++count] = $2 }
     END {
@@ -77,8 +90,9 @@ mine=$({
             sum += weight[order[i]]
             if (best == k) print names[order[i]]
         }
-        printf "shard %d of %d: about %.0f of %.0f suite-seconds (%d/%d suites measured)\n",
-            k, n, load[k] / 1000, sum / 1000, m, count > "/dev/stderr"
+        unit = cases == "" ? "suite" : "case"
+        printf "shard %d of %d: about %.0f of %.0f %s-seconds (%d/%d %ss measured)\n",
+            k, n, load[k] / 1000, sum / 1000, unit, m, count, unit > "/dev/stderr"
     }' | LC_ALL=C sort)
 count=$(printf '%s\n' "$mine" | grep -c . || true)
 echo "shard $shard of $shards: $count of $total suites"
@@ -92,6 +106,15 @@ fi
 workers=()
 if [ "$jobs" -gt 0 ]; then
     workers=(--jobs="$jobs")
+fi
+
+if [ -n "$case_suite" ]; then
+    arguments=()
+    while IFS= read -r id; do
+        arguments+=("--case=$id")
+    done <<< "$mine"
+    "${runner[@]}" --fresh --scope=all ${workers[@]+"${workers[@]}"} "$case_suite" "${arguments[@]}"
+    exit
 fi
 
 # The runner adds a named group to the suites named beside it rather than
