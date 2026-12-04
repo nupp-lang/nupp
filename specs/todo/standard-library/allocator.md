@@ -5,27 +5,27 @@ category: Standard library
 
 # Explicit allocation policy
 
-## Design
+A real library operation lets its caller choose the backing storage for the
+variable-sized buffers it creates. Existing calls keep the system allocator.
 
-Deferred pending a real consumer and measurements on the core. The
-initial audit used `5ccfdee9` on 2026-09-19. Allocation and worker
-cleanup paths were rechecked at `926e83ee`.
+## Design
 
 ### When this work is worth doing
 
 Start when a real library operation needs to create variable-sized buffers
 internally and its caller needs control over their backing storage. A mesh
-builder using scratch storage is an illustrative consumer, not a demonstrated
+builder using scratch storage is an example consumer, not a demonstrated
 Nupp performance problem.
 
 First compare the actual workload with allocating once and reusing arrays,
-or accepting caller-provided writable spans. If those suffice, leave this plan
-deferred. Otherwise establish the required benefit: reduced backing allocation,
-a memory budget, or allocation accounting. Measure rather than assume a speedup.
+or accepting caller-provided writable spans. If those suffice, this plan has
+no consumer. Otherwise establish the required benefit: reduced backing
+allocation, a memory budget, or allocation accounting. Measure rather than
+assume a speedup.
 
 This is an optional capability that can be added later while preserving existing
 calls. It is independent of the coherence work and requires no language redesign
-as a prerequisite. The owner/borrow signatures still need implementation checks.
+as a prerequisite.
 
 ### Existing implementation
 
@@ -46,7 +46,7 @@ as a prerequisite. The owner/borrow signatures still need implementation checks.
 An arena created by a caller cannot currently redirect a library's heap/SoA
 allocations. The missing capability alone does not justify implementing it.
 
-### Decisions from the discussion
+### Policy
 
 - Allocation policy is explicit and optional. Omission preserves the existing
   system allocation behavior. No ambient or coroutine-local allocator setting.
@@ -62,13 +62,14 @@ allocations. The missing capability alone does not justify implementing it.
   Preserve the row API and its backend, zeroing and cached-reference behavior.
   Giving it an optional page allocator is separate from providing a byte arena.
 
-### Proposed public surface
+### Public surface
 
-These names and signatures are sketches, not existing APIs or a settled ABI.
-The working design returns an owned block whose cleanup travels with it.
+The library uses these names and signatures. The prototype task confirms
+that the owner and borrow signatures check as written; a change to them is a
+revision of this spec. A block's cleanup travels with it.
 
 ```nupp
--- Proposed nupp.mem.allocator declarations; span is nupp.mem.span.
+-- nupp.mem.allocator declarations; span is nupp.mem.span.
 export affine interface Block is nupp.Closeable
     readonly size: integer
     readonly alignment: integer
@@ -94,7 +95,7 @@ of the block; their destruction closes it. A block privately retains the base
 address, backing owner, allocator state or lease token needed for its cleanup.
 An aligned user pointer need not equal the address that must be freed.
 
-Illustrative caller code, with the usual module bindings:
+Caller code, with the usual module bindings:
 
 ```nupp
 local values = heap.allocate(ffi.typeof<float>(), 1024)
@@ -120,87 +121,65 @@ A custom request-size limiter can reject oversized requests and return
 cleanup without adding a wrapper. Plain Lua implementations need declarations
 or a checked adapter for the public contract.
 
-### Lifecycle and cost decisions to validate
+### Lifecycle and cost
 
-- Fixed-size blocks first; resize is not required by the current heap/SoA
-  constructors. Reset remains an arena operation.
-- Working failure policy: invalid size/alignment, overflow or exhaustion raises,
-  consistent with existing constructors. Define zero-size behavior and alignment
-  guarantees; valid block cleanup must neither suspend nor fail.
-- Working arena policy: block cleanup ends a lease; reset refuses while blocks
-  remain live. Blocks keep backing pages alive. Closing an arena prevents new
+- Blocks have a fixed size; the current heap/SoA constructors need no resize.
+  Reset is an arena operation.
+- Invalid size or alignment, overflow and exhaustion raise, as existing
+  constructors do. A zero-size request returns a valid empty block. Valid block
+  cleanup neither suspends nor fails.
+- Block cleanup ends its arena lease, and reset refuses while blocks remain
+  live. Blocks keep their backing pages alive. Closing an arena prevents new
   allocation and releases retained storage after the last block is released.
-  Validate the retention mechanism and its cost before settling this policy.
-- Keeping one block or its views alive must permit additional disjoint
+  The prototype measures the cost of this retention.
+- Keeping one block or its views alive permits additional disjoint
   allocations from the same arena. An exclusive borrow held over the entire
   arena for each block would defeat that use case.
-- Preserve bounds, aliasing and lifetime checks. Ordinary span access should
+- Preserve bounds, aliasing and lifetime checks. Ordinary span access does
   not need allocator dispatch. Do not require a fresh Lua table or closure per
-  tiny allocation without measuring it; assess whether cleanup metadata can be
-  held in the existing container owner.
+  tiny allocation without measuring it; hold cleanup metadata in the existing
+  container owner where it fits.
 - Allocator implementations still need a trusted storage/FFI boundary. The
   interface alone does not prove that a custom allocator returns valid,
   nonoverlapping storage or obeys its cleanup contract.
 
-### Worker transfer is a separate extension
+### Worker transfer
 
-Initially preserve existing system-backed moves and reject unsupported custom
-allocations before taking ownership from the sender. Never pass an arena interior
+Existing system-backed moves keep working. A move of a custom allocation is
+rejected before the sender gives up ownership. Never pass an arena interior
 pointer to the current unconditional `free` path or silently substitute a copy.
 
-If a concrete workload needs arena blocks to cross native workers, one possible
-extension transfers exclusive buffer access while retaining its backing page.
-Worker cleanup returns a release notification to the originating Lua state,
-which performs the allocator's release. Failed sends, discarded messages,
-cancellation and shutdown must release each lease exactly once, and the source
-state must survive until releases drain. No worker calls another state's Lua
-closure directly. This protocol needs runtime support but does not require the
-allocation policy itself to be written in native code.
+Moving arena blocks across native workers is outside this spec. It would
+transfer exclusive buffer access while retaining the backing page, with worker
+cleanup returning a release notification to the originating Lua state. Failed
+sends, discarded messages, cancellation and shutdown would release each lease
+exactly once. A native transfer design does not apply to browser workers.
 
-Transfer support is not required to deliver the basic allocator API. Do not
-assume a native transfer design applies to browser workers.
+### Scope
 
-### Implementation sequence and acceptance
-
-- [ ] Identify the consumer and record the comparison with buffer reuse or
-  caller-supplied spans. Keep this work deferred without a justified consumer.
-- [ ] Prototype the smallest contract and ownership representation against that
-  consumer. Confirm that Lua/Nupp implementations and repeated allocations work.
-- [ ] Preserve existing calls; add optional arguments to heap/SoA and update
-  SoA's compiler lowering. Forward the argument through the chosen consumer.
-- [ ] Demonstrate system and byte-arena implementations plus a policy wrapper.
-  Verify matching cleanup, allocation failures, zero counts, alignment, partial
-  construction failure and no double release on explicit drop or scope exit.
-- [ ] Test multiple live blocks, live views, reset refusal, page reuse, and
-  allocator lifetime. Preserve typed-row arena behavior on supported backends.
-- [ ] Keep ordinary worker moves working and cover rejection of unsupported
-  allocation provenance, including cancellation and failed-message cleanup.
-- [ ] Measure backing allocation counts, retained memory, guest wrapper allocation
-  and elapsed time against the baseline. State which benefit was demonstrated.
-- [ ] Run focused tests and the repository's required formatting, fixpoint and
-  diff checks for affected compiler/runtime code. Report target coverage rather
-  than assuming native results establish Wasm/browser support.
-
-Completion means a real consumer uses the implemented API with verified lifetime
-and cleanup behavior. The sketches above are not evidence of landed support.
+Completion means a real consumer uses the implemented API with verified
+lifetime and cleanup behavior. Results on native targets do not establish
+Wasm or browser support; each task reports the targets it covered.
 
 ## Tasks
 
+The steps run in order because each needs the one before: the prototype needs
+the consumer, the call sites need the contract, and the checks need both
+implementations.
+
 - [ ] `plan-86795130c4a2eefc41` Identify the consumer and record the comparison with buffer reuse or caller-supplied spans
-  - Identify the consumer and record the comparison with buffer reuse or caller-supplied spans. Keep this work deferred without a justified consumer.
+  - The Design section names a library operation that creates variable-sized buffers, with measurements showing that buffer reuse and caller-supplied spans do not meet its stated benefit.
 - [ ] `plan-bbb798d75d36c1f4fb` Prototype the smallest contract and ownership representation against that consumer
-  - Prototype the smallest contract and ownership representation against that consumer. Confirm that Lua/Nupp implementations and repeated allocations work.
+  - The `Block` and `Allocator` declarations above check, and a test allocates repeatedly from a Lua and a Nupp implementation for the chosen consumer.
 - [ ] `allocator-implementation-tracks` Implement allocator implementations and their call sites (**PARALLEL**)
   - [ ] `plan-26a1a4f3ab0dd9fea2` Preserve existing calls; add optional arguments to heap/SoA and update SoA's compiler lowering
-    - Preserve existing calls; add optional arguments to heap/SoA and update SoA's compiler lowering. Forward the argument through the chosen consumer.
+    - `heap.allocate` and `soa.allocate` accept an optional `allocator`, SoA's compiler lowering forwards it, and existing calls behave as before. The chosen consumer forwards the argument.
   - [ ] `plan-8d9dc0290e50e30033` Demonstrate system and byte-arena implementations plus a policy wrapper
-    - Demonstrate system and byte-arena implementations plus a policy wrapper. Verify matching cleanup, allocation failures, zero counts, alignment, partial construction failure and no double release on explicit drop or scope exit.
+    - Tests cover matching cleanup, allocation failures, zero counts, alignment, partial construction failure and no double release on explicit drop or scope exit for `allocator.system`, `arena.bytes` and a size-limiting wrapper.
 - [ ] `allocator-lifetime-checks` Verify independent allocator ownership boundaries (**PARALLEL**)
   - [ ] `plan-40d59f210bf9a86501` Test multiple live blocks, live views, reset refusal, page reuse, and allocator lifetime
-    - Test multiple live blocks, live views, reset refusal, page reuse, and allocator lifetime. Preserve typed-row arena behavior on supported backends.
-  - [ ] `plan-285a7fa7a4a0cf5df1` Keep ordinary worker moves working and cover rejection of unsupported
-    - Keep ordinary worker moves working and cover rejection of unsupported allocation provenance, including cancellation and failed-message cleanup.
+    - Tests cover multiple live blocks, live views, reset refusal, page reuse and allocator lifetime. Typed-row arena tests pass unchanged on supported backends.
+  - [ ] `plan-285a7fa7a4a0cf5df1` Keep ordinary worker moves working and cover rejection of unsupported allocation provenance
+    - Existing worker move tests pass. New tests show a custom allocation is rejected before transfer, including on cancellation and failed-message cleanup.
   - [ ] `plan-f5f652e4bc798f5281` Measure backing allocation counts, retained memory, guest wrapper allocation and elapsed time against the baseline
-    - Measure backing allocation counts, retained memory, guest wrapper allocation and elapsed time against the baseline. State which benefit was demonstrated.
-- [ ] `plan-c09640c0426c04a2cf` Run focused tests and the repository's required formatting, fixpoint and diff checks for affected compiler/runtime code
-  - Run focused tests and the repository's required formatting, fixpoint and diff checks for affected compiler/runtime code. Report target coverage rather than assuming native results establish Wasm/browser support.
+    - A benchmark for the chosen consumer reports backing allocation counts, retained memory, guest wrapper allocation and elapsed time against the baseline, and names the benefit it demonstrates.

@@ -7,9 +7,8 @@ category: Standard library
 
 ## Design
 
-Treat the old AOT and LuaJIT measurements as historical. Measure ordinary Nupp on the native core, and check native or browser tiers where the operation has an implementation.
-
-Proposed on 2026-09-19 from Nupp `909b644dc296c6da0c11ea2aab3a3aa5f99d6852`.
+Measure ordinary Nupp on the native core, and check native or browser tiers
+where the operation has an implementation.
 
 ### Outcome
 
@@ -21,7 +20,7 @@ explicit arithmetic precision and predictable allocation behavior.
 Begin as an ordinary Nupp library. Add compiler support for concrete aggregate,
 call, or representation blockers demonstrated by that library; do not start by
 inventing a second vector language or making every geometry type an ISA vector.
-Public names below are a proposed library design, not existing declarations.
+The library uses the public names below.
 
 ### Existing capability and the remaining boundary
 
@@ -57,10 +56,6 @@ Relevant implementation and documentation:
   camera matrices, and a `[0, 1]` clip-depth convention. It already performs
   geometry; the missing piece is a reusable general surface with native lowering.
 
-This is a source-based proposal. No new geometry implementation, benchmark, or
-cross-target correctness result is claimed. Recheck the baseline after current
-in-flight compiler and browser work lands.
-
 ### Odin comparison
 
 [Odin's language](https://odin-lang.org/docs/overview/) has fixed-array arithmetic,
@@ -74,13 +69,15 @@ is not necessary to provide the same useful operations.
 
 ### Relationship to other plans
 
-- Broader native execution (abandoned; removed), NE-2/NE-3/NE-4,
-  supplies borrowed destinations, aggregate operations, and imported native calls.
-  The scalar library and semantic oracle can land before those milestones.
+- Native composition uses the existing `@aot` subset, which the VM lowers with
+  the rest of the program. Where a geometry destination form or fixed-layout
+  intermediate falls outside that subset, this spec extends the compiler for
+  that measured case only. The scalar library and its reference tests do not
+  wait for this work.
 - [Parallel game storage](../../runtime/parallel-game-storage.md#design) composes batch geometry over
   checked partitions. A geometry operation itself need not start a worker pool.
-- Direct SoA AOT (removed) is already implemented for supported native CPU
-  fields. Reuse it; AoS and SoA are storage choices, not different mathematics.
+- Native SoA lowering already exists for supported CPU fields. Reuse it; AoS
+  and SoA are storage choices, not different mathematics.
 - [Allocator policy](../allocator.md#design) is not a dependency. Caller-owned values,
   spans, and reusable outputs suffice for the first library.
 
@@ -88,10 +85,9 @@ is not necessary to provide the same useful operations.
 
 #### Types and operations
 
-Proposed namespace: `nupp.geometry`, with explicitly selected `f32` and `f64`
+The namespace is `nupp.geometry`, with explicitly selected `f32` and `f64`
 families. This avoids changing the existing compiler-owned `nupp.math` scalar
-surface. GE-1 checks naming against the library conventions before publication;
-keep one family-selection rule throughout the library.
+surface. One family-selection rule holds throughout the library.
 
 Use fixed-layout `Vec2`, `Vec3`, `Vec4`, `Mat3`, `Mat4`, and `Quat` types in each
 family. Add `Transform3`, `Aabb2`, and `Aabb3` where the first consumers need
@@ -110,13 +106,13 @@ The first operation set is:
 
 Keep scalar-returning operations simple. Supply caller-destination forms for
 aggregate results in hot code, alongside convenient returned-result forms.
-For example, a proposed `addInto` writes an existing destination while `add`
-returns a result; exact signatures and ownership modes must be checked in GE-1.
+For example, `addInto` writes an existing destination while `add` returns a
+result. The API check task confirms each signature and ownership mode.
 Promise no hot-loop managed allocation for the destination/batch forms only
 after their source contracts and execution evidence establish it.
 
-Use named operations initially. Record an example of the desired arithmetic
-syntax and the current metamethod limitation, but do not make this library
+Use named operations. Show an example of the desired arithmetic syntax and
+the current metamethod limitation in the docs, but do not make this library
 depend on a general operator-overloading redesign. Any later operator form must
 have exactly the same semantics as its named operation and work consistently
 outside AOT. Built-in SIMD operators are not evidence that struct operators
@@ -189,140 +185,73 @@ not acquire a public fourth component because a CPU SIMD instruction has four
 lanes; conversely, GPU alignment may require explicit padding. Never upload a
 raw CPU aggregate while assuming WGSL/SPIR-V has the same offsets or stride.
 
-### Implementation and acceptance
+### Scope
 
-#### GE-1: Settle a small public surface and semantic fixtures
+New library and compiler sources stay readable by the pinned stage zero until
+its release and pin sequence permits newer syntax.
 
-- [ ] Retain Tecs camera/transform calculations, scalar dot/cross chains, and
-  batch point/bounds transforms as consumers with their current outputs.
-- [ ] Check proposed types, namespace, constructors, destination/returned forms,
-  precision selection, and alias rules against the actual Nupp checker.
-- [ ] Specify the conventions and exceptional-input behavior above with worked
-  examples. Freeze these contracts before optimizing the implementations.
-- [ ] Record what current Nupp can express, what materializes, and what AOT
-  refuses. Keep operator convenience separate from a missing representation.
+Tecs lives in its own repository. Tasks here keep a copy of the Tecs camera
+and transform calculations as fixtures and benchmarks in this repository; the
+change to Tecs itself is outside this spec.
 
-Acceptance: a concise API example covers ordinary gameplay and a reusable-output
-hot loop without claiming unavailable syntax or changing arithmetic implicitly.
-
-#### GE-2: Implement scalar library and independent oracles
-
-- [ ] Implement the operation table using ordinary checked Nupp and fixed storage.
-- [ ] Add analytic cases and independent reference calculations for multiplication,
-  inversion, rotation, composition, projection, and transformed bounds.
-- [ ] Cover zeros, subnormals, extreme magnitudes, non-finite inputs, signed zero,
-  singular/ill-conditioned matrices, quaternion antipodes, and failure atomicity.
-- [ ] Preserve existing Tecs conventions in a small adapter before any broad port.
-
-Acceptance: exact operations meet their declared bit contracts; approximate
-operations meet named error bounds. Tests must not merely repeat the implementation
-formula. Round trips and geometric invariants complement independent references.
-
-#### GE-3: Make ordinary helper composition efficient
-
-- [ ] Use NE-2/NE-3 to carry borrowed destinations and fixed-layout intermediates
-  through native helpers, then NE-4 for library-module calls.
-- [ ] Verify the destination/batch forms under existing effect checks. Do not
-  override `noalloc` with a promise that only an optimized build might satisfy.
-- [ ] Preserve returned-result identity when it escapes; eliminate materialized
-  temporaries only where that transformation is semantically valid.
-- [ ] Inspect the current core lowering and allocation profile on measured cases.
-
-Acceptance: the retained composed native transform has no per-operation managed
-allocation or payload repacking in its hot path. Ordinary-Nupp allocation behavior
-and any remaining call boundaries are reported separately, not hidden by AOT data.
-
-#### GE-4: Add batch SIMD and explicit target coverage
-
-- [ ] Run batches over existing AoS spans and SoA fields, with genuine required
-  SIMD where the chosen operation and arithmetic contract permit it.
-- [ ] Cover offsets, tails, empty inputs, disjoint/in-place variants, and unchanged
-  reduction ordering across supported CPU tiers.
-- [ ] Exercise the supported scalar library on current native and browser/portable
-  routes. Test Wasm AOT separately when admitted; don't infer it from CPU success.
-- [ ] Prototype a small already-admissible GPU transform/dot subset with validated
-  buffer layouts. Either establish execution equivalence under its documented
-  numeric contract or retain a precise unsupported capability; general GPU
-  geometry and a graphics shader language are separate scope.
-
-Acceptance: publish an operation/target capability matrix backed by execution,
-including explicit refusals. CPU scalar and batch SIMD are required for the
-initial delivery; unsupported Wasm/GPU forms do not silently change representation.
-
-#### GE-5: Adopt in Tecs and measure the complete call path
-
-- [ ] Replace one real Tecs geometry calculation or add its general-library
-  adapter. Preserve camera units, conventions, result lifetime, and existing
-  public behavior; record any intentional API migration explicitly.
-- [ ] Measure single-object gameplay operations and long batches separately,
-  including allocation counts, boundary cost, code size, and full transform cost.
-- [ ] Compare current hand-written Tecs code, library calls, their native variants,
-  and equivalent C with matching precision/order. Inspect what `-O3` already does.
-- [ ] Document supported operations, numeric/layout/alias contracts, examples,
-  target limits, and measured outcomes without promising a universal speedup.
-
-### Verification and completion
-
-During implementation use task worktrees, the
-[performance skill](https://github.com/nupp-lang/nupp/blob/core-dev/.agents/skills/nupp-performance/SKILL.md), and the
-repository's compiler/runtime validation rules. Select math/intrinsic, AOT,
-SoA/span, ownership, effect, serialization/layout, and Tecs camera coverage as
-the touched behavior requires. Run doctests for executable documentation,
-format changed code, run fixpoint near completion for compiler/runtime changes,
-and check the diff. New library/compiler sources must remain readable by the
-pinned stage zero until its supported release/pin sequence permits newer syntax.
-
-Complete when GE-1 through GE-5 have evidence: a useful ordinary library, defined
-precision and edge behavior, native helper composition, working CPU batch SIMD,
-and an integrated Tecs consumer. General collision/physics algorithms, arbitrary
-matrix dimensions, operator syntax redesign, and universal CPU/GPU bit identity
-are not implied by this delivery.
+CPU scalar and batch SIMD are required. Unsupported Wasm and GPU forms are
+explicit refusals and do not silently change representation. General
+collision and physics algorithms, arbitrary matrix dimensions, operator syntax
+redesign and universal CPU/GPU bit identity are outside this spec.
 
 ## Tasks
 
+The longest chain runs API check, conventions, library, native lowering,
+measurement and docs. Each needs the one before: the library is written
+against the checked API, native lowering needs the library, and the docs
+report the measurements.
+
 - [ ] `geometry-baseline` Prepare the geometry design and comparison workloads (**PARALLEL**)
   - [ ] `plan-5d99721df287aff071` Retain representative geometry controls
-    - Retain Tecs camera/transform calculations, scalar dot/cross chains, and batch point/bounds transforms as consumers with their current outputs.
+    - Fixtures in this repository reproduce the Tecs camera/transform calculations, scalar dot/cross chains and batch point/bounds transforms with their current outputs.
   - [ ] `geometry-api-design` Verify proposed layouts and specify conventions
     - [ ] `plan-e7ffd6136511b810eb` Verify the proposed geometry API and layouts
-      - Check proposed types, namespace, constructors, destination/returned forms, precision selection, and alias rules against the actual Nupp checker.
+      - A checked example declares the Design's types, namespace, constructors, destination and returned forms, precision families and alias rules, and `nupp check` accepts it. Any name or signature the checker forces to change is changed in the Design section in the same PR.
     - [ ] `plan-66da90bdb5af0e10c7` Specify the conventions and exceptional-input behavior above with worked examples
-      - Specify the conventions and exceptional-input behavior above with worked examples. Freeze these contracts before optimizing the implementations.
+      - Doc tests show each coordinate convention and each exceptional input from the numeric contracts with its expected result.
   - [ ] `plan-886331b0a35ce77ec8` Record what current Nupp can express, what materializes, and what AOT refuses
-    - Record what current Nupp can express, what materializes, and what AOT refuses. Keep operator convenience separate from a missing representation.
+    - The Design section lists, per operation area, what ordinary Nupp expresses, what it materializes and what `@aot` refuses, with the diagnostic code. Operator convenience is listed apart from a missing representation.
 - [ ] `plan-e74f7cd38adb506cbf` Implement the operation table using ordinary checked Nupp and fixed storage.
-  - Implement the operation table using ordinary checked Nupp and fixed storage.
-- [ ] `geometry-correctness` Verify independent geometry behavior (**PARALLEL**)
-  - [ ] `plan-f41aaa804cccf4cfc6` Add independent numerical reference cases
-    - Add analytic cases and independent reference calculations for multiplication, inversion, rotation, composition, projection, and transformed bounds.
-  - [ ] `plan-68283ce329630018dc` Test floating-point and geometric edge cases
-    - Cover zeros, subnormals, extreme magnitudes, non-finite inputs, signed zero, singular/ill-conditioned matrices, quaternion antipodes, and failure atomicity.
-  - [ ] `plan-6589a2ef888b7e5296` Preserve existing Tecs conventions in a small adapter before any broad port.
-    - Preserve existing Tecs conventions in a small adapter before any broad port.
-- [ ] `geometry-targets` Implement and compare independent target routes (**PARALLEL**)
-  - [ ] `geometry-native-aggregation` Verify destination and batch forms
-    - [ ] `plan-a662fe633b8080a01e` Use NE-2/NE-3 to carry borrowed destinations and fixed-layout intermediates
-      - Use NE-2/NE-3 to carry borrowed destinations and fixed-layout intermediates through native helpers, then NE-4 for library-module calls.
+  - `nupp.geometry` provides every operation in the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
+- [ ] `geometry-verify` Verify the library and lower it to each target (**PARALLEL**)
+  - [ ] `geometry-correctness` Verify independent geometry behavior (**PARALLEL**)
+    - [ ] `plan-f41aaa804cccf4cfc6` Add independent numerical reference cases
+      - Analytic cases and independent reference calculations cover multiplication, inversion, rotation, composition, projection and transformed bounds. Exact operations meet their bit contracts and approximate ones meet named error bounds.
+    - [ ] `plan-68283ce329630018dc` Test floating-point and geometric edge cases
+      - Tests cover zeros, subnormals, extreme magnitudes, non-finite inputs, signed zero, singular/ill-conditioned matrices, quaternion antipodes and failure atomicity.
+    - [ ] `geometry-tecs` Match the Tecs conventions
+      - [ ] `plan-6589a2ef888b7e5296` Preserve existing Tecs conventions in a small adapter before any broad port.
+        - A `nupp.geometry` adapter for the right-handed, negative-Z, `[0, 1]` depth convention reproduces the retained Tecs fixture outputs.
+      - [ ] `plan-c9271845a5944346d8` Replace one real Tecs geometry calculation or add its general-library adapter
+        - The retained Tecs camera calculation runs through the library and adapter with the same units, conventions, result lifetime and outputs as the fixture.
+  - [ ] `geometry-targets` Implement and compare independent target routes (**PARALLEL**)
+    - [ ] `geometry-native-aggregation` Compose geometry helpers natively
+      - [ ] `plan-9bad136eb8b17ce544` Inspect the current core lowering and allocation profile on measured cases.
+        - A benchmark reports the managed allocations and materialized temporaries of a composed transform on the native core.
+      - [ ] `plan-a662fe633b8080a01e` Carry borrowed destinations and fixed-layout intermediates through `@aot` helpers
+        - A composed `@aot` transform that calls geometry destination forms checks and runs on the native core. Each case the subset still refuses is listed with its diagnostic code, and the compiler is extended only for a refusal a measured case shows.
+      - [ ] `plan-1acd558b4bd44fcfe1` Preserve returned-result identity when it escapes; eliminate materialized temporaries only where valid
+        - The composed transform's hot path has no per-operation managed allocation or payload repacking. Tests show an escaping returned result keeps its identity.
     - [ ] `plan-50b44a7052f47a22ba` Verify the destination/batch forms under existing effect checks
-      - Verify the destination/batch forms under existing effect checks. Do not override `noalloc` with a promise that only an optimized build might satisfy.
-    - [ ] `plan-1acd558b4bd44fcfe1` Preserve returned-result identity when it escapes; eliminate materialized
-      - Preserve returned-result identity when it escapes; eliminate materialized temporaries only where that transformation is semantically valid.
-    - [ ] `plan-9bad136eb8b17ce544` Inspect the current core lowering and allocation profile on measured cases.
-      - Inspect the current core lowering and allocation profile on measured cases.
-    - [ ] `plan-24cc974611ed13b50b` Run batches over existing AoS spans and SoA fields, with genuine required
-      - Run batches over existing AoS spans and SoA fields, with genuine required SIMD where the chosen operation and arithmetic contract permit it.
-    - [ ] `plan-7660356555dcf0a483` Cover offsets, tails, empty inputs, disjoint/in-place variants, and unchanged
-      - Cover offsets, tails, empty inputs, disjoint/in-place variants, and unchanged reduction ordering across supported CPU tiers.
-  - [ ] `plan-5eb6e16282c7cb9ac4` Exercise the supported scalar library on current native and browser/portable routes
-    - Exercise the supported scalar library on current native and browser/portable routes. Test Wasm AOT separately when admitted; don't infer it from CPU success.
-  - [ ] `plan-7e53b50d92694c5dc2` Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts
-    - Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts. Either establish execution equivalence under its documented numeric contract or retain a precise unsupported capability; general GPU geometry and a graphics shader language are separate scope.
-- [ ] `plan-c9271845a5944346d8` Replace one real Tecs geometry calculation or add its general-library adapter
-  - Replace one real Tecs geometry calculation or add its general-library adapter. Preserve camera units, conventions, result lifetime, and existing public behavior; record any intentional API migration explicitly.
+      - Destination and batch forms pass the existing effect checks, and no form claims `noalloc` that only an optimized build satisfies.
+    - [ ] `geometry-batch-simd` Run geometry batches with SIMD
+      - [ ] `plan-24cc974611ed13b50b` Run batches over existing AoS spans and SoA fields, with required SIMD where permitted
+        - Batch forms run over AoS spans and SoA fields, using required SIMD where the operation and arithmetic contract permit it.
+      - [ ] `plan-7660356555dcf0a483` Cover offsets, tails, empty inputs, disjoint/in-place variants, and unchanged reduction ordering
+        - Tests cover offsets, tails, empty inputs, disjoint and in-place variants, and unchanged reduction ordering across supported CPU tiers.
+    - [ ] `plan-5eb6e16282c7cb9ac4` Exercise the supported scalar library on current native and browser/portable routes
+      - The scalar library tests pass on the native and browser/portable routes. Wasm AOT is tested on its own when admitted, not inferred from CPU success.
+    - [ ] `plan-7e53b50d92694c5dc2` Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts
+      - A GPU transform/dot subset with validated buffer layouts matches the CPU results under its numeric contract, or the subset is refused with a precise unsupported capability.
 - [ ] `geometry-performance` Measure geometry operations and compare the Tecs control (**PARALLEL**)
   - [ ] `plan-051977a17af7cb3a60` Measure single operations and long batches
-    - Measure single-object gameplay operations and long batches separately, including allocation counts, boundary cost, code size, and full transform cost.
+    - A benchmark reports single-object gameplay operations and long batches separately, with allocation counts, boundary cost, code size and full transform cost.
   - [ ] `plan-11ae61d1e307f5a333` Compare current Tecs geometry against the library
-    - Compare current hand-written Tecs code, library calls, their native variants, and equivalent C with matching precision/order. Inspect what `-O3` already does.
+    - A benchmark compares the retained hand-written Tecs code, library calls, their native variants and equivalent C at matching precision and order, including what `-O3` already does.
 - [ ] `plan-efec7f4622082a2d4c` Document geometry operations and layout contracts
-  - Document supported operations, numeric/layout/alias contracts, examples, target limits, and measured outcomes without promising a universal speedup.
+  - The docs give supported operations, numeric, layout and alias contracts, examples, an operation/target capability matrix with explicit refusals, and measured outcomes without promising a universal speedup.
