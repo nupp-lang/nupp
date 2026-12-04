@@ -1,0 +1,4 @@
+local contract = require("contract.allocator")
+local new: function(counters: contract.Counters): contract.Allocator
+
+return {new = new}

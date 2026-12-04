@@ -1,0 +1,20 @@
+module contract.allocator
+
+local span = require("bytes.span")
+
+export interface Block is own.Closeable
+    @readonly size: integer
+    @readonly alignment: integer
+
+    read: function(borrows self: Block): span.Span<uint8> borrows (self)
+    write: function(exclusive self: Block): span.Writable<uint8> borrows (self)
+end
+
+export interface Allocator
+    allocate: @nosuspend function(self: Allocator, bytes: integer, alignment: integer): Block
+end
+
+export type Counters = {
+    allocated: integer,
+    closed: integer
+}

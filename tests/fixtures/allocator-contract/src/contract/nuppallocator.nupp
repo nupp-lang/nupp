@@ -1,0 +1,44 @@
+module contract.nuppallocator
+
+local contract = require("contract.allocator")
+local span = require("bytes.span")
+-- The fixture uses the native core's synchronous array storage provider.
+local allocateStorage = table.Array.bytes as @nosuspend function(count: integer): table.Array<uint8>
+
+local record Block is contract.Block
+    @readonly size: integer
+    @readonly alignment: integer
+    @private data: table.Array<uint8>
+    @private counters: contract.Counters
+
+    function read(borrows self): span.Span<uint8> borrows (self)
+        return self.data:read()
+    end
+
+    function write(exclusive self): span.Writable<uint8> borrows (self)
+        return self.data:write()
+    end
+
+    function close(takes self): nil
+        self.counters.closed = self.counters.closed + 1
+        table.Array.destroy(self.data)
+    end
+end
+
+export function new(counters: contract.Counters): contract.Allocator
+    local allocate: @nosuspend function(
+        self: contract.Allocator,
+        bytes: integer,
+        alignment: integer
+    ): contract.Block = function(_: contract.Allocator, bytes: integer, alignment: integer): contract.Block
+        if alignment ~= 1 then
+            error("the fixture provides byte alignment")
+        end
+        local data = allocateStorage(bytes)
+        counters.allocated = counters.allocated + 1
+
+        return Block(size = bytes, alignment = alignment, data = data, counters = counters)
+    end
+
+    return {allocate = allocate}
+end

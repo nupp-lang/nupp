@@ -86,17 +86,18 @@ needs the variable-size allocation and lifetime policy this design provides.
 
 ### Public surface
 
-The proposed module is `bytes.allocator`. The prototype task confirms the
-owner and borrow signatures. A block's cleanup travels with it.
+The proposed module is `bytes.allocator`. `own.Closeable` gives each block a
+consuming close obligation. The prototype checks the owner and borrow signatures
+with both a Lua and a Nupp provider.
 
 ```nupp
 module bytes.allocator
 
 local span = bytes.span
 
-export affine interface Block is own.Closeable
-    readonly size: integer
-    readonly alignment: integer
+export interface Block is own.Closeable
+    @readonly size: integer
+    @readonly alignment: integer
 
     read: function(borrows self: Block):
         span.Span<uint8> borrows (self)
@@ -106,7 +107,7 @@ export affine interface Block is own.Closeable
 end
 
 export interface Allocator
-    allocate: nosuspend function(
+    allocate: @nosuspend function(
         self: Allocator,
         bytes: integer,
         alignment: integer
