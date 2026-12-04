@@ -13,7 +13,8 @@ local lower = require("nupp.compiler.vm.lower")
 local profile = require("nupp.compiler.vm.nativegraph")
 local pe = require("nupp.compiler.pespike.pe")
 
-local PATH = "src/nupp/compiler/pespike/fixture.nupp"
+local FIXTURE = os.getenv("PE_FIXTURE") or "fixture"
+local PATH = "src/nupp/compiler/pespike/" .. FIXTURE .. ".nupp"
 
 local function read(path: string): string
     local file = assert(io.open(path, "rb"))
@@ -23,7 +24,7 @@ local function read(path: string): string
 end
 
 trivia.installDefault(provider)
-local parsed: any = parser.parse(read("src/nupp/compiler/pespike/fixture.txt"), PATH)
+local parsed: any = parser.parse(read("src/nupp/compiler/pespike/" .. FIXTURE .. ".txt"), PATH)
 assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
 local env = environment.new(".", {cache = false, config = {include = {"src"}}})
 local diagnostics: any = (checker.check(parsed, PATH, env as any, {}))
@@ -31,7 +32,7 @@ for _, diagnostic in ipairs(diagnostics) do
     assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
 end
 
-local scope: any = {name = "nupp.compiler.pespike.fixture", path = PATH, functions = {}}
+local scope: any = {name = "nupp.compiler.pespike." .. FIXTURE, path = PATH, functions = {}}
 local order: {string} = {}
 local program: any = {}
 for _, block in ipairs(parsed.root.blocks) do
@@ -54,11 +55,14 @@ for _, block in ipairs(parsed.root.blocks) do
                 resultKind = result and result.tag or "nil",
                 nativeABI = "leaf"
             }
-            program[name] = pe.fromSyntax(stat)
+            local built, entry = pcall(pe.fromSyntax, stat)
+            program[name] = built and entry or {params = {}, refused = entry}
             order[#order + 1] = name
         end
     end
 end
+
+program["\0meta"] = {module = scope.name, path = PATH}
 
 local samples: {{integer}} = {{6, 7, 1, 2}, {0, 3, 3, 5}, {-4, 2, 9, 1}, {12, 18, 2, 7}, {100, 4, 1, 3}, {21, 14, 3, 0}}
 
@@ -66,17 +70,22 @@ local function abs(x: integer): integer
     return x < 0 and -x or x
 end
 
-local function inputsFor(name: string, sample: {integer}): {integer}
-    local count = #program[name].params
-    local args: {integer} = {}
-    for i = 1, count do
+local function inputsFor(name: string, sample: {integer}): any
+    local fn = program[name]
+    local args: any = {}
+    for i = 1, #fn.params do
         args[i] = sample[i]
+        if fn.paramKinds[i] == "boolean" then
+            args[i] = sample[i] % 2 == 0
+        end
     end
     -- Keep the loops finite: gcd wants positive inputs, sumTo a small bound.
     if name == "gcd" then
         args[1], args[2] = abs(args[1]) + 1, abs(args[2]) + 1
     elseif name == "mul" or name == "sumTo" then
         args[#args] = abs(args[#args]) % 20
+    elseif name == "countIn" or name == "fib" then
+        args[1] = abs(args[1]) % 16
     end
 
     return args
@@ -89,13 +98,22 @@ end
 
 local failures = 0
 
+local function shown(values: any): {string}
+    local out: {string} = {}
+    for i, value in ipairs(values) do
+        out[i] = tostring(value)
+    end
+
+    return out
+end
+
 -- Verifies `g` and runs it on every sample; answers the instructions run.
-local function check(label: string, g: any, name: string, known: any): integer
+local function check(label: string, g: any, name: string, known: any, graphs: any): integer
     graph.verify(g)
     local total: integer = 0
     for _, sample in ipairs(samples) do
         local full = inputsFor(name, sample)
-        local args: {integer} = {}
+        local args: any = {}
         for i, value in ipairs(full) do
             if known and known[i] ~= nil then
                 full[i] = known[i]
@@ -104,7 +122,7 @@ local function check(label: string, g: any, name: string, known: any): integer
             end
         end
         local expected = pe.run(program, name, full).value
-        local ok, got, steps = pcall(pe.execute, g, args)
+        local ok, got, steps = pcall(pe.execute, g, args, graphs)
         total = total + (ok and steps as integer or 0)
         if not ok or got ~= expected then
             failures = failures + 1
@@ -112,7 +130,7 @@ local function check(label: string, g: any, name: string, known: any): integer
                 string.format(
                     "  %s MISMATCH on %s: got %s, want %s",
                     label,
-                    table.concat(full, ","),
+                    table.concat(shown(full), ","),
                     tostring(got),
                     tostring(expected)
                 )
@@ -157,6 +175,19 @@ local function dump(g: any): nil
     end
 end
 
+if os.getenv("PE_LOWERER") then
+    for _, name in ipairs(order) do
+        local ok, g = pcall(lower.functionGraph, scope.functions[name], {abi = "leaf"}, profile)
+        print(name .. ":")
+        if ok then
+            dump(g)
+        else
+            print("  refused: " .. tostring(g))
+        end
+    end
+    os.exit(0)
+end
+
 local dumpName = os.getenv("PE_DUMP")
 if dumpName then
     print("lowerer:")
@@ -170,32 +201,55 @@ if dumpName then
     os.exit(0)
 end
 
-print("function   lowerer                        partial evaluator")
+-- Every function through each lowering, so calls can run their callees.
+local lowered: any, evaluated: any = {}, {}
 for _, name in ipairs(order) do
     local ok, baseline = pcall(lower.functionGraph, scope.functions[name], {abi = "leaf"}, profile)
-    local dynamic: any = {}
-    for i = 1, #program[name].params do
-        dynamic[i] = "?"
+    lowered[name] = ok and baseline or nil
+    if not ok then
+        print(name .. " refused by the lowerer: " .. tostring(baseline))
     end
-    local residual = pe.run(program, name, dynamic).graph
-    local ran = ok and check("lowerer", baseline, name, nil) or 0
+    pe.compileAll(program, name, evaluated)
+end
+
+print("function   lowerer                        partial evaluator")
+for _, name in ipairs(order) do
+    local baseline = lowered[name]
+    local ok = baseline ~= nil
+    local residual = evaluated[name]
+    local ran = ok and check("lowerer", baseline, name, nil, lowered) or 0
     local left = ok and string.format("%s %5d ran", describe(baseline), ran) or ("refused: " .. tostring(baseline))
     print(
-        string.format("%-10s %-30s %s %5d ran", name, left, describe(residual), check("evaluator", residual, name, nil))
+        string.format(
+            "%-10s %-30s %s %5d ran",
+            name,
+            left,
+            describe(residual),
+            check("evaluator", residual, name, nil, evaluated)
+        )
     )
 end
 
 print("\nspecialized by the partial evaluator")
-local specializations: {
-    any
-} = {
-    {"mul", {"?", 5}},
-    {"sumTo", {10}},
-    {"clamp", {"?", 0, 100}},
-    {"gcd", {"?", 12}},
-    {"run", {1, 3, 2, "?"}},
-    {"run", {2, 2, "?", "?"}}
+local cases: any = {
+    fixture = {
+        {"mul", {"?", 5}},
+        {"sumTo", {10}},
+        {"clamp", {"?", 0, 100}},
+        {"gcd", {"?", 12}},
+        {"run", {1, 3, 2, "?"}},
+        {"run", {2, 2, "?", "?"}}
+    },
+    fixture2 = {
+        {"countIn", {"?", 3, 7}},
+        {"countIn", {10, "?", "?"}},
+        {"exclusive", {true, "?"}},
+        {"spread", {"?", 5, "?"}},
+        {"fib", {10}},
+        {"fib", {"?"}}
+    }
 }
+local specializations: {any} = cases[FIXTURE] or {}
 for _, case in ipairs(specializations) do
     local name: string, inputs: any = case[1], case[2]
     local known: any = {}
@@ -209,10 +263,10 @@ for _, case in ipairs(specializations) do
     local result = pe.run(program, name, inputs)
     local label = string.format("%s(%s)", name, table.concat(shown, ", "))
     if result.graph then
-        local ran = check(label, result.graph, name, known)
+        local ran = check(label, result.graph, name, known, evaluated)
         print(string.format("%-22s %s %5d ran", label, describe(result.graph), ran))
     else
-        print(string.format("%-22s interpreted -> %d", label, result.value))
+        print(string.format("%-22s interpreted -> %s", label, tostring(result.value)))
     end
 end
 print(failures == 0 and "\nall graphs verify and agree with interpretation" or ("\n" .. failures .. " mismatches"))

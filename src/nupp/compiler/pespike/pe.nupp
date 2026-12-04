@@ -10,16 +10,18 @@ module nupp.compiler.pespike.pe
 --   some inputs static  -> it specializes: a smaller graph
 --
 -- Program syntax, as data:
---   expressions  {"num", n} {"var", x} {op, a, b} with op one of
---                + - < <= ==, and {"call", name, args...}
+--   expressions  {"num", n} {"bool", b} {"var", x} {op, a, b} with op one
+--                of + - * < <= == ~= > >= and or, {"not", e} and
+--                {"call", name, args...}
 --   statements   {"let", x, e} {"set", x, e} {"if", e, then, else}
 --                {"while", e, body} {"return", e}
--- Comparisons are 1 or 0 when used as integers.
+-- Values are int64 or boolean. A static value is a Lua integer or boolean.
 local graph = require("nupp.compiler.vm.graph")
 
 local pe = {}
 
 local INLINE_DEPTH = 8
+local INTERPRET_DEPTH = 256
 local UNROLL_LIMIT = 4096
 
 local fold = {
@@ -29,32 +31,32 @@ local fold = {
     ["-"] = function(a: integer, b: integer): integer
         return a - b
     end,
-    ["<"] = function(a: integer, b: integer): integer
-        return a < b and 1 or 0
+    ["<"] = function(a: any, b: any): boolean
+        return a < b
     end,
-    ["<="] = function(a: integer, b: integer): integer
-        return a <= b and 1 or 0
+    ["<="] = function(a: any, b: any): boolean
+        return a <= b
     end,
-    ["=="] = function(a: integer, b: integer): integer
-        return a == b and 1 or 0
+    ["=="] = function(a: any, b: any): boolean
+        return a == b
     end,
     ["*"] = function(a: integer, b: integer): integer
         return a * b
     end,
-    [">"] = function(a: integer, b: integer): integer
-        return a > b and 1 or 0
+    [">"] = function(a: any, b: any): boolean
+        return a > b
     end,
-    [">="] = function(a: integer, b: integer): integer
-        return a >= b and 1 or 0
+    [">="] = function(a: any, b: any): boolean
+        return a >= b
     end,
-    ["~="] = function(a: integer, b: integer): integer
-        return a ~= b and 1 or 0
+    ["~="] = function(a: any, b: any): boolean
+        return a ~= b
     end
 }
 local arithmetic = {["+"] = "IAdd", ["-"] = "ISub", ["*"] = "NativeIMul"}
 
 local function static(v: any): boolean
-    return type(v) == "number"
+    return type(v) == "number" or type(v) == "boolean"
 end
 
 -- Where the graph stands, so speculative work can be taken back.
@@ -89,33 +91,22 @@ local function emit(st: any, op: string, args: any, kind: string): any
 end
 
 local function kindOf(v: any): string
+    if type(v) == "boolean" then
+        return "boolean"
+    end
     return static(v) and "int64" or v.kind
 end
 
--- `v` as a graph value of `kind`, materializing a static value here.
-local function lift(st: any, v: any, kind: string): integer
-    if static(v) then
-        if kind == "boolean" then
-            return emit(st, "NativeBoolean", {v ~= 0}, "boolean").id
-        end
+-- `v` as a graph value, materializing a static value here.
+local function lift(st: any, v: any, kind: string?): integer
+    assert(kind == nil or kindOf(v) == kind, "value kind differs")
+    if type(v) == "boolean" then
+        return emit(st, "NativeBoolean", {v}, "boolean").id
+    elseif static(v) then
         return emit(st, "NativeConstant", {tostring(math.tointeger(v))}, "int64").id
-    elseif v.kind == kind then
-        return v.id
-    elseif kind == "int64" then
-        local one = lift(st, 1, "int64")
-        local zero = lift(st, 0, "int64")
-        return emit(st, "NativeSelect", {v.id, one, zero}, "int64").id
     end
-    local zero = lift(st, 0, "int64")
 
-    return emit(st, "NativeICmp", {v.id, zero, "~="}, "boolean").id
-end
-
-local function integer(st: any, v: any): any
-    if static(v) or v.kind == "int64" then
-        return v
-    end
-    return {id = lift(st, v, "int64"), kind = "int64"}
+    return v.id
 end
 
 local function copy(env: any): any
@@ -204,15 +195,13 @@ local function merge(st: any, outer: any, paths: any): any
         for _, path in ipairs(paths) do
             local value = path.env[name]
             same = same and value == first
-            if threaded(st, value) then
-                kind = kind == nil and value.kind or kind == value.kind and kind or "int64"
-            end
+            kind = kind or kindOf(value)
         end
         if same then
             env[name] = first
         else
             names[#names + 1] = name
-            kinds[name] = kind or "int64"
+            kinds[name] = kind as string
         end
     end
     table.sort(names)
@@ -238,29 +227,63 @@ local function rebind(env: any, from: any): nil
     end
 end
 
--- Calls are inlined, so a static argument specializes the callee's body.
--- Blocks are closed, so the caller's live values ride through the callee's
--- control flow as hidden variables, and several returns meet in one join.
+-- The declaration a residual call names: the callee's generic version.
+local function declaration(program: any, name: string): any
+    local fn = program[name]
+    local meta = program["\0meta"] or {module = "spike", path = "spike"}
+    return {
+        moduleName = meta.module,
+        name = name,
+        params = fn.paramKinds,
+        result = fn.result,
+        abi = "leaf",
+        source = {path = meta.path, module = meta.module, name = name}
+    }
+end
+
+-- Calls with every argument known are interpreted, however deep. Others are
+-- inlined, so a static argument specializes the callee's body, unless the
+-- callee is already being inlined: recursion on dynamic values becomes a
+-- residual call to the callee's generic version. Blocks are closed, so the
+-- caller's live values ride through an inlined body as hidden variables,
+-- and several returns meet in one join.
 local function call(st: any, program: any, e: any, env: any, depth: integer): any
-    assert(depth < INLINE_DEPTH, "inline depth exceeded at " .. e[2])
-    local fn = program[e[2]]
-    assert(fn ~= nil, "unknown function " .. e[2])
+    local name = e[2]
+    local fn = program[name]
+    assert(fn ~= nil, "unknown function " .. name)
+    local args = {}
+    local known = true
+    for i = 1, #fn.params do
+        args[i] = eval(st, program, e[i + 2], env, depth)
+        known = known and static(args[i])
+    end
+    if not known and ((st.inlining[name] or 0) > 0 or depth >= INLINE_DEPTH) then
+        local operands = {declaration(program, name)}
+        for i, value in ipairs(args) do
+            operands[i + 1] = lift(st, value, fn.paramKinds[i])
+        end
+        st.calls[name] = true
+        return emit(st, "NativeLeafCall", operands, fn.result)
+    end
+    assert(depth < INTERPRET_DEPTH, "interpretation depth exceeded at " .. name)
     local frame = {}
-    for i, name in ipairs(fn.params) do
-        frame[name] = eval(st, program, e[i + 2], env, depth)
+    for i, param in ipairs(fn.params) do
+        frame[param] = args[i]
     end
     local prefix = "\0" .. depth .. "."
-    for name, value in pairs(env) do
-        frame[prefix .. name] = value
+    for local_, value in pairs(env) do
+        frame[prefix .. local_] = value
     end
     local exits = {}
+    st.inlining[name] = (st.inlining[name] or 0) + 1
     exec(st, program, fn.body, frame, {exits = exits}, depth + 1)
-    assert(st.block == nil and #exits > 0, "function " .. e[2] .. " falls through")
+    st.inlining[name] = st.inlining[name] - 1
+    assert(st.block == nil and #exits > 0, "function " .. name .. " falls through")
     local paths = {}
     for i, exit in ipairs(exits) do
         local out = {["\0result"] = exit.value}
-        for name in pairs(env) do
-            out[name] = exit.env[prefix .. name]
+        for local_ in pairs(env) do
+            out[local_] = exit.env[prefix .. local_]
         end
         paths[i] = {block = exit.block, env = out}
     end
@@ -269,14 +292,59 @@ local function call(st: any, program: any, e: any, env: any, depth: integer): an
         st.block = paths[1].block
     else
         local outer = {["\0result"] = true}
-        for name in pairs(env) do
-            outer[name] = true
+        for local_ in pairs(env) do
+            outer[local_] = true
         end
         joined = merge(st, outer, paths)
     end
     rebind(env, joined)
 
     return joined["\0result"]
+end
+
+-- Whether evaluating `e` can do anything but compute: only calls can.
+local function pure(e: any): boolean
+    if e[1] == "call" then
+        return false
+    end
+    for i = 2, #e do
+        if type(e[i]) == "table" and not pure(e[i]) then
+            return false
+        end
+    end
+
+    return true
+end
+
+local temporaries = 0
+
+-- `a and b`, `a or b` with `a` dynamic. A pure right side is computed
+-- eagerly and folded or combined without a branch; one that calls is only
+-- evaluated when it decides the result, through ordinary control flow.
+local function logical(st: any, program: any, e: any, a: any, env: any, depth: integer): any
+    local tag = e[1]
+    if pure(e[3]) then
+        local b = eval(st, program, e[3], env, depth)
+        if static(b) then
+            if tag == "and" then
+                return b and a or false
+            end
+            return b or a
+        end
+        return emit(st, tag == "and" and "IAnd" or "IOr", {a.id, b.id}, "boolean")
+    end
+    temporaries = temporaries + 1
+    local name = "\0t" .. temporaries
+    local decide = {{"set", name, e[3]}}
+    local body = {
+        {"bind", name, a},
+        {"if", {"var", name}, tag == "and" and decide or {}, tag == "and" and {} or decide}
+    }
+    exec(st, program, body, env, {exits = {}}, depth)
+    local result = env[name]
+    env[name] = nil
+
+    return result
 end
 
 eval = function(st: any, program: any, e: any, env: any, depth: integer): any
@@ -287,15 +355,32 @@ eval = function(st: any, program: any, e: any, env: any, depth: integer): any
         local value = env[e[2]]
         assert(value ~= nil, "unbound " .. e[2])
         return value
+    elseif tag == "bool" then
+        return e[2]
     elseif tag == "call" then
         return call(st, program, e, env, depth)
+    elseif tag == "not" then
+        local a = eval(st, program, e[2], env, depth)
+        if static(a) then
+            return not a
+        end
+        return emit(st, "NativeICmp", {a.id, lift(st, false), "=="}, "boolean")
     end
     local a = eval(st, program, e[2], env, depth)
+    if tag == "and" or tag == "or" then
+        if static(a) then
+            if tag == "and" and not a or tag == "or" and a then
+                return a
+            end
+            return eval(st, program, e[3], env, depth)
+        end
+        return logical(st, program, e, a, env, depth)
+    end
     local b = eval(st, program, e[3], env, depth)
     if static(a) and static(b) then
         return fold[tag](a, b)
     end
-    local x, y = lift(st, integer(st, a), "int64"), lift(st, integer(st, b), "int64")
+    local x, y = lift(st, a), lift(st, b)
     if arithmetic[tag] then
         return emit(st, arithmetic[tag], {x, y}, "int64")
     end
@@ -326,18 +411,20 @@ exec = function(st: any, program: any, body: any, env: any, fn: any, depth: inte
         local tag = s[1]
         if tag == "let" then
             env[s[2]] = eval(st, program, s[3], env, depth)
+        elseif tag == "bind" then
+            env[s[2]] = s[3]
         elseif tag == "set" then
             assert(env[s[2]] ~= nil, "unbound " .. s[2])
             env[s[2]] = eval(st, program, s[3], env, depth)
         elseif tag == "return" then
-            local value = integer(st, eval(st, program, s[2], env, depth))
+            local value = eval(st, program, s[2], env, depth)
             fn.exits[#fn.exits + 1] = {block = st.block, value = value, env = copy(env)}
             st.block = nil
         elseif tag == "if" then
             local condition = eval(st, program, s[2], env, depth)
             if static(condition) then
                 -- A known condition picks its arm: the other is never built.
-                exec(st, program, condition ~= 0 and s[3] or s[4] or {}, env, fn, depth)
+                exec(st, program, condition and s[3] or s[4] or {}, env, fn, depth)
             else
                 -- Closed blocks: each arm reads the dynamic variables as its
                 -- parameters.
@@ -372,7 +459,7 @@ exec = function(st: any, program: any, body: any, env: any, fn: any, depth: inte
             -- Unroll while the condition stays known; that is interpretation.
             local saved = mark(st)
             local condition = eval(st, program, s[2], env, depth)
-            while static(condition) and condition ~= 0 do
+            while condition == true do
                 st.unrolled = st.unrolled + 1
                 assert(st.unrolled <= UNROLL_LIMIT, "unroll limit")
                 exec(st, program, s[3], env, fn, depth)
@@ -391,11 +478,9 @@ exec = function(st: any, program: any, body: any, env: any, fn: any, depth: inte
                 -- loop invariants are folded into the body.
                 local writes = assigned(s[3], {})
                 for name in pairs(writes) do
-                    if env[name] ~= nil then
-                        env[name] = integer(st, env[name])
-                        if static(env[name]) then
-                            env[name] = {id = lift(st, env[name], "int64"), kind = "int64"}
-                        end
+                    if env[name] ~= nil and static(env[name]) then
+                        local kind = kindOf(env[name])
+                        env[name] = {id = lift(st, env[name]), kind = kind}
                     end
                 end
                 -- A parameter the body reassigns has to travel too.
@@ -473,6 +558,12 @@ expression = function(node: any): any
         return {"num", math.tointeger(tonumber(node.token.text))}
     elseif kind == "name" then
         return {"var", node.token.text}
+    elseif kind == "true" or kind == "trueExpr" then
+        return {"bool", true}
+    elseif kind == "false" or kind == "falseExpr" then
+        return {"bool", false}
+    elseif kind == "unop" and node.op.text == "not" then
+        return {"not", expression(node.operand)}
     elseif kind == "paren" then
         return expression(node.expr)
     elseif kind == "binop" then
@@ -498,38 +589,62 @@ end
 function pe.fromSyntax(node: any): any
     local body = node.body
     local params: {string} = {}
+    local kinds: {string} = {}
     for i, parameter in ipairs(body.params) do
         params[i] = parameter.name.text
+        kinds[i] = parameter.type.resolvedType.tag
     end
+    local result = body.signatureType.rets[1]
 
-    return {params = params, body = statements(body.block or body.body)}
+    return {
+        params = params,
+        paramKinds = kinds,
+        result = result and result.tag,
+        body = statements(body.block or body.body)
+    }
 end
 
---- Runs `program`'s function `name` on `inputs`: integers are static, the
---- string "?" is a dynamic input. Answers the integer when everything was
---- known, otherwise the residual graph.
+--- Runs `program`'s function `name` on `inputs`: integers and booleans
+--- are static, the string "?" is a dynamic input. Answers the value when
+--- everything was known, otherwise the residual graph and the functions it
+--- calls.
 function pe.run(program: any, name: string, inputs: any): any
     local fn = program[name]
     assert(fn ~= nil, "unknown function " .. name)
+    fn.paramKinds = fn.paramKinds or {}
+    for i = 1, #fn.params do
+        fn.paramKinds[i] = fn.paramKinds[i] or "int64"
+    end
+    fn.result = fn.result or "int64"
     local kinds = {}
-    for _, value in ipairs(inputs) do
+    for i, value in ipairs(inputs) do
         if value == "?" then
-            kinds[#kinds + 1] = "int64"
+            kinds[#kinds + 1] = fn.paramKinds[i]
         end
     end
-    local st = {g = graph.newNative(kinds, "int64", "leaf"), emitted = 0, unrolled = 0}
+    for _, other in pairs(program) do
+        if type(other) == "table" and other.params then
+            other.paramKinds = other.paramKinds or {}
+            for i = 1, #other.params do
+                other.paramKinds[i] = other.paramKinds[i] or "int64"
+            end
+            other.result = other.result or "int64"
+        end
+    end
+    local st = {g = graph.newNative(kinds, fn.result, "leaf"), emitted = 0, unrolled = 0, inlining = {}, calls = {}}
     st.block = graph.block(st.g)
     local env = {}
     local count = 0
     for i, value in ipairs(inputs) do
         if value == "?" then
             count = count + 1
-            env[fn.params[i]] = {id = count, kind = "int64"}
+            env[fn.params[i]] = {id = count, kind = fn.paramKinds[i]}
         else
             env[fn.params[i]] = value
         end
     end
     local exits = {}
+    st.inlining[name] = 1
     exec(st, program, fn.body, env, {exits = exits}, 0)
     assert(st.block == nil and #exits > 0, "function " .. name .. " falls through")
     if #exits == 1 and static(exits[1].value) and count == 0 then
@@ -537,37 +652,58 @@ function pe.run(program: any, name: string, inputs: any): any
     end
     for _, exit in ipairs(exits) do
         st.block = exit.block
-        exit.block.term = {kind = "return", value = lift(st, exit.value, "int64"), edges = {}, pos = 0}
+        exit.block.term = {kind = "return", value = lift(st, exit.value, fn.result), edges = {}, pos = 0}
     end
     st.block = nil
 
-    return {graph = st.g, emitted = st.emitted, unrolled = st.unrolled}
+    return {graph = st.g, calls = st.calls, emitted = st.emitted, unrolled = st.unrolled}
+end
+
+--- The residual graph of `name` with every input dynamic, and of everything
+--- it calls, keyed by function name.
+function pe.compileAll(program: any, name: string, into: any?): any
+    local graphs = into or {}
+    if graphs[name] then
+        return graphs
+    end
+    local dynamic = {}
+    for i = 1, #program[name].params do
+        dynamic[i] = "?"
+    end
+    local result = pe.run(program, name, dynamic)
+    graphs[name] = result.graph
+    for callee in pairs(result.calls or {}) do
+        pe.compileAll(program, callee, graphs)
+    end
+
+    return graphs
 end
 
 local compare = {
-    ["<"] = function(a: integer, b: integer): boolean
+    ["<"] = function(a: any, b: any): boolean
         return a < b
     end,
-    ["<="] = function(a: integer, b: integer): boolean
+    ["<="] = function(a: any, b: any): boolean
         return a <= b
     end,
-    ["=="] = function(a: integer, b: integer): boolean
+    ["=="] = function(a: any, b: any): boolean
         return a == b
     end,
-    ["~="] = function(a: integer, b: integer): boolean
+    ["~="] = function(a: any, b: any): boolean
         return a ~= b
     end,
-    [">"] = function(a: integer, b: integer): boolean
+    [">"] = function(a: any, b: any): boolean
         return a > b
     end,
-    [">="] = function(a: integer, b: integer): boolean
+    [">="] = function(a: any, b: any): boolean
         return a >= b
     end
 }
 
--- Executes a graph: the check on the compiled output. Answers the result
--- and how many instructions, terminators included, ran.
-function pe.execute(g: any, args: {integer}): (integer, integer)
+-- Executes a graph: the check on the compiled output. Calls run the graph
+-- `graphs` holds under the callee's name. Answers the result and how many
+-- instructions ran: terminators and callees included, constants not.
+function pe.execute(g: any, args: any, graphs: any?): (any, integer)
     local values = {}
     for i, v in ipairs(args) do
         values[i] = v
@@ -576,7 +712,11 @@ function pe.execute(g: any, args: {integer}): (integer, integer)
     local steps: integer = 0
     while true do
         for i, op in ipairs(block.op) do
-            steps = steps + 1
+            -- Constants are not counted: selection folds them into
+            -- immediates.
+            if op ~= "NativeConstant" and op ~= "NativeBoolean" then
+                steps = steps + 1
+            end
             local a = block.args[i]
             local result: any
             if op == "NativeConstant" then
@@ -592,7 +732,24 @@ function pe.execute(g: any, args: {integer}): (integer, integer)
             elseif op == "NativeICmp" then
                 result = compare[a[3]](values[a[1]], values[a[2]])
             elseif op == "NativeSelect" then
-                result = values[a[1]] and values[a[2]] or values[a[3]]
+                if values[a[1]] then
+                    result = values[a[2]]
+                else
+                    result = values[a[3]]
+                end
+            elseif op == "IAnd" then
+                result = values[a[1]] and values[a[2]]
+            elseif op == "IOr" then
+                result = values[a[1]] or values[a[2]]
+            elseif op == "NativeLeafCall" then
+                local callee = assert(graphs and graphs[a[1].name], "execute: no graph for " .. a[1].name)
+                local operands = {}
+                for j = 2, #a do
+                    operands[j - 1] = values[a[j]]
+                end
+                local ran: integer
+                result, ran = pe.execute(callee, operands, graphs)
+                steps = steps + ran
             else
                 error("execute: " .. op)
             end
