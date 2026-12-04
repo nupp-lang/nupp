@@ -52,12 +52,13 @@ export const result = beta.sixfold(apply(alpha.double, 1))
 
 -- A program of `sources` ({name, text}), each checked in one environment that
 -- holds those before it, its last the entry.
-local function checkedProgram(sources, order)
+local function checkedProgram(sources, order, directory)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local declared = env.ensureProjectIndex(env).declaredModules
     local modules = {}
     for index, source in ipairs(sources) do
-        local path = "=" .. source.name .. ".nupp"
+        local file = source.name .. ".nupp"
+        local path = directory and directory .. "/" .. file or "=" .. file
         local parsed = parser.parse(source.text, path)
         test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
         local diagnostics, moduleType = checker.check(parsed, path, env, {
@@ -70,7 +71,15 @@ local function checkedProgram(sources, order)
         end
         declared[source.name] = true
         env.loaded[source.name] = {type = moduleType, exports = parsed.moduleExports}
-        modules[index] = {name = source.name, path = path, parsed = parsed, diagnostics = diagnostics}
+        modules[
+            index
+        ] = {
+            name = source.name,
+            path = path,
+            chunkname = directory and "@" .. file,
+            parsed = parsed,
+            diagnostics = diagnostics
+        }
     end
 
     local described = modules
@@ -175,6 +184,45 @@ local function refuses(action, message)
     local ok, problem = pcall(action)
     test.eq(ok, false)
     assert(tostring(problem):find(message, 1, true), tostring(problem))
+end
+
+function M.projectPiecesTravelAcrossRootsAndFollowTheCurrentProgram()
+    local projects = require("nupp.core.projectpieces")
+    local codec = require("nupp.core.piecestore")
+    local entries = {}
+    local store = {
+        emissionKey = function(input)
+            return input
+        end,
+        lookup = function(key)
+            return entries[key] and codec.decodePiece(entries[key])
+        end,
+        keep = function(key, piece)
+            entries[key] = codec.encodePiece(piece)
+        end,
+        close = function()
+        end,
+    }
+    local profile = tagged.forVersion(8)
+
+    local function build(directory, modules)
+        local catalog = checkedProgram(modules, nil, directory)
+        local pieces, reused = projects.compile(catalog, profile, store)
+        local linked = corelink.link(pieces, modules[#modules].name)
+        local expected = executable.fromChecked(program.compile(checkedProgram(modules, nil, directory), profile), 8)
+        same(linked, expected)
+
+        return reused, #pieces
+    end
+
+    local cold, count = build("/first", sources())
+    test.eq(cold, 0)
+    test.eq(build("/different/location", sources()), count)
+    local changed = sources(ALPHA:gsub("value %* 2", "value * 5"))
+    local reused = build("/third", changed)
+    assert(reused > 0 and reused < count, "the edited producer is rebuilt and unchanged pieces are reused")
+    table.insert(changed, 1, {name = "pieces.other", text = "module pieces.other\nexport const n = 7"})
+    assert(build("/fourth", changed) > 0, "relocating pieces into a different program lost all reuse")
 end
 
 function M.unannotatedImportedMethodsRetainTheirOpenResultSummary()

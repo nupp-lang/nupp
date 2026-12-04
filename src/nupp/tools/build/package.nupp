@@ -832,6 +832,10 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
     end
     libraries.runtime = host
     if compiler then
+        local facts = join(hostDirectory, "catalog-facts")
+        if fs.exists(facts) then
+            libraries["catalog-facts"] = facts
+        end
         -- The catalog writer checks its layout against the sources of this
         -- runtime. A distributed compiler needs the same inputs as a checkout.
         for _, relative in ipairs({"src", "templates", "native/crates/vm/decls", "native/crates/vm/lib"}) do

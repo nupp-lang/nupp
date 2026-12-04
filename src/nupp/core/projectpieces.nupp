@@ -1,0 +1,101 @@
+module nupp.core.projectpieces
+
+local corepiece = require("nupp.compiler.vm.corepiece")
+local plain = require("nupp.compiler.project.plaincodec")
+local fingerprint = require("nupp.compiler.project.fingerprint")
+
+-- The outer content digest covers the full encoding.
+local encoding = {
+    strict = false,
+    checksum = function(_: string): integer
+        return 0
+    end
+}
+
+-- Physical paths establish graph ownership during checking. A project emits
+-- the logical chunk name in error locations. Count physical path occurrences
+-- so the linker charges the actual checkout's path lengths on a hit.
+local function portable(prepared: any, logical: string): integer
+    local path = prepared.module.path
+    local locations: integer = 1
+    prepared.module.path = logical
+    local output = prepared.unit.output
+    output.modules[1].path = logical
+    for _, g in ipairs(output.graphs) do
+        assert(g.path == path)
+        g.path = logical
+        locations += 1
+        if g.source ~= nil then
+            assert(g.source.path == path)
+            g.source.path = logical
+            locations += 1
+        end
+        for _, pos in ipairs(g.positions) do
+            if pos.source ~= nil and pos.source.path == path and pos.source.chunkname == logical then
+                pos.source.path = logical
+                locations += 1
+            end
+        end
+    end
+
+    return locations
+end
+
+-- The emission key includes resolved calls, constants, checked effects,
+-- positions and all initializer result kinds the prepared module can read.
+-- Reaching the lookup has already checked the actual program in this build.
+export function compile(catalog: any, profile: any, store: any): ({any}, integer)
+    local state = corepiece.program(catalog, profile)
+    local pieces: {any} = {}
+    local reused: integer = 0
+    local digest = fingerprint.contentDigest(true)
+
+    local function emit(index: integer): nil
+        local module = catalog.modules[index]
+        local prepared = state.started[index]
+        local logical = catalog.owners[module.chunk + 1].scope.chunkname or module.path
+        local locations = portable(prepared, logical)
+        local results = {}
+        for _, name in ipairs(corepiece.initializerDependencies(state, index)) do
+            results[name] = state.results[name]
+        end
+        local ok, bytes = pcall(plain.encode, {prepared, results}, true, encoding)
+        local key = ok and store.emissionKey(digest(bytes as string)) or nil
+        local kept = key and store.lookup(key)
+        local piece
+        if kept and kept.module.name == module.name and kept.module.path == logical then
+            piece = kept
+            state.started[index] = nil
+            reused += 1
+        else
+            piece = corepiece.finish(state, index)
+            if key ~= nil then
+                store.keep(key, piece)
+            end
+        end
+        piece.module.path = module.path
+        piece.measured.bytes += locations * (#module.path - #logical)
+        pieces[index] = piece
+    end
+
+    local waiting: {integer} = {}
+    for index in ipairs(catalog.modules) do
+        corepiece.start(state, index)
+        waiting[#waiting + 1] = index
+        local pending: {integer} = {}
+        for _, at in ipairs(waiting) do
+            if corepiece.ready(state, at) then
+                emit(at)
+            else
+                pending[#pending + 1] = at
+            end
+        end
+        waiting = pending
+    end
+    for _, at in ipairs(waiting) do
+        emit(at)
+    end
+    store.close()
+
+    return pieces, reused
+end

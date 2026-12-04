@@ -13,8 +13,8 @@ end
 local native: plain.Options = {strict = false, checksum = checksum}
 local options = pcall(checksum, "") and native or nil
 
-export function encode(value: any): string
-    return plain.encode(value, false, options)
+export function encode(value: any, ordered: boolean?): string
+    return plain.encode(value, ordered, options)
 end
 
 export function decode(bytes: string): any

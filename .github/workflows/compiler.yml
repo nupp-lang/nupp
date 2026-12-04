@@ -788,6 +788,18 @@ jobs:
             build/core-guests/jobs*/pool.log
           if-no-files-found: ignore
 
+      # Each shard keeps the module pieces its fixture builds produced. Other
+      # shards can seed a new cache when they ran the same compiler generation.
+      - name: Restore project module pieces
+        if: matrix.kind == 'lane'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/nupp/project-pieces
+          key: project-pieces-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ matrix.id }}-${{ github.sha }}
+          restore-keys: |
+            project-pieces-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ matrix.id }}-
+            project-pieces-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-
+
       # One shard of one lane. `core_pattern` already pipes to systemd-coredump
       # on the Linux image, but the soft limit is zero, so the kernel writes
       # nothing and the shell still says "core dumped". Raising it here is what
