@@ -1,0 +1,27 @@
+name: Prepare Node.js for tests
+description: Share the pinned Node.js test oracle between hosted runners.
+inputs:
+  save:
+    description: Save the installed Node.js tool cache for test jobs.
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Restore Node.js
+      id: node-cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.tool_cache }}/node/${{ env.NUPP_TEST_NODE_VERSION }}
+        key: nupp-test-node-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.NUPP_TEST_NODE_VERSION }}
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ env.NUPP_TEST_NODE_VERSION }}
+
+    - name: Save Node.js
+      if: inputs.save == 'true' && steps.node-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      continue-on-error: true
+      with:
+        path: ${{ runner.tool_cache }}/node/${{ env.NUPP_TEST_NODE_VERSION }}
+        key: ${{ steps.node-cache.outputs.cache-primary-key }}

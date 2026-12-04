@@ -90,6 +90,7 @@ concurrency:
 env:
   NUPP_VM_AUTO_LINK: "0"
   NUPP_CI_COMPILER_HANDOFF: "true"
+  NUPP_TEST_NODE_VERSION: "26.14.0"
   NUPP_CI_PR_PROFILE: >-
     ${{ (github.event_name == 'push'
       && github.ref_type == 'branch' && github.ref_name != 'main'
@@ -443,6 +444,12 @@ jobs:
         with:
           save: "true"
 
+      - name: Prepare Node.js for this platform's test jobs
+        if: needs.classify.outputs.linux-integration == 'true'
+        uses: ./.github/actions/test-node
+        with:
+          save: "true"
+
   build-macos:
     name: Build the compiler / macOS arm64
     needs: classify
@@ -456,6 +463,12 @@ jobs:
 
       - name: Build the compiler
         uses: ./.github/actions/prepare
+        with:
+          save: "true"
+
+      - name: Prepare Node.js for this platform's test jobs
+        if: needs.classify.outputs.macos-integration == 'true'
+        uses: ./.github/actions/test-node
         with:
           save: "true"
 
@@ -477,6 +490,12 @@ jobs:
 
       - name: Build the compiler
         uses: ./.github/actions/prepare
+        with:
+          save: "true"
+
+      - name: Prepare Node.js for this platform's test jobs
+        if: needs.classify.outputs.windows-integration == 'true'
+        uses: ./.github/actions/test-node
         with:
           save: "true"
 
@@ -629,10 +648,9 @@ jobs:
       # oracle, so node has to follow the current WHATWG standard. The image's
       # node 22 predates fixes the parser already has: a trailing `..` under a
       # non-special host, and a relative reference against an opaque path.
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 26
+      - name: Prepare the Node.js test oracle
+        if: matrix.kind != 'bridge' && matrix.kind != 'check'
+        uses: ./.github/actions/test-node
 
       # This is a parser/checker oracle, not a build dependency. Pinning the
       # source keeps a language change from being conflated with an upstream
