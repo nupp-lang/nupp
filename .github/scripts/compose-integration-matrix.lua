@@ -135,9 +135,12 @@ composer.platforms = {
         legs = {
             {kind = "gates", title = "native gates"},
             {kind = "lane", title = "worker channels", select = "--group=awaits-core", jobs = 1},
-            lane("shared", GROUPED .. ",windows-preflight", 3, 32),
-            lane("isolated", GROUPED .. ",windows-preflight", 3),
-            lane("shell", GROUPED .. ",windows-preflight", 2, 0, 2),
+            -- A changed compiler took 37 minutes to build on this runner.
+            -- The three lanes then took 102, 79 and 79 runner-minutes. Deal
+            -- those suites across jobs targeting 15-18 minutes of work each.
+            lane("shared", GROUPED .. ",windows-preflight", 7, 32),
+            lane("isolated", GROUPED .. ",windows-preflight", 5),
+            lane("shell", GROUPED .. ",windows-preflight", 6, 0, 2),
         },
     },
 }
