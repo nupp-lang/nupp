@@ -26,7 +26,8 @@ local function arrayReserveTo(a: heap.ValueArray*, wanted: uint64, exact: boolea
                 capacity = 4ULL
             end
         end
-        local fresh = backing.wordBackingTake(native.pointer(a.owner) as heap.Heap*, capacity)
+        local owner = native.pointer(a.owner) as heap.Heap*
+        local fresh = backing.wordBackingTake(owner, capacity)
         if fresh == 0ULL then
             return 2ULL
         end
@@ -41,6 +42,7 @@ local function arrayReserveTo(a: heap.ValueArray*, wanted: uint64, exact: boolea
         end
         local before = a.base
         a.base = fresh
+        heap.accountResize(owner, a.capacity * 8ULL, capacity * 8ULL)
         a.capacity = capacity
         backing.wordBackingRelease(before)
         return 0ULL
@@ -160,7 +162,10 @@ end
 
 export function arrayRelease(a: heap.ValueArray*): nil
     @unsafe do
-        backing.wordBackingRelease(a.base)
+        if a.base ~= 0ULL then
+            backing.wordBackingRelease(a.base)
+            heap.accountResize(native.pointer(a.owner) as heap.Heap*, a.capacity * 8ULL, 0ULL)
+        end
         a.base = 0ULL
         a.length = 0ULL
         a.capacity = 0ULL

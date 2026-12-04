@@ -512,7 +512,8 @@ local function tableOwnedValid(t: heap.ValueTable*): boolean
 end
 
 local function tableOwnedTake(owner: uint64, capacity: uint64): uint64
-    local base = backing.wordBackingTake(native.pointer(owner) as heap.Heap*, capacity * 3ULL)
+    local h = native.pointer(owner) as heap.Heap*
+    local base = backing.wordBackingTake(h, capacity * 3ULL)
     if base == 0ULL then
         return 0ULL
     end
@@ -527,7 +528,16 @@ local function tableOwnedTake(owner: uint64, capacity: uint64): uint64
         i = i + 1ULL
     end
 
+    heap.accountResize(h, 0ULL, capacity * 24ULL)
+
     return base
+end
+
+local function tableOwnedGive(owner: uint64, capacity: uint64, base: uint64): nil
+    if base ~= 0ULL then
+        backing.wordBackingRelease(base)
+        heap.accountResize(native.pointer(owner) as heap.Heap*, capacity * 24ULL, 0ULL)
+    end
 end
 
 -- Initialization accepts a fresh empty descriptor only. Invalid extents do not
@@ -611,17 +621,16 @@ local function ownedgrow(t: heap.ValueTable*, core: boolean): uint64
             )
         end
         if copied ~= live then
-            backing.wordBackingRelease(base)
+            tableOwnedGive(t.owner, capacity, base)
             return 1ULL
         end
-        local old = t.ptr
+        tableOwnedGive(t.owner, t.capacity, t.ptr)
         t.ptr = base
         t.mask = capacity - 1ULL
         t.capacity = capacity
         t.length = copied
         t.order = order
         t.rank = rank
-        backing.wordBackingRelease(old)
         return 0ULL
     end
 end
@@ -716,6 +725,7 @@ local function listedGive(owner: uint64, entries: uint64, base: uint64): nil
         @unsafe do
             local currentPool = native.pointer(pool) as arena.Pool*
             arena.give(currentPool, native.pointer(base))
+            heap.accountResize(native.pointer(owner) as heap.Heap*, entries * 16ULL, 0ULL)
         end
     end
 end
@@ -733,6 +743,7 @@ local function listedTake(owner: uint64, entries: uint64): uint64
             return 0ULL
         end
         base = native.address(raw as voidptr)
+        heap.accountResize(native.pointer(owner) as heap.Heap*, 0ULL, entries * 16ULL)
     end
     local i: uint64 = 0ULL
     while i < entries do
@@ -922,7 +933,7 @@ export function tableOwnedRelease(t: heap.ValueTable*): nil
         if t.mask == LISTED then
             listedGive(t.owner, t.capacity, t.ptr)
         else
-            backing.wordBackingRelease(t.ptr)
+            tableOwnedGive(t.owner, t.capacity, t.ptr)
         end
         t.ptr = 0ULL
         t.mask = 0ULL

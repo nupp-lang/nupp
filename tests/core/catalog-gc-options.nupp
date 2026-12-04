@@ -11,12 +11,30 @@ local function raises(text: string, f: function(): any): boolean
     return not ok and string.find(tostring(problem), text, 1, true) ~= nil
 end
 
+local function countsTableBacking(): boolean
+    local array: {any} = {}
+    local hash: {[integer]: any} = {}
+    local before = collectgarbage("count")
+    for index = 1, 256 do
+        array[index] = index
+    end
+    local afterArray = collectgarbage("count")
+    for index = 1, 256 do
+        hash[index * 16] = index
+    end
+
+    return array[256] == 256
+        and hash[4096] == 256
+        and afterArray - before >= 1
+        and collectgarbage("count") - afterArray >= 2
+end
+
 local score = 0
 if collectgarbage() == 0 and collectgarbage("collect") == 0 then
     score = score + 1
 end
 local kilobytes = collectgarbage("count")
-if math.type(kilobytes) == "float" and kilobytes > 0 then
+if math.type(kilobytes) == "float" and kilobytes > 0 and countsTableBacking() then
     score = score + 2
 end
 if collectgarbage("isrunning") == true
