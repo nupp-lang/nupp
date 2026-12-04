@@ -16,6 +16,9 @@ reference updates.
 
 The [command-line application guide](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/docs/learn/projects/command-line-applications.md)
 documents the shipped `io.cli` API and replaces its implementation proposal.
+Current examples use `io.gpu` for GPU access, `events` for typed events,
+`bytes` and `bytes.span` for byte storage and views, and `coroutine` for task
+scopes and workers. The completed records use the names from each migration.
 
 ### Admission rule
 

@@ -67,10 +67,10 @@ provide the corresponding static disjoint-borrow contract.
 
 ### Public execution model
 
-Use an ordinary library surface, provisionally `nupp.parallel`, for explicitly
-shared native work. Keep the existing meaning of `nupp.workers` unchanged.
-The API task settles public names and signatures with compilable examples;
-the following are semantic requirements, not claims of existing APIs.
+Use an ordinary library surface for explicitly shared native work. Preserve
+the isolation of jobs submitted through `coroutine.Scope.work` and
+`coroutine.Scope.worker`. The API task settles the new public names and
+signatures with compilable examples.
 
 The initial convenience operation partitions a supplied writable view, invokes
 an exactly resolved native entry on each partition, and synchronously joins
@@ -104,8 +104,8 @@ columns and validated partitions supply proofs; unknown aliases stay conservativ
 Nested pointer fields do not grant authority to their pointees automatically.
 
 Dynamic chunk boundaries need an audited partition constructor that validates
-range arithmetic once and creates sibling region witnesses. Reuse `splitAt`'s
-provenance model. Do not upgrade arbitrary `nupp.region` bounds from unknown to
+range arithmetic once and creates sibling region witnesses. Reuse `splitat`'s
+provenance model. Do not upgrade arbitrary `own.region` bounds from unknown to
 disjoint just because the scheduler intends to keep them apart. Handle empty
 partitions, byte-size overflow, strides, slices with nonzero offsets, and SoA
 field subsets explicitly. Initial support may use contiguous fields to avoid

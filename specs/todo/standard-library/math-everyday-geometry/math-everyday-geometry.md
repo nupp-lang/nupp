@@ -85,8 +85,8 @@ is not necessary to provide the same useful operations.
 
 #### Types and operations
 
-The namespace is `nupp.geometry`, with explicitly selected `f32` and `f64`
-families. This avoids changing the existing compiler-owned `nupp.math` scalar
+The proposed namespace is `math.geometry`, with explicitly selected `f32` and `f64`
+families. This avoids changing the existing compiler-owned `math` scalar
 surface. One family-selection rule holds throughout the library.
 
 Use fixed-layout `Vec2`, `Vec3`, `Vec4`, `Mat3`, `Mat4`, and `Quat` types in each
@@ -217,7 +217,7 @@ report the measurements.
   - [ ] `plan-886331b0a35ce77ec8` Record what current Nupp can express, what materializes, and what AOT refuses
     - The Design section lists, per operation area, what ordinary Nupp expresses, what it materializes and what `@aot` refuses, with the diagnostic code. Operator convenience is listed apart from a missing representation.
 - [ ] `plan-e74f7cd38adb506cbf` Implement the operation table using ordinary checked Nupp and fixed storage.
-  - `nupp.geometry` provides every operation in the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
+  - `math.geometry` provides every operation in the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
 - [ ] `geometry-verify` Verify the library and lower it to each target (**PARALLEL**)
   - [ ] `geometry-correctness` Verify independent geometry behavior (**PARALLEL**)
     - [ ] `plan-f41aaa804cccf4cfc6` Add independent numerical reference cases
@@ -226,7 +226,7 @@ report the measurements.
       - Tests cover zeros, subnormals, extreme magnitudes, non-finite inputs, signed zero, singular/ill-conditioned matrices, quaternion antipodes and failure atomicity.
     - [ ] `geometry-tecs` Match the Tecs conventions
       - [ ] `plan-6589a2ef888b7e5296` Preserve existing Tecs conventions in a small adapter before any broad port.
-        - A `nupp.geometry` adapter for the right-handed, negative-Z, `[0, 1]` depth convention reproduces the retained Tecs fixture outputs.
+        - A `math.geometry` adapter for the right-handed, negative-Z, `[0, 1]` depth convention reproduces the retained Tecs fixture outputs.
       - [ ] `plan-c9271845a5944346d8` Replace one real Tecs geometry calculation or add its general-library adapter
         - The retained Tecs camera calculation runs through the library and adapter with the same units, conventions, result lifetime and outputs as the fixture.
   - [ ] `geometry-targets` Implement and compare independent target routes (**PARALLEL**)

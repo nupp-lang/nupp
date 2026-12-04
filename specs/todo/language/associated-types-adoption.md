@@ -102,7 +102,7 @@ it cannot claim to be both a `Source<Frame>` and a `Source<string>`.
    | `serde`'s `FieldConsumer<T, S, M, R>`, `Consumer<T, M, R>` | result `R` as a parameter | `associated type Result`; review `T` and `M` the same way |
    | `simd.Reducer<T>` | result `T` as a parameter | `associated type Result` |
    | `events.Source<A>`, `events.Allocator<E>` | parameters | review: associated if each source or allocator fixes its type |
-   | `gpu.Buffer<T>`, `gpu.Shared<T>` | parameters | stay parameters: the caller picks the element type |
+   | `io.gpu.Buffer<T>`, `io.gpu.Shared<T>` | parameters | stay parameters: the caller picks the element type |
 
    Each conversion must make call sites shorter or better inferred; a
    conversion that does neither is reverted.

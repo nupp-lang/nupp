@@ -277,10 +277,9 @@ optional-capture policy closes in PAT00. Each gate is one task in
 - **PAT07 Tests and measurements.** Semantic, AST, generator and eval suites;
   static and dynamic equivalence fuzzing; the resource gates above; and, after
   the flip, paired timing against `corepattern.nupp` and Rust regex.
-- **PAT08 Adoption and removal.** Migrate `nupp.text.regex` callers after
-  auditing their constructs, delete `regex.nupp` and `regexhost.nupp`, update
-  declarations and documentation, and publish the resource profiles. LPeg and
-  PEG stay out.
+- **PAT08 Adoption.** Audit callers' pattern constructs and migrate them to
+  `string.pattern` and the standard string functions. Update declarations
+  and documentation and publish the resource profiles.
 
 ## Tasks
 
@@ -315,5 +314,5 @@ optional-capture policy closes in PAT00. Each gate is one task in
       - Every resource gate in the design passes in both matching classes on every available tier.
       - Semantics, complexity and timing each have separate evidence.
     - [ ] `patterns-adoption` PAT08 Complete Pattern adoption and migrate remaining legacy callers
-      - No source imports nupp.text.regex, and regex.nupp and regexhost.nupp are deleted.
+      - Migrated callers use `string.pattern` and the standard string functions. Verify the package closure stays free of the retired regex provider.
       - Numeric resource profiles and the regular versus legacy guarantees are published.

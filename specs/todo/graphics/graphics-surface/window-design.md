@@ -16,7 +16,7 @@ Date: 2026-09-20
 
 ### What this specifies
 
-This is the proposed minimal window surface for Nupp native programs.
+`io.window` is the proposed minimal window surface for Nupp native programs.
 It covers one window, a platform-affine frame pump and a safe graphics
 surface lease. Choose and validate a native provider compatible with
 generated-C delivery. The winit examples describe the original
@@ -40,8 +40,10 @@ provider adopts that driver through a start, resume and cancel contract.
 ### Opening
 
 ```nupp
+module io.window
+
 --- How a window is opened.
-type window.OpenOptions = {
+export type OpenOptions = {
     --- The title the platform shows. Ignored where there is no title bar,
     --- which is every browser target, rather than being refused there: a
     --- program should not need a target test to name itself.
@@ -69,11 +71,10 @@ type window.OpenOptions = {
 }
 
 --- Opens the window, raising when the platform cannot supply one.
-export function window.open(options: window.OpenOptions?):
-    affine(window.Window, window.close)
+export function open(options: OpenOptions?): affine(Window, close)
 ```
 
-Affine, used with `with`, matching `nupp.gpu`'s context and `nupp.io.net`'s
+Affine, used with `with`, matching `io.gpu`'s context and `io.net`'s
 listener.
 
 ### Frames
@@ -91,7 +92,7 @@ export function Window:frames(borrows self: Window):
 ```
 
 ```nupp
-with win = window.open({title = "Triangle", width = 960, height = 540})
+with win = io.window.open({title = "Triangle", width = 960, height = 540})
 
 for deltaSeconds in win:frames() do
     …
@@ -140,13 +141,9 @@ and a `nosuspend do` region is the wrong granularity, since it cannot follow a
 value out of the block that acquired it. Until such a feature exists this is a
 documented rule.
 
-**The timestep is seconds, and it is named `deltaSeconds`.** A deliberate
-divergence from `nupp.time`, which is milliseconds throughout: seconds are what
-a simulation integrates against and what every engine and physics library takes,
-and converting at every multiplication to satisfy a consistency rule would be
-the wrong trade. The name carries the unit precisely because the surrounding
-module does not, so a bare `number` cannot produce a silent 1000x error that
-reads as a physics bug rather than a units bug.
+**The timestep is `deltaSeconds`.** Use seconds for the simulation step.
+`os.monotonic()` returns milliseconds, so convert explicitly when using it
+to measure frame time.
 
 **A resumed frame is handed zero**, not the time it spent parked, matching
 `frame_parked` above. A program that parked for four seconds loading an asset
@@ -180,7 +177,7 @@ belongs in a task beside the frame loop, not in it.
 
 ### What the frame answers, and why there are no events
 
-An earlier draft delivered resize through `nupp.events`: a program observed
+An earlier draft delivered resize through `events`: a program observed
 `Resized`, set a flag, and read the flag at the top of the next frame. That was
 ceremony around a category error.
 
@@ -192,12 +189,12 @@ the size the surface must be configured to. So size is read, never observed.
 
 With resize as state, and close already signalled by `nextFrame` answering nil,
 **the minimal window needs no events at all.** That retires a genuine
-obstacle: `nupp.events` has no way to expose observation-driven subscription
+obstacle: `events` has no way to expose observation-driven subscription
 today — `Observers.byAddress` is private, `count` is a total rather than
 per-type-per-address, and `observe` has no registration hook — so a design that
 depended on it would have needed a change to a core module first. Events return
 with keyboard and pointer, where edges genuinely exist, and that design can ask
-`nupp.events` for what it needs on its own terms.
+`events` for what it needs on its own terms.
 
 **How a program knows to reconfigure.** The window carries a `revision` that
 increments whenever its size or scale changes:
@@ -234,8 +231,8 @@ frame body is the size the whole body sees.
 ---
 --- An interface rather than a record, because the fields are read-only to a
 --- program and written by the provider before each frame. The provider's own
---- mutable record satisfies this; `nupp.window.spi` names the writable form.
-export interface window.Window
+--- mutable record satisfies it. `io.window.internal.contracts` names that form.
+export interface Window
     --- Logical size, in the units `open` requested.
     readonly width: integer
     readonly height: integer
@@ -260,7 +257,7 @@ end
 --- Closes the window and releases the platform's resources. The affine
 --- terminal `open` names, so it consumes: a closed window is not a value.
 --- May suspend, so a pending frame drains rather than being abandoned.
-export function window.close(takes self: window.Window): nil
+export function close(takes self: Window): nil
 ```
 
 Both unit systems are named, because an undeclared `width` is the bug this
@@ -289,7 +286,7 @@ compatibility.
 
 What would change it, in order:
 
-1. `context:surface(source)` in `nupp.gpu` — an additional surface on an
+1. `context:surface(source)` in `io.gpu` — an additional surface on an
    already-compatible adapter, explicitly outside D-1's scope today. This is a
    request to make of that plan.
 2. A browser launch protocol carrying more than one `OffscreenCanvas`.
@@ -308,9 +305,9 @@ signature. Designing for one leaves them where they belong.
 ### The provider contract
 
 ```nupp
-module nupp.window.spi
+module io.window.internal.contracts
 
---- The provider's writable view of a window. The public `window.Window` is
+--- The provider's writable view of a window. The public `io.window.Window` is
 --- the readonly interface over this; the driver updates these fields between
 --- frames and never during one.
 export record MutableWindow is types.Window
@@ -336,8 +333,9 @@ export interface Provider
 end
 ```
 
-Selected by `nupp.spi.load` exactly as `nupp.gpu` selects its device provider
-(`src/nupp/gpu/init.nupp:48`).
+The `types` binding in the sketch refers to shared window types re-exported
+by `io.window`. Follow the facade and runtime binding split used by `io.gpu`.
+User-package discovery uses `package.providers` and `package.select`.
 
 **`open` refuses when nothing can present.** A window that opens and never
 produces a frame turns a configuration failure into a hang, which is the worst
@@ -351,8 +349,8 @@ registers itself as the GPU plan's `NativeSurfaceSourceV1`, so
 D-1 requires the surface to exist before adapter selection, so **a graphics
 context must be opened after the window, not before** — `acquireSurfaceSource`
 has nothing to lease until the window has registered one. Requiring
-`nupp.gpu` is not opening a context and may appear anywhere; what must follow
-`window.open` is `acquireSurfaceSource` and `openGraphicsForSurface`. This
+`io.gpu` is not opening a context and may appear anywhere; what must follow
+`io.window.open` is `acquireSurfaceSource` and `openGraphicsForSurface`. This
 module never initializes the GPU itself.
 
 The browser provider takes the `OffscreenCanvas` the launch protocol transfers
@@ -382,16 +380,16 @@ that work becomes Nupp's rather than every program's.
 Not here. A gamepad belongs to no window — the property that lets it land with
 no windowing at all, and one Tecs already depends on, polling its backend once
 a frame rather than reading the host's sealed event batch. So a gamepad's
-connection and button edges belong to `nupp.gamepad`, and those genuinely are
-edges, so that module is where `nupp.events` first earns its place.
+connection and button edges belong to `io.gamepad`, and those genuinely are
+edges, so that module is where `events` first earns its place.
 
 ### Open questions
 
 - Does the browser provider report CSS pixels or device pixels? Native reports
   both, so the browser must multiply by `devicePixelRatio`; the question is
   only whether a fractional ratio is rounded, and where.
-- Should the deterministic test provider live in this module or in `nupp.test`?
-  It is the only way to exercise a frame loop in CI, so it is not optional.
+- Should the deterministic test provider live beside the window provider or
+  in shared test support? Use it to exercise the frame loop in CI.
 - In the browser, surface acquisition and present are effect-backed, so they
   park by construction. Under the park protocol that is no longer fatal, but it
   means every browser frame parks at least once — the driver must not treat

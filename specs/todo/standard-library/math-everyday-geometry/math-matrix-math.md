@@ -16,7 +16,7 @@ Tecs `282df34a181e18b45eef17aadd3c3c2e6b9a1f90`
 
 Relationship to other plans:
 
-- [Everyday geometry](math-everyday-geometry.md#design) proposes a typed `nupp.geometry`
+- [Everyday geometry](math-everyday-geometry.md#design) proposes a typed `math.geometry`
   with `Vec3`, `Mat4`, `Transform3` and bounds. This plan is strictly smaller
   and lands underneath it: the arithmetic in the representation every current
   consumer actually holds. It is not an alternative to that plan and does not
@@ -26,10 +26,10 @@ Relationship to other plans:
 
 Add `mat4` and `vec3` families to the public `math` surface,
 operating on flat `{number}` storage at a caller-supplied offset, column-major,
-matching the convention `math.quat.toMatrix` already established.
+matching the convention `math.quat.tomatrix` already established.
 
 Do not introduce a `Mat4` value type in this work. The typed surface belongs to
-`nupp.geometry`, over this arithmetic rather than beside it.
+`math.geometry`, over this arithmetic rather than beside it.
 
 ### Why the offset form is the primitive
 
@@ -70,7 +70,7 @@ components as multiple values and there is no reason `vec3` should not.
 
 ### Existing capability and the remaining boundary
 
-`nupp.math` supplies `i32`, `u32`, `u64`, `f32`, `vec2` and `quat`
+`math` supplies `i32`, `u32`, `u64`, `f32`, `vec2` and `quat`
 (`src/nupp/compiler/runtime/math.nupp:308`, `:375`, `:494`, `:559`, `:777`,
 `:944`), declared as `nupp.MathLibrary` at
 `src/nupp/compiler/decls/prelude.d.nupp:2889`. There is no `vec3` and no `mat4`.
@@ -80,12 +80,12 @@ across the boundary this plan closes:
 
 - `quat.basis(x, y, z, w)` answers nine numbers, a 3x3 in column-major order,
   for a caller folding a rotation into something larger.
-- `quat.toMatrix(x, y, z, w, out: {number}, offset: integer): nil`
+- `quat.tomatrix(x, y, z, w, out: {number}, offset: integer): nil`
   (`src/nupp/compiler/runtime/math.nupp:1269`) writes a complete column-major
   4x4 — sixteen floats, rotation in the upper 3x3, `(0, 0, 0, 1)` in the fourth
   column — at an arbitrary offset into caller storage.
 
-`toMatrix` is therefore already `mat4`'s first operation, shipped, with the
+`tomatrix` is therefore already `mat4`'s first operation, shipped, with the
 convention fixed. What is missing is everything that would consume what it
 writes. The conventions this plan inherits rather than chooses:
 
@@ -159,10 +159,10 @@ vector. Two families disagreeing about zero would be worse than either rule.
 records added to `nupp.MathLibrary` beside `vec2` and `quat`.
 
 Note what this commits to. That module's header states the contract: the
-compiler recognizes qualified `nupp.math` paths and lowers them, so the Lua
+compiler recognizes qualified `math` paths and lowers them, so the Lua
 half is "the same arithmetic written twice ... and the two have to agree bit for
 bit." Nothing here needs a lowering on day one — `vec2` and `quat` are already
-library-only — but adding to `nupp.math` rather than to a new module is what
+library-only — but adding to `math` rather than to a new module is what
 makes a later lowering a compiler change rather than a surface change.
 
 The stage-zero rule applies: this is `src/`, so the implementation uses only

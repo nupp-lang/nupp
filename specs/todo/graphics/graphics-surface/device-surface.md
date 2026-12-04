@@ -18,6 +18,7 @@ Source baseline: Nupp `31825753`, Tecs `282df34a`.
 ### Decision
 
 Provide one Nupp device API for windows, input, gamepads and audio.
+The examples use the proposed `io.window` and `io.gamepad` modules.
 Keep loop ownership, surface lifetime, events and per-frame snapshots
 explicit. The initial deliverable is the
 [minimal window](window-design.md#design) and a real presented frame.
@@ -102,11 +103,11 @@ workaround for a constraint Nupp does not have.
 The loop reads as a loop and parks at the frame boundary:
 
 ```nupp
-with window = nupp.window.open({title = "…", width = 1280, height = 720})
+with window = io.window.open({title = "…", width = 1280, height = 720})
 
 local x = 0.0
 for dt in window:frames() do
-    local pad = nupp.gamepad.get(1)
+    local pad = io.gamepad.get(1)
     if pad ~= nil then
         x = x + pad:axis("leftX") * dt
     end
@@ -114,7 +115,7 @@ end
 ```
 
 Edges are not read in the loop body; they are observed once before it, through
-`nupp.events` — see "Platform events are `nupp.events` types" below.
+`events` — see "Platform events are `events` types" below.
 
 ```nupp
 window.events:observe(window.id, Resized, |event| -> resize(event), "surface")
@@ -162,11 +163,11 @@ that survives frame boundaries, beside frame edges and latched edges.
   wrong in the other direction; the program wants the current value, not each
   intermediate one it passed through.
 
-#### Platform events are `nupp.events` types, not a tagged union
+#### Platform events are `events` types, not a tagged union
 
 An earlier draft of this plan proposed a flat record with a `kind` string,
 dispatched by comparing that string. That was reasoning from the wrong
-primitive. `nupp.events` (990 lines, already core) is a better fit on every
+primitive. `events` (990 lines, already core) is a better fit on every
 axis, and using it is not an accommodation — it produces a materially better
 device layer.
 
@@ -199,8 +200,8 @@ What that buys over a queue of tagged records:
   is observing". A program that ignores pointer motion pays nothing for the
   several hundred motion events a second it does not want. A drained queue has
   to materialize all of them and let the program skip them.
-- **No per-frame garbage.** Struct events draw from a `nupp.mem.arena` and
-  record events from a `nupp.util.Pool`, and observers receive a call-scoped
+- **No per-frame garbage.** Struct events draw from a typed arena and
+  record events from a `table.Pool`, and observers receive a call-scoped
   borrow. Sixty frames a second of input allocates nothing, which a queue of
   records cannot promise.
 - **The address is the device.** `MessageBus<A>` is addressed, and the natural
@@ -222,7 +223,7 @@ already crossed.
 
 Two consequences to accept:
 
-- **Dispatch is synchronous and inverted.** `nupp.events` calls observers at
+- **Dispatch is synchronous and inverted.** `events` calls observers at
   emit time, so the shape is "register once, the frame pumps", not "drain a
   queue inline where I choose". A program wanting an inline state machine has to
   capture into its own state and read that in the frame body. Do not ship both
@@ -236,7 +237,7 @@ Two consequences to accept:
 
 A correction to an earlier draft of this section, which argued for a single
 merged source. Devices that are not the window get their own sources —
-`nupp.gamepad` addressed by pad slot, not the window's source addressed by
+`io.gamepad` addressed by pad slot, not the window's source addressed by
 window — because a gamepad belongs to no window, and that is exactly the
 property that lets gamepad ship without windowing. Sharing a bus would mean
 opening a window to read a pad.
@@ -308,10 +309,8 @@ the FFI the same file already uses, and above it sits escape-sequence decoding,
 bracketed paste, and a resize signal. No new dependency, no window, no question
 about who owns the main thread, and no bootstrap risk beyond the ordinary.
 
-It has no browser half, and that is fine: it is asymmetric in the same
-direction `nupp.io.files` already is. Nothing about this plan's cross-platform
-framing applies to it, which is another way of saying it is separable from
-every other decision here and could land tomorrow.
+Terminal input is native-only and can ship independently of the window and
+gamepad APIs.
 
 **Ranked by the surviving justification, terminal input comes first** — ahead
 of gamepad, because more of the work this language is judged against is CLI
@@ -347,9 +346,9 @@ lets each module here be prototyped out-of-tree — inside Tecs, against its own
 host — and promoted into Nupp on evidence rather than on argument. Prefer that
 order for everything in this document.
 
-The module shape needs nothing new: `nupp.gpu` selects its provider through
-`nupp.spi.load(contract.Provider)` (`src/nupp/gpu/init.nupp:48`), and each
-module here is a contract plus two providers the same way.
+Follow the `io.gpu` split between a public facade and runtime provider
+binding. Use `package.providers` and `package.select` where a device API
+supports user-package provider discovery.
 
 ### Open questions
 
@@ -358,9 +357,9 @@ module here is a contract plus two providers the same way.
   obvious translation but it bakes a policy about fixed steps.
 - Can a windowed Nupp program still be a `nupp run` process on every platform,
   or does macOS force a distinct packaged entry point?
-- Is the audio ring buffer general enough to be `nupp.mem`-shaped — a shared
-  span across the Wasm boundary — rather than audio-specific?
-- Does gamepad live under a `nupp.input` that later gains keyboard and pointer,
+- Can an audio ring buffer use shared storage and a `bytes.span` view
+  across the Wasm boundary?
+- Does gamepad live under a `io.input` that later gains keyboard and pointer,
   or beside it? Deciding before the window seam exists risks naming a namespace
   around the one device that does not need a window.
 

@@ -63,11 +63,9 @@ returns a specific admission error; it must not silently run on the caller
 or wait behind pooled CPU jobs. Scope child limits still apply, and a
 dedicated child occupies its slot for its full lifetime.
 
-No second public worker-handle hierarchy is needed. Main keeps `Task<F>` and
-its `await`, `status`, `isdone` and `cancel` methods. `coroutine.Worker`
-already names a sendable callable constraint; do not repurpose it as a
-thread handle. The core's eventual `thread<F>` representation follows
-Decision 18 for both modes together.
+`coroutine.Task<F>` exposes `await`, `status`, `isdone` and `cancel`.
+`coroutine.Worker` names the sendable callable accepted by the scope.
+The core's eventual `thread<F>` representation follows Decision 18 for both modes.
 
 Channels may also be passed to pooled jobs. This does not make blocking
 pooled jobs safe from pool exhaustion: dependencies must not require a job
@@ -195,10 +193,9 @@ with its own measured benefit and deployment requirements.
 
 The core implements the same public contract in Nupp, with OS thread creation
 and the host waits it needs in the minimal bridge. Worker isolation and
-owning-heap publication of compiled code hold on the core. Channels follow
-[byte-types.md](../runtime/nupp-native-runtime/byte-types.md#design):
-`io.SharedBytes` stays on main until long strings can share storage across
-workers; channels alone do not remove it.
+owning-heap publication of compiled code hold on the core. Retain
+`bytes.SharedBytes` until long strings can share storage across workers.
+See the [byte types plan](../runtime/nupp-native-runtime/byte-types.md#design).
 
 Coordinated snapshots include dedicated workers, endpoints, queued messages,
 pending waits, credits and cancellation state. A restore recreates identities
@@ -242,7 +239,7 @@ Use common observable contracts with native and real-browser adapters:
 
 See [nupp-native-runtime.md](../runtime/nupp-native-runtime/nupp-native-runtime.md#design), Decision 18 and W3,
 for core scheduling and adoption. See [byte-types.md](../runtime/nupp-native-runtime/byte-types.md#design) for
-storage transfer and the eventual removal of `io.SharedBytes`.
+storage transfer and the eventual removal of `bytes.SharedBytes`.
 
 The worker model resembles
 [LÖVE threads and channels](https://www.love2d.org/wiki/love.thread), with

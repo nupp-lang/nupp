@@ -64,7 +64,7 @@ a const parameter. Grammar constraints use a separate construct (see
 never inserts a check on the program's behalf; the only exception is a
 derived decoder (see [Admission positions](#admission-positions)). This
 matches `int32`: `NUPP2011` refuses an unestablished `int32` and names
-`nupp.math.i32.wrap` and the other establishing forms.
+`math.i32.wrap` and the other establishing forms.
 
 `types.admit(value)` raises on failure. `value is Type` tests membership and
 narrows on success, for recoverable validation. A proved admission compiles
@@ -195,9 +195,9 @@ Rules at the boundaries:
   `any`, Lua or a foreign writer, stored-value evidence is invalidated.
   Native struct layout, C arrays, spans, pointers and raw FFI signatures
   refuse constrained aliases.
-- **Derived decoders.** `@derive(nupp.derive.Serde)` and the JSON derive
-  admit decoded values into constrained fields in generated code, attributed
-  to the field declaration. This is the only inserted check in the language.
+- **Decoders.** Bindings made with `serde.binding(T)` admit decoded values
+  into constrained fields and attribute failures to the field declaration.
+  This is the only inserted check in the language.
 
 ### Targets and regions
 
@@ -230,7 +230,7 @@ concatenation adds length bounds.
 
 Proofs follow real numeric semantics. Arithmetic propagation needs finite,
 exactly representable integer inputs and results. `uint32` `+` is
-`nupp.math.u32.add` and wraps modulo 2^32. Integer `%` and `//` can produce
+`math.u32.add` and wraps modulo 2^32. Integer `%` and `//` can produce
 NaN (`1 % 0`), so `integer` alone does not prove a finite result. Range
 checks reject NaN, infinities and nonintegral values; `x < min or x > max`
 does not reject NaN.

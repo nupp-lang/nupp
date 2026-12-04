@@ -27,7 +27,7 @@ Relationship to other plans:
 
 ### Decision
 
-Extend `nupp.gpu` with the WebGPU graphics subset — textures, samplers, bind
+Extend `io.gpu` with the WebGPU graphics subset — textures, samplers, bind
 groups, render pipelines, command encoding, render passes, draws, and surface
 presentation — across both the native wgpu provider and the browser WebGPU
 provider.
@@ -156,7 +156,7 @@ complete port because the prototype cannot represent all core-side engine
 work. A failed gate retains the existing renderer until a passing transport
 is available. Existing native compute
 benchmarks also remain unchanged, since the graphics path is additive and may
-not slow `gpu.open()`, kernel dispatch or synchronization.
+not slow `io.gpu.open()`, kernel dispatch or synchronization.
 
 ### Surfaces and windows
 
@@ -170,15 +170,15 @@ hosts supply platform handles and browsers transfer an offscreen
 canvas. That lifetime is part of the registration contract.
 
 The embedding host registers one default surface source. Nupp obtains an affine
-lease with `gpu.acquireSurfaceSource()`; it returns `nil` when the host supplied
+lease with `io.gpu.acquireSurfaceSource()`; it returns `nil` when the host supplied
 none or while that registration is already leased. The lease is an opaque
 `SurfaceSource`, not a raw window handle or selector.
-`gpu.openGraphicsForSurface(takes source, request)` creates the first surface
+`io.gpu.openGraphicsForSurface(takes source, request)` creates the first surface
 before adapter selection and returns one `GraphicsContext`; there is no
 `context:surface(handle)` in this scope. The context retains the source until it
 is dropped, then releases the lease back to the host registry. The window/canvas
 therefore cannot be invalidated underneath wgpu or WebGPU, and recovery can
-acquire a fresh lease without retransferring a canvas. `gpu.openGraphics(request)`
+acquire a fresh lease without retransferring a canvas. `io.gpu.openGraphics(request)`
 is the separate headless entry point for offscreen rendering.
 If surface or device creation raises, the consumed lease is released during
 unwind; a failed open cannot strand the host's only source.
@@ -196,9 +196,9 @@ wgpu objects across a binary boundary.
 ### The Nupp API surface
 
 The existing compute `Context` remains unchanged. `GraphicsContext is Context`
-adds the graphics methods so compute-only `gpu.open()` keeps its existing hot
-path. `gpu.openGraphics(request)` selects a headless graphics device;
-`gpu.openGraphicsForSurface(takes source, request)` performs the
+adds the graphics methods so compute-only `io.gpu.open()` keeps its existing hot
+path. `io.gpu.openGraphics(request)` selects a headless graphics device;
+`io.gpu.openGraphicsForSurface(takes source, request)` performs the
 surface-compatible selection.
 
 #### Seventeen new interfaces
@@ -223,9 +223,9 @@ At module level and on `GraphicsContext`, one constructor and one release per
 ordinary resource kind, plus queue operations:
 
 ```
-gpu.openGraphics(request: DeviceRequest) -> affine GraphicsContext
-gpu.acquireSurfaceSource() -> affine SurfaceSource?
-gpu.openGraphicsForSurface(takes source: SurfaceSource, request: DeviceRequest)
+io.gpu.openGraphics(request: DeviceRequest) -> affine GraphicsContext
+io.gpu.acquireSurfaceSource() -> affine SurfaceSource?
+io.gpu.openGraphicsForSurface(takes source: SurfaceSource, request: DeviceRequest)
     -> affine GraphicsContext
 GraphicsContext: capabilities() -> DeviceCapabilities
                  status() -> DeviceStatus
@@ -313,7 +313,7 @@ features are enabled when supported. Each preferred limit is clamped to the
 adapter's supported value but never below the required floor. The returned
 context's `capabilities()` reports both what the adapter offered and what the
 device actually enabled, so the caller can select a degraded path without a
-second adapter request. The existing no-argument `gpu.open()` retains its
+second adapter request. The existing no-argument `io.gpu.open()` retains its
 current compute defaults; graphics negotiation does not silently change it.
 
 #### Errors and device loss
@@ -401,15 +401,15 @@ Five, and two of them are not cosmetic:
    module creation and entry point selection have to separate — the entry point
    belongs on the pipeline stage, as it does in WebGPU.
 3. **Graphics opening is separate from compute opening.** The existing
-   `gpu.open()` stays unchanged. `openGraphics` is headless;
+   `io.gpu.open()` stays unchanged. `openGraphics` is headless;
    `openGraphicsForSurface` creates the surface before requesting its compatible
    adapter. Both return the extended `GraphicsContext`.
 4. **Byte buffers.** `Buffer<T>` is typed by `ctype<T>`; index, indirect and
    uniform buffers are frequently untyped bytes. Either `Buffer<uint8>` is
    blessed for this or a byte-buffer form is added.
-5. **`nupp.gpu.api` is `@!internal`** and the facade re-exports only part of it.
-   The facade must publicly re-export the graphics interfaces, records and
-   enumerations, which also resolves GG-5.
+5. **Public exports.** Publish the graphics interfaces, records and
+   enumerations through `io.gpu`. Keep implementation declarations in
+   `nupp.gpu.api`, the private module.
 
 The generated-kernel path — `compileGenerated`, `bindKernel`, `dispatchWords`,
 `dispatchPacked` — is untouched and keeps working. That does leave two ways to
@@ -492,7 +492,7 @@ its lease. GG-1 still uses an offscreen target; GG-2 and GG-3 remain headless.
 
 #### D-2. Linear values in a module built on borrow-and-release
 
-`nupp.gpu`'s compute half hands out context-borrowed resources with an explicit
+`io.gpu`'s compute half hands out context-borrowed resources with an explicit
 `releaseX`. That remains right for reusable buffers, textures, samplers and
 pipelines. It is unsound for encoders, passes, command buffers and acquired
 frames: ordinary resources would let checked code finish an encoder twice,
@@ -554,10 +554,10 @@ implemented in GG-4; D-2 is reflected in GG-3's signatures.
 - **GG-4.** Implement the D-1 native surface-source registration ABI, then
   `openGraphicsForSurface`, configure, acquire, present/discard and device-loss
   recovery. Native only.
-- **GG-5.** Public shader path: re-export `ArtifactSet` from the `nupp.gpu`
+- **GG-5.** Public shader path: re-export `ArtifactSet` from the `io.gpu`
   facade so hand-written WGSL is a supported input rather than an internal
   detail (`src/nupp/gpu/api.nupp` is `@!internal` today, and
-  `src/nupp/gpu/init.nupp:29` calls shader source a compiler detail). Small,
+  `src/io/gpu/init.nupp` calls shader source a compiler detail). Small,
   independently useful, and a prerequisite for Tecs authoring its own shaders
   through Nupp.
 - **GG-6.** Browser provider raised to match: `OffscreenCanvas` launch and
@@ -582,7 +582,7 @@ something coherent rather than half a bridge.
   equivalence margin, verdicts, allocations, bytes, ABI crossings, command
   counts and queue submissions in this file. `Unchanged` or `improved` is
   required; `inconclusive` and `regressed` both stop native adoption.
-- Existing native compute benchmarks cover `gpu.open()`, generated-kernel
+- Existing native compute benchmarks cover `io.gpu.open()`, generated-kernel
   dispatch and synchronization. They must remain `unchanged` or `improved`;
   graphics setup may not leak into the headless path.
 - Element-exact rendering parity for GG-7. The existing Tecs render tests
