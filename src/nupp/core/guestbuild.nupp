@@ -2336,7 +2336,25 @@ local function compileProgram(
         return executable.fromChecked(programgraph.compile(catalog, profile), version)
     end
     if projectEntry ~= nil then
-        return executable.fromChecked(programgraph.compile(catalog, profile), version)
+        local store = piecestore.project(assert(os.getenv("NUPP_COMPILER_ROOT")))
+        if store == nil then
+            return executable.fromChecked(programgraph.compile(catalog, profile), version)
+        end
+        local ok, linked = pcall(function(): any
+            local pieces, reused = require("nupp.core.projectpieces").compile(catalog, profile, store)
+            progress(("project pieces: reused %d of %d\n"):format(reused, #pieces))
+            return corelink.link(pieces, catalog.modules[catalog.entry + 1].name)
+        end)
+        if os.getenv("NUPP_GUEST_PIECES") == "compare" then
+            assert(ok, tostring(linked))
+            local whole = executable.fromChecked(programgraph.compile(catalog, profile), version)
+            local found = difference(linked, whole, "executable")
+            assert(found == nil, "project pieces differ from whole compilation at " .. tostring(found))
+        elseif not ok then
+            progress("project pieces: compiling the whole program: ", tostring(linked), "\n")
+            return executable.fromChecked(programgraph.compile(catalog, profile), version)
+        end
+        return linked
     end
     local store, keys = pieceKeys(catalog)
     local pieces: {any}?, reused = nil, 0
@@ -2528,6 +2546,18 @@ export function projectGuest(
         rocks = rocks,
     })
     if catalog then
+        -- These are the layout and raise table emitted with the runtime this
+        -- binary will carry. Older installations compute them from source.
+        local runtime = os.getenv("NUPP_CORE_RUNTIME")
+        local fs = require("nupp.compiler.fs")
+        local bytes = runtime and fs.readFile(fs.join(fs.dirname(runtime), "catalog-facts"))
+        if bytes then
+            local ok, held = pcall(require("nupp.compiler.project.nativeplaincodec").decode, bytes)
+            if ok and type(held) == "table" and type(held.facts) == "table" and type(held.raises) == "table" then
+                progress("project bundle: reused installed runtime layout\n")
+                return {executable = compiled, facts = held.facts, raises = held.raises, chunks = {}}
+            end
+        end
         local held = catalogRuntime()
         return {executable = compiled, scopes = held.scopes, raises = held.raises, chunks = {}}
     end

@@ -251,10 +251,16 @@ end
 
 -- The store of checked catalog `p`'s pieces, made by `made`.
 local function storeOf(root: string, made: string, p: any, observed: any?): any
-    local program = programOf(made, p)
+    local program = p and programOf(made, p) or made
+    local kind = p and KIND or "project-pieces"
     local store: any = {}
     -- The entries this build reused, marked used together when it closes.
     local used: {string} = {}
+
+    -- A project piece is keyed by all the prepared inputs to emission.
+    function store.emissionKey(digest: string): string
+        return contentDigest(made .. "\0project/1\0" .. digest) .. ".bin"
+    end
 
     -- The key of a piece whose checked inputs are already known.
     function store.keyFor(module: any, source: string, reads: string?, deps: {any}?, externals: {any}?): string
@@ -312,12 +318,12 @@ local function storeOf(root: string, made: string, p: any, observed: any?): any
     -- A cheap probe before deciding whether to schedule workers. Lookup still
     -- verifies the key, seal and format before a piece is used.
     function store.present(key: string): boolean
-        return fs.exists(sharedcache.directory(KIND) .. "/" .. key)
+        return fs.exists(sharedcache.directory(kind) .. "/" .. key)
     end
 
     -- The piece kept under `key`, or nil.
     function store.lookup(key: string): any
-        local piece = unsealed(key, sharedcache.get(sharedcache.directory(KIND), key))
+        local piece = unsealed(key, sharedcache.get(sharedcache.directory(kind), key))
         if type(piece) ~= "table" or piece.format ~= corepiece.FORMAT then
             return nil
         end
@@ -329,7 +335,7 @@ local function storeOf(root: string, made: string, p: any, observed: any?): any
     -- Marks every entry this build reused as used, at once, and starts a
     -- sweep when one is due: the store sweeps the least recently used first.
     function store.close(): nil
-        sharedcache.touch(sharedcache.directory(KIND), used)
+        sharedcache.touch(sharedcache.directory(kind), used)
         used = {}
         sharedcache.sweep(root)
     end
@@ -338,10 +344,16 @@ local function storeOf(root: string, made: string, p: any, observed: any?): any
     function store.keep(key: string, piece: any, body: string?): boolean
         local text = body ~= nil and sealedBody(key, body, contentDigest(body)) or sealed(key, piece)
 
-        return text ~= nil and sharedcache.put(sharedcache.directory(KIND), key, text as string)
+        return text ~= nil and sharedcache.put(sharedcache.directory(kind), key, text as string)
     end
 
     return store
+end
+
+-- Project binaries identify their pieces by the checked, relocated inputs to emission.
+export function project(root: string): any
+    local made = producerOf(root)
+    return made and storeOf(root, made as string, nil, nil) or nil
 end
 
 -- A store for the pieces of checked catalog `p` under checkout `root`, with
