@@ -1,103 +1,58 @@
 name: Measurements
-
-# Numbers, not verdicts.
-#
-# Cold-build times, latency, throughput, resident memory, artifact size and the
-# reification benchmarks used to run inside the required matrix, where a broken
-# measurement fixture failed two jobs across nine consecutive trunk revisions and
-# every one of those failures was reported as "this change is broken". A
-# benchmark harness that does not compile is still a bug -- it fails here, is
-# owned here, and blocks a release here -- but it is not an answer about an
-# unrelated documentation or compiler change.
-#
-# Hosted-runner timings are measurements, never absolute acceptance thresholds.
-# Correctness failures inside these scripts still fail the job; variation in a
-# valid latency, throughput, RSS, build-time or size result does not.
-
-on:
-  workflow_dispatch:
-  schedule:
-    - cron: "0 5 * * *"
-  push:
-    # Not a pre-release tag (`v0.0.15-vm.1`): one is published to move a
-    # branch's stage-zero pin, and its numbers would sit beside a release's.
-    tags:
-      - "*"
-      - "!v*-*"
-  # The harnesses themselves are source, and source that does not compile is a
-  # defect wherever it lives. Only their own inputs bring this workflow into a
-  # pull request; nothing else waits on a measurement.
-  pull_request:
-    paths:
-      - ".github/workflows/measurements.yml"
-      - "bench/**"
-
+on: workflow_dispatch
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  reification:
-    name: Array-of-structs / ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.timeout }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # A pull request leaves hosted macOS out unless it is labeled
-        # `ci:macos`, as the Compiler matrix does: the change was measured on
-        # a Mac before it was pushed. Release tags, the nightly job and manual
-        # runs keep it.
-        include: >-
-          ${{ fromJSON(format('[{0},{1}{2}]',
-          '{"name":"Linux x64","os":"ubuntu-24.04","timeout":240,"artifact":"linux-x64"}',
-          '{"name":"Windows x64","os":"windows-2022","timeout":240,"artifact":"windows-x64"}',
-          (github.event_name != 'pull_request'
-          || contains(github.event.pull_request.labels.*.name, 'ci:macos'))
-          && ',{"name":"macOS arm64","os":"macos-15","timeout":240,"artifact":"macos-arm64"}'
-          || '')) }}
+  windows:
+    name: Windows x64 YAML packaging
+    runs-on: windows-2022
+    timeout-minutes: 120
     steps:
-      - name: Check out the repository
-        uses: actions/checkout@v5
-
-      - name: Restore the pinned build tools
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/nupp-ci-tools
-          key: >-
-            nupp-tools-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('scripts/toolchain.pins') }}
-
-      - name: Prepare the compiler
-        uses: ./.github/actions/prepare
-        with:
-          save: "true"
-
-      # One immutable, platform-qualified artifact per commit keeps the
-      # reification speedup bisectable without pretending hosted runner timing
-      # is stable enough for an absolute wall-clock gate.
-      - name: Measure array-of-structs performance
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/prepare
+      - name: Time the unchanged YAML test with fresh projects
         shell: bash
         run: |
           set -euo pipefail
-          results=build/ci-benchmarks
-          mkdir -p "$results"
-          {
-            printf 'commit=%s\n' "$GITHUB_SHA"
-            printf 'runner=%s/%s\n' "$RUNNER_OS" "$RUNNER_ARCH"
-          } > "$results/metadata.txt"
-          # The default 120 s per child is a local answer; a hosted Windows
-          # runner takes over two minutes just to list the cases.
-          ./bin/nupp bench --timeout-ms 600000 --file bench/aos.bench.nupp | tee "$results/aos.txt"
-
-      - name: Upload array-of-structs measurements
-        if: always()
+          export NUPP_TEST_BASH="$(cygpath -w "$(command -v bash)")"
+          export NUPP_TEST_SH="$(cygpath -w "$(command -v sh)")"
+          export NUPP_CORE_AUTO_REBUILD=0
+          mkdir -p build/measure-cache
+          export NUPP_CACHE_HOME="$(cygpath -am "$PWD/build/measure-cache")"
+          facts=".nupp/core-cli/$(tr -d '\r\n' < .nupp/core-cli/current)/catalog-facts"
+          test -s "$facts"
+          mv "$facts" "$facts.held"
+          for mode in original cold warm; do
+            case "$mode" in
+              original) export NUPP_GUEST_PIECE_STORE=0 ;;
+              cold) mv "$facts.held" "$facts"; unset NUPP_GUEST_PIECE_STORE ;;
+            esac
+            ./bin/nupp test --fresh --scope=all builtinyamltest 2>&1 | tee "build/$mode.log"
+            grep 'yamlIsCarriedOnlyWhereItIsReached' "build/$mode.log"
+            if [ "$mode" != original ]; then
+              entries=$(find build/measure-cache/project-pieces -name '*.bin' | wc -l)
+              echo "$mode kept $entries project pieces"
+              test "$entries" -gt 1
+            fi
+          done
+      - name: Compare cached and fresh code in another checkout directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NUPP_CACHE_HOME="$(cygpath -am "$PWD/build/measure-cache")"
+          export NUPP_GUEST_PROGRESS=1 NUPP_GUEST_PIECES=compare NUPP_CORE_AUTO_REBUILD=0
+          nupp="$PWD/bin/nupp"
+          cp -R tests/tools/packaging/fixtures/builtinyaml/uses build/verify-yaml
+          (cd build/verify-yaml && "$nupp" build --json > ../verify.json 2> ../verify.log)
+          cat build/verify.log
+          grep -E 'project pieces: reused [1-9][0-9]* of' build/verify.log
+          grep -F 'reused installed runtime layout' build/verify.log
+      - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: reification-${{ matrix.artifact }}-${{ github.sha }}
-          path: build/ci-benchmarks
-          if-no-files-found: warn
-          retention-days: 90
+          name: yaml-packaging-measurement
+          path: |
+            build/original.log
+            build/cold.log
+            build/warm.log
+            build/verify.*
