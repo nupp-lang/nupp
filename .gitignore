@@ -24,3 +24,5 @@ _stage1/
 __pycache__/
 
 !/src/nupp/array/internal/storage.lua
+# Avoozl's local workspace database and logs.
+.avoozl/local/
