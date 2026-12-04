@@ -11,7 +11,7 @@ Requirements for snapshots, replacement, history, replay and the Tecs migration
 in the native core. The [design](#design) gives the current state, the
 decisions and the reasons. The [native runtime plan](nupp-native-runtime.md#design)
 owns the implementation language, compatibility rules and order of work; its
-W4 section holds the open work. Rewritten 2026-11-12 to match today's code
+[tasks](nupp-native-runtime.md#tasks) hold the open work. Rewritten 2026-11-12 to match today's code
 and decisions; the earlier text targeted the frozen Rust VM and is in Git
 history.
 
@@ -115,14 +115,14 @@ Make persistence and time travel ordinary Nupp capabilities in the core:
 Decisions this plan keeps:
 
 - **One current save format.** No old-Tecs save reader and no old Rust VM
-  format reader (native Decision 6). Other versions are rejected clearly.
+  format reader. Other versions are rejected clearly.
 - **Explicit migration.** Game updates migrate explicitly. Incompatible
   execution state never silently restarts.
 - **Rewind before replay.** Rewind begins with tick and checkpoint history,
   then adds replay to statement boundaries.
 - **Tecs runs only on the core.** Suspendable closures as the scripting model
   need heap frames, which LuaJIT does not give; that is why Tecs sequences
-  exist. Native Decision 3 removes LuaJIT from the toolchain at the flip, so
+  exist. The native core removed LuaJIT from the toolchain at the flip, so
   Tecs's Teal/LuaJIT target has no future. A browser Tecs needs the core's
   browser target (native plan, "Other targets").
 - **Pause and memory are separate gates.** Both are performance gates, so they
@@ -227,7 +227,7 @@ are reported separately and do not claim to roll back a finished replacement.
 Retiring a game revokes its effects: its host binding is removed, its
 generation retired, and its worker torn down the way a finished worker is.
 
-Hot reload is a separate, smaller operation (native Decision 22): it replaces
+Hot reload is a separate, smaller operation: it replaces
 function bodies by function id between frames, and refuses a layout change
 with live instances unless the patch carries a migration. A game can snapshot
 just before `debug.reload.apply()`.
@@ -331,7 +331,7 @@ result against the destination schemas before publication.
 
 **Task migration needs a task name, and the save refuses what it cannot
 name.** Upgrade decisions are keyed by task name; scopes, `spawn`, `work` and
-`worker` take an optional `name` (native Decision 18). A save marked
+`worker` take an optional `name`. A save marked
 upgradeable that holds an unnamed suspended task fails at save time. For each
 named task the decision is one of: restart at a named entry with migrated
 arguments, resume through a declared migration entry, cancel, or reject the
@@ -380,7 +380,7 @@ Full keyframes plus forward deltas:
      `F_SURVIVAL`, `F_OLD`, `F_TOUCHED`, `F_CARDS`, `F_FROZEN`, `F_LISTED`).
      **Inferred:** the generational barrier, which already records old objects
      that take a young child (`F_TOUCHED`, `Heap.remembered`) and card bits for
-     large old tables (native Decision 20), is the place to add it, but it sees
+     large old tables, is the place to add it, but it sees
      only reference stores. Typed numeric slot writes need a measured store or
      must treat such records as always changed.
   2. Numeric columns and moderate storage: compare against the previous
@@ -392,7 +392,7 @@ Full keyframes plus forward deltas:
   3. Large byte buffers: 4 KiB dirty ranges by page protection, which costs
      nothing per store.
   Every execution tier must agree. The core derives its JIT and AOT tiers from
-  the interpreter handlers (native Decision 4), and the randomized
+  the interpreter handlers, and the randomized
   incremental-versus-full test below is the check on every tier.
 - Immutable snapshot segments, so branches share history without sharing a
   mutable heap.
@@ -428,16 +428,14 @@ effects needs a provider policy.
 
 #### Replay and debugging
 
-Every completion crosses one Nupp boundary, the event loop (native
-Decision 8), so the loop records each completion. Replay feeds recorded
+Every completion crosses one Nupp boundary, the event loop, so the loop records each completion. Replay feeds recorded
 results instead of repeating effects. A different operation on replay is a
 divergence, and an externally visible write is never repeated.
 
 - Record external inputs, clock and entropy results, host completions, and
   channel deliveries from outside the game heap.
 - **Workers are recorded services under replay.** Within one heap, task
-  switches happen only at parks and `coroutine.checkpoint()` (native
-  Decision 18), so given recorded times and completion order the schedule
+  switches happen only at parks and `coroutine.checkpoint()`, so given recorded times and completion order the schedule
   repeats; replay must run with randomized scheduling off. Workers run on other
   threads, so replay records every message and result a worker delivers to the
   game, feeds those back, and does not run the worker. Worker internals are not
@@ -460,7 +458,7 @@ divergence, and an externally visible write is never repeated.
 #### Tecs integration and deletion
 
 Replace Tecs sequences (the sequence VM, program, cursor and sequence-snapshot
-modules) with Nupp tasks and checkpointable closures. Native Decision 18 makes
+modules) with Nupp tasks and checkpointable closures. The core makes
 coroutines tasks with heap frames, and whole-runtime checkpoints include
 coroutines, so a running script survives a save without a second interpreter.
 
@@ -476,24 +474,24 @@ component `snapshotSave`, random-stream state, and Rapier's snapshot calls as a
 resource. Run load and finish handlers in the unpublished candidate, and save
 handlers in the scratch heap of section 3.
 
-Move foreign-backed columns to runtime-owned storage (native Decision 15's one
-array, one C storage, one view). Remove Tecs's own graph codec and
+Move foreign-backed columns to runtime-owned storage (one array, one C
+storage, one view). Remove Tecs's own graph codec and
 sequence-state format after their replacement tests pass. Keep stable public
 names where useful; old save formats stay unsupported.
 
 The Tecs port first has to run on the core: it is written against Rust host
-services, and native Decisions 8 and 9 move host I/O into Nupp. **Inferred:**
+services, and the core moves host I/O into Nupp. **Inferred:**
 that port is tracked outside this plan. The `tecs-plans/tecs-nupp-rust-migration.md`
 file named by the earlier version of this plan was not found.
 
 #### Delivery order
 
-This plan's steps sit inside the native plan's W4 and after W1 to W3:
+This plan's steps follow the [native runtime tasks](nupp-native-runtime.md#tasks):
 
 1. Supervision on the worker foundation: capture, transactional replacement and
    fork, shown from the CLI on the 10,000-entity fixture, with the 60 Hz
    full-capture measurement that sizes step 3.
-2. The public snapshot surface (names under Decision 10): resource protocols,
+2. The public snapshot surface: resource protocols,
    standard-provider restore, policy and lifecycle APIs, the scratch-heap
    durable save.
 3. The stable object ID decision in the runtime contracts, then incremental

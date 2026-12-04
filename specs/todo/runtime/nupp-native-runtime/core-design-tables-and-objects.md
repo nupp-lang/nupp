@@ -31,7 +31,8 @@ bytes into an existing place. A retained interior reference identifies its
 owner and offset, preserving identity and keeping the owner reachable.
 Optional managed fields hold nil before the collector can see them.
 
-Decision 19 reserves a distinct frame object area and task data stacks. Objects
+The [allocation plan](../../performance/nupp-allocation-elimination.md#design)
+reserves a distinct frame object area and task data stacks. Objects
 whose lifetime is proven to fit may live there and are traced through the
 frame/task root description. Heap references into shorter-lived regions are
 forbidden by the escape proof. Unknown lifetimes use the heap. Typed container
@@ -54,8 +55,7 @@ the first programs. Before allocation lands, record actual header/descriptor
 sizes and test table key identity, rehash/growth, typed writes, aliasing,
 interior-owner lifetime, and tracing under collect-at-every-allocation stress.
 
-Source of requirements: runtime contracts 2; Decisions 11 through 15, 19 and 21;
-allocation elimination A6. Concrete layout constants live in Nupp source.
+Source of requirements: runtime contracts 2 and allocation elimination A6. Concrete layout constants live in Nupp source.
 
 ### Physical ownership and headers
 

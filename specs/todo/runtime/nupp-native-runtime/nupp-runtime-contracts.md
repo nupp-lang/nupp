@@ -466,7 +466,7 @@ by shape. Measured on 1,024 task records with two managed slots: a barrier
 check costs the same as a plain store with root push and pop (1.01 against
 1.00 ns), and the root-stack walk is cheaper than the heap walk (0.54
 against 0.79 ns per object); the deciding fact is that runtime data never
-enters the heap (nupp-vm-in-nupp Decision 4; that plan is removed, and [Nupp native runtime](nupp-native-runtime.md#design) restates the rule).
+enters the heap.
 
 ### 5. Interpreter and execution transfer
 
@@ -548,9 +548,8 @@ back to the interpreter (amended 2026-10-26): it exits with a pc, after
 writing the live registers the interpreter reads back to the frame record,
 and the interpreter resumes at that pc. A failed guard is such an exit.
 Calls go to compiled callees directly, or through the frame driver for
-callees not yet compiled or that may suspend. Under nupp-vm-in-nupp
-Decision 12 (that plan is removed; [Nupp native runtime](nupp-native-runtime.md#design) Decision 4 restates it), every compiled tier's code, its exits included, is derived
-from the handlers.
+callees not yet compiled or that may suspend. Every compiled tier's code, its exits included, is
+derived from the handlers.
 
 5.4 Typed registers in compiled code are machine registers and spill slots;
 their values enter the interpreter's frame record only at a park (5.6) or a

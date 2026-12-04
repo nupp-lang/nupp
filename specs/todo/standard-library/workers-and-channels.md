@@ -65,7 +65,7 @@ dedicated child occupies its slot for its full lifetime.
 
 `coroutine.Task<F>` exposes `await`, `status`, `isdone` and `cancel`.
 `coroutine.Worker` names the sendable callable accepted by the scope.
-The core's eventual `thread<F>` representation follows Decision 18 for both modes.
+The core's eventual `thread<F>` makes a coroutine and a task one object in both modes.
 
 Channels may also be passed to pooled jobs. This does not make blocking
 pooled jobs safe from pool exhaustion: dependencies must not require a job
@@ -237,7 +237,7 @@ Use common observable contracts with native and real-browser adapters:
 
 ### References
 
-See [nupp-native-runtime.md](../runtime/nupp-native-runtime/nupp-native-runtime.md#design), Decision 18 and W3,
+See [nupp-native-runtime.md](../runtime/nupp-native-runtime/nupp-native-runtime.md#design)
 for core scheduling and adoption. See [byte-types.md](../runtime/nupp-native-runtime/byte-types.md#design) for
 storage transfer and the eventual removal of `bytes.SharedBytes`.
 

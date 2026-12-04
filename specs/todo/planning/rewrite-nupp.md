@@ -41,10 +41,10 @@ promotion decision. SIMD operations stay explicit in the source.
 | [nupp-allocation-elimination](../performance/nupp-allocation-elimination.md#design) | Allocation and recovery contracts for the performance phase. |
 | [workers-and-channels](../standard-library/workers-and-channels.md#design) | Worker and channel contracts the core adopts. |
 | [vm-snapshots-rewind-tecs](../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design) | Snapshots, replacement, rewind and the Tecs migration. |
-| [struct-references](../runtime/nupp-native-runtime/struct-references.md#design) | Struct and reference semantics (Decision 14). |
+| [struct-references](../runtime/nupp-native-runtime/struct-references.md#design) | Struct and reference semantics. |
 | [nupp-set](../language/nupp-set.md#design) | The `Set<T>` contract and its table kind. |
-| [nupp-text-patterns](../standard-library/nupp-text-patterns.md#design) | Patterns (Decision 7). |
-| [associated-types-adoption](../language/associated-types-adoption.md#design) | Associated types where the library needs them (Decisions 12, 18, 21). |
+| [nupp-text-patterns](../standard-library/nupp-text-patterns.md#design) | Patterns. |
+| [associated-types-adoption](../language/associated-types-adoption.md#design) | Associated types where the library needs them. |
 
 ## Tasks
 
