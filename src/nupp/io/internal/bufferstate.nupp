@@ -9,21 +9,73 @@ export function create(bytes: string, advertisedCapacity: integer, allocator: co
     return portable.create(bytes, advertisedCapacity, allocator, fast)
 end
 
-export const length = portable.length
-export const capacity = portable.capacity
-export const read = portable.read
-export const closed = portable.closed
-export const data = portable.data
-export const setread = portable.setread
-export const reserve = portable.reserve
-export const reset = portable.reset
-export const resize = portable.resize
-export const text = portable.text
-export const close = portable.close
-export const preparewrite = portable.preparewrite
-export const admitwrite = portable.admitwrite
-export const dropwrite = portable.dropwrite
-export const commitwrite = portable.commitwrite
+-- The Core substitutes this module's exports as a unit. These functions keep
+-- their identity here so state construction and operations use one provider.
+export function length(borrows state: any): integer
+    return portable.length(state)
+end
+
+export function capacity(borrows state: any): integer
+    return portable.capacity(state)
+end
+
+export function read(borrows state: any): integer
+    return portable.read(state)
+end
+
+export function closed(borrows state: any): boolean
+    return portable.closed(state)
+end
+
+export function data(borrows state: any): uint8[?] borrows (state)
+    return portable.data(state)
+end
+
+export function setread(borrows state: any, position: integer): nil
+    return portable.setread(state, position)
+end
+
+export function reserve(borrows state: any, minimum: integer): nil
+    return portable.reserve(state, minimum)
+end
+
+export function reset(borrows state: any): nil
+    return portable.reset(state)
+end
+
+export function resize(borrows state: any, wanted: integer): nil
+    return portable.resize(state, wanted)
+end
+
+export function text(borrows state: any, offset: integer, count: integer): string
+    return portable.text(state, offset, count)
+end
+
+export function close(borrows state: any): nil
+    return portable.close(state)
+end
+
+export function preparewrite(borrows state: any, offset: integer, count: integer): (uint8[?] borrows (state), integer)
+    return portable.preparewrite(state, offset, count)
+end
+
+export function admitwrite(borrows state: any, token: integer, borrows prepared: uint8[?]): nil
+    return portable.admitwrite(state, token, prepared)
+end
+
+export function dropwrite(borrows state: any, token: integer): nil
+    return portable.dropwrite(state, token)
+end
+
+export function commitwrite(
+    borrows state: any,
+    token: integer,
+    borrows prepared: uint8[?],
+    offset: integer,
+    used: integer
+): nil
+    return portable.commitwrite(state, token, prepared, offset, used)
+end
 
 export function bindput(state: any): any
     return portable.bindput(state, fast)

@@ -61,6 +61,14 @@ local function grow(exclusive buffer: bytes.Buffer, capacity: integer): nil
 end
 
 do
+    local buffer = bytes.Buffer.create("abc")
+    buffer:put("def")
+    assert(buffer:tostring() == "abcdef" and buffer:len() == 6)
+    buffer:close()
+end
+assert(requests.allocated == 0 and requests.closed == 0)
+
+do
     local packed = table.Array.alloc(ffi.typeof<Sample>(), 3, allocator = allocator)
     assert(requests.allocated == 1 and requests.extent == 24 and requests.alignment == 4)
     do
