@@ -689,6 +689,9 @@ jobs:
       - name: Use the common timing snapshot
         shell: bash
         run: |
+          if [ "$NUPP_CI_PR_PROFILE" = true ]; then
+            echo "NUPP_TEST_BUILD=build/test-runner" >> "$GITHUB_ENV"
+          fi
           mkdir -p build/test-runner
           history="build/ci-timings/$RUNNER_OS-$RUNNER_ARCH.json"
           if [ -f "$history" ]; then
