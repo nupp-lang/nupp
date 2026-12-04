@@ -103,7 +103,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         COMPILER_ARTIFACT: ${{ steps.keys.outputs.artifact }}
-      run: bash .github/scripts/restore-trunk-compiler.sh
+      run: bash .github/scripts/restore-trunk-artifact.sh "$COMPILER_ARTIFACT" "$RUNNER_TEMP/nupp-compiler-handoff"
 
     - name: Unpack the compiler handoff
       if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && steps.corecli.outputs.cache-hit != 'true'

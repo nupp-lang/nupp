@@ -80,7 +80,7 @@ permissions:
 # bounded: one run finishing, and the tip waiting behind it.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ !(github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) }}
+  cancel-in-progress: ${{ !(github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'core-dev' || github.ref_name == github.event.repository.default_branch)) }}
 
 # The VM compiler bootstraps the tree, built from the pinned stage-zero image
 # when no restored one is current, and runs everything. It runs interpreted:
@@ -93,7 +93,7 @@ env:
   NUPP_TEST_NODE_VERSION: "26.14.0"
   NUPP_CI_PR_PROFILE: >-
     ${{ (github.event_name == 'push'
-      && github.ref_type == 'branch' && github.ref_name != 'main'
+      && github.ref_type == 'branch' && github.ref_name != 'main' && github.ref_name != 'core-dev'
       && github.ref_name != github.event.repository.default_branch)
       || github.event_name == 'pull_request'
       || (github.event_name == 'workflow_dispatch' && inputs.cold_pr) }}
@@ -118,7 +118,8 @@ jobs:
     timeout-minutes: >-
       ${{ (github.event_name == 'pull_request'
       || (github.event_name == 'push' && github.ref_type == 'branch'
-      && github.ref_name != 'main' && github.ref_name != github.event.repository.default_branch)
+      && github.ref_name != 'main' && github.ref_name != 'core-dev'
+      && github.ref_name != github.event.repository.default_branch)
       || (github.event_name == 'workflow_dispatch' && inputs.cold_pr)) && 4 || 10 }}
     # The trunk's last green run is only on the API.
     permissions:
@@ -196,11 +197,10 @@ jobs:
               && git cat-file -e "$1^{commit}" 2>/dev/null
           }
 
-          # The trunks are the default branch and `main`: where work lands, and
-          # so what a branch is measured against.
+          # Include the development trunk even when GitHub's default is main.
           trunk=false
           case "$REF" in
-            refs/heads/main|"refs/heads/$DEFAULT_BRANCH") trunk=true ;;
+            refs/heads/main|refs/heads/core-dev|"refs/heads/$DEFAULT_BRANCH") trunk=true ;;
           esac
 
           base=""
@@ -248,7 +248,7 @@ jobs:
             # left most recently. Measuring every branch against `main` made
             # each branch of another trunk a change to everything.
             distance=""
-            for name in "$DEFAULT_BRANCH" main; do
+            for name in $(printf '%s\n' "$DEFAULT_BRANCH" main core-dev | awk 'NF && !seen[$0]++'); do
               git fetch --no-tags origin "$name" 2>/dev/null || continue
               candidate=$(git merge-base FETCH_HEAD "$HEAD_SHA" 2>/dev/null || true)
               usable "$candidate" || continue
@@ -1060,7 +1060,7 @@ jobs:
             digest=$(
               {
                 git ls-tree HEAD -- .gitattributes .github/actions/prepare .github/actions/c-assembler \
-                  .github/scripts/restore-trunk-compiler.sh bin evals/lib native notices nupp.lua runtime scripts \
+                  .github/scripts/restore-trunk-artifact.sh bin evals/lib native notices nupp.lua runtime scripts \
                   src templates tests/run.lua tests/cache.lua tests/groups.lua tests/core tests/fixtures/nativeheap \
                   tests/tools/test/runner
                 git show HEAD:.github/workflows/compiler.yml | awk '
@@ -1089,8 +1089,15 @@ jobs:
         shell: bash
         env:
           KEY: ${{ steps.fixpoint-inputs.outputs.key }}
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          if [[ "${{ steps.fixpoint-receipt.outputs.cache-hit }}" == true &&
+          if [[ -n "$KEY" && "${{ github.event_name }}" != schedule && "${{ github.event_name }}" != workflow_dispatch ]]; then
+            if [[ "${{ steps.fixpoint-receipt.outputs.cache-hit }}" != true ]]; then
+              bash .github/scripts/restore-trunk-artifact.sh "$KEY" build
+            fi
+          fi
+          if [[ -n "$KEY" && "${{ github.event_name }}" != schedule && "${{ github.event_name }}" != workflow_dispatch &&
                 "$(cat build/ci-fixpoint-receipt 2>/dev/null)" == "$KEY" ]]; then
             echo "hit=true" >> "$GITHUB_OUTPUT"
             echo "Reused a byte-identical self-hosting proof for $KEY."
@@ -1117,6 +1124,16 @@ jobs:
         with:
           path: build/ci-fixpoint-receipt
           key: ${{ steps.fixpoint-inputs.outputs.key }}
+
+      - name: Publish the verified fixpoint across trunks
+        if: steps.check-fixpoint-receipt.outputs.hit != 'true' && steps.fixpoint-inputs.outputs.key != '' && github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'core-dev' || github.ref_name == github.event.repository.default_branch)
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: ${{ steps.fixpoint-inputs.outputs.key }}
+          path: build/ci-fixpoint-receipt
+          overwrite: true
+          retention-days: 14
 
   # Documentation generation, its links, and the generated assets a site build
   # produces. This is the whole obligation of a documentation-only change: it
