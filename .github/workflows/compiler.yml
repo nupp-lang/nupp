@@ -46,6 +46,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # Grouped per ref, so a newer push to the same ref cancels the older run.
 #
@@ -88,6 +89,7 @@ concurrency:
 # longer than that seven percent returns.
 env:
   NUPP_VM_AUTO_LINK: "0"
+  NUPP_CI_COMPILER_HANDOFF: "true"
   NUPP_CI_PR_PROFILE: >-
     ${{ (github.event_name == 'push'
       && github.ref_type == 'branch' && github.ref_name != 'main'
@@ -151,20 +153,29 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Restore the provisioned toolchain
+      - name: Restore the classifier interpreter
+        id: classifier-interpreter
         uses: actions/cache/restore@v4
         with:
-          path: .nupp-cache/toolchain
+          path: .nupp-cache/classifier-toolchain
           key: >-
-            nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
-          restore-keys: |
-            nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
+            nupp-classifier-luajit-${{ runner.os }}-${{ runner.arch }}-${{
+            hashFiles('scripts/toolchain.pins', 'scripts/toolchain', 'scripts/patches/luajit.patch') }}
 
-      # The classifier is plain Lua so that the suite can assert on it. This is
-      # the only thing this job provisions, and on a cache hit it is a second.
       - name: Provide a Lua interpreter
-        run: echo "$(./scripts/toolchain luajit)/bin" >> "$GITHUB_PATH"
+        env:
+          NUPP_TOOLCHAIN_DIR: ${{ github.workspace }}/.nupp-cache/classifier-toolchain
+        run: |
+          interpreter=$(./scripts/toolchain luajit)
+          echo "$interpreter/bin" >> "$GITHUB_PATH"
+
+      - name: Save the classifier interpreter
+        if: steps.classifier-interpreter.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: .nupp-cache/classifier-toolchain
+          key: ${{ steps.classifier-interpreter.outputs.cache-primary-key }}
 
       - name: Name the changed paths
         id: changed
@@ -402,19 +413,6 @@ jobs:
           name: suite-history-${{ github.run_attempt }}
           path: build/ci-timings/*.json
           retention-days: 2
-
-      # Only on a cold cache, where this job has just built LuaJIT from source
-      # and every job behind it is about to do the same. A build job saves the
-      # same key, so whichever arrives second warns and keeps the first entry.
-      - name: Save the provisioned toolchain
-        if: always()
-        uses: actions/cache/save@v4
-        continue-on-error: true
-        with:
-          path: .nupp-cache/toolchain
-          key: >-
-            nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
 
   # The compiler for these sources, once per platform. Every job below runs
   # it, and each used to rebuild it for itself: on a compiler change that was
@@ -743,23 +741,20 @@ jobs:
             echo "NUPP_TEST_AOT_ARTIFACTS=$(cygpath -w "$dumps")"
           } >> "$GITHUB_ENV"
 
-      # Already answered on Linux by the fast checks. The other platforms are
-      # asked because a checker answer is not promised to be platform-free.
+      - name: Cache the Windows checker's work
+        if: matrix.kind == 'check'
+        uses: actions/cache@v4
+        with:
+          path: build/cache
+          key: nupp-windows-check-v1-${{ hashFiles('.nupp/core-cli/current', 'nupp.lua', 'src/**') }}
+          restore-keys: nupp-windows-check-v1-
+
+      # Keep the Windows checker independent of the bridge and corpus. On
+      # macOS its check stays with the gates to save one hosted runner.
       - name: Check the compiler
-        if: matrix.kind == 'gates' && runner.os != 'Linux'
+        if: matrix.kind == 'check' || (matrix.kind == 'gates' && runner.os == 'macOS')
         shell: bash
         run: ./bin/nupp check
-
-      # Run the Windows provider and launcher fixtures where a failure
-      # names its last case rather than
-      # appearing in a lane as many unrelated unrun suites. The lanes leave
-      # this group out rather than running it a second time unchanged.
-      - name: Run the Windows native and launcher preflight
-        if: matrix.kind == 'gates' && runner.os == 'Windows'
-        shell: bash
-        env:
-          NUPP_TEST_TRACE_CASES: 1
-        run: ./bin/nupp test ${{ needs.classify.outputs.pr-profile == 'true' && '--internal-runner' || '' }} --fresh --scope=all --jobs=1 --group=windows-preflight
 
       - name: Run the native platform bridge contracts
         if: matrix.kind == 'gates' || matrix.kind == 'bridge'
@@ -893,6 +888,9 @@ jobs:
               (cd "$dir" && find . -name '*.bin' | LC_ALL=C sort)
             fi
           }
+          case "${{ matrix.id }}" in
+            windows-native-preflight-*|windows-runner-*) export NUPP_TEST_TRACE_CASES=1 ;;
+          esac
           if [[ "${{ startsWith(matrix.id, 'windows-shell-') }}" == true ]]; then
             export NUPP_BUILD_TRACE_DIR="$(cygpath -am "$RUNNER_TEMP/nupp-build-trace")"
             mkdir -p "$NUPP_BUILD_TRACE_DIR"
@@ -1060,11 +1058,64 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v5
 
+      - name: Identify the self-hosting inputs
+        id: fixpoint-inputs
+        shell: bash
+        run: |
+          # Git's tree IDs cover names, content, modes, and symlinks. Include
+          # the workflow that invokes the proof and the runner that builds it.
+          if [[ -n "${ImageVersion:-}" ]]; then
+            digest=$(
+              {
+                git ls-tree HEAD -- .gitattributes .github/actions .github/workflows/compiler.yml \
+                  bin evals/lib native notices nupp.lua runtime scripts src templates tests
+                printf '%s\n' "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" "$NUPP_VM_AUTO_LINK"
+              } | sha256sum | cut -d' ' -f1
+            )
+            echo "key=nupp-fixpoint-v1-$digest" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Restore the exact fixpoint receipt
+        id: fixpoint-receipt
+        if: steps.fixpoint-inputs.outputs.key != '' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@v4
+        with:
+          path: build/ci-fixpoint-receipt
+          key: ${{ steps.fixpoint-inputs.outputs.key }}
+
+      - name: Check the receipt
+        id: check-fixpoint-receipt
+        shell: bash
+        env:
+          KEY: ${{ steps.fixpoint-inputs.outputs.key }}
+        run: |
+          if [[ "${{ steps.fixpoint-receipt.outputs.cache-hit }}" == true &&
+                "$(cat build/ci-fixpoint-receipt 2>/dev/null)" == "$KEY" ]]; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+            echo "Reused a byte-identical self-hosting proof for $KEY."
+          fi
+
       - name: Prepare the compiler
+        if: steps.check-fixpoint-receipt.outputs.hit != 'true'
         uses: ./.github/actions/prepare
 
       - name: Verify the self-hosting fixpoint
+        if: steps.check-fixpoint-receipt.outputs.hit != 'true'
         run: ./bin/nupp fixpoint
+
+      - name: Record the verified fixpoint
+        if: steps.check-fixpoint-receipt.outputs.hit != 'true' && steps.fixpoint-inputs.outputs.key != ''
+        env:
+          KEY: ${{ steps.fixpoint-inputs.outputs.key }}
+        run: printf '%s\n' "$KEY" > build/ci-fixpoint-receipt
+
+      - name: Save the verified fixpoint
+        if: steps.check-fixpoint-receipt.outputs.hit != 'true' && steps.fixpoint-inputs.outputs.key != ''
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: build/ci-fixpoint-receipt
+          key: ${{ steps.fixpoint-inputs.outputs.key }}
 
   # Documentation generation, its links, and the generated assets a site build
   # produces. This is the whole obligation of a documentation-only change: it

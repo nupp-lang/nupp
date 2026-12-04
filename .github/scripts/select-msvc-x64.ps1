@@ -37,8 +37,20 @@ $make = Join-Path $msysBin 'make.exe'
 if (!(Test-Path $make)) {
     $bash = Join-Path $msysBin 'bash.exe'
     if (!(Test-Path $bash)) { throw 'MSYS2 is required at C:/msys64' }
-    & $bash -lc 'pacman -S --needed --noconfirm make'
-    if ($LASTEXITCODE -or !(Test-Path $make)) { throw 'MSYS2 make provisioning failed' }
+    # The geo redirect can send the package and its signature to different
+    # mirrors. Prefer the primary and retain the image's mirrors as fallbacks.
+    $mirrorList = 'C:/msys64/etc/pacman.d/mirrorlist.msys'
+    $mirrors = Get-Content -LiteralPath $mirrorList -Raw
+    try {
+        Set-Content -LiteralPath $mirrorList -Value ('Server = https://repo.msys2.org/msys/$arch/' + "`n" + $mirrors)
+        & $bash -lc 'pacman -S --needed --noconfirm make'
+        if ($LASTEXITCODE -or !(Test-Path $make)) {
+            & $bash -lc 'pacman -S --needed --noconfirm make'
+        }
+        if (!(Test-Path $make)) { throw 'MSYS2 make provisioning failed' }
+    } finally {
+        Set-Content -LiteralPath $mirrorList -Value $mirrors -NoNewline
+    }
 }
 
 Add-Content -LiteralPath $env:GITHUB_ENV "NUPP_NATIVE_MSVC_BIN=$compilerBin"

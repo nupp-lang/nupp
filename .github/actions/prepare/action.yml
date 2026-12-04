@@ -35,6 +35,7 @@ runs:
         family="$CORE_PREFIX$target-${ImageOS:-$RUNNER_OS}-"
         prefix="$family${ImageVersion:-$RUNNER_NAME}-"
         echo "core-family=$family" >> "$GITHUB_OUTPUT"
+        echo "artifact=nupp-compiler-v1-$family" >> "$GITHUB_OUTPUT"
         echo "core-prefix=$prefix" >> "$GITHUB_OUTPUT"
         mode=full
         key="$prefix$CORE_INPUTS"
@@ -87,6 +88,43 @@ runs:
           ${{ steps.keys.outputs.mode != 'cold' && steps.keys.outputs.core-prefix || '' }}
           ${{ steps.keys.outputs.mode != 'cold' && steps.keys.outputs.core-family || '' }}
 
+    - name: Download the compiler built by this run
+      if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save != 'true' && steps.corecli.outputs.cache-hit != 'true'
+      uses: actions/download-artifact@v4
+      continue-on-error: true
+      with:
+        name: ${{ steps.keys.outputs.artifact }}
+        path: ${{ runner.temp }}/nupp-compiler-handoff
+
+    - name: Recover a compiler after cache eviction
+      if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true' && steps.keys.outputs.mode != 'cold' && steps.corecli.outputs.cache-matched-key == ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        COMPILER_ARTIFACT: ${{ steps.keys.outputs.artifact }}
+      run: bash .github/scripts/restore-trunk-compiler.sh
+
+    - name: Unpack the compiler handoff
+      if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && steps.corecli.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        temp="$RUNNER_TEMP"
+        if [ "$RUNNER_OS" = Windows ]; then temp=$(cygpath -u "$temp"); fi
+        archive="$temp/nupp-compiler-handoff/core-cli.tar"
+        if [ -f "$archive" ]; then
+          staged=$(mktemp -d)
+          if tar -xf "$archive" -C "$staged" && [ -s "$staged/core-cli/current" ]; then
+            mkdir -p .nupp
+            if [ -d .nupp/core-cli ]; then
+              mv .nupp/core-cli "$staged/previous"
+            fi
+            mv "$staged/core-cli" .nupp/core-cli
+            echo "Restored the compiler from a build artifact."
+          fi
+          rm -rf "$staged"
+        fi
+
     # An exact generation needs no linker inputs. Only a build restores them.
     - id: pieces
       if: steps.corecli.outputs.cache-hit != 'true' && steps.keys.outputs.mode != 'cold'
@@ -121,6 +159,24 @@ runs:
         if [ "${{ steps.keys.outputs.runtime }}" = core ]; then
           sh scripts/core-cli current
         fi
+
+    - name: Archive the prepared compiler
+      if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true' && steps.keys.outputs.runtime == 'core'
+      shell: bash
+      run: |
+        temp="$RUNNER_TEMP"
+        if [ "$RUNNER_OS" = Windows ]; then temp=$(cygpath -u "$temp"); fi
+        tar -C .nupp --exclude=core-cli/chunks -cf "$temp/core-cli.tar" core-cli
+
+    - name: Publish the prepared compiler
+      if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true' && steps.keys.outputs.runtime == 'core'
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.keys.outputs.artifact }}
+        path: ${{ runner.temp }}/core-cli.tar
+        overwrite: true
+        retention-days: 7
+        if-no-files-found: error
 
     - name: Upload the failed core bootstrap log
       if: failure()

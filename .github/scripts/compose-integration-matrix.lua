@@ -65,7 +65,30 @@ composer.platforms = {
             -- minutes by the runner's shutdown signal (19 November). A `core`
             -- leg here, as on macOS below, is all it takes once the core runs.
             {kind = "lane", title = "worker channels", select = "--group=awaits-core", jobs = 1},
-            lane("shared", GROUPED, 4, 32),
+            {
+                kind = "lane",
+                title = "shared",
+                select = "--lane=shared --exclude-group="
+                .. GROUPED
+                .. " --exclude=serdedocumentcontracttest,serdebindingcontracttest,lsptest",
+                shards = 4,
+                batch = 32
+            },
+            {
+                kind = "lane",
+                title = "serde document cases",
+                select = "--case-shards=serdedocumentcontracttest",
+                shards = 3,
+                jobs = 2
+            },
+            {
+                kind = "lane",
+                title = "serde binding cases",
+                select = "--case-shards=serdebindingcontracttest",
+                shards = 3,
+                jobs = 2
+            },
+            {kind = "lane", title = "LSP cases", select = "--case-shards=lsptest", shards = 3},
             -- The delivery suite builds native bundles inside each worker.
             -- A runner shut down when four builds from that suite ran together.
             {
@@ -140,7 +163,17 @@ composer.platforms = {
         -- seed and C libraries to move to ARM64 runners (#134). The preflight
         -- group runs in the gates leg.
         legs = {
+            lane("shell", GROUPED .. ",windows-preflight", 8, 0, 2),
+            {kind = "check", title = "check"},
             {kind = "gates", title = "native gates"},
+            {
+                kind = "lane",
+                title = "native preflight",
+                select = "--group=windows-preflight --exclude=runnertest",
+                shards = 2,
+                jobs = 2
+            },
+            {kind = "lane", title = "runner", select = "--case-shards=runnertest", shards = 2, jobs = 2},
             {kind = "lane", title = "worker channels", select = "--group=awaits-core", jobs = 1},
             -- A changed compiler took 37 minutes to build on this runner.
             -- The three lanes then took 102, 79 and 79 runner-minutes. Deal
@@ -177,7 +210,6 @@ composer.platforms = {
             -- The isolated bundle suite once occupied two workers for over
             -- an hour. Its cases each own their fixtures and can run apart.
             {kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 8, jobs = 2},
-            lane("shell", GROUPED .. ",windows-preflight", 8, 0, 2),
         },
     },
 }

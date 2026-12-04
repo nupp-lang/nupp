@@ -133,7 +133,7 @@
           "guarantees": ["the checker's answer is not platform-dependent"]
         },
         {
-          "name": "Run the Windows native and launcher preflight",
+          "name": "Run the compiler suite",
           "platforms": ["windows"],
           "groups": ["windows-preflight"],
           "guarantees": [
