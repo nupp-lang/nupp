@@ -137,7 +137,7 @@ function M.identicalProjectsReuseTheProgramBeforeLowering()
         end
         local first = build("one")
         -- Another package writes generated code while both projects are unchanged.
-        write(unrelated .. "/generated.lua", "return 42")
+        write(require("nupp.compiler.fs").fromShell(unrelated) .. "/generated.lua", "return 42")
         local again, progress = build("longer-copy")
         assert(again == first and progress:find("0 modules lowered", 1, true), progress)
         write(dir .. "/longer-copy/src/main.nupp", 'print("different")\n')
