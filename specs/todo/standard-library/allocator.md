@@ -27,6 +27,36 @@ This is an optional capability that can be added later while preserving existing
 calls. It is independent of the coherence work and requires no language redesign
 as a prerequisite.
 
+### Growable buffer backing
+
+[`bytes.Buffer:put`](../../../src/nupp/io/internal/bytes.nupp) is the first
+consumer. A stream can append into an owned buffer before its final size is
+known. A set of concurrent streams can share a backing budget while keeping
+their buffers and writers independent. The experiment uses a 512 KiB backing
+budget across batches and retains every completed buffer until its batch ends.
+
+A native Core experiment at `e1c677c6a` interleaved sixteen buffers in
+512-byte writes. Fifteen streams produced 512 bytes and one produced 128 KiB
+in each of sixteen batches. The large stream rotated each batch. The native
+buffer experiment measured capacity with `capacity()` and checked every
+result against its source bytes.
+
+| Storage | Peak capacity or backing | Result |
+| --- | ---: | --- |
+| Fresh buffers for each batch | 138,752 bytes of final buffer capacity | Repeats backing allocation on growth |
+| Reset and reuse one buffer per stream | 2,097,152 bytes of buffer capacity | Each buffer retains its largest capacity |
+| Writable span assigned to each stream before input | 2,097,152 bytes to admit any stream as the large one | Each span needs room for a 128 KiB result |
+| One reusable backing block with variable-size leases | 524,288 bytes of backing | Fits the budget |
+
+The shared backing experiment ran the portable
+[buffer growth code](../../../src/nupp/io/internal/bufferstate.nupp) on Core
+with a prototype allocation callback. It used one backing allocation across
+all sixteen batches. Its cursor peaked at 269,312 bytes, including every
+superseded block in the current batch. It reset after all buffers closed and
+produced byte-identical results. The span row is the capacity bound for fixed
+assignments. A caller that supplies new disjoint spans as existing buffers grow
+needs the variable-size allocation and lifetime policy this design provides.
+
 ### Existing implementation
 
 - [`table.Array.alloc`](https://github.com/nupp-lang/nupp/blob/core-dev/docs/learn/runtime/data/structure-of-arrays.md)
