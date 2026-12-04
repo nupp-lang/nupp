@@ -1885,18 +1885,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
                     -- "nothing changed" rather than "nothing is wrong", and the second
                     -- run over a project with an error in it would pass.
                     said[item.name] = previous.diags
-                    linkSelectedDependencies(item.name, previous.dependencies or {}, previous.effects or {})
-                    for _, runtimeModule in ipairs(previous.runtimeModules or {}) do
-                        if not addCarriedRuntime(runtimeModule) then
-                            linkPackagedRuntime(runtimeModule)
-                            enqueue(runtimeModule)
-                        end
-                    end
-                    for _, depName in ipairs(previous.dependencies or {}) do
-                        if not packagedCheckSources[depName] or packagedRuntimeModules[depName] then
-                            enqueue(depName)
-                        end
-                    end
+                    linkCompiled(item.name, records[item.name])
                 else
                     compile(item.name, path, sourceHash)
                 end
