@@ -494,6 +494,16 @@ function M.eachProofRunsForItsOwnCInputs()
     test.eq(picked("native/corebridge/process.c", "native/proofs/proofs.nupp"), "")
 end
 
+function M.designSpecsAreOutsideThePublishedSite()
+    local spec = "specs/todo/tooling/nupp-workspaces/design.md"
+    local picked = classifier().classify({spec})
+    test(picked.surfaces.specs)
+    test(next(picked.jobs) == nil, "design prose needs only the classification gate")
+    test(jobsFor(spec, "docs/learn/projects/build.md")["docs-site"])
+    test(jobsFor(spec, "src/nupp/compiler/check/callexpr.nupp").fixpoint)
+    test(classifier().surfacesOf("specs/tool.sh").unclassified)
+end
+
 function M.documentationOnlyChangesProvisionNoPlatform()
     for _, path in ipairs({"docs/reference/language.md", "README.md", "docs/learn/projects/build.md"}) do
         selects(path, {"docs-site"})
