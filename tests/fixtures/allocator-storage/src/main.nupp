@@ -55,6 +55,11 @@ end
 
 local requests = Requests(allocated = 0, closed = 0, extent = 0, alignment = 0, short = false)
 local allocator = recording(requests)
+
+local function grow(exclusive buffer: bytes.Buffer, capacity: integer): nil
+    buffer:ensure(capacity)
+end
+
 do
     local packed = table.Array.alloc(ffi.typeof<Sample>(), 3, allocator = allocator)
     assert(requests.allocated == 1 and requests.extent == 24 and requests.alignment == 4)
@@ -84,9 +89,10 @@ do
     local buffer = bytes.Buffer.create("abc", allocator)
     assert(requests.allocated == 3 and requests.extent == 3 and requests.alignment == 1)
     requests.short = true
-    local grow = bytes.Buffer.ensure as function(exclusive buffer: bytes.Buffer, count: integer): any
-    local ok = pcall(grow, buffer, 128)
-    assert(not ok and requests.allocated == 4 and requests.closed == 3)
+    local ok, problem = pcall(grow, buffer, 128)
+    assert(not ok and type(problem) == "string")
+    assert((problem as string):find("allocator returned a short write span", 1, true) ~= nil)
+    assert(requests.allocated == 4 and requests.closed == 3)
     assert(buffer:tostring() == "abc" and buffer:capacity() == 3)
     requests.short = false
     buffer:put("def")
