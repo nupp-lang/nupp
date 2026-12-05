@@ -262,6 +262,25 @@ export function unsignedBelow(a: any, b: any): boolean
     return (a ~ math.mininteger) < (b ~ math.mininteger)
 end
 
+--- `a op b` on two `uint64` words, held as host integers: arithmetic and
+--- bitwise operators wrap as they do on `int64`, and an order compares the
+--- words unsigned. Raises for an operator with no unsigned rule here.
+export function unsigned(op: string, a: integer, b: integer): any
+    if op == "<" then
+        return unsignedBelow(a, b)
+    elseif op == "<=" then
+        return not unsignedBelow(b, a)
+    elseif op == ">" then
+        return unsignedBelow(b, a)
+    elseif op == ">=" then
+        return not unsignedBelow(a, b)
+    elseif op == "/" or op == "//" or op == "%" or op == "^" then
+        error("no unsigned rule for " .. op, 0)
+    end
+
+    return BINARY[op](a, b)
+end
+
 --- The first value and the limit of `for v = start, stop, step`, as Lua's
 --- rules convert them, or nil when the loop runs no iteration. Raises for a
 --- zero step.

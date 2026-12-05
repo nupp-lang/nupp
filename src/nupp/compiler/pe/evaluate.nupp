@@ -58,6 +58,16 @@ end
 -- The checked type of a Boolean the evaluator makes.
 local BOOLEAN: any = {tag = "boolean"}
 
+-- A known value of a native kind its host value does not say: a `uint64` or
+-- a `voidptr` is a host integer, as an `int64` is.
+local function typed(v: any, kind: string): any
+    if kind == "int64" or kind == "float64" or kind == "boolean" then
+        return K(v)
+    end
+
+    return {known = true, value = v, kind = kind}
+end
+
 local function isKnown(x: any): boolean
     return type(x) == "table" and x.known == true
 end
@@ -96,6 +106,8 @@ local function typeKind(t: any): string?
         return "float64"
     elseif tag == "boolean" then
         return "boolean"
+    elseif tag == "uint64" or tag == "voidptr" then
+        return tag
     elseif tag == "nil" then
         return "nil"
     end
@@ -110,7 +122,7 @@ end
 -- The kind a binding's value has.
 local function kindOf(ev: any, x: any): string
     if isKnown(x) then
-        return numeric.kind(x.value)
+        return x.kind or numeric.kind(x.value)
     elseif isOptional(x) then
         return kindOf(ev, x.some)
     end
@@ -154,6 +166,11 @@ local function survey(m: Module): any
             return mayBeNil(e.yes) or mayBeNil(e.no)
         elseif kind == "let" then
             return mayBeNil(e.body)
+        elseif kind == "call" and e.callee.kind == "member" then
+            -- A primitive's result is what its checked declaration says.
+            return e.type == nil or nullableType(e.type)
+        elseif kind == "member" then
+            return false
         elseif kind == "call" then
             local callee = e.callee.kind == "var" and functionOf[e.callee.var]
             local rets = callee and callee.signature and callee.signature.rets
@@ -307,7 +324,7 @@ local function decided(ev: any, x: any): any
 end
 
 -- What a guest value is known to be: its checked type, kept beside its id.
-local function typed(ev: any, x: any, t: any): any
+local function guestTyped(ev: any, x: any, t: any): any
     if type(x) == "number" and t ~= nil and ev.types[x] == nil then
         ev.types[x] = t
     end
@@ -358,7 +375,7 @@ end
 local function read(ev: any, slot: any): any
     local b = ev.b
     if ev.tagged then
-        return typed(ev, builder.read(b, slot.value), slot.type)
+        return guestTyped(ev, builder.read(b, slot.value), slot.type)
     end
     if slot.presence ~= nil then
         local present = decided(ev, builder.read(b, slot.presence))
@@ -377,7 +394,7 @@ end
 -- Materialization: a known scalar as an instruction, made once per block.
 local function materialize(ev: any, x: any): integer
     local v = x.value
-    local kind = numeric.kind(v)
+    local kind = x.kind or numeric.kind(v)
     local at = builder.block(ev.b) as integer
     local cache = ev.constants[at]
     if cache == nil then
@@ -397,6 +414,11 @@ local function materialize(ev: any, x: any): integer
         id = guest.constant(ev.ctx, v)
     elseif kind == "int64" then
         id = builder.emit(b, "NativeConstant", {tostring(v)}, "int64")
+    elseif kind == "uint64" then
+        id = builder.emit(b, "NativeConstant", {string.format("0x%x", v)}, "uint64")
+    elseif kind == "voidptr" then
+        local word = builder.emit(b, "NativeConstant", {string.format("0x%x", v)}, "uint64")
+        id = builder.emit(b, "NativePointer", {word}, "voidptr")
     elseif kind == "boolean" then
         id = builder.emit(b, "NativeBoolean", {v}, "boolean")
     elseif kind == "float64" then
@@ -443,7 +465,7 @@ local function negate(ev: any, c: any): any
     end
     local n: any = nil
     if ev.tagged then
-        n = typed(ev, emit(ev, "Not", {c}), BOOLEAN)
+        n = guestTyped(ev, emit(ev, "Not", {c}), BOOLEAN)
     else
         n = emit(ev, "NativeICmp", {c, materialize(ev, K(false)), "=="}, "boolean")
     end
@@ -467,7 +489,7 @@ local function truth(ev: any, node: any, x: any): any
             return K(true)
         end
         -- The profile's truth of any other value, a Boolean.
-        return decided(ev, typed(ev, guest.lower(ev, "truth", node and node.node, nil, x), BOOLEAN))
+        return decided(ev, guestTyped(ev, guest.lower(ev, "truth", node and node.node, nil, x), BOOLEAN))
     elseif isOptional(x) then
         if kindOf(ev, x.some) == "boolean" then
             refuse(ev, node, "test of an optional boolean")
@@ -534,8 +556,30 @@ local function fold(ev: any, node: any, f: any, ...: any): any
     return K(result)
 end
 
+-- Whether both operands are native words, `uint64` or `voidptr`, of one kind.
+local function words(ev: any, a: any, b: any): string?
+    if isOptional(a) or isOptional(b) then
+        return nil
+    end
+    local ka = kindOf(ev, a)
+    if (ka == "uint64" or ka == "voidptr") and kindOf(ev, b) == ka then
+        return ka
+    end
+
+    return nil
+end
+
 -- `a op b` for a comparison.
 local function compare(ev: any, node: any, op: string, a: any, b: any): any
+    local word = words(ev, a, b)
+    if word ~= nil then
+        if isKnown(a) and isKnown(b) then
+            return fold(ev, node, numeric.unsigned, op, a.value, b.value)
+        elseif word == "voidptr" and op ~= "==" then
+            refuse(ev, node, "pointer ordering")
+        end
+        return emit(ev, "NativeICmp", {lift(ev, node, a), lift(ev, node, b), op}, "boolean")
+    end
     if isKnown(a) and isKnown(b) then
         return fold(ev, node, numeric.binary, op, a.value, b.value)
     end
@@ -611,6 +655,14 @@ local function binary(ev: any, node: any, op: string, a: any, b: any): any
     if COMPARISON[op] then
         return compare(ev, node, op, a, b)
     end
+    if words(ev, a, b) == "uint64" then
+        if isKnown(a) and isKnown(b) then
+            return typed(fold(ev, node, numeric.unsigned, op, a.value, b.value).value, "uint64")
+        elseif ARITHMETIC[op] or BITWISE[op] then
+            return emit(ev, ARITHMETIC[op] or BITWISE[op], {lift(ev, node, a), lift(ev, node, b)}, "uint64")
+        end
+        return refuse(ev, node, "operator " .. op .. " on uint64")
+    end
     if isKnown(a) and isKnown(b) then
         return fold(ev, node, numeric.binary, op, a.value, b.value)
     end
@@ -642,7 +694,7 @@ local INVERSE: {[string]: string} = {["=="] = "~=", ["<"] = ">=", ["<="] = ">", 
 local function compareNot(ev: any, node: any, op: string, a: any, b: any): any
     if not (isKnown(a) and isKnown(b)) and not isOptional(a) and not isOptional(b) then
         local ka, kb = kindOf(ev, a), kindOf(ev, b)
-        if ka == kb and (ka == "int64" or ka == "boolean" and op == "==") then
+        if ka == kb and (ka == "int64" or ka == "uint64" or (ka == "boolean" or ka == "voidptr") and op == "==") then
             return emit(ev, "NativeICmp", {lift(ev, node, a), lift(ev, node, b), INVERSE[op]}, "boolean")
         elseif ka == kb and ka == "float64" and op == "==" then
             return emit(ev, "NativeFCmp", {lift(ev, node, a), lift(ev, node, b), "~="}, "boolean")
@@ -974,6 +1026,43 @@ local function bodySize(ev: any, fn: any): integer
     return n
 end
 
+-- What a primitive may do to the graph: the rules it is written with, given to
+-- it rather than imported, so a binding of the evaluator to an ABI
+-- (nupp.compiler.pe.handlers) adds operations without adding rules here.
+local function primitiveRules(ev: any, node: any): any
+    return {
+        emit = function(op: string, args: {any}, kind: string?): any
+            return emit(ev, op, args, kind)
+        end,
+        lift = function(x: any, kind: string?): integer
+            return lift(ev, node, x, kind)
+        end,
+        typed = typed,
+        isKnown = isKnown,
+        kindOf = function(x: any): string
+            return kindOf(ev, x)
+        end,
+        refuse = function(what: string): any
+            return refuse(ev, node, what)
+        end,
+        -- Ends the code where `okay` is false with `term`, a terminator
+        -- without edges, and goes on where it is true.
+        unless = function(okay: any, term: any): nil
+            okay = truth(ev, node, okay)
+            if isKnown(okay) then
+                if not okay.value then
+                    builder.finishBlock(ev.b, term)
+                end
+                return
+            end
+            local sel = builder.select(ev.b, okay)
+            builder.arm(ev.b, sel, 2)
+            builder.finishBlock(ev.b, term)
+            builder.join(ev.b, sel)
+        end
+    }
+end
+
 -- A call's results, or nil when `decision` is given and the call was
 -- inlined as a branch's test.
 local function call(ev: any, e: any, decision: any?): any
@@ -986,6 +1075,10 @@ local function call(ev: any, e: any, decision: any?): any
         return refuse(ev, e, "call of an unknown function")
     end
     local f = callee.value
+    if type(f) == "table" and f.primitive then
+        -- An operation of the ABI the evaluation is bound to.
+        return f.apply(primitiveRules(ev, e), args, e)
+    end
     local fn = ev.functions[f]
     if fn == nil then
         if type(f) == "function" and allKnown(args) then
@@ -1020,6 +1113,11 @@ local function call(ev: any, e: any, decision: any?): any
         size = bodySize(ev, fn),
         depth = #ev.frames - 1
     })
+    if how == "call" and ev.options.abi == "handler" then
+        -- A handler is one function, and nothing compiles the step
+        -- function's helpers for it to call.
+        refuse(ev, e, "call the handler profile does not inline")
+    end
     if how == "call" then
         return residual(ev, e, fn, args)
     end
@@ -1216,7 +1314,7 @@ local function guestBinding(ev: any, e: any): any
         return refuse(ev, e, "module binding " .. v.name .. " the function does not capture")
     end
 
-    return typed(ev, guest.lower(ev, "readBinding", e.node, nil, v.definition, value), v.type)
+    return guestTyped(ev, guest.lower(ev, "readBinding", e.node, nil, v.definition, value), v.type)
 end
 
 local function checkedNode(ev: any, e: any, kind: string): any
@@ -1250,7 +1348,7 @@ local function guestBinary(ev: any, e: any, node: any, op: string, lhs: any, rhs
     end
     local value = guest.lower(ev, "binary", node, {[node.lhs] = lift(ev, e, a), [node.rhs] = lift(ev, e, b)}, nil)
 
-    return typed(ev, value, node.inferredType)
+    return guestTyped(ev, value, node.inferredType)
 end
 
 local function guestUnary(ev: any, e: any): any
@@ -1278,7 +1376,7 @@ local function guestUnary(ev: any, e: any): any
     end
     local node = checkedNode(ev, e, "unop")
 
-    return typed(ev, guest.lower(ev, "unary", node, {[node.operand] = lift(ev, e, a)}, nil), node.inferredType)
+    return guestTyped(ev, guest.lower(ev, "unary", node, {[node.operand] = lift(ev, e, a)}, nil), node.inferredType)
 end
 
 local function guestIndex(ev: any, e: any): any
@@ -1292,9 +1390,9 @@ local function guestIndex(ev: any, e: any): any
     local node = e.node
     local prepared = {[node and node.obj or e] = lift(ev, e, object)}
     if node ~= nil and node.kind == "dotIndex" then
-        return typed(ev, guest.lower(ev, "fieldRead", node, prepared, nil), e.type)
+        return guestTyped(ev, guest.lower(ev, "fieldRead", node, prepared, nil), e.type)
     elseif node ~= nil and node.kind == "bracketIndex" then
-        return typed(ev, guest.lower(ev, "indexRead", node, prepared, nil), e.type)
+        return guestTyped(ev, guest.lower(ev, "indexRead", node, prepared, nil), e.type)
     end
 
     return refuse(ev, e, "index outside its checked node")
@@ -1347,7 +1445,7 @@ local function guestCall(ev: any, e: any, statement: boolean): any
             guest.lower(ev, "statementCall", node)
             return pack()
         end
-        return pack(typed(ev, guest.lower(ev, "methodCall", node, nil, nil), e.type))
+        return pack(guestTyped(ev, guest.lower(ev, "methodCall", node, nil, nil), e.type))
     end
     node = checkedNode(ev, e, "call")
     if graph.spreadsLast(node) then
@@ -1383,7 +1481,7 @@ local function guestCall(ev: any, e: any, statement: boolean): any
         return pack()
     end
 
-    return pack(typed(ev, guest.lower(ev, "call", node, prepared, nil), e.type))
+    return pack(guestTyped(ev, guest.lower(ev, "call", node, prepared, nil), e.type))
 end
 
 local function guestEval(ev: any, e: any): any
@@ -1405,9 +1503,9 @@ local function guestEval(ev: any, e: any): any
         if made == nil then
             return refuse(ev, e, "construction without its checked wrapper")
         end
-        return typed(ev, guest.lower(ev, "construction", made, nil, nil), e.type)
+        return guestTyped(ev, guest.lower(ev, "construction", made, nil, nil), e.type)
     elseif kind == "table" then
-        return typed(ev, guest.lower(ev, "tableConstructor", checkedNode(ev, e, "tableExpr"), nil, nil), e.type)
+        return guestTyped(ev, guest.lower(ev, "tableConstructor", checkedNode(ev, e, "tableExpr"), nil, nil), e.type)
     elseif kind == "prim" then
         local args = evalList(ev, e.args)
         if not allKnown(args) then
@@ -1433,7 +1531,19 @@ eval = function(ev: any, e: any): any
         end
     end
     if kind == "const" then
+        local native = typeKind(e.type)
+        if math.type(e.value) == "integer" and (native == "uint64" or native == "voidptr") then
+            return typed(e.value, native)
+        end
         return K(e.value)
+    elseif kind == "member" then
+        -- A member of another module: what the binding the evaluation runs
+        -- under says it is, a known constant or a primitive.
+        local bound = ev.options.externals and ev.options.externals(e)
+        if bound == nil then
+            refuse(ev, e, "member " .. e.module .. "." .. e.name)
+        end
+        return bound
     elseif kind == "var" then
         if ev.m.vars[e.var].owner == nil then
             return moduleBinding(ev, e)
@@ -1874,6 +1984,15 @@ local function returnFrom(ev: any, s: any): nil
         guest.ret(ev, out)
         return
     end
+    local transfer = type(results[1]) == "table" and results[1].transfer or nil
+    if transfer ~= nil then
+        -- A primitive that ends the function: a dispatch, a failure.
+        if f.exit ~= nil then
+            refuse(ev, s, "transfer out of an inlined call")
+        end
+        builder.finishBlock(b, transfer)
+        return
+    end
     if f.exit == nil then
         if ev.result == "nil" then
             builder.ret(b, nil)
@@ -2123,17 +2242,17 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
             dynamic[#dynamic + 1] = kind
         end
     end
-    local g = graph.newNative(dynamic, result, "leaf")
+    local g = graph.newNative(dynamic, result, options.abi or "leaf")
     ev.g, ev.result = g, result
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
     local b = builder.new(g, {
         kindOf = function(x: any): string
-            return numeric.kind(x.value)
+            return x.kind or numeric.kind(x.value)
         end,
         same = function(x: any, y: any): boolean
-            return numeric.same(x.value, y.value)
+            return x.kind == y.kind and numeric.same(x.value, y.value)
         end,
         materialize = function(_: any, x: any): integer
             return materialize(ev, x)
@@ -2249,7 +2368,7 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
         builder.position(b, fn.line, fn.col or 0)
     end
     for i, n in ipairs(fn.params) do
-        write(ev, fn, varSlot(ev, n), typed(ev, i, m.vars[n].type))
+        write(ev, fn, varSlot(ev, n), guestTyped(ev, i, m.vars[n].type))
         bindScope(ev, n)
     end
     guest.lower(ev, "entryBindings", owner.node)

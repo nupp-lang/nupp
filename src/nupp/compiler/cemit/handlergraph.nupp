@@ -1,0 +1,257 @@
+--[[
+A handler-ABI native graph as one C function, in the conventions of the
+generated runtime C (native/corec/nuppcore.h): six pointers in, a word out,
+`NUPP_HANDLER` on the definition and `NUPP_MUSTTAIL` on its dispatch.
+
+The rest of the generated C is emitted from checked source. This is the path
+for a handler the partial evaluator derives (nupp.compiler.pe.handlers),
+which has no source of its own, only its graph. A block is a label, a block
+parameter a variable its incoming edges assign, and each value one variable
+of its exact kind. It covers the operations derived handlers use and raises
+on any other, rather than emitting something it cannot vouch for.
+]]
+module nupp.compiler.cemit.handlergraph
+
+local CTYPE: {
+    [string]: string
+} = {voidptr = "void *", uint64 = "uint64_t", int64 = "int64_t", boolean = "bool", float64 = "double"}
+
+local ARITHMETIC: {[string]: string} = {IAdd = "+", ISub = "-", NativeIMul = "*", IAnd = "&", IOr = "|", IXor = "^"}
+local COMPARISON: {
+    [string]: string
+} = {["=="] = "==", ["~="] = "!=", ["<"] = "<", ["<="] = "<=", [">"] = ">", [">="] = ">="}
+
+-- The nuppcore.h reader of each program load kind.
+local PROGRAM_LOAD: {
+    [string]: string
+} = {uint8 = "program_readByte", int32 = "program_readSigned32", uint64 = "program_readWord"}
+
+local function need(ok: any, message: string): any
+    if not ok then
+        error("handler graph C: " .. message, 0)
+    end
+    return ok
+end
+
+local function v(id: integer): string
+    return "v" .. tostring(id)
+end
+
+-- The C type of exact kind `kind`.
+local function cnamed(kind: string): string
+    return need(CTYPE[kind], "no C type for " .. kind)
+end
+
+local function kindOf(g: any, id: integer): string
+    return need(g.exactTypes[id], "value " .. tostring(id) .. " has no exact kind")
+end
+
+local function ctype(g: any, id: integer): string
+    return cnamed(kindOf(g, id))
+end
+
+-- A native integer constant's text as a C expression of `kind`.
+local function constant(text: string, kind: string): string
+    if text:sub(1, 1) == "-" then
+        return "(" .. cnamed(kind) .. ")INT64_C(" .. text .. ")"
+    end
+
+    return "(" .. cnamed(kind) .. ")UINT64_C(" .. text .. ")"
+end
+
+-- An integer operation on `kind` that wraps, as the graph's does.
+local function wrapping(g: any, kind: string, a: integer, b: integer, op: string): string
+    if kind == "int64" then
+        return "(int64_t)((uint64_t)" .. v(a) .. " " .. op .. " (uint64_t)" .. v(b) .. ")"
+    end
+
+    return v(a) .. " " .. op .. " " .. v(b)
+end
+
+-- The nuppcore.h accessor of a native memory contract.
+local function memoryAccessor(access: any): string
+    local width: {[integer]: string} = {[1] = "8", [2] = "16", [4] = "32", [8] = "64"}
+    if access.kind == "voidptr" then
+        return access.write and "native_storePointer" or "native_loadPointer"
+    end
+
+    return (access.write and "native_store" or "native_load") .. need(width[access.width], "memory width")
+end
+
+-- The C name of a leaf call's callee: the generated runtime's, when the
+-- caller of `emit` names it, else its module's last component and its name.
+local function calleeName(names: any, declaration: any): string
+    local named = names and names(declaration)
+    if named then
+        return named
+    end
+
+    return (declaration.moduleName:match("([%w_]+)$") or declaration.moduleName) .. "_" .. declaration.name
+end
+
+local function operation(g: any, block: any, at: integer, names: any): string
+    local op, args, dst = block.op[at], block.args[at], block.dst[at]
+    local into = dst ~= 0 and v(dst) .. " = " or ""
+    local kind = dst ~= 0 and kindOf(g, dst) or nil
+    if op == "NativeConstant" then
+        return into .. constant(args[1], kind as string) .. ";"
+    elseif op == "NativeBoolean" then
+        return into .. (args[1] and "true" or "false") .. ";"
+    elseif op == "NativeAddress" then
+        return into .. "(uint64_t)(uintptr_t)" .. v(args[1]) .. ";"
+    elseif op == "NativePointer" then
+        return into .. "(void *)(uintptr_t)" .. v(args[1]) .. ";"
+    elseif op == "NativeWordCast" then
+        return into .. "(" .. cnamed(kind as string) .. ")" .. v(args[1]) .. ";"
+    elseif ARITHMETIC[op] then
+        return into .. wrapping(g, kind as string, args[1], args[2], ARITHMETIC[op] as string) .. ";"
+    elseif op == "IShl" or op == "IShrU" then
+        -- A shift of 64 or more leaves no bits, as Lua's does.
+        local shifted = "(uint64_t)" .. v(args[1]) .. (op == "IShl" and " << " or " >> ") .. v(args[2])
+        return into .. "(" .. cnamed(
+            kind as string
+        ) .. ")((uint64_t)" .. v(args[2]) .. " >= 64 ? 0 : " .. shifted .. ");"
+    elseif op == "NativeICmp" then
+        local relation = need(COMPARISON[args[3]], "comparison " .. tostring(args[3]))
+        return into .. v(args[1]) .. " " .. relation .. " " .. v(args[2]) .. ";"
+    elseif op == "NativeSelect" then
+        return into .. v(args[1]) .. " ? " .. v(args[2]) .. " : " .. v(args[3]) .. ";"
+    elseif op == "ProgramLoad" then
+        local reader = need(PROGRAM_LOAD[args[3].kind], "program load of " .. tostring(args[3].kind))
+        return into .. reader .. "(" .. v(args[1]) .. ", " .. v(args[2]) .. ");"
+    elseif op == "FrameSlotRead" then
+        need(args[4].class == "v" and not args[4].write, "slot read of class " .. tostring(args[4].class))
+        return into .. "slots_readValue(" .. v(args[1]) .. ", " .. v(args[2]) .. ", " .. v(args[3]) .. ");"
+    elseif op == "NativeLoad" then
+        local access = args[3]
+        need(not access.write, "load contract writes")
+        return into .. memoryAccessor(access) .. "(" .. v(args[1]) .. ", " .. v(args[2]) .. ");"
+    elseif op == "NativeStore" then
+        local access = args[4]
+        need(access.write, "store contract reads")
+        return memoryAccessor(access) .. "(" .. v(args[1]) .. ", " .. v(args[2]) .. ", " .. v(args[3]) .. ");"
+    elseif op == "NativeLeafCall" then
+        local operands: {string} = {}
+        for i = 2, #args do
+            operands[#operands + 1] = v(args[i])
+        end
+        return into .. calleeName(names, args[1]) .. "(" .. table.concat(operands, ", ") .. ");"
+    elseif op == "FrameSlotWrite" then
+        need(args[5].class == "v" and args[5].write, "slot write of class " .. tostring(args[5].class))
+        return "slots_writeValue(" .. v(
+            args[1]
+        ) .. ", " .. v(args[2]) .. ", " .. v(args[3]) .. ", " .. v(args[4]) .. ");"
+    end
+    error("handler graph C: operation " .. tostring(op), 0)
+end
+
+-- An edge as the assignments to its target's parameters and the jump, the
+-- arguments read into temporaries first so that a parameter one assignment
+-- writes is not read by a later one.
+local function edge(g: any, e: any, indent: string, out: {string}): nil
+    local target = g.blocks[e.target]
+    if #e.args > 0 then
+        out[#out + 1] = indent .. "{"
+        for i, arg in ipairs(e.args) do
+            out[#out + 1] = indent .. "  " .. ctype(g, target.params[i]) .. " t" .. i .. " = " .. v(arg) .. ";"
+        end
+        for i in ipairs(e.args) do
+            out[#out + 1] = indent .. "  " .. v(target.params[i]) .. " = t" .. i .. ";"
+        end
+        out[#out + 1] = indent .. "}"
+    end
+    out[#out + 1] = indent .. "goto b" .. tostring(e.target) .. ";"
+end
+
+local function terminator(g: any, term: any, out: {string}): nil
+    local kind = term.kind
+    if kind == "dispatch" then
+        local args: {string} = {}
+        for i, a in ipairs(term.args) do
+            args[i] = v(a)
+        end
+        out[#out + 1] = "  NUPP_MUSTTAIL return NUPP_DISPATCH(" .. table.concat(args, ", ") .. ");"
+    elseif kind == "nativeFail" then
+        out[#out + 1] = "  return 0;"
+    elseif kind == "return" then
+        out[#out + 1] = "  return " .. v(term.value) .. ";"
+    elseif kind == "jump" then
+        edge(g, term.edges[1], "  ", out)
+    elseif kind == "branch" then
+        out[#out + 1] = "  if (" .. v(term.value) .. ") {"
+        edge(g, term.edges[1], "    ", out)
+        out[#out + 1] = "  }"
+        edge(g, term.edges[2], "  ", out)
+    else
+        error("handler graph C: terminator " .. tostring(kind), 0)
+    end
+end
+
+-- The prototype of every function `g` calls, in the order first called.
+local function prototypes(g: any, names: any, out: {string}): nil
+    local seen: {[string]: boolean} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "NativeLeafCall" then
+                local declaration = block.args[at][1]
+                local callee = calleeName(names, declaration)
+                if not seen[callee] then
+                    seen[callee] = true
+                    local params: {string} = {}
+                    for i, kind in ipairs(declaration.params) do
+                        params[i] = cnamed(kind)
+                    end
+                    local result = declaration.result == "nil" and "void" or cnamed(declaration.result)
+                    local list = #params > 0 and table.concat(params, ", ") or "void"
+                    out[#out + 1] = result .. " " .. callee .. " (" .. list .. ");"
+                end
+            end
+        end
+    end
+end
+
+--- The C definition of handler graph `g` as function `name`, the entry block
+--- first, after a prototype of each function it calls. A call's C name is
+--- `names(declaration)` when `names` is given and answers one. It needs
+--- nuppcore.h, and its dispatch the context's dispatch table.
+export function emit(g: any, name: string, names: any?): string
+    need(g.native and g.native.abi == "handler" and #g.native.params == 6, "handler graph required")
+    local out: {string} = {}
+    prototypes(g, names, out)
+    local params: {string} = {}
+    for i = 1, 6 do
+        params[i] = "void *" .. v(i)
+    end
+    out[#out + 1] = "NUPP_HANDLER uint64_t " .. name .. " (" .. table.concat(params, ", ") .. ") {"
+    -- Every value but the parameters, declared up front so a label never
+    -- jumps over a declaration.
+    local declared: {[integer]: boolean} = {}
+
+    local function declare(id: integer): nil
+        if id > 6 and not declared[id] then
+            declared[id] = true
+            out[#out + 1] = "  " .. ctype(g, id) .. " " .. v(id) .. ";"
+        end
+    end
+
+    for _, block in ipairs(g.blocks) do
+        for _, p in ipairs(block.params) do
+            declare(p)
+        end
+        for at = 1, #block.op do
+            if block.dst[at] ~= 0 then
+                declare(block.dst[at])
+            end
+        end
+    end
+    for _, block in ipairs(g.blocks) do
+        out[#out + 1] = "b" .. tostring(block.id) .. ":;"
+        for at = 1, #block.op do
+            out[#out + 1] = "  " .. operation(g, block, at, names)
+        end
+        terminator(g, need(block.term, "block " .. tostring(block.id) .. " is open"), out)
+    end
+    out[#out + 1] = "}"
+
+    return table.concat(out, "\n") .. "\n"
+end
