@@ -8,9 +8,6 @@
 -- leaves the frame window, the context, the calls it makes, its result and its
 -- dispatch as the shipped handler's C does, on the same frames.
 local test = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local checker = require("helpers.fragment")
-local environment = require("nupp.compiler.project.env")
 local paths = require("helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
 local nativegraph = require("nupp.compiler.vm.nativegraph")
@@ -30,7 +27,6 @@ local DERIVED = {"Move", "Nil", "Not", "JmpIf", "JmpIfNot", "GetCell"}
 -- The handlers that call no runtime function, whose graphs match exactly.
 local STRAIGHT = {"Move", "Nil", "Not"}
 local HANDLERS = "nupp.runtime.core.guesthandlers"
-local env = environment.new(paths.root, {cache = false, config = {include = {"src"}}})
 
 local function source(path)
     local file = assert(io.open(path, "rb"))
@@ -43,34 +39,34 @@ local function modulePath(name)
     return SOURCE .. name:gsub("%.", "/") .. ".nupp"
 end
 
-local function checked(name)
-    local path = modulePath(name)
-    local parsed = parser.parse(source(path), path)
-    test.eq(#parsed.errors, 0, name .. " syntax")
-    for _, diagnostic in ipairs(checker.check(parsed, path, env)) do
-        test(diagnostic.severity ~= "error", name .. ": " .. diagnostic.code .. ": " .. diagnostic.msg)
+local runtimeCache
+
+-- The runtime's service closure as the native core build makes it: every
+-- handler, the step function among them, a root with the handler ABI.
+local function runtime()
+    if runtimeCache == nil then
+        local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
+        runtimeCache = service.buildUnits(fixtures, roots, handlerRoots)
     end
 
-    return parsed
+    return runtimeCache
 end
 
 local cached
 
--- The step function's core form and the constants of the modules it requires.
+-- The step function's core form, from the tree the runtime's session checked.
 local function step()
     if cached == nil then
-        local parsed = checked(handlers.STEP_MODULE)
-        local m = coreform.desugar(parsed.root, modulePath(handlers.STEP_MODULE))
+        local tree = runtime().session.tree(handlers.STEP_MODULE)
+        local m = coreform.desugar(tree.root, modulePath(handlers.STEP_MODULE))
         local constants = {}
         for _, name in ipairs(m.requires) do
-            local path = modulePath(name)
-            local file = io.open(path, "rb")
-            if file then
-                file:close()
-                constants[name] = coreform.exportedConstants(parser.parse(source(path), path).root)
+            local ok, required = pcall(runtime().session.tree, name)
+            if ok then
+                constants[name] = coreform.exportedConstants(required.root)
             end
         end
-        cached = {m = m, constants = constants, parsed = parsed}
+        cached = {m = m, constants = constants, parsed = tree}
     end
 
     return cached
@@ -85,22 +81,9 @@ local function opcode(name)
     error("no opcode " .. name)
 end
 
-local runtimeCache
-
--- The runtime's service closure as the native core build makes it: every
--- handler a root with the handler ABI.
-local function runtime()
-    if runtimeCache == nil then
-        local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
-        runtimeCache = service.buildUnits(fixtures, roots, handlerRoots)
-    end
-
-    return runtimeCache
-end
-
 local function derive(name)
     local s = step()
-    return handlers.derive(s.m, opcode(name), s.constants, service.closure(runtime().catalog)).graph
+    return handlers.derive(s.m, opcode(name), runtime()).graph
 end
 
 local shippedCache
@@ -278,13 +261,6 @@ function M.straightHandlersAreTheShippedHandlersGraphs()
     end
 end
 
-function M.anOpcodeWithoutAnArmFails()
-    local g = derive("Mul")
-    graph.verify(g)
-    test.eq(#g.blocks, 1)
-    test.eq(g.blocks[1].term.kind, "nativeFail")
-end
-
 -- The runtime functions a graph calls, by qualified name, sorted.
 local function callees(g)
     local found, seen = {}, {}
@@ -305,42 +281,16 @@ local function callees(g)
     return table.concat(found, " ")
 end
 
--- `g` with each call's service declaration replaced by the same declaration
--- without its service signature. A service call verifies only in a graph the
--- native service issued, and issuing derived graphs is the switch-over's
--- (Decision 14); this verifies everything else about the graph.
-local function unissued(g)
-    local copy = {}
-    for k, v in pairs(g) do
-        copy[k] = v
+-- An opcode the step function has no arm for records the invalid
+-- instruction and fails, as the Invalid handler does.
+function M.anOpcodeWithoutAnArmFails()
+    local g = derive("Add")
+    graph.verify(g)
+    for _, block in ipairs(g.blocks) do
+        test(block.term.kind == "nativeFail" or block.term.kind == "branch", block.term.kind)
     end
-    copy.blocks = {}
-    for i, block in ipairs(g.blocks) do
-        local b = {}
-        for k, v in pairs(block) do
-            b[k] = v
-        end
-        b.args = {}
-        for at, args in ipairs(block.args) do
-            b.args[at] = args
-            if block.op[at] == "NativeLeafCall" and args[1].service then
-                local plain = {}
-                for k, v in pairs(args[1]) do
-                    if k ~= "service" then
-                        plain[k] = v
-                    end
-                end
-                local list = {plain}
-                for j = 2, #args do
-                    list[j] = args[j]
-                end
-                b.args[at] = list
-            end
-        end
-        copy.blocks[i] = b
-    end
-
-    return copy
+    test.eq(callees(g), "nupp.runtime.core.guestops.fail")
+    test.eq(table.concat(handlers.covered(step().parsed), " "), "1 2 10 11 86 102")
 end
 
 -- A derived handler verifies and calls the runtime operations the shipped one
@@ -348,7 +298,7 @@ end
 function M.derivedHandlersCallTheRuntimesOperations()
     for _, name in ipairs(DERIVED) do
         local derived, original = derive(name), shipped(name)
-        graph.verify(unissued(derived))
+        graph.verify(derived)
         test.eq(derived.native.abi, "handler", name)
         test.eq(callees(derived), callees(original), name)
         local signatures = {}
