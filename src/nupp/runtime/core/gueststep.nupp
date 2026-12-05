@@ -2,17 +2,21 @@ module nupp.runtime.core.gueststep
 
 --[[
 The bytecode step function the interpreter's handlers are derived from
-(specs/todo/compiler/partial-evaluation-compiler.md, "Design"). `step` is
-written against the handler ABI: it decodes the instruction at `pc`, updates
-the frame's value window, applies the operation, advances the pc and
-dispatches. Evaluating it with `opcode` known and every other argument unknown
-gives that opcode's handler (nupp.compiler.pe.handlers).
+(specs/todo/compiler/partial-evaluation-compiler.md, "Design"). `step` is a
+handler: it reads the opcode of the instruction at `pc`, decodes its operands,
+updates the frame's value window, applies the operation, advances the pc and
+dispatches. Evaluating it with the opcode byte known and every operand unknown
+gives that opcode's handler (nupp.compiler.pe.handlers), and the exported
+opcode constants below are the opcodes `__core-c` emits from their derived
+handler rather than from guesthandlers (Decision 14).
 
 An operation on guest values is the runtime's own, called here (guestops,
 guestarith, guestmeta, guestfinalizers and the frame services), so the
-evaluator calls it rather than a second definition of it. The function is never compiled as it stands and never runs:
-only its specializations do. An opcode with no arm here has no derived
-handler and keeps the shipped one in guesthandlers.
+evaluator calls it rather than a second definition of it. The runtime is
+built with `step` as a handler so that its calls are part of the service
+closure, and a derived handler is issued as a graph of it; nothing dispatches
+to `step` itself. An opcode with no arm here has no derived handler and keeps
+the shipped one in guesthandlers.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
@@ -64,20 +68,22 @@ local function following(pc: voidptr): voidptr
     return native.pointer(native.address(pc) + ops.INSTRUCTION_BYTES)
 end
 
--- Charges the budget for a back edge, inline where nothing is pending, as
--- guestops.charge would; false when the task stops here (charge records why).
-local function charged(ctx: voidptr, frame: voidptr, pc: voidptr): boolean
+-- Charges the budget for a back edge inline where nothing is pending, as
+-- guestops.charge would; true when something is, and guestops.charge must
+-- (it records why). The call stays in step's own body: a scoped call's
+-- failure exit belongs to the graph step's derived handlers are issued as.
+local function pending(ctx: voidptr): boolean
     local remaining = native.load64(ctx, context.REMAINING)
     if native.load64(ctx, context.STATUS) ~= 0ULL
         or native.load64(ctx, context.CANCELLED) ~= 0ULL
         or remaining == 0ULL
     then
-        return ops.charge(ctx, frame, pc) == 1ULL
+        return true
     elseif remaining ~= context.UNLIMITED then
         native.store64(ctx, context.REMAINING, remaining - 1ULL)
     end
 
-    return true
+    return false
 end
 
 -- The target of the branch at `pc`, as guestops.branch makes it: the
@@ -89,15 +95,10 @@ local function target(pc: voidptr, displacement: int64): voidptr
     )
 end
 
-export function step(
-    opcode: integer,
-    pc: voidptr,
-    regs: voidptr,
-    ints: voidptr,
-    floats: voidptr,
-    ctx: voidptr,
-    frame: voidptr
-): uint64
+-- A handler for every opcode below, dispatching on the instruction's opcode
+-- byte. Each derived handler is this function with that byte known.
+export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    local opcode = program.readByte(pc, 0)
     -- Admission keeps every register operand in the window (chunkadmission).
     if opcode == K then
         -- The constant inline, as guestops.constant reads it. Admission keeps
@@ -238,7 +239,7 @@ export function step(
     elseif opcode == JMP then
         local displacement = program.readSigned32(pc, 4)
         if displacement < 0 then
-            if not charged(ctx, frame, pc) then
+            if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
                 return native.fail()
             end
             -- A loop's back edge runs the finalizers pending, one at a time,
@@ -412,7 +413,7 @@ export function step(
         end
         local displacement = program.readSigned32(pc, 4)
         -- A backward branch is a loop's back edge, which charges.
-        if displacement < 0 and not charged(ctx, frame, pc) then
+        if displacement < 0 and pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
             return native.fail()
         end
 
@@ -427,7 +428,9 @@ export function step(
         local body = native.load64(native.pointer(header), native.fieldOffset<heap.Header>("auxPtr"))
         slots.writeValue(frame, regs, dst, native.load64(native.pointer(body), 0))
     else
-        -- No derived handler: the shipped one runs.
+        -- No derived handler: the shipped one runs, and this opcode is not
+        -- one the step function dispatches on.
+        ops.fail(ctx, frame, pc, ops.INVALID)
         return native.fail()
     end
 
