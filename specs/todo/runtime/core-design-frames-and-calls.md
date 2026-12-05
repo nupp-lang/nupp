@@ -109,8 +109,10 @@ and the native loader. Both are generated from canonical definitions, not
 from image claims or a handwritten table. Once the
 [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
 derives the lowering, the canonical definitions are its definitional
-interpreter, and the loader derives bytecode with the same evaluator and
-policy, so cached bytecode still matches fresh derivation byte for byte.
+interpreter. The evaluator stops at the persisted graph; the loader and the
+compiler both derive bytecode from it through the one shared
+graph-to-bytecode step, so cached bytecode still matches fresh derivation
+byte for byte.
 
 ### Raw directory admission
 
