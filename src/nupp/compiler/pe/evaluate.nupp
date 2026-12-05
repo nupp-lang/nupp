@@ -1055,15 +1055,23 @@ local function primitiveRules(ev: any, node: any): any
             okay = truth(ev, node, okay)
             if isKnown(okay) then
                 if not okay.value then
-                    builder.finishBlock(ev.b, term)
+                    builder.finishBlock(ev.b, type(term) == "function" and term() or term)
                 end
                 return
             end
             local sel = builder.select(ev.b, okay)
             builder.arm(ev.b, sel, 2)
-            builder.finishBlock(ev.b, term)
+            builder.finishBlock(ev.b, type(term) == "function" and term() or term)
             builder.join(ev.b, sel)
-        end
+        end,
+        -- Ends the code here with `term`, a terminator without edges.
+        finish = function(term: any): nil
+            builder.finishBlock(ev.b, term)
+        end,
+        -- The function whose body the call is in, and whether its value is
+        -- discarded (a call statement).
+        within = ev.frames[#ev.frames].fn,
+        statement = ev.statement == node
     }
 end
 
@@ -2197,7 +2205,9 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
                 evalList(ev, {value})
             end
         elseif kind == "eval" then
+            ev.statement = s.value
             evalList(ev, {s.value})
+            ev.statement = nil
         elseif kind == "store" and ev.tagged then
             ev.guestStore(ev, s)
         elseif kind == "if" then
@@ -2278,7 +2288,9 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
             dynamic[#dynamic + 1] = kind
         end
     end
-    local g = graph.newNative(dynamic, result, options.abi or "leaf")
+    -- A graph the caller made, such as one a native service issues for the
+    -- function's owner, takes the place of a fresh one.
+    local g = options.graph or graph.newNative(dynamic, result, options.abi or "leaf")
     ev.g, ev.result = g, result
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
@@ -2310,11 +2322,17 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
         end
         bindScope(ev, n)
     end
+    if options.entry then
+        options.entry(primitiveRules(ev, fn))
+    end
     exec(ev, fn.body)
     if builder.reachable(b) then
         builder.ret(b, result ~= "nil" and materialize(ev, K(zero(result))) or nil)
     end
     builder.finish(b)
+    if options.finish then
+        options.finish(g)
+    end
     local stats = builder.stats(b)
     stats.spent, stats.exhausted = ev.spend.work, ev.spend.exhausted
 
