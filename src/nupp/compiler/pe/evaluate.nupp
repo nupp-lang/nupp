@@ -16,23 +16,26 @@ and its presence. Everything else is one. Branching on an unknown condition
 knows the condition in each arm, so a loop's nil test makes its counter
 present in the body.
 
-The fixed rules that a policy layer will own instead (`bounded-specialization`)
-are marked `Policy:`. Today they are: a loop runs at evaluation time only when
-everything it reads is known, and otherwise stays a loop; a call is inlined
-unless its callee is already being evaluated, when it is a residual call to the
-callee's generic version.
+How far evaluation goes is `policy`'s to decide, within its budgets: whether a
+loop runs now, is unrolled or stays a loop, and whether a call is inlined or
+called. Specializations are kept in a `cache` when the caller passes one.
+
+Every point where the runtime's budget would charge (runtime contracts 5.2b),
+each call and each taken back edge, is a builder safepoint carrying the frames
+visible there, so a loop run now, an unrolled iteration and an inlined call
+keep their logical charge, poll and finalizer service where the original
+would have had them. The charges evaluation spends instead of the residual
+code are recorded on the safepoint where it spent them, each with its state.
 ]]
 module nupp.compiler.pe.evaluate
 
 local builder = require("nupp.compiler.pe.builder")
+local cache = require("nupp.compiler.pe.cache")
 local graph = require("nupp.compiler.vm.graph")
 local interpret = require("nupp.compiler.pe.interpret")
 local numeric = require("nupp.compiler.pe.numeric")
+local policy = require("nupp.compiler.pe.policy")
 const {type Module} = require("nupp.compiler.pe.coreform")
-
--- Policy: the iterations a loop with every input known runs at evaluation
--- time before the rest of it is left as a loop.
-const STATIC_ITERATIONS = 100000
 
 -- How a statement list stopped early in a loop run at evaluation time.
 const BREAK = 1
@@ -216,6 +219,61 @@ end
 local function tempSlot(ev: any, nullable: boolean, t: any): any
     local b = ev.b
     return {value = builder.temp(b), presence = nullable and builder.temp(b) or nil, type = t, kind = nil}
+end
+
+local SCALAR_KINDS: {[string]: boolean} = {int64 = true, float64 = true, boolean = true}
+
+-- The frames visible here, outermost first, as a stack map's layout: each
+-- frame's function and, for every core variable in scope, the builder
+-- variables of its value and presence. A value a nil write may leave unwritten
+-- is not read.
+local function frameLayout(ev: any): ({any}, {integer})
+    local frames: {any} = {}
+    local vars: {integer} = {}
+    for _, f in ipairs(ev.frames) do
+        local entry: any = {fn = f.fn.index, vars = {}}
+        for _, n in ipairs(f.scope) do
+            local slot = varSlot(ev, n)
+            local item: any = {}
+            if slot.presence ~= nil then
+                item.presence = slot.presence
+                vars[#vars + 1] = slot.presence
+            end
+            if SCALAR_KINDS[slot.kind or typeKind(slot.type) or "nil"] then
+                item.value = slot.value
+                vars[#vars + 1] = slot.value
+            end
+            entry.vars[n] = item
+        end
+        frames[#frames + 1] = entry
+    end
+
+    return frames, vars
+end
+
+-- A point where the runtime charges its budget: `kind` "call" or "backedge",
+-- `removed` when the residual code has no instruction there that would, and
+-- `charges` the charges evaluation spent there instead, each with the frames
+-- it saw past the visible ones. `callee`, for a residual call, is the frame
+-- the call makes: its function and the builder variables of its arguments.
+local function safepoint(ev: any, kind: string, removed: boolean, charges: {any}?, callee: any?): nil
+    if not builder.reachable(ev.b) then
+        return
+    end
+    local frames, vars = frameLayout(ev)
+    if callee ~= nil then
+        frames[#frames + 1] = callee.frame
+        for _, v in ipairs(callee.vars) do
+            vars[#vars + 1] = v
+        end
+    end
+    builder.safepoint(ev.b, {kind = kind, removed = removed, frames = frames, charges = charges}, vars)
+end
+
+-- Starts a frame's scope: the variables visible in it, in binding order.
+local function bindScope(ev: any, n: integer): nil
+    local scope = ev.frames[#ev.frames].scope
+    scope[#scope + 1] = n
 end
 
 -- What a known fact says a dynamic boolean is in the code being built.
@@ -703,9 +761,16 @@ local function residual(ev: any, node: any, fn: any, args: any): any
             source = {path = ev.options.path, module = ev.options.module, name = fn.name}
         }
     }
+    local frame: any = {fn = fn.index, vars = {}}
+    local held: {integer} = {}
     for i, kind in ipairs(kinds) do
         operands[i + 1] = lift(ev, node, args[i], kind)
+        local t = builder.temp(ev.b)
+        builder.write(ev.b, t, operands[i + 1])
+        frame.vars[fn.params[i]] = {value = t}
+        held[#held + 1] = t
     end
+    safepoint(ev, "call", false, nil, {frame = frame, vars = held})
     ev.calls[fn.name] = true
     local value = emit(ev, "NativeLeafCall", operands, result ~= "nil" and result or nil)
     if result == "nil" then
@@ -755,13 +820,18 @@ local function inline(ev: any, node: any, fn: any, args: any, decision: any?): a
             results[i] = tempSlot(ev, t == nil or nullableType(t), t)
         end
     end
-    local frame = {fn = fn, exit = builder.label(b), results = results, loops = {}, decision = decision}
+    local frame = {fn = fn, exit = builder.label(b), results = results, loops = {}, decision = decision, scope = {}}
     builder.enterFrame(b, {name = fn.name, index = fn.index})
     for i, n in ipairs(fn.params) do
         write(ev, node, varSlot(ev, n), args[i] or K(nil))
     end
     ev.inlining[fn.index] = (ev.inlining[fn.index] or 0) + 1
     ev.frames[#ev.frames + 1] = frame
+    for _, n in ipairs(fn.params) do
+        bindScope(ev, n)
+    end
+    -- The call still charges where it would have (Decision 6).
+    safepoint(ev, "call", true)
     exec(ev, fn.body)
     if decision ~= nil and builder.reachable(b) then
         builder.jump(b, decision.no)
@@ -788,6 +858,63 @@ local function inline(ev: any, node: any, fn: any, args: any, decision: any?): a
     return out
 end
 
+-- The frames all-known interpretation is running, each with every variable
+-- it has written, as a safepoint's charge records them.
+local function interpretedFrames(stack: {any}): {any}
+    local out: {any} = {}
+    for i, f in ipairs(stack) do
+        local vars: any = {}
+        for n, v in pairs(f.values) do
+            -- A function or table the frame holds is not visible state a
+            -- scalar graph keeps.
+            if numeric.kind(v) ~= "host" then
+                vars[n] = {known = true, v = v}
+            end
+        end
+        out[i] = {fn = f.fn.index, vars = vars}
+    end
+
+    return out
+end
+
+-- Interprets `fn` on known `args` within the work budget, recording in
+-- `charges` each charge the interpretation spends with the frames it held.
+-- Answers true and the results, or false when the budget ran out first.
+local function interpretWithin(ev: any, fn: any, args: any, charges: {any}): (boolean, any)
+    local state = ev.state
+    local depth = #ev.frames
+    state.stack = {}
+    state.charge = function(kind: string, node: any): nil
+        policy.enter(ev.spend, depth + #state.stack, node)
+        if not policy.spend(ev.spend, 1, node) then
+            error(policy.EXHAUSTED, 0)
+        end
+        charges[#charges + 1] = {kind = kind, frames = interpretedFrames(state.stack)}
+    end
+    local ok, results = pcall(interpret.apply, state, fn, args)
+    state.charge = nil
+    state.stack = {}
+    if ok then
+        return true, results
+    elseif policy.exhausted(results) then
+        return false, nil
+    elseif policy.diagnostic(results) then
+        error(results, 0)
+    end
+
+    return refuse(ev, fn, "call that raises (" .. tostring(results) .. ")")
+end
+
+local function bodySize(ev: any, fn: any): integer
+    local n = ev.sizes[fn]
+    if n == nil then
+        n = policy.size(fn.body)
+        ev.sizes[fn] = n
+    end
+
+    return n
+end
+
 -- A call's results, or nil when `decision` is given and the call was
 -- inlined as a branch's test.
 local function call(ev: any, e: any, decision: any?): any
@@ -811,19 +938,27 @@ local function call(ev: any, e: any, decision: any?): any
         return refuse(ev, e, "call of a library function on unknown arguments")
     end
     builder.position(ev.b, e.line or 0, e.col or 0)
-    if allKnown(args) then
-        -- Every input known: the call is interpreted.
-        local ok, results = pcall(interpret.apply, ev.state, fn, values(args))
-        if not ok then
-            refuse(ev, e, "call that raises (" .. tostring(results) .. ")")
+    if allKnown(args) and policy.working(ev.spend) then
+        -- Every input known: the call is interpreted, within the work
+        -- budget; past it the call is evaluated as if its arguments were not.
+        local charges: {any} = {}
+        local ok, results = interpretWithin(ev, fn, values(args), charges)
+        if ok then
+            safepoint(ev, "call", true, charges)
+            return knownList(results)
         end
-        return knownList(results)
     end
-    -- Policy: inline a callee that does not branch, unless it is already
-    -- being evaluated; call one that branches, as `functiongraph` does, when
-    -- its signature lets a leaf call it. `bounded-specialization` replaces
-    -- this with budgets.
-    if (ev.inlining[fn.index] or 0) > 0 or branches(fn) and leafCallable(ev, fn) then
+    builder.position(ev.b, e.line or 0, e.col or 0)
+    policy.emitted(ev.spend, builder.emitted(ev.b))
+    local how = policy.call(ev.spend, {
+        open = (ev.inlining[fn.index] or 0) > 0,
+        callable = leafCallable(ev, fn),
+        branches = branches(fn),
+        test = decision ~= nil and resultCount(fn) <= 1,
+        size = bodySize(ev, fn),
+        depth = #ev.frames - 1
+    })
+    if how == "call" then
         return residual(ev, e, fn, args)
     end
     if decision ~= nil and resultCount(fn) > 1 then
@@ -1253,11 +1388,14 @@ local function leadingTest(ev: any, s: any): any
     return nil
 end
 
+-- Runs a loop whose every input is known at evaluation time, each taken back
+-- edge spending work and leaving its safepoint. Answers whether it finished;
+-- where the budget runs out first the rest of it is left a loop.
 local function runStatic(ev: any, s: any): boolean
     local loops = frame(ev).loops
     loops[#loops + 1] = {static = true}
     local finished = false
-    for _ = 1, STATIC_ITERATIONS do
+    while true do
         exec(ev, s.body)
         if ev.signal == BREAK or not builder.reachable(ev.b) then
             finished = true
@@ -1270,6 +1408,10 @@ local function runStatic(ev: any, s: any): boolean
             break
         end
         ev.signal = nil
+        safepoint(ev, "backedge", true)
+        if not policy.spend(ev.spend, 1, s) then
+            break
+        end
     end
     ev.signal = nil
     loops[#loops] = nil
@@ -1277,11 +1419,83 @@ local function runStatic(ev: any, s: any): boolean
     return finished
 end
 
+-- Whether a loop test computes now: only variables, constants and operators,
+-- every variable known.
+local function decidedNow(ev: any, e: any): boolean
+    local kind = e.kind
+    if kind == "const" then
+        return true
+    elseif kind == "var" then
+        return ev.m.vars[e.var].owner ~= nil and isKnown(read(ev, varSlot(ev, e.var)))
+    elseif kind == "unop" then
+        return decidedNow(ev, e.operand)
+    elseif kind == "binop" then
+        return decidedNow(ev, e.lhs) and decidedNow(ev, e.rhs)
+    end
+
+    return false
+end
+
+-- Unrolls a loop whose test computes now and whose body emits code, an
+-- iteration at a time while the policy allows. Each unrolled back edge keeps
+-- its safepoint. A `break` or `continue` an unknown condition takes goes to
+-- the loop's exit or the iteration's end, so nothing is rolled back. Answers
+-- whether the loop finished, and the label its exits meet at.
+local function unroll(ev: any, s: any): (boolean, any)
+    local b = ev.b
+    local leading = leadingTest(ev, s)
+    local exit = builder.label(b)
+    if leading == nil or ev.spend.profile.unroll == 0 then
+        return false, exit
+    end
+    local loops = frame(ev).loops
+    local top: any = {unrolled = true, exit = exit, next = nil}
+    loops[#loops + 1] = top
+    local finished = false
+    local iterations: integer = 0
+    local first: integer = builder.emitted(b)
+    while true do
+        policy.emitted(ev.spend, builder.emitted(b))
+        if not decidedNow(ev, leading.node.test)
+            or not policy.unroll(ev.spend, iterations, builder.emitted(b) - first)
+        then
+            break
+        end
+        local c = truth(ev, leading.node, eval(ev, leading.node.test))
+        if c.value ~= leading.stay then
+            finished = true
+            break
+        end
+        top.next = builder.label(b)
+        local mark = #ev.undo
+        exec(ev, s.body, 2)
+        builder.jump(b, top.next)
+        builder.place(b, top.next)
+        forget(ev, mark)
+        if builder.reachable(b) then
+            exec(ev, s.step)
+        end
+        if not builder.reachable(b) then
+            finished = true
+            break
+        end
+        safepoint(ev, "backedge", true)
+        iterations = iterations + 1
+    end
+    loops[#loops] = nil
+
+    return finished, exit
+end
+
 local function loop(ev: any, s: any): nil
     local b = ev.b
-    -- Policy: a loop runs now only when everything it reads is known; one
-    -- that would emit code stays a loop rather than unrolling.
-    if static(ev, s) and runStatic(ev, s) then
+    if policy.working(ev.spend) and static(ev, s) and runStatic(ev, s) then
+        return
+    end
+    local unrolled, exit = unroll(ev, s)
+    if unrolled then
+        builder.jump(b, exit)
+        builder.place(b, exit)
         return
     end
     local lp = builder.loop(b, loopWrites(ev, s))
@@ -1312,9 +1526,12 @@ local function loop(ev: any, s: any): nil
         builder.continuing(b, lp)
         exec(ev, s.step)
     end
+    safepoint(ev, "backedge", false)
     forget(ev, mark)
     builder.endLoop(b, lp)
     loops[#loops] = nil
+    builder.jump(b, exit)
+    builder.place(b, exit)
 end
 
 local function returnFrom(ev: any, s: any): nil
@@ -1453,6 +1670,8 @@ local function leave(ev: any, s: any, signal: integer): nil
         refuse(ev, s, s.kind .. " outside a loop")
     elseif top.static then
         ev.signal = signal
+    elseif top.unrolled then
+        builder.jump(ev.b, signal == BREAK and top.exit or top.next)
     elseif signal == BREAK then
         builder.breakLoop(ev.b, top.lp)
     else
@@ -1462,9 +1681,11 @@ end
 
 exec = function(ev: any, stats: {any}, start: integer?): nil
     local b = ev.b
+    local scope = frame(ev).scope
+    local mark = #scope
     for i = start or 1, #stats do
         if ev.signal ~= nil or not builder.reachable(b) then
-            return
+            break
         end
         local s = stats[i]
         if s.line then
@@ -1475,6 +1696,7 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             local values = evalList(ev, s.values)
             for j, n in ipairs(s.vars) do
                 write(ev, s, varSlot(ev, n), values[j] or K(nil))
+                scope[#scope + 1] = n
             end
         elseif kind == "set" then
             write(ev, s, varSlot(ev, s.var), eval(ev, s.value))
@@ -1494,6 +1716,9 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             refuse(ev, s, "statement " .. tostring(kind))
         end
     end
+    for i = #scope, mark + 1, -1 do
+        scope[i] = nil
+    end
 end
 
 local function zero(kind: string): any
@@ -1506,46 +1731,60 @@ local function zero(kind: string): any
     return 0
 end
 
---- The graph of module `m`'s function `name` with the parameters `known`
---- names (`{[index] = value}`) fixed, the others its graph's parameters in
---- order. `options` names the module and path residual calls declare.
---- Answers `{graph, calls, stats}`, where `calls` holds the names of the
---- functions it calls residually, or `{values}` when every parameter is known
---- and the call is interpreted. Raises on a construct outside the scalar
---- semantics.
-export function specialize(m: Module, name: string, known: {[integer]: any}?, options: any?): any
-    local fn = m.byName[name]
-    if fn == nil then
-        error("evaluate: no function " .. name, 0)
-    end
-    known = known or {}
-    local ev: any = {m = m, root = fn, options = options or {}, offset = #m.vars, calls = {}}
+-- The evaluation of one specialization, without the cache.
+local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: any, p: any): any
+    local ev: any = {m = m, root = fn, options = options, offset = #m.vars, calls = {}, sizes = {}}
+    ev.spend = policy.start(p)
     ev.facts = survey(m)
     ev.state = interpret.instance(m)
     ev.functions = {}
     for _, f in ipairs(m.functions) do
         ev.functions[ev.state.globals[f.var]] = f
     end
-    local kinds, result = signatureKinds(ev, fn, fn, known)
-    local dynamic: {string} = {}
     local everything = true
-    for i, kind in ipairs(kinds) do
+    for i = 1, #fn.params do
         if known[i] == nil then
-            dynamic[#dynamic + 1] = kind
             everything = false
         end
     end
+    if not p.fallback and not everything then
+        error("evaluate: the " .. p.name .. " profile needs every argument of " .. fn.name .. " known", 0)
+    end
     if everything then
+        -- Every input known: the call is interpreted, within the budget. An
+        -- explicit `comptime` reports running out; the other profiles build
+        -- the residual graph instead.
         local args: any = {n = #fn.params}
         for i = 1, #fn.params do
             args[i] = known[i]
         end
-        return {values = interpret.apply(ev.state, fn, args)}
+        ev.frames = {}
+        local ok, done, results = pcall(interpretWithin, ev, fn, args, {})
+        if not ok then
+            local d = policy.diagnostic(done)
+            if d ~= nil then
+                return {diagnostics = {d}}
+            end
+            error(done, 0)
+        elseif done then
+            return {values = results}
+        end
+    end
+    -- Past the budget with every argument known, the residual graph still
+    -- takes them all, since a leaf has at least one parameter; it folds
+    -- them in and reads none.
+    local kinds, result = signatureKinds(ev, fn, fn, not everything and known or nil)
+    local dynamic: {string} = {}
+    for i, kind in ipairs(kinds) do
+        if known[i] == nil or everything then
+            dynamic[#dynamic + 1] = kind
+        end
     end
     local g = graph.newNative(dynamic, result, "leaf")
     ev.g, ev.result = g, result
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
-    ev.loopFacts, ev.bodies, ev.inlining, ev.frames = {}, {}, {[fn.index] = 1}, {{fn = fn, loops = {}}}
+    ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
+    ev.frames = {{fn = fn, loops = {}, scope = {}}}
     local b = builder.new(g, {
         kindOf = function(x: any): string
             return numeric.kind(x.value)
@@ -1563,20 +1802,60 @@ export function specialize(m: Module, name: string, known: {[integer]: any}?, op
     end
     local param = 0
     for i, n in ipairs(fn.params) do
-        if known[i] == nil then
+        if known[i] == nil or everything then
             param = param + 1
+        end
+        if known[i] == nil then
             write(ev, fn, varSlot(ev, n), param)
         else
             write(ev, fn, varSlot(ev, n), K(known[i]))
         end
+        bindScope(ev, n)
     end
     exec(ev, fn.body)
     if builder.reachable(b) then
         builder.ret(b, result ~= "nil" and materialize(ev, K(zero(result))) or nil)
     end
     builder.finish(b)
+    local stats = builder.stats(b)
+    stats.spent, stats.exhausted = ev.spend.work, ev.spend.exhausted
 
-    return {graph = g, calls = ev.calls, stats = builder.stats(b)}
+    return {graph = g, calls = ev.calls, stats = stats, fallback = everything or nil}
+end
+
+--- The graph of module `m`'s function `name` with the parameters `known` names
+--- (`{[index] = value}`) fixed, the others its graph's parameters in order. `options`
+--- names the module and path residual calls declare, the `profile` ("build", the
+--- default, "jit" or "comptime"), `limits` replacing its budgets, and a `cache` from
+--- `cache.new` that results are reused from. Answers `{graph, calls, stats}`, where
+--- `calls` holds the names of the functions it calls residually and the graph's
+--- `safepoints` are where the runtime's budget charges; `{values}` when every parameter
+--- is known and the call is interpreted, or the graph taking every argument with
+--- `fallback` set when that ran out of budget; or `{diagnostics}` when the comptime
+--- profile runs out of a budget. Raises on a construct outside the scalar semantics.
+export function specialize(m: Module, name: string, known: {[integer]: any}?, options: any?): any
+    local fn = m.byName[name]
+    if fn == nil then
+        error("evaluate: no function " .. name, 0)
+    end
+    known = known or {}
+    options = options or {}
+    local p = policy.profile(options.profile, options.limits)
+    local c = options.cache
+    local k: string? = nil
+    if c ~= nil then
+        k = cache.key(c, m, fn, known, p.name, options)
+        local hit = cache.lookup(c, k as string)
+        if hit ~= nil then
+            return hit
+        end
+    end
+    local out = evaluate(m, fn, known, options, p)
+    if c ~= nil and out.diagnostics == nil then
+        cache.store(c, k as string, out, #cache.encode(out.graph or out.values))
+    end
+
+    return out
 end
 
 --- The generic graph of function `name` and of every function it calls

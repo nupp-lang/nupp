@@ -6,6 +6,11 @@ with no graph and no policy.
 Values are the host's own. A core function becomes a host function when it is
 read, so calls through variables, members and builtins all call alike; a free
 name reads the host's global of that name.
+
+Interpretation charges what the runtime's budget charges (runtime contracts
+5.2b): each call, once its frame holds its arguments, and each taken back edge,
+after a loop's step. A state's `charge(kind, node)`, when set, is told of
+each, with `stack` holding the frames running; it may raise to stop.
 ]]
 module nupp.compiler.pe.interpret
 
@@ -148,6 +153,7 @@ local function write(f: any, n: integer, value: any): nil
 end
 
 local function loop(f: any, s: any): integer
+    local charge = f.state.charge
     while true do
         local signal = exec(f, s.body)
         if signal == RETURN or signal == BREAK then
@@ -156,6 +162,9 @@ local function loop(f: any, s: any): integer
         signal = exec(f, s.step)
         if signal == RETURN or signal == BREAK then
             return signal == RETURN and RETURN or NORMAL
+        end
+        if charge ~= nil then
+            charge("backedge", s)
         end
     end
 end
@@ -202,10 +211,19 @@ end
 
 local function invoke(state: any, fn: any, args: any): any
     local f = frame(state)
+    f.fn = fn
     for i, n in ipairs(fn.params) do
         f.values[n] = args[i]
     end
-    if exec(f, fn.body) == RETURN then
+    local stack = state.stack
+    stack[#stack + 1] = f
+    local charge = state.charge
+    if charge ~= nil then
+        charge("call", fn)
+    end
+    local signal = exec(f, fn.body)
+    stack[#stack] = nil
+    if signal == RETURN then
         return f.results
     end
 
@@ -215,7 +233,7 @@ end
 -- The module's bindings: each function as a host function, and each record's
 -- metatable, whose members are its methods.
 local function instantiate(m: Module): any
-    local state: any = {module = m, globals = {}, metatables = {}}
+    local state: any = {module = m, globals = {}, metatables = {}, stack = {}, charge = nil}
     for _, fn in ipairs(m.functions) do
         state.globals[fn.var] = function(...: any): ...any
             local results = invoke(state, fn, pack(...))
@@ -235,13 +253,14 @@ local function instantiate(m: Module): any
 end
 
 --- Runs function `name` of module `m` on `args` and answers its results, packed
---- with their count in `n`.
-export function run(m: Module, name: string, args: {any}): any
+--- with their count in `n`. `charge`, when given, is the state's charge hook.
+export function run(m: Module, name: string, args: {any}, charge: any?): any
     local fn = m.byName[name]
     if fn == nil then
         error("interpret: no function " .. name)
     end
     local state = instantiate(m)
+    state.charge = charge
     local argc = (args as any).n or #args
 
     return invoke(state, fn, table.pack(table.unpack(args, 1, argc)))
