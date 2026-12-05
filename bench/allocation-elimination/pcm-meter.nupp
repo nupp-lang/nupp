@@ -1,0 +1,63 @@
+module nupp.bench.pcmmeter
+
+-- A block of 4096 interleaved stereo PCM16 frames. The meter decodes each
+-- frame, then computes channel energy and counts samples at the rails.
+local FRAMES = 4096
+local MODULUS = 1000000007
+local byte, char = string.byte, string.char
+
+local record Frame
+    left: integer
+    right: integer
+end
+
+local function input(): string
+    local chunks: {string} = {}
+    for i = 1, FRAMES do
+        local left = (i * 257) % 65536
+        local right = (i * 509 + 8192) % 65536
+        if i % 257 == 0 then
+            left = 32767
+        end
+        if i % 509 == 0 then
+            right = 32768
+        end
+        chunks[i] = char(left % 256, left // 256, right % 256, right // 256)
+    end
+
+    return table.concat(chunks)
+end
+
+local function meter(pcm: string): (integer, integer, integer)
+    local leftEnergy: integer = 0
+    local rightEnergy: integer = 0
+    local clips: integer = 0
+    for offset = 1, #pcm, 4 do
+        local l0, l1, r0, r1 = byte(pcm, offset, offset + 3)
+        local frame = Frame(
+            left = ((((l0 as integer) + (l1 as integer) * 256 + 32768) % 65536) - 32768) as integer,
+            right = ((((r0 as integer) + (r1 as integer) * 256 + 32768) % 65536) - 32768) as integer
+        )
+        local left, right = frame.left, frame.right
+        leftEnergy = (leftEnergy + left * left) as integer
+        rightEnergy = (rightEnergy + right * right) as integer
+        if left == -32768 or left == 32767 then
+            clips = clips + 1
+        end
+        if right == -32768 or right == 32767 then
+            clips = clips + 1
+        end
+    end
+
+    return leftEnergy, rightEnergy, clips
+end
+
+local pcm = input()
+local blocks = assert(tonumber(os.getenv("NUPP_PCM_BLOCKS") or "128")) as integer
+local checksum: integer = 0
+for _ = 1, blocks do
+    local left, right, clips = meter(pcm)
+    checksum = ((checksum + left + right * 3 + clips * 17) % MODULUS) as integer
+end
+
+export const result = checksum
