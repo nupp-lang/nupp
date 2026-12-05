@@ -261,7 +261,9 @@ on `PATH` or uses the executable named by `CBMC`. See
   under emulation (x86-64 on ARM, for one) is checked against CI before the
   code is changed for it.
 - `./bin/nupp fixpoint` verifies that the compiler image rebuilds itself
-  byte-identically, starting from the pinned stage-zero image.
+  byte-identically, starting from the pinned stage-zero image. CI runs it
+  on trunk pushes, nightly and on dispatch, not for pull requests or task
+  branches, so run it locally before pushing a change to compiler sources.
 - What CI runs for a change is decided by `.github/scripts/classify-changes.lua`
   from the paths it touches, and `required-ci` is the single status that
   summarizes the run. A path no rule classifies selects the general jobs.

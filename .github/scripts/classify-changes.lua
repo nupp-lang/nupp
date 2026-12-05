@@ -461,6 +461,19 @@ function classifier.withoutMacos(selection)
     return selection
 end
 
+--- A pull request or a push to a task branch leaves the fixpoint out: it is
+--- the longest Linux job, and a change to the compiler's sources is held to it
+--- locally before it is pushed (AGENTS.md). Trunk pushes, the nightly run and
+--- a dispatch keep it whenever the change selects it.
+function classifier.withoutFixpoint(selection)
+    if selection.jobs.fixpoint then
+        selection.jobs.fixpoint = nil
+        selection.reasons.fixpoint = "the fixpoint runs on trunk pushes, nightly and dispatch"
+    end
+
+    return selection
+end
+
 --- The selection as one JSON object, hand-encoded because this runs before any
 --- rock tree exists. Only booleans and short identifier-shaped strings are
 --- emitted, so the escaping this omits cannot arise.
@@ -506,6 +519,9 @@ if invokedDirectly then
     end
     if os.getenv("NUPP_CI_NO_MACOS") == "true" then
         classifier.withoutMacos(selection)
+    end
+    if os.getenv("NUPP_CI_NO_FIXPOINT") == "true" then
+        classifier.withoutFixpoint(selection)
     end
     io.stdout:write(classifier.encode(selection), "\n")
     for _, name in ipairs(classifier.jobs) do

@@ -153,6 +153,33 @@ function M.thePartialEvaluatorOnlyMatrixIsOneLinuxLeg()
     )
 end
 
+-- The fixpoint is the longest Linux job, so a pull request or a push to a task
+-- branch leaves it out; trunk pushes, the nightly run and a dispatch keep it.
+function M.branchRunsLeaveTheFixpointToTheTrunk()
+    local branch = classifier().withoutFixpoint(classifier().classify({"src/nupp/compiler/check/callexpr.nupp"}))
+    test(not branch.jobs.fixpoint, "a pull request or task branch leaves the fixpoint out")
+    test.eq(branch.reasons.fixpoint, "the fixpoint runs on trunk pushes, nightly and dispatch")
+    for _, name in ipairs({"fast-checks", "linux-integration", "windows-integration", "gpu-linux"}) do
+        test(branch.jobs[name], name .. " should stay")
+    end
+    test(not classifier().encode(branch):find('"fixpoint":true', 1, true), "required-ci reads the dropped fixpoint")
+
+    local trunk = classifier().classify({"src/nupp/compiler/check/callexpr.nupp"})
+    test(trunk.jobs.fixpoint, "a trunk push keeps the fixpoint")
+
+    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
+    local workflow = file:read("*a")
+    file:close()
+    local expression = workflow:match("NUPP_CI_NO_FIXPOINT: >%-\n(.-)\n%s*run:")
+    test(expression, "the classify step sets NUPP_CI_NO_FIXPOINT")
+    test(expression:find("github.event_name == 'pull_request'", 1, true), "pull requests leave it out")
+    for _, trunkName in ipairs({"'main'", "'core-dev'", "github.event.repository.default_branch"}) do
+        test(expression:find("github.ref_name != " .. trunkName, 1, true), "a trunk push keeps it: " .. trunkName)
+    end
+    test(not expression:find("schedule", 1, true), "the nightly run keeps it")
+    test(not expression:find("workflow_dispatch", 1, true), "a dispatch keeps it")
+end
+
 function M.linuxOnlyDropsEveryNonLinuxJob()
     local selection = classifier().linuxOnly(classifier().classify({"src/nupp/compiler/check/callexpr.nupp"}))
     for _, name in ipairs({"macos-integration", "windows-integration", "gpu-windows"}) do
