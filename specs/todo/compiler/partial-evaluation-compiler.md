@@ -59,6 +59,17 @@ construction and policy in one walker, copies environments at every branch,
 inlines through prefixed hidden variables, and rolls back speculative
 emission. The architecture below replaces each of those.
 
+Three parts of the spike carry over. Its differential harness,
+`compare.nupp`, lowers checked source through both `functiongraph` and the
+evaluator, verifies both graphs, runs them and compares them with
+interpretation: it is the migration gate below, already working. Its two
+fixtures and their recorded sizes and instruction counts are the starting
+corpus and baseline for the scalar semantics. Its evaluation rules are
+correct and the new layers reproduce them: compute when every input is
+known and emit otherwise; inline, but emit a residual call to the generic
+version on recursion with unknown arguments; and read function parameters
+directly rather than threading them through block parameters.
+
 ### Architecture
 
 Five layers. Each knows nothing about the ones beside it.
@@ -243,6 +254,7 @@ leaves both halves working.
 - [ ] `pe-scalar-semantics` Evaluate scalar core constructs
   - Integers, floats and booleans fold with the runtime contracts' exact numeric rules, including wrapping, signed zero and mixed comparisons.
   - Locals, branches, loops, calls and recursion produce graphs no larger than `functiongraph`'s on the scalar corpus, and agree with interpretation and with `functiongraph`.
+  - The corpus includes the spike's fixtures, run through its differential harness, and no function's graph is larger or runs more instructions than the spike recorded.
 - [ ] `bounded-specialization` Add the policy layer and specialization cache
   - Unrolling, inlining and specialization stay within deterministic code and work budgets. Build-time compilation and the JIT fall back to residual code when a budget is exhausted; the all-known profile for explicit `comptime` reports `NUPP2412` instead.
   - Cache keys include body and dependency identity and compare known values by kind and exact bits. A warm-cache test specializing `1.0 / x` on `+0.0` and `-0.0` in both orders gets both infinities right.
