@@ -143,15 +143,17 @@ build_catalog() {
 
     # Older seeds emit the same facts with unordered table keys. Serialize
     # them with the compiler this stage built so every stage publishes the
-    # same bytes for the same facts.
+    # same bytes for the same facts. The compiler also checks whether these
+    # facts meet its contract before the launcher can install the stage.
     facts="$output/catalog-facts"
+    rm -f "$output/.catalog-facts-incompatible"
     if [ -f "$facts" ]; then
         runtime="$output/runtime"
         [ ! -f "$runtime.exe" ] || runtime="$runtime.exe"
         compiler="$output/compiler.bundle"
         NUPP_CORE_RUNTIME="$runtime" NUPP_CORE_COMPILER="$compiler" \
             "$runtime" "$compiler" /dev/null /dev/null run \
-            "$ROOT/scripts/order-core-facts.lua" "$facts" "$facts.ordered"
+            "$ROOT/scripts/order-core-facts.lua" "$facts" "$facts.ordered" "$output/.catalog-facts-incompatible"
         mv -f "$facts.ordered" "$facts"
     fi
 }

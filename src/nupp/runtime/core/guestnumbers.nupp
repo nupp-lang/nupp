@@ -21,6 +21,7 @@ const guestvalues = require("nupp.runtime.core.guestvalues")
 const librarycalls = require("nupp.runtime.core.librarycalls")
 const bitlibrary = require("nupp.runtime.core.bitlibrary")
 const scalarkinds = require("nupp.runtime.core.scalarkinds")
+const recipe = require("nupp.runtime.core.integerrecipe")
 const corestorage = require("nupp.runtime.core.corestorage")
 
 -- Lua's unary minus of a number: integers wrap, floats change sign.
@@ -675,6 +676,78 @@ local function shiftleft(x: uint64, n: int64): uint64
     return x >> native.word(0 - n)
 end
 
+local function shiftRightArithmetic(x: uint64, amount: uint64): uint64
+    local count = amount & 63ULL
+    local result = x >> count
+    if count ~= 0ULL and x & 0x8000000000000000ULL ~= 0ULL then
+        result = result | (0xffffffffffffffffULL << (64ULL - count))
+    end
+
+    return result
+end
+
+-- Two admitted operators share raw temporaries. Returning nil sends the
+-- caller to the ordinary path, including the original fault or metamethod.
+local function exactOperand(op: uint64, b: uint64): boolean
+    return op >= recipe.ADD and op <= recipe.SAR and (b ~= 0ULL or op < recipe.MOD or op > recipe.UDIV)
+end
+
+local function exactOperation(op: uint64, a: uint64, b: uint64): uint64
+    if op <= recipe.MOD then
+        return ints.arithmetic(op - recipe.ADD, a, b)
+    elseif op == recipe.UMOD then
+        return a % b
+    elseif op == recipe.UDIV then
+        return a // b
+    elseif op == recipe.DIV then
+        if b == 0xffffffffffffffffULL then
+            return 0ULL - a
+        end
+        return native.word(native.index(a) // native.index(b))
+    elseif op == recipe.BAND then
+        return a & b
+    elseif op == recipe.BOR then
+        return a | b
+    elseif op == recipe.BXOR then
+        return a ~ b
+    elseif op == recipe.SHL then
+        return shiftleft(a, native.index(b))
+    elseif op == recipe.SHR then
+        return shiftleft(a, 0 - native.index(b))
+    end
+
+    return shiftRightArithmetic(a, b)
+end
+
+export function exactIntegerChain(ctx: voidptr, code: uint64, a: uint64, b: uint64, c: uint64): uint64
+    if not ints.isInteger(code) or not ints.isInteger(a) or not ints.isInteger(b) or not ints.isInteger(c) then
+        return values.NIL
+    end
+    local encoded = ints.bitsOf(code)
+    if encoded >= recipe.RIGHT * 2ULL then
+        return values.NIL
+    end
+    local inner = encoded & recipe.OP_MASK
+    local outer = encoded >> recipe.OP_SHIFT & recipe.OP_MASK
+    local x, y, z = ints.bitsOf(a), ints.bitsOf(b), ints.bitsOf(c)
+    if encoded & recipe.RIGHT ~= 0ULL then
+        if not exactOperand(inner, z) then
+            return values.NIL
+        end
+        y = exactOperation(inner, y, z)
+    else
+        if not exactOperand(inner, y) then
+            return values.NIL
+        end
+        x, y = exactOperation(inner, x, y), z
+    end
+    if not exactOperand(outer, y) then
+        return values.NIL
+    end
+
+    return guestscope.integer(ctx, exactOperation(outer, x, y))
+end
+
 -- The operation `id` makes of `a` and `b` (`b` unused for `~a`).
 export function bitcall(ctx: voidptr, id: uint64, a: uint64, b: uint64): uint64
     -- `~a` is Lua's operation on a and a.
@@ -704,11 +777,7 @@ export function bitcall(ctx: voidptr, id: uint64, a: uint64, b: uint64): uint64
     elseif id == bitlibrary.SHR then
         result = shiftleft(x, 0 - native.index(y))
     elseif id == librarycalls.SAR then
-        local count = y & 63ULL
-        result = x >> count
-        if count ~= 0ULL and x & 0x8000000000000000ULL ~= 0ULL then
-            result = result | (0xffffffffffffffffULL << (64ULL - count))
-        end
+        result = shiftRightArithmetic(x, y)
     else
         result = x ~ 0xffffffffffffffffULL
     end

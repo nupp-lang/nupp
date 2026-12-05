@@ -120,6 +120,12 @@ local subjectrows: {Subject} = {
         }
     },
     {
+        name = "exact integers",
+        range = false,
+        output = "exactintegerlibrary",
+        calls = {{name = "EXACT_INTEGER_CHAIN", id = 254, min = 4, max = 4}}
+    },
+    {
         -- Lua's bitwise operators on 64-bit integers: &, |, ~, <<, >> and
         -- unary ~.
         name = "bits",
