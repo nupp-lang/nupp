@@ -79,12 +79,32 @@ runs:
           find "$libraries" -type d -name '*.lock' -prune -exec rm -rf {} +
         fi
 
+    # The build job starts from the newest compiler it may restore, its own
+    # branch's or the base branch's (`.github/scripts/newest-cache.sh`): the
+    # restore keys alone take the branch's own, however old. The pieces come
+    # from the same run, so the builder it names finds the modules it made.
+    - id: newest
+      if: inputs.save == 'true' && steps.keys.outputs.mode != 'cold'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BASE_REF: ${{ github.base_ref || github.event.repository.default_branch }}
+        CORE_PREFIX: ${{ steps.keys.outputs.core-prefix }}
+        CORE_FAMILY: ${{ steps.keys.outputs.core-family }}
+      run: |
+        newest=$(bash .github/scripts/newest-cache.sh "$CORE_PREFIX" "$CORE_FAMILY" || true)
+        echo "corecli=$newest" >> "$GITHUB_OUTPUT"
+        if [ -n "$newest" ]; then
+          echo "Newest restorable compiler: $newest"
+        fi
+
     - id: corecli
       uses: actions/cache/restore@v4
       with:
         path: .nupp/core-cli
         key: ${{ steps.keys.outputs.corecli }}
         restore-keys: |
+          ${{ steps.newest.outputs.corecli }}
           ${{ steps.keys.outputs.mode != 'cold' && steps.keys.outputs.core-prefix || '' }}
           ${{ steps.keys.outputs.mode != 'cold' && steps.keys.outputs.core-family || '' }}
 
@@ -133,6 +153,7 @@ runs:
         path: .nupp-cache/compiler-build/pieces
         key: pieces-${{ steps.keys.outputs.corecli }}
         restore-keys: |
+          ${{ steps.corecli.outputs.cache-matched-key && format('pieces-{0}', steps.corecli.outputs.cache-matched-key) || '' }}
           pieces-${{ steps.keys.outputs.core-prefix }}
           pieces-${{ steps.keys.outputs.core-family }}
 
