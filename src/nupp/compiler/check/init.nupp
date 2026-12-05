@@ -753,7 +753,7 @@ end
 ----------------------------------------------------------------------------
 
 -- Definition-keyed sidecars keep inferred facts out of structural function types.
-local function finalizeCallGuarantees(c: state.Checker, queries: any)
+local function finalizeCallGuarantees(c: state.Checker, queries: any, constantCallables: {[string]: any}?)
     local published = {}
 
     local function localSummary(value)
@@ -763,10 +763,8 @@ local function finalizeCallGuarantees(c: state.Checker, queries: any)
         if value.kind == "funcbody" then
             return value.effectSummary, value.callableEffects, value.callableRelations
         elseif value.kind == "funcExpr" or value.kind == "shortfn" then
-            return value.body
-                and value.body.effectSummary, value.body
-                and value.body.callableEffects, value.body
-                and value.body.callableRelations
+            local body = value.kind == "shortfn" and value or value.body
+            return body and body.effectSummary, body and body.callableEffects, body and body.callableRelations
         elseif value.kind == "name" and value.token and queries then
             local known = queries.known(value.token)
             return known and known.summary
@@ -801,18 +799,24 @@ local function finalizeCallGuarantees(c: state.Checker, queries: any)
             return nil
         end
         local known = value.kind == "name" and queries and queries.known(value.token)
-        local body = known and known.body or value.kind == "funcbody" and value or value.body
+        local body = known and known.body
+            or (value.kind == "funcbody" or value.kind == "shortfn") and value
+            or value.body
 
         return body and body[family]
     end
 
-    local function publish(member, value)
+    local function publish(member, value, preciseOnly: boolean?)
         if value and value.unstableFact then
             return
         end
         local summary, callableEffects, callableRelations = localSummary(value)
         local source = not summary and imported(value) or nil
         if summary or source then
+            local effects = source and source.callableEffects or callableEffects
+            if preciseOnly and analysis.callEffectSummary(effects and effects.summary).top then
+                return
+            end
             local noAllocate, noRaise
             if source then
                 noAllocate, noRaise = source.noAllocate, source.noRaise
@@ -827,7 +831,7 @@ local function finalizeCallGuarantees(c: state.Checker, queries: any)
                 or ((c.result.moduleName or c.filename or "<module>") .. "." .. member),
                 noAllocate = noAllocate,
                 noRaise = noRaise,
-                callableEffects = source and source.callableEffects or callableEffects,
+                callableEffects = effects,
                 callableRelations = source and source.callableRelations or callableRelations,
                 representation = source and source.representation or localFact(value, "representation"),
                 viewBody = source and source.viewBody or localFact(value, "viewBody"),
@@ -839,6 +843,11 @@ local function finalizeCallGuarantees(c: state.Checker, queries: any)
 
     for member, value in pairs(c.moduleFieldValues or {}) do
         publish(member, value)
+    end
+    -- A constant's checked export type may promise more than an unfamiliar
+    -- implementation proves. A widened sidecar would hide that promise.
+    for member, value in pairs(constantCallables or {}) do
+        publish(member, value, true)
     end
     local returned = c.moduleReturnValue
     if returned and not cst.isToken(returned) and returned.kind == "tableExpr" then
@@ -2606,6 +2615,7 @@ function checkMod.check(
     -- assignment is conventionally the last statement and the exports come first.
     local moduleValueAssignment: any = nil
     local scannedModuleValue = false
+    local constantCallables: {[string]: any}? = nil
 
     local function exportAssignment(): any
         if not scannedModuleValue then
@@ -2789,7 +2799,7 @@ function checkMod.check(
                 c.comptimeFunctionDepth = c.comptimeFunctionDepth - 1
                 stat.comptimeFunction = true
             end
-            for _, nameTok in ipairs(stat.names or {}) do
+            for index, nameTok in ipairs(stat.names or {}) do
                 local entry = c.scope.vars[nameTok.text]
                 if helper then
                     c.comptimeFunctions[nameTok.text] = helper
@@ -2798,6 +2808,13 @@ function checkMod.check(
                         entry.definition.comptimeFunction = true
                         entry.definition.comptimeOnly = true
                     end
+                end
+                local callable = not helper and entry and entry.t and entry.t.tag == "func"
+                local value = callable and stat.exprs and stat.exprs[index] or nil
+                if value then
+                    local initializers = constantCallables or {}
+                    initializers[nameTok.text] = value
+                    constantCallables = initializers
                 end
                 exportValue(nameTok, entry and entry.t, entry and entry.definition, nil, true, not helper)
                 c.privateExport.exported(nameTok, "values")
@@ -3640,7 +3657,7 @@ function checkMod.check(
     -- `@nosuspend` guarantee of an inline method. Nominal callable slots receive that
     -- guarantee only after effect analysis, so close deferred terminal bounds here.
     own.finalizeCleanupBounds()
-    finalizeCallGuarantees(c, effectQueries)
+    finalizeCallGuarantees(c, effectQueries, constantCallables)
     finalizeBoundary(c)
     c.privateExport.sweep()
     c.nativeOnly.sweep(result.root)

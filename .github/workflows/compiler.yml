@@ -462,7 +462,10 @@ jobs:
     runs-on: ubuntu-24.04-arm
     # A cold start lowers the compiler twice from the pinned stage zero.
     # An empty native-core cache builds the compiler twice from the seed.
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 23 || 240 }}
+    # 45 rather than 23 while cold builds run serially: since fe6d9b54e the
+    # parallel build workers fail on a tagged-graph type test and fall back.
+    # Return it to 23 once that is fixed.
+    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 45 || 240 }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5

@@ -920,6 +920,82 @@ return use
     assert(interfaceimage.decode(image) == nil, "lossy older interface schema was accepted")
 end
 
+function M.inferredRetentionSurvivesWorkerInterfacesAndImportCalls()
+    local parser = require("nupp.compiler.syntax.parser")
+    local check = require("helpers.fragment")
+    local escape = require("nupp.compiler.escapeeffects")
+    local protocol = require("nupp.tools.build.parallelcheckprotocol")
+    local env = require("nupp.compiler.project.env").new(HERE .. "/..", {cache = false, memoryOnly = true})
+
+    local function checked(name, source)
+        local filename = "/project/" .. name .. ".nupp"
+        local parsed = parser.parse(source, filename)
+        testAssert.eq(#parsed.errors, 0, "syntax errors")
+        local diagnostics, moduleType, exports = check.check(parsed, filename, env, {moduleName = name})
+        for _, diagnostic in ipairs(diagnostics) do
+            assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        end
+
+        return {interface = {type = moduleType}, exports = exports, path = filename}
+    end
+
+    local producer = checked(
+        "producer",
+        [[
+module producer
+local type Cell = {n: integer}
+local stored: Cell = {n = 7}
+export const identity = |value: Cell| -> value
+export function pair(value: Cell): (Cell, Cell)
+    return {n = value.n}, stored
+end
+export const forward: @nosuspend function(@nosuspend function(): nil): nil = function(
+    step: @nosuspend function(): nil
+): nil
+    @nosuspend do
+        step()
+    end
+end
+]]
+    )
+    local image = assert(encode({producer = producer}))
+    local restored = assert(interfaceimage.decode(assert(protocol.decode(protocol.encode(image))))).producer
+    local exported = restored.exports.callGuarantees.pair.callableEffects.summary
+    assert(exported.escape.retains == 0 and exported.escape.returns[1] == 1)
+    assert(not escape.resultMayBeRetained(exported, 1) and escape.resultMayBeRetained(exported, 2))
+    local identity = restored.exports.callGuarantees.identity.callableEffects.summary
+    assert(identity.escape.retains == 0 and identity.escape.returns[1] == 1)
+    assert(not escape.resultMayBeRetained(identity, 1))
+    assert(restored.exports.values.forward.noYield == true)
+    assert(restored.exports.callGuarantees.forward == nil)
+    local worker = require("nupp.compiler.project.incremental").new(HERE .. "/..", {cache = false, memoryOnly = true})
+    worker.importModules({producer = restored})
+    local consumerPath = HERE .. "/fixtures/retentionconsumer.nupp"
+    worker.openDocument(
+        consumerPath,
+        [[
+module retentionconsumer
+local producer = require("producer")
+local type Cell = {n: integer}
+export function relay(value: Cell): (Cell, Cell)
+    return producer.pair(value)
+end
+export function run(): nil
+    @nosuspend do
+        producer.forward(function(): nil end)
+    end
+end
+]]
+    )
+    local consumer = worker.checkFile(consumerPath)
+    for _, diagnostic in ipairs(consumer.diags) do
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+    end
+    local imported = consumer.exports.callGuarantees.relay.callableEffects.summary
+    assert(imported.escape.retains == 0 and imported.escape.returns[1] == 1)
+    assert(not escape.resultMayBeRetained(imported, 1) and escape.resultMayBeRetained(imported, 2))
+end
+
 function M.refusesUnsupportedWrittenDefaults()
     local parser = require("nupp.compiler.syntax.parser")
     local check = require("helpers.fragment")

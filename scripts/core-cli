@@ -365,6 +365,18 @@ build_with() {
         rm -rf "$output"
         return 1
     fi
+    # A cold build whose compiler workers fail still succeeds, on the serial
+    # compiler and several times slower, and its log is read only when a
+    # build fails. Say so where it is seen. The seed lowers older sources and
+    # may decline the workers for reasons these sources have fixed.
+    if [ "${3:-}" != seed ] &&
+        fallback=$(grep -m 1 'using the serial compiler after worker failure' "$CLI/build.log"); then
+        note "warning: the compiler workers failed; the build fell back to the serial compiler (see $CLI/build.log)"
+        printf '  %s\n' "$fallback" >&2
+        if [ "${GITHUB_ACTIONS:-}" = true ]; then
+            printf '::warning title=Serial compiler fallback::%s\n' "$fallback" >&2
+        fi
+    fi
     if [ "$source" != "$(source_fingerprint)" ]; then
         note "sources changed during the build; discarding this generation" >> "$CLI/build.log"
         mv -f "$CLI/.started.$$" "$CLI/failed"

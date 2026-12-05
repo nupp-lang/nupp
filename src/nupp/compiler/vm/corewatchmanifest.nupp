@@ -5,6 +5,7 @@ const contracts = require("nupp.compiler.vm.coregraphcontracts")
 const piece = require("nupp.compiler.vm.corepiece")
 const codec = require("nupp.compiler.project.plaincodec")
 const hash = require("nupp.compiler.hash")
+const escapeeffects = require("nupp.compiler.escapeeffects")
 
 -- Function operands name definitions before hashing. Locations and numeric
 -- ids can move when a different body gains another nested definition.
@@ -51,9 +52,36 @@ local function bindingKeys(catalog: any, keys: {string}): {string}
     return result
 end
 
+-- The running generation must own its facts. The checker may replace or
+-- update its tables on the next check. The watched graph keeps the existing
+-- conservative collection, exception and suspension rules at calls.
+local function escapeProof(summary: any): any
+    local facts = escapeeffects.of(summary)
+    if facts.top then
+        return nil
+    end
+    local returns: {[integer]: integer} = {}
+    for index, mask in pairs(facts.returns) do
+        returns[index] = mask
+    end
+    local snapshot = {
+        escape = {
+            top = false,
+            retains = facts.retains,
+            exposes = facts.exposes,
+            mutates = facts.mutates,
+            returns = returns,
+            reenters = facts.reenters,
+            retainedResults = facts.retainedResults,
+        }
+    }
+
+    return {identity = hash.digest(codec.encode(snapshot, true)), summary = snapshot}
+end
+
 -- A manifest names the local owners of one admitted chunk and the physical
 -- and lexical layouts checked before another chunk can supply their bodies.
-export function describe(catalog: any, code: any): any
+export function describe(catalog: any, code: any, graphs: {any}): any
     local module = assert(catalog.modules[1])
     assert(#catalog.modules == 1, "a watched chunk carries one module")
     local keys: {string} = {}
@@ -93,9 +121,31 @@ export function describe(catalog: any, code: any): any
             declaration = owner.parent == code.entry,
             signature = contracts.signatureKey(signature) .. ":" .. tostring(physical.effect),
             captures = captures,
-            implementation = implementation(code.functions[index], keys, operands, recipes)
+            implementation = implementation(code.functions[index], keys, operands, recipes),
+            escapeProof = owner.kind == "function" and escapeProof(owner.body.effectSummary) or nil,
         }
     end
+    local escapeAssumptions: {[string]: any} = {}
+    for _, graph in ipairs(graphs) do
+        for _, block in ipairs(graph.blocks) do
+            local term = block.term
+            if term.kind == "invoke" and not term.contract.dynamic then
+                local callee = functions[(term.contract.owner.id + 1) as integer]
+                local proof = callee.escapeProof
+                if proof ~= nil then
+                    escapeAssumptions[
+                        callee.key
+                    ] = {implementation = callee.implementation, identity = proof.identity, summary = proof.summary,}
+                end
+            end
+        end
+    end
 
-    return {module = module.name, path = module.path, entry = code.entry, functions = functions}
+    return {
+        module = module.name,
+        path = module.path,
+        entry = code.entry,
+        functions = functions,
+        escapeAssumptions = escapeAssumptions,
+    }
 end
