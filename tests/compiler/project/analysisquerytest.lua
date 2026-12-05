@@ -96,6 +96,90 @@ end
 
 local test = {}
 
+function test.escapeFactsKeepAllReturnedAliases()
+    local queries, result = analysed(
+        [[
+local type Cell = {n: integer}
+local storage: {value: Cell?} = {}
+local function either(left: Cell, right: Cell, first: boolean): Cell
+    local selected = left
+    if not first then
+        selected = right
+    end
+    return selected
+end
+local function forward(left: Cell, right: Cell): Cell
+    local returned = either(left, right, true)
+    return returned
+end
+local function publish(left: Cell, right: Cell): nil
+    local returned = forward(left, right)
+    returned.n = 1
+    storage.value = returned
+end
+]]
+    )
+
+    local function fact(name)
+        return analysis.callEffectSummary(queries.known(findName(result.root, name)).summary).escape
+    end
+
+    local either = queries.known(findName(result.root, "either")).summary
+    assert(either.escape.returns[1] == 3)
+    assert(either.returns["1=left"] and either.returns["1=right"])
+    local forwarded = fact("forward")
+    assert(forwarded.returns[1] == 3 and forwarded.retains == 0 and forwarded.exposes == 0)
+    local published = fact("publish")
+    assert(published.retains == 3 and published.exposes == 3 and published.mutates == 3)
+end
+
+function test.recursionConvergesAndOpaqueCallsEscape()
+    local queries, result = analysed(
+        [[
+local type Cell = {n: integer}
+local function choose(a: Cell, b: Cell, count: integer): Cell
+    if count == 0 then
+        return a
+    end
+    return choose(b, a, count - 1)
+end
+local function opaque(a: Cell, callback: any): any
+    return callback(a)
+end
+]]
+    )
+
+    local function fact(name)
+        return analysis.callEffectSummary(queries.known(findName(result.root, name)).summary)
+    end
+
+    local recursive = fact("choose").escape
+    assert(not recursive.top and recursive.returns[1] == 3 and recursive.retains == 0 and not recursive.reenters)
+    local opaque = fact("opaque")
+    assert(opaque.top and opaque.allocates and opaque.raises and opaque.yields)
+    assert(opaque.escape.retains == -1 and opaque.escape.exposes == -1 and opaque.escape.reenters)
+end
+
+function test.allocationReturningBodyHasABoundedInlineCandidate()
+    local queries, result = analysed(
+        [[
+local record Point
+    x: integer
+end
+local function make(x: integer): Point
+    return Point(x = x)
+end
+]]
+    )
+    local binding = queries.known(findName(result.root, "make"))
+    local summary = analysis.callEffectSummary(binding.summary)
+    assert(summary.allocates and summary.escape.allocationBodySize and summary.escape.retains == 0)
+    local calls = require("nupp.compiler.vm.graphcalls")
+    local candidate = {owner = {}, body = binding.body, effects = {callSummary = summary}}
+    assert(calls.allocationInlineCandidate(candidate, summary.escape.allocationBodySize) == binding.body)
+    assert(calls.allocationInlineCandidate(candidate, summary.escape.allocationBodySize - 1) == nil)
+end
+
 function test.nativeAllocationFactsPreserveOrdinaryWideBoxing()
     for _, case in ipairs({
         {"local function value(a: uint64): uint64 return a + 1ULL end", false},

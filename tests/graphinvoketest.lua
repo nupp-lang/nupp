@@ -100,6 +100,7 @@ function M.checkedContractRetainsIdentityAndConservativeEffects()
     assert(contract.body == contract.owner.body and contract.signature == contract.body.signatureType)
     assert(contract.callSignature == contract.call.calleeType and contract.definition == contract.owner.definition)
     assert(contract.summary == contract.body.effectSummary)
+    assert(contract.effects.callSummary == contract.summary)
     assert(contract.effects.mayCollect and contract.effects.mayRaise and not contract.effects.mayPark)
     assert(entry.term.callee == 1 and continuation.params[1] == result)
     local tree = graph.regions(g)
@@ -410,7 +411,7 @@ function M.aSelfCallIsCheckedThroughItsOwnersSignature()
     end
     local owner, call = checked(
         "local function target(n: integer, ...: integer): (integer, integer) "
-            .. "if n == 0 then return select('#', ...), 0 end return target(n - 1, n, ...) end; return 1",
+        .. "if n == 0 then return select('#', ...), 0 end return target(n - 1, n, ...) end; return 1",
         true
     )
     assert(call.calleeType.tag == "func" and call.calleeType.vararg)

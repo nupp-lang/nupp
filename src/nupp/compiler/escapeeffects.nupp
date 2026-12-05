@@ -1,0 +1,335 @@
+module nupp.compiler.escapeeffects
+
+local cst = require("nupp.compiler.syntax.cst")
+
+-- Parameter masks fit both bootstrap backends. Larger signatures, spreads
+-- and large bodies use the same conservative summary as an opaque call.
+const MAX_PARAMS: integer = 30
+const MAX_RESULTS: integer = 16
+const MAX_NODES: integer = 384
+const MAX_BINDING_ROUNDS: integer = 8
+const INLINE_BODY_LIMIT: integer = 32
+
+export type Facts = {
+    top: boolean,
+    retains: integer,
+    exposes: integer,
+    mutates: integer,
+    returns: {[integer]: integer},
+    reenters: boolean,
+    allocationBodySize: integer?
+}
+
+local empty: Facts = {top = false, retains = 0, exposes = 0, mutates = 0, returns = {}, reenters = false}
+local unknown: Facts = {top = true, retains = -1, exposes = -1, mutates = -1, returns = {}, reenters = true}
+
+export function bottom(): Facts
+    return empty
+end
+
+export function conservative(): Facts
+    return unknown
+end
+
+export function of(summary: any): Facts
+    return summary and not summary.top and not summary.external and summary.escape or unknown
+end
+
+export function same(left: Facts, right: Facts): boolean
+    if left == right then
+        return true
+    end
+    if left.top ~= right.top
+        or left.retains ~= right.retains
+        or left.exposes ~= right.exposes
+        or left.mutates ~= right.mutates
+        or left.reenters ~= right.reenters
+        or left.allocationBodySize ~= right.allocationBodySize
+    then
+        return false
+    end
+    for index = 1, MAX_RESULTS do
+        if left.returns[index] ~= right.returns[index] then
+            return false
+        end
+    end
+
+    return true
+end
+
+local nested: {
+    [string]: boolean
+} = {
+    localFuncStmt = true,
+    funcStmt = true,
+    inlineMethod = true,
+    constructorDecl = true,
+    funcExpr = true,
+    shortfn = true
+}
+local indexKinds: {[string]: boolean} = {dotIndex = true, bracketIndex = true, safeIndex = true, safeBracket = true}
+local callKinds: {[string]: boolean} = {call = true, methodCall = true, safeCall = true}
+
+local function definition(node: any): any
+    while node and (node.kind == "paren" or node.kind == "castExpr") do
+        node = node.expr
+    end
+    return node and node.kind == "name" and node.token.definition or nil
+end
+
+local function arguments(call: any): {any}?
+    local args = call.args
+    if call.kind ~= "call" or not args or args.kind ~= "args" or args.table or #(args.exprs or {}) > MAX_PARAMS then
+        return nil
+    end
+    for index, value in ipairs(args.exprs or {}) do
+        if value.kind == "namedArg"
+            or value.kind == "pluckArg"
+            or value.kind == "vararg"
+            or index == #args.exprs and callKinds[value.kind]
+        then
+            return nil
+        end
+    end
+
+    return args.exprs or {}
+end
+
+local function plainConstruction(call: any): boolean
+    return call.construction and not call.constructorEntry or false
+end
+
+local function recordConstruction(call: any): boolean
+    if not plainConstruction(call) then
+        return false
+    end
+    local raw = call.inferredType
+    local origin = raw and (raw.origin or raw)
+
+    return origin and origin.declKind == "record" or false
+end
+
+local function expressionAt(exprs: {any}, index: integer): (any, integer)
+    if index <= #exprs then
+        return exprs[index], 1
+    end
+    return exprs[#exprs], index - #exprs + 1
+end
+
+-- This tracks references to, and references reachable from, a parameter. It
+-- does not use a returned reference as evidence that the callee retained it.
+export function infer(
+    body: any,
+    contents: any,
+    parameters: {[any]: integer},
+    arity: integer,
+    resolve: function(any): any
+): Facts
+    if not contents or arity > MAX_PARAMS or body.varargParam then
+        return unknown
+    end
+    local facts: Facts = {top = false, retains = 0, exposes = 0, mutates = 0, returns = {}, reenters = false}
+    local origins: {[any]: integer} = {}
+    local locals: {[any]: boolean} = {}
+    local formalCount: integer = 0
+    for binding, index in pairs(parameters) do
+        origins[binding] = 1 << (index - 1)
+        locals[binding] = true
+        formalCount = formalCount + 1
+    end
+    if formalCount ~= arity then
+        return unknown
+    end
+
+    local nodes: {any} = {}
+    local assignments: {any} = {}
+    local unsafeBody = false
+
+    local function collect(node: any): nil
+        if not node or cst.isToken(node) or unsafeBody then
+            return
+        end
+        if #nodes == MAX_NODES
+            or nested[node.kind]
+            or node.effectUnknownOperation
+            or node.gradualIndex
+            or #(node.automaticOwners or {}) > 0
+            or node.kind == "forinStmt"
+            or node.kind == "deferStmt"
+            or node.kind == "vararg"
+        then
+            unsafeBody = true
+            return
+        end
+        nodes[#nodes + 1] = node
+        if node.kind == "localStmt" then
+            for index, name in ipairs(node.names or {}) do
+                if not name.definition then
+                    unsafeBody = true
+                    return
+                end
+                locals[name.definition] = true
+                local value, slot = expressionAt(node.exprs or {}, index)
+                assignments[#assignments + 1] = {binding = name.definition, value = value, slot = slot}
+            end
+        elseif node.kind == "assignStmt" then
+            for index, target in ipairs(node.targets or {}) do
+                local value, slot = expressionAt(node.exprs or {}, index)
+                assignments[
+                    #assignments + 1
+                ] = {binding = definition(target), target = target, value = value, slot = slot}
+            end
+        end
+        for _, child in ipairs(node) do
+            collect(child)
+        end
+    end
+
+    collect(contents)
+    if unsafeBody then
+        return unknown
+    end
+
+    local valueOf: function(any, integer): integer
+
+    local function substitute(mask: integer, args: {any}): integer
+        local roots: integer = 0
+        for index, value in ipairs(args) do
+            if mask & (1 << (index - 1)) ~= 0 then
+                roots = roots | valueOf(value, 1)
+            end
+        end
+
+        return roots
+    end
+
+    local function effects(call: any): Facts
+        local known = resolve(call)
+        return known and of(known.summary) or unknown
+    end
+
+    valueOf = function(node: any, slot: integer): integer
+        if not node or cst.isToken(node) then
+            return 0
+        end
+        local kind = node.kind
+        if callKinds[kind] and not plainConstruction(node) then
+            local args = arguments(node)
+            if not args then
+                return 0
+            end
+            if node.ownershipIntrinsic == "adopt" or node.ownershipIntrinsic == "release" then
+                return slot == 1 and valueOf(args[1], 1) or 0
+            end
+            return substitute(effects(node).returns[slot] or 0, args)
+        elseif slot ~= 1 then
+            return 0
+        elseif kind == "name" then
+            return origins[definition(node)] or 0
+        elseif indexKinds[kind] then
+            return valueOf(node.obj, 1) | valueOf(node.expr, 1)
+        elseif kind == "paren" or kind == "castExpr" then
+            return valueOf(node.expr, 1)
+        elseif kind == "tableExpr" or plainConstruction(node) then
+            local roots = valueOf(node.args and node.args.table, 1)
+            for _, field in ipairs(node.fields or node.args and node.args.exprs or {}) do
+                if field.key then
+                    roots = roots | valueOf(field.key, 1)
+                end
+                roots = roots | valueOf(field.value or field, 1)
+            end
+            return roots
+        end
+        local roots: integer = 0
+        for _, child in ipairs(node) do
+            roots = roots | valueOf(child, 1)
+        end
+
+        return roots
+    end
+
+    local settled = false
+    for _ = 1, MAX_BINDING_ROUNDS do
+        local changed = false
+        for _, binding in ipairs(assignments) do
+            if binding.binding and locals[binding.binding] then
+                local previous = origins[binding.binding] or 0
+                local combined = previous | valueOf(binding.value, binding.slot)
+                if combined ~= previous then
+                    origins[binding.binding], changed = combined, true
+                end
+            end
+        end
+        if not changed then
+            settled = true
+            break
+        end
+    end
+    if not settled then
+        return unknown
+    end
+
+    for _, binding in ipairs(assignments) do
+        if not binding.binding or not locals[binding.binding] then
+            local retained = valueOf(binding.value, binding.slot)
+            facts.retains = facts.retains | retained
+            facts.exposes = facts.exposes | retained
+            if binding.target and indexKinds[binding.target.kind] then
+                facts.mutates = facts.mutates | valueOf(binding.target.obj, 1)
+            end
+        end
+    end
+    for _, node in ipairs(nodes) do
+        if callKinds[node.kind]
+            and not plainConstruction(node)
+            and not node.scalarIntrinsic
+            and node.ownershipIntrinsic ~= "adopt"
+            and node.ownershipIntrinsic ~= "release"
+        then
+            local args = arguments(node)
+            local called = effects(node)
+            if not args or called.top then
+                return unknown
+            end
+            facts.retains = facts.retains | substitute(called.retains, args)
+            facts.exposes = facts.exposes | substitute(called.exposes, args)
+            facts.mutates = facts.mutates | substitute(called.mutates, args)
+            facts.reenters = facts.reenters or called.reenters
+        elseif node.kind == "compoundAssign" and node.target and indexKinds[node.target.kind] then
+            facts.mutates = facts.mutates | valueOf(node.target.obj, 1)
+        elseif node.kind == "returnStmt" then
+            local exprs = node.exprs or {}
+            if #exprs > MAX_RESULTS then
+                return unknown
+            end
+            for index = 1, MAX_RESULTS do
+                local value, slot = expressionAt(exprs, index)
+                local roots = valueOf(value, slot)
+                if roots ~= 0 then
+                    facts.returns[index] = (facts.returns[index] or 0) | roots
+                end
+            end
+        end
+    end
+
+    if body.kind == "shortfn" and body.expr == contents then
+        local roots = valueOf(contents, 1)
+        if roots ~= 0 then
+            facts.returns[1] = roots
+        end
+    end
+
+    local first = contents.stats and #contents.stats == 1 and contents.stats[1]
+    if first
+        and first.kind == "returnStmt"
+        and #(first.exprs or {}) == 1
+        and #nodes <= INLINE_BODY_LIMIT
+        and recordConstruction(first.exprs[1])
+        and not body.generics
+        and not body.aotRequired
+    then
+        facts.allocationBodySize = #nodes
+    end
+
+    return facts
+end
