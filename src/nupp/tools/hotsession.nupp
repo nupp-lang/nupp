@@ -18,6 +18,7 @@ local incremental = require("nupp.compiler.project.incremental")
 local diagnostics = require("nupp.compiler.diagnostics")
 local buildModules = require("nupp.tools.build.modules")
 local hash = require("nupp.compiler.hash")
+local escapeeffects = require("nupp.compiler.escapeeffects")
 local cst = require("nupp.compiler.syntax.cst")
 local envMod = require("nupp.compiler.project.env")
 local lower = require("nupp.compiler.vm.lower")
@@ -312,6 +313,36 @@ local function indexed(manifest)
     end
 
     return byKey
+end
+
+-- Suspended frames can keep calling a logical function after the current
+-- caller body has been replaced. Preserve their assumptions for as long as
+-- the watch session can route a call to that callee.
+local function carryEscapeAssumptions(live: any, nextManifest: any): string?
+    local running = live.escapeAssumptions
+    if running == nil then
+        return nil
+    end
+    local retained: {[string]: any} = {}
+    for key, assumption in pairs(running) do
+        retained[key] = assumption
+    end
+    for _, fn in ipairs(nextManifest.functions) do
+        local previous = running[fn.key]
+        local proof = fn.escapeProof
+        if previous ~= nil
+            and (fn.implementation ~= previous.implementation or proof == nil or proof.identity ~= previous.identity)
+            and not escapeeffects.preserves(previous.summary, proof and proof.summary)
+        then
+            return fn.name
+        end
+    end
+    for key, assumption in pairs(nextManifest.escapeAssumptions or {}) do
+        retained[key] = assumption
+    end
+    nextManifest.escapeAssumptions = retained
+
+    return nil
 end
 
 local function restart(path, message, reason)
@@ -1313,6 +1344,10 @@ function Session:prepare(paths)
                 end
             end
             if changed > 0 then
+                local widened = carryEscapeAssumptions(live, nextManifest)
+                if widened ~= nil then
+                    return refuse("escape guarantees changed for " .. widened, "call-escape", widened)
+                end
                 if self.lowerChunk ~= nil then
                     chunks[#chunks + 1] = {module = module, code = compiled.code, manifest = nextManifest}
                 else
