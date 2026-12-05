@@ -961,11 +961,11 @@ end
     assert(not escape.resultMayBeRetained(identity, 1))
     local worker = require("nupp.compiler.project.incremental").new(HERE .. "/..", {cache = false, memoryOnly = true})
     worker.importModules({producer = restored})
-    local consumerPath = HERE .. "/fixtures/retention_consumer.nupp"
+    local consumerPath = HERE .. "/fixtures/retentionconsumer.nupp"
     worker.openDocument(
         consumerPath,
         [[
-module retention_consumer
+module retentionconsumer
 local producer = require("producer")
 local type Cell = {n: integer}
 export function relay(value: Cell): (Cell, Cell)
