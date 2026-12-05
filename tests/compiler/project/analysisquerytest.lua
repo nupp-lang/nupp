@@ -117,6 +117,15 @@ local function publish(left: Cell, right: Cell): nil
     returned.n = 1
     storage.value = returned
 end
+local function viaField(input: Cell): Cell?
+    local wrapper: {value: Cell?} = {}
+    wrapper.value = input
+    return wrapper.value
+end
+local function viaCall(input: Cell): Cell?
+    publish(input, input)
+    return storage.value
+end
 ]]
     )
 
@@ -131,6 +140,11 @@ end
     assert(forwarded.returns[1] == 3 and forwarded.retains == 0 and forwarded.exposes == 0)
     local published = fact("publish")
     assert(published.retains == 3 and published.exposes == 3 and published.mutates == 3)
+    assert(not next(published.returns))
+    for _, name in ipairs({"viaField", "viaCall"}) do
+        local stored = fact(name)
+        assert(not stored.top and stored.retains == 1 and stored.returns[1] == 1)
+    end
 end
 
 function test.recursionConvergesAndOpaqueCallsEscape()

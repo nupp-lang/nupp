@@ -279,6 +279,7 @@ export function infer(
             end
         end
     end
+    local resultCount: integer = 0
     for _, node in ipairs(nodes) do
         if callKinds[node.kind]
             and not plainConstruction(node)
@@ -299,10 +300,16 @@ export function infer(
             facts.mutates = facts.mutates | valueOf(node.target.obj, 1)
         elseif node.kind == "returnStmt" then
             local exprs = node.exprs or {}
-            if #exprs > MAX_RESULTS then
+            local count = #exprs
+            if count > MAX_RESULTS then
                 return unknown
             end
-            for index = 1, MAX_RESULTS do
+            local tail = exprs[count]
+            if tail and callKinds[tail.kind] and not plainConstruction(tail) then
+                count = MAX_RESULTS
+            end
+            resultCount = math.max(resultCount, count)
+            for index = 1, count do
                 local value, slot = expressionAt(exprs, index)
                 local roots = valueOf(value, slot)
                 if roots ~= 0 then
@@ -313,9 +320,18 @@ export function infer(
     end
 
     if body.kind == "shortfn" and body.expr == contents then
+        resultCount = 1
         local roots = valueOf(contents, 1)
         if roots ~= 0 then
             facts.returns[1] = roots
+        end
+    end
+
+    -- A reference published through a store or call can be read back through
+    -- another alias. Without field provenance, any result may carry it.
+    if facts.exposes ~= 0 then
+        for index = 1, resultCount do
+            facts.returns[index] = (facts.returns[index] or 0) | facts.exposes
         end
     end
 
