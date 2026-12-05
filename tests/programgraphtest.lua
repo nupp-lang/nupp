@@ -245,8 +245,8 @@ return answer
     test.eq(intrinsic.owner, owner(p, "answer").id)
     local argument = intrinsic.node.args.exprs[1].token
     local found = false
-    for _, reference in ipairs(p.references) do
-        found = found or reference.token == argument
+    for _, token in ipairs(p.references.tokens) do
+        found = found or token == argument
     end
     assert(found, "intrinsic argument must retain its checked binding")
     -- The core runs drop; one it does not run, pin, is still refused.
@@ -459,8 +459,12 @@ return outer, recur
         for _, c in ipairs(p.constants) do
             result[5][#result[5] + 1] = {c.id, c.owner, c.kind, c.text or "", c.bytes}
         end
-        for _, r in ipairs(p.references) do
-            result[6][#result[6] + 1] = {r.owner, r.binding, r.role, r.token.line, r.token.col}
+        local references = p.references
+        for index, token in ipairs(references.tokens) do
+            local role = references.typeOnly[index] and "type" or "value"
+            result[
+                6
+            ][#result[6] + 1] = {references.owners[index], references.bindings[index], role, token.line, token.col}
         end
         for _, imported in ipairs(p.imports) do
             result[7][#result[7] + 1] = {imported.binding, imported.target}
@@ -585,7 +589,13 @@ return outer
             p.constants[1].bytes = "corrupt"
         end,
         function(p)
-            p.references[1].binding = 999
+            p.references.bindings[1] = 999
+        end,
+        function(p)
+            p.references.typeOnly[1] = not p.references.typeOnly[1]
+        end,
+        function(p)
+            p.references.owners = {}
         end,
         function(p)
             p.owners[#p.owners] = nil
@@ -2233,8 +2243,9 @@ function M.checkedBuiltinProjectionCannotReplaceAShadowedLocal()
     name.qualifiedModule, name.qualifiedMembers = "nupp.runtime.standardio", {"value"}
     local p = program.describe({input}, input.name)
     test.eq(#p.requires, 0)
-    test.eq(#p.references, 1)
-    test.eq(p.bindings[p.references[1].binding + 1].definition, name.token.definition)
+    test.eq(#p.references.tokens, 1)
+    test.eq(p.references.tokens[1], name.token)
+    test.eq(p.bindings[p.references.bindings[1] + 1].definition, name.token.definition)
     assert(program.compile(p, tagged.forVersion(8)))
     name.standardRoot = "io"
     refuses(

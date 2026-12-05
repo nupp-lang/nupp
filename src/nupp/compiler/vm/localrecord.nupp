@@ -60,12 +60,11 @@ local function classUses(catalog: any): any
         return {}
     end
     if not held.checked then
-        for _, reference in ipairs(catalog.references) do
-            if held.counts[reference.binding] ~= nil
-                and reference.role == "value"
-                and not held.ordinary[reference.token]
-            then
-                held.counts[reference.binding] = 0
+        local references = catalog.references
+        for index, token in ipairs(references.tokens) do
+            local binding = references.bindings[index] as integer
+            if held.counts[binding] ~= nil and not references.typeOnly[index] and not held.ordinary[token] then
+                held.counts[binding] = 0
             end
         end
         held.checked = true
