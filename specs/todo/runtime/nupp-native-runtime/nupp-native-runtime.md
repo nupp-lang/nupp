@@ -37,8 +37,9 @@ owns self-build and frontend speed work.
 
 - The checker and shared graph own language semantics, effects, lowering and
   optimization. The core uses Nupp handlers and generated C. The
-  [derived native tier](../../compiler/derived-native-tier.md) uses those
-  same semantics.
+  [partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#design)
+  derives the compiler, the JIT and the handlers from one definitional
+  interpreter, and owns the JIT specialization tasks.
 - Preserve the checked loader boundary for untrusted program and snapshot
   data. Exercise trusted code through deterministic tests, fault injection
   and runtime stress. Keep the previous pinned image decoder until its
@@ -165,23 +166,9 @@ implementation against the shipped client.
       - Measure target-specific compile time and code quality against generated C for equivalent supported functions.
     - [ ] `graph-optimizations` Measure shared graph optimizations
       - Use paired measurements for frame write-back, typed calls and grouped exits. Preserve recovery at the interpreter boundary.
-    - [ ] `numeric-loop-specialization` Specialize statically known numeric loops
-      - Eliminate unreachable arms using checked facts and preserve overflow, zero-step diagnoses and exact numeric behavior.
-    - [ ] `typed-hot-code` Prototype typed hot-code compilation
-      - Measure guards and uncommon exits using representative shapes and fallback paths.
-    - [ ] `metamethod-specialization` Specialize metamethod and contract sites
-      - Guard on observed identity and invalidate when assumptions change. Cover dynamic fallback.
-    - [ ] `generator-fusion` Prototype generator fusion
-      - Compare yielded values, cleanup and suspension under fused and unfused execution.
-    - [ ] `osr-background-jit` Evaluate guarded inlining and background JIT
-      - Validate on-stack entry, publication, invalidation and recovery. Measure scheduling cost and generated code separately.
     - [ ] `result-destinations` Support caller-owned result destinations across tiers
       - Verify rooting, aliasing and rollback of partly constructed results.
     - [ ] `allocation-fast-path` Measure inline allocation fast paths
       - Preserve collection accounting, safepoints and slow-path behavior while measuring representative cases.
-    - [ ] `shape-probes` Verify compiled shape probes
-      - Keep probes valid across mutation, replacement and collection.
-    - [ ] `bounded-specialization` Bound specialization work and retention
-      - Apply deterministic code and cache budgets and preserve fallback when admission fails.
     - [ ] `http` Evaluate a Nupp HTTP/1.1 client and server
       - Preserve the public HTTP surface and compare against the shipped libcurl client using protocol, readiness, cancellation and resource tests.

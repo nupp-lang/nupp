@@ -106,7 +106,13 @@ receive the same validated immutable graph and catalog used by execution.
 
 Admission is two physical implementations of the same rules: the compiler
 and the native loader. Both are generated from canonical definitions, not
-from image claims or a handwritten table.
+from image claims or a handwritten table. Once the
+[partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
+derives the lowering, the canonical definitions are its definitional
+interpreter. The evaluator stops at the persisted graph; the loader and the
+compiler both derive bytecode from it through the one shared
+graph-to-bytecode step, so cached bytecode still matches fresh derivation
+byte for byte.
 
 ### Raw directory admission
 

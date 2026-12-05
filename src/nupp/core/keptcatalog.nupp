@@ -573,22 +573,13 @@ export function keyOf(p: any, index: integer): string?
     return not p.kept.dirty[entry.name] and entry.key or nil
 end
 
--- Keeps the record of catalog `p` of `case` at `version`, built with piece
--- store `store` under `keys`, for the next build.
-export function remember(
-    root: string,
-    case: string,
-    version: integer,
-    p: any,
-    store: any,
-    keys: {string?},
-    pieces: {any}
-): nil
+-- Copies the catalog facts needed for reuse without retaining the checked trees.
+export function prepareRecord(p: any, store: any, keys: {string?}, pieces: {any}): any
     local project = p.checkedProject
     -- Manually checked fixtures have pieces but no persisted dependency queries
     -- from which a reusable catalog can be verified.
     if project == nil then
-        return
+        return nil
     end
     local kept = p.kept
     local carried: {[string]: boolean} = {}
@@ -633,7 +624,7 @@ export function remember(
             inputModules(entry, enqueue)
         end
         if entry == nil then
-            return
+            return nil
         end
         modules[index] = entry
     end
@@ -661,11 +652,25 @@ export function remember(
             end
         end
     end
-    piecestore.remember(root, recordName(case, version), {
-        format = FORMAT,
-        names = p.openingRequests,
-        cyclic = sorted(p.cyclic),
-        outside = outside,
-        modules = modules
-    })
+
+    return {format = FORMAT, names = p.openingRequests, cyclic = sorted(p.cyclic), outside = outside, modules = modules}
+end
+
+-- Publishes the retained facts once the program has linked.
+export function publishRecord(root: string, case: string, version: integer, record: any): nil
+    if record ~= nil then
+        piecestore.remember(root, recordName(case, version), record)
+    end
+end
+
+export function remember(
+    root: string,
+    case: string,
+    version: integer,
+    p: any,
+    store: any,
+    keys: {string?},
+    pieces: {any}
+): nil
+    publishRecord(root, case, version, prepareRecord(p, store, keys, pieces))
 end

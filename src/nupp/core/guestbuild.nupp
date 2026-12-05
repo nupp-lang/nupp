@@ -36,6 +36,7 @@ require("nupp.compiler.hostservices")
 const WORKER_PROVIDER = "nupp.runtime.provider.workers"
 -- The entry module's exported answer when it has one.
 const ENTRY_EXPORT = "result"
+const LINK_COLLECTION_KIB: integer = 128 * 1024
 
 -- Processor seconds by phase across this process's builds, for the runner's
 -- summary: the runtime's selection, and each program's compile.
@@ -2385,11 +2386,9 @@ local function compileProgram(
     local store, keys = pieceKeys(catalog)
     -- Native catalog bundles only read the encoded code and line tables.
     -- Whole-program comparisons still inspect decoded instruction details.
+    local compare = os.getenv("NUPP_GUEST_PIECES") == "compare"
     local retainInstructionDetails = not (
-        single
-        and caseName == "corecompiler"
-        and os.getenv("NUPP_CORE_CATALOG") == "1"
-        and os.getenv("NUPP_GUEST_PIECES") ~= "compare"
+        single and caseName == "corecompiler" and os.getenv("NUPP_CORE_CATALOG") == "1" and not compare
     )
     local pieces: {any}?, reused = nil, 0
     if not catalog.kept or keptcatalog.unchanged(catalog, store) then
@@ -2407,10 +2406,32 @@ local function compileProgram(
         ):format(caseName, reused, #pieces, math.floor(os.clock() - described), math.floor(described - began))
     )
     memory("pieces")
-    local built = os.clock()
     local entry = catalog.modules[#catalog.modules].name
+    local kept = catalog.kept ~= nil
+    local record: any = nil
+    if not kept and reused == 0 and not compare then
+        if store then
+            local recording = os.clock()
+            record = keptcatalog.prepareRecord(catalog, store, keys, pieces)
+            timings["compile piece store"] = (timings["compile piece store"] or 0) + os.clock() - recording
+            store = nil
+        end
+        -- Every piece was lowered here. The linker needs the pieces and the
+        -- retained record only needs source and dependency facts. Let a large
+        -- build reuse its checked graph's slots during linking.
+        catalog = nil
+        if single then
+            sharedProjects = {}
+            if collectgarbage("count") >= LINK_COLLECTION_KIB then
+                local collecting = os.clock()
+                collectgarbage("collect")
+                timings["collect before link"] = (timings["collect before link"] or 0) + os.clock() - collecting
+            end
+        end
+    end
+    local built = os.clock()
     local ok, result = pcall(corelink.link, pieces, entry)
-    if not ok and catalog.kept then
+    if not ok and kept then
         progress("guest pieces: checking ", caseName, " afresh: ", tostring(result), "\n")
         return compileProgram(caseName, fixture, version, true, projectEntry)
     elseif not ok and reused > 0 then
@@ -2427,12 +2448,17 @@ local function compileProgram(
     local linked = result
     timings["compile link"] = (timings["compile link"] or 0) + os.clock() - built
     memory("link")
-    if store then
+    if record ~= nil or store then
         local recording = os.clock()
-        keptcatalog.remember(assert(os.getenv("NUPP_COMPILER_ROOT")), caseName, version, catalog, store, keys, pieces)
+        local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
+        if record ~= nil then
+            keptcatalog.publishRecord(root, caseName, version, record)
+        else
+            keptcatalog.remember(root, caseName, version, catalog, store, keys, pieces)
+        end
         timings["compile piece store"] = (timings["compile piece store"] or 0) + os.clock() - recording
     end
-    if os.getenv("NUPP_GUEST_PIECES") == "compare" then
+    if compare then
         local linkedAt = os.clock()
         -- A catalog with stubs is compared with the whole program it stands for.
         local whole = executable.fromChecked(

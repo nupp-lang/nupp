@@ -13,7 +13,9 @@ module initialization and cycles, closures and captures, call and result
 windows, and source execution. The
 [native core receipt](../../../done/runtime/native-core-landing.md#native-runtime-landing)
 records the accepted whole-compiler and runtime gates. The graph remains
-the common owner of effects, lifetimes, source identity and recovery.
+the common owner of effects, lifetimes, source identity and recovery. The
+[partial-evaluation compiler](../partial-evaluation-compiler.md#design)
+replaces this builder construct by construct and emits the same graph.
 
 One older route still exists.
 [`lower.emit`](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/nupp/compiler/vm/lower.nupp)
