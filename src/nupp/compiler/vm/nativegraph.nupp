@@ -104,6 +104,18 @@ local function memoryContract(specification: any, borrowed: boolean?): any
     }
 end
 
+--- The memory contract of native intrinsic `name`, `native.load64` and its
+--- kin, as a graph's `NativeLoad` or `NativeStore` carries it: `borrowed` in a
+--- leaf, live in a handler. Nil when `name` is not a memory intrinsic.
+export function memoryAccess(name: string, borrowed: boolean): any
+    local specification = memoryIntrinsics[name]
+    if specification == nil then
+        return nil
+    end
+
+    return memoryContract(specification, borrowed)
+end
+
 local wrappers = {literal = "base", const = "inner"}
 
 local function need(ok: any, message: string): any

@@ -1,0 +1,56 @@
+module nupp.core.catalogrecordsuspension
+
+const hostcalls = require("nupp.runtime.hostcalls")
+
+local record Sample
+    first: string
+    state: string
+end
+
+local calls: integer = 0
+
+local function makeText(digit: integer): string
+    calls = calls + 1
+    return "sample " .. tostring(digit)
+end
+
+local function capture(pause: boolean, digit: integer): (string, any, any)
+    local value = Sample(first = makeText(digit), state = "ready")
+    local alias = value
+    if pause then
+        local received = coroutine.yield(7)
+        alias.state = received as string
+        return value.first, value, alias
+    end
+
+    return value.first, nil, nil
+end
+
+local text, absent, absentAlias = capture(false, 1)
+assert(text == "sample 1" and absent == nil and absentAlias == nil)
+
+local original = coroutine.create(capture)
+local ok, sent = coroutine.resume(original, true, 2)
+assert(ok and sent == 7 and coroutine.status(original) == "suspended")
+
+local checkpoint = hostcalls.snapshotthreadstate(original)
+-- The first frame follows the thread header. Its value window follows the frame header.
+local frame = checkpoint[10]
+local retained: any = nil
+for slot = 1, frame[6] as integer do
+    local value = frame[6 + slot]
+    if type(value) == "table" and rawget(value, "first") == "sample 2" and rawget(value, "state") == "ready" then
+        assert(retained == nil or rawequal(value, retained))
+        retained = value
+    end
+end
+assert(retained ~= nil)
+
+local restored = hostcalls.snapshotrestorethread(checkpoint)
+assert(restored ~= original and coroutine.status(restored) == "suspended")
+local resumed, first, value, alias = coroutine.resume(restored, "resumed")
+assert(resumed and first == "sample 2" and rawequal(value, retained) and rawequal(value, alias))
+assert(alias.state == "resumed")
+assert(coroutine.status(restored) == "dead" and coroutine.close(original))
+
+export const result = calls

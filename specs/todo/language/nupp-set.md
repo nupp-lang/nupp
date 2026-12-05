@@ -85,6 +85,19 @@ overrides the operator, the result is that implementation (a bitset `&` a
 bitset is a bitset). Otherwise the default produces a new built-in
 `table.Set<T>`.
 
+### Custom element hashing
+
+`table.newhashset(hash, ...)` constructs a library `Set<T>` from the supplied
+members. Its hash function takes an element of type `T` and returns an
+`integer`. Insertion and membership use that integer to find the bucket, then
+use ordinary table-key equality to distinguish elements in the bucket. Equal
+keys must produce the same hash, and an element's hash must stay stable while
+it belongs to the set. Iteration yields the original elements.
+
+`table.createset(...)` uses the native table lookup and update paths directly.
+The custom-hash set uses the default set operators, which produce a
+`table.Set<T>` for results that are sets.
+
 ### Decisions
 
 The contract's element type may become an associated `Element` once equality
@@ -162,9 +175,8 @@ constraints exist; [the associated types plan](associated-types-adoption.md#desi
   foreign heap without checking. Record implementations follow record rules.
 - **Iteration.** `pairs(s)` yields `element, true`, in Nupp's deterministic
   order for the built-in kind; record implementations define their order.
-- **One name per capability.** `Set<T>` is the only set contract, and
-  `table.Set<T>` the only built-in implementation; `bytes.Bitset` is one more
-  implementation, not a parallel concept.
+- **One name per capability.** `table.Set<T>`, the custom-hash set and
+  `bytes.Bitset` all implement the same `Set<T>` contract.
 
 ### Stages
 
@@ -178,7 +190,7 @@ constraints exist; [the associated types plan](associated-types-adoption.md#desi
       implementations for any `Set<T>`, result-kind rules, `tostring` order,
       and the three in-place `table` functions.
 - [ ] **S4: implementations.** `bytes.Bitset` as `Set<integer>` with
-      word-wide overrides; `table.keyset(t)`.
+      word-wide overrides, `table.keyset(t)` and `table.newhashset(hash, ...)`.
 - [ ] **S5: reuse.** Confirm allocation elimination A4b rewrites `a = a | b`
       in place for uniquely owned `a`, with a benchmark loop that grows a set
       and allocates nothing.
@@ -199,7 +211,10 @@ bitset's overrides match the defaults; a record set with a field named like an
 element still answers `table.contains` correctly; refusals for mixed element
 types and method-style access on the built-in kind; conversion to a general
 table when a non-`true` value is stored; deterministic `tostring`; frozen sets
-refuse writes; collect-at-every-allocation and snapshot round trips.
+refuse writes; collect-at-every-allocation and snapshot round trips. Force
+custom hash collisions, check that membership and iteration preserve distinct
+elements and deduplicate equal keys, and verify that `table.createset` uses the
+native lookup and update paths.
 
 ## Tasks
 
@@ -213,6 +228,9 @@ refuse writes; collect-at-every-allocation and snapshot round trips.
 - [ ] `set-adoption-and-coverage` Extend set adoption, reuse and documentation (**PARALLEL**)
   - [ ] `set-bitset-keyset-views` Add bitset conformance and keyset views
     - Compare word-wide bitset overrides with generic operations and verify that keyset views retain the source table's keys.
+  - [ ] `set-custom-hash` Add caller-supplied hashing to library sets
+    - Verify collision handling, table-key equality, and the native fast path
+      for sets constructed with `table.createset`.
   - [ ] `set-storage-reuse` Measure storage reuse for a uniquely owned set
     - Compare repeated union with and without storage reuse and verify equivalent results and allocation counts.
   - [ ] `set-docs` Document the Set contract and built-in kind

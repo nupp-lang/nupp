@@ -1,0 +1,181 @@
+module nupp.compiler.vm.recordplan
+
+local library = require("nupp.compiler.vm.corelibrary")
+local kinds = require("nupp.compiler.vm.recordkinds")
+
+export const ATTACH_CLASS = library.id("SETMETATABLE")
+-- The executable reserves physical slots for a call window and copy scratch.
+export const VALUE_BUDGET = 128
+export type Field = {
+    at: integer,
+    name: string,
+    write: boolean
+}
+export type Edits = {[integer]: integer | false}
+export type Fields = {[string]: integer}
+export type Layout = {
+    edits: Edits,
+    fields: Fields,
+    keys: Fields,
+    stores: Fields,
+    class: integer
+}
+export type Block = {
+    block: any,
+    fields: {Field},
+    moves: {integer},
+    outgoing: {any},
+    boundary: integer?,
+    escapeTerm: boolean?
+}
+
+export function scalar(t: any): boolean
+    return kinds.declared(t) ~= "unknown"
+end
+
+local function fieldKind(site: any, name: string): string
+    return kinds.declared(site.origin.byname[name] or site.origin.writeByname[name])
+end
+
+export function field(at: integer, op: string, operand: integer, fact: any, origin: any): Field?
+    if operand == 1
+        and (op == "GetIdx" or op == "SetIdx")
+        and fact
+        and fact.origin == origin
+        and fact.write == (op == "SetIdx")
+        and scalar(fact.valueType)
+    then
+        return {at = at, name = fact.name, write = fact.write}
+    end
+
+    return nil
+end
+
+-- Validate the generated layout once. The producer computed the field
+-- values before allocation. Reuse, elision and materialization all consume
+-- the same keys, values and attachment.
+export function layout(g: any, site: any): Layout?
+    local block = site.block
+    local ops, dst, args = block.op, block.dst, block.args
+    local at: integer, finish: integer = site.at, site.finish
+    if finish ~= at + 2 * #site.initializers + 1
+        or ops[at] ~= "NewTable"
+        or ops[finish] ~= "LibCall"
+        or args[finish][1] ~= ATTACH_CLASS
+        or args[finish][2] ~= dst[at]
+    then
+        return nil
+    end
+
+    local edits: Edits = {[at] = false, [finish] = false}
+    local fields: Fields = {}
+    local keys: Fields = {}
+    local stores: Fields = {}
+    local key = at + 1
+    for _, name in ipairs(site.initializers) do
+        local write = key + 1
+        local constant = ops[key] == "K" and g.constants[args[key][1] + 1]
+        if not constant
+            or constant.kind ~= "str"
+            or constant.value ~= name
+            or fields[name] ~= nil
+            or ops[write] ~= "SetIdx"
+            or args[write][1] ~= dst[at]
+            or args[write][2] ~= dst[key]
+        then
+            return nil
+        end
+        fields[name], keys[name], stores[name] = args[write][3], args[key][1], write
+        edits[key], edits[write] = false, false
+        key += 2
+    end
+
+    return {edits = edits, fields = fields, keys = keys, stores = stores, class = args[finish][3]}
+end
+
+export function editFields(block: any, accesses: {Field}, values: Fields, edits: Edits): nil
+    for _, access in ipairs(accesses) do
+        if access.write then
+            values[access.name] = block.args[access.at][3]
+            edits[access.at] = false
+        else
+            edits[access.at] = assert(values[access.name])
+        end
+    end
+end
+
+-- Field initialization happens before attachment. These stores need a
+-- raw operation when reuse keeps the old record's metatable attached.
+export function rawInitializers(site: any, initial: Layout, known: {[integer]: string}): {integer}
+    local writes: {integer} = {}
+    for _, name in ipairs(site.initializers) do
+        local expected = fieldKind(site, name)
+        if expected == "unknown" or known[assert(initial.fields[name])] ~= expected then
+            writes[#writes + 1] = assert(initial.stores[name])
+        end
+    end
+
+    return writes
+end
+
+export function fits(g: any, extra: integer): boolean
+    if #g.types + extra > VALUE_BUDGET then
+        return false
+    end
+    local empty = {}
+    for _, block in ipairs(g.blocks) do
+        if #(block.term.values or empty) > 100 or #(block.term.results or empty) > 100 then
+            return false
+        end
+        for _, args in ipairs(block.args) do
+            if #args > 100 then
+                return false
+            end
+        end
+    end
+
+    return true
+end
+
+-- The check on an attached table's store only disappears with runtime-kind
+-- evidence. Known initial values may justify reads after other proven stores,
+-- including the reads feeding a backedge.
+export function provenStores(g: any, site: any, initial: Layout, blocks: {[integer]: Block}): boolean
+    local written = false
+    for _, entry in pairs(blocks) do
+        for _, access in ipairs(entry.fields) do
+            written = written or access.write
+        end
+    end
+    if not written then
+        return true
+    end
+
+    local known = kinds.infer(g)
+    local reads: {[integer]: string} = {}
+    for _, entry in pairs(blocks) do
+        for _, access in ipairs(entry.fields) do
+            if not access.write then
+                local expected = fieldKind(site, access.name)
+                if expected ~= "unknown" and known[assert(initial.fields[access.name])] == expected then
+                    reads[entry.block.dst[access.at]] = expected
+                end
+            end
+        end
+    end
+    if next(reads) ~= nil then
+        known = kinds.infer(g, reads)
+    end
+    for _, entry in pairs(blocks) do
+        for _, access in ipairs(entry.fields) do
+            if access.write then
+                local expected = fieldKind(site, access.name)
+                if expected == "unknown" or known[entry.block.args[access.at][3]] ~= expected then
+                    return false
+                end
+            end
+        end
+    end
+
+    return true
+end

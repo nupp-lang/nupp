@@ -1,0 +1,597 @@
+-- Interpreter handlers derived from the bytecode step function
+-- (nupp.runtime.core.gueststep): each derived opcode's graph is the step
+-- function evaluated with the opcode known and the six handler arguments
+-- unknown, calling the runtime's own guest-value operations under the
+-- runtime's service closure. It verifies; for the handlers that call nothing
+-- it is the graph the native build makes of the shipped handler
+-- (nupp.runtime.core.guesthandlers) up to value numbering; and its generated C
+-- leaves the frame window, the context, the calls it makes, its result and its
+-- dispatch as the shipped handler's C does, on the same frames.
+local test = require("assert")
+local parser = require("nupp.compiler.syntax.parser")
+local checker = require("helpers.fragment")
+local environment = require("nupp.compiler.project.env")
+local paths = require("helpers.paths")
+local graph = require("nupp.compiler.vm.graph")
+local nativegraph = require("nupp.compiler.vm.nativegraph")
+local cleanup = require("nupp.compiler.vm.nativecleanup")
+local lower = require("nupp.compiler.vm.lower")
+local service = require("nupp.compiler.vm.nativeservice")
+local guestbuild = require("nupp.core.guestbuild")
+local opcodes = require("nupp.compiler.vm.opcodes")
+local coreform = require("nupp.compiler.pe.coreform")
+local handlers = require("nupp.compiler.pe.handlers")
+local handlergraph = require("nupp.compiler.cemit.handlergraph")
+local M = {}
+
+local windows = package.config:sub(1, 1) == "\\"
+local SOURCE = paths.root .. "/src/"
+local DERIVED = {"Move", "Nil", "Not", "JmpIf", "JmpIfNot", "GetCell"}
+-- The handlers that call no runtime function, whose graphs match exactly.
+local STRAIGHT = {"Move", "Nil", "Not"}
+local HANDLERS = "nupp.runtime.core.guesthandlers"
+local env = environment.new(paths.root, {cache = false, config = {include = {"src"}}})
+
+local function source(path)
+    local file = assert(io.open(path, "rb"))
+    local text = file:read("a")
+    file:close()
+    return text
+end
+
+local function modulePath(name)
+    return SOURCE .. name:gsub("%.", "/") .. ".nupp"
+end
+
+local function checked(name)
+    local path = modulePath(name)
+    local parsed = parser.parse(source(path), path)
+    test.eq(#parsed.errors, 0, name .. " syntax")
+    for _, diagnostic in ipairs(checker.check(parsed, path, env)) do
+        test(diagnostic.severity ~= "error", name .. ": " .. diagnostic.code .. ": " .. diagnostic.msg)
+    end
+
+    return parsed
+end
+
+local cached
+
+-- The step function's core form and the constants of the modules it requires.
+local function step()
+    if cached == nil then
+        local parsed = checked(handlers.STEP_MODULE)
+        local m = coreform.desugar(parsed.root, modulePath(handlers.STEP_MODULE))
+        local constants = {}
+        for _, name in ipairs(m.requires) do
+            local path = modulePath(name)
+            local file = io.open(path, "rb")
+            if file then
+                file:close()
+                constants[name] = coreform.exportedConstants(parser.parse(source(path), path).root)
+            end
+        end
+        cached = {m = m, constants = constants, parsed = parsed}
+    end
+
+    return cached
+end
+
+local function opcode(name)
+    for index, candidate in ipairs(opcodes.names()) do
+        if candidate == name then
+            return index - 1
+        end
+    end
+    error("no opcode " .. name)
+end
+
+local runtimeCache
+
+-- The runtime's service closure as the native core build makes it: every
+-- handler a root with the handler ABI.
+local function runtime()
+    if runtimeCache == nil then
+        local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
+        runtimeCache = service.buildUnits(fixtures, roots, handlerRoots)
+    end
+
+    return runtimeCache
+end
+
+local function derive(name)
+    local s = step()
+    return handlers.derive(s.m, opcode(name), s.constants, service.closure(runtime().catalog)).graph
+end
+
+local shippedCache
+
+-- The shipped handlers as the native core build lowers them: the runtime's
+-- service closure, every handler with the handler ABI, each one's graph issued
+-- through the native frame and service contracts.
+local function shipped(name)
+    if shippedCache == nil then
+        local build = runtime()
+        shippedCache = {build = build, owners = {}, graphs = {}}
+        for _, owner in ipairs(service.owners(build.catalog)) do
+            if owner.scope.name == HANDLERS then
+                shippedCache.owners[owner.name] = owner
+            end
+        end
+    end
+    if shippedCache.graphs[name] == nil then
+        local owner = assert(shippedCache.owners[name], "no shipped handler " .. name)
+        owner.nativeABI = "handler"
+        local options = service.options(shippedCache.build.catalog, owner)
+        local profile = service.needsCleanup(service.signature(owner, options)) and cleanup.profile(nativegraph)
+            or nativegraph
+        shippedCache.graphs[name] = lower.functionGraph(owner, options, profile)
+    end
+
+    return shippedCache.graphs[name]
+end
+
+-- A graph's text up to the numbering of its values and blocks: blocks in the
+-- order the entry reaches them, values numbered as they are first defined,
+-- constants by value and kind, contracts by what they declare. Without
+-- `params`, block parameters and edge arguments are left out, and their count
+-- is answered beside the text.
+local function canonical(g, params)
+    local carried = 0
+    local names, blocks, order = {}, {}, {}
+    for i = 1, #g.native.params do
+        names[i] = "p" .. i
+    end
+    local count = 0
+
+    local function name(id)
+        if names[id] == nil then
+            count = count + 1
+            names[id] = "v" .. count
+        end
+
+        return names[id]
+    end
+
+    local function visit(id)
+        if blocks[id] then
+            return
+        end
+        blocks[id] = #order + 1
+        order[#order + 1] = id
+        for _, e in ipairs(g.blocks[id].term.edges or {}) do
+            visit(e.target)
+        end
+    end
+
+    visit(1)
+    local lines = {}
+    for _, id in ipairs(order) do
+        local b = g.blocks[id]
+        local list = {}
+        for i, p in ipairs(b.params) do
+            list[i] = params and name(p) .. ":" .. g.exactTypes[p] or g.exactTypes[p]
+        end
+        carried = carried + #b.params
+        lines[#lines + 1] = "block " .. blocks[id] .. (params and "(" .. table.concat(list, ", ") .. ")" or "")
+        for at, op in ipairs(b.op) do
+            local args = {}
+            for i, a in ipairs(b.args[at]) do
+                if op == "NativeConstant" then
+                    args[i] = tostring(math.tointeger(tonumber(a)) or a)
+                elseif type(a) == "table" then
+                    args[i] = "{" .. tostring(a.kind or a.class) .. "," .. tostring(a.class or a.result) .. "}"
+                elseif type(a) == "number" and op ~= "NativeBoolean" then
+                    args[i] = name(a)
+                else
+                    args[i] = tostring(a)
+                end
+            end
+            local dst = b.dst[at] ~= 0 and name(b.dst[at]) .. ":" .. g.exactTypes[b.dst[at]] .. " = " or ""
+            lines[#lines + 1] = "  " .. dst .. op .. "(" .. table.concat(args, ", ") .. ")"
+        end
+        local term = b.term
+        local parts = {term.kind}
+        if term.value then
+            parts[#parts + 1] = name(term.value)
+        end
+        for _, a in ipairs(term.args or {}) do
+            parts[#parts + 1] = name(a)
+        end
+        for _, e in ipairs(term.edges or {}) do
+            local args = {}
+            for i, a in ipairs(e.args) do
+                args[i] = name(a)
+            end
+            parts[#parts + 1] = "->" .. blocks[e.target] .. (params and "(" .. table.concat(args, ", ") .. ")" or "")
+        end
+        lines[#lines + 1] = "  " .. table.concat(parts, " ")
+    end
+
+    return table.concat(lines, "\n"), carried
+end
+
+function M.printGraphs()
+    if os.getenv("PEHANDLER_PRINT") then
+        local out = {}
+        for _, name in ipairs(DERIVED) do
+            out[#out + 1] = name .. " derived\n" .. canonical(derive(name), true)
+        end
+        error(table.concat(out, "\n"))
+    end
+end
+
+function M.stepOpcodesAreTheTablesNumbers()
+    local s = step()
+    local exported = coreform.exportedConstants(s.parsed.root)
+    test.eq(exported.MOVE.value, opcode("Move"))
+    test.eq(exported.NIL.value, opcode("Nil"))
+    test.eq(exported.NOT.value, opcode("Not"))
+    test.eq(exported.JMP_IF.value, opcode("JmpIf"))
+    test.eq(exported.JMP_IF_NOT.value, opcode("JmpIfNot"))
+    test.eq(exported.GET_CELL.value, opcode("GetCell"))
+end
+
+function M.moveDecodesWritesAdvancesAndDispatches()
+    local g = derive("Move")
+    graph.verify(g)
+    test.eq(g.native.abi, "handler")
+    test.eq(#g.native.params, 6)
+    test.eq(#g.blocks, 1, "Move is straight-line")
+    local ops = {}
+    for _, op in ipairs(g.blocks[1].op) do
+        ops[op] = (ops[op] or 0) + 1
+    end
+    test.eq(ops.ProgramLoad, 2, "dst and src decoded")
+    test.eq(ops.FrameSlotRead, 1)
+    test.eq(ops.FrameSlotWrite, 1)
+    test.eq(ops.IAdd, 1, "pc advanced")
+    test.eq(g.blocks[1].term.kind, "dispatch")
+end
+
+-- Move is the shipped handler's graph exactly, block parameters included.
+function M.derivedMoveIsTheShippedMove()
+    local derived, original = derive("Move"), shipped("Move")
+    graph.verify(original)
+    test.eq(canonical(derived, true), canonical(original, true))
+end
+
+-- Every derived handler that calls nothing makes the shipped handler's operations in
+-- the shipped handler's blocks. The builder threads only the values a block reads, so a
+-- derived handler carries no more block parameters, and fewer where the lowering
+-- threads every live binding (Not's branch).
+function M.straightHandlersAreTheShippedHandlersGraphs()
+    for _, name in ipairs(STRAIGHT) do
+        local derived, original = derive(name), shipped(name)
+        graph.verify(derived)
+        graph.verify(original)
+        local mine, mineCarried = canonical(derived, false)
+        local theirs, theirsCarried = canonical(original, false)
+        test.eq(mine, theirs, name)
+        test(mineCarried <= theirsCarried, name .. " carries more block parameters")
+    end
+end
+
+function M.anOpcodeWithoutAnArmFails()
+    local g = derive("Add")
+    graph.verify(g)
+    test.eq(#g.blocks, 1)
+    test.eq(g.blocks[1].term.kind, "nativeFail")
+end
+
+-- The runtime functions a graph calls, by qualified name, sorted.
+local function callees(g)
+    local found, seen = {}, {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "NativeLeafCall" then
+                local declaration = block.args[at][1]
+                local name = declaration.moduleName .. "." .. declaration.name
+                if not seen[name] then
+                    seen[name] = true
+                    found[#found + 1] = name
+                end
+            end
+        end
+    end
+    table.sort(found)
+
+    return table.concat(found, " ")
+end
+
+-- `g` with each call's service declaration replaced by the same declaration
+-- without its service signature. A service call verifies only in a graph the
+-- native service issued, and issuing derived graphs is the switch-over's
+-- (Decision 14); this verifies everything else about the graph.
+local function unissued(g)
+    local copy = {}
+    for k, v in pairs(g) do
+        copy[k] = v
+    end
+    copy.blocks = {}
+    for i, block in ipairs(g.blocks) do
+        local b = {}
+        for k, v in pairs(block) do
+            b[k] = v
+        end
+        b.args = {}
+        for at, args in ipairs(block.args) do
+            b.args[at] = args
+            if block.op[at] == "NativeLeafCall" and args[1].service then
+                local plain = {}
+                for k, v in pairs(args[1]) do
+                    if k ~= "service" then
+                        plain[k] = v
+                    end
+                end
+                local list = {plain}
+                for j = 2, #args do
+                    list[j] = args[j]
+                end
+                b.args[at] = list
+            end
+        end
+        copy.blocks[i] = b
+    end
+
+    return copy
+end
+
+-- A derived handler verifies and calls the runtime operations the shipped one
+-- calls, with the service declarations the shipped one's calls carry.
+function M.derivedHandlersCallTheRuntimesOperations()
+    for _, name in ipairs(DERIVED) do
+        local derived, original = derive(name), shipped(name)
+        graph.verify(unissued(derived))
+        test.eq(derived.native.abi, "handler", name)
+        test.eq(callees(derived), callees(original), name)
+        local signatures = {}
+        for _, block in ipairs(original.blocks) do
+            for at, op in ipairs(block.op) do
+                if op == "NativeLeafCall" then
+                    signatures[block.args[at][1].name] = block.args[at][1].service
+                end
+            end
+        end
+        for _, block in ipairs(derived.blocks) do
+            for at, op in ipairs(block.op) do
+                if op == "NativeLeafCall" then
+                    local declaration = block.args[at][1]
+                    test(declaration.service ~= nil and declaration.service == signatures[declaration.name], name)
+                end
+            end
+        end
+    end
+    test.eq(callees(derive("JmpIf")), "nupp.runtime.core.guestops.charge")
+    test.eq(callees(derive("GetCell")), "nupp.runtime.core.guestops.cellHeader nupp.runtime.core.guestops.fail")
+end
+
+-- The harness: each handler runs on frames, contexts and instruction streams
+-- over every case below, with a dispatch table whose every entry records where
+-- the handler went and stand-ins for the runtime operations that record their
+-- calls. Derived and shipped handlers must leave the same window, context,
+-- service scope and calls, return the same word and dispatch the same way.
+local HARNESS = [[
+#include <stdio.h>
+#include <string.h>
+#include "nuppcore.h"
+
+typedef uint64_t (NUPP_HANDLER *handler) (void *, void *, void *, void *, void *, void *);
+
+static void *seen[6];
+static int dispatched;
+static char trace[4096];
+static uint64_t chargeAnswer;
+static int callFails;
+static uint64_t cellHeaderBytes[4];
+static uint64_t cellBody[1] = {0x1234ULL};
+static uint8_t context[256];
+static uint64_t scope[16];
+
+#define CELL 0xfffc000000004000ULL
+/* The instruction sits where both branch targets stay inside the stream. */
+#define PC_AT 64
+
+static void note (const char *text) {
+  strncat(trace, text, sizeof trace - strlen(trace) - 1);
+}
+
+uint64_t guestops_charge (void *ctx, void *frame, void *pc, void *s) {
+  char line[128];
+  snprintf(line, sizeof line, "charge %d %d %d %d;", ctx == context, s == scope, (int)(*(uint8_t *)pc), frame != 0);
+  note(line);
+  if (callFails) {
+    scope[ERROR_WORD] = 9;
+  }
+  return chargeAnswer;
+}
+
+void guestops_fail (void *ctx, void *frame, void *pc, uint64_t status, void *s) {
+  char line[128];
+  snprintf(line, sizeof line, "fail %d %llu %d %d %d;", ctx == context, (unsigned long long)status, s == scope,
+           (int)(*(uint8_t *)pc), frame != 0);
+  note(line);
+  if (callFails) {
+    scope[ERROR_WORD] = status;
+  }
+}
+
+uint64_t guestops_cellHeader (uint64_t value) {
+  char line[64];
+  snprintf(line, sizeof line, "cell %llx;", (unsigned long long)value);
+  note(line);
+  return value == CELL ? (uint64_t)(uintptr_t)cellHeaderBytes : 0;
+}
+
+static NUPP_HANDLER uint64_t recorder (void *pc, void *regs, void *ints, void *floats, void *ctx, void *frame) {
+  seen[0] = pc; seen[1] = regs; seen[2] = ints; seen[3] = floats; seen[4] = ctx; seen[5] = frame;
+  dispatched = 1;
+  return 7;
+}
+
+static const uint64_t words[] = {
+  0x7ff9000000000000ULL, 0x7ffa000000000000ULL, 0x7ffb000000000000ULL, 0, 1, CELL,
+  0x7ff8000000000000ULL, 0x123456789abcdef0ULL
+};
+
+/* One run's case: operands, branch displacement, budget and service state. */
+typedef struct {
+  int op, a, b;
+  int32_t displacement;
+  uint64_t remaining, status, cancelled;
+} Case;
+
+typedef struct {
+  uint64_t regs[8], result, remaining, status, cancelled, error;
+  intptr_t where[6];
+  char trace[4096];
+} Outcome;
+
+static void run (handler h, const Case *c, Outcome *o) {
+  static uint8_t code[128];
+  static nupp_handler table[256];
+  static uint64_t frame[16];
+  uint8_t *at = code + PC_AT;
+  memset(code, 0, sizeof code);
+  at[0] = (uint8_t)c->op; at[1] = (uint8_t)c->a; at[2] = (uint8_t)c->b;
+  memcpy(at + 4, &c->displacement, 4);
+  for (int i = 0; i < 256; i++) {
+    table[i] = recorder;
+  }
+  memset(context, 0, sizeof context);
+  memset(scope, 0, sizeof scope);
+  nupp_handler *pointer = table;
+  void *service = scope;
+  memcpy(context + NUPP_DISPATCH_TABLE, &pointer, sizeof pointer);
+  memcpy(context + SERVICE_SCOPE, &service, sizeof service);
+  memcpy(context + 0, &c->remaining, 8);
+  memcpy(context + 8, &c->cancelled, 8);
+  memcpy(context + 16, &c->status, 8);
+  cellHeaderBytes[2] = (uint64_t)(uintptr_t)cellBody;
+  for (int i = 0; i < 8; i++) {
+    o->regs[i] = words[(i + c->a * 3 + c->b) % 8];
+  }
+  dispatched = 0;
+  trace[0] = 0;
+  memset(seen, 0, sizeof seen);
+  o->result = h(at, o->regs, (void *)0x10, (void *)0x20, context, frame);
+  memcpy(&o->remaining, context + 0, 8);
+  memcpy(&o->cancelled, context + 8, 8);
+  memcpy(&o->status, context + 16, 8);
+  o->error = scope[ERROR_WORD];
+  for (int i = 0; i < 6; i++) {
+    o->where[i] = 0;
+  }
+  if (dispatched) {
+    o->where[0] = (intptr_t)((uint8_t *)seen[0] - at) + 1000;
+    o->where[1] = seen[1] == (void *)o->regs;
+    o->where[2] = (intptr_t)seen[2];
+    o->where[3] = (intptr_t)seen[3];
+    o->where[4] = seen[4] == context;
+    o->where[5] = seen[5] == frame;
+  }
+  memcpy(o->trace, trace, sizeof trace);
+}
+
+int main (void) {
+  handler derived[] = {DERIVED};
+  handler shipped[] = {SHIPPED};
+  int codes[] = {CODES};
+  static const int32_t displacements[] = {2, -3};
+  static const uint64_t remainders[] = {0, 5, 0xffffffffffffffffULL};
+  int failures = 0, runs = 0;
+  for (unsigned k = 0; k < sizeof codes / sizeof codes[0]; k++) {
+    for (int a = 0; a < 8; a++) {
+      for (int b = 0; b < 8; b++) {
+        for (int d = 0; d < 2; d++) {
+          for (int r = 0; r < 3; r++) {
+            for (int flags = 0; flags < 16; flags++) {
+              Case c = {codes[k], a, b, displacements[d], remainders[r], (uint64_t)(flags & 1), (uint64_t)((flags >> 1) & 1)};
+              static Outcome x, y;
+              chargeAnswer = (flags >> 2) & 1;
+              callFails = (flags >> 3) & 1;
+              run(derived[k], &c, &x);
+              run(shipped[k], &c, &y);
+              runs++;
+              if (memcmp(x.regs, y.regs, sizeof x.regs) != 0 || x.result != y.result || x.remaining != y.remaining
+                  || x.status != y.status || x.cancelled != y.cancelled || x.error != y.error
+                  || memcmp(x.where, y.where, sizeof x.where) != 0 || strcmp(x.trace, y.trace) != 0) {
+                if (failures < 10) {
+                  printf("opcode %d differs: a %d b %d d %d r %d flags %d: [%s] [%s]\n", codes[k], a, b, d, r, flags,
+                         x.trace, y.trace);
+                }
+                failures++;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  printf("runs %d failures %d\n", runs, failures);
+  return failures != 0;
+}
+]]
+
+local function write(path, text)
+    local file = assert(io.open(path, "wb"))
+    file:write(text)
+    file:close()
+end
+
+function M.derivedHandlersRunThroughGeneratedCAsTheShippedOnesDo()
+    if windows then
+        return
+    end
+    local dir = os.tmpname()
+    os.remove(dir)
+    assert(os.execute("mkdir -p '" .. dir .. "'"))
+    local parts, derived, shippedNames, codes, declarations = {'#include "nuppcore.h"'}, {}, {}, {}, {}
+    for _, name in ipairs(DERIVED) do
+        parts[#parts + 1] = handlergraph.emit(derive(name), "derived_" .. name)
+        parts[#parts + 1] = handlergraph.emit(shipped(name), "shipped_" .. name)
+        derived[#derived + 1] = "derived_" .. name
+        shippedNames[#shippedNames + 1] = "shipped_" .. name
+        codes[#codes + 1] = tostring(opcode(name))
+    end
+    write(dir .. "/handlers.c", table.concat(parts, "\n"))
+    for _, list in ipairs({derived, shippedNames}) do
+        for _, name in ipairs(list) do
+            declarations[
+                #declarations + 1
+            ] = "NUPP_HANDLER uint64_t " .. name .. " (void *, void *, void *, void *, void *, void *);"
+        end
+    end
+    local layout = service.closure(runtime().catalog).layout
+    local main = HARNESS:gsub("DERIVED", table.concat(derived, ", "))
+        :gsub("SHIPPED", table.concat(shippedNames, ", "))
+        :gsub("CODES", table.concat(codes, ", "))
+    main = main:gsub(
+        '#include "nuppcore.h"\n',
+        function()
+            return '#include "nuppcore.h"\n' .. table.concat(
+                declarations,
+                "\n"
+            ) .. "\n#define SERVICE_SCOPE " .. tostring(
+                step().constants["nupp.runtime.core.context"].SERVICE_SCOPE.value
+            ) .. "\n#define ERROR_WORD " .. tostring(layout.offsets.error // 8) .. "\n"
+        end,
+        1
+    )
+    write(dir .. "/main.c", main)
+    local include = paths.root .. "/native/corec"
+    local built = os.execute(
+        (
+            "clang -std=c11 -O2 -Wall -Werror -Wno-unused-label -Wno-unused-but-set-variable -Wno-unused-parameter"
+            .. " -I'%s' '%s/handlers.c' '%s/main.c' -o '%s/run' > '%s/build.log' 2>&1"
+        ):format(include, dir, dir, dir, dir)
+    )
+    test(built == true or built == 0, "derived handler C builds: " .. source(dir .. "/build.log"))
+    local pipe = assert(io.popen("'" .. dir .. "/run'"))
+    local output = pipe:read("a")
+    local ok = pipe:close()
+    test(ok, output)
+    test(output:find("failures 0", 1, true), output)
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
+return M

@@ -1,5 +1,10 @@
 module nupp.compiler.vm.recordfacts
 
+local library = require("nupp.compiler.vm.corelibrary")
+const YIELD = library.id("COROUTINE_YIELD")
+
+export type Suspensions = {[integer]: integer}
+
 -- Source facts for the checked graph, before register allocation. Block
 -- instruction indices survive transport pruning, which renumbers SSA values.
 -- A consumer reads the current operands and definitions from the block.
@@ -39,6 +44,30 @@ export function access(g: any, block: any, at: integer, origin: any, name: strin
         fields[at] = {origin = origin, name = name, write = write, valueType = valueType}
         held.accesses[block] = fields
     end
+end
+
+-- The start of a checked boundary's preparation and the operation itself.
+-- The emitter has evaluated user expressions before this range begins.
+export function suspension(g: any, block: any, first: integer, at: integer): nil
+    local held = facts[g]
+    if held == nil then
+        return
+    end
+    local byBlock = held.suspensions or {}
+    local sites: Suspensions = byBlock[block] or {}
+    sites[first] = at
+    byBlock[block], held.suspensions = sites, byBlock
+end
+
+export function isSuspension(block: any, sites: Suspensions, first: integer): boolean
+    local at = sites[first]
+
+    return at ~= nil
+        and at > first
+        and block.op[first] == "NewTable"
+        and block.op[at] == "LibCall"
+        and library.split(block.args[at][1]) == YIELD
+        and block.args[at][2] == block.dst[first]
 end
 
 export function get(g: any): any

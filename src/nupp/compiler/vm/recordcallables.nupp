@@ -340,10 +340,11 @@ export function verify(p: any, plan: any): nil
         if token == nil or token.definition ~= definition then
             return false
         end
-        for _, ref in ipairs(p.references) do
-            if ref.token == token
-                and ref.owner == plan.owner
-                and p.bindings[ref.binding + 1].definition == definition
+        local references = p.references
+        for index, candidate in ipairs(references.tokens) do
+            if candidate == token
+                and references.owners[index] == plan.owner
+                and p.bindings[(references.bindings[index] as integer) + 1].definition == definition
             then
                 return true
             end
@@ -414,14 +415,7 @@ export function verify(p: any, plan: any): nil
                 and definition.filename == p.owners[plan.owner + 1].scope.path,
                 "record domain cell changed"
             )
-            local found = false
-            for _, ref in ipairs(p.references) do
-                found = found
-                    or ref.token == witness.token
-                    and ref.owner == plan.owner
-                    and p.bindings[ref.binding + 1].definition == definition
-            end
-            need(found, "record domain cell lacks its capture reference")
+            need(referenced(witness.token, definition), "record domain cell lacks its capture reference")
         else
             need(witness.module == nominal.moduleName, "record domain module changed")
         end

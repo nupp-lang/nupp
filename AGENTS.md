@@ -264,6 +264,7 @@ on `PATH` or uses the executable named by `CBMC`. See
   byte-identically, starting from the pinned stage-zero image. CI runs it
   on trunk pushes, nightly and on dispatch, not for pull requests or task
   branches, so run it locally before pushing a change to compiler sources.
+  Those runs also skip the compiler's second build with its own lowering.
 - What CI runs for a change is decided by `.github/scripts/classify-changes.lua`
   from the paths it touches, and `required-ci` is the single status that
   summarizes the run. A path no rule classifies selects the general jobs.
@@ -310,6 +311,23 @@ changes" and "Verification" above.
   the driver or a person lands it. Never start a PR or issue comment with `/avoozl`.
 - On a stop request, stop and keep the branch and PR. Return the attempt ID,
   PR URL and head commit, or the blocker, to whoever dispatched you.
+
+The final check before an epic lands is a duplication pass. Run `./bin/nupp
+duplicates` over the files the epic added or changed, together with the code
+they sit beside. Fix the duplication that should be shared, and leave a
+repetition only where sharing would couple things that change for different
+reasons.
+
+The same pass checks structure. A module that has grown past one concern, or
+past roughly a thousand lines, is split along the seam it already has. A long
+`if`/`elseif` chain that dispatches on a kind, an opcode or a tag becomes a
+`switch`: a large `switch` is fast and easy to follow, and is preferred over
+the chain. Use a table of handlers instead where the cases are contributed
+from separate modules, plugin style, so adding one doesn't mean editing a
+shared file. A function that needs comments to mark its sections is several
+functions. Prefer the abstraction the compiler can see through, such as a
+constant table or a closed record of functions, over one that hides cost
+behind a dynamic lookup. Then land the epic's last task.
 
 ## Speed
 
