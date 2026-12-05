@@ -43,15 +43,17 @@ end
 local function refusal(previous: any, current: any): string?
     if previous == nil then
         return "no earlier local construction"
-    elseif previous.reason ~= nil then
-        return previous.reason
     end
 
     local old, new = previous.site, current.site
     if old.origin ~= new.origin then
         return "layout"
+    elseif previous.last > new.finish then
+        return "aliasing"
     elseif previous.last >= new.at then
         return "field order"
+    elseif previous.reason ~= nil then
+        return previous.reason
     end
 
     local oldClass, newClass = classOf(old), classOf(new)
