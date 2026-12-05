@@ -211,26 +211,34 @@ local function prototypes(g: any, names: any, out: {string}): nil
 end
 
 --- The C definition of handler graph `g` as function `name`, the entry block
---- first, after a prototype of each function it calls. A call's C name is
---- `names(declaration)` when `names` is given and answers one. It needs
---- nuppcore.h, and its dispatch the context's dispatch table.
-export function emit(g: any, name: string, names: any?): string
+--- first, after a prototype of each function it calls unless `declared` says
+--- a header declares them. A call's C name is `names(declaration)` when
+--- `names` is given and answers one. It needs nuppcore.h, and its dispatch the
+--- context's dispatch table. It compiles clean under -Wall -Wextra: every
+--- parameter is used, a value nothing reads is marked unused, and only a
+--- block an edge reaches has a label.
+export function emit(g: any, name: string, names: any?, declared: boolean?): string
     need(g.native and g.native.abi == "handler" and #g.native.params == 6, "handler graph required")
     local out: {string} = {}
-    prototypes(g, names, out)
+    if not declared then
+        prototypes(g, names, out)
+    end
     local params: {string} = {}
     for i = 1, 6 do
         params[i] = "void *" .. v(i)
     end
     out[#out + 1] = "NUPP_HANDLER uint64_t " .. name .. " (" .. table.concat(params, ", ") .. ") {"
+    for i = 1, 6 do
+        out[#out + 1] = "  (void)" .. v(i) .. ";"
+    end
     -- Every value but the parameters, declared up front so a label never
     -- jumps over a declaration.
-    local declared: {[integer]: boolean} = {}
+    local seen: {[integer]: boolean} = {}
 
     local function declare(id: integer): nil
-        if id > 6 and not declared[id] then
-            declared[id] = true
-            out[#out + 1] = "  " .. ctype(g, id) .. " " .. v(id) .. ";"
+        if id > 6 and not seen[id] then
+            seen[id] = true
+            out[#out + 1] = "  " .. ctype(g, id) .. " " .. v(id) .. " __attribute__((unused));"
         end
     end
 
@@ -244,8 +252,16 @@ export function emit(g: any, name: string, names: any?): string
             end
         end
     end
+    local targeted: {[integer]: boolean} = {}
     for _, block in ipairs(g.blocks) do
-        out[#out + 1] = "b" .. tostring(block.id) .. ":;"
+        for _, e in ipairs(block.term and block.term.edges or {}) do
+            targeted[e.target] = true
+        end
+    end
+    for _, block in ipairs(g.blocks) do
+        if targeted[block.id] then
+            out[#out + 1] = "b" .. tostring(block.id) .. ":;"
+        end
         for at = 1, #block.op do
             out[#out + 1] = "  " .. operation(g, block, at, names)
         end
