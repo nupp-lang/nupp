@@ -949,6 +949,13 @@ export const identity = |value: Cell| -> value
 export function pair(value: Cell): (Cell, Cell)
     return {n = value.n}, stored
 end
+export const forward: @nosuspend function(@nosuspend function(): nil): nil = function(
+    step: @nosuspend function(): nil
+): nil
+    @nosuspend do
+        step()
+    end
+end
 ]]
     )
     local image = assert(encode({producer = producer}))
@@ -959,6 +966,8 @@ end
     local identity = restored.exports.callGuarantees.identity.callableEffects.summary
     assert(identity.escape.retains == 0 and identity.escape.returns[1] == 1)
     assert(not escape.resultMayBeRetained(identity, 1))
+    assert(restored.exports.values.forward.noYield == true)
+    assert(restored.exports.callGuarantees.forward == nil)
     local worker = require("nupp.compiler.project.incremental").new(HERE .. "/..", {cache = false, memoryOnly = true})
     worker.importModules({producer = restored})
     local consumerPath = HERE .. "/fixtures/retentionconsumer.nupp"
@@ -970,6 +979,11 @@ local producer = require("producer")
 local type Cell = {n: integer}
 export function relay(value: Cell): (Cell, Cell)
     return producer.pair(value)
+end
+export function run(): nil
+    @nosuspend do
+        producer.forward(function(): nil end)
+    end
 end
 ]]
     )
