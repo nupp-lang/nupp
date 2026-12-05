@@ -4,6 +4,12 @@ local signatures = require("nupp.compiler.vm.graphsignatures")
 local library = require("nupp.compiler.vm.corelibrary")
 
 const ATTACH_CLASS = library.id("SETMETATABLE")
+local identityCalls = {
+    [ATTACH_CLASS] = true,
+    [library.id("GETMETATABLE")] = true,
+    [library.id("RAWEQUAL")] = true,
+    [library.id("RECORD_IS")] = true
+}
 -- Reserve room for the executable's call window and copy scratch even if
 -- every surviving value needs its own physical slot.
 const VALUE_BUDGET = 128
@@ -71,7 +77,7 @@ end
 
 -- A potential alias from any predecessor is enough to propagate the
 -- identity. It may only be used if every predecessor supplies that identity.
-local function transport(g: any, start: any, aliases: any): (any, integer)
+local function transport(g: any, start: any, aliases: any, virtual: boolean): (any, integer)
     local blocks = {}
     local count: integer = 0
     blocks[start.id] = {block = start, outgoing = {}}
@@ -88,18 +94,21 @@ local function transport(g: any, start: any, aliases: any): (any, integer)
     end
     for _, b in ipairs(g.blocks) do
         local term = b.term
+        local origin = blocks[b.id]
         if aliases[term.value]
             or aliases[term.spread]
             or aliases[term.callee]
             or hasAlias(term.args, aliases)
             or hasAlias(term.values, aliases)
         then
-            return nil, 0
+            if not virtual or not origin or (term.kind ~= "return" and term.kind ~= "invoke") then
+                return nil, 0
+            end
+            origin.escapeTerm = true
         end
         for _, edge in ipairs(term.edges) do
             local target = blocks[edge.target]
             if target and target.block ~= start then
-                local origin = blocks[b.id]
                 if not origin or not staticEdges(term) then
                     return nil, 0
                 end
@@ -124,18 +133,33 @@ local function proveBlock(
     aliases: any,
     accesses: any,
     transparent: function(any, integer): boolean,
-    scalar: function(any): boolean
+    scalar: function(any): boolean,
+    virtual: boolean
 ): boolean
     local b, site = entry.block, plan.site
     local first = b == site.block and site.finish + 1 or 1
     local last = #entry.outgoing > 0 and #b.op or 0
     local uses, moves, fields = {}, {}, {}
+    local boundary = entry.escapeTerm and #b.op + 1 or nil
     for at = first, #b.op do
         local op, args = b.op[at], b.args[at]
         local signature = signatures.parsed[op]
         for index, value in ipairs(args) do
             local class = signatures.operandClass(signature, index)
             if (signatures.classes[class] ~= nil or class == "a") and aliases[value] then
+                if op == "Eq"
+                    or op == "Lt"
+                    or op == "Le"
+                    or op == "Destroy"
+                    or op == "LibCall" and identityCalls[library.split(args[1])]
+                    or (op == "GetIdx" or op == "SetIdx") and aliases[args[2]]
+                    or op == "SetIdx" and aliases[args[1]] and aliases[args[3]]
+                then
+                    return false
+                end
+                if boundary and at >= boundary then
+                    continue
+                end
                 if op == "Move" then
                     moves[#moves + 1] = at
                 else
@@ -147,7 +171,11 @@ local function proveBlock(
                         or field.write ~= (op == "SetIdx")
                         or not scalar(field.valueType)
                     then
-                        return false
+                        if not virtual then
+                            return false
+                        end
+                        boundary = at
+                        continue
                     end
                     fields[#fields + 1] = {at = at, name = field.name, write = field.write}
                 end
@@ -156,12 +184,21 @@ local function proveBlock(
             end
         end
     end
+    if boundary then
+        -- After publication the remainder of this block uses a concrete
+        -- record. A live edge would need a concrete continuation.
+        if #entry.outgoing > 0 then
+            return false
+        end
+        last = boundary - 1
+    end
     for at = first, last do
         if not uses[at] and not transparent(b, at as integer) then
             return false
         end
     end
     entry.fields, entry.moves = fields, moves
+    entry.boundary = boundary
 
     return true
 end
@@ -304,47 +341,62 @@ export function prove(
     plan: any,
     accesses: any,
     transparent: function(any, integer): boolean,
-    scalar: function(any): boolean
-): any
+    scalar: function(any): boolean,
+    virtual: boolean
+): (any, any)
     if #g.types > VALUE_BUDGET then
-        return nil
+        return nil, nil
     end
     local b, site = plan.site.block, plan.site
     if b.op[site.finish] ~= "LibCall"
         or b.args[site.finish][1] ~= ATTACH_CLASS
         or b.args[site.finish][2] ~= plan.definition
     then
-        return nil
+        return nil, nil
     end
     local aliases = aliasesOf(g, plan)
     for _, certificate in ipairs(g.certificates) do
         if aliases[certificate.guard] or aliases[certificate.cursor] or aliases[certificate.span] then
-            return nil
+            return nil, nil
         end
     end
     if g.map and (aliases[g.map.index] or aliases[g.map.count]) then
-        return nil
+        return nil, nil
     end
-    local blocks, count = transport(g, b, aliases)
-    if not blocks or #g.types + count * #site.initializers > VALUE_BUDGET then
-        return nil
+    local blocks, count = transport(g, b, aliases, virtual)
+    local budget = #g.types + count * #site.initializers
+    if not blocks or budget > VALUE_BUDGET then
+        return nil, nil
     end
     local empty = {}
+    local escaping, localExit = false, false
     for _, block in ipairs(g.blocks) do
         -- A large operand or return window may need more than the reserve.
         if #(block.term.values or empty) > 100 or #(block.term.results or empty) > 100 then
-            return nil
+            return nil, nil
         end
         for _, args in ipairs(block.args) do
             if #args > 100 then
-                return nil
+                return nil, nil
             end
         end
         local entry = blocks[block.id]
-        if entry and not proveBlock(entry, plan, aliases, accesses[block] or empty, transparent, scalar) then
-            return nil
+        if entry then
+            if not proveBlock(entry, plan, aliases, accesses[block] or empty, transparent, scalar, virtual) then
+                return nil, nil
+            end
+            if entry.boundary then
+                escaping = true
+                budget += #site.initializers + 2
+            elseif #entry.outgoing < #block.term.edges or #block.term.edges == 0 then
+                localExit = true
+            end
         end
     end
 
-    return provenStores(g, blocks, site) and blocks or nil
+    if escaping and (not localExit or budget + count > VALUE_BUDGET) or not provenStores(g, blocks, site) then
+        return nil, nil
+    end
+
+    return blocks, escaping and aliases or nil
 end
