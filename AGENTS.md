@@ -266,6 +266,9 @@ on `PATH` or uses the executable named by `CBMC`. See
   from the paths it touches, and `required-ci` is the single status that
   summarizes the run. A path no rule classifies selects the general jobs.
   The C proofs run only when a covered C source or header changes.
+  A change confined to `src/nupp/compiler/pe/` and `tests/compiler/pe/`
+  runs only the fast checks and the `partial-evaluation` group until the
+  compiler reaches the evaluator (`pewiringtest` says when).
   `tests/tools/repository/cichangeclassifiertest.lua` and
   `.github/ci-coverage.json` hold the classifier, the workflow and the test
   groups to one account of what is covered.

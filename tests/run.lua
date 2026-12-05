@@ -1501,9 +1501,16 @@ local function groupDefinitions()
     return definitions
 end
 
+--- The Lua pattern a `*` glob over suite names stands for.
+local function globPattern(glob)
+    return "^" .. glob:gsub("[%^%$%(%)%%%.%[%]%+%-%?]", "%%%0"):gsub("%*", ".*") .. "$"
+end
+
 --- Every suite a group names, by name. A member is a suite name or a `*` glob
---- over suite names. A member matching nothing is an error: a group that
---- silently covers less than it says is the failure this file exists to end.
+--- over suite names, and one written `!name` takes a suite a glob matched back
+--- out. A member matching nothing is an error, and so is an exclusion of a
+--- suite the group does not hold: a group that silently covers less, or other
+--- than, it says is the failure this file exists to end.
 local function expandGroup(name, definitions)
     local members = definitions[name]
     if not members then
@@ -1517,10 +1524,13 @@ local function expandGroup(name, definitions)
     end
 
     local matched = {}
+    local excluded = {}
     for _, member in ipairs(members) do
         local hits = 0
-        if member:find("*", 1, true) then
-            local pattern = "^" .. member:gsub("[%^%$%(%)%%%.%[%]%+%-%?]", "%%%0"):gsub("%*", ".*") .. "$"
+        if member:sub(1, 1) == "!" then
+            excluded[#excluded + 1], hits = member:sub(2), 1
+        elseif member:find("*", 1, true) then
+            local pattern = globPattern(member)
             for _, info in ipairs(discovered) do
                 if info.name:match(pattern) then
                     matched[info.name], hits = true, hits + 1
@@ -1533,6 +1543,13 @@ local function expandGroup(name, definitions)
             io.stderr:write(("nupp: test group %s names %s, which matches no suite\n"):format(name, member))
             os.exit(2)
         end
+    end
+    for _, suite in ipairs(excluded) do
+        if not matched[suite] then
+            io.stderr:write(("nupp: test group %s excludes %s, which it does not hold\n"):format(name, suite))
+            os.exit(2)
+        end
+        matched[suite] = nil
     end
 
     return matched
@@ -1549,10 +1566,31 @@ do
     definitionsOnce()
     if repositoryPolicy and repositoryPolicy.scopes then
         local valid = {unit = true, component = true, integration = true, delivery = true}
+        -- A named scope wins over a glob's; a glob claiming no suite is an
+        -- error, as a group member matching nothing is.
+        local globs = {}
+        for glob, globScope in pairs(repositoryPolicy.scopeGlobs or {}) do
+            globs[#globs + 1] = {glob = glob, pattern = globPattern(glob), scope = globScope, hits = 0}
+        end
+        table.sort(globs, function(left, right)
+            return left.glob < right.glob
+        end)
         for _, info in ipairs(discovered) do
             info.scope = repositoryPolicy.scopes[info.name]
+            for _, glob in ipairs(globs) do
+                if info.name:match(glob.pattern) then
+                    glob.hits = glob.hits + 1
+                    info.scope = info.scope or glob.scope
+                end
+            end
             if not valid[info.scope] then
                 io.stderr:write("nupp: test suite " .. info.name .. " has no valid scope in tests/groups.lua\n")
+                os.exit(2)
+            end
+        end
+        for _, glob in ipairs(globs) do
+            if glob.hits == 0 then
+                io.stderr:write(("nupp: tests/groups.lua scopes %s, which matches no suite\n"):format(glob.glob))
                 os.exit(2)
             end
         end
