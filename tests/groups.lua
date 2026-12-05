@@ -151,6 +151,12 @@ local groups = {
         "specializationcontracttest",
         "residualtest"
     },
+
+    -- The partial evaluator under `src/nupp/compiler/pe/`. Nothing the compiler
+    -- runs reaches it yet, so a change confined to it and its tests runs only
+    -- this group in CI (the classifier's `pe` surface). The glob would also
+    -- take the compiler's budget suite, which is not the evaluator's.
+    ["partial-evaluation"] = {"pe*test", "!perfbudgettest"},
 }
 
 -- Scope is a coverage obligation, independent of execution lanes.
@@ -482,6 +488,12 @@ scopes.projectcrosscontracttest = "integration"
 scopes.projectcrossaggregatetest = "integration"
 
 scopes.serdedebugcontracttest = "integration"
+
+-- A suite no name above claims takes the scope of the glob it matches, so a new
+-- suite in one of these areas needs no entry here. A glob matching no suite is
+-- an error, as a group's is. A suite named above keeps its own scope, which is
+-- how `perfbudgettest` stays an integration suite.
+local scopeGlobs = {["pe*test"] = "component"}
 
 -- Closed repository contracts cover generated modules and ordinary child CLI
 -- checks. Git supplies source membership, including untracked source files but
@@ -1035,4 +1047,4 @@ norusttoolchaintest/nuppRunsBesideACrateWithoutTouchingRust
 ]]
 )
 
-return groups, {scopes = scopes, packages = packages, runtimes = runtimes}
+return groups, {scopes = scopes, scopeGlobs = scopeGlobs, packages = packages, runtimes = runtimes}

@@ -94,6 +94,10 @@ composer.platforms = {
             lane("shell", GROUPED, 3, 0, 0, false, SHELL_CASES .. ",lsptest"),
             caseLeg("shell cases", SHELL_CASES, 6),
         },
+        -- What a change confined to the partial evaluator runs instead: nothing
+        -- else can observe it until the compiler reaches it (the classifier's
+        -- `pe` surface), so the lanes above would test an unchanged compiler.
+        peOnlyLegs = {{kind = "lane", title = "partial evaluation", select = "--group=partial-evaluation"},},
     },
     {
         key = "macos",
@@ -188,10 +192,12 @@ composer.platforms = {
 
 --- Every leg of one platform, one entry per job. A leg marked `fullOnly` is
 --- left out unless `full` is true, and one marked `coreOnly` unless `full` or
---- `core` is.
-function composer.compose(platform, full, core)
+--- `core` is. `peOnly` replaces the legs with the platform's `peOnlyLegs`
+--- where it has them.
+function composer.compose(platform, full, core, peOnly)
     local entries = {}
-    for _, leg in ipairs(platform.legs) do
+    local legs = peOnly and platform.peOnlyLegs or platform.legs
+    for _, leg in ipairs(legs) do
         if leg.fullOnly and not full then
             goto continue
         end
@@ -308,7 +314,12 @@ if invokedDirectly then
     end
     for _, platform in ipairs(composer.platforms) do
         local legs = selected[platform.key]
-            and composer.compose(platform, os.getenv("MACOS_FULL") == "true", os.getenv("SELECTED_CORE") == "true")
+            and composer.compose(
+                platform,
+                os.getenv("MACOS_FULL") == "true",
+                os.getenv("SELECTED_CORE") == "true",
+                os.getenv("SELECTED_PE_ONLY") == "true"
+            )
             or {}
         local lines = (
             "%s-legs=%s\nbuild-%s=%s\n"
