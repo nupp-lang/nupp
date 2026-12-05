@@ -10,6 +10,7 @@ local function mul(a: int64, k: int64): int64
         r = r + a
         i = i + 1
     end
+
     return r
 end
 
@@ -20,6 +21,7 @@ local function sumTo(n: int64): int64
         total = total + i * i
         i = i + 1
     end
+
     return total
 end
 
@@ -30,6 +32,7 @@ local function clamp(x: int64, lo: int64, hi: int64): int64
     if x > hi then
         return hi
     end
+
     return x
 end
 
@@ -51,6 +54,7 @@ local function gcd(a: int64, b: int64): int64
             b = b - a
         end
     end
+
     return a
 end
 
@@ -74,6 +78,7 @@ local function run(op1: int64, op2: int64, op3: int64, acc: int64): int64
         end
         pc = pc + 1
     end
+
     return acc
 end
 
@@ -94,6 +99,7 @@ local function countIn(n: int64, lo: int64, hi: int64): int64
         end
         i = i + 1
     end
+
     return c
 end
 
@@ -121,6 +127,7 @@ local function countdown(n: int64, step: int64): int64
     for i = n, 1, -step do
         total = total * 3 + i
     end
+
     return total
 end
 
@@ -137,6 +144,7 @@ local function pairsBelow(n: int64): int64
             found += 1
         end
     end
+
     return found
 end
 
@@ -146,7 +154,17 @@ local function nearTop(back: int64): int64
     for i = math.maxinteger - back, math.maxinteger do
         seen = seen + 1
     end
+
     return seen
+end
+
+local function nearBottom(back: int64, step: int64): int64
+    local last: int64 = 0
+    for i = math.mininteger + back, math.mininteger, -step do
+        last = i
+    end
+
+    return last - math.mininteger
 end
 
 local function quarters(n: int64): number
@@ -154,6 +172,7 @@ local function quarters(n: int64): number
     for x = 0.5, n, 0.25 do
         total = total + x
     end
+
     return total
 end
 
@@ -168,6 +187,7 @@ local function collatz(n: int64): int64
         end
         steps += 1
     until n <= 1
+
     return steps
 end
 
@@ -176,6 +196,7 @@ local function fibPair(n: int64): int64
     for _ = 1, n do
         a, b = b, a + b
     end
+
     return a
 end
 
@@ -192,6 +213,7 @@ local function iterate(n: int64): int64
     for i in upTo, n, 0 do
         total = total + i * 2
     end
+
     return total
 end
 
@@ -201,6 +223,7 @@ local function listed(a: int64, b: int64): int64
     for index, value in ipairs(values) do
         total = total + index * value
     end
+
     return total
 end
 
@@ -227,6 +250,7 @@ local function tally(n: int64, step: int64): int64
     end
     local last = c.count
     c:reset()
+
     return last + c:bump(1)
 end
 
@@ -251,6 +275,7 @@ return {
     countdown = countdown,
     pairsBelow = pairsBelow,
     nearTop = nearTop,
+    nearBottom = nearBottom,
     quarters = quarters,
     collatz = collatz,
     fibPair = fibPair,

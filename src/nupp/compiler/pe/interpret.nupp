@@ -71,14 +71,19 @@ local function fornumprep(start: any, stop: any, step: any): (any, any)
     return first, limit
 end
 
+-- Whether `a` is below `b` read as unsigned integers.
+local function below(a: any, b: any): boolean
+    return (a ~ math.mininteger) < (b ~ math.mininteger)
+end
+
 -- The next value of a numeric loop, or nil past its limit. Integer loops
 -- compare the remaining distance unsigned, so they stop before overflowing.
 local function fornumnext(i: any, limit: any, step: any): any
     if math.type(i) == "integer" then
         if step > 0 then
-            return not math.ult(limit - i, step) and i + step or nil
+            return not below(limit - i, step) and i + step or nil
         end
-        return not math.ult(i - limit, -step) and i + step or nil
+        return not below(i - limit, -step) and i + step or nil
     end
     local next = i + step
     if step > 0 and next > limit or step < 0 and next < limit then
@@ -100,7 +105,7 @@ local function unop(op: string, a: any): any
     return ~a
 end
 
-local ARITHMETIC: {[string]: function(any, any): any} = {
+local ARITHMETIC: any = {
     ["+"] = function(a: any, b: any): any
         return a + b
     end,
@@ -157,11 +162,11 @@ local ARITHMETIC: {[string]: function(any, any): any} = {
     end
 }
 
-local function pack(...: any): {any}
+local function pack(...: any): any
     return {n = select("#", ...), ...}
 end
 
-local function call(f: any, e: any): {any}
+local function call(f: any, e: any): any
     local callee = eval(f, e.callee)
     local args = evalList(f, e.args)
 
@@ -197,7 +202,7 @@ local function tableOf(f: any, e: any): any
     return out
 end
 
-local function prim(f: any, e: any): {any}
+local function prim(f: any, e: any): any
     local args = evalList(f, e.args)
     if e.op == "fornumprep" then
         return pack(fornumprep(args[1], args[2], args[3]))
@@ -243,7 +248,7 @@ end
 
 -- Values of an expression list, the last call or primitive supplying all of
 -- its results.
-evalList = function(f: any, exprs: {any}): {any}
+evalList = function(f: any, exprs: {any}): any
     local out: any = {n = #exprs}
     for i, e in ipairs(exprs) do
         if i == #exprs and (e.kind == "call" and not e.single or e.kind == "prim") then
@@ -321,7 +326,7 @@ exec = function(f: any, stats: {any}): integer
     return NORMAL
 end
 
-local function invoke(state: any, fn: any, args: {any}): {any}
+local function invoke(state: any, fn: any, args: any): any
     local f = frame(state)
     for i, n in ipairs(fn.params) do
         f.values[n] = args[i]
@@ -357,7 +362,7 @@ end
 
 --- Runs function `name` of module `m` on `args` and answers its results, packed
 --- with their count in `n`.
-export function run(m: Module, name: string, args: {any}): {any}
+export function run(m: Module, name: string, args: {any}): any
     local fn = m.byName[name]
     if fn == nil then
         error("interpret: no function " .. name)

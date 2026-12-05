@@ -76,7 +76,9 @@ export type Module = {
     vars: {Var}
 }
 
-local BINARY: {[string]: boolean} = {
+local BINARY: {
+    [string]: boolean
+} = {
     ["+"] = true,
     ["-"] = true,
     ["*"] = true,
@@ -167,7 +169,6 @@ local function declare(st: any, token: any): integer
     return newVar(st, token.text, definition, token.inferredType or definition.type, st.owner)
 end
 
-
 local function var(n: integer, t: any): any
     return {kind = "var", var = n, type = t}
 end
@@ -236,17 +237,24 @@ local function binary(st: any, node: any): any
         return logical(st, node, op)
     end
     if op == "~=" then
-        local equal = expressionNode(
-            node,
-            {kind = "binop", op = "==", lhs = expression(st, node.lhs), rhs = expression(st, node.rhs)}
-        )
+        local equal = expressionNode(node, {
+            kind = "binop",
+            op = "==",
+            lhs = expression(st, node.lhs),
+            rhs = expression(st, node.rhs)
+        })
         return expressionNode(node, {kind = "unop", op = "not", operand = equal})
     end
     if not BINARY[op] then
         refuse(node, "operator " .. op)
     end
 
-    return expressionNode(node, {kind = "binop", op = op, lhs = expression(st, node.lhs), rhs = expression(st, node.rhs)})
+    return expressionNode(node, {
+        kind = "binop",
+        op = op,
+        lhs = expression(st, node.lhs),
+        rhs = expression(st, node.rhs)
+    })
 end
 
 -- The effect summary of the body a callee names, when the checker resolved it.
@@ -301,8 +309,12 @@ local function methodCall(st: any, node: any): any
     end
     local definition = node.name.definition
     local method = definition and st.byDefinition[definition]
-    local callee = method and var(method, node.name.inferredType)
-        or position(node.name, {kind = "index", object = r, key = const(node.name.text), type = node.name.inferredType})
+    local callee = method and var(method, node.name.inferredType) or position(node.name, {
+        kind = "index",
+        object = r,
+        key = const(node.name.text),
+        type = node.name.inferredType
+    })
     local args = {r}
     for _, arg in ipairs(expressions(st, node.args.exprs)) do
         args[#args + 1] = arg
@@ -371,12 +383,18 @@ expression = function(st: any, node: any): any
     elseif kind == "methodCall" then
         return methodCall(st, node)
     elseif kind == "dotIndex" then
-        return expressionNode(
-            node,
-            {kind = "index", object = expression(st, node.obj), key = const(node.name.text), type = node.inferredType}
-        )
+        return expressionNode(node, {
+            kind = "index",
+            object = expression(st, node.obj),
+            key = const(node.name.text),
+            type = node.inferredType
+        })
     elseif kind == "bracketIndex" then
-        return expressionNode(node, {kind = "index", object = expression(st, node.obj), key = expression(st, node.expr)})
+        return expressionNode(node, {
+            kind = "index",
+            object = expression(st, node.obj),
+            key = expression(st, node.expr)
+        })
     elseif kind == "tableExpr" then
         return tableConstructor(st, node)
     end
@@ -490,7 +508,14 @@ local function conditional(st: any, out: {any}, stat: any): nil
         if clause.binding then
             refuse(clause, "binding condition")
         end
-        rest = {position(clause, {kind = "if", test = expression(st, clause.cond), yes = block(st, clause.body), no = rest})}
+        rest = {
+            position(clause, {
+                kind = "if",
+                test = expression(st, clause.cond),
+                yes = block(st, clause.body),
+                no = rest
+            })
+        }
     end
     push(out, rest[1])
 end
@@ -663,18 +688,15 @@ local function defineFunction(st: any, fn: any): any
         params[i] = declare(st, param.name)
     end
 
-    return position(
-        body,
-        {
-            index = fn.index,
-            name = fn.name,
-            var = fn.var,
-            params = params,
-            body = block(st, body.body),
-            signature = body.signatureType,
-            effects = body.effectSummary
-        }
-    )
+    return position(body, {
+        index = fn.index,
+        name = fn.name,
+        var = fn.var,
+        params = params,
+        body = block(st, body.body),
+        signature = body.signatureType,
+        effects = body.effectSummary
+    })
 end
 
 --- The core form of a checked chunk's declarations: each top-level local
