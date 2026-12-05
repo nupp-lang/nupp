@@ -1,0 +1,390 @@
+module nupp.compiler.vm.localrecord
+
+local facts = require("nupp.compiler.vm.recordfacts")
+local signatures = require("nupp.compiler.vm.graphsignatures")
+local library = require("nupp.compiler.vm.corelibrary")
+
+local builds: any = setmetatable({}, {__mode = "k"})
+local reads: any = setmetatable({}, {__mode = "k"})
+
+local attachClass = library.id("SETMETATABLE")
+local readClass = library.id("GETMETATABLE")
+local yieldCall = library.id("COROUTINE_YIELD")
+local rawEqual = library.id("RAWEQUAL")
+local numericOps = {Add = true, Sub = true, Mul = true, Mod = true, Lt = true, Le = true, Eq = true}
+local numericTypes = {integer = true, number = true, int64 = true, uint64 = true}
+local inert = {K = true, Nil = true, Move = true, Not = true, GetCell = true, GetUpval = true}
+local barrierReasons = {
+    "suspension",
+    "cleanup",
+    "metatable behavior",
+    "identity",
+    "call while live",
+    "unproved operation while live"
+}
+
+local function kind(t: any): string?
+    while t and (t.tag == "literal" or t.tag == "const") do
+        t = t.tag == "literal" and t.base or t.inner
+    end
+
+    return t and t.tag
+end
+
+local function scalar(t: any): boolean
+    local k = kind(t)
+    return k == "boolean" or k == "string" or k ~= nil and numericTypes[k] == true
+end
+
+local function build(g: any): any
+    local held = builds[g]
+    if held == nil then
+        held = {results = {}, arithmetic = {}}
+        builds[g] = held
+    end
+
+    return held
+end
+
+-- Only the class lookup generated for a checked construction may name the
+-- class without exposing it. Other references can hand it to arbitrary code.
+export function classRead(catalog: any, token: any): nil
+    local binding = catalog.byDefinition[token.definition]
+    if binding == nil then
+        return
+    end
+    local held = reads[catalog]
+    if held == nil then
+        held = {ordinary = {}, counts = {}}
+        reads[catalog] = held
+    end
+    if not held.ordinary[token] then
+        held.ordinary[token] = true
+        held.counts[binding.id] = (held.counts[binding.id] or 0) + 1
+    end
+end
+
+local function classUses(catalog: any): any
+    local held = reads[catalog]
+    if held == nil then
+        return {}
+    end
+    if not held.checked then
+        for _, reference in ipairs(catalog.references) do
+            if held.counts[reference.binding] ~= nil
+                and reference.role == "value"
+                and not held.ordinary[reference.token]
+            then
+                held.counts[reference.binding] = 0
+            end
+        end
+        held.checked = true
+    end
+
+    return held.counts
+end
+
+export function decline(g: any, node: any, reason: string): nil
+    local results = build(g).results
+    results[#results + 1] = {node = node, reason = reason}
+end
+
+-- Core arithmetic may dispatch a metamethod on dynamic operands. The
+-- checked numeric form needs no user call, and stays an ordinary operation
+-- even when it boxes a result or raises a numeric error.
+export function arithmetic(g: any, block: any, value: integer, left: any, right: any): nil
+    local at, a, b = #block.op, kind(left), kind(right)
+    if block.dst[at] ~= value
+        or not numericOps[block.op[at]]
+        or a == nil
+        or not numericTypes[a]
+        or b == nil
+        or not numericTypes[b]
+    then
+        return
+    end
+    local byBlock = build(g).arithmetic
+    local marked = byBlock[block]
+    if marked == nil then
+        marked = {}
+        byBlock[block] = marked
+    end
+    marked[at] = true
+end
+
+local function shape(site: any): string?
+    local origin, call = site.origin, site.node.call
+    local t = site.node.inferredType
+    if t and t.tag == "affine" or #(origin.affineFields or {}) > 0 then
+        return "cleanup"
+    end
+    if origin.indexReadKey or origin.indexWriteKey or #(origin.supertypes or {}) > 0 then
+        return "nonfixed shape"
+    end
+    if next(origin.metamethods or {}) ~= nil or origin.deriveRecipe ~= nil then
+        return "metatable behavior"
+    end
+    if #origin.fieldOrder ~= #call.recordFields then
+        return "incomplete field initialization"
+    end
+    for _, initializer in ipairs(call.recordFields) do
+        if initializer.takesInitializer then
+            return "cleanup"
+        end
+        if not scalar(origin.byname[initializer.name] or origin.writeByname[initializer.name])
+            or initializer.node and not scalar(initializer.node.inferredType)
+        then
+            return "non-scalar field"
+        end
+    end
+
+    return nil
+end
+
+local function checkedClass(site: any, catalog: any): integer?
+    local declaration = site.origin.deriveDeclaration
+    local callee = site.node.call.obj
+    if declaration == nil
+        or declaration.visibility ~= "local"
+        or declaration.exported
+        or #(declaration.qualifiers or {}) ~= 0
+        or callee == nil
+        or callee.kind ~= "name"
+        or callee.token.definition ~= declaration.name.definition
+    then
+        return nil
+    end
+    local binding = catalog.byDefinition[declaration.name.definition]
+
+    return binding and binding.id
+end
+
+local function refuse(plan: any, reason: string): nil
+    plan.reason = plan.reason or reason
+end
+
+local function use(plan: any, at: integer, barriers: any, field: any): nil
+    for _, reason in ipairs(barrierReasons) do
+        local byReason = barriers[reason]
+        if byReason then
+            local barrier = byReason.latest
+            if barrier.exempt == plan then
+                barrier = byReason.previous
+            end
+            if barrier and barrier.at > plan.site.finish then
+                refuse(plan, reason)
+                break
+            end
+        end
+    end
+    plan.last = at
+    if field ~= nil then
+        plan.fields[#plan.fields + 1] = {at = at, name = field.name, write = field.write}
+    end
+end
+
+local function effect(op: string, operands: any): string
+    if op == "LibCall" then
+        local id = operands[1]
+        if id == yieldCall then
+            return "suspension"
+        elseif id == attachClass or id == readClass then
+            return "metatable behavior"
+        elseif id == rawEqual then
+            return "identity"
+        end
+        return "call while live"
+    elseif op == "Destroy" then
+        return "cleanup"
+    end
+
+    return "unproved operation while live"
+end
+
+local function classifyUse(
+    plan: any,
+    block: any,
+    at: integer,
+    operand: integer,
+    field: any,
+    barriers: any,
+    aliases: any
+): boolean
+    local op, dst, args = block.op[at], block.dst[at], block.args[at]
+    if op == "Move" then
+        aliases[dst] = plan
+        plan.aliases[#plan.aliases + 1] = dst
+        use(plan, at, barriers, nil)
+        return true
+    end
+    if op == "LibCall" and at == plan.site.finish and args[1] == attachClass and operand == 2 then
+        use(plan, at, barriers, nil)
+        return true
+    end
+    if op == "GetIdx" or op == "SetIdx" then
+        if operand == 3 and op == "SetIdx" then
+            refuse(plan, "publication")
+        elseif operand ~= 1 then
+            refuse(plan, "identity")
+        elseif at < plan.site.finish and op == "SetIdx" then
+            use(plan, at, barriers, nil)
+            return true
+        elseif field and field.origin == plan.site.origin and scalar(field.valueType) then
+            use(plan, at, barriers, field)
+            return true
+        else
+            refuse(plan, "dynamic field")
+        end
+    elseif op == "Eq" then
+        refuse(plan, "identity")
+    elseif op == "NewCell" or op == "SetCell" or op == "Closure" then
+        refuse(plan, "publication")
+    else
+        refuse(plan, effect(op, args))
+    end
+
+    return false
+end
+
+local function escapesTerm(aliases: any, term: any): nil
+    local function escape(value: integer?, reason: string): nil
+        local plan = value and aliases[value]
+        if plan then
+            refuse(plan, reason)
+        end
+    end
+
+    local branchReason = term.kind == "return" and "publication" or "unsupported control use"
+    escape(term.value, branchReason)
+    escape(term.spread, "publication")
+    for _, value in ipairs(term.values or {}) do
+        escape(value, "publication")
+    end
+    if term.kind == "invoke" then
+        escape(term.callee, "call while live")
+    end
+    for _, value in ipairs(term.args or {}) do
+        escape(value, "call while live")
+    end
+    for _, edge in ipairs(term.edges) do
+        for _, value in ipairs(edge.args) do
+            escape(value, term.kind == "invoke" and "call while live" or "unsupported join")
+        end
+    end
+end
+
+-- Each block is visited once. A barrier matters only when an alias is used
+-- again after it. A later call after the last local use is outside the
+-- lifetime. Pruning has already removed edges that transport dead values.
+local function analyzeBlock(block: any, sites: any, fields: any, arithmeticOps: any): nil
+    local aliases, barriers = {}, {}
+    for at, op in ipairs(block.op) do
+        local signature = signatures.parsed[op]
+        local site = sites[at]
+        if site then
+            aliases[site.definition] = site
+        end
+        local exempt, failed = nil, false
+        for index, operand in ipairs(block.args[at]) do
+            local class = signatures.operandClass(signature, index)
+            local plan = (signatures.classes[class] ~= nil or class == "a") and aliases[operand]
+            if plan then
+                if not classifyUse(plan, block, at, index, fields[at], barriers, aliases)
+                    or plan.reason ~= nil
+                    or exempt ~= nil and exempt ~= plan
+                then
+                    failed = true
+                end
+                exempt = plan
+            end
+        end
+        if not inert[op] and not arithmeticOps[at] then
+            exempt = not failed and exempt or nil
+            local reason = effect(op, block.args[at])
+            local byReason = barriers[reason]
+            if byReason == nil then
+                byReason = {}
+                barriers[reason] = byReason
+            end
+            local latest = byReason.latest
+            -- A verified operation on one candidate need not be inert for a
+            -- different candidate. Keep the newest barrier for either case.
+            if latest == nil or latest.exempt ~= exempt then
+                byReason.previous = latest
+            end
+            byReason.latest = {at = at, exempt = exempt}
+        end
+    end
+    escapesTerm(aliases, block.term)
+end
+
+export function analyze(g: any, catalog: any): nil
+    local source = facts.get(g)
+    if source == nil or #source.constructions == 0 then
+        return
+    end
+    local held = build(g)
+    local sites, classPlans = {}, {}
+    local empty = {}
+    for _, site in ipairs(source.constructions) do
+        local block = site.block
+        if g.blocks[block.id] ~= block then
+            continue
+        end
+        local definition = block.dst[site.at]
+        local plan: any = {
+            node = site.node,
+            site = site,
+            definition = definition,
+            last = site.finish,
+            aliases = {definition},
+            fields = {},
+            reason = shape(site)
+        }
+        local group = sites[block]
+        if group == nil then
+            group = {}
+            sites[block] = group
+        end
+        group[site.at] = plan
+        held.results[#held.results + 1] = plan
+        local binding = checkedClass(site, catalog)
+        if binding == nil then
+            refuse(plan, "unproved record class")
+        else
+            local siblings = classPlans[binding]
+            if siblings == nil then
+                siblings = {}
+                classPlans[binding] = siblings
+            end
+            siblings[#siblings + 1] = plan
+        end
+    end
+    for _, block in ipairs(g.blocks) do
+        if sites[block] then
+            analyzeBlock(block, sites[block], source.accesses[block] or empty, held.arithmetic[block] or empty)
+        end
+    end
+    -- Another observable instance can expose this class through getmetatable.
+    -- Only prove a private class when all its construction reads in the checked
+    -- catalog correspond to local instances proven by this graph.
+    local referenced = classUses(catalog)
+    for binding, siblings in pairs(classPlans) do
+        local private = referenced[binding] == #siblings
+        for _, plan in ipairs(siblings) do
+            private = private and plan.reason == nil
+        end
+        if not private then
+            for _, plan in ipairs(siblings) do
+                refuse(plan, "unproved record class exposure")
+            end
+        end
+    end
+end
+
+-- The next lowering pass consumes the proven SSA definitions and field uses
+-- from the original checked graph. No proof is serialized into an image.
+export function decisions(g: any): any
+    local held = builds[g]
+    return held and held.results or {}
+end
