@@ -1,0 +1,321 @@
+--[[
+The residual template loader: the run-time half of the JIT's second
+projection in specs/todo/compiler/partial-evaluation-compiler.md. `load`
+checks a template `template.build` wrote (that module documents the format)
+and only then publishes it, as a handle the stitcher accepts and nothing else
+produces. A refusal raises `templateloader: <reason>` and publishes nothing.
+
+It checks, in order:
+
+- shape: the format revision and the fields' types;
+- provenance: the producer and profile are the ones this loader accepts, the
+  key names the source identity the caller independently holds for the
+  construct, and the digest matches the content;
+- the graph: `graph.verify`, and the native leaf ABI;
+- layouts: each is exactly the caller's layout for that function, so a
+  template never runs on a frame laid out differently from the one it was
+  built against;
+- operands: one distinct slot of the template's own frame per graph
+  parameter, the frame's parameter in that position and of its kind, and the result kind the graph returns;
+- recovery: each descriptor sits at an instruction or edge that exists, its
+  frames start with the template's own and name functions with layouts, and
+  every slot it fills exists in its frame's layout and gets a value that is
+  available there (a parameter, or defined at or before the point on every
+  path to it) of the slot's kind, or a known constant of that kind, with
+  presence a boolean and only on a slot that may be nil.
+
+The template is copied before it is checked, and the copy is what is
+published, so a caller changing its table afterwards changes nothing
+checked. The loader never runs the evaluator: Decision 4's source-free
+loader can load it with only the graph verifier and the canonical encoding.
+
+Recovery items are scalar today. A virtual object the allocation-elimination
+passes keep would be a third item form naming an object to materialize; the
+checker refuses any item form it does not know, so adding one needs a new
+format revision and its check here.
+]]
+module nupp.compiler.pe.templateloader
+
+local graph = require("nupp.compiler.vm.graph")
+local numeric = require("nupp.compiler.pe.numeric")
+local template = require("nupp.compiler.pe.template")
+
+local published: any = setmetatable({}, {__mode = "k"})
+
+const KINDS: {[string]: boolean} = {int64 = true, float64 = true, boolean = true, value = true}
+const RECOVERY_KINDS: {[string]: boolean} = {call = true, backedge = true}
+
+local function need(ok: any, message: string): any
+    if not ok then
+        error("templateloader: " .. message, 0)
+    end
+    return ok
+end
+
+local function integer(v: any, low: integer, high: integer): boolean
+    return math.type(v) == "integer" and v >= low and v <= high
+end
+
+local function copy(value: any): any
+    if type(value) ~= "table" then
+        return value
+    end
+    local out: any = {}
+    for k, v in pairs(value) do
+        out[k] = copy(v)
+    end
+
+    return out
+end
+
+local function checkProvenance(t: any, expect: any): nil
+    local p = t.provenance
+    need(type(p) == "table", "provenance missing")
+    need(p.evaluator == (expect.evaluator or template.EVALUATOR), "provenance names another evaluator")
+    need(p.profile == template.PROFILE, "provenance names another profile")
+    need(type(p.key) == "string" and p.key == expect.key, "provenance names another source identity")
+    need(type(p.digest) == "string" and p.digest == template.digest(t), "provenance digest differs from content")
+end
+
+local function sameLayout(a: any, b: any): boolean
+    if type(a) ~= "table"
+        or type(a.slots) ~= "table"
+        or type(a.params) ~= "table"
+        or a.fn ~= b.fn
+        or a.name ~= b.name
+        or #a.slots ~= #b.slots
+        or #a.params ~= #b.params
+    then
+        return false
+    end
+    for i, slot in ipairs(b.params) do
+        if a.params[i] ~= slot then
+            return false
+        end
+    end
+    for i, slot in ipairs(b.slots) do
+        local other = a.slots[i]
+        if type(other) ~= "table"
+            or other.var ~= slot.var
+            or other.kind ~= slot.kind
+            or other.nullable ~= slot.nullable
+            or not KINDS[other.kind]
+        then
+            return false
+        end
+    end
+
+    return true
+end
+
+local function checkLayouts(t: any, expect: any, own: integer): nil
+    need(type(t.layouts) == "table" and t.layouts[own] ~= nil, "layout of the template's own frame missing")
+    for fn, l in pairs(t.layouts) do
+        local expected = type(expect.layouts) == "table" and expect.layouts[fn] or nil
+        need(expected ~= nil, "layout of a frame the loader does not know")
+        need(sameLayout(l, expected), "layout differs from the frame's")
+    end
+end
+
+local function checkOperands(t: any, own: any): nil
+    local g, o = t.graph, t.operands
+    need(type(o) == "table" and type(o.params) == "table", "operands missing")
+    need(#o.params == g.nparams, "operand count differs from the graph's parameters")
+    local taken: {[integer]: boolean} = {}
+    for i = 1, g.nparams do
+        local slot = o.params[i]
+        need(integer(slot, 1, #own.slots), "operand names no slot of the frame")
+        need(not taken[slot], "two operands read one slot")
+        taken[slot] = true
+        need(slot == own.params[i], "operand differs from the frame's parameter")
+        need(own.slots[slot].kind == g.native.params[i], "operand kind differs from its slot's")
+    end
+    need(o.result == g.native.result, "result kind differs from the graph's")
+end
+
+-- Block `b`'s successors.
+local function successors(b: any): {integer}
+    local out: {integer} = {}
+    for _, e in ipairs(b.term.edges or {}) do
+        out[#out + 1] = e.target
+    end
+
+    return out
+end
+
+-- The blocks dominating each block, entry block 1: `dom[b][a]` when `a`
+-- dominates `b`.
+local function dominators(g: any): any
+    local n = #g.blocks
+    local preds: any = {}
+    for id = 1, n do
+        preds[id] = {}
+    end
+    for id, b in ipairs(g.blocks) do
+        for _, s in ipairs(successors(b)) do
+            local list = preds[s]
+            list[#list + 1] = id
+        end
+    end
+    local dom: any = {}
+    for id = 1, n do
+        dom[id] = false
+    end
+    dom[1] = {[1] = true}
+    local changed = true
+    while changed do
+        changed = false
+        for id = 2, n do
+            local meet: any = false
+            for _, p in ipairs(preds[id]) do
+                if dom[p] then
+                    if not meet then
+                        meet = copy(dom[p])
+                    else
+                        for a in pairs(meet) do
+                            if not dom[p][a] then
+                                meet[a] = nil
+                            end
+                        end
+                    end
+                end
+            end
+            if meet then
+                meet[id] = true
+                local old = dom[id]
+                local same = old ~= false
+                if same then
+                    for a in pairs(meet) do
+                        same = same and old[a] == true
+                    end
+                    for a in pairs(old) do
+                        same = same and meet[a] == true
+                    end
+                end
+                if not same then
+                    dom[id] = meet
+                    changed = true
+                end
+            end
+        end
+    end
+
+    return dom
+end
+
+-- Where each value is defined: `{block, index}`, index 0 for a block
+-- parameter; function parameters are not listed.
+local function definitions(g: any): any
+    local out: any = {}
+    for id, b in ipairs(g.blocks) do
+        for _, v in ipairs(b.params) do
+            out[v] = {id, 0}
+        end
+        for i, v in ipairs(b.dst) do
+            if v ~= 0 then
+                out[v] = {id, i}
+            end
+        end
+    end
+
+    return out
+end
+
+-- Whether value `v` is available after instruction `after` of block `at`.
+local function available(g: any, dom: any, defs: any, v: any, at: integer, after: integer): boolean
+    if not integer(v, 1, #g.exactTypes) then
+        return false
+    elseif v <= g.nparams then
+        return true
+    end
+    local d = defs[v]
+    if d == nil or not dom[at] or not dom[at][d[1]] then
+        return false
+    end
+
+    return d[1] ~= at or d[2] <= after
+end
+
+-- Checks one part of a recovery item against its slot's kind.
+local function checkPart(g: any, dom: any, defs: any, partValue: any, kind: string, at: integer, after: integer): nil
+    if partValue == nil then
+        return
+    elseif type(partValue) == "table" then
+        need(next(partValue) == "known" and next(partValue, "known") == nil, "recovery item of an unknown form")
+        need(numeric.kind(partValue.known) == kind, "recovery constant differs from its slot's kind")
+        return
+    end
+    need(available(g, dom, defs, partValue, at, after), "recovery names a value unavailable at its point")
+    need(g.exactTypes[partValue] == kind, "recovery value differs from its slot's kind")
+end
+
+local function checkRecovery(t: any, own: integer): nil
+    local g = t.graph
+    need(type(t.recovery) == "table", "recovery missing")
+    local dom, defs = dominators(g), definitions(g)
+    for _, r in ipairs(t.recovery) do
+        need(type(r) == "table" and RECOVERY_KINDS[r.kind], "recovery of an unknown kind")
+        need(type(r.removed) == "boolean" and integer(r.charges, 0, math.maxinteger), "recovery charge record")
+        local b = need(integer(r.block, 1, #g.blocks) and g.blocks[r.block], "recovery names a missing block")
+        local after: integer
+        if r.edge ~= nil then
+            need(r.after == nil and integer(r.edge, 1, #b.term.edges), "recovery names a missing edge")
+            after = #b.op
+        else
+            need(integer(r.after, 0, #b.op), "recovery names a missing instruction")
+            after = r.after
+        end
+        need(type(r.frames) == "table" and #r.frames >= 1, "recovery rebuilds no frame")
+        need(type(r.frames[1]) == "table" and r.frames[1].fn == own, "recovery's outermost frame is not the template's")
+        for _, f in ipairs(r.frames) do
+            local l = need(type(f) == "table" and t.layouts[f.fn], "recovery names a frame with no layout")
+            need(type(f.slots) == "table", "recovery frame slots missing")
+            for slot, item in pairs(f.slots) do
+                local s = need(integer(slot, 1, #l.slots) and l.slots[slot], "recovery names a missing slot")
+                need(type(item) == "table", "recovery item of an unknown form")
+                for k in pairs(item) do
+                    need(k == "value" or k == "presence", "recovery item of an unknown form")
+                end
+                if item.presence ~= nil then
+                    need(s.nullable, "recovery presence on a slot that is never nil")
+                end
+                need(s.kind ~= "value" or item.value == nil, "recovery fills a boxed slot")
+                checkPart(g, dom, defs, item.value, s.kind, r.block, after)
+                checkPart(g, dom, defs, item.presence, "boolean", r.block, after)
+            end
+        end
+    end
+end
+
+--- Checks `t` against what the loader independently holds for it,
+--- `expect = {fn, key, layouts}`: the construct's function index and source
+--- identity, as `template.key` computes it from the image's catalog, and the
+--- frame layouts of the functions it may name, keyed by function index. Answers the
+--- published handle; raises on a refusal and publishes nothing.
+export function load(t: any, expect: any): any
+    need(type(t) == "table" and type(expect) == "table", "template and expectation required")
+    t = copy(t)
+    need(t.format == template.FORMAT, "unknown template format")
+    need(type(t.construct) == "string", "template names no construct")
+    checkProvenance(t, expect)
+    local g = t.graph
+    need(type(g) == "table" and g.safepoints == nil, "graph missing or carrying unchecked safepoints")
+    local ok, err = pcall(graph.verify, copy(g))
+    need(ok, "graph does not verify: " .. tostring(err))
+    need(g.native ~= nil and g.native.abi == "leaf", "graph is not a native leaf")
+    local own = need(integer(expect.fn, 1, math.maxinteger) and expect.fn, "expectation names no function")
+    checkLayouts(t, expect, own)
+    checkOperands(t, t.layouts[own])
+    checkRecovery(t, own)
+    local handle = {}
+    published[handle] = t
+
+    return handle
+end
+
+--- A detached copy of the template a handle published, or nil for anything
+--- `load` did not answer.
+export function inspect(handle: any): any
+    local t = published[handle]
+    return t and copy(t) or nil
+end
