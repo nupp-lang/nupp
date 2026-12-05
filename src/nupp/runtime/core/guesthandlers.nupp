@@ -5,6 +5,7 @@ const program = require("nupp.runtime.vm.program")
 const slots = require("nupp.runtime.vm.slots")
 const values = require("nupp.runtime.vm.values")
 const frames = require("nupp.runtime.core.frames")
+const framearrays = require("nupp.runtime.core.framearrayaccess")
 const access = require("nupp.runtime.core.frameaccess")
 const ops = require("nupp.runtime.core.guestops")
 const context = require("nupp.runtime.core.context")
@@ -932,6 +933,41 @@ export function GetIdx(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
 
     return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+end
+
+export function FrameGet(
+    pc: voidptr,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local remaining = native.load64(ctx, context.REMAINING)
+    if native.load64(ctx, context.STATUS) ~= 0ULL
+        or native.load64(ctx, context.CANCELLED) ~= 0ULL
+        or remaining == 0ULL
+    then
+        if ops.charge(ctx, frame, pc) ~= 1ULL then
+            return native.fail()
+        end
+    elseif remaining ~= context.UNLIMITED then
+        native.store64(ctx, context.REMAINING, remaining - 1ULL)
+    end
+    local dst = native.word(program.readByte(pc, 1))
+    local key = native.word(program.readByte(pc, 2))
+    local first = native.word(program.readByte(pc, 3))
+    local length = native.word(program.readByte(pc, 4))
+    local clear = native.word(program.readByte(pc, 5))
+    local window = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+    if not framearrays.fits(window, first, length, dst, key, clear) then
+        ops.fail(ctx, frame, pc, ops.INVALID)
+        return native.fail()
+    end
+    local result = framearrays.read(frame, regs, first, length, slots.readValue(frame, regs, native.index(key)), clear)
+    slots.writeValue(frame, regs, native.index(dst), result)
+
+    return native.dispatch(native.pointer(native.address(pc) + ops.INSTRUCTION_BYTES), regs, ints, floats, ctx, frame)
 end
 
 export function SetIdx(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64

@@ -1,0 +1,55 @@
+module nupp.runtime.core.framearrayaccess
+
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const values = require("nupp.runtime.vm.values")
+const integers = require("nupp.runtime.core.coreintegers")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
+
+-- The private words sit below the top-of-frame metamethod scratch. Neither
+-- the result nor the key may alias them. Both admission and execution check
+-- the same bounded range before interpreting any slot as part of the array.
+export function fits(window: uint64, first: uint64, length: uint64, dst: uint64, key: uint64, clear: uint64): boolean
+    local stop = first + length
+
+    return window >= 4ULL
+        and first < window - 4ULL
+        and length > 0ULL
+        and length <= opcodes.FRAME_ARRAY_LIMIT
+        and length <= window - 4ULL - first
+        and dst < window
+        and key < window
+        and clear <= 1ULL
+        and (dst < first or dst >= stop)
+        and (key < first or key >= stop)
+end
+
+-- Match the numeric keys of a plain table. Only a bounded positive integer
+-- can be present, and its exact floating representation keys the same slot.
+local function position(value: uint64): uint64
+    if value & values.TAG_MASK == values.TAG_INTEGER then
+        return value & values.PAYLOAD
+    elseif value & values.QNAN ~= values.QNAN and integers.integralFloat(value) then
+        return integers.floatToBits(value)
+    end
+
+    return 0ULL
+end
+
+export function read(frame: voidptr, regs: voidptr, first: uint64, length: uint64, key: uint64, clear: uint64): uint64
+    local index = position(key)
+    local answer = values.NIL
+    if index > 0ULL and index <= length then
+        answer = slots.readValue(frame, regs, native.index(first + index - 1ULL))
+    end
+    if clear ~= 0ULL then
+        local at = first
+        local stop = first + length
+        while at < stop do
+            slots.writeValue(frame, regs, native.index(at), values.NIL)
+            at = at + 1ULL
+        end
+    end
+
+    return answer
+end

@@ -623,6 +623,9 @@ local function handlerNames(caseName: string, version: integer): {string}
             table.insert(names, 2, name)
         end
     end
+    if version >= 8 then
+        names[#names + 1] = "FrameGet"
+    end
 
     return names
 end
@@ -641,6 +644,7 @@ local RUNTIME = {
     "frames",
     "context",
     "frameaccess",
+    "framearrayaccess",
     "instances",
     "guestcatalog",
     "guestentry",
