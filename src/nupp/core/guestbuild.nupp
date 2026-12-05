@@ -186,7 +186,10 @@ local CASES: {[string]: {
     chunks: {string}?,
     -- Nupp module fixtures compiled as module instance chunks
     -- (corechunk.compileModule), written as `chunks` are.
-    instances: {string}?
+    instances: {string}?,
+    -- A script under the checkout compiles the checked program in place of
+    -- the tagged profile: the partial evaluator's, for one.
+    compiler: string?
 }} = {
     bindingconditions = {fixture = "catalog-binding-conditions", version = 8},
     optionalmethodcleanups = {fixture = "catalog-optional-method-cleanups", version = 8},
@@ -245,6 +248,7 @@ local CASES: {[string]: {
     stringsLibrary = {fixture = "catalog-strings-library", version = 8},
     callsGeneric = {fixture = "catalog-calls-generic", version = 8},
     recordsMethods = {fixture = "catalog-records-methods", version = 8},
+    peRecords = {fixture = "catalog-pe-records", version = 8, compiler = "tests/core/guests/evaluated.lua"},
     callsProtected = {fixture = "catalog-calls-protected", version = 8},
     protectedpacks = {fixture = "catalog-protected-packs", version = 8},
     compoundfloat = {fixture = "catalog-compound-float", version = 8},
@@ -2207,6 +2211,15 @@ local function profileFor(version: integer): any
     return version >= 5 and tagged.forVersion(version) or tagged
 end
 
+-- A case program compiled by a script under the checkout (`compiler`), which
+-- answers the checked program. It is compiled whole: kept pieces are another
+-- compiler's.
+local function scriptedProgram(catalog: any, version: integer, script: string): any
+    local compile: any = dofile(assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/" .. script)
+
+    return executable.fromChecked(compile(catalog), version)
+end
+
 -- Where two executables first differ, or nil when they are the same data. A
 -- linked executable carries its semantic graphs and contracts in its pieces,
 -- so those are left out.
@@ -2351,6 +2364,10 @@ local function compileProgram(
     timings["compile catalog"] = (timings["compile catalog"] or 0) + described - began
     memory("catalog")
     local profile = profileFor(version)
+    local declared = CASES[caseName]
+    if declared ~= nil and declared.compiler ~= nil then
+        return scriptedProgram(catalog, version, declared.compiler as string)
+    end
     if version ~= corepiece.VERSION then
         return executable.fromChecked(programgraph.compile(catalog, profile), version)
     end
