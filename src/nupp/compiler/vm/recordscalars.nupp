@@ -1,0 +1,118 @@
+module nupp.compiler.vm.recordscalars
+
+local library = require("nupp.compiler.vm.corelibrary")
+const SET_METATABLE = library.id("SETMETATABLE")
+
+-- Keep every initializer computation in place. Only the generated
+-- allocation, field keys and stores, and metatable attachment are removed.
+local function replacement(g: any, decision: any): any
+    local site = decision.site
+    local block = site.block
+    local ops, dst, args = block.op, block.dst, block.args
+    local definition = decision.definition
+    local at: integer, finish: integer = site.at, site.finish
+    if finish ~= at + 2 * #site.initializers + 1
+        or ops[at] ~= "NewTable"
+        or dst[at] ~= definition
+        or ops[finish] ~= "LibCall"
+        or args[finish][1] ~= SET_METATABLE
+        or args[finish][2] ~= definition
+    then
+        return nil
+    end
+
+    local edits: {[integer]: integer | false} = {[at] = false, [finish] = false}
+    local fields: {[string]: integer} = {}
+    local key = at + 1
+    for _, name in ipairs(site.initializers) do
+        local write = key + 1
+        local constant = ops[key] == "K" and g.constants[args[key][1] + 1]
+        if not constant
+            or constant.kind ~= "str"
+            or constant.value ~= name
+            or fields[name] ~= nil
+            or ops[write] ~= "SetIdx"
+            or args[write][1] ~= definition
+            or args[write][2] ~= dst[key]
+        then
+            return nil
+        end
+        fields[name] = args[write][3]
+        edits[key], edits[write] = false, false
+        key += 2
+    end
+
+    local aliases: {[integer]: boolean} = {}
+    for _, value in ipairs(decision.aliases) do
+        aliases[value] = true
+    end
+    for _, move in ipairs(decision.moves or {}) do
+        if ops[move] ~= "Move" or not aliases[args[move][1]] or not aliases[dst[move]] then
+            return nil
+        end
+        edits[move] = false
+    end
+    for _, field in ipairs(decision.fields) do
+        local read = fields[field.name]
+        local access = field.at
+        if read == nil or ops[access] ~= (field.write and "SetIdx" or "GetIdx") or not aliases[args[access][1]] then
+            return nil
+        end
+        if field.write then
+            fields[field.name] = args[access][3]
+            edits[access] = false
+        else
+            -- A read captures the field value at that instruction. Later
+            -- stores update the map, so they cannot change this SSA result.
+            edits[access] = read
+        end
+    end
+
+    return edits
+end
+
+-- Accumulate the edits without shifting any instruction indices. The
+-- storage-reuse pass can still consume the other original decisions.
+export function plan(g: any, decisions: {any}): (any, {any})
+    local rewrites: any = nil
+    local remaining: {any} = {}
+    for _, decision in ipairs(decisions) do
+        local edits = decision.reason == nil and decision.site and replacement(g, decision)
+        if not edits then
+            remaining[#remaining + 1] = decision
+            continue
+        end
+        rewrites = rewrites or {}
+        local block = decision.site.block
+        local combined = rewrites[block] or {}
+        rewrites[block] = combined
+        for at, edit in pairs(edits) do
+            combined[at] = edit
+        end
+    end
+
+    return rewrites, remaining
+end
+
+export function apply(rewrites: any): nil
+    for block, edits in pairs(rewrites) do
+        local ops, dst, args, positions, certs = block.op, block.dst, block.args, block.pos, block.cert
+        local length, write = #ops, 0
+        for at = 1, length do
+            local edit = edits[at]
+            if edit == false then
+                continue
+            end
+            write += 1
+            if edit then
+                ops[write], args[write] = "Move", {edit}
+            else
+                ops[write], args[write] = ops[at], args[at]
+            end
+            dst[write], positions[write], certs[write] = dst[at], positions[at], certs[at]
+        end
+        for at = write + 1, length do
+            ops[at], dst[at], args[at], positions[at], certs[at] = nil, nil, nil, nil, nil
+        end
+    end
+end

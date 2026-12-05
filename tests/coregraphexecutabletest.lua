@@ -9,6 +9,7 @@ local bytecode = require("nupp.compiler.vm.corebytecode")
 local copies = require("nupp.compiler.vm.graphcopies")
 local graph = require("nupp.compiler.vm.graph")
 local localrecord = require("nupp.compiler.vm.localrecord")
+local recordscalars = require("nupp.compiler.vm.recordscalars")
 local M = {}
 
 local function checked(text, profile)
@@ -35,7 +36,7 @@ end
 
 local function recordDecisions(source)
     local result = {}
-    local input = checked(source, tagged.forVersion(8))
+    local input = checked(source, tagged.forVersion(8, false))
     for _, body in ipairs(input.graphs) do
         for _, decision in ipairs(localrecord.decisions(body)) do
             result[#result + 1] = decision
@@ -51,6 +52,77 @@ local record Pair
     right: integer
 end
 ]]
+
+local function recordBody(source, eliminateRecords)
+    local input = checked(source, tagged.forVersion(8, eliminateRecords))
+    local owner = program.select(input.catalog, "core_executable", "compute")
+
+    return input, input.graphs[owner.id + 1]
+end
+
+local function emittedRecords(input)
+    local owner = program.select(input.catalog, "core_executable", "compute")
+    local output = executable.fromChecked(input, 8).functions[owner.id + 1]
+    local allocations = 0
+    for _, instruction in ipairs(output.instructions) do
+        if instruction[1] == "NewTable" then
+            allocations = allocations + 1
+        end
+    end
+
+    return allocations, output.code
+end
+
+function M.localRecordScalarsRemoveStorageAndCaptureEachReadAtItsUse()
+    local source = plainPair
+        .. [[
+local function compute(a: integer, b: integer): integer
+    local p = Pair(left = a, right = b)
+    local before = p.left
+    local alias = p
+    alias.left = b
+    return before * 10 + p.left
+end
+return compute(2, 3)
+]]
+    local baseline, allowed = recordBody(source, false)
+    local candidate, lowered = recordBody(source)
+    test.eq(emittedRecords(baseline), 1)
+    test.eq(emittedRecords(candidate), 0)
+    assert(#lowered.blocks[1].op < #allowed.blocks[1].op)
+    local reads = {}
+    for at, op in ipairs(lowered.blocks[1].op) do
+        assert(op ~= "NewTable" and op ~= "LibCall" and op ~= "GetIdx" and op ~= "SetIdx")
+        if op == "Move" then
+            reads[#reads + 1] = lowered.blocks[1].args[at][1]
+        end
+    end
+    test.eq(reads[1], 1)
+    test.eq(reads[2], 2)
+
+    local decision = localrecord.decisions(allowed)[1]
+    decision.site.initializers[1] = "unknown"
+    local edits, rejected = recordscalars.plan(allowed, {decision})
+    test.eq(edits, nil)
+    test.eq(rejected[1], decision)
+end
+
+function M.localRecordScalarsKeepTheRefusedBodyByteIdentical()
+    local source = plainPair
+        .. [[
+local function compute(a: integer, key: string): any
+    local p = Pair(left = a, right = 3)
+    local dynamic: any = p
+    return dynamic[key]
+end
+return compute(2, "right")
+]]
+    local before, beforeCode = emittedRecords(recordBody(source, false))
+    local after, afterCode = emittedRecords(recordBody(source))
+    test.eq(before, 1)
+    test.eq(after, 1)
+    test.eq(afterCode, beforeCode)
+end
 
 function M.localRecordAdmissionTracksAliasesAndEndsAtTheLastUse()
     local plans = recordDecisions(
