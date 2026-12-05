@@ -1,0 +1,369 @@
+--[[
+All-known evaluation of the core form: every input is a value, so every
+construct computes. One rule per construct, as the semantics layer will have,
+with no graph and no policy.
+
+Values are the host's own. A core function becomes a host function when it is
+read, so calls through variables, members and builtins all call alike; a free
+name reads the host's global of that name.
+]]
+module nupp.compiler.pe.interpret
+
+const {type Module} = require("nupp.compiler.pe.coreform")
+
+-- How a block ended: normally, or by `break`, `continue` or `return`.
+const NORMAL = 0
+const BREAK = 1
+const CONTINUE = 2
+const RETURN = 3
+
+local eval: any
+local evalList: any
+local exec: any
+
+-- One frame: the module being run, the variables of the running function, and
+-- the values a `return` left.
+local function frame(state: any): any
+    return {state = state, values = {}, results = nil}
+end
+
+local function read(f: any, n: integer): any
+    if f.state.module.vars[n].owner == nil then
+        return f.state.globals[n]
+    end
+
+    return f.values[n]
+end
+
+local function fornumprep(start: any, stop: any, step: any): (any, any)
+    if math.type(start) == "integer" and math.type(step) == "integer" then
+        if step == 0 then
+            error("'for' step is zero")
+        end
+        local limit: any = stop
+        if math.type(stop) ~= "integer" then
+            -- A float limit clips to the integers the loop can reach.
+            if stop ~= stop then
+                return nil, nil
+            end
+            local rounded = step > 0 and math.floor(stop) or math.ceil(stop)
+            limit = math.tointeger(rounded)
+            if limit == nil then
+                if (rounded > 0) ~= (step > 0) then
+                    return nil, nil
+                end
+                limit = rounded > 0 and math.maxinteger or math.mininteger
+            end
+        end
+        if step > 0 and start > limit or step < 0 and start < limit then
+            return nil, nil
+        end
+        return start, limit
+    end
+    local first, limit, by = start + 0.0, stop + 0.0, step + 0.0
+    if by == 0 then
+        error("'for' step is zero")
+    end
+    if by > 0 and first > limit or by < 0 and first < limit then
+        return nil, nil
+    end
+
+    return first, limit
+end
+
+-- The next value of a numeric loop, or nil past its limit. Integer loops
+-- compare the remaining distance unsigned, so they stop before overflowing.
+local function fornumnext(i: any, limit: any, step: any): any
+    if math.type(i) == "integer" then
+        if step > 0 then
+            return not math.ult(limit - i, step) and i + step or nil
+        end
+        return not math.ult(i - limit, -step) and i + step or nil
+    end
+    local next = i + step
+    if step > 0 and next > limit or step < 0 and next < limit then
+        return nil
+    end
+
+    return next
+end
+
+local function unop(op: string, a: any): any
+    if op == "-" then
+        return -a
+    elseif op == "not" then
+        return not a
+    elseif op == "#" then
+        return #a
+    end
+
+    return ~a
+end
+
+local ARITHMETIC: {[string]: function(any, any): any} = {
+    ["+"] = function(a: any, b: any): any
+        return a + b
+    end,
+    ["-"] = function(a: any, b: any): any
+        return a - b
+    end,
+    ["*"] = function(a: any, b: any): any
+        return a * b
+    end,
+    ["/"] = function(a: any, b: any): any
+        return a / b
+    end,
+    ["//"] = function(a: any, b: any): any
+        return a // b
+    end,
+    ["%"] = function(a: any, b: any): any
+        return a % b
+    end,
+    ["^"] = function(a: any, b: any): any
+        return a ^ b
+    end,
+    [".."] = function(a: any, b: any): any
+        return a .. b
+    end,
+    ["=="] = function(a: any, b: any): any
+        return a == b
+    end,
+    ["<"] = function(a: any, b: any): any
+        return a < b
+    end,
+    ["<="] = function(a: any, b: any): any
+        return a <= b
+    end,
+    [">"] = function(a: any, b: any): any
+        return a > b
+    end,
+    [">="] = function(a: any, b: any): any
+        return a >= b
+    end,
+    ["&"] = function(a: any, b: any): any
+        return a & b
+    end,
+    ["|"] = function(a: any, b: any): any
+        return a | b
+    end,
+    ["~"] = function(a: any, b: any): any
+        return a ~ b
+    end,
+    ["<<"] = function(a: any, b: any): any
+        return a << b
+    end,
+    [">>"] = function(a: any, b: any): any
+        return a >> b
+    end
+}
+
+local function pack(...: any): {any}
+    return {n = select("#", ...), ...}
+end
+
+local function call(f: any, e: any): {any}
+    local callee = eval(f, e.callee)
+    local args = evalList(f, e.args)
+
+    return pack(callee(table.unpack(args, 1, args.n)))
+end
+
+local function construct(f: any, e: any): any
+    local instance: any = {}
+    for _, field in ipairs(e.fields) do
+        instance[field.name] = eval(f, field.value)
+    end
+
+    return setmetatable(instance, f.state.metatables[e.record])
+end
+
+local function tableOf(f: any, e: any): any
+    local out: any = {}
+    local n = 0
+    for i, item in ipairs(e.items) do
+        if item.key then
+            out[eval(f, item.key)] = eval(f, item.value)
+        elseif i == #e.items and (item.value.kind == "call" or item.value.kind == "prim") then
+            local values = evalList(f, {item.value})
+            for j = 1, values.n do
+                out[n + j] = values[j]
+            end
+        else
+            n = n + 1
+            out[n] = eval(f, item.value)
+        end
+    end
+
+    return out
+end
+
+local function prim(f: any, e: any): {any}
+    local args = evalList(f, e.args)
+    if e.op == "fornumprep" then
+        return pack(fornumprep(args[1], args[2], args[3]))
+    end
+
+    return pack(fornumnext(args[1], args[2], args[3]))
+end
+
+eval = function(f: any, e: any): any
+    local kind = e.kind
+    if kind == "const" then
+        return e.value
+    elseif kind == "var" then
+        return read(f, e.var)
+    elseif kind == "global" then
+        return _G[e.name]
+    elseif kind == "unop" then
+        return unop(e.op, eval(f, e.operand))
+    elseif kind == "binop" then
+        return ARITHMETIC[e.op](eval(f, e.lhs), eval(f, e.rhs))
+    elseif kind == "cond" then
+        if eval(f, e.test) then
+            return eval(f, e.yes)
+        end
+        return eval(f, e.no)
+    elseif kind == "let" then
+        f.values[e.var] = eval(f, e.value)
+        return eval(f, e.body)
+    elseif kind == "call" then
+        return call(f, e)[1]
+    elseif kind == "prim" then
+        return prim(f, e)[1]
+    elseif kind == "index" then
+        return eval(f, e.object)[eval(f, e.key)]
+    elseif kind == "new" then
+        return construct(f, e)
+    elseif kind == "table" then
+        return tableOf(f, e)
+    end
+
+    error("interpret: unknown expression " .. tostring(kind))
+end
+
+-- Values of an expression list, the last call or primitive supplying all of
+-- its results.
+evalList = function(f: any, exprs: {any}): {any}
+    local out: any = {n = #exprs}
+    for i, e in ipairs(exprs) do
+        if i == #exprs and (e.kind == "call" and not e.single or e.kind == "prim") then
+            local rest = e.kind == "call" and call(f, e) or prim(f, e)
+            for j = 1, rest.n do
+                out[i + j - 1] = rest[j]
+            end
+            out.n = i - 1 + rest.n
+        else
+            out[i] = eval(f, e)
+        end
+    end
+
+    return out
+end
+
+local function write(f: any, n: integer, value: any): nil
+    if f.state.module.vars[n].owner == nil then
+        f.state.globals[n] = value
+    else
+        f.values[n] = value
+    end
+end
+
+local function loop(f: any, s: any): integer
+    while true do
+        local signal = exec(f, s.body)
+        if signal == RETURN or signal == BREAK then
+            return signal == RETURN and RETURN or NORMAL
+        end
+        signal = exec(f, s.step)
+        if signal == RETURN or signal == BREAK then
+            return signal == RETURN and RETURN or NORMAL
+        end
+    end
+end
+
+exec = function(f: any, stats: {any}): integer
+    for _, s in ipairs(stats) do
+        local kind = s.kind
+        if kind == "bind" then
+            local values = evalList(f, s.values)
+            for i, n in ipairs(s.vars) do
+                write(f, n, values[i])
+            end
+        elseif kind == "set" then
+            write(f, s.var, eval(f, s.value))
+        elseif kind == "store" then
+            local object = eval(f, s.object)
+            local key = eval(f, s.key)
+            object[key] = eval(f, s.value)
+        elseif kind == "eval" then
+            evalList(f, {s.value})
+        elseif kind == "if" then
+            local signal = exec(f, eval(f, s.test) and s.yes or s.no)
+            if signal ~= NORMAL then
+                return signal
+            end
+        elseif kind == "loop" then
+            if loop(f, s) == RETURN then
+                return RETURN
+            end
+        elseif kind == "break" then
+            return BREAK
+        elseif kind == "continue" then
+            return CONTINUE
+        elseif kind == "return" then
+            f.results = evalList(f, s.values)
+            return RETURN
+        else
+            error("interpret: unknown statement " .. tostring(kind))
+        end
+    end
+
+    return NORMAL
+end
+
+local function invoke(state: any, fn: any, args: {any}): {any}
+    local f = frame(state)
+    for i, n in ipairs(fn.params) do
+        f.values[n] = args[i]
+    end
+    if exec(f, fn.body) == RETURN then
+        return f.results
+    end
+
+    return {n = 0}
+end
+
+-- The module's bindings: each function as a host function, and each record's
+-- metatable, whose members are its methods.
+local function instantiate(m: Module): any
+    local state: any = {module = m, globals = {}, metatables = {}}
+    for _, fn in ipairs(m.functions) do
+        state.globals[fn.var] = function(...: any): ...any
+            local results = invoke(state, fn, pack(...))
+            return table.unpack(results, 1, results.n)
+        end
+    end
+    for n, record in pairs(m.records) do
+        local methods: any = {}
+        for method, v in pairs(record.methods) do
+            methods[method] = state.globals[v]
+        end
+        state.metatables[n] = {__index = methods}
+        state.globals[n] = methods
+    end
+
+    return state
+end
+
+--- Runs function `name` of module `m` on `args` and answers its results, packed
+--- with their count in `n`.
+export function run(m: Module, name: string, args: {any}): {any}
+    local fn = m.byName[name]
+    if fn == nil then
+        error("interpret: no function " .. name)
+    end
+    local state = instantiate(m)
+    local argc = (args as any).n or #args
+
+    return invoke(state, fn, table.pack(table.unpack(args, 1, argc)))
+end
