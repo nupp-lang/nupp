@@ -12,6 +12,9 @@ local sink = {}
 local finalframe = require("nupp.compiler.vm.nativeframecontract")
 local issuedResults: any = setmetatable({}, {__mode = "k"})
 local issuedCodes: any = setmetatable({}, {__mode = "k"})
+-- What `sink.template` asked of each bound input it made: only that entry
+-- lowers a graph as a code template.
+local templateRequests: any = setmetatable({}, {__mode = "k"})
 local integerOps: {[string]: string} = recipes.integerOps
 local comparisons: {
     [string]: string
@@ -164,7 +167,11 @@ local function lower(
     )
     local handler = g.native.abi == "handler"
     local guestSlotsChecked = false
-    local layout = unbound and handler and contextLayout(context) or nil
+    -- A code template (sink.template) continues through holes the stitcher
+    -- fills, so it reads no dispatch table.
+    local template = templateRequests[bound]
+    assert(template == nil or unbound and handler, "S0 graph: templates are unbound handlers")
+    local layout = unbound and handler and template == nil and contextLayout(context) or nil
     assert((unbound or #g.blocks == 1) and #g.blocks[1].params == 0, "S0 graph: closed entry block required")
     assert(
         #g.certificates == 0 and g.recovery == nil and g.recoveries == nil,
@@ -339,7 +346,32 @@ local function lower(
             local args = block.args[index]
             local destination: integer = block.dst[index]
             local result = destination ~= 0 and destination + 1 or nil
-            local _ = switch op do
+            -- A template's leaf call is a relocation by name (sink.template).
+            local _ = switch template and op == "NativeLeafCall" and "TemplateCall" or op do
+                case "TemplateCall" -> do
+                    local declaration = args[1]
+                    local kinds: {integer} = {}
+                    for at, kind in ipairs(declaration.params) do
+                        kinds[at] = ir.kind(machineKind(kind))
+                    end
+                    local signature = ir.Signature(
+                        params = kinds,
+                        results = declaration.result == "nil" and {} or {ir.kind(machineKind(declaration.result))},
+                        convention = ir.INTERNAL
+                    )
+                    placed(
+                        ir.instruction(
+                            f,
+                            ir.opcode("call"),
+                            result or 0,
+                            declaration.result == "nil" and 0 or ir.kind(machineKind(declaration.result)),
+                            operands(args, {}),
+                            0,
+                            imported(declaration.moduleName .. "." .. declaration.name, signature)
+                        )
+                    )
+                    yield nil
+                end
                 case "NativeLeafCall" -> do
                     assert(unbound, "S0 graph: resolved leaf call requires compiler input")
                     local declaration = args[1]
@@ -875,7 +907,7 @@ local function lower(
                         local tested = require(
                             "nupp.compiler.vm.nativeservice"
                         ).isUnitModule(g.source and g.source.module)
-                        if not guestSlotsChecked and not tested then
+                        if not guestSlotsChecked and not tested and template == nil then
                             finalframe.requireGuestSlots(g)
                             guestSlotsChecked = true
                         end
@@ -923,7 +955,12 @@ local function lower(
                 for index = 1, unbound and 6 or 5 do
                     arguments[index] = term.args[index] + 1
                 end
-                if unbound then
+                if template then
+                    -- The continuation's hole: the stitcher replaces the
+                    -- branch through it with one to the code it continues in.
+                    local target = emit("iconst", nil, nil, nil, nil, "i64", 0, assert(template[bi]))
+                    emit("return_call_indirect", nil, target, nil, arguments, "i64", 0, nil)
+                elseif unbound then
                     local offset = emit("iconst", nil, nil, nil, nil, "i64", 0, tostring(layout.dispatchOffset))
                     local address = emit("iadd", nil, arguments[5], offset, nil, "i64", 0, nil)
                     local dispatch = emit("load", nil, address, nil, nil, "i64", 64, nil)
@@ -1085,6 +1122,19 @@ local function compilerGraph(
     end
 
     return result
+end
+
+--- Handler graph `g` lowered as a code template for the baseline stitcher
+--- (nupp.compiler.pe.codetemplate): each block's `dispatch` branches through
+--- the hole literal `continuations[block]`, and each leaf call is a
+--- relocation by the callee's name. `g` is the evaluator's derived graph,
+--- which no catalog issued, so nothing here authenticates it: the template
+--- loader checks what the lowering made of it.
+function sink.template(g: any, name: string, continuations: {[integer]: string}): sink.Result
+    local bound = {graph = g, body = continuations, pc = 0, count = 1}
+    templateRequests[bound] = continuations
+
+    return lower(bound, name, true, nil, nil, nil)
 end
 
 -- Build-time checked compiler graphs only.
