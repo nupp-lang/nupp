@@ -87,6 +87,8 @@ case "$1" in
         count=$(wc -l < "$root/corebuilds.log" | tr -d ' ')
         if [ -f "$root/keep-compiler" ]; then
             cp "$bundle" "$2/compiler.bundle"
+        elif [ -f "$root/emit-compiler" ]; then
+            cp "$root/emit-compiler" "$2/compiler.bundle"
         else
             { printf 'NUPPCORE'; head -c 64 /dev/zero; printf 'cg%02d' "$count"; } > "$2/compiler.bundle"
         fi
@@ -270,6 +272,32 @@ function M.aCatalogContractRepairFailureKeepsThePreviousCoreGeneration()
     assert(readFile(dir .. "/selected-during-repair") == selected)
     assert(readFile(dir .. "/.nupp/core-cli/current") == selected)
     assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\ncg01\ncg03\n")
+    remove(dir)
+end
+
+-- A lowering change whose compiler is the second stage its builder already
+-- built, file for file, is that image, and so is the next edit's. One that
+-- changes the compiler still builds again with itself.
+function M.aRebuildMatchingTheBuildersSecondStageBuildsOnce()
+    local dir, plant = coreTree()
+    assert(ran(dir, "check"):find("CORE cg02 check", 1, true))
+    assert(os.execute(("mkdir -p '%s/src/nupp/core'"):format(dir)) == 0)
+    plant("emit-compiler", "NUPPCORE" .. string.rep("\0", 64) .. "cg02")
+
+    local function rebuild(source, expected)
+        plant("src/nupp/core/lowering.nupp", source)
+        assert(os.execute(("touch -t 202001010000 '%s/.nupp/core-cli/stamp'"):format(dir)) == 0)
+        local out = ran(dir, "check", "NUPP_CORE_SECOND_STAGE=1")
+        assert(out:find("CORE " .. expected .. " check", 1, true) and out:find("exit=0", 1, true), out)
+    end
+
+    rebuild("-- A module the compiler does not reach\n", "cg02")
+    assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\ncg01\n")
+    rebuild("-- Another edit to it\n", "cg02")
+    assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\ncg01\ncg01\n")
+    os.remove(dir .. "/emit-compiler")
+    rebuild("-- A change to the compiler\n", "cg06")
+    assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\ncg01\ncg01\ncg01\ncg05\n")
     remove(dir)
 end
 

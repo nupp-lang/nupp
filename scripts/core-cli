@@ -436,10 +436,21 @@ same_compiler_outputs() (
     previous=$1 candidate=$2
     for path in "$previous"/* "$candidate"/*; do
         name=${path##*/}
-        case "$name" in builder | format | lowering | source) continue ;; esac
+        case "$name" in builder | format | lowering | settles | source) continue ;; esac
         diff -qr "$previous/$name" "$candidate/$name" > /dev/null 2>&1 || return 1
     done
 )
+
+# Whether generation `$1` is the second stage of builder `$2`: built by it,
+# from the sources under LOWERING the builder itself was built from, or found
+# file for file the same as one (`settles`, which anchored_build writes).
+second_stage_of() {
+    expected=$(cat "$2/lowering" 2>/dev/null) || return 1
+    [ -n "$expected" ] || return 1
+    [ "$(cat "$1/lowering" 2>/dev/null)" = "$expected" ] || [ "$(cat "$1/settles" 2>/dev/null)" = "$expected" ] \
+        || return 1
+    [ "$(cat "$1/builder" 2>/dev/null)" = "core $(cat "$2/runtime" "$2/compiler.bundle" | digest_stdin)" ]
+}
 
 # Builds with ANCHOR, the builder kept when PIN names a seed. It lowers all
 # the image carries, and so the modules bundled into it that programs run
@@ -447,8 +458,16 @@ same_compiler_outputs() (
 # under LOWERING changed since it was built, check whether the generation
 # changed the compiler or any of its runtime files. In that case a second
 # stage (second_stage) can rebuild the bundled modules with the new compiler.
+#
+# EARLIER, the generation selected before this build, can settle it too.
+# When the anchor built it from the anchor's own lowering, it is what a
+# second stage of the anchor produced, and a build that agrees with it file
+# for file is that image: the anchor builds the same compiler from these
+# sources as from those, so building again would only repeat a stage the
+# previous build already took. A task branch that adds a module the compiler
+# does not reach lands here rather than lowering everything a second time.
 anchored_build() {
-    anchor=$1 pin=$2
+    anchor=$1 pin=$2 earlier=${3:-}
     build_with "$anchor/runtime" "$anchor/compiler.bundle" || return 1
     stage=$(selected)
     if [ "$repaired_contract" = yes ]; then
@@ -462,6 +481,14 @@ anchored_build() {
         [ "$(cat "$anchor/lowering" 2>/dev/null)" != "$(lowering_fingerprint)" ] || return 0
         if same_compiler_outputs "$anchor" "$stage"; then
             note "the rebuilt compiler and its runtime files agree with its builder"
+            return 0
+        fi
+        if [ -n "$earlier" ] && [ "$earlier" != "$stage" ] && [ -d "$earlier" ] \
+            && second_stage_of "$earlier" "$anchor" && same_compiler_outputs "$earlier" "$stage"; then
+            note "the rebuilt compiler agrees with the second stage its builder already built"
+            cat "$anchor/lowering" > "$stage/settles"
+            # publish kept it in the store before it was known to settle.
+            [ ! -d "$STORE/${stage##*/}" ] || cp "$stage/settles" "$STORE/${stage##*/}/settles" 2> /dev/null || true
             return 0
         fi
         if ! second_stage; then
@@ -510,7 +537,7 @@ rebuild() {
         anchor_package=$1
     fi
     remember_builder "$anchor_pin" "$anchor_package"
-    anchored_build "$anchor_package" "$anchor_pin"
+    anchored_build "$anchor_package" "$anchor_pin" "$1"
 }
 
 # One build at a time per checkout, under a lock directory its builder claims

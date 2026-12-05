@@ -264,41 +264,46 @@ leaves both halves working.
 - [ ] `pe-program-generator` Generate random programs for differential runs
   - Generated core programs run through interpretation, the evaluator and reference Lua 5.5 where they are in the Lua subset, and a failure shrinks to a minimal committed case.
 
-### The compiler
+### Tiers
 
-- [ ] `pe-compile-records` Compile records and tables through the evaluator
-  - Record and table construction, field access and method calls lower through the evaluator, and the allocation-elimination graph pass removes non-escaping objects from its output.
-  - Identity, aliasing, insertion order and barriers match the runtime contracts under collect-at-every-allocation stress.
-- [ ] `pe-compile-closures-errors` Compile closures, errors and cleanup through the evaluator
-  - Closures, captures, `error`, `pcall`, `defer` and metamethod dispatch lower through the evaluator and agree with `functiongraph` and interpretation, including error order.
-- [ ] `pe-compile-suspension` Compile suspension and coroutines through the evaluator
-  - Parks, resumes and coroutines lower through the evaluator, and a park inside inlined code materializes every logical frame first.
-- [ ] `numeric-loop-specialization` Specialize statically known numeric loops
-  - Eliminate unreachable arms using checked facts and preserve overflow, zero-step diagnoses and exact numeric behavior.
-- [ ] `derived-aot` Self-build the compiler through the evaluator
-  - Every function lowers through the evaluator, `functiongraph` is deleted, and the loader derives authoritative bytecode with the same evaluator and policy.
-  - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
-  - A cold load with source and checker state absent derives bytecode, slot maps and PC maps from the persisted graph and catalog that match the compiler's byte for byte.
-- [ ] `pe-comptime` Replace compile-time evaluation with all-known evaluation
-  - `comptime/` evaluation runs through the evaluator with the current refusals and diagnostics unchanged, including `NUPP2412` for an endless loop and for exceeded helper call depth, and module initializers never run at build time.
-  - The same `pairs` loop iterates in sorted order inside a `comptime` block and in insertion order when ordinary runtime code is folded.
+The compiler, the first JIT tiers and the derived interpreter need only the
+evaluator foundation, so they run side by side. JIT work that needs records,
+closures or suspension follows the compiler track.
 
-### The interpreter
+- [ ] `pe-tiers` Build the compiler, the baseline JIT and the interpreter (**PARALLEL**)
+  - [ ] `pe-compiler-track` Compile Nupp through the evaluator
+    - [ ] `pe-compile-records` Compile records and tables through the evaluator
+      - Record and table construction, field access and method calls lower through the evaluator, and the allocation-elimination graph pass removes non-escaping objects from its output.
+      - Identity, aliasing, insertion order and barriers match the runtime contracts under collect-at-every-allocation stress.
+    - [ ] `pe-compile-closures-errors` Compile closures, errors and cleanup through the evaluator
+      - Closures, captures, `error`, `pcall`, `defer` and metamethod dispatch lower through the evaluator and agree with `functiongraph` and interpretation, including error order.
+    - [ ] `pe-compile-suspension` Compile suspension and coroutines through the evaluator
+      - Parks, resumes and coroutines lower through the evaluator, and a park inside inlined code materializes every logical frame first.
+    - [ ] `numeric-loop-specialization` Specialize statically known numeric loops
+      - Eliminate unreachable arms using checked facts and preserve overflow, zero-step diagnoses and exact numeric behavior.
+    - [ ] `derived-aot` Self-build the compiler through the evaluator
+      - Every function lowers through the evaluator, `functiongraph` is deleted, and the loader derives authoritative bytecode with the same evaluator and policy.
+      - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
+      - A cold load with source and checker state absent derives bytecode, slot maps and PC maps from the persisted graph and catalog that match the compiler's byte for byte.
+    - [ ] `pe-comptime` Replace compile-time evaluation with all-known evaluation
+      - `comptime/` evaluation runs through the evaluator with the current refusals and diagnostics unchanged, including `NUPP2412` for an endless loop and for exceeded helper call depth, and module initializers never run at build time.
+      - The same `pairs` loop iterates in sorted order inside a `comptime` block and in insertion order when ordinary runtime code is folded.
+  - [ ] `pe-jit-track` Compile scalar hot code at run time
+    - [ ] `residual-loader` Validate residual template loading
+      - Check template operands, provenance, layouts and recovery descriptors before publishing executable code.
+    - [ ] `baseline-tier` Build a baseline tier from build-time templates
+      - Per-construct templates are evaluated at build time and stitched at run time, with frames, roots, exits and suspensions intact.
+      - Report compile latency per instruction and run time against the interpreter and generated C.
+    - [ ] `typed-hot-code` Compile typed hot code with guards and exits
+      - Measure guards and uncommon exits using representative shapes and fallback paths.
+  - [ ] `pe-interpreter-track` Derive the interpreter
+    - [ ] `residual-graphs` Derive interpreter handlers from the bytecode step function
+      - The bytecode step function binds the handler ABI to the shared semantics rules. `Move` derived with unknown operands decodes its registers, updates the frame window, advances the pc and dispatches, and matches the shipped handler.
+      - Each handler's graph comes from evaluating the step function with its opcode known and every operand unknown, and runs through generated C.
+      - Derived handlers agree with the shipped handlers on the full suite and are no slower on the native comparison suite before the shipped handlers are deleted.
 
-- [ ] `residual-loader` Validate residual template loading
-  - Check template operands, provenance, layouts and recovery descriptors before publishing executable code.
-- [ ] `residual-graphs` Derive interpreter handlers from the bytecode step function
-  - The bytecode step function binds the handler ABI to the shared semantics rules. `Move` derived with unknown operands decodes its registers, updates the frame window, advances the pc and dispatches, and matches the shipped handler.
-  - Each handler's graph comes from evaluating the step function with its opcode known and every operand unknown, and runs through generated C.
-  - Derived handlers agree with the shipped handlers on the full suite and are no slower on the native comparison suite before the shipped handlers are deleted.
+### Specialized JIT
 
-### The JIT
-
-- [ ] `baseline-tier` Build a baseline tier from build-time templates
-  - Per-construct templates are evaluated at build time and stitched at run time, with frames, roots, exits and suspensions intact.
-  - Report compile latency per instruction and run time against the interpreter and generated C.
-- [ ] `typed-hot-code` Compile typed hot code with guards and exits
-  - Measure guards and uncommon exits using representative shapes and fallback paths.
 - [ ] `metamethod-specialization` Specialize metamethod and contract sites
   - Guard on observed identity and invalidate when assumptions change. Cover dynamic fallback.
 - [ ] `shape-probes` Verify compiled shape probes
