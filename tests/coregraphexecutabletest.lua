@@ -132,9 +132,9 @@ local function compute(choice: boolean, a: integer, b: integer): integer
     local alias = p
     local before = alias.left
     if choice then
-        alias.left = b
+        alias.left = 3
     else
-        p.right = a
+        p.right = 2
     end
     return before * 100 + p.left * 10 + alias.right
 end
@@ -142,6 +142,25 @@ return compute(true, 2, 3), compute(false, 2, 3)
 ]]
     test.eq(emittedRecords(recordBody(source, false)), 1)
     test.eq(emittedRecords(recordBody(source)), 0)
+end
+
+function M.localRecordScalarsPreserveRuntimeFieldChecksAcrossBranches()
+    local source = plainPair
+        .. [[
+local function compute(choice: boolean, supplied: any): integer
+    local p = Pair(left = 2, right = 3)
+    if choice then
+        p.left = supplied as integer
+    end
+    return p.left
+end
+return compute(true, 4), compute(false, "wrong")
+]]
+    local before, beforeCode = emittedRecords(recordBody(source, false))
+    local after, afterCode = emittedRecords(recordBody(source))
+    test.eq(before, 1)
+    test.eq(after, 1)
+    test.eq(afterCode, beforeCode)
 end
 
 function M.localRecordScalarsKeepSeparateIdentitiesAtABranchJoin()

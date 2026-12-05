@@ -166,6 +166,136 @@ local function proveBlock(
     return true
 end
 
+local NUMERIC = {int64 = true, uint64 = true, num = true, number = true, integer = true}
+local NUMERIC_RESULT = {Add = true, Sub = true, Mul = true, Mod = true}
+
+local function primitive(tag: string): string
+    if NUMERIC[tag] then
+        return "number"
+    elseif tag == "str" or tag == "string" then
+        return "string"
+    elseif tag == "true" or tag == "false" or tag == "boolean" then
+        return "boolean"
+    end
+
+    return "unknown"
+end
+
+local function fieldKind(site: any, name: string): string
+    local declared = site.origin.byname[name] or site.origin.writeByname[name]
+    while declared.tag == "literal" or declared.tag == "const" do
+        declared = declared.tag == "literal" and declared.base or declared.inner
+    end
+
+    return primitive(declared.tag)
+end
+
+-- There is no runtime check at a static cast, so a checked expression's
+-- declared type is insufficient to drop a record's checked field store.
+-- Propagate known runtime kinds through literals, copies, and loop phis.
+local function valueKinds(g: any, reads: any): any
+    local kinds: {[integer]: string} = {}
+    local changed = true
+
+    local function learn(value: integer, kind: string?): nil
+        local before = kinds[value]
+        if kind ~= nil and kind ~= before and before ~= "unknown" then
+            kinds[value] = before == nil and kind or "unknown"
+            changed = true
+        end
+    end
+
+    for value = 1, g.nparams do
+        learn(value, "unknown")
+    end
+
+    while changed do
+        changed = false
+        for _, block in ipairs(g.blocks) do
+            for at, op in ipairs(block.op) do
+                local dst, args = block.dst[at], block.args[at]
+                if dst == 0 then
+                    continue
+                end
+                if reads[dst] then
+                    learn(dst, reads[dst])
+                elseif op == "K" then
+                    learn(dst, primitive(g.constants[args[1] + 1].kind))
+                elseif op == "Move" then
+                    learn(dst, kinds[args[1]])
+                elseif NUMERIC_RESULT[op] then
+                    local a, b = kinds[args[1]], kinds[args[2]]
+                    if a ~= nil and b ~= nil then
+                        learn(dst, a == "number" and b == "number" and "number" or "unknown")
+                    end
+                elseif op == "Not" or op == "Lt" or op == "Le" or op == "Eq" then
+                    learn(dst, "boolean")
+                else
+                    learn(dst, "unknown")
+                end
+            end
+            local offset = signatures.resultOffset(block.term)
+            for _, edge in ipairs(block.term.edges) do
+                local params = g.blocks[edge.target].params
+                for i = 1, offset do
+                    learn(params[i], "unknown")
+                end
+                for i, input in ipairs(edge.args) do
+                    learn(params[i + offset], kinds[input])
+                end
+            end
+        end
+    end
+
+    return kinds
+end
+
+local function provenStores(g: any, blocks: any, site: any): boolean
+    local written = false
+    for _, entry in pairs(blocks) do
+        for _, field in ipairs(entry.fields) do
+            written = written or field.write
+        end
+    end
+    if not written then
+        return true
+    end
+
+    -- A field with a known initial value stays of that kind if every
+    -- following write can prove the kind, including on backedges.
+    local kinds = valueKinds(g, {})
+    local initial, reads = {}, {}
+    for i, name in ipairs(site.initializers) do
+        local expected = fieldKind(site, name)
+        local value = site.block.args[site.at + 2 * i][3]
+        if expected ~= "unknown" and kinds[value] == expected then
+            initial[name] = expected
+        end
+    end
+    for _, entry in pairs(blocks) do
+        for _, field in ipairs(entry.fields) do
+            if not field.write then
+                reads[entry.block.dst[field.at]] = initial[field.name]
+            end
+        end
+    end
+    if next(reads) ~= nil then
+        kinds = valueKinds(g, reads)
+    end
+    for _, entry in pairs(blocks) do
+        for _, field in ipairs(entry.fields) do
+            if field.write then
+                local expected = fieldKind(site, field.name)
+                if expected == "unknown" or kinds[entry.block.args[field.at][3]] ~= expected then
+                    return false
+                end
+            end
+        end
+    end
+
+    return true
+end
+
 -- The one allocation is the only source of the tracked identity.
 -- Joins and backedges may carry it only when every incoming edge proves
 -- the same identity and no older instance reaches the allocation.
@@ -216,5 +346,5 @@ export function prove(
         end
     end
 
-    return blocks
+    return provenStores(g, blocks, site) and blocks or nil
 end
