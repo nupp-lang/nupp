@@ -135,6 +135,22 @@ export function withLiveAlias(value: integer): integer
     return alias.x * 100 + nextPair.x * 10 + nextPair.y
 end
 
+local record TakenPair
+    left: integer
+    right: integer
+end
+
+local function rebuild(takes old: TakenPair): TakenPair
+    local raw = @unsafe own.release(old)
+    return TakenPair(left = raw.left + 10, right = raw.right)
+end
+
+local first = TakenPair(left = 1, right = 2)
+local alias = first
+local second = rebuild(first)
+assert(alias.left == 1)
+assert(second.left == 11 and second ~= alias)
+
 export const result = swapped(2) + withLiveAlias(2)
 ]],
         },
@@ -156,6 +172,7 @@ export const result = swapped(2) + withLiveAlias(2)
 
     test.eq(tables("swapped"), 1)
     test.eq(tables("withLiveAlias"), 2)
+    test.eq(tables("rebuild"), 1)
 end
 
 local function whole(alpha)
