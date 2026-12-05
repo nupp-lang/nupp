@@ -1971,21 +1971,31 @@ local function main()
         )
     end
 
-    local function allocationChecks(label, nativeBundle, bundleBytes, expected)
+    local function allocationChecks(label, bundleBytes, expected)
+        local runtime = os.getenv("NUPP_CORE_RUNTIME")
         local options = GUEST_ENV .. "NUPP_ALLOCATION_SITES=1 NUPP_ALLOCATION_STATS=0 "
-        local catalog = OUT .. "/" .. label .. "-allocation-sites.catalog.bundle"
-        write(catalog, require("nupp.core.transportbundle").promoteBootstrap(bundleBytes))
         local first
 
-        local function trace(backend, path, runtime)
+        -- The guest receives the bundle filename as arg[0]. Use the same
+        -- relative filename for both transports so its allocation is equal.
+        local function prepare(backend, contents)
+            local directory = OUT .. "/" .. label .. "-allocation-" .. backend
+            local status, problem = shell("mkdir -p " .. quote(directory))
+            assert(status == 0, problem)
+            write(directory .. "/program.bundle", contents)
+
+            return "cd " .. quote(directory) .. " && "
+        end
+
+        local function trace(backend, location)
             local output = OUT .. "/" .. label .. "-allocation-sites-" .. backend .. ".out"
             bridgeRun(
                 label .. " allocations " .. backend,
-                path,
+                "program.bundle",
                 empty,
                 output,
                 0,
-                options,
+                location .. options,
                 function(printed)
                     check(
                         read(output) == expected,
@@ -2002,18 +2012,18 @@ local function main()
             )
         end
 
-        trace("native", nativeBundle)
-        local runtime = os.getenv("NUPP_CORE_RUNTIME")
+        trace("native", prepare("aarch64", bundleBytes))
         if runtime then
-            trace("catalog", catalog, runtime)
+            local catalog = prepare("catalog", require("nupp.core.transportbundle").promoteBootstrap(bundleBytes))
+            trace("catalog", catalog)
             local output = OUT .. "/" .. label .. "-kind-stats.out"
             bridgeRun(
                 label .. " allocation kinds",
-                catalog,
+                "program.bundle",
                 empty,
                 output,
                 0,
-                GUEST_ENV .. "NUPP_ALLOCATION_SITES=0 NUPP_ALLOCATION_STATS=1 ",
+                catalog .. GUEST_ENV .. "NUPP_ALLOCATION_SITES=0 NUPP_ALLOCATION_STATS=1 ",
                 function(printed)
                     check(read(output) == expected, label .. " kind counts leave the result unchanged")
                     check(
@@ -2295,7 +2305,7 @@ local function main()
                     guarded(label, bundle, empty, highWater, expected)
                 end
                 if name == "integersWide" and mode == "normal" and not EMIT_ONLY then
-                    allocationChecks(label, bundle, bundleBytes, u64(expectedWord))
+                    allocationChecks(label, bundleBytes, u64(expectedWord))
                 end
                 -- The same result with a collection at every allocation.
                 if STRESSED and (STRESS[name] == true or STRESS[name] == mode) then

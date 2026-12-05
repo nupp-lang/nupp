@@ -47,8 +47,11 @@ NUPP_GUEST_QUICK=1 NUPP_GUEST_SHARDS=1 NUPP_GUEST_MODES=normal \
 ```
 
 The test runs the same admitted program in the AArch64 bundle and in the
-generated-C catalog runtime. It compares every site row and requires one
-32-byte box at the initial multiplication's fallback.
+generated-C catalog runtime. Both emitted the same 547 rows for 589
+allocations, with zero dropped records. The first wide multiplication
+allocated one 32-byte boxed integer at function and body 33, instruction
+128, line 3. The fixture's result matched byte-for-byte with tracing
+off and in both diagnostic modes.
 
 A generated-C run of the compiler's `--help` reported 25,229 distinct
 sites and 128,161 allocations, with no dropped records. Standard output
