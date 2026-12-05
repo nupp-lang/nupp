@@ -149,9 +149,11 @@ build baseline work has since shortened that cycle.
    and differ only in their C-boundary conventions. The browser target is Wasm
    and does not use this backend. RISC-V is out of scope until a target needs
    it.
-7. **The bridge does not grow.** Executable memory, the macOS JIT write toggle
-   and instruction cache flushes stay in the existing bridge. Encoding,
-   relocation and patching policy are Nupp.
+7. **The bridge grows by one export.** Executable memory, the macOS JIT write
+   toggle and instruction cache flushes stay in the bridge, behind a single
+   code-publication export (map, write-protect, flush, free) that the
+   [partial-evaluation compiler](../partial-evaluation-compiler.md#design)'s
+   Decision 12 adds. Encoding, relocation and patching policy are Nupp.
 8. **Pulled by the derived tier.** Backend work beyond what exists lands when
    a [partial-evaluation compiler](../partial-evaluation-compiler.md#design) JIT task needs it. The tier's
    baseline prototype decides whether compiled tiers pay for themselves. The
