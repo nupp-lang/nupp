@@ -4,25 +4,32 @@ module nupp.runtime.core.gueststep
 The bytecode step function the interpreter's handlers are derived from
 (specs/todo/compiler/partial-evaluation-compiler.md, "Design"). `step` is
 written against the handler ABI: it decodes the instruction at `pc`, updates
-the frame's value window, applies the operation's rule, advances the pc and
+the frame's value window, applies the operation, advances the pc and
 dispatches. Evaluating it with `opcode` known and every other argument unknown
 gives that opcode's handler (nupp.compiler.pe.handlers).
 
-It is never compiled as it stands and never runs: only its specializations
-do. An opcode with no arm here has no derived handler and keeps the shipped
-one in guesthandlers.
+An operation on guest values is the runtime's own, called here (guestops'
+charge, fail and cellHeader), so the evaluator calls it rather than a second
+definition of it. The function is never compiled as it stands and never runs:
+only its specializations do. An opcode with no arm here has no derived
+handler and keeps the shipped one in guesthandlers.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
 const program = require("nupp.runtime.vm.program")
 const slots = require("nupp.runtime.vm.slots")
 const values = require("nupp.runtime.vm.values")
+const heap = require("nupp.runtime.vm.heap")
+const context = require("nupp.runtime.core.context")
 const ops = require("nupp.runtime.core.guestops")
 
 -- The opcodes derived here, as nupp.compiler.vm.opcodes numbers them.
 export const MOVE = 1
 export const NIL = 2
+export const JMP_IF = 10
+export const JMP_IF_NOT = 11
 export const NOT = 86
+export const GET_CELL = 102
 
 -- Lua truthiness of a tagged value: everything but false and nil is true.
 local function falsy(value: uint64): boolean
@@ -33,6 +40,31 @@ end
 -- falls through off its function's last (chunkadmission): the next one is there.
 local function following(pc: voidptr): voidptr
     return native.pointer(native.address(pc) + ops.INSTRUCTION_BYTES)
+end
+
+-- Charges the budget for a back edge, inline where nothing is pending, as
+-- guestops.charge would; false when the task stops here (charge records why).
+local function charged(ctx: voidptr, frame: voidptr, pc: voidptr): boolean
+    local remaining = native.load64(ctx, context.REMAINING)
+    if native.load64(ctx, context.STATUS) ~= 0ULL
+        or native.load64(ctx, context.CANCELLED) ~= 0ULL
+        or remaining == 0ULL
+    then
+        return ops.charge(ctx, frame, pc) == 1ULL
+    elseif remaining ~= context.UNLIMITED then
+        native.store64(ctx, context.REMAINING, remaining - 1ULL)
+    end
+
+    return true
+end
+
+-- The target of the branch at `pc`, as guestops.branch makes it: the
+-- displacement is a signed word, so the sum wraps to the target as it would in
+-- int64. Admission lands every branch in its function's code (chunkadmission).
+local function target(pc: voidptr, displacement: int64): voidptr
+    return native.pointer(
+        native.address(pc) + ops.INSTRUCTION_BYTES + (native.word(displacement) << ops.INSTRUCTION_SHIFT)
+    )
 end
 
 export function step(
@@ -54,6 +86,29 @@ export function step(
         local dst, src = program.readByte(pc, 1), program.readByte(pc, 2)
         local value = slots.readValue(frame, regs, src)
         slots.writeValue(frame, regs, dst, native.chooseWord(falsy(value), values.TRUE, values.FALSE))
+    elseif opcode == JMP_IF or opcode == JMP_IF_NOT then
+        -- JmpIf branches on a true value and JmpIfNot on a false one; the
+        -- other falls through to an instruction admission keeps there.
+        local value = slots.readValue(frame, regs, program.readByte(pc, 1))
+        if opcode == JMP_IF and falsy(value) or opcode == JMP_IF_NOT and not falsy(value) then
+            return native.dispatch(following(pc), regs, ints, floats, ctx, frame)
+        end
+        local displacement = program.readSigned32(pc, 4)
+        -- A backward branch is a loop's back edge, which charges.
+        if displacement < 0 and not charged(ctx, frame, pc) then
+            return native.fail()
+        end
+
+        return native.dispatch(target(pc, displacement), regs, ints, floats, ctx, frame)
+    elseif opcode == GET_CELL then
+        local dst, src = program.readByte(pc, 1), program.readByte(pc, 2)
+        local header = ops.cellHeader(slots.readValue(frame, regs, src))
+        if header == 0ULL then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        local body = native.load64(native.pointer(header), native.fieldOffset<heap.Header>("auxPtr"))
+        slots.writeValue(frame, regs, dst, native.load64(native.pointer(body), 0))
     else
         -- No derived handler: the shipped one runs.
         return native.fail()
