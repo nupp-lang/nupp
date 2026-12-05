@@ -1893,3 +1893,29 @@ export function compileAll(m: Module, name: string, options: any?, into: any?): 
 
     return graphs
 end
+
+--- The frame of module `m`'s function `fn` as the evaluator's stack maps see
+--- it: one slot per variable the frame holds, in numbering order, each with
+--- its core variable `var`, its scalar `kind` ("value" for any other) and
+--- whether it may be nil; and `params`, the slot of each parameter. A
+--- residual template's layout, operands and recovery descriptors name these
+--- slots.
+export function layout(m: Module, fn: any): any
+    local facts = survey(m)
+    local slots: {any} = {}
+    local at: {[integer]: integer} = {}
+    for _, n in ipairs(facts.owned[fn.index] or {}) do
+        local kind = typeKind(m.vars[n].type)
+        if not SCALAR_KINDS[kind or "nil"] then
+            kind = "value"
+        end
+        slots[#slots + 1] = {var = n, kind = kind, nullable = facts.nullable[n] == true}
+        at[n] = #slots
+    end
+    local params: {integer} = {}
+    for i, n in ipairs(fn.params) do
+        params[i] = assert(at[n], "evaluate: a parameter outside its frame")
+    end
+
+    return {fn = fn.index, name = fn.name, slots = slots, params = params}
+end

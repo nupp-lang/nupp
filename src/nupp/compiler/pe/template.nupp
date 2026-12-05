@@ -1,0 +1,170 @@
+--[[
+Residual templates: the build-time half of the JIT's second projection in
+specs/todo/compiler/partial-evaluation-compiler.md. A template is the
+evaluator's residual graph of one construct, every operand unknown, packaged
+with what a run-time stitcher needs and nothing it does not:
+
+- `graph`, the native leaf graph, without its safepoints;
+- `operands`, the frame slot each graph parameter reads (`params`) and the
+  kind of the result;
+- `layouts`, keyed by function index, the frame layout of every frame the
+  template's recovery names (`evaluate.layout`), the template's own first;
+- `recovery`, one descriptor per evaluator safepoint: where it is (`block`
+  and `after`, or `edge`), its `kind`, whether the residual code has a charge
+  there (`removed`), how many charges evaluation spent there instead
+  (`charges`), and the interpreter frames it rebuilds, outermost first, each
+  naming its function and, per layout slot, the graph value (or `known`
+  constant) of its `value` and `presence`;
+- `provenance`, which evaluator and profile produced it, the specialization
+  key naming its source (body and dependency identity), and `digest`, the
+  SHA-256 of the canonical encoding of everything else.
+
+The digest is content identity, not authenticity: anyone can recompute it.
+What makes a template the right one is that its key matches the identity the
+loader independently holds for the source. `templateloader` checks all of it
+before anything executable is published; this module only produces.
+]]
+module nupp.compiler.pe.template
+
+local cache = require("nupp.compiler.pe.cache")
+local evaluate = require("nupp.compiler.pe.evaluate")
+local hash = require("nupp.compiler.hash")
+const {type Module} = require("nupp.compiler.pe.coreform")
+
+--- The template format this module writes and `templateloader` reads.
+export const FORMAT = 1
+
+--- The producer a template names: the evaluator and the revision of its
+--- template output. A change to what a template means changes it.
+export const EVALUATOR = "nupp.compiler.pe.evaluate/1"
+
+--- The profile templates are evaluated under: build time.
+export const PROFILE = "build"
+
+--- What the digest covers: every field but `provenance.digest`.
+export function body(t: any): any
+    local p = t.provenance or {}
+    return {
+        format = t.format,
+        construct = t.construct,
+        provenance = {evaluator = p.evaluator, profile = p.profile, module = p.module, key = p.key},
+        graph = t.graph,
+        operands = t.operands,
+        layouts = t.layouts,
+        recovery = t.recovery
+    }
+end
+
+--- The SHA-256 of `t`'s canonical encoding without its digest.
+export function digest(t: any): string
+    return hash.sha256(cache.encode(body(t)))
+end
+
+--- `t` with its digest recomputed over its current content.
+export function seal(t: any): any
+    t.provenance.digest = digest(t)
+    return t
+end
+
+--- The source identity of module `m`'s function `name` as the specialization
+--- cache keys it with every operand unknown under the template profile.
+export function key(m: Module, name: string, options: any?): string
+    local fn = assert(m.byName[name], "template: no function " .. name)
+    return cache.key(cache.new({entries = 0, bytes = 0}), m, fn, nil, PROFILE, options)
+end
+
+local function copy(value: any): any
+    if type(value) ~= "table" then
+        return value
+    end
+    local out: any = {}
+    for k, v in pairs(value) do
+        out[k] = copy(v)
+    end
+
+    return out
+end
+
+-- Slot index of each core variable in a layout.
+local function slotsOf(l: any): {[integer]: integer}
+    local out: {[integer]: integer} = {}
+    for i, slot in ipairs(l.slots) do
+        out[slot.var] = i
+    end
+
+    return out
+end
+
+-- A stack map binding as a recovery item part: a graph value id, or a known
+-- constant.
+local function part(binding: any): any
+    if binding == nil or type(binding) == "number" then
+        return binding
+    end
+
+    return {known = binding.value}
+end
+
+--- The template of module `m`'s function `name`, every operand unknown.
+--- `options` names the module and path as `evaluate.specialize` takes them.
+--- Raises when the evaluator answers no residual graph.
+export function build(m: Module, name: string, options: any?): any
+    local opts: any = {}
+    for k, v in pairs(options or {}) do
+        opts[k] = v
+    end
+    opts.profile, opts.cache = PROFILE, nil
+    local fn = assert(m.byName[name], "template: no function " .. name)
+    local r = evaluate.specialize(m, name, nil, opts)
+    local g = assert(r.graph, "template: " .. name .. " has no residual graph")
+    local layouts: any = {}
+    local slots: any = {}
+
+    local function frame(index: integer): {[integer]: integer}
+        if layouts[index] == nil then
+            layouts[index] = evaluate.layout(m, m.functions[index])
+            slots[index] = slotsOf(layouts[index])
+        end
+
+        return slots[index]
+    end
+
+    frame(fn.index)
+    local params = layouts[fn.index].params
+    local recovery: {any} = {}
+    for _, sp in ipairs(g.safepoints or {}) do
+        local frames: {any} = {}
+        for i, f in ipairs(sp.info.frames) do
+            local at = frame(f.fn)
+            local items: any = {}
+            for n, item in pairs(f.vars) do
+                local slot = assert(at[n], "template: a stack map variable outside its frame")
+                items[slot] = {value = part(sp.values[item.value]), presence = part(sp.values[item.presence])}
+            end
+            frames[i] = {fn = f.fn, slots = items}
+        end
+        recovery[
+            #recovery + 1
+        ] = {
+            block = sp.block,
+            after = sp.edge == nil and sp.after or nil,
+            edge = sp.edge,
+            kind = sp.info.kind,
+            removed = sp.info.removed,
+            charges = #(sp.info.charges or {}),
+            frames = frames
+        }
+    end
+    g.safepoints = nil
+    local t: any = {
+        format = FORMAT,
+        construct = name,
+        provenance = {evaluator = EVALUATOR, profile = PROFILE, module = opts.module or "?", key = key(m, name, opts)},
+        graph = g,
+        operands = {params = copy(params), result = g.native.result},
+        layouts = layouts,
+        recovery = recovery
+    }
+
+    return seal(t)
+end
