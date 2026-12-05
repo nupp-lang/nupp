@@ -2,6 +2,7 @@ module nupp.compiler.vm.recordscalars
 
 local library = require("nupp.compiler.vm.corelibrary")
 local graph = require("nupp.compiler.vm.graph")
+local signatures = require("nupp.compiler.vm.graphsignatures")
 const SET_METATABLE = library.id("SETMETATABLE")
 
 -- Keep every initializer computation in place. Only the generated
@@ -92,7 +93,13 @@ export function plan(g: any, decisions: {any}): (any, {any}, any)
         if decision.flow then
             local edits, fields = initialization(g, decision)
             if edits then
-                flow = {entries = decision.flow, site = decision.site, edits = edits, fields = fields}
+                flow = {
+                    entries = decision.flow,
+                    site = decision.site,
+                    edits = edits,
+                    fields = fields,
+                    aliases = decision.virtualAliases
+                }
             else
                 remaining[#remaining + 1] = decision
             end
@@ -115,8 +122,24 @@ export function plan(g: any, decisions: {any}): (any, {any}, any)
     return rewrites, remaining, flow
 end
 
-local function carryFields(g: any, rewrites: any, flow: any): nil
+-- Ordinary graph values keep the inputs live over allocation. Each store
+-- uses the runtime's write barrier, and every observer follows attachment.
+local function materialize(g: any, site: any, at: integer, class: integer, fields: any): any
+    local code = {op = {}, dst = {}, args = {}, pos = {}, cert = {}}
+    local position = site.block.pos[site.at]
+    local value = assert(graph.emit(g, code, "NewTable", {}, position))
+    for i, name in ipairs(site.initializers) do
+        local key = assert(graph.emit(g, code, "K", {site.block.args[site.at + 2 * i - 1][1]}, position))
+        graph.emit(g, code, "SetIdx", {value, key, assert(fields[name])}, position)
+    end
+    graph.emit(g, code, "LibCall", {SET_METATABLE, value, class}, position)
+
+    return {at = at, value = value, code = code}
+end
+
+local function carryFields(g: any, rewrites: any, flow: any): any
     local names = flow.site.initializers
+    local boundaries = {}
     for _, block in ipairs(g.blocks) do
         local entry = flow.entries[block.id]
         if not entry then
@@ -125,12 +148,21 @@ local function carryFields(g: any, rewrites: any, flow: any): nil
         local first = block == flow.site.block
         local fields = first and flow.fields or {}
         local edits = first and flow.edits or {}
+        local class: integer? = nil
         rewrites[block] = edits
         if not first then
             for _, name in ipairs(names) do
                 local param = graph.value(g, "v")
                 block.params[#block.params + 1] = param
                 fields[name] = param
+            end
+        end
+        if flow.aliases then
+            if first then
+                class = block.args[flow.site.finish][3]
+            else
+                class = graph.value(g, "v")
+                block.params[#block.params + 1] = class
             end
         end
         for _, move in ipairs(entry.moves) do
@@ -148,19 +180,61 @@ local function carryFields(g: any, rewrites: any, flow: any): nil
             for _, name in ipairs(names) do
                 edge.args[#edge.args + 1] = assert(fields[name])
             end
+            if class ~= nil then
+                edge.args[#edge.args + 1] = class
+            end
+        end
+        if entry.boundary then
+            boundaries[block] = materialize(g, flow.site, entry.boundary, assert(class), fields)
+        end
+    end
+
+    return boundaries
+end
+
+local function replaceOperands(op: string, args: any, aliases: any, value: integer): nil
+    local sig = signatures.parsed[op]
+    for index, operand in ipairs(args) do
+        local class = signatures.operandClass(sig, index)
+        if (signatures.classes[class] ~= nil or class == "a") and aliases[operand] then
+            args[index] = value
+        end
+    end
+end
+
+local function replaceTerm(term: any, aliases: any, value: integer): nil
+    for _, field in ipairs({"value", "callee", "spread"}) do
+        if aliases[term[field]] then
+            term[field] = value
+        end
+    end
+    local empty = {}
+    for _, list in ipairs({term.args or empty, term.values or empty}) do
+        for i, operand in ipairs(list) do
+            if aliases[operand] then
+                list[i] = value
+            end
         end
     end
 end
 
 export function apply(g: any, rewrites: any, flow: any): nil
+    local boundaries = {}
     if flow then
         rewrites = rewrites or {}
-        carryFields(g, rewrites, flow)
+        boundaries = carryFields(g, rewrites, flow)
     end
     for block, edits in pairs(rewrites) do
         local ops, dst, args, positions, certs = block.op, block.dst, block.args, block.pos, block.cert
-        local length, write = #ops, 0
+        local length = #ops
+        local write: integer = 0
+        local boundary = boundaries[block]
+        local insertion: integer? = nil
         for at = 1, length do
+            if boundary and at >= boundary.at then
+                insertion = insertion or (write + 1) as integer
+                replaceOperands(ops[at], args[at], flow.aliases, boundary.value)
+            end
             local edit = edits[at]
             if edit == false then
                 continue
@@ -175,6 +249,16 @@ export function apply(g: any, rewrites: any, flow: any): nil
         end
         for at = write + 1, length do
             ops[at], dst[at], args[at], positions[at], certs[at] = nil, nil, nil, nil, nil
+        end
+        if boundary then
+            local at = insertion or (write + 1) as integer
+            local size = #boundary.code.op
+            for _, column in ipairs({"op", "dst", "args", "pos", "cert"}) do
+                local list: {any} = block[column]
+                table.move(list, at, write, (at + size) as integer)
+                table.move(boundary.code[column], 1, size, at, list)
+            end
+            replaceTerm(block.term, flow.aliases, boundary.value)
         end
     end
 end
