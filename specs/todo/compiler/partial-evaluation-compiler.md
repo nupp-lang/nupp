@@ -254,7 +254,7 @@ leaves both halves working.
 - [ ] `pe-scalar-semantics` Evaluate scalar core constructs
   - Integers, floats and booleans fold with the runtime contracts' exact numeric rules, including wrapping, signed zero and mixed comparisons.
   - Locals, branches, loops, calls and recursion produce graphs no larger than `functiongraph`'s on the scalar corpus, and agree with interpretation and with `functiongraph`.
-  - The corpus includes the spike's fixtures, run through its differential harness, and no function's graph is larger or runs more instructions than the spike recorded.
+  - The corpus includes the spike's fixtures, run through its differential harness. On ops, blocks and instructions run, every function is at or under `functiongraph`, and at or under the spike's recorded numbers except where the spike traded one measure for another by unrolling, inlining or branch-free logic.
 - [ ] `bounded-specialization` Add the policy layer and specialization cache
   - Unrolling, inlining and specialization stay within deterministic code and work budgets. Build-time compilation and the JIT fall back to residual code when a budget is exhausted; the all-known profile for explicit `comptime` reports `NUPP2412` instead.
   - Cache keys include body and dependency identity and compare known values by kind and exact bits. A warm-cache test specializing `1.0 / x` on `+0.0` and `-0.0` in both orders gets both infinities right.
@@ -296,6 +296,8 @@ closures or suspension follows the compiler track.
       - Report compile latency per instruction and run time against the interpreter and generated C.
     - [ ] `typed-hot-code` Compile typed hot code with guards and exits
       - Measure guards and uncommon exits using representative shapes and fallback paths.
+  - [ ] `pe-region-merges` Accept selections whose arms all leave in the region tree
+    - `graph.regions` and the GPU region walk accept a selection with no merge block because every arm returns or jumps out, and the builder test walks the region tree for that shape instead of asserting the missing merge.
   - [ ] `pe-interpreter-track` Derive the interpreter
     - [ ] `residual-graphs` Derive interpreter handlers from the bytecode step function
       - The bytecode step function binds the handler ABI to the shared semantics rules. `Move` derived with unknown operands decodes its registers, updates the frame window, advances the pc and dispatches, and matches the shipped handler.
