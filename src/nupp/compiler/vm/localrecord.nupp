@@ -382,7 +382,13 @@ export function analyze(g: any, catalog: any, allowJoins: boolean?): nil
         -- also cover its transport and all later uses across the graph.
         local candidate = siblings[1]
         if allowJoins and private and #source.constructions == 1 and candidate.reason == "unsupported join" then
-            local flow = recordflow.prove(
+            local declaration = candidate.site.origin.deriveDeclaration
+            local factory = catalog.recordFactories[declaration]
+            local virtual = factory ~= nil
+                and not factory.reflected
+                and not factory.snapshot
+                and declaration.workerModule == nil
+            local flow, aliases = recordflow.prove(
                 g,
                 candidate,
                 source.accesses,
@@ -390,10 +396,11 @@ export function analyze(g: any, catalog: any, allowJoins: boolean?): nil
                     local marked = held.arithmetic[block]
                     return inert[block.op[at]] == true or marked ~= nil and marked[at] == true
                 end,
-                scalar
+                scalar,
+                virtual
             )
             if flow then
-                candidate.flow, candidate.reason = flow, nil
+                candidate.flow, candidate.virtualAliases, candidate.reason = flow, aliases, nil
             end
         end
         for _, plan in ipairs(siblings) do

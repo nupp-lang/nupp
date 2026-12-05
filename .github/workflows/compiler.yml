@@ -462,7 +462,11 @@ jobs:
     runs-on: ubuntu-24.04-arm
     # A cold start lowers the compiler twice from the pinned stage zero.
     # An empty native-core cache builds the compiler twice from the seed.
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 23 || 240 }}
+    # A change to the compiler's lowering builds it twice from cold on a
+    # 4-core runner (about 8 minutes for the catalog, then the second stage),
+    # so 23 minutes is too short for it. Partial-evaluator-only changes reuse
+    # the trunk's pieces and finish in about 2.
+    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 45 || 240 }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
