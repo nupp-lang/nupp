@@ -1,0 +1,261 @@
+-- The partial evaluator's corpus: the spike's two fixtures, then numeric and
+-- generic `for` loops, compound and multiple assignment, and method calls.
+-- The chunk answers its functions by name, so a test can run each one on the
+-- shipped interpreter beside the core form's.
+
+local function mul(a: int64, k: int64): int64
+    local r: int64 = 0
+    local i: int64 = 0
+    while i < k do
+        r = r + a
+        i = i + 1
+    end
+    return r
+end
+
+local function sumTo(n: int64): int64
+    local total: int64 = 0
+    local i: int64 = 1
+    while i <= n do
+        total = total + i * i
+        i = i + 1
+    end
+    return total
+end
+
+local function clamp(x: int64, lo: int64, hi: int64): int64
+    if x < lo then
+        return lo
+    end
+    if x > hi then
+        return hi
+    end
+    return x
+end
+
+local function sign(x: int64): int64
+    if x < 0 then
+        return -1
+    elseif x == 0 then
+        return 0
+    else
+        return 1
+    end
+end
+
+local function gcd(a: int64, b: int64): int64
+    while a ~= b do
+        if a > b then
+            a = a - b
+        else
+            b = b - a
+        end
+    end
+    return a
+end
+
+-- A bytecode interpreter: three opcodes, one accumulator.
+-- 1: acc + acc   2: acc - 1   3: acc * 10   anything else: acc
+local function run(op1: int64, op2: int64, op3: int64, acc: int64): int64
+    local pc: int64 = 1
+    while pc <= 3 do
+        local op: int64 = op3
+        if pc == 1 then
+            op = op1
+        elseif pc == 2 then
+            op = op2
+        end
+        if op == 1 then
+            acc = acc + acc
+        elseif op == 2 then
+            acc = acc - 1
+        elseif op == 3 then
+            acc = acc * 10
+        end
+        pc = pc + 1
+    end
+    return acc
+end
+
+local function inRange(x: int64, lo: int64, hi: int64): boolean
+    return x >= lo and x <= hi
+end
+
+local function exclusive(a: boolean, b: boolean): boolean
+    return (a or b) and not (a and b)
+end
+
+local function countIn(n: int64, lo: int64, hi: int64): int64
+    local c: int64 = 0
+    local i: int64 = 0
+    while i < n do
+        if inRange(i, lo, hi) then
+            c = c + 1
+        end
+        i = i + 1
+    end
+    return c
+end
+
+local function maxOf(a: int64, b: int64): int64
+    if a > b then
+        return a
+    end
+    return b
+end
+
+local function spread(a: int64, b: int64, c: int64): int64
+    return maxOf(maxOf(a, b), c) - 0
+end
+
+local function fib(n: int64): int64
+    if n < 2 then
+        return n
+    end
+    return fib(n - 1) + fib(n - 2)
+end
+
+-- Numeric loops: a negative step, nesting, `break` and `continue`.
+local function countdown(n: int64, step: int64): int64
+    local total: int64 = 0
+    for i = n, 1, -step do
+        total = total * 3 + i
+    end
+    return total
+end
+
+local function pairsBelow(n: int64): int64
+    local found: int64 = 0
+    for i = 1, n do
+        if i % 3 == 0 then
+            continue
+        end
+        for j = i, n do
+            if i * j > n then
+                break
+            end
+            found += 1
+        end
+    end
+    return found
+end
+
+-- Counters near the top of the integer range stop rather than wrap.
+local function nearTop(back: int64): int64
+    local seen: int64 = 0
+    for i = math.maxinteger - back, math.maxinteger do
+        seen = seen + 1
+    end
+    return seen
+end
+
+local function quarters(n: int64): number
+    local total = 0.0
+    for x = 0.5, n, 0.25 do
+        total = total + x
+    end
+    return total
+end
+
+-- Compound and multiple assignment, and a loop that tests at its end.
+local function collatz(n: int64): int64
+    local steps: int64 = 0
+    repeat
+        if n % 2 == 0 then
+            n //= 2
+        else
+            n = 3 * n + 1
+        end
+        steps += 1
+    until n <= 1
+    return steps
+end
+
+local function fibPair(n: int64): int64
+    local a: int64, b: int64 = 0, 1
+    for _ = 1, n do
+        a, b = b, a + b
+    end
+    return a
+end
+
+-- Generic loops: a stateless iterator and `ipairs` over a table.
+local function upTo(limit: int64, i: int64): int64?
+    if i < limit then
+        return i + 1
+    end
+    return nil
+end
+
+local function iterate(n: int64): int64
+    local total: int64 = 0
+    for i in upTo, n, 0 do
+        total = total + i * 2
+    end
+    return total
+end
+
+local function listed(a: int64, b: int64): int64
+    local values: {int64} = {a, b, a * b}
+    local total: int64 = 0
+    for index, value in ipairs(values) do
+        total = total + index * value
+    end
+    return total
+end
+
+-- Method calls: on a record the checker resolves, and on a string's own
+-- members.
+local record Counter
+    count: int64
+    step: int64
+
+    function bump(self, by: int64): int64
+        self.count += by * self.step
+        return self.count
+    end
+
+    function reset(self): nil
+        self.count = 0
+    end
+end
+
+local function tally(n: int64, step: int64): int64
+    local c = Counter(count = 0, step = step)
+    for i = 1, n do
+        c:bump(i)
+    end
+    local last = c.count
+    c:reset()
+    return last + c:bump(1)
+end
+
+local function textual(n: int64): int64
+    local s: string = "ab"
+    return s:rep(n):len() + (n > 2 and 1 or 0)
+end
+
+return {
+    mul = mul,
+    sumTo = sumTo,
+    clamp = clamp,
+    sign = sign,
+    gcd = gcd,
+    run = run,
+    inRange = inRange,
+    exclusive = exclusive,
+    countIn = countIn,
+    maxOf = maxOf,
+    spread = spread,
+    fib = fib,
+    countdown = countdown,
+    pairsBelow = pairsBelow,
+    nearTop = nearTop,
+    quarters = quarters,
+    collatz = collatz,
+    fibPair = fibPair,
+    iterate = iterate,
+    listed = listed,
+    tally = tally,
+    textual = textual
+}
