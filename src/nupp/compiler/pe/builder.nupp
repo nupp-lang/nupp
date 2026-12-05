@@ -537,7 +537,7 @@ end
 
 --- Continues at the selection's merge, made when something first needs it. When no arm
 --- reaches it, as when both return, there is no merge: the selection's region names
---- merge 0 and nothing continues. `graph.regions` does not take that form yet.
+--- merge 0 and nothing continues.
 export function join(s: any, sel: any): nil
     arrive(s, sel)
     for which = 1, 2 do

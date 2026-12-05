@@ -535,11 +535,24 @@ function M.armsThatBothReturnLeaveNoMerge()
         {"set", 1, k(5)},
         {"return", v(1)}
     }
-    -- `graph.regions` does not yet take a selection without a merge.
     local g = agrees(program, 1, {{-1}, {3}})
     test.eq(g.blocks[1].region.kind, "selection")
     test.eq(g.blocks[1].region.merge, 0, "no path reaches a merge")
     test.eq(#g.blocks, 3, "the entry and the two returning arms")
+    -- The region tree ends at the selection: each arm holds its returning
+    -- block, names merge 0, and nothing follows.
+    local r = tree(g)
+    test.eq(r.count, 3, "the body and the two arms")
+    test.eq(r.kinds[2], "then")
+    test.eq(r.kinds[3], "else")
+    for i = 2, 3 do
+        test.eq(r.parents[i], 1)
+        test.eq(r.heads[i], 1)
+        test.eq(r.merges[i], 0)
+        test.eq(r.blockRegion[r.entries[i]], i)
+        test.eq(g.blocks[r.entries[i]].term.kind, "return")
+    end
+    test.eq(r.blockRegion[1], 1)
 end
 
 function M.nestedSelectionsEndingAnArmShareTheEnclosingMerge()
