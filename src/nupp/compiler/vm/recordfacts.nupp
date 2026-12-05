@@ -8,7 +8,7 @@ local facts: any = setmetatable({}, {__mode = "k"})
 local function ensure(g: any): any
     local held = facts[g]
     if held == nil then
-        held = {constructions = {}, accesses = {}}
+        held = {constructions = {}, accesses = {}, origins = {}}
         facts[g] = held
     end
 
@@ -29,12 +29,12 @@ export function construction(
     sites[
         #sites + 1
     ] = {block = block, at = at, finish = finish, origin = origin, node = node, initializers = initializers}
-    held.accesses[block] = held.accesses[block] or {}
+    held.origins[origin] = true
 end
 
 export function access(g: any, block: any, at: integer, origin: any, name: string, write: boolean, valueType: any): nil
     local held = facts[g]
-    if held then
+    if held and held.origins[origin] then
         local fields = held.accesses[block] or {}
         fields[at] = {origin = origin, name = name, write = write, valueType = valueType}
         held.accesses[block] = fields
