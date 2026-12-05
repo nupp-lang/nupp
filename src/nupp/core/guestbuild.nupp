@@ -645,6 +645,7 @@ local RUNTIME = {
     "guestentry",
     "guestops",
     "guesthandlers",
+    "integerrecipe",
     "guestscope",
     "coretables",
     "guestloader",

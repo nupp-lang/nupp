@@ -6,6 +6,7 @@ local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 -- numeric loops, and the cleanup protocol of a function owning affine
 -- values.
 local graph = require("nupp.compiler.vm.graph")
+local graphcalls = require("nupp.compiler.vm.graphcalls")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local taggedvalues = require("nupp.compiler.vm.taggedvalues")
 local taggedcalls = require("nupp.compiler.vm.taggedcalls")
@@ -21,6 +22,7 @@ local numericType = taggedvalues.numericType
 local ordering = taggedvalues.ordering
 local pool = taggedvalues.pool
 local graphimage = require("nupp.compiler.vm.graphimage")
+local recipe = require("nupp.runtime.core.integerrecipe")
 local scalarType = taggedvalues.scalarType
 local typeKind = taggedvalues.typeKind
 
@@ -99,6 +101,159 @@ end
 
 local function integerConstant(ctx: any, node: any, text: string): integer
     return ctx.emit(node, "K", {pool(ctx, "int64", text)}, "tagged") as integer
+end
+
+local exactOperators: {
+    [string]: integer
+} = {
+    ["+"] = recipe.ADD as integer,
+    ["-"] = recipe.SUB as integer,
+    ["*"] = recipe.MUL as integer,
+    ["%"] = recipe.MOD as integer,
+    ["//"] = recipe.DIV as integer,
+    ["&"] = recipe.BAND as integer,
+    ["|"] = recipe.BOR as integer,
+    ["~"] = recipe.BXOR as integer,
+    ["<<"] = recipe.SHL as integer,
+    [">>"] = recipe.SHR as integer,
+    ["~>>"] = recipe.SAR as integer
+}
+local exactCalls: {
+    [string]: integer
+} = {["scalarcalls.u64andbits"] = recipe.BAND as integer, ["scalarcalls.u64sub"] = recipe.SUB as integer}
+
+local function exactWidth(node: any): boolean
+    local kind = typeKind(node.inferredType)
+    if kind == "int64" or kind == "uint64" then
+        return true
+    end
+    -- Private scalar entry points have a fixed word result even if the
+    -- declaration behind the checked library identity is unavailable here.
+    local known = node.kind == "call" and graphcalls.coreLibraryCall(node) or nil
+
+    return known ~= nil and exactCalls[known] ~= nil
+end
+
+local function exactOperator(node: any): (integer?, any, any)
+    if node.fixedArithmetic or not exactWidth(node) then
+        return nil, nil, nil
+    end
+    if node.kind == "call" then
+        local name = graphcalls.coreLibraryCall(node)
+        local code = name and exactCalls[name]
+        local args = node.args.exprs or {}
+        if code ~= nil and #args == 2 and exactWidth(args[1]) and exactWidth(args[2]) then
+            return code, args[1], args[2]
+        end
+        return nil, nil, nil
+    end
+    if node.kind ~= "binop" or not exactWidth(node.lhs) or not exactWidth(node.rhs) then
+        return nil, nil, nil
+    end
+    local operation = node.op.kind or node.op.text
+    if unsignedOperation(node, operation) == "division" then
+        return (operation == "%" and recipe.UMOD or recipe.UDIV) as integer, node.lhs, node.rhs
+    end
+
+    return exactOperators[operation], node.lhs, node.rhs
+end
+
+local function unparen(node: any): any
+    while node.kind == "paren" do
+        node = node.expr
+    end
+
+    return node
+end
+
+local function exactLeaf(ctx: any, node: any): boolean
+    if node.kind == "name" then
+        return node.token.definition ~= nil and ctx.bound(node.token.definition)
+    end
+    if node.kind ~= "number" and (node.kind ~= "unop" or node.operand.kind ~= "number") then
+        return false
+    end
+    -- A wide constant's load can allocate. Only inline literals and lexical
+    -- reads may be evaluated before the ordinary expression runs on failure.
+    local constant = catalog(ctx).byNode[node]
+    local number = constant ~= nil
+        and (constant.kind == "int64" or constant.kind == "uint64")
+        and tonumber(constant.text)
+        or nil
+
+    return number ~= nil and number >= -140737488355328 and number <= 140737488355327
+end
+
+local function exactPlan(ctx: any, node: any): ({any}?, integer?)
+    local outer, lhs, rhs = exactOperator(node)
+    if outer == nil then
+        return nil, nil
+    end
+    local left, right = unparen(lhs), unparen(rhs)
+    local inner, first, second = exactOperator(left)
+    local side = 0
+    local leaves: {any}
+    if inner ~= nil then
+        leaves = {unparen(first), unparen(second), right}
+    else
+        inner, first, second = exactOperator(right)
+        if inner == nil then
+            return nil, nil
+        end
+        side = recipe.RIGHT as integer
+        leaves = {left, unparen(first), unparen(second)}
+    end
+    for _, leaf in ipairs(leaves) do
+        if not exactLeaf(ctx, leaf) then
+            return nil, nil
+        end
+    end
+
+    return leaves, side | outer << (recipe.OP_SHIFT as integer) | inner
+end
+
+local function exactChain(
+    ctx: any,
+    node: any,
+    leaves: {any},
+    encoded: integer,
+    fallback: function(any): integer?
+): integer?
+    local values = ctx.operands(leaves, {"tagged", "tagged", "tagged"})
+    if values == nil then
+        return nil
+    end
+    local result = ctx.emit(
+        node,
+        "LibCall",
+        {
+            corelibrary.id("EXACT_INTEGER_CHAIN"),
+            integerConstant(ctx, node, tostring(encoded)),
+            values[1],
+            values[2],
+            values[3]
+        },
+        "tagged"
+    )
+    local held = ctx.hold(result)
+    -- Every integer, including zero, is truthy. Nil falls through to the
+    -- original graph before there can be any dynamic operator effect.
+    ctx.when(
+        node,
+        result,
+        function(c: any): nil
+            local value = fallback(c)
+            if value ~= nil then
+                c.write(held, value)
+            end
+        end,
+        nil,
+        true
+    )
+    result = ctx.readHeld(held)
+    ctx.release(held)
+
+    return result
 end
 
 local function floatConstant(ctx: any, node: any, value: number): integer
@@ -261,7 +416,7 @@ end
 -- Before v6 only float addition and less-than are admitted. v6 admits the
 -- dynamic numeric operators over checked integer, float or number operands;
 -- `a > b` evaluates both operands in order and then compares as `b < a`.
-export function binary(ctx: any, node: any, expected: string?, version: integer): integer?
+local function ordinaryBinary(ctx: any, node: any, expected: string?, version: integer): integer?
     local operation = node.op.kind or node.op.text
     need(expected == nil or expected == "tagged", "tagged result required")
     if version >= 8 then
@@ -353,6 +508,19 @@ export function binary(ctx: any, node: any, expected: string?, version: integer)
     end
 
     return ctx.emit(node, op, operands, "tagged")
+end
+
+export function binary(ctx: any, node: any, expected: string?, version: integer): integer?
+    if version >= 8 then
+        local leaves, encoded = exactPlan(ctx, node)
+        if leaves ~= nil and encoded ~= nil then
+            return exactChain(ctx, node, leaves, encoded, function(c: any): integer?
+                return ordinaryBinary(c, node, expected, version)
+            end)
+        end
+    end
+
+    return ordinaryBinary(ctx, node, expected, version)
 end
 
 local function booleanCondition(t: any): boolean
