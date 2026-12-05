@@ -842,7 +842,9 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
         for index, module in ipairs(original.modules) do
             keys[index] = module.name
         end
-        keptcatalog.remember(".", "fixture", 8, original, store, keys, pieces)
+        local prepared = keptcatalog.prepareRecord(original, store, keys, pieces)
+        test.eq(record, nil, "preparing a catalog does not publish it")
+        keptcatalog.publishRecord(".", "fixture", 8, prepared)
         assert(record and #record.modules == #original.modules, "kept record contains every module")
         test.eq(record.outside[bundledName].path, nil)
         test.eq(record.outside[bundledName].interface, bundled(bundledName))
