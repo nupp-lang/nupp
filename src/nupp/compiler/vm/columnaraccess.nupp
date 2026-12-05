@@ -107,11 +107,15 @@ export function call(node: any, described: any?): any
         if node.soaOperation == "allocate" then
             need(#arguments >= 2, "a columnar allocation names its element and count")
             exprs = {arguments[1], arguments[2], spec}
-            operation = {member = "allocate", operands = {arguments[1], arguments[2]}, layout = node.soaLayout}
+            local operands = {arguments[1], arguments[2]}
+            if arguments[4] ~= nil then
+                exprs[4], operands[3] = arguments[4], arguments[4]
+            end
+            operation = {member = "allocate", operands = operands, layout = node.soaLayout, specAt = 3}
         else
             need(#arguments >= 1, "a columnar layout names its element")
             exprs = {spec, arguments[1]}
-            operation = {member = "layout", operands = {arguments[1]}, layout = node.soaLayout, specFirst = true}
+            operation = {member = "layout", operands = {arguments[1]}, layout = node.soaLayout, specAt = 1}
         end
         made = {kind = "call", args = {kind = "args", exprs = exprs}, columnarCall = operation}
     end

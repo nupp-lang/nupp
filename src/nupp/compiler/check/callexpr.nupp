@@ -1903,6 +1903,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             end
         end
         local soaExport = node.kind == "call" and callee and callee.exactCallExport or nil
+        local soaMode = soaExport and node.argumentPack and T.packAt(node.argumentPack, 3) or nil
         if soaExport
             and (
                 soaExport.module == "nupp.array"
@@ -1915,13 +1916,14 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 or soaExport.member == "Array.layoutof"
                 or (
                     (soaExport.member == "alloc" or soaExport.member == "Array.alloc")
-                    and argExprs[3]
-                    and rawType(c.infer(argExprs[3])).tag == "literal"
-                    and (rawType(c.infer(argExprs[3])) as T.Literal).constant == "columnar"
+                    and soaMode
+                    and rawType(soaMode).tag == "literal"
+                    and (rawType(soaMode) as T.Literal).constant == "columnar"
                 )
             )
         then
-            local witness = argExprs[1] and rawType(c.infer(argExprs[1])) or nil
+            local witnessType = node.argumentPack and T.packAt(node.argumentPack, 1)
+            local witness = witnessType and rawType(witnessType) or nil
             local subject = witness and witness.tag == "ctype" and witness.of or nil
             if not subject then
                 c.diag("NUPP2403", argExprs[1] or node, "SoA storage needs a concrete ctype witness")

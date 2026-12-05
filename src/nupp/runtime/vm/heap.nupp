@@ -25,6 +25,7 @@ it depends on where the sweep stands (4.3).
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
+const sites = require("nupp.runtime.vm.allocationsites")
 const os = require("nupp.runtime.vm.os")
 const arena = require("nupp.runtime.vm.arena")
 const values = require("nupp.runtime.vm.values")
@@ -489,6 +490,7 @@ export struct AllocationMetrics
     rootVisits: uint64
     childVisits: uint64
     gcNanos: uint64
+    sites: sites.Sites*?
 end
 
 --- The heap: the allocator's state, the collector's, and the roots it walks.
@@ -1140,7 +1142,8 @@ export function allocationKind(borrows metrics: AllocationMetrics*, kind: uint64
             kind = 0ULL
         end
         local offset = native.sizeOf<AllocationMetrics>() + kind * native.sizeOf<AllocationKind>()
-        return borrowFrom(native.offset(metrics as voidptr, native.index(offset)) as AllocationKind*, metrics)
+        local address = native.address(metrics as voidptr)
+        return borrowFrom(native.pointer(address + offset) as AllocationKind*, metrics)
     end
 end
 
@@ -1379,6 +1382,20 @@ export function allocRaw(h: Heap*, kind: uint64, inlineBytes: uint64): Header*
         end
         local size = HEADER_BYTES + inlineBytes
         local class = classFor(h, size)
+        local kindAddress: uint64 = 0ULL
+        local siteAddress: uint64 = 0ULL
+        local rounded: uint64 = 0ULL
+        local metrics = h.allocationMetrics
+        if metrics ~= nil then
+            kindAddress = native.address(allocationKind(metrics, kind) as voidptr)
+            if class ~= CLASS_LARGE then
+                rounded = classAt(h, class).slotBytes
+            end
+            local profile = metrics.sites
+            if profile ~= nil then
+                siteAddress = sites.reserve(profile, kind)
+            end
+        end
         local header: uint64 = 0
         if class == CLASS_LARGE then
             header = allocLarge(h, size)
@@ -1399,12 +1416,20 @@ export function allocRaw(h: Heap*, kind: uint64, inlineBytes: uint64): Header*
         h.liveBytes = h.liveBytes + size
         h.debt = h.debt + size
         h.stats.allocated = h.stats.allocated + 1
-        local metrics = h.allocationMetrics
-        if metrics ~= nil then
-            local row = allocationKind(metrics, o.kind as uint64)
+        if kindAddress ~= 0ULL then
+            if class == CLASS_LARGE then
+                rounded = native.load64(native.pointer(header - LARGE_PREFIX), 8)
+            end
+            local row = native.pointer(kindAddress) as AllocationKind*
             row.objects = row.objects + 1ULL
             row.requestedBytes = row.requestedBytes + size
-            row.slotBytes = row.slotBytes + roundedSlotBytes(h, header, class)
+            row.slotBytes = row.slotBytes + rounded
+            if siteAddress ~= 0ULL then
+                local site = native.pointer(siteAddress) as sites.Site*
+                site.objects = site.objects + 1ULL
+                site.requested = site.requested + size
+                site.rounded = site.rounded + rounded
+            end
         end
         -- Young until two minor collections pass it (Decision 20).
         if listed then

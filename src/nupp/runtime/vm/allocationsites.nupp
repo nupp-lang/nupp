@@ -1,0 +1,204 @@
+module nupp.runtime.vm.allocationsites
+
+const native = require("nupp.runtime.vm.intrinsics")
+const os = require("nupp.runtime.vm.os")
+const arena = require("nupp.runtime.vm.arena")
+
+const INITIAL_SLOTS: uint64 = 1024ULL
+const MAXIMUM_SLOTS: uint64 = 1048576ULL
+-- The native entry's table of 256 handler addresses.
+const DISPATCH_BYTES: uint64 = 2048ULL
+
+-- Catalog rows and their byte strings are held until the guest closes.
+export struct Operation
+    record: uint64
+    catalogData: uint64
+    functionData: uint64
+    functionId: uint64
+    bodyId: uint64
+    pc: uint64
+    opcode: uint64
+end
+
+export struct Site
+    operation: Operation
+    kind: uint64
+    objects: uint64
+    requested: uint64
+    rounded: uint64
+end
+
+export struct Sites
+    current: Operation
+    rows: uint64
+    capacity: uint64
+    count: uint64
+    outside: Site
+    dropped: Site
+    sealed: boolean
+end
+
+-- The diagnostic entry keeps its original dispatch table just past the
+-- counters. The heap arena owns this storage and the guest closes the rows.
+export function open(borrows a: arena.Arena*): Sites*? borrows (a)
+    local bytes = native.sizeOf<Sites>() + DISPATCH_BYTES
+    local block = arena.alloc(a, bytes, native.alignmentOf<Sites>())
+    if block == nil then
+        return @unsafe borrowFrom(nil as Sites*?, a)
+    end
+    local address = @unsafe native.address(block as voidptr)
+
+    return @unsafe borrowFrom(native.pointer(address) as Sites*?, a)
+end
+
+export function dispatch(sites: Sites*): uint64
+    return native.address(sites as voidptr) + native.sizeOf<Sites>()
+end
+
+export function row(borrows sites: Sites*, index: uint64): Site* borrows (sites)
+    return @unsafe borrowFrom(native.pointer(sites.rows + index * native.sizeOf<Site>()) as Site*, sites)
+end
+
+export function current(borrows sites: Sites*): Operation* borrows (sites)
+    @unsafe do
+        local address = native.address(sites as voidptr)
+        local offset = native.word(native.fieldOffset<Sites>("current"))
+
+        return borrowFrom(native.pointer(address + offset) as Operation*, sites)
+    end
+end
+
+export function operation(borrows allocation: Site*): Operation* borrows (allocation)
+    @unsafe do
+        local address = native.address(allocation as voidptr)
+        local offset = native.word(native.fieldOffset<Site>("operation"))
+
+        return borrowFrom(native.pointer(address + offset) as Operation*, allocation)
+    end
+end
+
+local function copy(target: voidptr, source: voidptr, bytes: uint64): nil
+    local at: int64 = 0
+    while native.word(at) < bytes do
+        native.store64(target, at, native.load64(source, at))
+        at = at + 8
+    end
+end
+
+local function lookup(
+    rows: uint64,
+    capacity: uint64,
+    owner: uint64,
+    functionId: uint64,
+    pc: uint64,
+    kind: uint64
+): uint64
+    local hash = (owner >> 4ULL) ~ functionId ~ (pc * 0x9e3779b97f4a7c15ULL) ~ (kind * 0xbf58476d1ce4e5b9ULL)
+    local mask = capacity - 1ULL
+    local index = (hash ~ (hash >> 32ULL)) & mask
+    local match: uint64 = 0ULL
+    @unsafe do
+        while match == 0ULL do
+            local address = rows + index * native.sizeOf<Site>()
+            local found = native.pointer(address) as Site*
+            local site = operation(found)
+            if site.record == 0ULL
+                or site.record == owner and site.functionId == functionId and site.pc == pc and found.kind == kind
+            then
+                match = address
+            end
+            index = (index + 1ULL) & mask
+        end
+    end
+
+    return match
+end
+
+local function grow(sites: Sites*): boolean
+    local capacity = @unsafe native.chooseWord(sites.capacity == 0ULL, INITIAL_SLOTS, sites.capacity * 2ULL)
+    if capacity > MAXIMUM_SLOTS then
+        return false
+    end
+    local block = os.mapPages(capacity * native.sizeOf<Site>())
+    if block == nil then
+        return false
+    end
+    local fresh = native.address(block as voidptr)
+    @unsafe do
+        local index: uint64 = 0ULL
+        while index < sites.capacity do
+            local previous = row(sites, index)
+            local site = operation(previous)
+            if site.record ~= 0ULL then
+                local same = lookup(fresh, capacity, site.record, site.functionId, site.pc, previous.kind)
+                copy(native.pointer(same), previous as voidptr, native.sizeOf<Site>())
+            end
+            index = index + 1ULL
+        end
+        if sites.rows ~= 0ULL then
+            os.unmapPages(native.pointer(sites.rows), sites.capacity * native.sizeOf<Site>())
+        end
+        sites.rows = fresh
+        sites.capacity = capacity
+    end
+
+    return true
+end
+
+export function outside(borrows sites: Sites*): uint64
+    @unsafe do
+        local base = native.address(sites as voidptr)
+        local offset = native.word(native.fieldOffset<Sites>("outside"))
+
+        return native.load64(native.pointer(base + offset), native.fieldOffset<Site>("objects"))
+    end
+end
+
+export function dropped(borrows sites: Sites*): uint64
+    @unsafe do
+        local base = native.address(sites as voidptr)
+        local offset = native.word(native.fieldOffset<Sites>("dropped"))
+
+        return native.load64(native.pointer(base + offset), native.fieldOffset<Site>("objects"))
+    end
+end
+
+-- Resolves the counter before the heap acquires the object. Growing the
+-- ledger may call the host allocator, so the caller does only counter
+-- stores after acquiring its new object.
+export function reserve(sites: Sites*, kind: uint64): uint64
+    @unsafe do
+        local base = native.address(sites as voidptr)
+        local active = current(sites)
+        local owner = active.record
+        if owner == 0ULL then
+            return base + native.word(native.fieldOffset<Sites>("outside"))
+        end
+        if sites.count >= sites.capacity // 2ULL and not sites.sealed then
+            sites.sealed = not grow(sites)
+        end
+        local lost = base + native.word(native.fieldOffset<Sites>("dropped"))
+        if sites.capacity == 0ULL then
+            return lost
+        end
+        local address = lookup(sites.rows, sites.capacity, owner, active.functionId, active.pc, kind)
+        local found = native.pointer(address) as Site*
+        local site = operation(found)
+        if site.record == 0ULL then
+            if sites.sealed then
+                return lost
+            end
+            copy(site as voidptr, active as voidptr, native.sizeOf<Operation>())
+            found.kind = kind
+            sites.count = sites.count + 1ULL
+        end
+
+        return address
+    end
+end
+
+export function close(borrows sites: Sites*): nil
+    if sites.rows ~= 0ULL then
+        os.unmapPages(native.pointer(sites.rows), sites.capacity * native.sizeOf<Site>())
+    end
+end

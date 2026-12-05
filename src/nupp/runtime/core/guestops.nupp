@@ -18,6 +18,7 @@ const report = require("nupp.runtime.core.guestreport")
 const tables = require("nupp.runtime.core.coretables")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const reload = require("nupp.runtime.core.guestreload")
+const sites = require("nupp.runtime.vm.allocationsites")
 
 export const INVALID: uint64 = 4ULL
 export const RESOURCE: uint64 = 5ULL
@@ -46,6 +47,49 @@ export function state(ctx: voidptr): uint64
     return native.load64(ctx, context.STATE)
 end
 
+-- The tracing dispatch records the admitted operation before entering its
+-- handler. An empty PC ends attribution while entry or recovery code runs.
+export function allocationSite(ctx: voidptr, frame: voidptr, pc: voidptr): nil
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    if native.address(services) == 0ULL then
+        return
+    end
+    local address = native.load64(services, native.fieldOffset<guestscope.Services>("allocationSites"))
+    if address == 0ULL then
+        return
+    end
+    @unsafe do
+        local profile = native.pointer(address) as sites.Sites*
+        local operation = sites.current(profile)
+        local at = native.address(pc)
+        if at == 0ULL then
+            operation.record = 0ULL
+            return
+        end
+        local body = native.load64(frame, native.fieldOffset<frames.Frame>("bodyOwner"))
+        local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
+        local offset = at - code
+        local count = native.load64(frame, native.fieldOffset<frames.Frame>("instructionCount"))
+        if body == 0ULL or at < code or offset % INSTRUCTION_BYTES ~= 0ULL or offset // INSTRUCTION_BYTES >= count then
+            operation.record = 0ULL
+            return
+        end
+        local c = native.loadPointer(ctx, context.CATALOG)
+        if native.address(c) == 0ULL then
+            operation.record = 0ULL
+            return
+        end
+        local id = native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))
+        operation.record = body
+        operation.catalogData = native.load64(c, native.fieldOffset<catalog.Catalog>("data"))
+        operation.functionData = catalog.base(c, id)
+        operation.functionId = reload.identity(c, id)
+        operation.bodyId = id
+        operation.pc = offset // INSTRUCTION_BYTES
+        operation.opcode = native.word(native.load8(pc, 0))
+    end
+end
+
 export function fail(ctx: voidptr, frame: voidptr, pc: voidptr, status: uint64): nil
     if native.load64(ctx, context.STATUS) == 0ULL then
         native.store64(ctx, context.STATUS, status)
@@ -60,6 +104,7 @@ export function fail(ctx: voidptr, frame: voidptr, pc: voidptr, status: uint64):
         -- A limit the core reached ends the program with no Lua error to
         -- report it, so it is named where it was reached.
         if status == RESOURCE then
+            allocationSite(ctx, frame, pc)
             report.resource(ctx, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")), index)
         end
     end

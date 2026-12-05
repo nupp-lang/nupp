@@ -56,28 +56,61 @@ function M.copyelements(destination, source, count)
     physical.copy(destination, source, count * width)
 end
 
-function M.packed(element, count)
+local function packedSize(element, count)
     countOf(count)
     local width = physical.sizeOf(element)
     assert(width > 0 and count <= MAX_EXACT_INTEGER / width, "nupp: array byte size is too large")
+    return width * count
+end
+
+function M.packedExtent(element, count)
+    return packedSize(element, count), element.alignment
+end
+
+function M.packedPointer(element, bytes)
+    return physical.castElements(element, bytes)
+end
+
+function M.packed(element, count)
+    packedSize(element, count)
     local pointer = physical.allocateArray(element, count)
 
     return {pointer = pointer, owner = pointer, count = count}
+end
+
+local function columnTypes(element)
+    local types = {}
+    for _, field in ipairs(element.fields or {}) do
+        types[field.name] = field.type
+    end
+
+    return types
+end
+
+local function columnType(types, field)
+    local descriptor = assert(types[field.name], "nupp: array column has no managed storage type")
+    assert(physical.sizeOf(descriptor) == field.elementsize, "nupp: array column storage width differs")
+    return descriptor
+end
+
+function M.columnPointers(element, instance, base)
+    local types = columnTypes(element)
+    local columns = {}
+    for ordinal, segment in ipairs(instance.segments) do
+        columns[ordinal] = M.packedPointer(columnType(types, segment.field), base + segment.offset)
+    end
+
+    return columns
 end
 
 function M.columns(element, count, layout)
     countOf(count)
     -- Validate the same reflected layout without depending on native addresses.
     layout:forcount(count)
-    local types = {}
-    for _, field in ipairs(element.fields or {}) do
-        types[field.name] = field.type
-    end
+    local types = columnTypes(element)
     local columns = {}
     for ordinal, field in ipairs(layout.fields) do
-        local descriptor = assert(types[field.name], "nupp: array column has no managed storage type")
-        assert(physical.sizeOf(descriptor) == field.elementsize, "nupp: array column storage width differs")
-        columns[ordinal] = physical.allocateArray(descriptor, count)
+        columns[ordinal] = physical.allocateArray(columnType(types, field), count)
     end
 
     return {owner = columns, count = count, element = element, layout = layout, columns = columns}

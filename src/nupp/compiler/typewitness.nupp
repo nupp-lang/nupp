@@ -204,7 +204,8 @@ export function collect(root: any, exports: any?, options: any?): any
                 identity(node.carrayElem)
             end
             if node.soaOperation and node.soaLayout and node.args then
-                identity(node.args.exprs[1])
+                local arguments = node.args.loweredArgs
+                identity(arguments and arguments[1] and arguments[1].expr or node.args.exprs[1])
             end
         end
         local inner = depth
