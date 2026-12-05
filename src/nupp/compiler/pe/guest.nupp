@@ -1,0 +1,211 @@
+--[[
+The tagged representation the partial evaluator emits heap objects in: the
+guest graph of a checked program's function owner, the graph `functiongraph`
+builds through the tagged profile for the same owner. Records, tables, field
+access and calls live there, where every value is a tagged word.
+
+The semantics rules still decide what computes and what is emitted. What an
+emitted construct becomes is the tagged profile's: this module runs the
+profile's own lowering of that construct in a context whose operands are the
+evaluator's values and whose blocks are the builder's, so a construction,
+field access or call emits exactly the operations, constants, record facts and
+call contracts `functiongraph` would. An operand the rules have evaluated is
+prepared for the lowering; any other is evaluated when the lowering asks for
+it, in the order it asks, through the core expression the checked node became.
+
+The allocation-elimination graph passes run on the result in the profile's
+finish, as on `functiongraph`'s output (allocation elimination, Decision 3).
+]]
+module nupp.compiler.pe.guest
+
+local builder = require("nupp.compiler.pe.builder")
+local taggedcalls = require("nupp.compiler.vm.taggedcalls")
+local taggedprofile = require("nupp.compiler.vm.taggedprofile")
+
+-- The checked-source graph version the evaluator emits.
+export const VERSION = 8
+
+local cached: any = {}
+
+--- The tagged profile of `VERSION`, made once, with its allocation-elimination
+--- passes unless `keepRecords` asks for every record's storage.
+export function profile(keepRecords: boolean?): any
+    local key = keepRecords == true and "kept" or "eliminated"
+    local made = cached[key]
+    if made == nil then
+        made = taggedprofile.forVersion(VERSION, not keepRecords)
+        cached[key] = made
+    end
+
+    return made
+end
+
+local function refuse(what: string): any
+    error("evaluate: unsupported " .. what, 0)
+end
+
+--- The context the tagged profile lowers in, for owner `owner` of catalog `p`.
+--- `operand(node)` answers the graph value of checked node `node`, and the
+--- builder `ev.b` holds the blocks.
+export function context(ev: any, p: any, owner: any, operand: any): any
+    local b = ev.b
+    local ctx: any = {g = ev.g, fn = owner, options = {program = p}, captures = {}, hasRecordConstruction = false}
+    ctx.position = function(node: any): integer
+        return b.pos
+    end
+    ctx.emit = function(node: any, op: string, args: any, kind: string?): integer?
+        return builder.emit(b, op, args)
+    end
+    ctx.hold = function(value: integer): any
+        return {value}
+    end
+    ctx.readHeld = function(handle: any): integer
+        return handle[1]
+    end
+    ctx.release = function(handle: any): nil
+    end
+    ctx.expression = function(node: any, kind: string?): integer
+        return operand(node)
+    end
+    ctx.operands = function(nodes: {any}, kinds: {string}?): {integer}
+        local out: {integer} = {}
+        for i, node in ipairs(nodes) do
+            out[i] = operand(node)
+        end
+
+        return out
+    end
+    ctx.bind = function(key: any, value: integer): nil
+        ctx.captures[key] = value
+    end
+    ctx.bound = function(key: any): boolean
+        return ctx.captures[key] ~= nil
+    end
+    ctx.invoke = function(
+        node: any,
+        callee: integer,
+        args: any,
+        contract: any,
+        keepResult: boolean,
+        spread: integer?,
+        open: boolean?
+    ): integer?
+        local term = {
+            kind = "invoke",
+            callee = callee,
+            args = args,
+            contract = contract,
+            spread = spread,
+            open = open == true or nil
+        }
+        local results = builder.invoke(b, term, keepResult and 1 or 0, "v")
+
+        return results[1]
+    end
+    ctx.invokeMany = function(
+        node: any,
+        callee: integer,
+        args: any,
+        contract: any,
+        count: integer,
+        spread: integer?
+    ): {integer}
+        local term = {kind = "invoke", callee = callee, args = args, contract = contract, spread = spread}
+
+        return builder.invoke(b, term, count, "v")
+    end
+    -- A call's composition target, as `functiongraph` resolves it.
+    ctx.callee = function(call: any): any
+        if call.kind ~= "call" then
+            return nil
+        end
+        local chosen = profile()
+        if chosen.resolveCallee then
+            local handled, target = chosen.resolveCallee(ctx, call)
+            if handled then
+                return target
+            end
+        end
+        if call.obj.kind ~= "name" then
+            return refuse("qualified or indirect callee")
+        end
+        local definition = call.obj.token.definition
+        local target = definition and p.functionsByDefinition[definition]
+        if target and definition.reassigned then
+            return nil
+        end
+
+        return target
+    end
+    for _, name in ipairs({"takeArgument", "varargPack", "when", "write", "trackTemporary", "afterCall"}) do
+        ctx[name] = function(...: any): any
+            return refuse("tagged lowering through " .. name)
+        end
+    end
+
+    return setmetatable(ctx, {
+        __index = function(_: any, key: any): any
+            if key == "block" then
+                local at = builder.block(b)
+                return at and ev.g.blocks[at]
+            end
+
+            return nil
+        end,
+        __newindex = function(_: any, key: any, value: any): nil
+            if key == "block" then
+                refuse("a lowering that ends the block itself")
+            end
+            rawset(ctx, key, value)
+        end
+    })
+end
+
+--- A known scalar as the tagged constant the profile would make of it.
+export function constant(ctx: any, value: any): integer
+    if type(value) == "table" or type(value) == "function" then
+        return refuse("a known " .. type(value) .. " as a guest value")
+    end
+
+    return taggedcalls.defaultConstant(ctx, nil, value)
+end
+
+--- Lowers checked `node` through the profile's `hook`, with the graph values
+--- `prepared` holds for some of its operands.
+export function lower(ev: any, hook: string, node: any, prepared: any?, ...: any): any
+    local held = ev.prepared
+    for at, value in pairs(prepared or {}) do
+        held[at] = value
+    end
+    local chosen = profile(ev.options.keepRecords)
+    local result = chosen[hook](ev.ctx, node, ...)
+    for at in pairs(prepared or {}) do
+        held[at] = nil
+    end
+
+    return result
+end
+
+--- A return of `values` from the function, as the profile's return does.
+export function ret(ev: any, values: {integer}): nil
+    local b = ev.b
+    if #values == 0 then
+        local none = builder.emit(b, "Nil", {})
+        if taggedcalls.emptyreturn(ev.ctx.fn.signature, true) then
+            builder.finishBlock(b, {kind = "return", value = none, values = {}})
+            return
+        end
+        builder.finishBlock(b, {kind = "return", value = none})
+        return
+    end
+    builder.finishBlock(b, {kind = "return", value = values[1], values = values})
+end
+
+--- A new tagged graph for function owner `owner` of catalog `p`, with its
+--- parameters and no blocks.
+export function start(p: any, owner: any): any
+    local g = profile().initialize(owner, {program = p})
+    g.source = {path = owner.scope.path, module = owner.scope.name, name = owner.name}
+
+    return g
+end

@@ -295,6 +295,8 @@
     {"id": "guest:ownerreinit:spill", "status": "pass", "source": "7220bccbd98c3c7bcf0f1793a65ecac3e838056e63e4dc1ab9d23983d9501ded"},
     {"id": "guest:ownmanage:normal", "status": "pass", "source": "accbe6213858fc1d2e261324e57cd84578e3e7d7fcb742de3ea3d9c3723bcd44"},
     {"id": "guest:ownmanage:spill", "status": "pass", "source": "accbe6213858fc1d2e261324e57cd84578e3e7d7fcb742de3ea3d9c3723bcd44"},
+    {"id": "guest:peRecords:normal", "status": "pass", "source": "ed44dbdfdaaa78e25b8bfe18713f6ae0cc89840a39fa4e7b08db2e5be30a13fa"},
+    {"id": "guest:peRecords:spill", "status": "pass", "source": "ed44dbdfdaaa78e25b8bfe18713f6ae0cc89840a39fa4e7b08db2e5be30a13fa"},
     {"id": "guest:pipereadmemory:normal", "status": "pass", "source": "44b02d04dc65480b2bbdc83ae503742c03b2323c19508d4a10270dc5671349f1"},
     {"id": "guest:pipereadmemory:spill", "status": "pass", "source": "44b02d04dc65480b2bbdc83ae503742c03b2323c19508d4a10270dc5671349f1"},
     {"id": "guest:plaincodec:normal", "status": "pass", "source": "aebd446edac0e6d06b696cd63f05863b91407e92e5e9930a44b90cb6b2490832"},

@@ -171,6 +171,8 @@ local CASES = {
     {"stringsLibrary", 0x7FFF0000547F9CA7},
     {"callsGeneric", 0x7FFF00000C2F4BF7},
     {"recordsMethods", 0x7FFF000AFDC52FB5},
+    -- Records and tables the partial evaluator built (perecordstest).
+    {"peRecords", 0x7FFF0000000FEF2D},
     {"callsProtected", 0x7FFF00001E76EFC7},
     {"protectedpacks", 0x7FFF000000000001},
     {"compoundfloat", 0x402F000000000000},
@@ -532,6 +534,7 @@ end
 -- records and strings, at seconds a run there, run so in normal mode alone.
 local STRESS = {
     weakwrappers = true,
+    peRecords = true,
     ownedcallables = true,
     scalartypeof = true,
     optionalmethodcleanups = true,
