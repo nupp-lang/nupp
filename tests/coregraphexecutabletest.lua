@@ -259,6 +259,125 @@ return compute(0), compute(1), compute(4)
     test.eq(afterCode, beforeCode)
 end
 
+local function allocates(block)
+    for _, op in ipairs(block.op) do
+        if op == "NewTable" then
+            return true
+        end
+    end
+
+    return false
+end
+
+local function canAllocate(body, id, visited)
+    if visited[id] then
+        return false
+    end
+    visited[id] = true
+    local block = body.blocks[id]
+    if allocates(block) then
+        return true
+    end
+    for _, edge in ipairs(block.term.edges) do
+        if canAllocate(body, edge.target, visited) then
+            return true
+        end
+    end
+
+    return false
+end
+
+local function checkConditionalRecord(source)
+    local baseline, before = recordBody(source, false)
+    local candidate, after = recordBody(source)
+    test.eq(emittedRecords(baseline), 1)
+    test.eq(emittedRecords(candidate), 1)
+    test.eq(allocates(before.blocks[1]), true)
+    test.eq(allocates(after.blocks[1]), false)
+    local branch = after.blocks[1].term
+    test.eq(branch.kind, "branch")
+    test.eq(canAllocate(after, branch.edges[1].target, {}), true)
+    test.eq(canAllocate(after, branch.edges[2].target, {}), false)
+end
+
+function M.localRecordScalarsMaterializeOnlyWhenReturningAliases()
+    checkConditionalRecord(
+        plainPair
+        .. [[
+local function compute(escape: boolean, value: integer): (integer, any, any)
+    local p = Pair(left = value, right = 3)
+    local alias = p
+    if escape then
+        return alias.right, p, alias
+    end
+    return p.left, nil, nil
+end
+return compute(true, 2)
+]]
+    )
+end
+
+function M.localRecordScalarsMaterializeOnlyWhenPassingAliasesToACallback()
+    checkConditionalRecord(
+        plainPair
+        .. [[
+local function compute(escape: boolean, callback: function(any, any): integer): integer
+    local p = Pair(left = 2, right = 3)
+    local alias = p
+    if escape then
+        return callback(p, alias)
+    end
+    return alias.right
+end
+return compute(true, function(a: any, b: any): integer
+    if a == b then
+        return a.left
+    end
+    return -1
+end)
+]]
+    )
+end
+
+function M.localRecordScalarsMaterializeOnlyWhenPublishingAliases()
+    checkConditionalRecord(
+        plainPair
+        .. [[
+local function compute(escape: boolean, sink: {Pair}): integer
+    local p = Pair(left = 2, right = 3)
+    local alias = p
+    if escape then
+        sink[1] = p
+        sink[2] = alias
+        alias.left = 4
+        return p.left
+    end
+    return p.right
+end
+return compute(true, {})
+]]
+    )
+end
+
+function M.localRecordScalarsRefuseIdentityObservationBeforeMaterialization()
+    local source = plainPair
+        .. [[
+local function compute(escape: boolean, other: any): (boolean, any)
+    local p = Pair(left = 2, right = 3)
+    if escape then
+        return p == other, p
+    end
+    return false, nil
+end
+return compute(true, nil)
+]]
+    local before, beforeCode = emittedRecords(recordBody(source, false))
+    local after, afterCode = emittedRecords(recordBody(source))
+    test.eq(before, 1)
+    test.eq(after, 1)
+    test.eq(afterCode, beforeCode)
+end
+
 function M.localRecordAdmissionTracksAliasesAndEndsAtTheLastUse()
     local plans = recordDecisions(
         plainPair
