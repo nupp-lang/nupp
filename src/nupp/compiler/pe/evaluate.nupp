@@ -161,7 +161,18 @@ local function survey(m: Module): any
     end
     local changed = true
 
-    local function mark(n: integer): nil
+    -- A declared variable the checker typed as never nil stays so when what
+    -- flows into it is another variable or an operation: `write` keeps only
+    -- the value of an optional written to it. A call's results still follow
+    -- the flow, since a generic `for` binds its names to the iterator's and
+    -- tests them for nil, and so do temporaries, which carry their origin's
+    -- type.
+    local function mark(n: integer, value: any): nil
+        local v = m.vars[n]
+        local call = value == nil or value.kind == "call" or value.kind == "prim"
+        if not call and v.definition ~= nil and v.type ~= nil and not nullableType(v.type) then
+            return
+        end
         if not nullable[n] then
             nullable[n] = true
             changed = true
@@ -176,12 +187,12 @@ local function survey(m: Module): any
                 for i, n in ipairs(s.vars) do
                     local value = s.values[i]
                     if value == nil or mayBeNil(value) then
-                        mark(n)
+                        mark(n, value)
                     end
                 end
             elseif kind == "set" then
                 if mayBeNil(s.value) then
-                    mark(s.var)
+                    mark(s.var, s.value)
                 end
             elseif kind == "if" then
                 visit(s.yes)
@@ -1491,6 +1502,15 @@ local function loop(ev: any, s: any): nil
     local b = ev.b
     if policy.working(ev.spend) and static(ev, s) and runStatic(ev, s) then
         return
+    end
+    -- A loop whose test leaves before the first iteration runs nothing; its
+    -- step must not be evaluated on the values it never reaches.
+    local first = leadingTest(ev, s)
+    if first ~= nil and decidedNow(ev, first.node.test) then
+        local c = truth(ev, first.node, eval(ev, first.node.test))
+        if c.value ~= first.stay then
+            return
+        end
     end
     local unrolled, exit = unroll(ev, s)
     if unrolled then
