@@ -1,15 +1,13 @@
 module nupp.runtime.vm.allocationsites
 
 const native = require("nupp.runtime.vm.intrinsics")
+const os = require("nupp.runtime.vm.os")
 const arena = require("nupp.runtime.vm.arena")
 
 const INITIAL_SLOTS: uint64 = 1024ULL
 const MAXIMUM_SLOTS: uint64 = 1048576ULL
 -- The native entry's table of 256 handler addresses.
 const DISPATCH_BYTES: uint64 = 2048ULL
-
-cdef function calloc(count: uint64, size: uint64): voidptr
-cdef function free(borrows block: voidptr)
 
 -- Catalog rows and their byte strings are held until the guest closes.
 export struct Operation
@@ -121,11 +119,11 @@ local function grow(sites: Sites*): boolean
     if capacity > MAXIMUM_SLOTS then
         return false
     end
-    local block = calloc(capacity, native.sizeOf<Site>())
-    local fresh = native.address(block)
-    if fresh == 0ULL then
+    local block = os.mapPages(capacity * native.sizeOf<Site>())
+    if block == nil then
         return false
     end
+    local fresh = native.address(block as voidptr)
     @unsafe do
         local index: uint64 = 0ULL
         while index < sites.capacity do
@@ -138,7 +136,7 @@ local function grow(sites: Sites*): boolean
             index = index + 1ULL
         end
         if sites.rows ~= 0ULL then
-            free(native.pointer(sites.rows))
+            os.unmapPages(native.pointer(sites.rows), sites.capacity * native.sizeOf<Site>())
         end
         sites.rows = fresh
         sites.capacity = capacity
@@ -201,6 +199,6 @@ end
 
 export function close(borrows sites: Sites*): nil
     if sites.rows ~= 0ULL then
-        free(native.pointer(sites.rows))
+        os.unmapPages(native.pointer(sites.rows), sites.capacity * native.sizeOf<Site>())
     end
 end
