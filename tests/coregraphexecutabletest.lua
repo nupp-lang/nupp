@@ -124,6 +124,47 @@ return compute(2, "right")
     test.eq(afterCode, beforeCode)
 end
 
+function M.localRecordScalarsCarryFieldUpdatesAcrossBranchJoins()
+    local source = plainPair
+        .. [[
+local function compute(choice: boolean, a: integer, b: integer): integer
+    local p = Pair(left = a, right = b)
+    local alias = p
+    local before = alias.left
+    if choice then
+        alias.left = b
+    else
+        p.right = a
+    end
+    return before * 100 + p.left * 10 + alias.right
+end
+return compute(true, 2, 3), compute(false, 2, 3)
+]]
+    test.eq(emittedRecords(recordBody(source, false)), 1)
+    test.eq(emittedRecords(recordBody(source)), 0)
+end
+
+function M.localRecordScalarsKeepSeparateIdentitiesAtABranchJoin()
+    local source = plainPair
+        .. [[
+local function compute(choice: boolean, a: integer, b: integer): integer
+    local first = Pair(left = a, right = b)
+    local second = Pair(left = b, right = a)
+    local selected = first
+    if choice then
+        selected = second
+    end
+    return selected.left
+end
+return compute(true, 2, 3), compute(false, 2, 3)
+]]
+    local before, beforeCode = emittedRecords(recordBody(source, false))
+    local after, afterCode = emittedRecords(recordBody(source))
+    test.eq(before, 2)
+    test.eq(after, 2)
+    test.eq(afterCode, beforeCode)
+end
+
 function M.localRecordAdmissionTracksAliasesAndEndsAtTheLastUse()
     local plans = recordDecisions(
         plainPair
@@ -197,19 +238,6 @@ local function pending(): integer
     return p.left
 end
 return pending
-]]
-        },
-        {
-            "unsupported join",
-            [[
-local function run(choice: boolean): integer
-    local p = Pair(left = 2, right = 3)
-    if choice then
-        p.left = 4
-    end
-    return p.left
-end
-return run(true)
 ]]
         },
         {
@@ -628,26 +656,29 @@ end
 -- Values a loop carries are one variable across its edges: each keeps one
 -- slot, so the back edge copies nothing (assignSlots' classes).
 function M.loopCarriedValuesKeepTheirSlots()
-    local source = table.concat({
-        "local function scan(text: string, n: integer): number",
-        "    local a: number, b: number, c: number, d: number = 0, 0, 0, 0",
-        "    local i = 1",
-        "    while i <= n do",
-        "        local ch = string.byte(text, i)",
-        "        if ch == 32 then",
-        "            a = a + 1",
-        "        elseif ch == 10 then",
-        "            b = b + 1",
-        "        else",
-        "            c = c + ch",
-        "        end",
-        "        d = d + 1",
-        "        i = i + 1",
-        "    end",
-        "    return a + b + c + d",
-        "end",
-        "return scan(\"hello world\\n\", 12)"
-    }, "\n")
+    local source = table.concat(
+        {
+            "local function scan(text: string, n: integer): number",
+            "    local a: number, b: number, c: number, d: number = 0, 0, 0, 0",
+            "    local i = 1",
+            "    while i <= n do",
+            "        local ch = string.byte(text, i)",
+            "        if ch == 32 then",
+            "            a = a + 1",
+            "        elseif ch == 10 then",
+            "            b = b + 1",
+            "        else",
+            "            c = c + ch",
+            "        end",
+            "        d = d + 1",
+            "        i = i + 1",
+            "    end",
+            "    return a + b + c + d",
+            "end",
+            "return scan(\"hello world\\n\", 12)"
+        },
+        "\n"
+    )
     local parsed = parser.parse(source, "=core_executable.nupp")
     test.eq(#parsed.errors, 0)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
@@ -656,12 +687,10 @@ function M.loopCarriedValuesKeepTheirSlots()
         strict = false,
         lints = {["unused-binding"] = "off"}
     })
-    local p = program.describe({{
-        name = "core_executable",
-        path = "=core_executable.nupp",
-        parsed = parsed,
-        diagnostics = diagnostics
-    }}, "core_executable")
+    local p = program.describe(
+        {{name = "core_executable", path = "=core_executable.nupp", parsed = parsed, diagnostics = diagnostics}},
+        "core_executable"
+    )
     local output = executable.fromChecked(program.compile(p, tagged.forVersion(8)), 8)
     executable.validate(output)
     for _, fn in ipairs(output.functions) do

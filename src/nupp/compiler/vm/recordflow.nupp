@@ -1,0 +1,235 @@
+module nupp.compiler.vm.recordflow
+
+local signatures = require("nupp.compiler.vm.graphsignatures")
+local library = require("nupp.compiler.vm.corelibrary")
+
+const ATTACH_CLASS = library.id("SETMETATABLE")
+-- Reserve room for the executable's call window and copy scratch even if
+-- every surviving value needs its own physical slot.
+const VALUE_BUDGET = 128
+
+local function staticEdges(term: any): boolean
+    return term.kind == "jump" or term.kind == "branch"
+end
+
+local function aliasesOf(g: any, plan: any): any
+    local forwards: {[integer]: {integer}} = {}
+
+    local function forward(src: integer, dst: integer): nil
+        local targets = forwards[src] or {}
+        targets[#targets + 1] = dst
+        forwards[src] = targets
+    end
+
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "Move" then
+                forward(block.args[at][1], block.dst[at])
+            end
+        end
+        if staticEdges(block.term) then
+            for _, edge in ipairs(block.term.edges) do
+                local params = g.blocks[edge.target].params
+                for i, arg in ipairs(edge.args) do
+                    forward(arg, params[i])
+                end
+            end
+        end
+    end
+    local site = plan.site
+    forward(plan.definition, site.block.dst[site.finish])
+
+    local aliases: {[integer]: boolean} = {[plan.definition] = true}
+    local work: {integer} = {plan.definition}
+    local cursor: integer = 1
+    local empty: {integer} = {}
+    while cursor <= #work do
+        for _, dst in ipairs(forwards[work[cursor]] or empty) do
+            if not aliases[dst] then
+                aliases[dst] = true
+                work[#work + 1] = dst
+            end
+        end
+        cursor = (cursor + 1) as integer
+    end
+
+    return aliases
+end
+
+local function hasAlias(values: any, aliases: any): boolean
+    if values == nil then
+        return false
+    end
+    for _, value in ipairs(values) do
+        if aliases[value] then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- A potential alias from any predecessor is enough to propagate the
+-- identity. It may only be used if every predecessor supplies that identity.
+local function transport(g: any, start: any, aliases: any): (any, integer)
+    local blocks = {}
+    local count: integer = 0
+    blocks[start.id] = {block = start, outgoing = {}, predecessors = 0}
+    for _, b in ipairs(g.blocks) do
+        if hasAlias(b.params, aliases) then
+            if blocks[b.id] or b.id == 1 then
+                return nil, 0
+            end
+            blocks[b.id] = {block = b, outgoing = {}, predecessors = 0}
+            count = (count + 1) as integer
+        end
+    end
+    for _, b in ipairs(g.blocks) do
+        local term = b.term
+        if aliases[term.value]
+            or aliases[term.spread]
+            or aliases[term.callee]
+            or hasAlias(term.args, aliases)
+            or hasAlias(term.values, aliases)
+        then
+            return nil, 0
+        end
+        for _, edge in ipairs(term.edges) do
+            local target = blocks[edge.target]
+            if target and target.block ~= start then
+                local origin = blocks[b.id]
+                if not origin or not staticEdges(term) then
+                    return nil, 0
+                end
+                for i, param in ipairs(target.block.params) do
+                    if (aliases[param] == true) ~= (aliases[edge.args[i]] == true) then
+                        return nil, 0
+                    end
+                end
+                origin.outgoing[#origin.outgoing + 1] = edge
+                target.predecessors += 1
+            elseif hasAlias(edge.args, aliases) then
+                return nil, 0
+            end
+        end
+    end
+
+    return blocks, count
+end
+
+local function acyclic(blocks: any, start: integer, count: integer): boolean
+    local work = {start}
+    local cursor: integer = 1
+    while cursor <= #work do
+        for _, edge in ipairs(blocks[work[cursor]].outgoing) do
+            local target = blocks[edge.target]
+            target.predecessors -= 1
+            if target.predecessors == 0 then
+                work[#work + 1] = edge.target
+            end
+        end
+        cursor = (cursor + 1) as integer
+    end
+
+    return #work == count + 1
+end
+
+local function proveBlock(
+    entry: any,
+    plan: any,
+    aliases: any,
+    accesses: any,
+    transparent: function(any, integer): boolean,
+    scalar: function(any): boolean
+): boolean
+    local b, site = entry.block, plan.site
+    local first = b == site.block and site.finish + 1 or 1
+    local last = #entry.outgoing > 0 and #b.op or 0
+    local uses, moves, fields = {}, {}, {}
+    for at = first, #b.op do
+        local op, args = b.op[at], b.args[at]
+        local signature = signatures.parsed[op]
+        for index, value in ipairs(args) do
+            local class = signatures.operandClass(signature, index)
+            if (signatures.classes[class] ~= nil or class == "a") and aliases[value] then
+                if op == "Move" then
+                    moves[#moves + 1] = at
+                else
+                    local field = accesses[at]
+                    if index ~= 1
+                        or (op ~= "GetIdx" and op ~= "SetIdx")
+                        or field == nil
+                        or field.origin ~= site.origin
+                        or field.write ~= (op == "SetIdx")
+                        or not scalar(field.valueType)
+                    then
+                        return false
+                    end
+                    fields[#fields + 1] = {at = at, name = field.name, write = field.write}
+                end
+                uses[at] = true
+                last = math.max(last, at) as integer
+            end
+        end
+    end
+    for at = first, last do
+        if not uses[at] and not transparent(b, at as integer) then
+            return false
+        end
+    end
+    entry.fields, entry.moves = fields, moves
+
+    return true
+end
+
+-- The one allocation is the only source of the tracked identity.
+-- This pass admits static transport and acyclic joins of that identity.
+export function prove(
+    g: any,
+    plan: any,
+    accesses: any,
+    transparent: function(any, integer): boolean,
+    scalar: function(any): boolean
+): any
+    if #g.types > VALUE_BUDGET then
+        return nil
+    end
+    local b, site = plan.site.block, plan.site
+    if b.op[site.finish] ~= "LibCall"
+        or b.args[site.finish][1] ~= ATTACH_CLASS
+        or b.args[site.finish][2] ~= plan.definition
+    then
+        return nil
+    end
+    local aliases = aliasesOf(g, plan)
+    for _, certificate in ipairs(g.certificates) do
+        if aliases[certificate.guard] or aliases[certificate.cursor] or aliases[certificate.span] then
+            return nil
+        end
+    end
+    if g.map and (aliases[g.map.index] or aliases[g.map.count]) then
+        return nil
+    end
+    local blocks, count = transport(g, b, aliases)
+    if not blocks or #g.types + count * #site.initializers > VALUE_BUDGET or not acyclic(blocks, b.id, count) then
+        return nil
+    end
+    local empty = {}
+    for _, block in ipairs(g.blocks) do
+        -- A large operand or return window may need more than the reserve.
+        if #(block.term.values or empty) > 100 or #(block.term.results or empty) > 100 then
+            return nil
+        end
+        for _, args in ipairs(block.args) do
+            if #args > 100 then
+                return nil
+            end
+        end
+        local entry = blocks[block.id]
+        if entry and not proveBlock(entry, plan, aliases, accesses[block] or empty, transparent, scalar) then
+            return nil
+        end
+    end
+
+    return blocks
+end
