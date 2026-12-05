@@ -158,7 +158,7 @@ export const result = swapped(2) + withLiveAlias(2)
 
     local function tables(name)
         local owner = program.select(catalog, moduleName, name)
-        local graph = program.functionGraph(catalog, owner, tagged.forVersion(8))
+        local graph = program.functionGraph(catalog, owner, tagged.forVersion(8, false))
         local allocations = 0
         for _, decision in ipairs(localrecord.decisions(graph)) do
             local site = assert(decision.site, decision.reason)
