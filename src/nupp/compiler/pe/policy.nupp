@@ -259,7 +259,12 @@ export function size(body: {any}): integer
             count = count + 1
         end
         for key, child in pairs(node) do
-            if type(child) == "table" and key ~= "type" and key ~= "effects" and key ~= "definition" then
+            if type(child) == "table"
+                and key ~= "type"
+                and key ~= "effects"
+                and key ~= "definition"
+                and key ~= "node"
+            then
                 visit(child)
             end
         end

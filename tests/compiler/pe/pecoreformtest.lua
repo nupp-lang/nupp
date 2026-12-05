@@ -125,8 +125,9 @@ local function walk(node, visit)
     if node.kind then
         visit(node)
     end
+    -- A checked node rides along as a type does; it is not a construct.
     for key, child in pairs(node) do
-        if key ~= "type" and key ~= "effects" and key ~= "signature" then
+        if key ~= "type" and key ~= "effects" and key ~= "signature" and key ~= "node" then
             walk(child, visit)
         end
     end
