@@ -626,6 +626,7 @@ compiler/comptime/derive/providers/internal
 compiler/comptime/derive/providers/public
 compiler/comptime/derive/runtime
 compiler/lua
+compiler/pe
 compiler/project
 compiler/project/contracts/compilation
 compiler/project/contracts/check
