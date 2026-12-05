@@ -1435,9 +1435,33 @@ local function scalarResults(results: any): boolean
     return true
 end
 
--- The call `e`, computed when its callee is a function of the module and
--- every argument is known, and otherwise lowered as the profile lowers it,
--- for its value or, with `statement`, for its effect.
+-- The checker's effect facts a function may have and still be run at build
+-- time: interpreting it runs the host's own functions, so a body that reaches
+-- code whose effects are not known, writes through its arguments, installs a
+-- metatable, calls what it was passed or yields is called instead.
+const OBSERVABLE: {string} = {"top", "external", "yields", "writes", "metatables", "calls"}
+
+-- Whether interpreting `fn` at build time leaves nothing a run could observe
+-- beyond its results.
+local function unobservable(fn: any): boolean
+    local summary = fn.effects
+    if type(summary) ~= "table" then
+        return false
+    end
+    for _, kind in ipairs(OBSERVABLE) do
+        local value = summary[kind]
+        if value == true or type(value) == "table" and next(value) ~= nil then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- The call `e`, computed when its callee is a function of the module that
+-- interpreting cannot betray and every argument is known, and otherwise
+-- lowered as the profile lowers it, for its value or, with `statement`, for
+-- its effect.
 local function guestCall(ev: any, e: any, statement: boolean): any
     local node = e.node
     if node ~= nil and node.kind == "methodCall" then
@@ -1453,7 +1477,7 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     end
     local fn = e.callee.kind == "var" and ev.facts.functionOf[e.callee.var]
     local args = evalList(ev, e.args)
-    if fn and allKnown(args) and policy.working(ev.spend) then
+    if fn and allKnown(args) and unobservable(fn) and policy.working(ev.spend) then
         local charges: {any} = {}
         local ok, results = interpretWithin(ev, fn, values(args), charges)
         if ok and scalarResults(results) then
@@ -1591,6 +1615,14 @@ end
 evalList = function(ev: any, exprs: {any}): any
     local out: any = {n = #exprs}
     for i, e in ipairs(exprs) do
+        -- A guest call gives the profile's one result, so a list may not
+        -- end in one whose every result it takes, as `local _, n =
+        -- s:gsub(p, r)` and `return f()` do when the call gives other than
+        -- one.
+        local node = ev.tagged and i == #exprs and not e.single and e.node or nil
+        if node ~= nil and (node.kind == "call" or node.kind == "methodCall") and graph.expandsResults(node) then
+            refuse(ev, e, "call whose every result a list takes")
+        end
         if i == #exprs and (e.kind == "call" and not e.single or e.kind == "prim") then
             local rest = e.kind == "call" and call(ev, e) or prim(ev, e)
             for j = 1, rest.n do
