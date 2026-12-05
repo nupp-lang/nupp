@@ -22,9 +22,10 @@ local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local opcodes = require("nupp.compiler.vm.opcodes")
 local bytecode = require("nupp.compiler.vm.corebytecode")
+local route = require("nupp.compiler.pe.route")
 
 -- Bumped when a piece's shape or meaning changes.
-export const FORMAT = "core-piece/2"
+export const FORMAT = "core-piece/3"
 -- The profile pieces are compiled at: the one whose modules load lazily.
 export const VERSION = 8
 -- What an anonymous function's key is spelled from: its owner's name holds a
@@ -76,9 +77,13 @@ end
 
 -- What building any piece of checked catalog `p` reads: its admission, each
 -- module's owners and every owner's key. The modules' initializer result
--- kinds are filled in as their pieces are built, in module order.
+-- kinds are filled in as their pieces are built, in module order. Each
+-- function is lowered through the partial evaluator where it supports the
+-- function's constructs, and through `functiongraph` otherwise
+-- (`nupp.compiler.pe.route`).
 export function program(p: any, profile: any): any
     programgraph.admit(p)
+    profile = route.profile(profile)
     local owners: {{any}} = {}
     local byScope: {[any]: integer} = {}
     local carried: {[string]: boolean} = {}
@@ -267,8 +272,16 @@ export function prepare(state: any, index: integer): nil
     unit.output.modules[1], unit.modulesByOwner[module.chunk] = own, own
     unit.output.entry = 0
     local graphs: {any} = {}
+    -- By owner, true when the evaluator built its graph, why it did not for
+    -- any other function, and false for the initializer.
+    local routes: {any} = {}
     for at, owner in ipairs(owners) do
         graphs[at] = programgraph.ownerGraph(p, owner, state.profile)
+        local taken = route.taken(state.profile, owner)
+        if taken == nil then
+            taken = false
+        end
+        routes[at] = taken
         contracts.enter(unit, owner, graphs[at])
     end
     -- This is the authoritative source-side gate, as `normalize` holds it.
@@ -299,6 +312,7 @@ export function prepare(state: any, index: integer): nil
         symbols = symbols,
         byModule = byModule,
         definitions = definitions,
+        routes = routes,
     }
 end
 
@@ -349,7 +363,18 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
     local checked, observed = view(state, unit, symbols, started.byModule)
     local kinds: {string} = {semantic.resultKind(unit.output.graphs[1], {kind = "initializer", params = {}}, checked)}
     for at = 2, #definitions do
-        kinds[at] = contracts.settle(unit, at, checked)
+        local settled, kind = pcall(contracts.settle, unit, at, checked)
+        if not settled then
+            -- Which function, and which lowering built it, says where to look.
+            local built = started.routes[at] == true and "the evaluator" or "functiongraph"
+            error(
+                (
+                    "%s (%s in %s, built by %s)"
+                ):format(tostring(kind), tostring(definitions[at].key), tostring(started.module.name), built),
+                0
+            )
+        end
+        kinds[at] = kind
     end
     local measured = semantic.piece(checked, #definitions, kinds)
     local functions: {any}, placed: {{{integer}}} = {}, {}
@@ -390,7 +415,9 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
         diagnostics = unit.diagnostics,
         diagnosed = executable.diagnosed(unit.diagnostics, output.graphs),
         observed = observed,
-        measured = measured
+        measured = measured,
+        -- By owner, which lowering built it (`started.routes`).
+        routes = started.routes
     }
 end
 
