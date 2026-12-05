@@ -1,0 +1,726 @@
+--[[
+The partial evaluator's graph builder: layer 3 of the design in
+specs/todo/compiler/partial-evaluation-compiler.md. It owns graph construction
+and knows nothing about Nupp's semantics.
+
+Variables are read and written through it, keyed by the core form's variable
+numbers, and it builds SSA on demand as Braun et al. describe in "Simple and
+Efficient Construction of SSA Form": a read that does not find a definition in
+its block asks the block's predecessors, a block with several predecessors
+answers with a parameter, a block whose predecessors are not all known yet
+(a loop header) answers with an incomplete one that sealing completes, and a
+parameter whose arguments all agree is removed. Nothing is copied per branch
+and nothing is rolled back.
+
+A variable holds a graph value id or a known value: anything the semantics
+layer represents as other than a number. Paths that agree on a known value
+leave it known; where they differ the builder asks the semantics layer to
+materialize it in each predecessor.
+
+Construction is open SSA: a value may be used in any block its definition
+dominates. `finish` closes the blocks, threading each value used outside its
+block through parameters on the paths between, so a block has a parameter only
+for a value read in it or after it. Function parameters are visible
+everywhere and never travel.
+
+Selections and loops are built through `select` and `loop`, which annotate the
+structured regions `graph.regions` and the GPU walk read: a selection's merge
+(a short-circuit's join among them), arms that end in a return, and a loop's
+entry, test and continue blocks. Blocks are made when a path first reaches
+them, so the region tree has no empty blocks.
+]]
+module nupp.compiler.pe.builder
+
+local graph = require("nupp.compiler.vm.graph")
+local graphsignatures = require("nupp.compiler.vm.graphsignatures")
+local classes = graphsignatures.classes
+local parsed = graphsignatures.parsed
+
+-- No operand yet, in a parameter's triviality check.
+local NONE = {}
+
+-- Whether operand `j` of an operation with signature `sig` is a value.
+local function valueOperand(sig: any, j: integer): boolean
+    local class = sig.args[j] or (sig.variadic and (sig.variadicClass or "a"))
+    return classes[class] ~= nil or class == "a"
+end
+
+local function known(binding: any): boolean
+    return type(binding) ~= "number"
+end
+
+local function kindOf(s: any, binding: any): string
+    if known(binding) then
+        return assert(s.options.kindOf, "a known value needs options.kindOf")(binding)
+    end
+    local g = s.g
+
+    return g.native and g.exactTypes[binding] or g.types[binding]
+end
+
+-- A fresh value of `kind`, defined in block `at`.
+local function newValue(s: any, kind: string, at: integer): integer
+    local g = s.g
+    local id = g.native and graph.nativeValue(g, kind) or graph.value(g, kind)
+    s.defBlock[id] = at
+
+    return id
+end
+
+local function newBlock(s: any): integer
+    local b = graph.block(s.g)
+    b.frame = {}
+    local id = b.id
+    s.preds[id], s.defs[id], s.phis[id] = {}, {}, {}
+
+    return id
+end
+
+-- Follows removed parameters to what replaced them.
+local function resolve(s: any, binding: any): any
+    local forward = s.forward
+    while not known(binding) and forward[binding] ~= nil do
+        binding = forward[binding]
+    end
+
+    return binding
+end
+
+local function same(s: any, a: any, b: any): boolean
+    if known(a) and known(b) then
+        local equal = s.options.same
+        if equal == nil then
+            return rawequal(a, b)
+        end
+        return equal(a, b) == true
+    end
+
+    return a == b
+end
+
+local function addPred(s: any, target: integer, from: integer, edge: any): nil
+    assert(not s.sealed[target], "an edge into a sealed block")
+    local preds = s.preds[target]
+    preds[#preds + 1] = {from = from, edge = edge, carry = {}}
+    edge.target = target
+end
+
+local readIn: any
+
+-- Removes `phi` when its arguments other than itself are one value, and then
+-- the parameters that used it, which may have become trivial in turn. A
+-- parameter the semantics layer has already used stays when the value is a
+-- known one, since its uses cannot name a known value.
+local function tryRemoveTrivial(s: any, phi: any): any
+    local only: any = NONE
+    local operands = phi.operands
+    for i = 1, #operands do
+        local op = resolve(s, operands[i])
+        operands[i] = op
+        if op ~= phi.id and not (only ~= NONE and same(s, op, only)) then
+            if only ~= NONE then
+                return phi.id
+            end
+            only = op
+        end
+    end
+    if only == NONE then
+        error("variable " .. tostring(phi.var) .. " is read where no path writes it", 0)
+    end
+    if known(only) and phi.escaped then
+        return phi.id
+    end
+    phi.removed = true
+    s.forward[phi.id] = only
+    s.removed = s.removed + 1
+    local replacement = not known(only) and s.phiOf[only] or nil
+    if replacement then
+        replacement.escaped = replacement.escaped or phi.escaped
+        for _, user in ipairs(phi.users) do
+            replacement.users[#replacement.users + 1] = user
+        end
+    end
+    for _, user in ipairs(phi.users) do
+        if user ~= phi and not user.removed and not user.building then
+            tryRemoveTrivial(s, user)
+        end
+    end
+
+    return only
+end
+
+local function addOperands(s: any, phi: any): any
+    phi.building = true
+    for i, pred in ipairs(s.preds[phi.block]) do
+        local op = readIn(s, pred.from, phi.var)
+        phi.operands[i] = op
+        local used = not known(op) and op ~= phi.id and s.phiOf[op] or nil
+        if used then
+            used.users[#used.users + 1] = phi
+        end
+    end
+    phi.building = false
+
+    return tryRemoveTrivial(s, phi)
+end
+
+local function newPhi(s: any, at: integer, var: integer): any
+    local kind = s.kinds[var]
+    if kind == nil then
+        error("variable " .. tostring(var) .. " is read before any write", 0)
+    end
+    local phi = {
+        var = var,
+        block = at,
+        id = newValue(s, kind, at),
+        operands = {},
+        users = {},
+        removed = false,
+        escaped = false,
+        building = false
+    }
+    s.phiOf[phi.id] = phi
+    local phis = s.phis[at]
+    phis[#phis + 1] = phi
+
+    return phi
+end
+
+-- Whether loop `lp` may write `var`: every variable when it lists none, and
+-- every temporary made inside it.
+local function writes(lp: any, var: integer): boolean
+    return lp == nil or lp.writes == nil or lp.writes[var] == true or var < 0 and var < lp.temps
+end
+
+readIn = function(s: any, at: integer, var: integer): any
+    s.work = s.work + 1
+    local defs = s.defs[at]
+    local found = defs[var]
+    if found ~= nil then
+        return resolve(s, found)
+    end
+    local preds = s.preds[at]
+    local value: any
+    if not s.sealed[at] and not writes(s.loopOf[at], var) then
+        -- A loop that does not write the variable reads it from before.
+        value = readIn(s, preds[1].from, var)
+    elseif not s.sealed[at] then
+        local phi = newPhi(s, at, var)
+        local incomplete = s.incomplete[at]
+        if incomplete == nil then
+            incomplete = {}
+            s.incomplete[at] = incomplete
+        end
+        incomplete[#incomplete + 1] = phi
+        value = phi.id
+    elseif #preds == 1 then
+        value = readIn(s, preds[1].from, var)
+    elseif #preds == 0 then
+        error("variable " .. tostring(var) .. " is read before it is written", 0)
+    else
+        local phi = newPhi(s, at, var)
+        defs[var] = phi.id
+        value = addOperands(s, phi)
+    end
+    defs[var] = value
+
+    return value
+end
+
+--- Completes a block once every predecessor is known.
+local function seal(s: any, at: integer): nil
+    local incomplete = s.incomplete[at]
+    s.incomplete[at] = nil
+    for _, phi in ipairs(incomplete or {}) do
+        addOperands(s, phi)
+    end
+    s.sealed[at] = true
+end
+
+--- A builder for `g`, a graph from `graph.new` or `graph.newNative` with no
+--- blocks yet. Building starts in its entry block. `options` supplies what
+--- known values need: `kindOf(known)`, `same(a, b)` (rawequal by default) and
+--- `materialize(builder, known)`, which emits the value through `emit` and
+--- answers its id; and `unreachable(builder)`, which terminates a block no
+--- path reaches (a return with no value by default).
+export function new(g: any, options: any?): any
+    assert(#g.blocks == 0, "the builder makes every block")
+    assert(g.nativePhysical == nil and g.map == nil, "physical and map graphs are outside the builder")
+    g.frames = {}
+    local s = {
+        g = g,
+        options = options or {},
+        current = nil,
+        sealed = {},
+        preds = {},
+        defs = {},
+        phis = {},
+        incomplete = {},
+        defBlock = {},
+        phiOf = {},
+        forward = {},
+        kinds = {},
+        dead = {},
+        loopOf = {},
+        loops = {},
+        temps = 0,
+        removed = 0,
+        work = 0,
+        pos = 0,
+        line = 0,
+        col = 0,
+        frame = 0
+    }
+    local entry = newBlock(s)
+    s.sealed[entry], s.current = true, entry
+
+    return s
+end
+
+--- Whether the current point is reachable; nothing may be emitted where not.
+export function reachable(s: any): boolean
+    return s.current ~= nil
+end
+
+local function open(s: any): integer
+    return assert(s.current, "building where no path reaches") as integer
+end
+
+--- Sets the source position later instructions and terminators carry.
+export function position(s: any, line: integer, col: integer): nil
+    if line ~= s.line or col ~= s.col then
+        s.pos, s.line, s.col = graph.position(s.g, line, col), line, col
+    end
+end
+
+--- Enters the frame of an inlined call to `callee`, made at the current
+--- position. Instructions emitted until `leaveFrame` record its number in
+--- their block's `frame` column; `g.frames[n]` holds `parent` (0 outermost),
+--- `callee` and the call's `pos`.
+export function enterFrame(s: any, callee: any): integer
+    local frames = s.g.frames
+    frames[#frames + 1] = {parent = s.frame, callee = callee, pos = s.pos}
+    s.frame = #frames
+
+    return s.frame
+end
+
+export function leaveFrame(s: any): nil
+    assert(s.frame ~= 0, "no inlined frame to leave")
+    s.frame = s.g.frames[s.frame].parent
+end
+
+--- Appends an operation to the current block and answers its result, as
+--- `graph.emitNative` (with the result's exact `kind`) or `graph.emit` (on
+--- `slot` when given) does. Operands may be values from any block that
+--- dominates this one.
+export function emit(s: any, op: string, args: any, kind: string?, slot: integer?): integer?
+    local g = s.g
+    local b = g.blocks[open(s)]
+    local id: integer? = nil
+    if g.native then
+        id = graph.emitNative(g, b, op, args, kind, s.pos)
+    else
+        id = graph.emit(g, b, op, args, s.pos, nil, slot)
+    end
+    b.frame[#b.op] = s.frame
+    if id ~= nil then
+        s.defBlock[id] = b.id
+    end
+
+    return id
+end
+
+--- A fresh variable for a value the core form does not name, such as the
+--- join of a short-circuit.
+export function temp(s: any): integer
+    s.temps = s.temps - 1
+    return s.temps as integer
+end
+
+--- Binds variable `var` to a value id or a known value here. A variable keeps
+--- the kind of its first write.
+export function write(s: any, var: integer, binding: any): nil
+    local kind = kindOf(s, binding)
+    local loops = s.loops
+    for i = #loops, 1, -1 do
+        if not writes(loops[i], var) then
+            error("variable " .. tostring(var) .. " is written in a loop that does not list it", 0)
+        end
+    end
+    local was = s.kinds[var]
+    if was == nil then
+        s.kinds[var] = kind
+    elseif was ~= kind then
+        error("variable " .. tostring(var) .. " changes kind from " .. was .. " to " .. kind, 0)
+    end
+    s.defs[open(s)][var] = binding
+end
+
+--- The value variable `var` holds here: a value id or a known value.
+export function read(s: any, var: integer): any
+    local value = readIn(s, open(s), var)
+    local phi = not known(value) and s.phiOf[value] or nil
+    if phi then
+        phi.escaped = true
+    end
+
+    return value
+end
+
+local function terminate(s: any, term: any): nil
+    term.pos = term.pos or s.pos
+    term.frame = s.frame
+    s.g.blocks[open(s)].term = term
+    s.current = nil
+end
+
+local function jumpTo(s: any, target: integer): nil
+    local from = open(s)
+    local edge = {target = target, args = {}}
+    terminate(s, {kind = "jump", edges = {edge}})
+    addPred(s, target, from, edge)
+end
+
+--- Returns `value` (or nothing) from the function.
+export function ret(s: any, value: integer?): nil
+    terminate(s, {kind = "return", value = value, edges = {}})
+end
+
+--- Ends the current block with a terminator that has no edges, such as a
+--- raise or a return of several values.
+export function finishBlock(s: any, term: any): nil
+    term.edges = term.edges or {}
+    assert(#term.edges == 0, "a terminator with edges goes through select or loop")
+    terminate(s, term)
+end
+
+--- Ends the current block in a branch on `cond`. Build each arm after
+--- `arm(builder, sel, 1)` (true) and `arm(builder, sel, 2)` (false); an arm
+--- never entered goes straight to the merge, as a short-circuit's does.
+--- `join` then continues at the merge.
+export function select(s: any, cond: integer): any
+    local from = open(s)
+    local edges = {{target = 0, args = {}}, {target = 0, args = {}}}
+    terminate(s, {kind = "branch", value = cond, edges = edges})
+
+    return {from = from, edges = edges, entered = {false, false}, ends = {}}
+end
+
+local function leaveArm(s: any, sel: any): nil
+    if s.current ~= nil then
+        sel.ends[#sel.ends + 1] = s.current
+        s.current = nil
+    end
+end
+
+export function arm(s: any, sel: any, which: integer): nil
+    assert(not sel.entered[which], "an arm is built once")
+    leaveArm(s, sel)
+    sel.entered[which] = true
+    local id = newBlock(s)
+    addPred(s, id, sel.from, sel.edges[which])
+    s.sealed[id], s.current = true, id
+end
+
+--- Continues at the selection's merge. When both arms end in a return the
+--- merge is unreachable, and `finish` terminates it.
+export function join(s: any, sel: any): nil
+    leaveArm(s, sel)
+    local merge = newBlock(s)
+    for _, from in ipairs(sel.ends) do
+        s.current = from
+        jumpTo(s, merge)
+    end
+    for which = 1, 2 do
+        if not sel.entered[which] then
+            addPred(s, merge, sel.from, sel.edges[which])
+        end
+    end
+    seal(s, merge)
+    s.g.blocks[sel.from].region = {kind = "selection", merge = merge}
+    if #s.preds[merge] == 0 then
+        s.dead[#s.dead + 1] = merge
+    else
+        s.current = merge
+    end
+end
+
+--- Starts a loop: the current block jumps to a new header, which is where
+--- the loop's test, if it has one, is evaluated. `writes`, when given, is
+--- the set of variables the loop may write, as `{[var] = true}`; a variable
+--- outside it is read from before the loop, so a known value stays known.
+--- Temporaries made inside the loop need not be listed.
+export function loop(s: any, writes: any?): any
+    local header = newBlock(s)
+    jumpTo(s, header)
+    s.current = header
+    local lp = {header = header, body = 0, exit = 0, continuing = 0, writes = writes, temps = s.temps}
+    s.loops[#s.loops + 1], s.loopOf[header] = lp, lp
+
+    return lp
+end
+
+local function exitBlock(s: any, lp: any): integer
+    if lp.exit == 0 then
+        lp.exit = newBlock(s)
+    end
+
+    return lp.exit
+end
+
+--- Leaves the loop unless `cond` holds. Evaluated entirely in the header
+--- and before anything else leaves the loop, it is the loop's test, and the
+--- block it continues in is the loop's entry.
+export function test(s: any, lp: any, cond: integer): nil
+    local from = open(s)
+    local body = newBlock(s)
+    local exit = exitBlock(s, lp)
+    local yes, no = {target = body, args = {}}, {target = exit, args = {}}
+    terminate(s, {kind = "branch", value = cond, edges = {yes, no}})
+    addPred(s, body, from, yes)
+    addPred(s, exit, from, no)
+    if from == lp.header and lp.body == 0 and #s.preds[exit] == 1 then
+        lp.body = body
+    else
+        lp.body = -1
+    end
+    s.sealed[body], s.current = true, body
+end
+
+export function breakLoop(s: any, lp: any): nil
+    jumpTo(s, exitBlock(s, lp))
+end
+
+export function continueLoop(s: any, lp: any): nil
+    if lp.continuing == 0 then
+        lp.continuing = newBlock(s)
+    end
+    jumpTo(s, lp.continuing)
+end
+
+--- Closes the loop and continues after it, where nothing does when the loop
+--- never leaves. A body that falls through or continues goes round through
+--- one continue block, the loop's back edge.
+export function endLoop(s: any, lp: any): nil
+    assert(s.loops[#s.loops] == lp, "loops end innermost first")
+    s.loops[#s.loops] = nil
+    if lp.continuing ~= 0 then
+        if s.current ~= nil then
+            jumpTo(s, lp.continuing)
+        end
+        seal(s, lp.continuing)
+        s.current = lp.continuing
+    end
+    local latch = s.current
+    if latch ~= nil then
+        lp.continuing = latch
+        jumpTo(s, lp.header)
+    end
+    seal(s, lp.header)
+    if lp.body > 0 then
+        local header = s.g.blocks[lp.header]
+        if latch ~= nil then
+            header.region = {kind = "loop", merge = lp.exit, continuing = lp.continuing}
+        else
+            header.region = {kind = "selection", merge = lp.exit}
+        end
+    end
+    if lp.exit ~= 0 then
+        seal(s, lp.exit)
+        s.current = lp.exit
+    end
+end
+
+-- Rewrites every value operand of block `b`'s instructions and terminator
+-- through `map(v)`, copying an operand list only when it changes.
+local function mapOperands(b: any, map: any): nil
+    local ops, allArgs = b.op, b.args
+    for i = 1, #ops do
+        local sig, args = parsed[ops[i]], allArgs[i]
+        local copy: any = nil
+        for j = 1, #args do
+            local a = args[j]
+            if type(a) == "number" and valueOperand(sig, j) then
+                local mapped = map(a)
+                if mapped ~= a then
+                    if copy == nil then
+                        copy = {}
+                        for k = 1, #args do
+                            copy[k] = args[k]
+                        end
+                    end
+                    copy[j] = mapped
+                end
+            end
+        end
+        if copy ~= nil then
+            allArgs[i] = copy
+        end
+    end
+    local t = b.term
+    if t.value ~= nil then
+        t.value = map(t.value)
+    end
+    if t.spread ~= nil then
+        t.spread = map(t.spread)
+    end
+    if t.callee ~= nil and type(t.callee) == "number" then
+        t.callee = map(t.callee)
+    end
+    for _, field in ipairs({"values", "args"}) do
+        local list = t[field]
+        if type(list) == "table" then
+            local copy = {}
+            for k, v in ipairs(list) do
+                copy[k] = type(v) == "number" and map(v) or v
+            end
+            t[field] = copy
+        end
+    end
+end
+
+-- The parameter that carries value `v` into block `at`, made with the ones
+-- on every path back to `v`'s definition.
+local function carryIn(s: any, at: integer, v: integer): integer
+    local carry, defBlock = s.carry, s.defBlock
+    local have = carry[at][v]
+    if have ~= nil then
+        return have
+    end
+    local kind = kindOf(s, v)
+    local stack, created = {at}, {}
+    while #stack > 0 do
+        local x = table.remove(stack) as integer
+        if carry[x][v] == nil then
+            if x == 1 then
+                error("value " .. v .. " is used where its definition does not reach", 0)
+            end
+            local p = newValue(s, kind, x)
+            carry[x][v] = p
+            local list = s.carried[x]
+            list[#list + 1] = p
+            created[#created + 1] = x
+            for _, pred in ipairs(s.preds[x]) do
+                s.work = s.work + 1
+                if defBlock[v] ~= pred.from and carry[pred.from][v] == nil then
+                    stack[#stack + 1] = pred.from
+                end
+            end
+        end
+    end
+    for _, x in ipairs(created) do
+        for _, pred in ipairs(s.preds[x]) do
+            pred.carry[#pred.carry + 1] = defBlock[v] == pred.from and v or carry[pred.from][v]
+        end
+    end
+
+    return carry[at][v]
+end
+
+-- `v` as block `at` can read it.
+local function use(s: any, at: integer, v: any): integer
+    v = resolve(s, v)
+    assert(not known(v), "a known value has no graph value")
+    if v <= s.g.nparams or s.defBlock[v] == at then
+        return v
+    end
+
+    return carryIn(s, at, v)
+end
+
+-- Materializes the known arguments of the surviving parameters in their
+-- predecessors.
+local function materialize(s: any): nil
+    local blocks = s.g.blocks
+    for id = 1, #blocks do
+        for _, phi in ipairs(s.phis[id]) do
+            if not phi.removed then
+                for i, pred in ipairs(s.preds[id]) do
+                    local op = resolve(s, phi.operands[i])
+                    if known(op) then
+                        s.current, s.pos = pred.from, blocks[pred.from].term.pos
+                        op = assert(s.options.materialize, "a known value needs options.materialize")(s, op)
+                        assert(type(op) == "number" and kindOf(s, op) == kindOf(s, phi.id), "materialized kind")
+                        s.current = nil
+                    end
+                    phi.operands[i] = op
+                end
+            end
+        end
+    end
+end
+
+--- Completes the graph: terminates unreachable merges, materializes known arguments,
+--- closes every block, lays out block parameters and edge arguments, and renumbers the
+--- values densely. The graph is then ready for `graph.verify`.
+export function finish(s: any): any
+    assert(s.current == nil, "the last block has no terminator")
+    local g = s.g
+    local blocks = g.blocks
+    for _, id in ipairs(s.dead) do
+        s.current = id
+        local unreachable = s.options.unreachable
+        if unreachable ~= nil then
+            unreachable(s)
+        else
+            ret(s, nil)
+        end
+        assert(s.current == nil, "options.unreachable must terminate the block")
+    end
+    s.carry, s.carried = {}, {}
+    for id = 1, #blocks do
+        assert(blocks[id].term ~= nil and s.sealed[id], "a block was left open")
+        s.carry[id], s.carried[id] = {}, {}
+    end
+    materialize(s)
+    for id = 1, #blocks do
+        mapOperands(blocks[id], function(v: integer): integer
+            s.work = s.work + 1
+            return use(s, id, v)
+        end)
+    end
+    for id = 1, #blocks do
+        for _, phi in ipairs(s.phis[id]) do
+            if not phi.removed then
+                for i, pred in ipairs(s.preds[id]) do
+                    phi.operands[i] = use(s, pred.from, phi.operands[i])
+                end
+            end
+        end
+    end
+    for id = 1, #blocks do
+        local params = blocks[id].params
+        local survivors = {}
+        for _, phi in ipairs(s.phis[id]) do
+            if not phi.removed then
+                params[#params + 1] = phi.id
+                survivors[#survivors + 1] = phi
+            end
+        end
+        for _, p in ipairs(s.carried[id]) do
+            params[#params + 1] = p
+        end
+        for i, pred in ipairs(s.preds[id]) do
+            local args = pred.edge.args
+            for _, phi in ipairs(survivors) do
+                args[#args + 1] = phi.operands[i]
+            end
+            for _, a in ipairs(pred.carry) do
+                args[#args + 1] = a
+            end
+        end
+    end
+    -- A parameter whose value was read but then never used, as a copy into a
+    -- variable nothing reads, goes with the ids removed parameters left.
+    graph.prune(g)
+
+    return g
+end
+
+--- What building cost and kept: `work`, the reads, carries and operand
+--- visits done, which grows with the graph emitted; `removed`, the trivial
+--- parameters removed.
+export function stats(s: any): any
+    return {work = s.work, removed = s.removed}
+end
