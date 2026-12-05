@@ -996,6 +996,21 @@ local function primitiveRules(ev: any, node: any): any
         end,
         refuse = function(what: string): any
             return refuse(ev, node, what)
+        end,
+        -- Ends the code where `okay` is false with `term`, a terminator
+        -- without edges, and goes on where it is true.
+        unless = function(okay: any, term: any): nil
+            okay = truth(ev, node, okay)
+            if isKnown(okay) then
+                if not okay.value then
+                    builder.finishBlock(ev.b, term)
+                end
+                return
+            end
+            local sel = builder.select(ev.b, okay)
+            builder.arm(ev.b, sel, 2)
+            builder.finishBlock(ev.b, term)
+            builder.join(ev.b, sel)
         end
     }
 end
@@ -1011,7 +1026,7 @@ local function call(ev: any, e: any, decision: any?): any
     local f = callee.value
     if type(f) == "table" and f.primitive then
         -- An operation of the ABI the evaluation is bound to.
-        return f.apply(primitiveRules(ev, e), args)
+        return f.apply(primitiveRules(ev, e), args, e)
     end
     local fn = ev.functions[f]
     if fn == nil then

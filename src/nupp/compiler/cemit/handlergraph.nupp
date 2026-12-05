@@ -68,7 +68,28 @@ local function wrapping(g: any, kind: string, a: integer, b: integer, op: string
     return v(a) .. " " .. op .. " " .. v(b)
 end
 
-local function operation(g: any, block: any, at: integer): string
+-- The nuppcore.h accessor of a native memory contract.
+local function memoryAccessor(access: any): string
+    local width: {[integer]: string} = {[1] = "8", [2] = "16", [4] = "32", [8] = "64"}
+    if access.kind == "voidptr" then
+        return access.write and "native_storePointer" or "native_loadPointer"
+    end
+
+    return (access.write and "native_store" or "native_load") .. need(width[access.width], "memory width")
+end
+
+-- The C name of a leaf call's callee: the generated runtime's, when the
+-- caller of `emit` names it, else its module's last component and its name.
+local function calleeName(names: any, declaration: any): string
+    local named = names and names(declaration)
+    if named then
+        return named
+    end
+
+    return (declaration.moduleName:match("([%w_]+)$") or declaration.moduleName) .. "_" .. declaration.name
+end
+
+local function operation(g: any, block: any, at: integer, names: any): string
     local op, args, dst = block.op[at], block.args[at], block.dst[at]
     local into = dst ~= 0 and v(dst) .. " = " or ""
     local kind = dst ~= 0 and kindOf(g, dst) or nil
@@ -101,6 +122,20 @@ local function operation(g: any, block: any, at: integer): string
     elseif op == "FrameSlotRead" then
         need(args[4].class == "v" and not args[4].write, "slot read of class " .. tostring(args[4].class))
         return into .. "slots_readValue(" .. v(args[1]) .. ", " .. v(args[2]) .. ", " .. v(args[3]) .. ");"
+    elseif op == "NativeLoad" then
+        local access = args[3]
+        need(not access.write, "load contract writes")
+        return into .. memoryAccessor(access) .. "(" .. v(args[1]) .. ", " .. v(args[2]) .. ");"
+    elseif op == "NativeStore" then
+        local access = args[4]
+        need(access.write, "store contract reads")
+        return memoryAccessor(access) .. "(" .. v(args[1]) .. ", " .. v(args[2]) .. ", " .. v(args[3]) .. ");"
+    elseif op == "NativeLeafCall" then
+        local operands: {string} = {}
+        for i = 2, #args do
+            operands[#operands + 1] = v(args[i])
+        end
+        return into .. calleeName(names, args[1]) .. "(" .. table.concat(operands, ", ") .. ");"
     elseif op == "FrameSlotWrite" then
         need(args[5].class == "v" and args[5].write, "slot write of class " .. tostring(args[5].class))
         return "slots_writeValue(" .. v(
@@ -152,11 +187,37 @@ local function terminator(g: any, term: any, out: {string}): nil
     end
 end
 
+-- The prototype of every function `g` calls, in the order first called.
+local function prototypes(g: any, names: any, out: {string}): nil
+    local seen: {[string]: boolean} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "NativeLeafCall" then
+                local declaration = block.args[at][1]
+                local callee = calleeName(names, declaration)
+                if not seen[callee] then
+                    seen[callee] = true
+                    local params: {string} = {}
+                    for i, kind in ipairs(declaration.params) do
+                        params[i] = cnamed(kind)
+                    end
+                    local result = declaration.result == "nil" and "void" or cnamed(declaration.result)
+                    local list = #params > 0 and table.concat(params, ", ") or "void"
+                    out[#out + 1] = result .. " " .. callee .. " (" .. list .. ");"
+                end
+            end
+        end
+    end
+end
+
 --- The C definition of handler graph `g` as function `name`, the entry block
---- first. It needs nuppcore.h, and its dispatch the context's dispatch table.
-export function emit(g: any, name: string): string
+--- first, after a prototype of each function it calls. A call's C name is
+--- `names(declaration)` when `names` is given and answers one. It needs
+--- nuppcore.h, and its dispatch the context's dispatch table.
+export function emit(g: any, name: string, names: any?): string
     need(g.native and g.native.abi == "handler" and #g.native.params == 6, "handler graph required")
     local out: {string} = {}
+    prototypes(g, names, out)
     local params: {string} = {}
     for i = 1, 6 do
         params[i] = "void *" .. v(i)
@@ -186,7 +247,7 @@ export function emit(g: any, name: string): string
     for _, block in ipairs(g.blocks) do
         out[#out + 1] = "b" .. tostring(block.id) .. ":;"
         for at = 1, #block.op do
-            out[#out + 1] = "  " .. operation(g, block, at)
+            out[#out + 1] = "  " .. operation(g, block, at, names)
         end
         terminator(g, need(block.term, "block " .. tostring(block.id) .. " is open"), out)
     end
