@@ -192,19 +192,19 @@ The steps run in order because each needs the one before: the prototype needs
 the consumer, the call sites need the contract, and the checks need both
 implementations.
 
-- [ ] `allocator-consumer` Identify the consumer and record the comparison with buffer reuse or caller-supplied spans
+- [x] `allocator-consumer` Identify the consumer and record the comparison with buffer reuse or caller-supplied spans
   - The Design section names a library operation that creates variable-sized buffers, with measurements showing that buffer reuse and caller-supplied spans do not meet its stated benefit.
-- [ ] `allocator-contract-prototype` Prototype the smallest contract and ownership representation against that consumer
+- [x] `allocator-contract-prototype` Prototype the smallest contract and ownership representation against that consumer
   - The `Block` and `Allocator` declarations above check, and a test allocates repeatedly from a Lua and a Nupp implementation for the chosen consumer.
-- [ ] `allocator-implementation-tracks` Implement allocator implementations and their call sites (**PARALLEL**)
-  - [ ] `allocator-array-alloc` Add an optional allocator to table.Array.alloc
+- [x] `allocator-implementation-tracks` Implement allocator implementations and their call sites (**PARALLEL**)
+  - [x] `allocator-array-alloc` Add an optional allocator to table.Array.alloc
     - Preserve existing calls. Carry the allocator through packed and columnar storage, including compiler lowering, and forward it through the chosen consumer.
-  - [ ] `allocator-arena-implementations` Demonstrate system and byte-arena implementations plus a policy wrapper
+  - [x] `allocator-arena-implementations` Demonstrate system and byte-arena implementations plus a policy wrapper
     - Tests cover matching cleanup, allocation failures, zero counts, alignment, partial construction failure and no double release on explicit drop or scope exit for `bytes.allocator.system`, `bytes.allocator.arena` and a size-limiting wrapper.
-- [ ] `allocator-lifetime-checks` Verify independent allocator ownership boundaries (**PARALLEL**)
-  - [ ] `allocator-lifetime-tests` Test multiple live blocks, live views, reset refusal, page reuse, and allocator lifetime
+- [x] `allocator-lifetime-checks` Verify independent allocator ownership boundaries (**PARALLEL**)
+  - [x] `allocator-lifetime-tests` Test multiple live blocks, live views, reset refusal, page reuse, and allocator lifetime
     - Tests cover multiple live blocks, live views, reset refusal, page reuse and allocator lifetime. Typed-row arena tests pass unchanged on supported backends.
-  - [ ] `allocator-worker-moves` Keep ordinary worker moves working and cover rejection of unsupported allocation provenance
+  - [x] `allocator-worker-moves` Keep ordinary worker moves working and cover rejection of unsupported allocation provenance
     - Existing worker move tests pass. New tests show a custom allocation is rejected before transfer, including on cancellation and failed-message cleanup.
-  - [ ] `allocator-measurements` Measure backing allocation counts, retained memory, guest wrapper allocation and elapsed time against the baseline
+  - [x] `allocator-measurements` Measure backing allocation counts, retained memory, guest wrapper allocation and elapsed time against the baseline
     - A benchmark for the chosen consumer reports backing allocation counts, retained memory, guest wrapper allocation and elapsed time against the baseline, and names the benefit it demonstrates.
