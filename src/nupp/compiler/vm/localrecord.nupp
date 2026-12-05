@@ -3,6 +3,7 @@ module nupp.compiler.vm.localrecord
 local facts = require("nupp.compiler.vm.recordfacts")
 local signatures = require("nupp.compiler.vm.graphsignatures")
 local library = require("nupp.compiler.vm.corelibrary")
+local recordflow = require("nupp.compiler.vm.recordflow")
 
 local builds: any = setmetatable({}, {__mode = "k"})
 local reads: any = setmetatable({}, {__mode = "k"})
@@ -324,7 +325,7 @@ local function analyzeBlock(block: any, sites: any, fields: any, arithmeticOps: 
     escapesTerm(aliases, block.term)
 end
 
-export function analyze(g: any, catalog: any): nil
+export function analyze(g: any, catalog: any, allowJoins: boolean?): nil
     local source = facts.get(g)
     if source == nil or #source.constructions == 0 then
         return
@@ -377,6 +378,24 @@ export function analyze(g: any, catalog: any): nil
     local referenced = classUses(catalog)
     for binding, siblings in pairs(classPlans) do
         local private = referenced[binding] == #siblings
+        -- Reuse the local proof for the allocation block. A flow proof must
+        -- also cover its transport and all later uses across the graph.
+        local candidate = siblings[1]
+        if allowJoins and private and #source.constructions == 1 and candidate.reason == "unsupported join" then
+            local flow = recordflow.prove(
+                g,
+                candidate,
+                source.accesses,
+                function(block: any, at: integer): boolean
+                    local marked = held.arithmetic[block]
+                    return inert[block.op[at]] == true or marked ~= nil and marked[at] == true
+                end,
+                scalar
+            )
+            if flow then
+                candidate.flow, candidate.reason = flow, nil
+            end
+        end
         for _, plan in ipairs(siblings) do
             private = private and plan.reason == nil
         end
