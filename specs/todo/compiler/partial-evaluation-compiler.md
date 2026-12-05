@@ -20,6 +20,14 @@ when the evaluator runs.
 | A hot function and its profile, at run time | Speculative graphs with exits: the JIT | The planned typed, metamethod, shape and OSR tiers |
 | Only the opcode | One graph per handler: the interpreter | Hand-maintained handler semantics |
 
+The interpreter row specializes a bytecode step function, not core syntax.
+`step(opcode, frame, pc)` is written in Nupp against the handler ABI: it
+decodes the instruction's operands, updates the frame window, applies the
+shared semantics rule for the operation, advances the pc and dispatches.
+Each opcode's handler is that function evaluated with the opcode known and
+everything else unknown. The semantics rules are shared between it and the
+core-form evaluator, so an operation means the same thing in both.
+
 The output is always the shared [semantic graph](single-ir-cfg/single-ir-cfg.md#design).
 Below it nothing changes: graph passes, generated C for ahead-of-time code
 and the [owned backend](single-ir-cfg/nupp-owned-backend.md#design) for
@@ -79,9 +87,14 @@ Five layers. Each knows nothing about the ones beside it.
 5. **Specialization cache.** Keyed by function, the pattern of known
    arguments, and the body and dependency identities that
    [shared incremental compilation](shared-incremental-compiler.md#design)
-   uses. It gives polyvariance, makes termination structural, and makes
-   repeated compile-time work cheap. Compile-time results are not reusable
-   merely because a process stays alive.
+   uses. Known values in a key compare by representation, not by `==`: the
+   value's kind and exact bits, so `+0.0` and `-0.0` are different keys and
+   integers and floats never share one. Tables and other references key by
+   identity. The cache gives polyvariance, makes termination structural, and
+   makes repeated compile-time work cheap. Its retained entries and bytes
+   are bounded; past the bound it evicts or falls back to the generic
+   version. Compile-time results are not reusable merely because a process
+   stays alive.
 
 ### Decisions
 
@@ -102,10 +115,14 @@ Five layers. Each knows nothing about the ones beside it.
    pass over evaluator output. Tracking field values inside the evaluator is
    added only where a measured function shows the graph pass cannot reach
    the same result.
-4. **The loader runs the same evaluator.** Loader-derived bytecode stays
-   authoritative and cached bytecode still matches fresh derivation byte for
-   byte, because derivation is the same deterministic evaluator with the
-   same policy profile.
+4. **The evaluator stops at the graph; bytecode derives from the graph.**
+   The evaluator turns checked core into the persisted graph at build time.
+   The source-free loader never runs it: it starts from the persisted graph
+   and catalog, as [frames and calls](../runtime/core-design-frames-and-calls.md#design)
+   requires, and derives bytecode through the one shared graph-to-bytecode
+   step, `coregraphexecutable.derive(g, catalog)`. The compiler uses the same
+   step, so loader-derived bytecode stays authoritative and cached bytecode
+   still matches fresh derivation byte for byte, slot and PC maps included.
 5. **Profiles never become verifier facts.** The bytecode verifier
    re-derives every elision from bytecode alone. A JIT speculation is a guard
    with an exit, and JIT machine code is checked by the graph verifier, the
@@ -128,6 +145,15 @@ Five layers. Each knows nothing about the ones beside it.
    construction or function definition (`NUPP2421`, `NUPP2130`, `NUPP2411`).
    Module initializers never run at build time. Lifting either is a language
    change with its own spec.
+
+   Explicit `comptime` blocks run with their existing builtin environment,
+   which differs from the runtime's on purpose: `pairs` answers in sorted
+   key order there, where the runtime contracts require insertion order.
+   Folding ordinary code that happens to be fully known uses the runtime's
+   semantics and environment, so it keeps its runtime result. An explicit
+   block needs a value during compilation, so it never falls back to
+   residual code: an endless loop or exceeded call depth stays the
+   `NUPP2412` diagnostic it is today.
 9. **Specialize on what the contracts name.** Generic functions monomorphize
    per instantiation, as the runtime contracts require; erased associated
    types stay erased and are never tested. Virtual objects count as
@@ -149,7 +175,11 @@ Five layers. Each knows nothing about the ones beside it.
   no inlining of callees with `defer`, `pcall` or suspension until their
   recovery is established.
 - **Execution.** Compiled code polls at back edges and publishes stack maps
-  at safepoints. Frames stay in arenas and continuations stay logical. Raises
+  at safepoints. A back edge removed by unrolling or loop specialization
+  keeps its logical operations: the residual code still charges the budget,
+  polls, and services pending finalizers once per original iteration, so a
+  task parks at the same iteration with the same visible state as the
+  interpreter. Where that cannot be kept, the loop is not unrolled. Frames stay in arenas and continuations stay logical. Raises
   cross native code as status plus a pending error. JIT metadata lives in
   arenas and code has a traced owner.
 - **Snapshots.** No guest value holds a compiled address; restore starts
@@ -214,8 +244,11 @@ leaves both halves working.
   - Integers, floats and booleans fold with the runtime contracts' exact numeric rules, including wrapping, signed zero and mixed comparisons.
   - Locals, branches, loops, calls and recursion produce graphs no larger than `functiongraph`'s on the scalar corpus, and agree with interpretation and with `functiongraph`.
 - [ ] `bounded-specialization` Add the policy layer and specialization cache
-  - Unrolling, inlining and specialization stay within deterministic code and work budgets and fall back to residual code when a budget is exhausted.
-  - Cache keys include body and dependency identity, two builds of the same input are byte-identical, and inlined calls still charge the per-call budget.
+  - Unrolling, inlining and specialization stay within deterministic code and work budgets. Build-time compilation and the JIT fall back to residual code when a budget is exhausted; the all-known profile for explicit `comptime` reports `NUPP2412` instead.
+  - Cache keys include body and dependency identity and compare known values by kind and exact bits. A warm-cache test specializing `1.0 / x` on `+0.0` and `-0.0` in both orders gets both infinities right.
+  - Retained cache entries and bytes stay under a deterministic bound. A stream of fresh keys past it evicts or falls back, and retained size stays bounded.
+  - Two builds of the same input are byte-identical, and inlined calls still charge the per-call budget.
+  - Unrolled loops still charge, poll and service finalizers per original iteration. A short-slice test shows a task parks at the same iteration with the same visible state as the interpreter.
 - [ ] `pe-program-generator` Generate random programs for differential runs
   - Generated core programs run through interpretation, the evaluator and reference Lua 5.5 where they are in the Lua subset, and a failure shrinks to a minimal committed case.
 
@@ -233,15 +266,18 @@ leaves both halves working.
 - [ ] `derived-aot` Self-build the compiler through the evaluator
   - Every function lowers through the evaluator, `functiongraph` is deleted, and the loader derives authoritative bytecode with the same evaluator and policy.
   - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
+  - A cold load with source and checker state absent derives bytecode, slot maps and PC maps from the persisted graph and catalog that match the compiler's byte for byte.
 - [ ] `pe-comptime` Replace compile-time evaluation with all-known evaluation
-  - `comptime/` evaluation runs through the evaluator with the current refusals and diagnostics unchanged, and module initializers never run at build time.
+  - `comptime/` evaluation runs through the evaluator with the current refusals and diagnostics unchanged, including `NUPP2412` for an endless loop and for exceeded helper call depth, and module initializers never run at build time.
+  - The same `pairs` loop iterates in sorted order inside a `comptime` block and in insertion order when ordinary runtime code is folded.
 
 ### The interpreter
 
 - [ ] `residual-loader` Validate residual template loading
   - Check template operands, provenance, layouts and recovery descriptors before publishing executable code.
-- [ ] `residual-graphs` Derive interpreter handlers from the definitional interpreter
-  - Each handler's graph comes from evaluating its opcode with every operand unknown, and runs through generated C.
+- [ ] `residual-graphs` Derive interpreter handlers from the bytecode step function
+  - The bytecode step function binds the handler ABI to the shared semantics rules. `Move` derived with unknown operands decodes its registers, updates the frame window, advances the pc and dispatches, and matches the shipped handler.
+  - Each handler's graph comes from evaluating the step function with its opcode known and every operand unknown, and runs through generated C.
   - Derived handlers agree with the shipped handlers on the full suite and are no slower on the native comparison suite before the shipped handlers are deleted.
 
 ### The JIT
