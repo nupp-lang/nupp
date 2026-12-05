@@ -1,0 +1,728 @@
+--[[
+The typed core form: checked syntax desugared once into the few constructs the
+partial evaluator's semantics rules are written against.
+
+It is input, not an IR. Nothing transforms it, nothing below the evaluator reads
+it, and it records no decision; the semantic graph stays the only IR. See
+specs/todo/compiler/partial-evaluation-compiler.md.
+
+What it removes from the surface syntax:
+
+- `elseif` becomes nested `if`, and `while`, `repeat`, numeric and generic `for`
+  become `loop` with `break`, the numeric loop's arithmetic going through the
+  `fornumprep` and `fornumnext` primitives.
+- `and` and `or` become `cond` over a `let`-bound left operand, and `~=` the
+  negation of `==`.
+- Compound and multiple assignment become `set` and `store` of single values,
+  through temporaries where an operand must be evaluated once.
+- A method call becomes an ordinary call with its receiver evaluated once and
+  passed first, to the record method the checker resolved or, failing that,
+  to the receiver's member of that name.
+- `do` blocks flatten, since variables are numbered rather than scoped.
+
+Every variable is a number. A checked definition gets one when it is declared,
+and every name the checker resolved to it reads that number; temporaries the
+desugaring introduces get numbers with no definition. A variable carries its
+checked type, an expression the type the checker inferred for it, and a
+function and a call the effect summary of the body they run.
+
+Expressions are `const`, `var`, `global`, `unop`, `binop`, `cond`, `let`,
+`call`, `prim`, `index`, `new` and `table`. Statements are `bind`, `set`,
+`store`, `eval`, `if`, `loop`, `break`, `continue` and `return`. A `call` or
+`prim` that ends an expression list supplies all its results, as in Lua,
+unless it is `single`, as a parenthesized call is.
+]]
+module nupp.compiler.pe.coreform
+
+local cst = require("nupp.compiler.syntax.cst")
+local lexer = require("nupp.compiler.syntax.lexer")
+
+--- A numbered variable. `owner` is the function whose frame holds it, or nil
+--- for a module binding: a function, a record or a record method.
+export type Var = {
+    name: string,
+    definition: any,
+    type: any,
+    owner: integer?
+}
+
+--- A desugared function. `params` are variable numbers; `effects` is the
+--- checker's effect summary of the body and `signature` its function type.
+export type Function = {
+    index: integer,
+    name: string,
+    var: integer,
+    params: {integer},
+    body: {any},
+    signature: any,
+    effects: any,
+    line: integer?,
+    col: integer?
+}
+
+--- A record: its stored fields in declaration order and its methods' variables.
+export type Record = {
+    name: string,
+    var: integer,
+    fields: {string},
+    methods: {[string]: integer}
+}
+
+--- The core form of one module: its functions, its records and every variable.
+export type Module = {
+    functions: {Function},
+    byName: {[string]: Function},
+    records: {[integer]: Record},
+    vars: {Var}
+}
+
+local BINARY: {
+    [string]: boolean
+} = {
+    ["+"] = true,
+    ["-"] = true,
+    ["*"] = true,
+    ["/"] = true,
+    ["//"] = true,
+    ["%"] = true,
+    ["^"] = true,
+    [".."] = true,
+    ["=="] = true,
+    ["<"] = true,
+    ["<="] = true,
+    [">"] = true,
+    [">="] = true,
+    ["&"] = true,
+    ["|"] = true,
+    ["~"] = true,
+    ["<<"] = true,
+    [">>"] = true
+}
+
+local UNARY: {[string]: boolean} = {["-"] = true, ["not"] = true, ["#"] = true, ["~"] = true}
+
+-- A refusal names the construct and where it is, so an unsupported program
+-- says what the core form lacks rather than producing a wrong one.
+local function refuse(node: any, what: string): any
+    local token = node and (cst.isToken(node) and node or cst.firstToken(node))
+    local at = token and string.format(" at %d:%d", token.line, token.col) or ""
+    error("core form: unsupported " .. what .. at, 0)
+end
+
+local function position(node: any, out: any): any
+    local token = node and (cst.isToken(node) and node or cst.firstToken(node))
+    if token then
+        out.line, out.col = token.line, token.col
+    end
+
+    return out
+end
+
+local function expressionNode(node: any, out: any): any
+    out.type = node.inferredType
+    return position(node, out)
+end
+
+local function number(node: any): any
+    local text = node.token.text:gsub("_", "")
+    if text:match("[Uu][Ll][Ll]$") then
+        refuse(node, "unsigned literal")
+    end
+    local value = tonumber((text:gsub("[Ll][Ll]$", "")))
+    if value == nil then
+        refuse(node, "number literal " .. text)
+    end
+
+    return value
+end
+
+--- A desugaring of one module. `vars` grows as definitions are numbered;
+--- `byDefinition` maps a checked definition to its number and `bodies` a
+--- definition to the function body it names, for call facts.
+local function newState(): any
+    return {vars = {}, byDefinition = {}, bodies = {}, functions = {}, byName = {}, records = {}, owner = nil}
+end
+
+local function newVar(st: any, name: string, definition: any, t: any, owner: integer?): integer
+    local n = #st.vars + 1
+    st.vars[n] = {name = name, definition = definition, type = t, owner = owner}
+    if definition ~= nil then
+        st.byDefinition[definition] = n
+    end
+
+    return n
+end
+
+local function temp(st: any, t: any): integer
+    return newVar(st, "", nil, t, st.owner)
+end
+
+-- The variable a declaring token introduces.
+local function declare(st: any, token: any): integer
+    local definition = token.definition
+    if definition == nil and token.text == "_" then
+        return temp(st, token.inferredType)
+    elseif definition == nil then
+        refuse(token, "declaration the checker did not resolve")
+    end
+
+    return newVar(st, token.text, definition, token.inferredType or definition.type, st.owner)
+end
+
+local function var(n: integer, t: any): any
+    return {kind = "var", var = n, type = t}
+end
+
+local function const(value: any, t: any): any
+    return {kind = "const", value = value, type = t}
+end
+
+-- Whether evaluating `e` twice is the same as evaluating it once.
+local function simple(e: any): boolean
+    return e.kind == "var" or e.kind == "const" or e.kind == "global"
+end
+
+local expression: any
+local block: any
+
+local function expressions(st: any, nodes: {any}?): {any}
+    local out: {any} = {}
+    for i, node in ipairs(nodes or {}) do
+        out[i] = expression(st, node)
+    end
+
+    return out
+end
+
+local function name(st: any, node: any): any
+    local token = node.token
+    local definition = token.definition
+    local n = definition and st.byDefinition[definition]
+    if n then
+        return expressionNode(node, {kind = "var", var = n})
+    end
+    if definition and definition.filename == st.filename then
+        refuse(node, "read of module state " .. token.text)
+    end
+
+    return expressionNode(node, {kind = "global", name = token.text})
+end
+
+-- `a and b` is `let t = a in cond(t, b, t)`, and `or` the mirror of it.
+local function logical(st: any, node: any, op: string): any
+    local lhs = expression(st, node.lhs)
+    local rhs = expression(st, node.rhs)
+    local test = lhs
+    local t: integer? = nil
+    if not simple(lhs) then
+        t = temp(st, lhs.type)
+        test = var(t as integer, lhs.type)
+    end
+    local out = expressionNode(node, {kind = "cond", test = test})
+    if op == "and" then
+        out.yes, out.no = rhs, test
+    else
+        out.yes, out.no = test, rhs
+    end
+    if t then
+        return expressionNode(node, {kind = "let", var = t, value = lhs, body = out})
+    end
+
+    return out
+end
+
+local function binary(st: any, node: any): any
+    local op = node.op.text
+    if op == "and" or op == "or" then
+        return logical(st, node, op)
+    end
+    if op == "~=" then
+        local equal = expressionNode(node, {
+            kind = "binop",
+            op = "==",
+            lhs = expression(st, node.lhs),
+            rhs = expression(st, node.rhs)
+        })
+        return expressionNode(node, {kind = "unop", op = "not", operand = equal})
+    end
+    if not BINARY[op] then
+        refuse(node, "operator " .. op)
+    end
+
+    return expressionNode(node, {
+        kind = "binop",
+        op = op,
+        lhs = expression(st, node.lhs),
+        rhs = expression(st, node.rhs)
+    })
+end
+
+-- The effect summary of the body a callee names, when the checker resolved it.
+local function calleeEffects(st: any, callee: any): any
+    local v = callee.kind == "var" and st.vars[callee.var]
+    local body = v and v.definition and st.bodies[v.definition]
+
+    return body and body.effectSummary
+end
+
+local function call(st: any, node: any, callee: any, args: {any}): any
+    local out = expressionNode(node, {kind = "call", callee = callee, args = args})
+    out.effects = calleeEffects(st, callee)
+
+    return out
+end
+
+local function construction(st: any, node: any): any
+    local record = node.obj.kind == "name" and node.obj.token.definition and st.byDefinition[node.obj.token.definition]
+    local shape = record and st.records[record]
+    if not shape then
+        refuse(node, "construction of a record declared elsewhere")
+    end
+    local fields: {any} = {}
+    for i, arg in ipairs(node.args.exprs or {}) do
+        if arg.kind == "namedArg" then
+            fields[i] = {name = arg.name.text, value = expression(st, arg.value)}
+        else
+            local field = shape.fields[i]
+            if field == nil then
+                refuse(arg, "construction argument")
+            end
+            fields[i] = {name = field, value = expression(st, arg)}
+        end
+    end
+
+    return expressionNode(node, {kind = "new", record = record, fields = fields})
+end
+
+-- `obj:m(args)` is `let r = obj in call(m, r, args)`: the record method the
+-- checker resolved, or else the receiver's member `m`.
+local function methodCall(st: any, node: any): any
+    if node.safeObj or node.safeMethod then
+        refuse(node, "safe method call")
+    end
+    local receiver = expression(st, node.obj)
+    local r = receiver
+    local t: integer? = nil
+    if not simple(receiver) then
+        t = temp(st, receiver.type)
+        r = var(t as integer, receiver.type)
+    end
+    local definition = node.name.definition
+    local method = definition and st.byDefinition[definition]
+    local callee = method and var(method, node.name.inferredType) or position(node.name, {
+        kind = "index",
+        object = r,
+        key = const(node.name.text),
+        type = node.name.inferredType
+    })
+    local args = {r}
+    for _, arg in ipairs(expressions(st, node.args.exprs)) do
+        args[#args + 1] = arg
+    end
+    local out = call(st, node, callee, args)
+    if t then
+        return expressionNode(node, {kind = "let", var = t, value = receiver, body = out})
+    end
+
+    return out
+end
+
+local function tableConstructor(st: any, node: any): any
+    local items: {any} = {}
+    for i, field in ipairs(node.fields) do
+        if field.kind == "fieldItem" then
+            items[i] = {value = expression(st, field.value)}
+        elseif field.kind == "fieldNamed" then
+            items[i] = {key = const(field.name.text), value = expression(st, field.value)}
+        elseif field.kind == "fieldBracket" then
+            items[i] = {key = expression(st, field.key), value = expression(st, field.value)}
+        else
+            refuse(field, "table field")
+        end
+    end
+
+    return expressionNode(node, {kind = "table", items = items})
+end
+
+expression = function(st: any, node: any): any
+    local kind = node.kind
+    if kind == "number" then
+        return expressionNode(node, {kind = "const", value = number(node)})
+    elseif kind == "string" then
+        local text = lexer.literalstring(node.token.text)
+        if text == nil then
+            refuse(node, "string literal")
+        end
+        return expressionNode(node, {kind = "const", value = text})
+    elseif kind == "trueExpr" or kind == "nilExpr" then
+        return expressionNode(node, {kind = "const", value = kind == "trueExpr" or nil})
+    elseif kind == "falseExpr" then
+        return expressionNode(node, {kind = "const", value = false})
+    elseif kind == "name" then
+        return name(st, node)
+    elseif kind == "paren" then
+        -- Parentheses keep one value of a call.
+        local inner = expression(st, node.expr)
+        if inner.kind == "call" then
+            inner.single = true
+        end
+        return inner
+    elseif kind == "binop" then
+        return binary(st, node)
+    elseif kind == "unop" then
+        local op = node.op.text
+        if not UNARY[op] then
+            refuse(node, "operator " .. op)
+        end
+        return expressionNode(node, {kind = "unop", op = op, operand = expression(st, node.operand)})
+    elseif kind == "call" then
+        if node.recordConstruct then
+            return construction(st, node)
+        end
+        return call(st, node, expression(st, node.obj), expressions(st, node.args.exprs))
+    elseif kind == "methodCall" then
+        return methodCall(st, node)
+    elseif kind == "dotIndex" then
+        return expressionNode(node, {
+            kind = "index",
+            object = expression(st, node.obj),
+            key = const(node.name.text),
+            type = node.inferredType
+        })
+    elseif kind == "bracketIndex" then
+        return expressionNode(node, {
+            kind = "index",
+            object = expression(st, node.obj),
+            key = expression(st, node.expr)
+        })
+    elseif kind == "tableExpr" then
+        return tableConstructor(st, node)
+    end
+
+    return refuse(node, "expression " .. tostring(kind))
+end
+
+local function push(out: {any}, stat: any): nil
+    out[#out + 1] = stat
+end
+
+-- The place an assignment writes, with its object and key evaluated now.
+-- `stable` binds them to temporaries first, for a target read more than once
+-- or written after other values are computed.
+local function place(st: any, out: {any}, node: any, stable: boolean): any
+    local kind = node.kind
+    if kind == "name" then
+        local target = name(st, node)
+        if target.kind ~= "var" then
+            refuse(node, "assignment to global " .. node.token.text)
+        end
+        return target
+    end
+    local object: any, key: any
+    if kind == "dotIndex" then
+        object, key = expression(st, node.obj), const(node.name.text)
+    elseif kind == "bracketIndex" then
+        object, key = expression(st, node.obj), expression(st, node.expr)
+    else
+        refuse(node, "assignment target " .. tostring(kind))
+    end
+    if stable then
+        if not simple(object) then
+            local t = temp(st, object.type)
+            push(out, {kind = "bind", vars = {t}, values = {object}})
+            object = var(t, object.type)
+        end
+        if not simple(key) then
+            local t = temp(st, key.type)
+            push(out, {kind = "bind", vars = {t}, values = {key}})
+            key = var(t, key.type)
+        end
+    end
+
+    return position(node, {kind = "index", object = object, key = key, type = node.inferredType})
+end
+
+local function write(out: {any}, target: any, value: any): nil
+    if target.kind == "var" then
+        push(out, {kind = "set", var = target.var, value = value})
+    else
+        push(out, {kind = "store", object = target.object, key = target.key, value = value})
+    end
+end
+
+local function assignment(st: any, out: {any}, stat: any): nil
+    if #stat.targets == 1 and #stat.exprs == 1 then
+        local target = place(st, out, stat.targets[1], false)
+        write(out, target, expression(st, stat.exprs[1]))
+        return
+    end
+    -- Every target's place, then every value, then the writes.
+    local targets: {any} = {}
+    for i, node in ipairs(stat.targets) do
+        targets[i] = place(st, out, node, true)
+    end
+    local temps: {integer} = {}
+    for i, target in ipairs(targets) do
+        temps[i] = temp(st, target.type)
+    end
+    local values: {any} = {}
+    for i, node in ipairs(stat.exprs) do
+        values[i] = expression(st, node)
+    end
+    push(out, {kind = "bind", vars = temps, values = values})
+    for i, target in ipairs(targets) do
+        write(out, target, var(temps[i], target.type))
+    end
+end
+
+-- `t op= v` is `t = t op v`, with `t`'s object and key evaluated once.
+local function compound(st: any, out: {any}, stat: any): nil
+    local op = stat.op.text:sub(1, -2)
+    if not BINARY[op] then
+        refuse(stat, "compound operator " .. stat.op.text)
+    end
+    local target = place(st, out, stat.target, true)
+    local value = expression(st, stat.value)
+    write(out, target, expressionNode(stat, {kind = "binop", op = op, lhs = target, rhs = value}))
+end
+
+local function locals(st: any, out: {any}, stat: any): nil
+    if stat.pattern or (stat.attribs and #stat.attribs > 0) then
+        refuse(stat, "local binding pattern or attribute")
+    end
+    local values: {any} = {}
+    for i, node in ipairs(stat.exprs or {}) do
+        values[i] = expression(st, node)
+    end
+    local vars: {integer} = {}
+    for i, token in ipairs(stat.names) do
+        vars[i] = declare(st, token)
+    end
+    push(out, position(stat, {kind = "bind", vars = vars, values = values}))
+end
+
+local function conditional(st: any, out: {any}, stat: any): nil
+    local rest: {any} = stat.elseClause and block(st, stat.elseClause.body) or {}
+    for i = #stat.clauses, 1, -1 do
+        local clause = stat.clauses[i]
+        if clause.binding then
+            refuse(clause, "binding condition")
+        end
+        rest = {
+            position(clause, {
+                kind = "if",
+                test = expression(st, clause.cond),
+                yes = block(st, clause.body),
+                no = rest
+            })
+        }
+    end
+    push(out, rest[1])
+end
+
+local function exitWhen(test: any, exits: boolean): any
+    local leave = {{kind = "break"}}
+    if exits then
+        return {kind = "if", test = test, yes = leave, no = {}}
+    end
+
+    return {kind = "if", test = test, yes = {}, no = leave}
+end
+
+-- `v == nil`, a loop's exit test.
+local function isNil(n: integer, t: any): any
+    return {kind = "binop", op = "==", lhs = var(n, t), rhs = const(nil)}
+end
+
+-- `for v = a, b, c do B end`: `fornumprep` answers the first value and the
+-- limit Lua's rules convert `b` to, or nil when the loop runs no iteration and
+-- an error for a zero step; `fornumnext` answers the next value or nil.
+local function numericFor(st: any, out: {any}, stat: any): nil
+    local t = stat.var.inferredType
+    if t and t.tag == "uint64" then
+        refuse(stat, "unsigned numeric for")
+    end
+    local start = expression(st, stat.start)
+    local stop = expression(st, stat.stop)
+    local step = stat.step and expression(st, stat.step) or const(1)
+    local i, limit, by = temp(st, t), temp(st, stop.type), temp(st, step.type)
+    push(out, {kind = "bind", vars = {by}, values = {step}})
+    local prep = position(stat, {kind = "prim", op = "fornumprep", args = {start, stop, var(by, step.type)}})
+    push(out, position(stat, {kind = "bind", vars = {i, limit}, values = {prep}}))
+    local body = {exitWhen(isNil(i, t), true), {kind = "bind", vars = {declare(st, stat.var)}, values = {var(i, t)}}}
+    for _, s in ipairs(block(st, stat.body)) do
+        body[#body + 1] = s
+    end
+    local next = {kind = "prim", op = "fornumnext", args = {var(i, t), var(limit, stop.type), var(by, step.type)}}
+    push(out, position(stat, {kind = "loop", body = body, step = {{kind = "set", var = i, value = next}}}))
+end
+
+-- `for a, b in f, s, c do B end`: call `f(s, c)` each step, stop at nil, and
+-- carry the first result into the next call.
+local function genericFor(st: any, out: {any}, stat: any): nil
+    local values: {any} = {}
+    for i, node in ipairs(stat.exprs) do
+        values[i] = expression(st, node)
+    end
+    local f, s, c = temp(st, nil), temp(st, nil), temp(st, nil)
+    push(out, position(stat, {kind = "bind", vars = {f, s, c}, values = values}))
+    local names: {integer} = {}
+    for i, token in ipairs(stat.names) do
+        names[i] = declare(st, token)
+    end
+    local first = st.vars[names[1]]
+    local body = {
+        {kind = "bind", vars = names, values = {{kind = "call", callee = var(f), args = {var(s), var(c)}}}},
+        exitWhen(isNil(names[1], first.type), true),
+        {kind = "set", var = c, value = var(names[1], first.type)}
+    }
+    for _, s2 in ipairs(block(st, stat.body)) do
+        body[#body + 1] = s2
+    end
+    push(out, position(stat, {kind = "loop", body = body, step = {}}))
+end
+
+local function statement(st: any, out: {any}, stat: any): nil
+    local kind = stat.kind
+    if kind == "localStmt" then
+        locals(st, out, stat)
+    elseif kind == "assignStmt" then
+        if stat.isConst then
+            refuse(stat, "const field declaration")
+        end
+        assignment(st, out, stat)
+    elseif kind == "compoundAssign" then
+        compound(st, out, stat)
+    elseif kind == "callStmt" then
+        push(out, position(stat, {kind = "eval", value = expression(st, stat.expr)}))
+    elseif kind == "returnStmt" then
+        local values: {any} = {}
+        for i, node in ipairs(stat.exprs) do
+            values[i] = expression(st, node)
+        end
+        push(out, position(stat, {kind = "return", values = values}))
+    elseif kind == "ifStmt" then
+        conditional(st, out, stat)
+    elseif kind == "whileStmt" then
+        local body = {exitWhen(expression(st, stat.cond), false)}
+        for _, s in ipairs(block(st, stat.body)) do
+            body[#body + 1] = s
+        end
+        push(out, position(stat, {kind = "loop", body = body, step = {}}))
+    elseif kind == "repeatStmt" then
+        local body = block(st, stat.body)
+        push(out, position(stat, {kind = "loop", body = body, step = {exitWhen(expression(st, stat.cond), true)}}))
+    elseif kind == "fornumStmt" then
+        numericFor(st, out, stat)
+    elseif kind == "forinStmt" then
+        genericFor(st, out, stat)
+    elseif kind == "doStmt" then
+        for _, s in ipairs(block(st, stat.body)) do
+            push(out, s)
+        end
+    elseif kind == "breakStmt" then
+        push(out, position(stat, {kind = "break"}))
+    elseif kind == "continueStmt" then
+        push(out, position(stat, {kind = "continue"}))
+    elseif kind ~= "emptyStmt" then
+        refuse(stat, "statement " .. tostring(kind))
+    end
+end
+
+block = function(st: any, node: any): {any}
+    local out: {any} = {}
+    for _, stat in ipairs(node and node.stats or {}) do
+        statement(st, out, stat)
+    end
+
+    return out
+end
+
+-- The functions a module declares, numbered before any body is read so a body
+-- may call one declared after it, or itself.
+local function declareFunction(st: any, token: any, body: any, name: string): nil
+    local n = declare(st, token)
+    st.bodies[token.definition] = body
+    local fn = {index = #st.functions + 1, name = name, var = n, node = body}
+    st.functions[fn.index] = fn
+    st.byName[name] = fn
+end
+
+local function declareRecord(st: any, decl: any): nil
+    if decl.generics or decl.supertypes and #decl.supertypes > 0 then
+        refuse(decl, "generic or derived record")
+    end
+    local n = declare(st, decl.name)
+    local shape = {name = decl.name.text, var = n, fields = {}, methods = {}}
+    for _, entry in ipairs(decl.entries) do
+        if entry.kind == "fieldDecl" then
+            if entry.defaultValue then
+                refuse(entry, "field default")
+            end
+            shape.fields[#shape.fields + 1] = entry.name.text
+        elseif entry.kind == "inlineMethod" then
+            if entry.inlineStatic then
+                refuse(entry, "static record function")
+            end
+            local method = entry.name.text
+            declareFunction(st, entry.name, entry.body, shape.name .. ":" .. method)
+            shape.methods[method] = st.byDefinition[entry.name.definition]
+        else
+            refuse(entry, "record entry " .. tostring(entry.kind))
+        end
+    end
+    st.records[n] = shape
+end
+
+local function defineFunction(st: any, fn: any): any
+    local body = fn.node
+    if body.generics or body.varargParam then
+        refuse(body, "generic or variadic function")
+    end
+    st.owner = fn.index
+    local params: {integer} = {}
+    for i, param in ipairs(body.params) do
+        if param.vararg or param.modeTok or param.constTok then
+            refuse(param, "parameter mode")
+        end
+        params[i] = declare(st, param.name)
+    end
+
+    return position(body, {
+        index = fn.index,
+        name = fn.name,
+        var = fn.var,
+        params = params,
+        body = block(st, body.body),
+        signature = body.signatureType,
+        effects = body.effectSummary
+    })
+end
+
+--- The core form of a checked chunk's declarations: each top-level local
+--- function, and each local record with its instance methods. The chunk's
+--- other statements are its module initializer, which the core form does not
+--- carry because module initializers never run at build time.
+export function desugar(root: any, filename: string): Module
+    local st = newState()
+    st.filename = filename
+    for _, part in ipairs(root.blocks) do
+        for _, stat in ipairs(part.stats) do
+            if stat.kind == "localFuncStmt" then
+                declareFunction(st, stat.name, stat.body, stat.name.text)
+            elseif stat.kind == "recordDecl" then
+                declareRecord(st, stat)
+            end
+        end
+    end
+    local functions: {any} = {}
+    for i, fn in ipairs(st.functions) do
+        functions[i] = defineFunction(st, fn)
+    end
+    local byName: {[string]: any} = {}
+    for _, fn in ipairs(functions) do
+        byName[fn.name] = fn
+    end
+
+    return {functions = functions, byName = byName, records = st.records, vars = st.vars}
+end

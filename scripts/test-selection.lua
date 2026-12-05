@@ -38,6 +38,10 @@ function M.select(paths)
     if surfaces.docs then
         groups[#groups + 1] = "docs"
     end
+    -- The partial evaluator alone reaches only its own suites, as in CI.
+    if surfaces.pe then
+        groups[#groups + 1] = "partial-evaluation"
+    end
     if surfaces.measurement then
         groups[#groups + 1] = "measurement"
         suites = {"benchtest", "benchprojectstest"}

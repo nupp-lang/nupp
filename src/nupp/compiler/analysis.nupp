@@ -24,6 +24,7 @@ module nupp.compiler.analysis
 
 local cst = require("nupp.compiler.syntax.cst")
 local callfacts = require("nupp.compiler.callfacts")
+local escapeeffects = require("nupp.compiler.escapeeffects")
 local inlinefacts = require("nupp.compiler.inlinefacts")
 local viewfacts = require("nupp.compiler.viewfacts")
 const {type Cleanup} = require("nupp.compiler.types")
@@ -53,6 +54,7 @@ local FLAGS = {"allocates", "yields", "raises", "external"}
 -- Wide arithmetic allocates a box in ordinary execution but has no allocation
 -- after native scalar lowering. Other allocation sites must remain refusals.
 local INFERRED_FLAGS = {"rawYields", "allocatesBeyondWideArithmetic", "raisesBeyondBounds"}
+const MAX_ESCAPE_ROUNDS: integer = 16
 
 local function setOf(values)
     local out = {}
@@ -86,7 +88,22 @@ end
 local function unknownSummary(): analysis.Summary
     local out = summary()
     out.top = true
+    out.escape = escapeeffects.conservative()
     return out
+end
+
+local unknownCall = unknownSummary()
+unknownCall.allocates, unknownCall.raises, unknownCall.yields = true, true, true
+unknownCall.allocatesBeyondWideArithmetic, unknownCall.raisesBeyondBounds = true, true
+unknownCall.rawYields, unknownCall.external = true, true
+
+-- The same effects the checker infers are attached to a lowered call.
+-- A missing, foreign or widened summary has no lifetime guarantees.
+function analysis.callEffectSummary(value: any): any
+    if escapeeffects.of(value).top then
+        return unknownCall
+    end
+    return value
 end
 
 local function fromContract(contract: {[string]: any}): analysis.Summary
@@ -162,7 +179,9 @@ end
 
 local function same(a, b)
     local left, right = copy(a), copy(b)
-    return not join(left, right) and not join(right, left)
+    return not join(left, right)
+        and not join(right, left)
+        and escapeeffects.same(escapeeffects.of(a), escapeeffects.of(b))
 end
 
 ----------------------------------------------------------------------------
@@ -522,43 +541,50 @@ local function inferFunction(info, byDefinition)
 
     collectBindings(bodyContents(info.body))
     local rooted = {}
+    local noRoots = {}
     for definition, index in pairs(info.params) do
-        rooted[find(definition)] = info.paramNames[index]
+        local representative = find(definition)
+        local roots = rooted[representative]
+        if not roots then
+            roots = {}
+            rooted[representative] = roots
+        end
+        roots[info.paramNames[index]] = true
     end
 
-    local function rootOf(expr)
+    local function rootsOf(expr)
         local token = directName(expr)
         return token and rooted[find(token.definition)] or nil
     end
 
-    local function substitute(path, callee, args)
+    local function substitute(into, path, callee, args)
         if path:sub(1, 1) == "$" then
-            return path
+            into[path] = true
+            return
         end
         local root, rest = path:match("^([%a_][%w_]*)(.*)$")
-        if not root then
-            return "$capture"
-        end
         local index
         for j, name in ipairs(callee.paramNames or {}) do
             if name == root then
-                index = j;
+                index = j
                 break
             end
         end
         if not index then
-            return "$capture"
+            into["$capture"] = true
+            return
         end
-        local actual = rootOf(args[index])
+        local actual = rootsOf(args[index])
         if actual then
-            return actual .. rest
+            for name in pairs(actual) do
+                into[name .. rest] = true
+            end
+            return
         end
         local token = directName(args[index])
-        if token and localDefinitions[token.definition] then
-            return nil
+        if not token or not localDefinitions[token.definition] then
+            into["$capture"] = true
         end
-
-        return "$capture"
     end
 
     --- Whether a construction's type is a native-only aggregate: a struct
@@ -611,10 +637,7 @@ local function inferFunction(info, byDefinition)
             end
             for _, list in ipairs(LISTS) do
                 for path in pairs(effects[list] or {}) do
-                    local mapped = substitute(path, known, args)
-                    if mapped then
-                        out[list][mapped] = true
-                    end
+                    substitute(out[list], path, known, args)
                 end
             end
             for _, flag in ipairs(FLAGS) do
@@ -641,8 +664,7 @@ local function inferFunction(info, byDefinition)
             out.yields = true
             out.rawYields = true
         elseif PURE_BUILTINS[call.resolvedGlobal or ""] then
-            local root = rootOf(args[1])
-            if root then
+            for root in pairs(rootsOf(args[1]) or noRoots) do
                 out.reads[root .. "[*]"] = true
             end
         elseif name == "error" or name == "assert" then
@@ -654,16 +676,16 @@ local function inferFunction(info, byDefinition)
     end
 
     local function returnedRoots(expr)
-        local direct = rootOf(expr)
+        local direct = rootsOf(expr)
         if direct then
             return {[1] = direct}
         end
         if not expr or (expr.kind ~= "call" and expr.kind ~= "safeCall" and expr.kind ~= "methodCall") then
-            return {}
+            return noRoots
         end
         local known = knownCall(expr, byDefinition)
         if not known or known.summary.top then
-            return {}
+            return noRoots
         end
         local args, roots = callArgs(expr), {}
         for value in pairs(known.summary.returns or {}) do
@@ -671,9 +693,17 @@ local function inferFunction(info, byDefinition)
             if resultIndex and root then
                 for j, name in ipairs(known.paramNames or {}) do
                     if name == root then
-                        local actual = rootOf(args[j])
+                        local actual = rootsOf(args[j])
                         if actual then
-                            roots[tonumber(resultIndex)] = actual
+                            local slot = tonumber(resultIndex)
+                            local found = roots[slot]
+                            if not found then
+                                found = {}
+                                roots[slot] = found
+                            end
+                            for alias in pairs(actual) do
+                                found[alias] = true
+                            end
                         end
                     end
                 end
@@ -724,18 +754,19 @@ local function inferFunction(info, byDefinition)
         elseif kind == "call" or kind == "safeCall" or kind == "methodCall" then
             applyCall(node)
         elseif kind == "name" and not targetContext then
-            local root = node.token and rooted[find(node.token.definition)]
-            if root then
+            for root in pairs(rootsOf(node) or noRoots) do
                 out.reads[root] = true
             end
         elseif kind == "assignStmt" then
             for _, target in ipairs(node.targets or {}) do
                 local base = indexBase(target)
                 local token = directName(base)
-                local root = token and rooted[find(token.definition)]
-                if root and target ~= base then
-                    out.writes[root .. "[*]"] = true
-                    out.shapes[root] = true
+                local roots = rootsOf(base)
+                if roots and target ~= base then
+                    for root in pairs(roots) do
+                        out.writes[root .. "[*]"] = true
+                        out.shapes[root] = true
+                    end
                 elseif target ~= base and token and not localDefinitions[token.definition] then
                     out.writes["$capture[*]"] = true
                     out.shapes["$capture"] = true
@@ -752,14 +783,12 @@ local function inferFunction(info, byDefinition)
                 walk(base, base and base.kind == "name")
             end
             for j, expr in ipairs(node.exprs or {}) do
-                local escaped = rootOf(expr)
                 local target = node.targets and node.targets[j]
                 local targetName = directName(target)
-                if escaped
-                    and target
-                    and ((targetName and not localDefinitions[targetName.definition]) or not targetName)
-                then
-                    out.escapes[escaped] = true
+                if target and ((targetName and not localDefinitions[targetName.definition]) or not targetName) then
+                    for root in pairs(rootsOf(expr) or noRoots) do
+                        out.escapes[root] = true
+                    end
                 end
                 walk(expr, false)
             end
@@ -767,12 +796,11 @@ local function inferFunction(info, byDefinition)
         elseif kind == "compoundAssign" then
             local base = indexBase(node.target)
             local token = directName(base)
-            local root = token and rooted[find(token.definition)]
-            if root and node.target ~= base then
-                out.writes[root .. "[*]"] = true
-            end
-            if root and node.target ~= base then
-                out.shapes[root] = true
+            if node.target ~= base then
+                for root in pairs(rootsOf(base) or noRoots) do
+                    out.writes[root .. "[*]"] = true
+                    out.shapes[root] = true
+                end
             end
             if node.target ~= base and token and not localDefinitions[token.definition] then
                 out.writes["$capture[*]"] = true
@@ -783,12 +811,16 @@ local function inferFunction(info, byDefinition)
             for index, expr in ipairs(exprs) do
                 local roots = returnedRoots(expr)
                 if index == #exprs then
-                    for resultIndex, root in pairs(roots) do
-                        local output = index + resultIndex - 1
-                        out.returns[tostring(output) .. "=" .. root] = true
+                    for resultIndex, aliases in pairs(roots) do
+                        local output = tostring(index + resultIndex - 1) .. "="
+                        for root in pairs(aliases) do
+                            out.returns[output .. root] = true
+                        end
                     end
-                elseif roots[1] then
-                    out.returns[tostring(index) .. "=" .. roots[1]] = true
+                else
+                    for root in pairs(roots[1] or noRoots) do
+                        out.returns[tostring(index) .. "=" .. root] = true
+                    end
                 end
             end
         end
@@ -1374,19 +1406,38 @@ function analysis.run(result: analysis.Target, checker: analysis.Reporter?): ana
         if info.contract then
             info.summary = fromContract(info.contract)
         end
+        if info.body then
+            info.summary.escape = escapeeffects.bottom()
+        end
     end
+
+    local function resolveEscape(call: any): any
+        return knownCall(call, byDefinition)
+    end
+
     for phase = 1, 2 do
         callfacts.run(result.root, functions, byDefinition)
         -- Summaries start empty and grow to the least fixpoint, which is what
         -- lets a recursive function see its own effects rather than unknown.
         -- A pass that has not settled within the bound falls back to unknown.
         local settled = false
-        for _ = 1, #functions * 4 + 8 do
+        for round = 1, #functions * 4 + 8 do
             local changed = false
             for _, info in ipairs(functions) do
                 if info.body then
                     local inferred = inferFunction(info, byDefinition)
                     local nextSummary = info.contract and fromContract(info.contract) or inferred
+                    if not nextSummary.top and round <= MAX_ESCAPE_ROUNDS then
+                        nextSummary.escape = escapeeffects.infer(
+                            info.body,
+                            bodyContents(info.body),
+                            info.params,
+                            #info.paramNames,
+                            resolveEscape
+                        )
+                    else
+                        nextSummary.escape = escapeeffects.conservative()
+                    end
                     if not same(info.summary, nextSummary) then
                         info.summary, changed = nextSummary, true
                     end

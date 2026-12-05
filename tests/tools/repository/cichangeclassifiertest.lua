@@ -57,6 +57,129 @@ function M.compilerChangeSelectsEveryPlatformAndFixpoint()
     })
 end
 
+-- The partial evaluator is reached by nothing the compiler runs yet
+-- (pewiringtest holds that), so a change confined to it and its suites runs
+-- the fast checks and one Linux leg of its own group, and nothing else.
+local PE_ONLY_JOBS = {"fast-checks", "linux-integration"}
+
+local function selectsExactly(selection, expected, label)
+    local wanted = {}
+    for _, name in ipairs(expected) do
+        wanted[name] = true
+        test(selection.jobs[name], ("%s should select %s"):format(label, name))
+    end
+    for name in pairs(selection.jobs) do
+        test(wanted[name], ("%s should not select %s"):format(label, name))
+    end
+end
+
+function M.partialEvaluatorSourceRunsOnlyItsOwnSuites()
+    for _, paths in ipairs({
+        {"src/nupp/compiler/pe/coreform.nupp"},
+        {"src/nupp/compiler/pe/coreform.nupp", "src/nupp/compiler/pe/interpret.nupp"},
+        {"src/nupp/compiler/pe/coreform.nupp", "docs/learn/language/types.md"},
+    }) do
+        local selection = classifier().classify(paths)
+        local label = table.concat(paths, " + ")
+        test(selection.surfaces.pe, label .. " reaches the pe surface")
+        test(not selection.surfaces.compiler, label .. " is not a compiler change")
+        test(not selection.surfaces.library, label .. " is not a library change")
+        test(selection.peOnly, label .. " runs only the partial-evaluation group")
+        local expected = {"fast-checks", "linux-integration"}
+        if selection.surfaces.docs then
+            expected[#expected + 1] = "docs-site"
+        end
+        selectsExactly(selection, expected, label)
+    end
+end
+
+function M.partialEvaluatorSuitesRunOnlyThemselves()
+    for _, path in ipairs({"tests/compiler/pe/pecoreformtest.lua", "tests/compiler/pe/corpus/scalar.nupp"}) do
+        local selection = classifier().classify({path})
+        test(not selection.surfaces.tests, path .. " is not a broad test change")
+        test(selection.peOnly, path .. " runs only the partial-evaluation group")
+        selectsExactly(selection, PE_ONLY_JOBS, path)
+    end
+    local both = classifier().classify({"src/nupp/compiler/pe/coreform.nupp", "tests/compiler/pe/pecoreformtest.lua"})
+    test(both.peOnly)
+    selectsExactly(both, PE_ONLY_JOBS, "pe source and suite")
+end
+
+-- Anything else beside it is the change it would have been without it.
+function M.partialEvaluatorBesideAnotherSourceKeepsTheBroadSelection()
+    for _, other in ipairs({
+        "src/nupp/compiler/check/callexpr.nupp",
+        "src/nupp/compiler/vm/lower.nupp",
+        "tests/tools/lsp/lsptest.lua",
+        "some/place/nobody/described.txt",
+    }) do
+        local selection = classifier().classify({"src/nupp/compiler/pe/coreform.nupp", other})
+        local alone = classifier().classify({other})
+        test(not selection.peOnly, other .. " beside the evaluator keeps the full lanes")
+        for name in pairs(alone.jobs) do
+            test(selection.jobs[name], ("pe beside %s should still select %s"):format(other, name))
+        end
+    end
+    test(
+        classifier().classify({
+            "src/nupp/compiler/pe/coreform.nupp",
+            "src/nupp/compiler/check/callexpr.nupp"
+        }).jobs.fixpoint
+    )
+end
+
+function M.thePartialEvaluatorOnlyMatrixIsOneLinuxLeg()
+    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    for _, platform in ipairs(composer.platforms) do
+        if platform.key == "linux" then
+            local legs = composer.compose(platform, false, false, true)
+            test.eq(#legs, 1)
+            test.eq(legs[1].kind, "lane")
+            test.eq(legs[1].select, "--group=partial-evaluation")
+            test.eq(legs[1].shards, 1)
+            test(#composer.compose(platform, false, false, false) > 1, "other changes keep the full lanes")
+        end
+    end
+
+    local groups, policy = dofile("tests/groups.lua")
+    test.eq(table.concat(groups["partial-evaluation"], ","), "pe*test,!perfbudgettest")
+    test.eq(policy.scopeGlobs["pe*test"], "component")
+    test.eq(policy.scopes.pecoreformtest, nil, "a PE suite takes its scope from the glob")
+    test.eq(
+        dofile("scripts/test-selection.lua").select({
+            "src/nupp/compiler/pe/coreform.nupp"
+        }).groups[1],
+        "partial-evaluation"
+    )
+end
+
+-- The fixpoint is the longest Linux job, so a pull request or a push to a task
+-- branch leaves it out; trunk pushes, the nightly run and a dispatch keep it.
+function M.branchRunsLeaveTheFixpointToTheTrunk()
+    local branch = classifier().withoutFixpoint(classifier().classify({"src/nupp/compiler/check/callexpr.nupp"}))
+    test(not branch.jobs.fixpoint, "a pull request or task branch leaves the fixpoint out")
+    test.eq(branch.reasons.fixpoint, "the fixpoint runs on trunk pushes, nightly and dispatch")
+    for _, name in ipairs({"fast-checks", "linux-integration", "windows-integration", "gpu-linux"}) do
+        test(branch.jobs[name], name .. " should stay")
+    end
+    test(not classifier().encode(branch):find('"fixpoint":true', 1, true), "required-ci reads the dropped fixpoint")
+
+    local trunk = classifier().classify({"src/nupp/compiler/check/callexpr.nupp"})
+    test(trunk.jobs.fixpoint, "a trunk push keeps the fixpoint")
+
+    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
+    local workflow = file:read("*a")
+    file:close()
+    local expression = workflow:match("NUPP_CI_NO_FIXPOINT: >%-\n(.-)\n%s*run:")
+    test(expression, "the classify step sets NUPP_CI_NO_FIXPOINT")
+    test(expression:find("github.event_name == 'pull_request'", 1, true), "pull requests leave it out")
+    for _, trunkName in ipairs({"'main'", "'core-dev'", "github.event.repository.default_branch"}) do
+        test(expression:find("github.ref_name != " .. trunkName, 1, true), "a trunk push keeps it: " .. trunkName)
+    end
+    test(not expression:find("schedule", 1, true), "the nightly run keeps it")
+    test(not expression:find("workflow_dispatch", 1, true), "a dispatch keeps it")
+end
+
 function M.linuxOnlyDropsEveryNonLinuxJob()
     local selection = classifier().linuxOnly(classifier().classify({"src/nupp/compiler/check/callexpr.nupp"}))
     for _, name in ipairs({"macos-integration", "windows-integration", "gpu-windows"}) do
@@ -578,6 +701,7 @@ function M.everyNamedGroupMemberNamesASuiteThatExists()
     for _, name in ipairs(names) do
         for _, member in ipairs(groups[name]) do
             if not member:find("*", 1, true) then
+                member = member:gsub("^!", "")
                 test(suites[member] == true, ("group %s names %s, which is not a suite"):format(name, member))
             end
         end

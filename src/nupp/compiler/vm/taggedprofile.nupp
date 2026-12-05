@@ -24,6 +24,8 @@ local scalarcapabilities = require("nupp.compiler.vm.scalarcapabilities")
 local scalarlanes = require("nupp.compiler.vm.scalarlanes")
 local columnaraccess = require("nupp.compiler.vm.columnaraccess")
 local sendableoutline = require("nupp.compiler.vm.sendableoutline")
+local recordfacts = require("nupp.compiler.vm.recordfacts")
+local localrecord = require("nupp.compiler.vm.localrecord")
 export const booleanKind = "tagged"
 local binding = taggedvalues.binding
 local catalog = taggedvalues.catalog
@@ -1304,7 +1306,12 @@ export function forVersion(version: integer): any
         )
     end
     profile.binary = function(ctx: any, node: any, expected: string?): integer?
-        return taggedstatements.binary(ctx, node, expected, version)
+        local value = taggedstatements.binary(ctx, node, expected, version)
+        if ctx.hasRecordConstruction and value ~= nil and ctx.block then
+            localrecord.arithmetic(ctx.g, ctx.block, value, node.lhs.inferredType, node.rhs.inferredType)
+        end
+
+        return value
     end
     if version >= 6 then
         profile.numericFor = function(ctx: any, stat: any, expected: any): any
@@ -1512,6 +1519,7 @@ export function forVersion(version: integer): any
                 return taggedstructs.construct(ctx, node, declared, names, values) as integer
             end
             if origin and callsite and callsite.constructorEntry then
+                localrecord.decline(ctx.g, node, "constructor call")
                 return construct(ctx, node, origin) as integer
             end
             need(
@@ -1547,6 +1555,7 @@ export function forVersion(version: integer): any
                 slots[#slots + 1] = binding.name
             end
             local record = ctx.emit(node, "NewTable", {}, "tagged")
+            local block, allocation = ctx.block, #ctx.block.op
             for index, value in ipairs(values) do
                 ctx.emit(node, "SetIdx", {record, taggedvalues.slotKey(ctx, node, origin, slots[index]), value}, nil)
             end
@@ -1557,6 +1566,8 @@ export function forVersion(version: integer): any
                 {corelibrary.id("SETMETATABLE"), ctx.readHeld(held), ctx.readHeld(heldClass)},
                 "tagged"
             )
+            recordfacts.construction(ctx.g, block, allocation, #block.op, origin, node)
+            ctx.hasRecordConstruction = true
             record = ctx.readHeld(held)
             ctx.release(held)
             ctx.release(heldClass)
@@ -1613,7 +1624,13 @@ export function forVersion(version: integer): any
             local member = node.overloadMember or node.name.text
             local key = ctx.emit(node, "K", {pool(ctx, "str", member)}, "tagged")
 
-            return ctx.emit(node, "GetIdx", {object, key}, "tagged") as integer
+            local value = ctx.emit(node, "GetIdx", {object, key}, "tagged")
+            local origin = slot and recordOrigin(node.obj.inferredType)
+            if origin and member == node.name.text then
+                recordfacts.access(ctx.g, ctx.block, #ctx.block.op, origin, member, false, node.inferredType)
+            end
+
+            return value as integer
         end
         profile.isGlobal = taggedvalues.isGlobal
         -- A whole-record cleanup still runs after an optional field leaves.
@@ -1648,7 +1665,14 @@ export function forVersion(version: integer): any
                 local key = ctx.emit(node, "K", {pool(ctx, "str", node.name.text)}, "tagged")
                 object = ctx.readHeld(held)
                 ctx.release(held)
-                return {receiver = object, index = key, kind = "tagged"}
+                return {
+                    receiver = object,
+                    index = key,
+                    kind = "tagged",
+                    recordOrigin = slot and recordOrigin(node.obj.inferredType),
+                    recordName = node.name.text,
+                    valueType = rhs and rhs.inferredType
+                }
             end
             need(node.kind == "bracketIndex", "only keyed assignment targets are admitted")
             local access = catalog(ctx).indexedByNode[node]
@@ -1678,7 +1702,20 @@ export function forVersion(version: integer): any
             end
             need(target.indexed == nil, "compound span assignment needs a checked getter and setter")
 
-            return ctx.emit(node, "GetIdx", {receiver, ctx.readHeld(target.heldIndex)}, "tagged") as integer
+            local value = ctx.emit(node, "GetIdx", {receiver, ctx.readHeld(target.heldIndex)}, "tagged")
+            if target.recordOrigin then
+                recordfacts.access(
+                    ctx.g,
+                    ctx.block,
+                    #ctx.block.op,
+                    target.recordOrigin,
+                    target.recordName,
+                    false,
+                    node.inferredType
+                )
+            end
+
+            return value as integer
         end
         profile.assignTarget = function(ctx: any, node: any, target: any, receiver: integer, value: integer): nil
             if target.structField then
@@ -1697,6 +1734,17 @@ export function forVersion(version: integer): any
             end
             need(indexedaccess.write(node) == nil, "indexed span lacks its issued setter")
             ctx.emit(node, "SetIdx", {receiver, ctx.readHeld(target.heldIndex), value}, nil)
+            if target.recordOrigin then
+                recordfacts.access(
+                    ctx.g,
+                    ctx.block,
+                    #ctx.block.op,
+                    target.recordOrigin,
+                    target.recordName,
+                    true,
+                    target.valueType
+                )
+            end
         end
 
         -- A loop over a state table advanced by library step `id`, which
@@ -3012,6 +3060,9 @@ export function forVersion(version: integer): any
             end
             g.counts.v = count
             graph.verify(g)
+            if ctx.hasRecordConstruction then
+                localrecord.analyze(g, catalog(ctx))
+            end
         end
         local withCleanup: any = nil
         profile.forOwner = function(p: any, owner: any): any

@@ -8,9 +8,10 @@ local executable = require("nupp.compiler.vm.coregraphexecutable")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local copies = require("nupp.compiler.vm.graphcopies")
 local graph = require("nupp.compiler.vm.graph")
+local localrecord = require("nupp.compiler.vm.localrecord")
 local M = {}
 
-local function checked(text)
+local function checked(text, profile)
     local path, name = "=core_executable.nupp", "core_executable"
     local parsed = parser.parse(text, path)
     test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
@@ -23,9 +24,181 @@ local function checked(text)
     for _, diagnostic in ipairs(diagnostics) do
         assert(diagnostic.severity ~= "error", diagnostic.msg)
     end
-    local p = program.describe({{name = name, path = path, parsed = parsed, diagnostics = diagnostics}}, name)
+    local inputs = {{name = name, path = path, parsed = parsed, diagnostics = diagnostics}}
+    if profile then
+        inputs = require("helpers.recordfactory").inputs(inputs, name)
+    end
+    local p = program.describe(inputs, name)
 
-    return program.compile(p, tagged)
+    return program.compile(p, profile or tagged)
+end
+
+local function recordDecisions(source)
+    local result = {}
+    local input = checked(source, tagged.forVersion(8))
+    for _, body in ipairs(input.graphs) do
+        for _, decision in ipairs(localrecord.decisions(body)) do
+            result[#result + 1] = decision
+        end
+    end
+
+    return result
+end
+
+local plainPair = [[
+local record Pair
+    left: integer
+    right: integer
+end
+]]
+
+function M.localRecordAdmissionTracksAliasesAndEndsAtTheLastUse()
+    local plans = recordDecisions(
+        plainPair
+        .. [[
+local function compute(a: integer, b: integer): integer
+    local p = Pair(left = a, right = b)
+    local alias = p
+    alias.left = a + 1
+    local result = p.left * 10 + alias.right
+    local next = Pair(left = 2, right = 3)
+    return result + next.right
+end
+return compute(2, 3)
+]]
+    )
+    test.eq(#plans, 2)
+    local first, second = plans[1], plans[2]
+    test.eq(first.reason, nil)
+    test.eq(second.reason, nil)
+    test.eq(first.site.block, second.site.block)
+    test.eq(first.definition, first.site.block.dst[first.site.at])
+    test.eq(second.definition, second.site.block.dst[second.site.at])
+    assert(first.definition ~= second.definition)
+    assert(first.last < second.site.at)
+    test.eq(#first.fields, 3)
+    test.eq(first.fields[1].name, "left")
+    test.eq(first.fields[1].write, true)
+    test.eq(first.fields[2].name, "left")
+    test.eq(first.fields[3].name, "right")
+    test.eq(first.fields[3].at, first.last)
+end
+
+function M.localRecordAdmissionRefusesObservableUses()
+    local cases = {
+        {
+            "publication",
+            [[
+local points: {Pair} = {}
+local p = Pair(left = 2, right = 3)
+points[1] = p
+return points[1].left
+]]
+        },
+        {
+            "dynamic field",
+            [[
+local function run(key: string): any
+    local p = Pair(left = 2, right = 3)
+    local dynamic: any = p
+    return dynamic[key]
+end
+return run("left")
+]]
+        },
+        {
+            "identity",
+            [[
+local function compare(other: any): boolean
+    local p = Pair(left = 2, right = 3)
+    return p == other
+end
+return compare(nil)
+]]
+        },
+        {
+            "suspension",
+            [[
+local function pending(): integer
+    local p = Pair(left = 2, right = 3)
+    coroutine.yield(nil)
+    return p.left
+end
+return pending
+]]
+        },
+        {
+            "unsupported join",
+            [[
+local function run(choice: boolean): integer
+    local p = Pair(left = 2, right = 3)
+    if choice then
+        p.left = 4
+    end
+    return p.left
+end
+return run(true)
+]]
+        },
+        {
+            "call while live",
+            [[
+local function run(callback: function(): nil): integer
+    local p = Pair(left = 2, right = 3)
+    callback()
+    return p.left
+end
+return run(function(): nil end)
+]]
+        },
+        {
+            "unproved record class exposure",
+            [[
+rawset(Pair as any, "__gc", function(): nil end)
+local p = Pair(left = 2, right = 3)
+return p.left
+]]
+        }
+    }
+    for _, item in ipairs(cases) do
+        local plans = recordDecisions(plainPair .. item[2])
+        test.eq(#plans, 1, item[1])
+        test.eq(plans[1].reason, item[1])
+    end
+end
+
+function M.localRecordAdmissionRequiresAnUnobservableClassAndAllowsDeadTransport()
+    local after = recordDecisions(
+        plainPair
+        .. [[
+local function run(callback: function(): nil): integer
+    local p = Pair(left = 2, right = 3)
+    local result = p.left
+    callback()
+    return result
+end
+return run(function(): nil end)
+]]
+    )
+    test.eq(#after, 1)
+    test.eq(after[1].reason, nil)
+
+    local shared = recordDecisions(
+        plainPair
+        .. [[
+local function measure(): integer
+    local p = Pair(left = 2, right = 3)
+    return p.left
+end
+local function publish(): Pair
+    return Pair(left = 5, right = 6)
+end
+return measure(), publish()
+]]
+    )
+    test.eq(#shared, 2)
+    test.eq(shared[1].reason, "unproved record class exposure")
+    test.eq(shared[2].reason, "publication")
 end
 
 local function refuses(action, message)

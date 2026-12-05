@@ -147,3 +147,80 @@ local aligned = allocator.arena(pageSize = 128)
 exercise(aligned, 64)
 aligned:reset()
 aligned:close()
+
+local lifetimeCounts: Counters = {allocated = 0, closed = 0, fail = false, short = false}
+local lifetimeBacking = CountingAllocator(counters = lifetimeCounts)
+local reusable = allocator.arena(pageSize = 8, allocator = lifetimeBacking)
+do
+    local first = reusable:allocate(6, 1)
+    local head = first:write()
+    head[1], head[6] = 21, 42
+
+    local second = reusable:allocate(2, 1)
+    do
+        local tail = second:write()
+        tail[1], tail[2] = 43, 44
+    end
+    assert(lifetimeCounts.allocated == 1, "disjoint live blocks share the first page")
+    local tail = second:read()
+
+    local overflow = reusable:allocate(1, 1)
+    do
+        local last = overflow:write()
+        last[1] = 45
+    end
+    assert(lifetimeCounts.allocated == 2, "the overflow block needs a second page")
+    refuses(
+        function(): nil
+            reusable:reset()
+        end,
+        "still has live blocks"
+    )
+    assert(head[1] == 21 and head[6] == 42 and tail[1] == 43 and tail[2] == 44)
+    assert(overflow:read()[1] == 45, "a refused reset preserves all live bytes")
+end
+
+reusable:reset()
+do
+    local first = reusable:allocate(8, 1)
+    local second = reusable:allocate(1, 1)
+    local head, tail = first:read(), second:read()
+    assert(lifetimeCounts.allocated == 2 and lifetimeCounts.closed == 0, "reset reuses both retained pages")
+    for index = 1, #head do
+        assert(head[index] == 0, "reset clears the used range of the first page")
+    end
+    assert(tail[1] == 0, "reset clears the used range of the overflow page")
+
+    reusable:close()
+    refuses(
+        function(): nil
+            local _block = reusable:allocate(1, 1)
+        end,
+        "arena is closed"
+    )
+    refuses(
+        function(): nil
+            reusable:reset()
+        end,
+        "arena is closed"
+    )
+    assert(head[1] == 0 and tail[1] == 0 and lifetimeCounts.closed == 0, "live views retain both closed arena pages")
+end
+reusable:close()
+assert(lifetimeCounts.closed == 2, "the last lease frees the retained pages exactly once")
+
+local function detachedBlock(policy: allocator.Allocator): allocator.Block
+    local shortLived = allocator.arena(pageSize = 8, allocator = policy)
+    return shortLived:allocate(1, 1)
+end
+
+do
+    local detached = detachedBlock(lifetimeBacking)
+    do
+        local bytes = detached:write()
+        bytes[1] = 63
+    end
+    collectgarbage("collect")
+    assert(detached:read()[1] == 63 and lifetimeCounts.closed == 2, "a lease can outlive its allocator")
+end
+assert(lifetimeCounts.allocated == 3 and lifetimeCounts.closed == 3, "the final lease releases the collected arena")
