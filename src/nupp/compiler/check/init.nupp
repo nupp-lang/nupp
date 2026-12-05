@@ -763,10 +763,8 @@ local function finalizeCallGuarantees(c: state.Checker, queries: any)
         if value.kind == "funcbody" then
             return value.effectSummary, value.callableEffects, value.callableRelations
         elseif value.kind == "funcExpr" or value.kind == "shortfn" then
-            return value.body
-                and value.body.effectSummary, value.body
-                and value.body.callableEffects, value.body
-                and value.body.callableRelations
+            local body = value.kind == "shortfn" and value or value.body
+            return body and body.effectSummary, body and body.callableEffects, body and body.callableRelations
         elseif value.kind == "name" and value.token and queries then
             local known = queries.known(value.token)
             return known and known.summary
@@ -801,7 +799,9 @@ local function finalizeCallGuarantees(c: state.Checker, queries: any)
             return nil
         end
         local known = value.kind == "name" and queries and queries.known(value.token)
-        local body = known and known.body or value.kind == "funcbody" and value or value.body
+        local body = known and known.body
+            or (value.kind == "funcbody" or value.kind == "shortfn") and value
+            or value.body
 
         return body and body[family]
     end
@@ -2789,7 +2789,7 @@ function checkMod.check(
                 c.comptimeFunctionDepth = c.comptimeFunctionDepth - 1
                 stat.comptimeFunction = true
             end
-            for _, nameTok in ipairs(stat.names or {}) do
+            for index, nameTok in ipairs(stat.names or {}) do
                 local entry = c.scope.vars[nameTok.text]
                 if helper then
                     c.comptimeFunctions[nameTok.text] = helper
@@ -2799,7 +2799,9 @@ function checkMod.check(
                         entry.definition.comptimeOnly = true
                     end
                 end
-                exportValue(nameTok, entry and entry.t, entry and entry.definition, nil, true, not helper)
+                local callable = not helper and entry and entry.t and entry.t.tag == "func"
+                local value = callable and stat.exprs and stat.exprs[index] or nil
+                exportValue(nameTok, entry and entry.t, entry and entry.definition, value, true, not helper)
                 c.privateExport.exported(nameTok, "values")
             end
             return

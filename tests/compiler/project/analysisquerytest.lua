@@ -189,9 +189,77 @@ end
     local summary = analysis.callEffectSummary(binding.summary)
     assert(summary.allocates and summary.escape.allocationBodySize and summary.escape.retains == 0)
     local calls = require("nupp.compiler.vm.graphcalls")
-    local candidate = {owner = {}, body = binding.body, effects = {callSummary = summary}}
+    local candidate = {owner = {}, body = binding.body, summary = summary, effects = {callSummary = summary}}
     assert(calls.allocationInlineCandidate(candidate, summary.escape.allocationBodySize) == binding.body)
     assert(calls.allocationInlineCandidate(candidate, summary.escape.allocationBodySize - 1) == nil)
+    candidate.effects.callSummary = analysis.callEffectSummary(nil)
+    assert(calls.allocationInlineCandidate(candidate, summary.escape.allocationBodySize) == nil)
+end
+
+function test.resultRetentionAndReplacementContractsAreConservative()
+    local escape = require("nupp.compiler.escapeeffects")
+    local queries, result = analysed(
+        [[
+local type Cell = {n: integer}
+local saved: Cell? = nil
+local function original(left: Cell, right: Cell): Cell return left end
+local function alias(left: Cell, right: Cell): Cell return right end
+local function mutate(left: Cell, right: Cell): Cell
+    left.n = right.n
+    return left
+end
+local function readOnly(value: Cell): integer return 1 end
+local function writeField(value: Cell): integer
+    value.n = 1
+    return 1
+end
+local function recur(left: Cell, right: Cell, count: integer): Cell
+    if count == 0 then return left end
+    return recur(right, left, count - 1)
+end
+local function opaque(left: Cell, right: Cell, callback: any): Cell
+    return callback(left, right)
+end
+local function fresh(): Cell
+    local value: Cell = {n = 1}
+    local aliasValue = value
+    return aliasValue
+end
+local function kept(): Cell
+    local value: Cell = {n = 1}
+    saved = value
+    return value
+end
+local function pair(left: Cell, right: Cell): (Cell, Cell)
+    saved = left
+    return left, {n = right.n}
+end
+]]
+    )
+
+    local function summary(name)
+        return analysis.callEffectSummary(queries.known(findName(result.root, name)).summary)
+    end
+
+    local original, alias, mutate = summary("original"), summary("alias"), summary("mutate")
+    local recursive, opaque = summary("recur"), summary("opaque")
+    assert(original.escape.returns[1] == 1 and alias.escape.returns[1] == 2 and mutate.escape.mutates == 1)
+    assert(recursive.escape.returns[1] == 3 and not escape.resultMayBeRetained(recursive, 1))
+    assert(opaque.top and escape.resultMayBeRetained(opaque, 1))
+    assert(escape.preserves(recursive, original) and not escape.preserves(original, recursive))
+    assert(not escape.preserves(original, alias))
+    assert(not escape.preserves(original, mutate))
+    assert(not escape.preserves(original, opaque))
+    local readOnly, writeField = summary("readOnly"), summary("writeField")
+    assert(not escape.resultMayBeRetained(writeField, 1) and writeField.escape.mutates == 1)
+    assert(not escape.preserves(readOnly, writeField))
+    local fresh, kept, pair = summary("fresh"), summary("kept"), summary("pair")
+    assert(not escape.resultMayBeRetained(fresh, 1) and escape.resultMayBeRetained(kept, 1))
+    assert(not escape.preserves(fresh, kept) and escape.preserves(kept, fresh))
+    assert(pair.escape.retains == 1 and escape.resultMayBeRetained(pair, 1))
+    assert(not escape.resultMayBeRetained(pair, 2) and escape.resultMayBeRetained(pair, 17))
+    fresh.escape.retainedResults = nil
+    assert(escape.resultMayBeRetained(fresh, 1) and escape.preserves(fresh, kept))
 end
 
 function test.nativeAllocationFactsPreserveOrdinaryWideBoxing()
