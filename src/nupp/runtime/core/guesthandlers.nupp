@@ -964,7 +964,19 @@ export function FrameGet(
         ops.fail(ctx, frame, pc, ops.INVALID)
         return native.fail()
     end
-    local result = framearrays.read(frame, regs, first, length, slots.readValue(frame, regs, native.index(key)), clear)
+    local index = framearrays.position(slots.readValue(frame, regs, native.index(key)))
+    local result = values.NIL
+    if index > 0ULL and index <= length then
+        result = slots.readValue(frame, regs, native.index(first + index - 1ULL))
+    end
+    if clear ~= 0ULL then
+        local at = first
+        local stop = first + length
+        while at < stop do
+            slots.writeValue(frame, regs, native.index(at), values.NIL)
+            at = at + 1ULL
+        end
+    end
     slots.writeValue(frame, regs, native.index(dst), result)
 
     return native.dispatch(native.pointer(native.address(pc) + ops.INSTRUCTION_BYTES), regs, ints, floats, ctx, frame)

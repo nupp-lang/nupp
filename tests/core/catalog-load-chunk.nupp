@@ -29,6 +29,11 @@ export const result = function(callback: any, n: integer): any
         bump = bump,
         fail = function(): nil
             error("chunk failure")
+        end,
+        pick = function(key: any): any
+            local left, right = "left", "right"
+            local slots: {any} = {left, right}
+            return slots[key]
         end
     }
 end

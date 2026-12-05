@@ -1,0 +1,59 @@
+module nupp.core.catalogframearrays
+
+const hostcalls = require("nupp.runtime.hostcalls")
+
+local function read(key: any): any
+    local left: any = 17
+    local right: any = "right"
+    local values: {any} = {left, right, nil}
+    return values[key]
+end
+
+assert(read(1) == 17 and read(1.0) == 17 and read(2.0) == "right")
+assert(read("1") == nil and read(-1) == nil and read(0) == nil and read(4) == nil)
+assert(read(1.5) == nil and read(0.0 / 0.0) == nil and read(math.huge) == nil)
+assert(read(-math.huge) == nil and read(1 << 55) == nil and read(nil) == nil)
+assert(read(3) == nil and read(false) == nil)
+
+local function payload(suffix: string): string
+    return string.rep(suffix, 80)
+end
+
+local function capture(key: any): any
+    local l = payload("frame")
+    local r = payload("right")
+    local values: {any} = {l, r, nil}
+    l = ""
+    r = ""
+    coroutine.yield(7, l, r, false, true, 32, 64, 128)
+
+    return values[key]
+end
+
+local original = coroutine.create(capture)
+local ok, yielded = coroutine.resume(original, 2)
+assert(ok and yielded == 7 and coroutine.status(original) == "suspended")
+collectgarbage("collect")
+local saved = hostcalls.snapshotthreadstate(original)
+-- The explicit differential test also checks the tagged root window. The
+-- right payload survives only in the private array after the first collect.
+if os.getenv("NUPP_FRAME_ARRAYS") == "1" then
+    local frame = saved[10]
+    local right = payload("right")
+    local count = 0
+    for slot = 1, frame[6] as integer do
+        if frame[6 + slot] == right then
+            count += 1
+        end
+    end
+    assert(count == 1, "the retained payload must occupy only its array slot")
+end
+local restored = hostcalls.snapshotrestorethread(saved)
+assert(restored ~= original and coroutine.status(restored) == "suspended")
+assert(coroutine.close(original))
+saved = nil
+collectgarbage("collect")
+local resumed, result = coroutine.resume(restored)
+assert(resumed and result == payload("right") and coroutine.status(restored) == "dead")
+
+export const result = #result
