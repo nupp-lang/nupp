@@ -27,7 +27,10 @@ checked type, an expression the type the checker inferred for it, and a
 function and a call the effect summary of the body they run.
 
 Expressions are `const`, `var`, `global`, `unop`, `binop`, `cond`, `let`,
-`call`, `prim`, `index`, `new` and `table`. Statements are `bind`, `set`,
+`call`, `prim`, `index`, `new`, `table`, `module` and `member`. A module
+`const` bound to a number reads as that `const`, and one bound to a `require`
+as a `module`; a member of a `module` is a `member`, carrying the checked
+declaration it names, which the evaluator asks the ABI it is bound to about. Statements are `bind`, `set`,
 `store`, `eval`, `if`, `loop`, `break`, `continue` and `return`. A `call` or
 `prim` that ends an expression list supplies all its results, as in Lua,
 unless it is `single`, as a parenthesized call is.
@@ -73,7 +76,8 @@ export type Module = {
     functions: {Function},
     byName: {[string]: Function},
     records: {[integer]: Record},
-    vars: {Var}
+    vars: {Var},
+    requires: {string}?
 }
 
 local BINARY: {
@@ -123,13 +127,13 @@ local function expressionNode(node: any, out: any): any
     return position(node, out)
 end
 
+-- A number literal's value. An unsigned one is its 64-bit word as a host
+-- integer, so it must be written in hexadecimal or fit in an int64.
 local function number(node: any): any
     local text = node.token.text:gsub("_", "")
-    if text:match("[Uu][Ll][Ll]$") then
-        refuse(node, "unsigned literal")
-    end
-    local value = tonumber((text:gsub("[Ll][Ll]$", "")))
-    if value == nil then
+    local unsigned = text:match("[Uu][Ll][Ll]$") ~= nil
+    local value = tonumber((text:gsub("[Uu]?[Ll][Ll]$", "")))
+    if value == nil or unsigned and math.type(value) ~= "integer" then
         refuse(node, "number literal " .. text)
     end
 
@@ -140,7 +144,16 @@ end
 --- `byDefinition` maps a checked definition to its number and `bodies` a
 --- definition to the function body it names, for call facts.
 local function newState(): any
-    return {vars = {}, byDefinition = {}, bodies = {}, functions = {}, byName = {}, records = {}, owner = nil}
+    return {
+        vars = {},
+        byDefinition = {},
+        bodies = {},
+        functions = {},
+        byName = {},
+        records = {},
+        modules = {},
+        owner = nil
+    }
 end
 
 local function newVar(st: any, name: string, definition: any, t: any, owner: integer?): integer
@@ -200,6 +213,14 @@ local function name(st: any, node: any): any
     local n = definition and st.byDefinition[definition]
     if n then
         return expressionNode(node, {kind = "var", var = n})
+    end
+    local bound = definition and st.modules[definition]
+    if bound then
+        -- A module constant: a required module or a number.
+        return expressionNode(
+            node,
+            bound.kind == "module" and {kind = "module", name = bound.name} or {kind = "const", value = bound.value}
+        )
     end
     if definition and definition.filename == st.filename then
         refuse(node, "read of module state " .. token.text)
@@ -382,6 +403,15 @@ expression = function(st: any, node: any): any
         return call(st, node, expression(st, node.obj), expressions(st, node.args.exprs))
     elseif kind == "methodCall" then
         return methodCall(st, node)
+    elseif kind == "dotIndex" and node.obj.kind == "name" and expression(st, node.obj).kind == "module" then
+        -- A member of a required module, with the checked declaration it
+        -- names: what it is depends on the ABI the evaluation is bound to.
+        return expressionNode(node, {
+            kind = "member",
+            module = expression(st, node.obj).name,
+            name = node.name.text,
+            definition = node.name.definition
+        })
     elseif kind == "dotIndex" then
         return expressionNode(node, {
             kind = "index",
@@ -703,14 +733,50 @@ end
 --- function, and each local record with its instance methods. The chunk's
 --- other statements are its module initializer, which the core form does not
 --- carry because module initializers never run at build time.
+-- A module `const` of one name bound to a `require` of a module or to a
+-- number literal, which a function body may read as what it is.
+local function declareConstant(st: any, stat: any): nil
+    if not stat.isConst or #stat.names ~= 1 or #stat.exprs ~= 1 then
+        return
+    end
+    local definition = stat.names[1].definition
+    local e = stat.exprs[1]
+    if definition == nil then
+        return
+    end
+    if e.kind == "number" then
+        st.modules[definition] = {kind = "const", value = number(e)}
+    elseif e.kind == "call"
+        and e.obj.kind == "name"
+        and e.obj.token.text == "require"
+        and #(e.args.exprs or {}) == 1
+        and e.args.exprs[1].kind == "string"
+    then
+        st.modules[definition] = {kind = "module", name = lexer.literalstring(e.args.exprs[1].token.text)}
+    end
+end
+
 export function desugar(root: any, filename: string): Module
     local st = newState()
     st.filename = filename
     for _, part in ipairs(root.blocks) do
-        for _, stat in ipairs(part.stats) do
-            if stat.kind == "localFuncStmt" then
+        for _, item in ipairs(part.stats) do
+            -- An exported declaration is desugared as the local it exports.
+            local stat = item.kind == "exportStmt" and item.stat or item
+            if stat and stat.kind == "localStmt" then
+                declareConstant(st, stat)
+            end
+        end
+    end
+    for _, part in ipairs(root.blocks) do
+        for _, item in ipairs(part.stats) do
+            local stat = item.kind == "exportStmt" and item.stat or item
+            if stat and stat.kind == "funcStmt" and #stat.name == 1 and stat.name.base then
+                -- `function f`: one name, not a member or a method.
+                declareFunction(st, stat.name.base, stat.body, stat.name.base.text)
+            elseif stat and stat.kind == "localFuncStmt" then
                 declareFunction(st, stat.name, stat.body, stat.name.text)
-            elseif stat.kind == "recordDecl" then
+            elseif stat and stat.kind == "recordDecl" then
                 declareRecord(st, stat)
             end
         end
@@ -724,5 +790,39 @@ export function desugar(root: any, filename: string): Module
         byName[fn.name] = fn
     end
 
-    return {functions = functions, byName = byName, records = st.records, vars = st.vars}
+    local requires: {string} = {}
+    for _, bound in pairs(st.modules) do
+        if bound.kind == "module" then
+            requires[#requires + 1] = bound.name
+        end
+    end
+    table.sort(requires)
+
+    return {functions = functions, byName = byName, records = st.records, vars = st.vars, requires = requires}
+end
+
+--- The exported number constants of a parsed chunk, by name: each one's
+--- value and its native kind, `uint64` for an unsigned literal or one
+--- declared `uint64`, `int64` for any other integer.
+export function exportedConstants(root: any): {[string]: any}
+    local out: {[string]: any} = {}
+    for _, part in ipairs(root.blocks) do
+        for _, item in ipairs(part.stats) do
+            local stat = item.kind == "exportStmt" and item.stat or nil
+            if stat and stat.kind == "localStmt" and stat.isConst and #stat.names == 1 and #stat.exprs == 1 then
+                local e = stat.exprs[1]
+                local value = e.kind == "number" and tonumber((e.token.text:gsub("_", ""):gsub("[Uu]?[Ll][Ll]$", "")))
+                if math.type(value) == "integer" then
+                    local unsigned = e.token.text:match("[Uu][Ll][Ll]$") ~= nil
+                    local declared = stat.names[1].definition and stat.names[1].definition.type
+                    if declared and declared.tag == "uint64" then
+                        unsigned = true
+                    end
+                    out[stat.names[1].text] = {value = value, kind = unsigned and "uint64" or "int64"}
+                end
+            end
+        end
+    end
+
+    return out
 end
