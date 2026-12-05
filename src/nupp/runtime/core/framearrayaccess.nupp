@@ -1,7 +1,5 @@
 module nupp.runtime.core.framearrayaccess
 
-const native = require("nupp.runtime.vm.intrinsics")
-const slots = require("nupp.runtime.vm.slots")
 const values = require("nupp.runtime.vm.values")
 const integers = require("nupp.runtime.core.coreintegers")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
@@ -26,7 +24,7 @@ end
 
 -- Match the numeric keys of a plain table. Only a bounded positive integer
 -- can be present, and its exact floating representation keys the same slot.
-local function position(value: uint64): uint64
+export function position(value: uint64): uint64
     if value & values.TAG_MASK == values.TAG_INTEGER then
         return value & values.PAYLOAD
     elseif value & values.QNAN ~= values.QNAN and integers.integralFloat(value) then
@@ -34,22 +32,4 @@ local function position(value: uint64): uint64
     end
 
     return 0ULL
-end
-
-export function read(frame: voidptr, regs: voidptr, first: uint64, length: uint64, key: uint64, clear: uint64): uint64
-    local index = position(key)
-    local answer = values.NIL
-    if index > 0ULL and index <= length then
-        answer = slots.readValue(frame, regs, native.index(first + index - 1ULL))
-    end
-    if clear ~= 0ULL then
-        local at = first
-        local stop = first + length
-        while at < stop do
-            slots.writeValue(frame, regs, native.index(at), values.NIL)
-            at = at + 1ULL
-        end
-    end
-
-    return answer
 end

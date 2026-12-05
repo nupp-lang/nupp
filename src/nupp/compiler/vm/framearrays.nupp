@@ -5,22 +5,9 @@ local signatures = require("nupp.compiler.vm.graphsignatures")
 local library = require("nupp.compiler.vm.corelibrary")
 
 export const enabled = os.getenv("NUPP_FRAME_ARRAYS") ~= "0"
-local arrayLibrary = library.id("TABLE_NEWARRAY")
-local int64Array = library.packedkind("integer")
-local observed: {[any]: {{
-    block: integer,
-    at: integer,
-    count: integer
-}}} = setmetatable({}, {__mode = "k"})
-
-export function note(g: any, block: any, count: integer, packed: integer?): nil
-    if not enabled or count < 2 or count > bytecode.FRAME_ARRAY_LIMIT or packed ~= nil and packed ~= int64Array then
-        return
-    end
-    local sites = observed[g] or {}
-    sites[#sites + 1] = {block = block.id, at = #block.op, count = count}
-    observed[g] = sites
-end
+export const arrayLibrary = library.id("TABLE_NEWARRAY")
+local int64Array = assert(library.packedkind("int64"))
+local limit = bytecode.FRAME_ARRAY_LIMIT
 
 export type Layout = {
     start: integer,
@@ -31,153 +18,131 @@ export type Layout = {
     last: integer
 }
 
-local type Candidate = {
-    layout: Layout,
-    count: integer,
-    dynamic: boolean
-}
-
-local function reject(candidates: {[integer]: Candidate}, value: integer?): nil
-    if value ~= nil then
-        candidates[value] = nil
-    end
-end
-
-local function values(candidates: {[integer]: Candidate}, operands: {integer}?): nil
-    if operands ~= nil then
-        for _, value in ipairs(operands) do
-            reject(candidates, value)
-        end
-    end
-end
-
-local function keyIndex(g: any, id: integer): integer?
-    local constant = g.constants[id + 1]
-    if constant.kind ~= "int64" then
+-- A small positive int64 from the checked catalog's little-endian constant pool.
+local function key(g: any, at: integer): integer?
+    local constant = g.constants[at + 1]
+    if constant.kind ~= "int64" or constant.value:sub(2) ~= "\0\0\0\0\0\0\0" then
         return nil
     end
-    local result = tonumber(constant.value)
-    if result ~= nil and result >= 1 and result <= bytecode.FRAME_ARRAY_LIMIT and result % 1 == 0 then
-        return result as integer
+    local index = constant.value:byte(1) as integer
+    if index >= 1 and index <= limit then
+        return index
     end
 
     return nil
 end
 
-local function allocation(g: any, block: any, at: integer, count: integer): boolean
-    local op = block.op[at]
-    if op == "NewTable" then
+local function contains(values: {integer}?, value: integer): boolean
+    if values ~= nil then
+        for _, operand in ipairs(values) do
+            if operand == value then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+local function escapes(term: any, value: integer): boolean
+    if term.value == value
+        or term.callee == value
+        or term.spread == value
+        or contains(term.values, value)
+        or contains(term.args, value)
+    then
         return true
     end
-    if op ~= "LibCall" or at < 3 or library.split(block.args[at][1]) ~= arrayLibrary then
-        return false
+    for _, edge in ipairs(term.edges) do
+        if contains(edge.args, value) then
+            return true
+        end
     end
-    local kind, size = at - 2, at - 1
 
-    return block.op[kind] == "K"
-        and block.op[size] == "K"
-        and block.dst[kind] == block.args[at][2]
-        and block.dst[size] == block.args[at][3]
-        and keyIndex(g, block.args[kind][1]) == int64Array
-        and keyIndex(g, block.args[size][1]) == count
+    return false
 end
 
--- Reserve one immutable, densely initialized array per frame. It has no
--- tagged pointer. Its static stores and dynamic reads become direct slot
--- operations, and the last read clears its roots. Release and identity are
--- therefore independent of the collector and no client can publish the array.
-export function prove(g: any): Layout?
-    local sites = observed[g]
-    if sites == nil then
-        return nil
-    end
-    local candidates: {[integer]: Candidate} = {}
-    local blocks: {[integer]: boolean} = {}
-    local order: {integer} = {}
-    for _, site in ipairs(sites) do
-        local block = g.blocks[site.block]
-        if block ~= nil and allocation(g, block, site.at, site.count) then
-            local value: integer = block.dst[site.at]
-            candidates[
-                value
-            ] = {
-                layout = {block = site.block, start = site.at, size = 0, reads = {}, stores = {}, last = 0},
-                count = site.count,
-                dynamic = false
-            }
-            blocks[site.block] = true
-            order[#order + 1] = value
-        end
-    end
-    if #order == 0 then
-        return nil
-    end
-    if g.map then
-        reject(candidates, g.map.index)
-        reject(candidates, g.map.count)
-    end
-    for _, certificate in ipairs(g.certificates) do
-        reject(candidates, certificate.guard)
-        reject(candidates, certificate.cursor)
-        reject(candidates, certificate.span)
-    end
-    for _, block in ipairs(g.blocks) do
-        local owns = blocks[block.id] == true
-        local known: {[integer]: boolean}? = owns and {} or nil
-        local indices: {[integer]: integer}? = owns and {} or nil
-        for at, op in ipairs(block.op) do
-            local args = block.args[at]
-            if known and indices and (op == "K" or op == "Nil") then
-                local dst = block.dst[at]
-                known[dst] = true
-                if op == "K" then
-                    local index = keyIndex(g, args[1])
-                    if index ~= nil then
-                        indices[dst] = index
-                    end
-                end
-            end
-            local sig = signatures.parsed[op]
-            for index, value in ipairs(args) do
-                local class = signatures.operandClass(sig, index)
-                local candidate = (signatures.classes[class] ~= nil or class == "a") and candidates[value]
-                if candidate then
-                    local layout = candidate.layout
-                    if index ~= 1 or layout.block ~= block.id or layout.start >= at then
-                        reject(candidates, value)
-                    elseif op == "SetIdx"
-                        and layout.last == 0
-                        and indices
-                        and layout.size < candidate.count
-                        and indices[args[2]] == layout.size + 1
-                    then
-                        layout.size += 1
-                        layout.stores[at] = layout.size
-                    elseif op == "GetIdx" and known and layout.size == candidate.count then
-                        layout.reads[at], layout.last = true, at
-                        candidate.dynamic = candidate.dynamic or known[args[2]] ~= true
-                    else
-                        reject(candidates, value)
-                    end
-                end
-            end
-        end
-        local term = block.term
-        reject(candidates, term.value)
-        reject(candidates, term.callee)
-        reject(candidates, term.spread)
-        values(candidates, term.args)
-        values(candidates, term.values)
-        for _, edge in ipairs(term.edges) do
-            values(candidates, edge.args)
-        end
-    end
-    for _, value in ipairs(order) do
-        local candidate = candidates[value]
-        if candidate and candidate.dynamic then
-            return candidate.layout
-        end
+local function beginsDense(block: any, at: integer, value: integer): boolean
+    local op, dst, args = block.op, block.dst, block.args
+
+    return op[at + 1] == "K" and op[at + 2] == "SetIdx" and args[at + 2][1] == value and args[at + 2][2] == dst[at + 1]
+end
+
+local function packedCount(g: any, block: any, at: integer): integer?
+    local op, dst, args = block.op, block.dst, block.args
+    local kind, size = at - 2, at - 1
+    if op[kind] == "K"
+        and op[size] == "K"
+        and dst[kind] == args[at][2]
+        and dst[size] == args[at][3]
+        and key(g, args[kind][1]) == int64Array
+    then
+        return key(g, args[size][1])
     end
 
     return nil
+end
+
+-- The catalog has verified closed blocks. A value made in this block cannot
+-- reach another except as an edge argument, so check this block and its
+-- terminator. Any use other than initialization and reads keeps heap storage.
+export function prove(g: any, block: any, at: integer, packed: boolean): Layout?
+    local allocation = block.dst[at]
+    if not beginsDense(block, at, allocation)
+        or not beginsDense(block, at + 2, allocation)
+        or g.map ~= nil
+        or #g.certificates ~= 0
+        or escapes(block.term, allocation)
+    then
+        return nil
+    end
+    local count = packed and packedCount(g, block, at) or (not packed and limit)
+    if not count or key(g, block.args[at + 1][1]) ~= 1 or key(g, block.args[at + 3][1]) ~= 2 then
+        return nil
+    end
+    local layout: Layout = {block = block.id, start = at, size = 0, reads = {}, stores = {}, last = 0}
+    local keys: {[integer]: integer} = {}
+    local known: {[integer]: boolean} = {}
+    local dynamic = false
+    for index, op in ipairs(block.op) do
+        local args = block.args[index]
+        if op == "K" or op == "Nil" then
+            local dst = block.dst[index]
+            known[dst] = true
+            if op == "K" then
+                local position = key(g, args[1])
+                if position ~= nil then
+                    keys[dst] = position
+                end
+            end
+        elseif index > at then
+            local sig = signatures.parsed[op]
+            for operand, value in ipairs(args) do
+                if value ~= allocation then
+                    continue
+                end
+                local class = signatures.operandClass(sig, operand)
+                if signatures.classes[class] == nil and class ~= "a" then
+                    continue
+                end
+                if operand ~= 1 then
+                    return nil
+                elseif op == "SetIdx"
+                    and layout.last == 0
+                    and layout.size < count
+                    and keys[args[2]] == layout.size + 1
+                then
+                    layout.size += 1
+                    layout.stores[index] = layout.size
+                elseif op == "GetIdx" and (not packed or layout.size == count) then
+                    layout.reads[index], layout.last = true, index
+                    dynamic = dynamic or known[args[2]] ~= true
+                else
+                    return nil
+                end
+            end
+        end
+    end
+
+    return dynamic and layout or nil
 end

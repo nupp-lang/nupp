@@ -26,7 +26,6 @@ local scalarlanes = require("nupp.compiler.vm.scalarlanes")
 local columnaraccess = require("nupp.compiler.vm.columnaraccess")
 local sendableoutline = require("nupp.compiler.vm.sendableoutline")
 local recordfacts = require("nupp.compiler.vm.recordfacts")
-local framearrays = require("nupp.compiler.vm.framearrays")
 local localrecord = require("nupp.compiler.vm.localrecord")
 local recordscalars = require("nupp.compiler.vm.recordscalars")
 export const booleanKind = "tagged"
@@ -1412,9 +1411,6 @@ export function forVersion(version: integer, eliminateRecords: boolean?): any
                     "tagged"
                 )
                 or ctx.emit(node, "NewTable", {}, "tagged")
-            if not appends and position == #entries then
-                framearrays.note(ctx.g, ctx.block, position as integer, packed)
-            end
             if #entries > 0 then
                 local table = ctx.hold(result)
                 for _, entry in ipairs(entries) do

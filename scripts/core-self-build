@@ -101,7 +101,10 @@ build_catalog() {
     runtime_log="$output/.native-stage.log"
     mkdir "$runtime_stage"
     NUPP_CORE_RUNTIME_FACTS="$runtime_stage/catalog-facts"
-    export NUPP_CORE_RUNTIME_FACTS
+    # The same compiler emits both halves, so lowering can use its own
+    # dispatch while the C emitter is still preparing the target facts.
+    NUPP_CORE_SELF_BUILD_TARGET=1
+    export NUPP_CORE_RUNTIME_FACTS NUPP_CORE_SELF_BUILD_TARGET
     (
         output=$runtime_stage
         build_runtime "$@"
@@ -126,7 +129,7 @@ build_catalog() {
     rm -f "$runtime_log"
     # The installed compiler uses these facts to package ordinary programs.
     rm -f "$NUPP_CORE_RUNTIME_FACTS.tmp"
-    unset NUPP_CORE_RUNTIME_FACTS
+    unset NUPP_CORE_RUNTIME_FACTS NUPP_CORE_SELF_BUILD_TARGET
 
     if [ "$runtime_status" -ne 0 ]; then
         printf 'core-self-build: generated runtime build exited with status %s\n' "$runtime_status" >&2
