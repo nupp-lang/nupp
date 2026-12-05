@@ -10,6 +10,7 @@ name reads the host's global of that name.
 module nupp.compiler.pe.interpret
 
 const {type Module} = require("nupp.compiler.pe.coreform")
+local numeric = require("nupp.compiler.pe.numeric")
 
 -- How a block ended: normally, or by `break`, `continue` or `return`.
 const NORMAL = 0
@@ -34,133 +35,6 @@ local function read(f: any, n: integer): any
 
     return f.values[n]
 end
-
-local function fornumprep(start: any, stop: any, step: any): (any, any)
-    if math.type(start) == "integer" and math.type(step) == "integer" then
-        if step == 0 then
-            error("'for' step is zero")
-        end
-        local limit: any = stop
-        if math.type(stop) ~= "integer" then
-            -- A float limit clips to the integers the loop can reach.
-            if stop ~= stop then
-                return nil, nil
-            end
-            local rounded = step > 0 and math.floor(stop) or math.ceil(stop)
-            limit = math.tointeger(rounded)
-            if limit == nil then
-                if (rounded > 0) ~= (step > 0) then
-                    return nil, nil
-                end
-                limit = rounded > 0 and math.maxinteger or math.mininteger
-            end
-        end
-        if step > 0 and start > limit or step < 0 and start < limit then
-            return nil, nil
-        end
-        return start, limit
-    end
-    local first, limit, by = start + 0.0, stop + 0.0, step + 0.0
-    if by == 0 then
-        error("'for' step is zero")
-    end
-    if by > 0 and first > limit or by < 0 and first < limit then
-        return nil, nil
-    end
-
-    return first, limit
-end
-
--- Whether `a` is below `b` read as unsigned integers.
-local function below(a: any, b: any): boolean
-    return (a ~ math.mininteger) < (b ~ math.mininteger)
-end
-
--- The next value of a numeric loop, or nil past its limit. Integer loops
--- compare the remaining distance unsigned, so they stop before overflowing.
-local function fornumnext(i: any, limit: any, step: any): any
-    if math.type(i) == "integer" then
-        if step > 0 then
-            return not below(limit - i, step) and i + step or nil
-        end
-        return not below(i - limit, -step) and i + step or nil
-    end
-    local next = i + step
-    if step > 0 and next > limit or step < 0 and next < limit then
-        return nil
-    end
-
-    return next
-end
-
-local function unop(op: string, a: any): any
-    if op == "-" then
-        return -a
-    elseif op == "not" then
-        return not a
-    elseif op == "#" then
-        return #a
-    end
-
-    return ~a
-end
-
-local ARITHMETIC: any = {
-    ["+"] = function(a: any, b: any): any
-        return a + b
-    end,
-    ["-"] = function(a: any, b: any): any
-        return a - b
-    end,
-    ["*"] = function(a: any, b: any): any
-        return a * b
-    end,
-    ["/"] = function(a: any, b: any): any
-        return a / b
-    end,
-    ["//"] = function(a: any, b: any): any
-        return a // b
-    end,
-    ["%"] = function(a: any, b: any): any
-        return a % b
-    end,
-    ["^"] = function(a: any, b: any): any
-        return a ^ b
-    end,
-    [".."] = function(a: any, b: any): any
-        return a .. b
-    end,
-    ["=="] = function(a: any, b: any): any
-        return a == b
-    end,
-    ["<"] = function(a: any, b: any): any
-        return a < b
-    end,
-    ["<="] = function(a: any, b: any): any
-        return a <= b
-    end,
-    [">"] = function(a: any, b: any): any
-        return a > b
-    end,
-    [">="] = function(a: any, b: any): any
-        return a >= b
-    end,
-    ["&"] = function(a: any, b: any): any
-        return a & b
-    end,
-    ["|"] = function(a: any, b: any): any
-        return a | b
-    end,
-    ["~"] = function(a: any, b: any): any
-        return a ~ b
-    end,
-    ["<<"] = function(a: any, b: any): any
-        return a << b
-    end,
-    [">>"] = function(a: any, b: any): any
-        return a >> b
-    end
-}
 
 local function pack(...: any): any
     return {n = select("#", ...), ...}
@@ -205,10 +79,10 @@ end
 local function prim(f: any, e: any): any
     local args = evalList(f, e.args)
     if e.op == "fornumprep" then
-        return pack(fornumprep(args[1], args[2], args[3]))
+        return pack(numeric.fornumprep(args[1], args[2], args[3]))
     end
 
-    return pack(fornumnext(args[1], args[2], args[3]))
+    return pack(numeric.fornumnext(args[1], args[2], args[3]))
 end
 
 eval = function(f: any, e: any): any
@@ -220,11 +94,11 @@ eval = function(f: any, e: any): any
     elseif kind == "global" then
         return _G[e.name]
     elseif kind == "unop" then
-        return unop(e.op, eval(f, e.operand))
+        return numeric.unary(e.op, eval(f, e.operand))
     elseif kind == "binop" then
-        return ARITHMETIC[e.op](eval(f, e.lhs), eval(f, e.rhs))
+        return numeric.binary(e.op, eval(f, e.lhs), eval(f, e.rhs))
     elseif kind == "cond" then
-        if eval(f, e.test) then
+        if numeric.truthy(eval(f, e.test)) then
             return eval(f, e.yes)
         end
         return eval(f, e.no)
@@ -303,7 +177,7 @@ exec = function(f: any, stats: {any}): integer
         elseif kind == "eval" then
             evalList(f, {s.value})
         elseif kind == "if" then
-            local signal = exec(f, eval(f, s.test) and s.yes or s.no)
+            local signal = exec(f, numeric.truthy(eval(f, s.test)) and s.yes or s.no)
             if signal ~= NORMAL then
                 return signal
             end
@@ -371,4 +245,15 @@ export function run(m: Module, name: string, args: {any}): any
     local argc = (args as any).n or #args
 
     return invoke(state, fn, table.pack(table.unpack(args, 1, argc)))
+end
+
+--- The bindings of module `m` for repeated calls through `apply`.
+export function instance(m: Module): any
+    return instantiate(m)
+end
+
+--- Runs core function `fn` on packed `args` in bindings from `instance`, and
+--- answers its results packed with their count in `n`.
+export function apply(state: any, fn: any, args: any): any
+    return invoke(state, fn, args)
 end

@@ -27,7 +27,11 @@ Selections and loops are built through `select` and `loop`, which annotate the
 structured regions `graph.regions` and the GPU walk read: a selection's merge
 (a short-circuit's join among them), arms that end in a return, and a loop's
 entry, test and continue blocks. Blocks are made when a path first reaches
-them, so the region tree has no empty blocks.
+them, so the region tree has no empty blocks. A merge is made when code
+first needs it, so a selection ending an arm shares the enclosing merge, and
+one whose arms both leave has none: its region names merge 0. A `label` is
+the same forward meeting point without a branch, such as where an inlined
+call's returns continue.
 ]]
 module nupp.compiler.pe.builder
 
@@ -241,8 +245,7 @@ end
 --- blocks yet. Building starts in its entry block. `options` supplies what
 --- known values need: `kindOf(known)`, `same(a, b)` (rawequal by default) and
 --- `materialize(builder, known)`, which emits the value through `emit` and
---- answers its id; and `unreachable(builder)`, which terminates a block no
---- path reaches (a return with no value by default).
+--- answers its id.
 export function new(g: any, options: any?): any
     assert(#g.blocks == 0, "the builder makes every block")
     assert(g.nativePhysical == nil and g.map == nil, "physical and map graphs are outside the builder")
@@ -260,7 +263,6 @@ export function new(g: any, options: any?): any
         phiOf = {},
         forward = {},
         kinds = {},
-        dead = {},
         loopOf = {},
         loops = {},
         temps = 0,
@@ -282,8 +284,53 @@ export function reachable(s: any): boolean
     return s.current ~= nil
 end
 
+local jumpTo: any
+
+-- A merge is made when something first needs it (`open`), so a selection
+-- that is the last thing in an arm meets the enclosing one's merge instead
+-- of jumping to it from an empty block. Until then `s.current` is pending:
+-- the open blocks and the untaken edges that reach it, and the selections
+-- whose merge it is.
 local function open(s: any): integer
-    return assert(s.current, "building where no path reaches") as integer
+    local at = assert(s.current, "building where no path reaches")
+    if type(at) ~= "table" then
+        return at as integer
+    end
+    local merge = newBlock(s)
+    for _, entry in ipairs(at.entries) do
+        if type(entry) == "number" then
+            s.current = entry
+            jumpTo(s, merge)
+        else
+            addPred(s, merge, entry.from, entry.edge)
+        end
+    end
+    seal(s, merge)
+    for _, sel in ipairs(at.selections) do
+        s.g.blocks[sel.from].region = {kind = "selection", merge = merge}
+    end
+    s.current = merge
+
+    return merge
+end
+
+-- Ends the current path at a forward point whose `entries` and
+-- `selections` collect what reaches it, taking a pending merge's over whole.
+local function arrive(s: any, at: any): nil
+    local current = s.current
+    if current == nil then
+        return
+    elseif type(current) == "table" then
+        for _, entry in ipairs(current.entries) do
+            at.entries[#at.entries + 1] = entry
+        end
+        for _, sel in ipairs(current.selections) do
+            at.selections[#at.selections + 1] = sel
+        end
+    else
+        at.entries[#at.entries + 1] = current
+    end
+    s.current = nil
 end
 
 --- Sets the source position later instructions and terminators carry.
@@ -359,7 +406,17 @@ end
 
 --- The value variable `var` holds here: a value id or a known value.
 export function read(s: any, var: integer): any
-    local value = readIn(s, open(s), var)
+    -- A point one edge reaches reads what that edge's source holds, so a
+    -- read alone makes no block.
+    local at = s.current
+    local where: integer
+    if type(at) == "table" and #at.entries == 1 and #at.selections == 0 then
+        local entry = at.entries[1]
+        where = type(entry) == "number" and entry or entry.from
+    else
+        where = open(s)
+    end
+    local value = readIn(s, where, var)
     local phi = not known(value) and s.phiOf[value] or nil
     if phi then
         phi.escaped = true
@@ -375,7 +432,24 @@ local function terminate(s: any, term: any): nil
     s.current = nil
 end
 
-local function jumpTo(s: any, target: integer): nil
+jumpTo = function(s: any, target: integer): nil
+    local at = s.current
+    if type(at) == "table" then
+        -- A pending point goes to the target directly, with no block between.
+        s.current = nil
+        for _, entry in ipairs(at.entries) do
+            if type(entry) == "number" then
+                s.current = entry
+                jumpTo(s, target)
+            else
+                addPred(s, target, entry.from, entry.edge)
+            end
+        end
+        for _, sel in ipairs(at.selections) do
+            s.g.blocks[sel.from].region = {kind = "selection", merge = target}
+        end
+        return
+    end
     local from = open(s)
     local edge = {target = target, args = {}}
     terminate(s, {kind = "jump", edges = {edge}})
@@ -404,46 +478,75 @@ export function select(s: any, cond: integer): any
     local edges = {{target = 0, args = {}}, {target = 0, args = {}}}
     terminate(s, {kind = "branch", value = cond, edges = edges})
 
-    return {from = from, edges = edges, entered = {false, false}, ends = {}}
-end
-
-local function leaveArm(s: any, sel: any): nil
-    if s.current ~= nil then
-        sel.ends[#sel.ends + 1] = s.current
-        s.current = nil
-    end
+    return {from = from, edges = edges, entered = {false, false}, entries = {}, selections = {}}
 end
 
 export function arm(s: any, sel: any, which: integer): nil
     assert(not sel.entered[which], "an arm is built once")
-    leaveArm(s, sel)
+    arrive(s, sel)
     sel.entered[which] = true
-    local id = newBlock(s)
-    addPred(s, id, sel.from, sel.edges[which])
-    s.sealed[id], s.current = true, id
+    -- The arm's block is made when something needs it, so an arm that only
+    -- leaves takes its edge straight to where it goes.
+    s.current = {entries = {{from = sel.from, edge = sel.edges[which]}}, selections = {}}
 end
 
---- Continues at the selection's merge. When both arms end in a return the
---- merge is unreachable, and `finish` terminates it.
+--- Continues at the selection's merge, made when something first needs it. When no arm
+--- reaches it, as when both return, there is no merge: the selection's region names
+--- merge 0 and nothing continues. `graph.regions` does not take that form yet.
 export function join(s: any, sel: any): nil
-    leaveArm(s, sel)
-    local merge = newBlock(s)
-    for _, from in ipairs(sel.ends) do
-        s.current = from
-        jumpTo(s, merge)
-    end
+    arrive(s, sel)
     for which = 1, 2 do
         if not sel.entered[which] then
-            addPred(s, merge, sel.from, sel.edges[which])
+            sel.entries[#sel.entries + 1] = {from = sel.from, edge = sel.edges[which]}
         end
     end
-    seal(s, merge)
-    s.g.blocks[sel.from].region = {kind = "selection", merge = merge}
-    if #s.preds[merge] == 0 then
-        s.dead[#s.dead + 1] = merge
-    else
-        s.current = merge
+    sel.selections[#sel.selections + 1] = sel
+    if #sel.entries == 0 then
+        for _, nested in ipairs(sel.selections) do
+            s.g.blocks[nested.from].region = {kind = "selection", merge = 0}
+        end
+        return
     end
+    s.current = {entries = sel.entries, selections = sel.selections}
+end
+
+--- A forward point that several paths continue at, such as the end of an
+--- inlined call that returns from more than one place. `jump` ends the
+--- current path there and `place` continues where the paths meet.
+export function label(s: any): any
+    return {entries = {}, selections = {}}
+end
+
+export function jump(s: any, l: any): nil
+    arrive(s, l)
+end
+
+--- Continues at label `l`, after the current path jumps there: in the one
+--- block that reaches it, so a single path costs no block, or in a new block
+--- where several meet. Nothing continues when no path reaches it.
+export function place(s: any, l: any): nil
+    arrive(s, l)
+    local entries, selections = l.entries, l.selections
+    l.entries, l.selections = {}, {}
+    if #entries == 1 and #selections == 0 and type(entries[1]) == "number" then
+        s.current = entries[1]
+    elseif #entries > 0 then
+        s.current = {entries = entries, selections = selections}
+    else
+        for _, nested in ipairs(selections) do
+            s.g.blocks[nested.from].region = {kind = "selection", merge = 0}
+        end
+    end
+end
+
+--- The block building continues in, for a caller that keys what it emits by
+--- block; nil where no path reaches.
+export function block(s: any): integer?
+    if s.current == nil then
+        return nil
+    end
+
+    return open(s)
 end
 
 --- Starts a loop: the current block jumps to a new header, which is where
@@ -499,6 +602,20 @@ export function continueLoop(s: any, lp: any): nil
     jumpTo(s, lp.continuing)
 end
 
+--- Moves to the loop's continue point, where the body's fall-through and
+--- every `continueLoop` meet, so the step a loop runs between iterations is
+--- built there before `endLoop` closes it.
+export function continuing(s: any, lp: any): nil
+    if lp.continuing ~= 0 then
+        if s.current ~= nil then
+            jumpTo(s, lp.continuing)
+        end
+        seal(s, lp.continuing)
+        s.current = lp.continuing
+        lp.continuing = 0
+    end
+end
+
 --- Closes the loop and continues after it, where nothing does when the loop
 --- never leaves. A body that falls through or continues goes round through
 --- one continue block, the loop's back edge.
@@ -512,9 +629,14 @@ export function endLoop(s: any, lp: any): nil
         seal(s, lp.continuing)
         s.current = lp.continuing
     end
-    local latch = s.current
-    if latch ~= nil then
-        lp.continuing = latch
+    -- A structured loop's back edge leaves from one continue block; any
+    -- other goes round from wherever its paths end.
+    local latch: integer? = nil
+    if s.current ~= nil and lp.body > 0 then
+        latch = open(s)
+    end
+    if s.current ~= nil then
+        lp.continuing = latch or lp.continuing
         jumpTo(s, lp.header)
     end
     seal(s, lp.header)
@@ -651,23 +773,13 @@ local function materialize(s: any): nil
     end
 end
 
---- Completes the graph: terminates unreachable merges, materializes known arguments,
---- closes every block, lays out block parameters and edge arguments, and renumbers the
---- values densely. The graph is then ready for `graph.verify`.
+--- Completes the graph: materializes known arguments, closes every block, lays
+--- out block parameters and edge arguments, and renumbers the values densely.
+--- The graph is then ready for `graph.verify`.
 export function finish(s: any): any
     assert(s.current == nil, "the last block has no terminator")
     local g = s.g
     local blocks = g.blocks
-    for _, id in ipairs(s.dead) do
-        s.current = id
-        local unreachable = s.options.unreachable
-        if unreachable ~= nil then
-            unreachable(s)
-        else
-            ret(s, nil)
-        end
-        assert(s.current == nil, "options.unreachable must terminate the block")
-    end
     s.carry, s.carried = {}, {}
     for id = 1, #blocks do
         assert(blocks[id].term ~= nil and s.sealed[id], "a block was left open")
