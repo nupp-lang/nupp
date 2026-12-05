@@ -1,0 +1,20 @@
+module nupp.runtime.core.integerrecipe
+
+-- Encoding shared by checked lowering and the core's two-operation region.
+export const ADD: uint64 = 1ULL
+export const SUB: uint64 = 2ULL
+export const MUL: uint64 = 3ULL
+export const MOD: uint64 = 4ULL
+export const UMOD: uint64 = 5ULL
+export const DIV: uint64 = 6ULL
+export const UDIV: uint64 = 7ULL
+export const BAND: uint64 = 8ULL
+export const BOR: uint64 = 9ULL
+export const BXOR: uint64 = 10ULL
+export const SHL: uint64 = 11ULL
+export const SHR: uint64 = 12ULL
+export const SAR: uint64 = 13ULL
+
+export const OP_SHIFT: uint64 = 4ULL
+export const OP_MASK: uint64 = 15ULL
+export const RIGHT: uint64 = 256ULL

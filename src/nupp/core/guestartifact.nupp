@@ -160,6 +160,11 @@ export function catalogFacts(scopes: any): any
     return facts
 end
 
+-- Applies the artifact writer's checks to the facts a built runtime carries.
+export function checkCatalogFacts(facts: any): nil
+    validate(nil, false, DEFAULT_TARGET, facts)
+end
+
 -- The executable artifact (coreartifact.encode), once `scopes` agree with it.
 export function encode(
     code: any,
