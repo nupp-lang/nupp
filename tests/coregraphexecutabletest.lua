@@ -273,6 +273,87 @@ return measure(), publish()
     test.eq(shared[2].reason, "publication")
 end
 
+function M.consumedStructUpdatesItsOriginalStorage()
+    local source = [[
+local struct Point
+    x: int32
+    y: int32
+end
+
+local function dispose(takes _: Point): nil end
+
+local type Owner = affine(Point, dispose)
+
+local function create(): Owner
+    return Point(7, 9)
+end
+
+local function update(takes source: Point): Owner preserves source
+    local sum = source.x + source.y
+    source.x = source.y
+    source.y = sum
+    return source
+end
+
+local original = create()
+local moved = update(original)
+local answer = moved.x * 100 + moved.y
+own.drop(moved)
+return answer
+]]
+    local input = checked(source, tagged.forVersion(8))
+    local library = require("nupp.compiler.vm.corelibrary")
+    local allocation = library.id("STRUCT_NEW")
+    local copying = library.id("STORAGE_COPY")
+    local store = library.id("STORAGE_STORE")
+    local allocations, writes = 0, 0
+    local sourceParameter = 1
+    local update
+    for _, body in ipairs(input.graphs) do
+        if body.name == "update" then
+            update = body
+        end
+        for _, block in ipairs(body.blocks) do
+            for at, op in ipairs(block.op) do
+                if op == "LibCall" then
+                    local args = block.args[at]
+                    if args[1] == allocation then
+                        test.eq(body.name, "create")
+                        allocations = allocations + 1
+                    elseif body.name == "update" then
+                        assert(args[1] ~= copying, "struct update emitted a storage copy")
+                        if args[1] == store then
+                            test.eq(args[2], sourceParameter)
+                            writes = writes + 1
+                        end
+                    end
+                end
+            end
+        end
+    end
+    test.eq(allocations, 1)
+    test.eq(writes, 2)
+    test.eq(assert(update).nparams, 1)
+    local entry = update.blocks[1]
+    test.eq(entry.term.kind, "return")
+    test.eq(entry.term.value, sourceParameter)
+
+    local afterMove = source:gsub("return answer", "return answer + original.x")
+    local path = "=struct_move.nupp"
+    local diagnostics = checker.check(
+        parser.parse(afterMove, path),
+        path,
+        environment.new(".", {
+            memoryOnly = true,
+            cache = false,
+            nativeCompilerServices = false
+        }),
+        {moduleName = "struct_move", strict = false}
+    )
+    test.eq(#diagnostics, 1)
+    test.eq(diagnostics[1].code, "NUPP2601")
+end
+
 local function refuses(action, message)
     local ok, problem = pcall(action)
     test.eq(ok, false)
