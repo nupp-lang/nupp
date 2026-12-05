@@ -318,6 +318,14 @@ prune() {
     done
 }
 
+# An ordinary edit keeps its producer's checked module pieces.
+build_core_stage() (
+    if [ "${4:-}" != seed ]; then
+        export NUPP_CORE_DISCOVERY_PROBE=${NUPP_CORE_DISCOVERY_PROBE-retain}
+    fi
+    sh "$ROOT/scripts/core-self-build" core "$1" "$2" "$3"
+)
+
 # Builds these sources with the core compiler RUNTIME COMPILER and installs
 # what it built. `stamp` keeps the time the build started, so an edit made
 # while it ran is newer; a failed build leaves that time in `failed` instead.
@@ -325,20 +333,34 @@ build_with() {
     runtime=$1 compiler=$2
     mkdir -p "$CLI"
     output="$CLI/.build.$$"
-    rm -rf "$output"
+    private="$CLI/.contract-builder.$$"
+    rm -rf "$output" "$private"
     : > "$CLI/.started.$$"
     source=$(source_fingerprint)
     lowering=$(lowering_fingerprint)
     builder="core $(cat "$runtime" "$compiler" | digest_stdin)"
-    # The pinned seed is used for the first build only. Let it choose its
-    # cold path. Keep pieces when the compiler built from these sources runs
-    # so the next edit can reuse them.
-    if ! (
-        if [ "${3:-}" != seed ]; then
-            export NUPP_CORE_DISCOVERY_PROBE=${NUPP_CORE_DISCOVERY_PROBE-retain}
+    repaired_contract=no
+    status=0
+    build_core_stage "$runtime" "$compiler" "$output" "${3:-}" > "$CLI/build.log" 2>&1 || status=$?
+    if [ "$status" -eq 0 ] && [ -f "$output/.catalog-facts-incompatible" ]; then
+        note "the compiler and its runtime catalog facts disagree; rebuilding with the new compiler"
+        cat "$output/.catalog-facts-incompatible" >> "$CLI/build.log"
+        mv "$output" "$private" || status=$?
+        if [ "$status" -eq 0 ]; then
+            runtime="$private/runtime"
+            [ ! -f "$runtime.exe" ] || runtime="$runtime.exe"
+            compiler="$private/compiler.bundle"
+            builder="core $(cat "$runtime" "$compiler" | digest_stdin)"
+            build_core_stage "$runtime" "$compiler" "$output" >> "$CLI/build.log" 2>&1 || status=$?
         fi
-        sh "$ROOT/scripts/core-self-build" core "$runtime" "$compiler" "$output"
-    ) > "$CLI/build.log" 2>&1; then
+        rm -rf "$private"
+        if [ "$status" -eq 0 ] && [ -f "$output/.catalog-facts-incompatible" ]; then
+            cat "$output/.catalog-facts-incompatible" >> "$CLI/build.log"
+            status=1
+        fi
+        repaired_contract=yes
+    fi
+    if [ "$status" -ne 0 ]; then
         mv -f "$CLI/.started.$$" "$CLI/failed"
         rm -rf "$output"
         return 1
@@ -397,9 +419,9 @@ build_from_store() (
     anchored_build "$anchor" "$pin"
 )
 
-# Whether a build lowers the modules bundled into the image with the compiler
-# it builds: NUPP_CORE_SECOND_STAGE=1 asks for it, =0 refuses it, and CI,
-# where the image's correctness matters more than the build's time, has it.
+# Whether to relower the bundled modules after a compatible build.
+# NUPP_CORE_SECOND_STAGE=1 asks for it, =0 skips it, and CI defaults to it.
+# An incompatible runtime contract always needs a repair build.
 second_stage() {
     case "${NUPP_CORE_SECOND_STAGE:-}" in
         1) return 0 ;;
@@ -429,6 +451,10 @@ anchored_build() {
     anchor=$1 pin=$2
     build_with "$anchor/runtime" "$anchor/compiler.bundle" || return 1
     stage=$(selected)
+    if [ "$repaired_contract" = yes ]; then
+        [ -z "$pin" ] || remember_builder "$pin" "$stage"
+        return 0
+    fi
     # On transition from an older runtime, rebuild with the catalog runtime
     # so the compiler just built lowers the modules in the bundle.
     if "$anchor/runtime" --catalog-runtime > /dev/null 2>&1 ||
@@ -472,6 +498,7 @@ rebuild() {
         anchor_seed=$(sh "$ROOT/scripts/toolchain" core-seed) || return 1
         build_with "$anchor_seed/runtime" "$anchor_seed/compiler.bundle" seed || return 1
         remember_builder "$anchor_pin" "$(selected)"
+        [ "$repaired_contract" = no ] || return 0
         anchored_build "$(selected)" "$anchor_pin"
         return
     fi
@@ -524,6 +551,7 @@ bootstrap() {
     stage=$(selected)
     pin=$(seed_pin) || die "the host's core seed digest is unavailable"
     remember_builder "$pin" "$stage"
+    [ "$repaired_contract" = no ] || return 0
     note "building the core compiler again with itself, so these sources lower all it carries"
     if ! build_with "$stage/runtime" "$stage/compiler.bundle"; then
         tail -n 20 "$CLI/build.log" | sed 's/^/  /' >&2
