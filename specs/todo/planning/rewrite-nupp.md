@@ -37,6 +37,7 @@ promotion decision. SIMD operations stay explicit in the source.
 | [core-design-suspension](../runtime/nupp-native-runtime/core-design-suspension.md#design) | Suspension model. |
 | [core-design-collector](../runtime/core-design-collector.md#design) | Collector. |
 | [single-ir-cfg](../compiler/single-ir-cfg/single-ir-cfg.md#design) | The one graph front end every function goes through. |
+| [partial-evaluation-compiler](../compiler/partial-evaluation-compiler.md#design) | One definitional interpreter, partially evaluated into the compiler, the JIT and the handlers. |
 | [nupp-owned-backend](../compiler/single-ir-cfg/nupp-owned-backend.md#design) | Machine IR, selection, allocation and encoding for run-time compiled tiers. |
 | [nupp-allocation-elimination](../performance/nupp-allocation-elimination.md#design) | Allocation and recovery contracts for the performance phase. |
 | [workers-and-channels](../standard-library/workers-and-channels.md#design) | Worker and channel contracts the core adopts. |

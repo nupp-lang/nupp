@@ -507,7 +507,8 @@ never enters it as a separate dispatch policy. Protected calls always
 have logical frames.
 
 Budgets use one counter per task, charged at calls and taken back edges,
-from the smaller of the execution limit and a scheduled task's slice.
+from the smaller of the execution limit and a scheduled task's slice. An
+inlined call still charges where the call would have.
 Ordinary protected-frame pushes do not charge; a protected method call
 charges once before resolving its target. The Nupp handlers select the
 exhaustion transfer: park for a slice or raise for an execution limit.
@@ -549,7 +550,11 @@ writing the live registers the interpreter reads back to the frame record,
 and the interpreter resumes at that pc. A failed guard is such an exit.
 Calls go to compiled callees directly, or through the frame driver for
 callees not yet compiled or that may suspend. Every compiled tier's code, its exits included, is
-derived from the handlers.
+derived from the handlers (amended 2026-12-04): handlers and compiled tiers
+both derive from the definitional interpreter of the
+[partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#design).
+An exit also rebuilds inlined frames and materializes virtual objects before
+the interpreter resumes.
 
 5.4 Typed registers in compiled code are machine registers and spill slots;
 their values enter the interpreter's frame record only at a park (5.6) or a

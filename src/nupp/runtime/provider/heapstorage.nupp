@@ -99,6 +99,29 @@ export function allocbytes(count: integer): uint8[?]
     return calls.allocbytes(count)
 end
 
+export function allocalignedbytes(count: integer, alignment: integer): (any, any)
+    const MAX_EXTENT: integer = 9007199254740991
+    local minimum = count == 0 and 1 or count
+    assert(minimum <= MAX_EXTENT - alignment + 1, "nupp: aligned byte extent is too large")
+    local owner: any = calls.allocbytes(minimum + alignment - 1)
+    local offset: integer = 0
+    local step: integer = 1
+    -- The previous alignment either satisfies the next boundary or needs
+    -- exactly one step to reach it.
+    while step < alignment do
+        local boundary = step + step
+        if not calls.aligned(owner, offset, boundary) then
+            offset = offset + step
+        end
+        step = boundary
+    end
+    if offset ~= 0 then
+        return owner + offset, owner
+    end
+
+    return owner, owner
+end
+
 export function allocarray(element: any, count: integer): any
     local scalarelement = element as Descriptor
     assert(count >= 0, "nupp: storage element count must be a whole, finite count")

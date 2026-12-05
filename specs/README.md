@@ -8,8 +8,9 @@ the earlier flip and its evidence.
 
 Start the [compiler build baseline](todo/compiler/shared-incremental-compiler.md#tasks)
 alongside rollout work. [CI cost measurements](todo/testing/ci-reliability-and-speed.md#tasks)
-can also proceed independently. The [derived native tier](todo/compiler/derived-native-tier.md)
-is a standalone experiment.
+can also proceed independently. The [partial-evaluation compiler](todo/compiler/partial-evaluation-compiler.md)
+derives the compiler, the JIT and the interpreter from one definitional
+interpreter.
 
 - [Todo](todo/) contains active specifications by category.
 - [Done](done/) contains specifications whose task checklists are complete.

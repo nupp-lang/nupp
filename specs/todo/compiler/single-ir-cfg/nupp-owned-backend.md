@@ -11,7 +11,7 @@ Ahead-of-time code is generated C, compiled by the platform C compiler. The
 [native runtime validation](../../../done/runtime/native-core-landing.md#native-runtime-landing)
 records that delivery, and this backend does not compete with it. The owned
 backend exists for code generated while a program runs: the
-[derived tiers](../derived-native-tier.md), their exits into the interpreter,
+[compiled tiers](../partial-evaluation-compiler.md#design), their exits into the interpreter,
 and the patchable code their inline caches need. Emitting C can't do that
 without shipping a C compiler and paying milliseconds per function.
 
@@ -153,7 +153,7 @@ build baseline work has since shortened that cycle.
    and instruction cache flushes stay in the existing bridge. Encoding,
    relocation and patching policy are Nupp.
 8. **Pulled by the derived tier.** Backend work beyond what exists lands when
-   a [derived tier](../derived-native-tier.md) task needs it. The tier's
+   a [partial-evaluation compiler](../partial-evaluation-compiler.md#design) JIT task needs it. The tier's
    baseline prototype decides whether compiled tiers pay for themselves. The
    backend is not built ahead of that answer.
 
@@ -418,4 +418,4 @@ practical margins.
 ## Implementation
 
 This spec provides design context. Its implementation work is tracked in the
-[derived native tier](../derived-native-tier.md#tasks).
+[partial-evaluation compiler](../partial-evaluation-compiler.md#tasks).
