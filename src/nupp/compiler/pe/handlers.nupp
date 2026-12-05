@@ -1,0 +1,159 @@
+--[[
+The interpreter row of the partial-evaluation design
+(specs/todo/compiler/partial-evaluation-compiler.md): each opcode's handler is
+the bytecode step function, nupp.runtime.core.gueststep's `step`, evaluated
+with its opcode known and every other argument unknown.
+
+This module binds the evaluator to the handler ABI. The step function reads
+its instruction, its frame's window and its next pc through the runtime's
+declared primitives (nupp.runtime.vm.program, slots and intrinsics); here each
+of those becomes the native graph operation the checked lowering of a shipped
+handler makes of it (nupp.compiler.vm.nativegraph), read from the same
+declared contracts. Other modules' number constants are known values of their
+declared kind. Everything else, the branching, the truthiness of a word and
+the arithmetic of the next pc, is the evaluator's ordinary rules.
+]]
+module nupp.compiler.pe.handlers
+
+const {type Module} = require("nupp.compiler.pe.coreform")
+local evaluate = require("nupp.compiler.pe.evaluate")
+local programcontract = require("nupp.compiler.vm.programcontract")
+local slotcontract = require("nupp.compiler.vm.slotcontract")
+
+const INTRINSICS = "nupp.runtime.vm.intrinsics"
+const PROGRAM = "nupp.runtime.vm.program"
+const SLOTS = "nupp.runtime.vm.slots"
+
+--- The module the step function is in.
+export const STEP_MODULE = "nupp.runtime.core.gueststep"
+
+-- The handler ABI's six arguments, after the opcode.
+const HANDLER_ARGUMENTS = 6
+
+local function primitive(apply: any): any
+    return {known = true, value = {primitive = true, apply = apply}}
+end
+
+local function pack(...: any): any
+    return {n = select("#", ...), ...}
+end
+
+-- Lifts `args` to graph values of `kinds`, one each.
+local function operands(rules: any, args: any, kinds: {string}): {any}
+    if args.n ~= #kinds then
+        rules.refuse(#kinds .. " arguments wanted, " .. args.n .. " given")
+    end
+    local out: {any} = {}
+    for i, kind in ipairs(kinds) do
+        out[i] = rules.lift(args[i], kind)
+    end
+
+    return out
+end
+
+-- A word-typed unary intrinsic: one operation from one kind to another.
+local function conversion(op: string, from: string, to: string): any
+    return primitive(function(rules: any, args: any): any
+        local x = operands(rules, args, {from})
+
+        return pack(rules.emit(op, x, to))
+    end)
+end
+
+local INTRINSIC: {[string]: any} = {
+    address = conversion("NativeAddress", "voidptr", "uint64"),
+    pointer = conversion("NativePointer", "uint64", "voidptr"),
+    word = conversion("NativeWordCast", "int64", "uint64"),
+    index = conversion("NativeWordCast", "uint64", "int64"),
+    -- `chooseWord(c, a, b)`: a known condition chooses now.
+    chooseWord = primitive(function(rules: any, args: any): any
+        if rules.isKnown(args[1]) then
+            return pack(args[1].value and args[2] or args[3])
+        end
+
+        return pack(rules.emit("NativeSelect", operands(rules, args, {"boolean", "uint64", "uint64"}), "uint64"))
+    end),
+    -- The handler's transfers: to the next instruction's handler, or out.
+    dispatch = primitive(function(rules: any, args: any): any
+        local kinds: {string} = {}
+        for i = 1, HANDLER_ARGUMENTS do
+            kinds[i] = "voidptr"
+        end
+
+        return pack({transfer = {kind = "dispatch", args = operands(rules, args, kinds)}})
+    end),
+    fail = primitive(function(rules: any, args: any): any
+        operands(rules, args, {})
+
+        return pack({transfer = {kind = "nativeFail"}})
+    end)
+}
+
+-- `program.<name>(code, offset)`: a load from the instruction stream.
+local function programLoad(e: any): any
+    local contract = programcontract.read(e.definition, e.name)
+
+    return primitive(function(rules: any, args: any): any
+        local x = operands(rules, args, {"voidptr", "int64"})
+        x[3] = contract
+
+        return pack(rules.emit("ProgramLoad", x, contract.result))
+    end)
+end
+
+-- `slots.<name>(frame, window, slot[, value])`: the frame window's slots.
+local function slotAccess(e: any): any
+    local contract = slotcontract.read(e.definition, e.name)
+    if contract.class == "vararg" then
+        return nil
+    end
+
+    return primitive(function(rules: any, args: any): any
+        if contract.write then
+            local x = operands(rules, args, {"voidptr", "voidptr", "int64", contract.kind})
+            x[5] = contract
+            rules.emit("FrameSlotWrite", x, nil)
+            return pack()
+        end
+        local x = operands(rules, args, {"voidptr", "voidptr", "int64"})
+        x[4] = contract
+
+        return pack(rules.emit("FrameSlotRead", x, contract.kind))
+    end)
+end
+
+--- The evaluator's `externals` for the step function: a member of another
+--- module, given `constants[module][name] = {value, kind}` for the modules it
+--- requires, as a known constant or a primitive, or nil when it is neither.
+export function bind(constants: {[string]: any}): any
+    return function(e: any): any
+        if e.module == INTRINSICS then
+            return INTRINSIC[e.name]
+        elseif e.module == PROGRAM then
+            return programLoad(e)
+        elseif e.module == SLOTS then
+            return slotAccess(e)
+        end
+        local found = constants[e.module] and constants[e.module][e.name]
+        if found == nil then
+            return nil
+        elseif found.kind == "int64" then
+            return {known = true, value = found.value}
+        end
+
+        return {known = true, value = found.value, kind = found.kind}
+    end
+end
+
+--- The handler graph of `opcode`: the step function of core module `m` (the
+--- core form of gueststep) evaluated with `opcode` known and the six handler
+--- arguments unknown, under the handler profile. Answers the evaluator's
+--- `{graph, calls, stats}`.
+export function derive(m: Module, opcode: integer, constants: {[string]: any}): any
+    return evaluate.specialize(m, "step", {[1] = opcode}, {
+        profile = "handler",
+        abi = "handler",
+        module = STEP_MODULE,
+        externals = bind(constants)
+    })
+end

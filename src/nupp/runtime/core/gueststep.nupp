@@ -1,0 +1,63 @@
+module nupp.runtime.core.gueststep
+
+--[[
+The bytecode step function the interpreter's handlers are derived from
+(specs/todo/compiler/partial-evaluation-compiler.md, "Design"). `step` is
+written against the handler ABI: it decodes the instruction at `pc`, updates
+the frame's value window, applies the operation's rule, advances the pc and
+dispatches. Evaluating it with `opcode` known and every other argument unknown
+gives that opcode's handler (nupp.compiler.pe.handlers).
+
+It is never compiled as it stands and never runs: only its specializations
+do. An opcode with no arm here has no derived handler and keeps the shipped
+one in guesthandlers.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const program = require("nupp.runtime.vm.program")
+const slots = require("nupp.runtime.vm.slots")
+const values = require("nupp.runtime.vm.values")
+const ops = require("nupp.runtime.core.guestops")
+
+-- The opcodes derived here, as nupp.compiler.vm.opcodes numbers them.
+export const MOVE = 1
+export const NIL = 2
+export const NOT = 86
+
+-- Lua truthiness of a tagged value: everything but false and nil is true.
+local function falsy(value: uint64): boolean
+    return value == values.FALSE or value == values.NIL
+end
+
+-- The instruction after the one at `pc`. Admission keeps an instruction that
+-- falls through off its function's last (chunkadmission): the next one is there.
+local function following(pc: voidptr): voidptr
+    return native.pointer(native.address(pc) + ops.INSTRUCTION_BYTES)
+end
+
+export function step(
+    opcode: integer,
+    pc: voidptr,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    -- Admission keeps every register operand in the window (chunkadmission).
+    if opcode == MOVE then
+        local dst, src = program.readByte(pc, 1), program.readByte(pc, 2)
+        slots.writeValue(frame, regs, dst, slots.readValue(frame, regs, src))
+    elseif opcode == NIL then
+        slots.writeValue(frame, regs, program.readByte(pc, 1), values.NIL)
+    elseif opcode == NOT then
+        local dst, src = program.readByte(pc, 1), program.readByte(pc, 2)
+        local value = slots.readValue(frame, regs, src)
+        slots.writeValue(frame, regs, dst, native.chooseWord(falsy(value), values.TRUE, values.FALSE))
+    else
+        -- No derived handler: the shipped one runs.
+        return native.fail()
+    end
+
+    return native.dispatch(following(pc), regs, ints, floats, ctx, frame)
+end
