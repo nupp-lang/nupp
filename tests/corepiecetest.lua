@@ -8,6 +8,7 @@ local executable = require("nupp.compiler.vm.coregraphexecutable")
 local corepiece = require("nupp.compiler.vm.corepiece")
 local corelink = require("nupp.compiler.vm.corelink")
 local writer = require("nupp.compiler.vm.coreartifact")
+local localrecord = require("nupp.compiler.vm.localrecord")
 local recordfactory = require("helpers.recordfactory")
 local M = {}
 
@@ -103,6 +104,58 @@ local function sources(alpha)
         {name = "pieces.beta", text = BETA},
         {name = "pieces.main", text = MAIN}
     }
+end
+
+function M.reusesOnlyTheDeadRecordAfterReadingItsFields()
+    local moduleName = "pieces.recordreuse"
+    local catalog = checkedProgram({
+        {
+            name = moduleName,
+            text = [[
+module pieces.recordreuse
+
+export function swapped(value: integer): integer
+    local record Pair
+        x: integer
+        y: integer
+    end
+    local previous = Pair(x = value, y = value + 1)
+    local nextPair = Pair(x = previous.y, y = previous.x)
+    return nextPair.x * 10 + nextPair.y
+end
+
+export function withLiveAlias(value: integer): integer
+    local record Pair
+        x: integer
+        y: integer
+    end
+    local previous = Pair(x = value, y = value + 1)
+    local alias = previous
+    local nextPair = Pair(x = previous.y, y = previous.x)
+    return alias.x * 100 + nextPair.x * 10 + nextPair.y
+end
+
+export const result = swapped(2) + withLiveAlias(2)
+]],
+        },
+    })
+
+    local function tables(name)
+        local owner = program.select(catalog, moduleName, name)
+        local graph = program.functionGraph(catalog, owner, tagged.forVersion(8))
+        local allocations = 0
+        for _, decision in ipairs(localrecord.decisions(graph)) do
+            local site = assert(decision.site, decision.reason)
+            if site.block.op[site.at] == "NewTable" then
+                allocations = allocations + 1
+            end
+        end
+
+        return allocations
+    end
+
+    test.eq(tables("swapped"), 1)
+    test.eq(tables("withLiveAlias"), 2)
 end
 
 local function whole(alpha)

@@ -1,0 +1,98 @@
+module nupp.compiler.vm.constructionreuse
+
+local library = require("nupp.compiler.vm.corelibrary")
+const SET_METATABLE = library.id("SETMETATABLE")
+
+-- Both constructions must replace the entire layout. A field omitted from
+-- the new construction could otherwise keep the old value alive.
+local function complete(site: any): boolean
+    local fields = site.node.call.recordFields
+    local names = site.origin.fieldOrder
+    if #fields ~= #names then
+        return false
+    end
+    local written: {[string]: boolean} = {}
+    for _, field in ipairs(fields) do
+        written[field.name] = true
+    end
+    for _, name in ipairs(names) do
+        if not written[name] then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- The original attachment has already installed this class on the source.
+-- An arbitrary library call at either site cannot serve as that proof.
+local function classOf(site: any): integer?
+    local block = site.block
+    local attachment = block.args[site.finish]
+    if block.op[site.at] ~= "NewTable"
+        or block.op[site.finish] ~= "LibCall"
+        or attachment[1] ~= SET_METATABLE
+        or attachment[2] ~= block.dst[site.at]
+    then
+        return nil
+    end
+
+    return attachment[3]
+end
+
+local function refusal(previous: any, current: any): string?
+    if previous == nil then
+        return "no earlier local construction"
+    elseif previous.reason ~= nil then
+        return previous.reason
+    end
+
+    local old, new = previous.site, current.site
+    if old.origin ~= new.origin then
+        return "layout"
+    elseif previous.last >= new.at then
+        return "field order"
+    end
+
+    local oldClass, newClass = classOf(old), classOf(new)
+    if oldClass == nil or newClass ~= oldClass then
+        return "identity use"
+    elseif not complete(old) or not complete(new) then
+        return "layout"
+    end
+
+    return nil
+end
+
+-- Reuse a locally admitted construction after its last use in this block.
+-- Lowering already evaluated all of the new field values before allocation.
+-- The original stores keep that order and use the ordinary table barrier.
+export function apply(decisions: {any}, explain: boolean?): (boolean, {any}?)
+    local previous: {[any]: any} = {}
+    local results: {any}? = explain and {} or nil
+    local changed = false
+    for _, current in ipairs(decisions) do
+        local site = current.site
+        if site == nil then
+            if results ~= nil then
+                results[#results + 1] = current
+            end
+            continue
+        end
+        local block = site.block
+        local source = previous[block]
+        local reason = refusal(source, current)
+        if reason == nil then
+            local value = block.dst[site.at]
+            block.op[site.at], block.args[site.at] = "Move", {source.definition}
+            block.op[site.finish], block.args[site.finish] = "Move", {value}
+            changed = true
+        end
+        if results ~= nil then
+            results[#results + 1] = {site = site, reason = reason}
+        end
+        previous[block] = current
+    end
+
+    return changed, results
+end

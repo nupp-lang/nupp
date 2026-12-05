@@ -14,6 +14,7 @@ local taggedstatements = require("nupp.compiler.vm.taggedstatements")
 local scalartypeof = require("nupp.compiler.vm.scalartypeof")
 local ownedclosures = require("nupp.compiler.vm.ownedclosures")
 local construction = require("nupp.compiler.vm.construction")
+local constructionreuse = require("nupp.compiler.vm.constructionreuse")
 local taggedstructs = require("nupp.compiler.vm.taggedstructs")
 local exportforwarders = require("nupp.compiler.vm.exportforwarders")
 local derivedmembers = require("nupp.compiler.vm.derivedmembers")
@@ -3062,6 +3063,10 @@ export function forVersion(version: integer): any
             graph.verify(g)
             if ctx.hasRecordConstruction then
                 localrecord.analyze(g, catalog(ctx))
+                local decisions = localrecord.decisions(g)
+                if #decisions > 1 and constructionreuse.apply(decisions) then
+                    graph.verify(g)
+                end
             end
         end
         local withCleanup: any = nil
