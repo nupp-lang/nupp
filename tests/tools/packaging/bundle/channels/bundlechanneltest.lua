@@ -26,6 +26,7 @@ module nupp.internal.channelapp
 local channels = require("nupp.runtime.provider.channels") as any
 local storage = require("nupp.runtime.provider.workers") as any
 local tasks = require("coroutine")
+local allocators = require("bytes.allocator")
 
 -- Byte bounds can refuse before the message-count bound, and nil is data.
 do
@@ -109,6 +110,33 @@ do
     sender:close()
 end
 
+-- A custom allocator cannot move its block, even into a full queue. The
+-- validation leaves the owners intact, and a failed consuming send drops them.
+do
+    local arena = allocators.arena(64)
+    local sender, receiver = channels.create({}, 1, 128)
+    assert(sender:trysend(1) == "sent")
+    local ordinary = table.Array.alloc(ffi.typeof<uint8>(), 4)
+    local custom = table.Array.alloc(ffi.typeof<uint8>(), 4, allocator = arena)
+    local systemArray: any = @unsafe own.release(ordinary)
+    local arenaArray: any = @unsafe own.release(custom)
+    local message: any = {systemArray, arenaArray}
+    local okay, problem = pcall(channels.prepare, message)
+    assert(not okay and tostring(problem):find("allocator-backed storage", 1, true))
+    assert(not systemArray.closed and not arenaArray.closed)
+    assert(not pcall(arena.reset, arena))
+    okay, problem = pcall(sender.trysend, sender, message)
+    assert(not okay and tostring(problem):find("allocator-backed storage", 1, true))
+    assert(systemArray.closed and arenaArray.closed)
+    arena:reset()
+    local kind, received = receiver:tryreceive()
+    assert(kind == "value" and received == 1)
+    assert(receiver:tryreceive() == "empty")
+    sender:close()
+    receiver:close()
+    arena:close()
+end
+
 local observed = 0
 do local scope = tasks.scope(2, 1000) ;
     local sender, receiver = channels.create({}, 1, 64)
@@ -153,6 +181,36 @@ for _, sending in ipairs({false, true}) do
     assert(receiver:tryreceive() == "empty")
     sender:close()
     receiver:close()
+end
+
+-- An allocator-backed send fails before it can park at the cancellation point.
+do
+    local arena = allocators.arena(64)
+    local sender, receiver = channels.create({}, 1, 128)
+    local began, started = channels.create({}, 1, 64)
+    assert(sender:trysend(1) == "sent")
+    local rejected = false
+    do local scope = tasks.scope(1, 1000) ;
+        local child = scope:spawn(function(): nil
+            local custom = table.Array.alloc(ffi.typeof<uint8>(), 4, allocator = arena)
+            local raw: any = @unsafe own.release(custom)
+            began:send(true)
+            local okay, problem = pcall(sender.send, sender, raw)
+            rejected = not okay and tostring(problem):find("allocator-backed storage", 1, true) ~= nil and raw.closed
+        end)
+        assert(started:receive() == "value")
+        child:cancel()
+    end
+    assert(rejected)
+    arena:reset()
+    local kind, received = receiver:tryreceive()
+    assert(kind == "value" and received == 1)
+    assert(receiver:tryreceive() == "empty")
+    began:close()
+    started:close()
+    sender:close()
+    receiver:close()
+    arena:close()
 end
 print("channels-ok")
 ]],

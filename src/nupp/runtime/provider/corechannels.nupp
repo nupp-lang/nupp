@@ -17,11 +17,11 @@ signals the descriptor once the channel changes.
 
 Values that are not data cross as attachments of the wire form:
 
-- A fixed-width array of scalars crosses as a copy of its elements, and the
-  sending owner is invalidated as it is written: an accepted move transfers
-  the elements once, and a refused one answers a new owner of the same
-  elements. Off-heap backing that a move could hand over without the copy
-  is a later optimization.
+- A fixed-width array of scalars with default backing crosses as a copy of
+  its elements. Writing the copy invalidates the sending owner. An accepted
+  move transfers the elements once, and a refused move returns a new owner
+  of the same elements. Off-heap backing that can move without a copy is a
+  later optimization.
 - A byte region (`bytes.SharedBytes`) crosses as a copy of its bytes, and
   costs its whole backing, as the VM's shared block does. The core's block is
   a string on the sending instance's heap, which another instance's collector
@@ -39,6 +39,7 @@ local valuecodec = require("nupp.workers.internal.valuecodec")
 local contract = require("nupp.workers.internal.channeltypes")
 local wakes = require("nupp.runtime.provider.corewakes")
 local scheduler = require("nupp.runtime.scheduler")
+local blockStorage = require("bytes.internal.allocatorstorage")
 const span = require("bytes.span")
 const storage = require("nupp.runtime.storage")
 
@@ -174,6 +175,8 @@ end
 local function arrayRefusal(value: any, path: string): string?
     if rawget(value, "closed") then
         return ("%s is a closed array"):format(path)
+    elseif rawget(value, "dispose") == blockStorage.dispose then
+        return ("%s is an array with allocator-backed storage, which cannot move between workers"):format(path)
     elseif scalarOf(value) == nil then
         return ("%s is an array whose elements cannot cross to another instance of the core"):format(path)
     end
