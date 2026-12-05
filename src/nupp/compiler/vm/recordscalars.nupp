@@ -1,59 +1,25 @@
 module nupp.compiler.vm.recordscalars
 
-local library = require("nupp.compiler.vm.corelibrary")
 local graph = require("nupp.compiler.vm.graph")
 local signatures = require("nupp.compiler.vm.graphsignatures")
-const SET_METATABLE = library.id("SETMETATABLE")
+local recordplan = require("nupp.compiler.vm.recordplan")
+local {type Block, type Edits, type Fields, type Layout} = require("nupp.compiler.vm.recordplan")
 
--- Keep every initializer computation in place. Only the generated
--- allocation, field keys and stores, and metatable attachment are removed.
-local function initialization(g: any, decision: any): (any, any)
-    local site = decision.site
-    local block = site.block
-    local ops, dst, args = block.op, block.dst, block.args
-    local definition = decision.definition
-    local at: integer, finish: integer = site.at, site.finish
-    if finish ~= at + 2 * #site.initializers + 1
-        or ops[at] ~= "NewTable"
-        or dst[at] ~= definition
-        or ops[finish] ~= "LibCall"
-        or args[finish][1] ~= SET_METATABLE
-        or args[finish][2] ~= definition
-    then
-        return nil, nil
-    end
+local type Flow = {
+    entries: {[integer]: Block},
+    site: any,
+    initial: Layout,
+    aliases: {[integer]: boolean}?
+}
 
-    local edits: {[integer]: integer | false} = {[at] = false, [finish] = false}
-    local fields: {[string]: integer} = {}
-    local key = at + 1
-    for _, name in ipairs(site.initializers) do
-        local write = key + 1
-        local constant = ops[key] == "K" and g.constants[args[key][1] + 1]
-        if not constant
-            or constant.kind ~= "str"
-            or constant.value ~= name
-            or fields[name] ~= nil
-            or ops[write] ~= "SetIdx"
-            or args[write][1] ~= definition
-            or args[write][2] ~= dst[key]
-        then
-            return nil, nil
-        end
-        fields[name] = args[write][3]
-        edits[key], edits[write] = false, false
-        key += 2
-    end
-
-    return edits, fields
-end
-
-local function replacement(g: any, decision: any): any
-    local edits, fields = initialization(g, decision)
-    if not edits then
+local function replacement(g: any, decision: any): Edits?
+    local initial = recordplan.layout(g, decision.site)
+    if not initial then
         return nil
     end
     local block = decision.site.block
     local ops, dst, args = block.op, block.dst, block.args
+    local edits = initial.edits
     local aliases: {[integer]: boolean} = {}
     for _, value in ipairs(decision.aliases) do
         aliases[value] = true
@@ -64,40 +30,39 @@ local function replacement(g: any, decision: any): any
         end
         edits[move] = false
     end
-    for _, field in ipairs(decision.fields) do
-        local read = fields[field.name]
+    local accesses = decision.fields
+    for _, field in ipairs(accesses) do
         local access = field.at
-        if read == nil or ops[access] ~= (field.write and "SetIdx" or "GetIdx") or not aliases[args[access][1]] then
+        if not initial.fields[field.name]
+            or ops[access] ~= (field.write and "SetIdx" or "GetIdx")
+            or not aliases[args[access][1]]
+        then
             return nil
         end
-        if field.write then
-            fields[field.name] = args[access][3]
-            edits[access] = false
-        else
-            -- A read captures the field value at that instruction. Later
-            -- stores update the map, so they cannot change this SSA result.
-            edits[access] = read
-        end
     end
+    local entry: Block = {block = block, fields = accesses, moves = {}, outgoing = {}}
+    if not recordplan.provenStores(g, decision.site, initial, {[block.id] = entry}) then
+        return nil
+    end
+    recordplan.editFields(block, accesses, initial.fields, edits)
 
     return edits
 end
 
 -- Accumulate the edits without shifting any instruction indices. The
 -- storage-reuse pass can still consume the other original decisions.
-export function plan(g: any, decisions: {any}): (any, {any}, any)
+export function plan(g: any, decisions: {any}): (any, {any}, Flow?)
     local rewrites: any = nil
     local remaining: {any} = {}
-    local flow: any = nil
+    local flow: Flow? = nil
     for _, decision in ipairs(decisions) do
         if decision.flow then
-            local edits, fields = initialization(g, decision)
-            if edits then
+            local initial = recordplan.layout(g, decision.site)
+            if initial then
                 flow = {
                     entries = decision.flow,
                     site = decision.site,
-                    edits = edits,
-                    fields = fields,
+                    initial = initial,
                     aliases = decision.virtualAliases
                 }
             else
@@ -124,20 +89,21 @@ end
 
 -- Ordinary graph values keep the inputs live over allocation. Each store
 -- uses the runtime's write barrier, and every observer follows attachment.
-local function materialize(g: any, site: any, at: integer, class: integer, fields: any): any
+local function materialize(g: any, flow: Flow, at: integer, class: integer, fields: Fields): any
     local code = {op = {}, dst = {}, args = {}, pos = {}, cert = {}}
+    local site = flow.site
     local position = site.block.pos[site.at]
     local value = assert(graph.emit(g, code, "NewTable", {}, position))
-    for i, name in ipairs(site.initializers) do
-        local key = assert(graph.emit(g, code, "K", {site.block.args[site.at + 2 * i - 1][1]}, position))
+    for _, name in ipairs(site.initializers) do
+        local key = assert(graph.emit(g, code, "K", {flow.initial.keys[name]}, position))
         graph.emit(g, code, "SetIdx", {value, key, assert(fields[name])}, position)
     end
-    graph.emit(g, code, "LibCall", {SET_METATABLE, value, class}, position)
+    graph.emit(g, code, "LibCall", {recordplan.ATTACH_CLASS, value, class}, position)
 
     return {at = at, value = value, code = code}
 end
 
-local function carryFields(g: any, rewrites: any, flow: any): any
+local function carryFields(g: any, rewrites: any, flow: Flow): any
     local names = flow.site.initializers
     local boundaries = {}
     for _, block in ipairs(g.blocks) do
@@ -146,8 +112,8 @@ local function carryFields(g: any, rewrites: any, flow: any): any
             continue
         end
         local first = block == flow.site.block
-        local fields = first and flow.fields or {}
-        local edits = first and flow.edits or {}
+        local fields: Fields = first and flow.initial.fields or {}
+        local edits: Edits = first and flow.initial.edits or {}
         local class: integer? = nil
         rewrites[block] = edits
         if not first then
@@ -159,7 +125,7 @@ local function carryFields(g: any, rewrites: any, flow: any): any
         end
         if flow.aliases then
             if first then
-                class = block.args[flow.site.finish][3]
+                class = flow.initial.class
             else
                 class = graph.value(g, "v")
                 block.params[#block.params + 1] = class
@@ -168,14 +134,7 @@ local function carryFields(g: any, rewrites: any, flow: any): any
         for _, move in ipairs(entry.moves) do
             edits[move] = false
         end
-        for _, field in ipairs(entry.fields) do
-            if field.write then
-                fields[field.name] = block.args[field.at][3]
-                edits[field.at] = false
-            else
-                edits[field.at] = assert(fields[field.name])
-            end
-        end
+        recordplan.editFields(block, entry.fields, fields, edits)
         for _, edge in ipairs(entry.outgoing) do
             for _, name in ipairs(names) do
                 edge.args[#edge.args + 1] = assert(fields[name])
@@ -185,7 +144,7 @@ local function carryFields(g: any, rewrites: any, flow: any): any
             end
         end
         if entry.boundary then
-            boundaries[block] = materialize(g, flow.site, entry.boundary, assert(class), fields)
+            boundaries[block] = materialize(g, flow, entry.boundary, assert(class), fields)
         end
     end
 
@@ -218,7 +177,8 @@ local function replaceTerm(term: any, aliases: any, value: integer): nil
     end
 end
 
-export function apply(g: any, rewrites: any, flow: any): nil
+export function apply(g: any, rewrites: any, flow: Flow?): nil
+    local aliases = flow and flow.aliases
     local boundaries = {}
     if flow then
         rewrites = rewrites or {}
@@ -233,7 +193,7 @@ export function apply(g: any, rewrites: any, flow: any): nil
         for at = 1, length do
             if boundary and at >= boundary.at then
                 insertion = insertion or (write + 1) as integer
-                replaceOperands(ops[at], args[at], flow.aliases, boundary.value)
+                replaceOperands(ops[at], args[at], assert(aliases), boundary.value)
             end
             local edit = edits[at]
             if edit == false then
@@ -258,7 +218,7 @@ export function apply(g: any, rewrites: any, flow: any): nil
                 table.move(list, at, write, (at + size) as integer)
                 table.move(boundary.code[column], 1, size, at, list)
             end
-            replaceTerm(block.term, flow.aliases, boundary.value)
+            replaceTerm(block.term, assert(aliases), boundary.value)
         end
     end
 end

@@ -14,6 +14,7 @@ local taggedvalues = require("nupp.compiler.vm.taggedvalues")
 local taggedforeign = require("nupp.compiler.vm.taggedforeign")
 local managedcells = require("nupp.compiler.vm.managedcells")
 local scalarlanes = require("nupp.compiler.vm.scalarlanes")
+local recordfacts = require("nupp.compiler.vm.recordfacts")
 local catalog = taggedvalues.catalog
 local cleanupGraphs = taggedvalues.cleanupGraphs
 local landed = taggedvalues.landed
@@ -787,7 +788,7 @@ end
 -- The values of `exprs` as one pack, the count at key 0: a `...` or a call
 -- giving other than one result last gives them all. With `texts`, each fixed
 -- value that may have a metatable is its tostring, its __tostring called.
-export function valuespack(ctx: any, node: any, exprs: any, texts: boolean?): integer
+export function valuespack(ctx: any, node: any, exprs: any, texts: boolean?, packStart: any?): integer
     local last = exprs[#exprs]
     local tail = last ~= nil and (last.kind == "vararg" or graph.expandsResults(last) or protectedcall(last))
     local fixed, kinds = {}, {}
@@ -810,6 +811,9 @@ export function valuespack(ctx: any, node: any, exprs: any, texts: boolean?): in
                 operands[index] = ctx.emit(node, "LibCall", {corelibrary.id("TOSTRING"), operand}, "tagged")
             end
         end
+    end
+    if packStart and not tail then
+        packStart.block, packStart.at = ctx.block, #ctx.block.op + 1
     end
     local pack = ctx.emit(node, "NewTable", {}, "tagged")
     for index, operand in ipairs(operands) do
@@ -1083,7 +1087,8 @@ export function coroutinepack(ctx: any, node: any): integer
         local none = ctx.emit(node, "Nil", {}, "tagged")
         return ctx.emit(node, "LibCall", {corelibrary.id("COROUTINE_RUNNING"), none}, "tagged") as integer
     elseif library == "coroutine.yield" then
-        local pack = valuespack(ctx, node, exprs)
+        local packStart = ctx.hasRecordConstruction and not cleanupGraphs[ctx.g] and {} or nil
+        local pack = valuespack(ctx, node, exprs, nil, packStart)
         if pack == nil then
             return nil as any
         end
@@ -1095,11 +1100,12 @@ export function coroutinepack(ctx: any, node: any): integer
             pack = ctx.readHeld(held)
             ctx.release(held)
         end
-        return landed(
-            ctx,
-            node,
-            ctx.emit(node, "LibCall", {corelibrary.id("COROUTINE_YIELD"), pack}, "tagged")
-        ) as integer
+        local result = ctx.emit(node, "LibCall", {corelibrary.id("COROUTINE_YIELD"), pack}, "tagged")
+        if packStart and packStart.at then
+            recordfacts.suspension(ctx.g, packStart.block, packStart.at, #packStart.block.op)
+        end
+
+        return landed(ctx, node, result) as integer
     elseif library == "coroutine.close" then
         need(#exprs == 1, "coroutine.close takes a coroutine")
         local thread = ctx.expression(exprs[1], "tagged")

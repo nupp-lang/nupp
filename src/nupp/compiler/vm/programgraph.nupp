@@ -796,10 +796,20 @@ export function prepareWitnesses(input: any): {string}
     return witnessKeys(input.witnessInfo)
 end
 
+-- Keep the independent checked identities and role, with only the token
+-- column holding managed references. Every column uses the same row order.
+local type ReferenceColumns = {
+    tokens: {any},
+    bindings: {int64},
+    owners: {int64},
+    typeOnly: {boolean}
+}
+
 -- `options.chunk` describes a chunk Lua's `load` compiles (nupp.compiler.vm.corechunk):
 -- a name no declaration binds is a global, a field of the running program's
 -- `_G`, and every module it requires is the running program's, by name.
 export function describe(modules: {any}, entryModule: string, options: any?): any
+    local references: ReferenceColumns = {tokens = {}, bindings = {}, owners = {}, typeOnly = {}}
     local p: any = {
         chunk = options ~= nil and options.chunk == true,
         -- A chunk `load` was given an environment for: every global it names
@@ -837,7 +847,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         owners = {},
         bindings = {},
         constants = {},
-        references = {},
+        references = references,
         externals = {},
         externalReferences = {},
         intrinsics = {},
@@ -1686,9 +1696,13 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             p.externalReferences[#p.externalReferences + 1] = {owner = owner.id, external = external.id, token = token}
             return
         end
-        local role = b.mode == "type" and "type" or "value"
-        p.references[#p.references + 1] = {token = token, binding = b.id, owner = owner.id, role = role}
-        if role == "value" and b.owner ~= owner.id then
+        local typeOnly = b.mode == "type"
+        local index = #references.tokens + 1
+        references.tokens[index] = token
+        references.bindings[index] = b.id as int64
+        references.owners[index] = owner.id as int64
+        references.typeOnly[index] = typeOnly
+        if not typeOnly and b.owner ~= owner.id then
             capture(owner, b, nil)
         end
     end
@@ -3518,15 +3532,27 @@ export function verify(p: any): boolean
             "checked import target mismatch"
         )
     end
-    for _, reference in ipairs(p.references) do
-        local b = need(p.bindings[reference.binding + 1], "invalid lexical reference")
-        local owner = need(p.owners[reference.owner + 1], "invalid reference owner")
-        need(reference.token.definition == b.definition, "reference declaration identity mismatch")
-        referenceOwners[reference.token] = reference.owner
+    local references: ReferenceColumns = p.references
+    local referenceCount = #references.tokens
+    need(
+        #references.bindings == referenceCount
+        and #references.owners == referenceCount
+        and #references.typeOnly == referenceCount,
+        "reference column lengths differ"
+    )
+    for index = 1, referenceCount do
+        local token = references.tokens[index]
+        local binding = references.bindings[index]
+        local ownerId = references.owners[index]
+        local b = need(binding ~= nil and p.bindings[(binding as integer) + 1], "invalid lexical reference")
+        local owner = need(ownerId ~= nil and p.owners[(ownerId as integer) + 1], "invalid reference owner")
+        need(token and token.definition == b.definition, "reference declaration identity mismatch")
+        referenceOwners[token] = owner.id
         local captured = owner.captureByDefinition[b.definition]
-        need(reference.role == (b.mode == "type" and "type" or "value"), "reference role mismatch")
+        local typeOnly = references.typeOnly[index]
+        need(typeOnly == (b.mode == "type"), "reference role mismatch")
         need(
-            reference.role == "type" or owner.id == b.owner or captured and owner.captures[captured.id + 1] == captured,
+            typeOnly or owner.id == b.owner or captured and owner.captures[captured.id + 1] == captured,
             "reference lacks capture transport"
         )
     end

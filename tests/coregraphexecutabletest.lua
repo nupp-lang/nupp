@@ -6,6 +6,7 @@ local program = require("nupp.compiler.vm.programgraph")
 local tagged = require("nupp.compiler.vm.taggedprofile")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local bytecode = require("nupp.compiler.vm.corebytecode")
+local library = require("nupp.compiler.vm.corelibrary")
 local copies = require("nupp.compiler.vm.graphcopies")
 local graph = require("nupp.compiler.vm.graph")
 local localrecord = require("nupp.compiler.vm.localrecord")
@@ -80,7 +81,7 @@ local function compute(a: integer, b: integer): integer
     local p = Pair(left = a, right = b)
     local before = p.left
     local alias = p
-    alias.left = b
+    alias.left = 3
     return before * 10 + p.left
 end
 return compute(2, 3)
@@ -90,21 +91,41 @@ return compute(2, 3)
     test.eq(emittedRecords(baseline), 1)
     test.eq(emittedRecords(candidate), 0)
     assert(#lowered.blocks[1].op < #allowed.blocks[1].op)
-    local reads = {}
+    local reads, updated = {}
     for at, op in ipairs(lowered.blocks[1].op) do
         assert(op ~= "NewTable" and op ~= "LibCall" and op ~= "GetIdx" and op ~= "SetIdx")
         if op == "Move" then
             reads[#reads + 1] = lowered.blocks[1].args[at][1]
         end
+        if op == "K" and tostring(lowered.constants[lowered.blocks[1].args[at][1] + 1].value) == "3" then
+            updated = lowered.blocks[1].dst[at]
+        end
     end
     test.eq(reads[1], 1)
-    test.eq(reads[2], 2)
+    test.eq(reads[2], assert(updated))
 
     local decision = localrecord.decisions(allowed)[1]
     decision.site.initializers[1] = "unknown"
     local edits, rejected = recordscalars.plan(allowed, {decision})
     test.eq(edits, nil)
     test.eq(rejected[1], decision)
+end
+
+function M.localRecordScalarsPreserveRuntimeFieldChecksInOneBlock()
+    local source = plainPair
+        .. [[
+local function compute(supplied: any): any
+    local p = Pair(left = 2, right = 3)
+    p.left = supplied as integer
+    return p.left
+end
+return compute("wrong")
+]]
+    local before, beforeCode = emittedRecords(recordBody(source, false))
+    local after, afterCode = emittedRecords(recordBody(source))
+    test.eq(before, 1)
+    test.eq(after, 1)
+    test.eq(afterCode, beforeCode)
 end
 
 function M.localRecordScalarsKeepTheRefusedBodyByteIdentical()
@@ -357,6 +378,50 @@ end
 return compute(true, {})
 ]]
     )
+end
+
+function M.localRecordScalarsMaterializeBeforeSuspension()
+    local source = plainPair
+        .. [[
+local function compute(pause: boolean): integer
+    local p = Pair(left = 2, right = 3)
+    local alias = p
+    if pause then
+        coroutine.yield(7)
+        alias.left = 4
+        return p.left
+    end
+    return p.right
+end
+return compute(false)
+]]
+    local baseline, before = recordBody(source, false)
+    local candidate, after = recordBody(source)
+    test.eq(emittedRecords(baseline), 2)
+    test.eq(emittedRecords(candidate), 2)
+    local allocationLine
+    for at, op in ipairs(before.blocks[1].op) do
+        if op == "NewTable" then
+            allocationLine = before.positions[before.blocks[1].pos[at]].line
+        end
+    end
+    assert(allocationLine)
+    test.eq(allocates(after.blocks[1]), false)
+    local branch = after.blocks[1].term
+    test.eq(branch.kind, "branch")
+    local suspended = after.blocks[branch.edges[1].target]
+    local allocations, suspension = {}, nil
+    for at, op in ipairs(suspended.op) do
+        if op == "NewTable" then
+            allocations[#allocations + 1] = at
+        elseif op == "LibCall" and library.split(suspended.args[at][1]) == library.id("COROUTINE_YIELD") then
+            suspension = at
+        end
+    end
+    test.eq(#allocations, 2)
+    test.eq(after.positions[suspended.pos[allocations[1]]].line, allocationLine)
+    assert(suspension and allocations[2] < suspension)
+    test.eq(canAllocate(after, branch.edges[2].target, {}), false)
 end
 
 function M.localRecordScalarsRefuseIdentityObservationBeforeMaterialization()

@@ -3073,7 +3073,7 @@ export function forVersion(version: integer, eliminateRecords: boolean?): any
                 if eliminateRecords ~= false then
                     rewrites, decisions, flow = recordscalars.plan(g, decisions)
                 end
-                local reused = #decisions > 1 and constructionreuse.apply(decisions)
+                local reused = #decisions > 1 and constructionreuse.apply(g, decisions)
                 if rewrites or flow then
                     recordscalars.apply(g, rewrites, flow)
                     compactTagged(g)

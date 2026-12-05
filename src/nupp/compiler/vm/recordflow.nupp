@@ -1,24 +1,25 @@
 module nupp.compiler.vm.recordflow
 
 local signatures = require("nupp.compiler.vm.graphsignatures")
+local recordfacts = require("nupp.compiler.vm.recordfacts")
+local {type Suspensions} = require("nupp.compiler.vm.recordfacts")
+local recordplan = require("nupp.compiler.vm.recordplan")
+local {type Block} = require("nupp.compiler.vm.recordplan")
 local library = require("nupp.compiler.vm.corelibrary")
 
-const ATTACH_CLASS = library.id("SETMETATABLE")
+const ATTACH_CLASS = recordplan.ATTACH_CLASS
 local identityCalls = {
     [ATTACH_CLASS] = true,
     [library.id("GETMETATABLE")] = true,
     [library.id("RAWEQUAL")] = true,
     [library.id("RECORD_IS")] = true
 }
--- Reserve room for the executable's call window and copy scratch even if
--- every surviving value needs its own physical slot.
-const VALUE_BUDGET = 128
 
 local function staticEdges(term: any): boolean
     return term.kind == "jump" or term.kind == "branch"
 end
 
-local function aliasesOf(g: any, plan: any): any
+local function aliasesOf(g: any, plan: any): {[integer]: boolean}
     local forwards: {[integer]: {integer}} = {}
 
     local function forward(src: integer, dst: integer): nil
@@ -77,10 +78,10 @@ end
 
 -- A potential alias from any predecessor is enough to propagate the
 -- identity. It may only be used if every predecessor supplies that identity.
-local function transport(g: any, start: any, aliases: any, virtual: boolean): (any, integer)
-    local blocks = {}
+local function transport(g: any, start: any, aliases: any, virtual: boolean): ({[integer]: Block}?, integer)
+    local blocks: {[integer]: Block} = {}
     local count: integer = 0
-    blocks[start.id] = {block = start, outgoing = {}}
+    blocks[start.id] = {block = start, outgoing = {}, moves = {}, fields = {}}
     for _, b in ipairs(g.blocks) do
         if hasAlias(b.params, aliases) then
             -- Reentering the allocation with an alias would carry an older
@@ -88,7 +89,7 @@ local function transport(g: any, start: any, aliases: any, virtual: boolean): (a
             if b == start or b.id == 1 then
                 return nil, 0
             end
-            blocks[b.id] = {block = b, outgoing = {}}
+            blocks[b.id] = {block = b, outgoing = {}, moves = {}, fields = {}}
             count += 1
         end
     end
@@ -128,21 +129,25 @@ local function transport(g: any, start: any, aliases: any, virtual: boolean): (a
 end
 
 local function proveBlock(
-    entry: any,
+    entry: Block,
     plan: any,
     aliases: any,
     accesses: any,
+    suspensions: Suspensions?,
     transparent: function(any, integer): boolean,
-    scalar: function(any): boolean,
     virtual: boolean
 ): boolean
     local b, site = entry.block, plan.site
-    local first = b == site.block and site.finish + 1 or 1
+    local first: integer = b == site.block and (site.finish + 1) as integer or 1
     local last = #entry.outgoing > 0 and #b.op or 0
-    local uses, moves, fields = {}, {}, {}
+    local uses = {}
     local boundary = entry.escapeTerm and #b.op + 1 or nil
+    local suspension: integer? = nil
     for at = first, #b.op do
         local op, args = b.op[at], b.args[at]
+        if not suspension and suspensions and recordfacts.isSuspension(b, suspensions, at) then
+            suspension = at
+        end
         local signature = signatures.parsed[op]
         for index, value in ipairs(args) do
             local class = signatures.operandClass(signature, index)
@@ -157,36 +162,38 @@ local function proveBlock(
                 then
                     return false
                 end
+                -- A value needed by the suspension or its continuation must
+                -- already exist before the coroutine builds its yield pack.
+                if suspension and (boundary == nil or suspension < boundary) then
+                    boundary = suspension
+                end
                 if boundary and at >= boundary then
                     continue
                 end
                 if op == "Move" then
-                    moves[#moves + 1] = at
+                    entry.moves[#entry.moves + 1] = at
                 else
-                    local field = accesses[at]
-                    if index ~= 1
-                        or (op ~= "GetIdx" and op ~= "SetIdx")
-                        or field == nil
-                        or field.origin ~= site.origin
-                        or field.write ~= (op == "SetIdx")
-                        or not scalar(field.valueType)
-                    then
+                    local field = recordplan.field(at, op, index, accesses[at], site.origin)
+                    if not field then
                         if not virtual then
                             return false
                         end
                         boundary = at
                         continue
                     end
-                    fields[#fields + 1] = {at = at, name = field.name, write = field.write}
+                    entry.fields[#entry.fields + 1] = field
                 end
                 uses[at] = true
                 last = math.max(last, at) as integer
             end
         end
     end
+    if entry.escapeTerm and suspension and (boundary == nil or suspension < boundary) then
+        boundary = suspension
+    end
     if boundary then
-        -- After publication the remainder of this block uses a concrete
-        -- record. A live edge would need a concrete continuation.
+        -- The remainder of this block uses a concrete record. A live edge
+        -- would need a concrete continuation.
         if #entry.outgoing > 0 then
             return false
         end
@@ -197,138 +204,7 @@ local function proveBlock(
             return false
         end
     end
-    entry.fields, entry.moves = fields, moves
     entry.boundary = boundary
-
-    return true
-end
-
-local NUMERIC = {int64 = true, uint64 = true, num = true, number = true, integer = true}
-local NUMERIC_RESULT = {Add = true, Sub = true, Mul = true, Mod = true}
-
-local function primitive(tag: string): string
-    if NUMERIC[tag] then
-        return "number"
-    elseif tag == "str" or tag == "string" then
-        return "string"
-    elseif tag == "true" or tag == "false" or tag == "boolean" then
-        return "boolean"
-    end
-
-    return "unknown"
-end
-
-local function fieldKind(site: any, name: string): string
-    local declared = site.origin.byname[name] or site.origin.writeByname[name]
-    while declared.tag == "literal" or declared.tag == "const" do
-        declared = declared.tag == "literal" and declared.base or declared.inner
-    end
-
-    return primitive(declared.tag)
-end
-
--- There is no runtime check at a static cast, so a checked expression's
--- declared type is insufficient to drop a record's checked field store.
--- Propagate known runtime kinds through literals, copies, and loop phis.
-local function valueKinds(g: any, reads: any): any
-    local kinds: {[integer]: string} = {}
-    local changed = true
-
-    local function learn(value: integer, kind: string?): nil
-        local before = kinds[value]
-        if kind ~= nil and kind ~= before and before ~= "unknown" then
-            kinds[value] = before == nil and kind or "unknown"
-            changed = true
-        end
-    end
-
-    for value = 1, g.nparams do
-        learn(value, "unknown")
-    end
-
-    while changed do
-        changed = false
-        for _, block in ipairs(g.blocks) do
-            for at, op in ipairs(block.op) do
-                local dst, args = block.dst[at], block.args[at]
-                if dst == 0 then
-                    continue
-                end
-                if reads[dst] then
-                    learn(dst, reads[dst])
-                elseif op == "K" then
-                    learn(dst, primitive(g.constants[args[1] + 1].kind))
-                elseif op == "Move" then
-                    learn(dst, kinds[args[1]])
-                elseif NUMERIC_RESULT[op] then
-                    local a, b = kinds[args[1]], kinds[args[2]]
-                    if a ~= nil and b ~= nil then
-                        learn(dst, a == "number" and b == "number" and "number" or "unknown")
-                    end
-                elseif op == "Not" or op == "Lt" or op == "Le" or op == "Eq" then
-                    learn(dst, "boolean")
-                else
-                    learn(dst, "unknown")
-                end
-            end
-            local offset = signatures.resultOffset(block.term)
-            for _, edge in ipairs(block.term.edges) do
-                local params = g.blocks[edge.target].params
-                for i = 1, offset do
-                    learn(params[i], "unknown")
-                end
-                for i, input in ipairs(edge.args) do
-                    learn(params[i + offset], kinds[input])
-                end
-            end
-        end
-    end
-
-    return kinds
-end
-
-local function provenStores(g: any, blocks: any, site: any): boolean
-    local written = false
-    for _, entry in pairs(blocks) do
-        for _, field in ipairs(entry.fields) do
-            written = written or field.write
-        end
-    end
-    if not written then
-        return true
-    end
-
-    -- A field with a known initial value stays of that kind if every
-    -- following write can prove the kind, including on backedges.
-    local kinds = valueKinds(g, {})
-    local initial, reads = {}, {}
-    for i, name in ipairs(site.initializers) do
-        local expected = fieldKind(site, name)
-        local value = site.block.args[site.at + 2 * i][3]
-        if expected ~= "unknown" and kinds[value] == expected then
-            initial[name] = expected
-        end
-    end
-    for _, entry in pairs(blocks) do
-        for _, field in ipairs(entry.fields) do
-            if not field.write then
-                reads[entry.block.dst[field.at]] = initial[field.name]
-            end
-        end
-    end
-    if next(reads) ~= nil then
-        kinds = valueKinds(g, reads)
-    end
-    for _, entry in pairs(blocks) do
-        for _, field in ipairs(entry.fields) do
-            if field.write then
-                local expected = fieldKind(site, field.name)
-                if expected == "unknown" or kinds[entry.block.args[field.at][3]] ~= expected then
-                    return false
-                end
-            end
-        end
-    end
 
     return true
 end
@@ -341,17 +217,14 @@ export function prove(
     plan: any,
     accesses: any,
     transparent: function(any, integer): boolean,
-    scalar: function(any): boolean,
     virtual: boolean
-): (any, any)
-    if #g.types > VALUE_BUDGET then
+): ({[integer]: Block}?, {[integer]: boolean}?)
+    if #g.types > recordplan.VALUE_BUDGET then
         return nil, nil
     end
     local b, site = plan.site.block, plan.site
-    if b.op[site.finish] ~= "LibCall"
-        or b.args[site.finish][1] ~= ATTACH_CLASS
-        or b.args[site.finish][2] ~= plan.definition
-    then
+    local initial = recordplan.layout(g, site)
+    if not initial or b.dst[site.at] ~= plan.definition then
         return nil, nil
     end
     local aliases = aliasesOf(g, plan)
@@ -364,37 +237,42 @@ export function prove(
         return nil, nil
     end
     local blocks, count = transport(g, b, aliases, virtual)
-    local budget = #g.types + count * #site.initializers
-    if not blocks or budget > VALUE_BUDGET then
+    local extra = (count * #site.initializers) as integer
+    if not blocks or #g.types + extra > recordplan.VALUE_BUDGET then
         return nil, nil
     end
     local empty = {}
+    local source = virtual and recordfacts.get(g)
+    local suspensions = source and source.suspensions or empty
     local escaping, localExit = false, false
     for _, block in ipairs(g.blocks) do
-        -- A large operand or return window may need more than the reserve.
-        if #(block.term.values or empty) > 100 or #(block.term.results or empty) > 100 then
-            return nil, nil
-        end
-        for _, args in ipairs(block.args) do
-            if #args > 100 then
-                return nil, nil
-            end
-        end
         local entry = blocks[block.id]
         if entry then
-            if not proveBlock(entry, plan, aliases, accesses[block] or empty, transparent, scalar, virtual) then
+            if not proveBlock(
+                entry,
+                plan,
+                aliases,
+                accesses[block] or empty,
+                suspensions[block],
+                transparent,
+                virtual
+            ) then
                 return nil, nil
             end
             if entry.boundary then
                 escaping = true
-                budget += #site.initializers + 2
+                extra += #site.initializers + 2
             elseif #entry.outgoing < #block.term.edges or #block.term.edges == 0 then
                 localExit = true
             end
         end
     end
 
-    if escaping and (not localExit or budget + count > VALUE_BUDGET) or not provenStores(g, blocks, site) then
+    if escaping and not localExit then
+        return nil, nil
+    end
+    local slots = escaping and (extra + count) as integer or extra
+    if not recordplan.fits(g, slots) or not recordplan.provenStores(g, site, initial, blocks) then
         return nil, nil
     end
 

@@ -4,16 +4,18 @@ local facts = require("nupp.compiler.vm.recordfacts")
 local signatures = require("nupp.compiler.vm.graphsignatures")
 local library = require("nupp.compiler.vm.corelibrary")
 local recordflow = require("nupp.compiler.vm.recordflow")
+local recordplan = require("nupp.compiler.vm.recordplan")
+local recordkinds = require("nupp.compiler.vm.recordkinds")
+local {type Field} = require("nupp.compiler.vm.recordplan")
 
 local builds: any = setmetatable({}, {__mode = "k"})
 local reads: any = setmetatable({}, {__mode = "k"})
 
-local attachClass = library.id("SETMETATABLE")
+local attachClass = recordplan.ATTACH_CLASS
 local readClass = library.id("GETMETATABLE")
 local yieldCall = library.id("COROUTINE_YIELD")
 local rawEqual = library.id("RAWEQUAL")
 local numericOps = {Add = true, Sub = true, Mul = true, Mod = true, Lt = true, Le = true, Eq = true}
-local numericTypes = {integer = true, number = true, int64 = true, uint64 = true}
 local inert = {K = true, Nil = true, Move = true, Not = true, GetCell = true, GetUpval = true}
 local barrierReasons = {
     "suspension",
@@ -23,19 +25,6 @@ local barrierReasons = {
     "call while live",
     "unproved operation while live"
 }
-
-local function kind(t: any): string?
-    while t and (t.tag == "literal" or t.tag == "const") do
-        t = t.tag == "literal" and t.base or t.inner
-    end
-
-    return t and t.tag
-end
-
-local function scalar(t: any): boolean
-    local k = kind(t)
-    return k == "boolean" or k == "string" or k ~= nil and numericTypes[k] == true
-end
 
 local function build(g: any): any
     local held = builds[g]
@@ -71,12 +60,11 @@ local function classUses(catalog: any): any
         return {}
     end
     if not held.checked then
-        for _, reference in ipairs(catalog.references) do
-            if held.counts[reference.binding] ~= nil
-                and reference.role == "value"
-                and not held.ordinary[reference.token]
-            then
-                held.counts[reference.binding] = 0
+        local references = catalog.references
+        for index, token in ipairs(references.tokens) do
+            local binding = references.bindings[index] as integer
+            if held.counts[binding] ~= nil and not references.typeOnly[index] and not held.ordinary[token] then
+                held.counts[binding] = 0
             end
         end
         held.checked = true
@@ -94,14 +82,8 @@ end
 -- checked numeric form needs no user call, and stays an ordinary operation
 -- even when it boxes a result or raises a numeric error.
 export function arithmetic(g: any, block: any, value: integer, left: any, right: any): nil
-    local at, a, b = #block.op, kind(left), kind(right)
-    if block.dst[at] ~= value
-        or not numericOps[block.op[at]]
-        or a == nil
-        or not numericTypes[a]
-        or b == nil
-        or not numericTypes[b]
-    then
+    local at, a, b = #block.op, recordkinds.declared(left), recordkinds.declared(right)
+    if block.dst[at] ~= value or not numericOps[block.op[at]] or a ~= "number" or b ~= "number" then
         return
     end
     local byBlock = build(g).arithmetic
@@ -132,8 +114,8 @@ local function shape(site: any): string?
         if initializer.takesInitializer then
             return "cleanup"
         end
-        if not scalar(origin.byname[initializer.name] or origin.writeByname[initializer.name])
-            or initializer.node and not scalar(initializer.node.inferredType)
+        if not recordplan.scalar(origin.byname[initializer.name] or origin.writeByname[initializer.name])
+            or initializer.node and not recordplan.scalar(initializer.node.inferredType)
         then
             return "non-scalar field"
         end
@@ -164,7 +146,7 @@ local function refuse(plan: any, reason: string): nil
     plan.reason = plan.reason or reason
 end
 
-local function use(plan: any, at: integer, barriers: any, field: any): nil
+local function use(plan: any, at: integer, barriers: any, field: Field?): nil
     for _, reason in ipairs(barrierReasons) do
         local byReason = barriers[reason]
         if byReason then
@@ -180,7 +162,7 @@ local function use(plan: any, at: integer, barriers: any, field: any): nil
     end
     plan.last = at
     if field ~= nil then
-        plan.fields[#plan.fields + 1] = {at = at, name = field.name, write = field.write}
+        plan.fields[#plan.fields + 1] = field
     end
 end
 
@@ -236,10 +218,12 @@ local function classifyUse(
         elseif at < plan.site.finish and op == "SetIdx" then
             use(plan, at, barriers, nil)
             return true
-        elseif field and field.origin == plan.site.origin and scalar(field.valueType) then
-            use(plan, at, barriers, field)
-            return true
         else
+            local access = recordplan.field(at, op, operand, field, plan.site.origin)
+            if access then
+                use(plan, at, barriers, access)
+                return true
+            end
             refuse(plan, "dynamic field")
         end
     elseif op == "Eq" then
@@ -396,7 +380,6 @@ export function analyze(g: any, catalog: any, allowJoins: boolean?): nil
                     local marked = held.arithmetic[block]
                     return inert[block.op[at]] == true or marked ~= nil and marked[at] == true
                 end,
-                scalar,
                 virtual
             )
             if flow then

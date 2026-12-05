@@ -1,0 +1,112 @@
+module nupp.compiler.vm.recordkinds
+
+local signatures = require("nupp.compiler.vm.graphsignatures")
+local numeric = {int64 = true, uint64 = true, num = true, number = true, integer = true}
+local arithmetic = {Add = true, Sub = true, Mul = true, Mod = true}
+local comparison = {Not = true, Lt = true, Le = true, Eq = true}
+
+export function primitive(tag: string): string
+    if numeric[tag] then
+        return "number"
+    elseif tag == "str" or tag == "string" then
+        return "string"
+    elseif tag == "true" or tag == "false" or tag == "boolean" then
+        return "boolean"
+    end
+
+    return "unknown"
+end
+
+export function declared(t: any): string
+    while t and (t.tag == "literal" or t.tag == "const") do
+        t = t.tag == "literal" and t.base or t.inner
+    end
+
+    return t and primitive(t.tag) or "unknown"
+end
+
+-- A static cast supplies no runtime evidence. Each value starts without
+-- evidence, can gain one kind, and becomes unknown on incompatible evidence.
+-- Revisit only dependent values when evidence changes.
+export function infer(g: any, reads: {[integer]: string}?): {[integer]: string}
+    local kinds: {[integer]: string} = {}
+    local dependents: {[integer]: {integer}} = {}
+    local binary: {[integer]: {integer}} = {}
+    local queue: {integer} = {}
+    local cursor: integer = 1
+
+    local function depend(input: integer, result: integer): nil
+        local list = dependents[input]
+        if not list then
+            list = {}
+            dependents[input] = list
+        end
+        list[#list + 1] = result
+    end
+
+    local function learn(value: integer, kind: string): nil
+        local before = kinds[value]
+        if before ~= kind and before ~= "unknown" then
+            kinds[value] = before == nil and kind or "unknown"
+            queue[#queue + 1] = value
+        end
+    end
+
+    for value = 1, g.nparams do
+        learn(value as integer, "unknown")
+    end
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local dst, args = block.dst[at], block.args[at]
+            if dst == 0 then
+                continue
+            end
+            local known = reads and reads[dst]
+            if known then
+                learn(dst, known)
+            elseif op == "K" then
+                learn(dst, primitive(g.constants[args[1] + 1].kind))
+            elseif op == "Move" then
+                depend(args[1], dst)
+            elseif arithmetic[op] then
+                binary[dst] = args
+                depend(args[1], dst)
+                depend(args[2], dst)
+            elseif comparison[op] then
+                learn(dst, "boolean")
+            else
+                learn(dst, "unknown")
+            end
+        end
+        local offset = signatures.resultOffset(block.term)
+        for _, edge in ipairs(block.term.edges) do
+            local params = g.blocks[edge.target].params
+            for i = 1, offset do
+                learn(params[i], "unknown")
+            end
+            for i, input in ipairs(edge.args) do
+                depend(input, params[i + offset])
+            end
+        end
+    end
+
+    local empty: {integer} = {}
+    while cursor <= #queue do
+        local value = queue[cursor]
+        local kind = assert(kinds[value])
+        for _, result in ipairs(dependents[value] or empty) do
+            local args = binary[result]
+            if args then
+                local a, b = kinds[args[1]], kinds[args[2]]
+                if a ~= nil and b ~= nil then
+                    learn(result, a == "number" and b == "number" and "number" or "unknown")
+                end
+            else
+                learn(result, kind)
+            end
+        end
+        cursor += 1
+    end
+
+    return kinds
+end
