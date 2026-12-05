@@ -99,6 +99,7 @@ export function source(): string
         "-- register, then what its wider operands are, whether execution may",
         "-- continue at the next instruction, and that the core runs it at all.",
         "export const REGISTERS: uint64 = 255ULL",
+        "export const FRAME_ARRAY_LIMIT: uint64 = " .. bytecode.FRAME_ARRAY_LIMIT .. "ULL",
         "export const FUNCTION_OPERAND: uint64 = " .. FUNCTION_OPERAND .. "ULL",
         "export const CONSTANT_OPERAND: uint64 = " .. CONSTANT_OPERAND .. "ULL",
         "export const MODULE_OPERAND: uint64 = " .. MODULE_OPERAND .. "ULL",

@@ -7,6 +7,7 @@ local owners = schema.limits().owners
 -- The most values a closure captures: its count is one byte of NewClosure,
 -- and Lua 5.5 allows a function as many upvalues.
 export const CLOSURE_CAPTURES = 255
+export const FRAME_ARRAY_LIMIT = 16
 
 -- Final-core byte recipes. These are not the frozen VM's serialized image ABI.
 -- Each tuple binds one canonical operand to its byte offset and encoded width.
@@ -34,6 +35,7 @@ local recipes: any = {
     -- carries the method-form flag.
     LibCall = {{"v", "def", 1, 1}, {"n", "use", 4, 4}, {"v", "check", 2, 1}, {"n", "use", 3, 1}},
     GetIdx = {{"v", "def", 1, 1}, {"v", "use", 2, 1}, {"v", "use", 3, 1}},
+    FrameGet = {{"v", "def", 1, 1}, {"v", "use", 2, 1}, {"v", "check", 3, 1}, {"n", "use", 4, 1}, {"n", "use", 5, 1}},
     SetIdx = {{"v", "use", 1, 1}, {"v", "use", 2, 1}, {"v", "use", 3, 1}},
     Len = {{"v", "def", 1, 1}, {"v", "use", 2, 1}},
     CallK = {{"fn", "use", 8, 8}, {"v", "use", 1, 1}, {"v", "def", 2, 1}, {"n", "use", 3, 1}, {"n", "use", 4, 1}},
@@ -85,6 +87,7 @@ local policies: any = {
     MathFloor = {"next", ""},
     LibCall = {"next", ""},
     GetIdx = {"next", ""},
+    FrameGet = {"next", ""},
     SetIdx = {"next", ""},
     Len = {"next", ""},
     CallK = {"next", "v:check@3+1:4:fixedmax1 v:check@3+1:5:minus1 v:uses@3+1:4:callargs"},
@@ -106,6 +109,7 @@ end
 -- Core-only opcodes take ids above the frozen VM's table. Each is final-core
 -- behavior with no frozen VM counterpart.
 local coreIds: any = {
+    FrameGet = 247,
     Destroy = 248,
     XPHandle = 249,
     MathFloor = 250,

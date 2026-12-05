@@ -74,6 +74,56 @@ local function emittedRecords(input)
     return allocations, output.code
 end
 
+function M.reservesFrameArraySlotsForAProvenDynamicRead()
+    local input = checked(
+        [[
+local function compute(key: any): any
+    local items: {integer} = {17, 31}
+    return items[key]
+end
+return compute(1)
+]],
+        tagged.forVersion(8, true)
+    )
+    local owner = program.select(input.catalog, "core_executable", "compute")
+    local output = executable.fromChecked(input, 8).functions[owner.id + 1]
+    local read = nil
+    for _, instruction in ipairs(output.instructions) do
+        assert(instruction[1] ~= "NewTable" and instruction[1] ~= "SetIdx")
+        if instruction[1] == "FrameGet" then
+            read = instruction
+        end
+    end
+    assert(read)
+    test.eq(read[5], 2)
+    test.eq(read[6], 1)
+    assert(read[4] + read[5] <= output.copyScratch)
+end
+
+function M.keepsAnArrayThatMayEscapeOnTheHeap()
+    local input = checked(
+        [[
+local function compute(key: any, observe: function({integer}): nil): any
+    local items: {integer} = {17, 31}
+    observe(items)
+    return items[key]
+end
+return compute(1, function(_: {integer}): nil end)
+]],
+        tagged.forVersion(8, true)
+    )
+    local owner = program.select(input.catalog, "core_executable", "compute")
+    local output = executable.fromChecked(input, 8).functions[owner.id + 1]
+    local allocations = 0
+    for _, instruction in ipairs(output.instructions) do
+        assert(instruction[1] ~= "FrameGet")
+        if instruction[1] == "NewTable" then
+            allocations = allocations + 1
+        end
+    end
+    test.eq(allocations, 1)
+end
+
 function M.localRecordScalarsRemoveStorageAndCaptureEachReadAtItsUse()
     local source = plainPair
         .. [[

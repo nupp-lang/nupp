@@ -7,6 +7,7 @@ local bytecode = require("nupp.compiler.vm.corebytecode")
 local schema = require("nupp.compiler.vm.coregraphschema")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local graphimage = require("nupp.compiler.vm.graphimage")
+local framearrays = require("nupp.compiler.vm.framearrays")
 local cst = require("nupp.compiler.syntax.cst")
 local issued = setmetatable({}, {__mode = "k"})
 local bounds = schema.limits()
@@ -581,9 +582,17 @@ export function derive(g: any, catalog: any): any
     need(g.nparams <= 63, "fixed parameter capacity")
     local valueBase = (g.nparams as integer) + 2
     local slotOf, slotCount = assignSlots(g)
-    local scratch = valueBase + slotCount
+    -- The frame's private object range sits below call scratch, so the
+    -- ordinary call ABI and its top-of-window metamethod slots still agree.
+    local objectBase = valueBase + slotCount
+    local array = catalog.schema.version == 8 and framearrays.prove(g) or nil
+    local argumentSlots = math.max(maximumArguments, 1) as integer
+    if array and objectBase + array.size + 1 + argumentSlots >= 250 then
+        array = nil
+    end
+    local scratch = objectBase + (array and array.size or 0)
     local callBase = scratch + 1
-    local highest = callBase + math.max(maximumArguments, 1)
+    local highest = callBase + argumentSlots
     need(
         highest < 250,
         "physical slots including call/copy scratch exceed capacity: " .. tostring(
@@ -712,9 +721,13 @@ export function derive(g: any, catalog: any): any
     for blockIndex, block in ipairs(g.blocks) do
         local nextBlock = g.blocks[blockIndex + 1]
         local following: integer? = nextBlock and nextBlock.id or nil
+        local objects = array and array.block == block.id and array or nil
         starts[block.id] = #instructions + 1
         for at, op in ipairs(block.op) do
             local args, dst, position = block.args[at], block.dst[at], block.pos[at]
+            if objects and at == objects.start then
+                continue
+            end
             local _ = switch op do
                 case "K" -> do
                     emit({"K", physical(dst), args[1]}, position)
@@ -785,11 +798,30 @@ export function derive(g: any, catalog: any): any
                     yield nil
                 end
                 case "GetIdx" -> do
-                    emit({"GetIdx", physical(dst), physical(args[1]), physical(args[2])}, position)
+                    if objects and objects.reads[at] then
+                        emit(
+                            {
+                                "FrameGet",
+                                physical(dst),
+                                physical(args[2]),
+                                objectBase,
+                                objects.size,
+                                objects.last == at and 1 or 0
+                            },
+                            position
+                        )
+                    else
+                        emit({"GetIdx", physical(dst), physical(args[1]), physical(args[2])}, position)
+                    end
                     yield nil
                 end
                 case "SetIdx" -> do
-                    emit({"SetIdx", physical(args[1]), physical(args[2]), physical(args[3])}, position)
+                    local element = objects and objects.stores[at]
+                    if element then
+                        emit({"Move", objectBase + element - 1, physical(args[3])}, position)
+                    else
+                        emit({"SetIdx", physical(args[1]), physical(args[2]), physical(args[3])}, position)
+                    end
                     yield nil
                 end
                 case "Len" -> do
