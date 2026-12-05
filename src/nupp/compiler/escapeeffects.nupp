@@ -16,12 +16,29 @@ export type Facts = {
     exposes: integer,
     mutates: integer,
     returns: {[integer]: integer},
+    retainedResults: integer?,
     reenters: boolean,
     allocationBodySize: integer?
 }
 
-local empty: Facts = {top = false, retains = 0, exposes = 0, mutates = 0, returns = {}, reenters = false}
-local unknown: Facts = {top = true, retains = -1, exposes = -1, mutates = -1, returns = {}, reenters = true}
+local empty: Facts = {
+    top = false,
+    retains = 0,
+    exposes = 0,
+    mutates = 0,
+    returns = {},
+    retainedResults = 0,
+    reenters = false
+}
+local unknown: Facts = {
+    top = true,
+    retains = -1,
+    exposes = -1,
+    mutates = -1,
+    returns = {},
+    retainedResults = -1,
+    reenters = true
+}
 
 export function bottom(): Facts
     return empty
@@ -35,6 +52,61 @@ export function of(summary: any): Facts
     return summary and not summary.top and not summary.external and summary.escape or unknown
 end
 
+local function retainsResult(facts: Facts, slot: integer): boolean
+    return facts.top or slot > MAX_RESULTS or (facts.retainedResults or -1) & (1 << (slot - 1)) ~= 0
+end
+
+export function resultMayBeRetained(summary: any, slot: integer): boolean
+    return slot < 1 or retainsResult(of(summary), slot)
+end
+
+local function widens(previous: integer?, replacement: integer?): boolean
+    return (replacement or -1) & ~(previous or -1) ~= 0
+end
+
+local function aliasMask(facts: Facts, slot: integer): integer
+    if facts.top or not facts.returns then
+        return -1
+    end
+
+    return facts.returns[slot] or 0
+end
+
+local checkedEffects = {"allocates", "raises", "yields", "rawYields", "external"}
+
+-- An older interface can omit any guarantee. Replacement may narrow the
+-- remaining effects or introduce guarantees that no caller used before.
+export function preserves(previous: any, replacement: any): boolean
+    if previous and previous.top ~= true and previous.external ~= true then
+        for _, name in ipairs(checkedEffects) do
+            if previous[name] == false
+                and (not replacement or replacement.top == true or replacement[name] ~= false)
+            then
+                return false
+            end
+        end
+    end
+    local before, after = of(previous), of(replacement)
+    if before.top then
+        return true
+    end
+    if widens(before.retains, after.retains)
+        or widens(before.exposes, after.exposes)
+        or widens(before.mutates, after.mutates)
+        or widens(before.retainedResults, after.retainedResults)
+        or before.reenters == false and after.reenters ~= false
+    then
+        return false
+    end
+    for index = 1, MAX_RESULTS do
+        if widens(aliasMask(before, index), aliasMask(after, index)) then
+            return false
+        end
+    end
+
+    return true
+end
+
 export function same(left: Facts, right: Facts): boolean
     if left == right then
         return true
@@ -43,6 +115,7 @@ export function same(left: Facts, right: Facts): boolean
         or left.retains ~= right.retains
         or left.exposes ~= right.exposes
         or left.mutates ~= right.mutates
+        or left.retainedResults ~= right.retainedResults
         or left.reenters ~= right.reenters
         or left.allocationBodySize ~= right.allocationBodySize
     then
