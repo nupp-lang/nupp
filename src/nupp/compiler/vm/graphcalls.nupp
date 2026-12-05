@@ -5,6 +5,7 @@ module nupp.compiler.vm.graphcalls
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 
 local analysis = require("nupp.compiler.analysis")
+local escapeeffects = require("nupp.compiler.escapeeffects")
 
 local scalarintrinsics = require("nupp.compiler.scalarintrinsics")
 local lexer = require("nupp.compiler.syntax.lexer")
@@ -425,12 +426,29 @@ local function invokeEffects(summary: any): any
     }
 end
 
+local function invokeSummary(call: any, bodySummary: any): any
+    local imported = call.importedEffects and call.importedEffects.summary
+    if imported == nil or imported == bodySummary then
+        return bodySummary
+    end
+    if escapeeffects.preserves(imported, bodySummary) then
+        return imported
+    end
+
+    return analysis.callEffectSummary(nil)
+end
+
 -- An eligible body gives the escape pass one candidate to try. Caller use
 -- still needs a proof before it can remove the returned allocation.
 export function allocationInlineCandidate(contract: any, remainingNodes: integer): any
-    local summary = analysis.callEffectSummary(contract.effects.callSummary)
+    local summary = analysis.callEffectSummary(contract.summary)
     local size = summary.escape.allocationBodySize
-    if contract.owner and not contract.construct and size and size <= remainingNodes then
+    if contract.owner
+        and not contract.construct
+        and size
+        and size <= remainingNodes
+        and not escapeeffects.resultMayBeRetained(contract.effects.callSummary, 1)
+    then
         return contract.body
     end
 
@@ -728,7 +746,8 @@ export function checkcontract(contract: any): nil
         and contract.effects.pure == false,
         "invoke requires conservative scalar guest effects"
     )
-    assert(contract.effects.callSummary == summary, "invoke call summary differs from its checked callee")
+    local selected = contract.construct and summary or invokeSummary(contract.call, summary)
+    assert(contract.effects.callSummary == selected, "invoke call summary differs from its checked callee")
 end
 
 -- A call through a function value: no known callee, the call's checked
@@ -2096,7 +2115,7 @@ export function invokeContract(owner: any, call: any): any
         call = call,
         callSignature = callsignatureof(owner, call),
         summary = owner.body.effectSummary,
-        effects = invokeEffects(owner.body.effectSummary)
+        effects = invokeEffects(invokeSummary(call, owner.body.effectSummary))
     }
     checkcontract(contract)
 

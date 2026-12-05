@@ -9,6 +9,7 @@ local bytecode = require("nupp.compiler.vm.corebytecode")
 local copies = require("nupp.compiler.vm.graphcopies")
 local graph = require("nupp.compiler.vm.graph")
 local localrecord = require("nupp.compiler.vm.localrecord")
+local recordscalars = require("nupp.compiler.vm.recordscalars")
 local M = {}
 
 local function checked(text, profile)
@@ -35,7 +36,7 @@ end
 
 local function recordDecisions(source)
     local result = {}
-    local input = checked(source, tagged.forVersion(8))
+    local input = checked(source, tagged.forVersion(8, false))
     for _, body in ipairs(input.graphs) do
         for _, decision in ipairs(localrecord.decisions(body)) do
             result[#result + 1] = decision
@@ -51,6 +52,77 @@ local record Pair
     right: integer
 end
 ]]
+
+local function recordBody(source, eliminateRecords)
+    local input = checked(source, tagged.forVersion(8, eliminateRecords))
+    local owner = program.select(input.catalog, "core_executable", "compute")
+
+    return input, input.graphs[owner.id + 1]
+end
+
+local function emittedRecords(input)
+    local owner = program.select(input.catalog, "core_executable", "compute")
+    local output = executable.fromChecked(input, 8).functions[owner.id + 1]
+    local allocations = 0
+    for _, instruction in ipairs(output.instructions) do
+        if instruction[1] == "NewTable" then
+            allocations = allocations + 1
+        end
+    end
+
+    return allocations, output.code
+end
+
+function M.localRecordScalarsRemoveStorageAndCaptureEachReadAtItsUse()
+    local source = plainPair
+        .. [[
+local function compute(a: integer, b: integer): integer
+    local p = Pair(left = a, right = b)
+    local before = p.left
+    local alias = p
+    alias.left = b
+    return before * 10 + p.left
+end
+return compute(2, 3)
+]]
+    local baseline, allowed = recordBody(source, false)
+    local candidate, lowered = recordBody(source)
+    test.eq(emittedRecords(baseline), 1)
+    test.eq(emittedRecords(candidate), 0)
+    assert(#lowered.blocks[1].op < #allowed.blocks[1].op)
+    local reads = {}
+    for at, op in ipairs(lowered.blocks[1].op) do
+        assert(op ~= "NewTable" and op ~= "LibCall" and op ~= "GetIdx" and op ~= "SetIdx")
+        if op == "Move" then
+            reads[#reads + 1] = lowered.blocks[1].args[at][1]
+        end
+    end
+    test.eq(reads[1], 1)
+    test.eq(reads[2], 2)
+
+    local decision = localrecord.decisions(allowed)[1]
+    decision.site.initializers[1] = "unknown"
+    local edits, rejected = recordscalars.plan(allowed, {decision})
+    test.eq(edits, nil)
+    test.eq(rejected[1], decision)
+end
+
+function M.localRecordScalarsKeepTheRefusedBodyByteIdentical()
+    local source = plainPair
+        .. [[
+local function compute(a: integer, key: string): any
+    local p = Pair(left = a, right = 3)
+    local dynamic: any = p
+    return dynamic[key]
+end
+return compute(2, "right")
+]]
+    local before, beforeCode = emittedRecords(recordBody(source, false))
+    local after, afterCode = emittedRecords(recordBody(source))
+    test.eq(before, 1)
+    test.eq(after, 1)
+    test.eq(afterCode, beforeCode)
+end
 
 function M.localRecordAdmissionTracksAliasesAndEndsAtTheLastUse()
     local plans = recordDecisions(
@@ -199,6 +271,87 @@ return measure(), publish()
     test.eq(#shared, 2)
     test.eq(shared[1].reason, "unproved record class exposure")
     test.eq(shared[2].reason, "publication")
+end
+
+function M.consumedStructUpdatesItsOriginalStorage()
+    local source = [[
+local struct Point
+    x: int32
+    y: int32
+end
+
+local function dispose(takes _: Point): nil end
+
+local type Owner = affine(Point, dispose)
+
+local function create(): Owner
+    return Point(7, 9)
+end
+
+local function update(takes source: Point): Owner preserves source
+    local sum = source.x + source.y
+    source.x = source.y
+    source.y = sum
+    return source
+end
+
+local original = create()
+local moved = update(original)
+local answer = moved.x * 100 + moved.y
+own.drop(moved)
+return answer
+]]
+    local input = checked(source, tagged.forVersion(8))
+    local library = require("nupp.compiler.vm.corelibrary")
+    local allocation = library.id("STRUCT_NEW")
+    local copying = library.id("STORAGE_COPY")
+    local store = library.id("STORAGE_STORE")
+    local allocations, writes = 0, 0
+    local sourceParameter = 1
+    local update
+    for _, body in ipairs(input.graphs) do
+        if body.name == "update" then
+            update = body
+        end
+        for _, block in ipairs(body.blocks) do
+            for at, op in ipairs(block.op) do
+                if op == "LibCall" then
+                    local args = block.args[at]
+                    if args[1] == allocation then
+                        test.eq(body.name, "create")
+                        allocations = allocations + 1
+                    elseif body.name == "update" then
+                        assert(args[1] ~= copying, "struct update emitted a storage copy")
+                        if args[1] == store then
+                            test.eq(args[2], sourceParameter)
+                            writes = writes + 1
+                        end
+                    end
+                end
+            end
+        end
+    end
+    test.eq(allocations, 1)
+    test.eq(writes, 2)
+    test.eq(assert(update).nparams, 1)
+    local entry = update.blocks[1]
+    test.eq(entry.term.kind, "return")
+    test.eq(entry.term.value, sourceParameter)
+
+    local afterMove = source:gsub("return answer", "return answer + original.x")
+    local path = "=struct_move.nupp"
+    local diagnostics = checker.check(
+        parser.parse(afterMove, path),
+        path,
+        environment.new(".", {
+            memoryOnly = true,
+            cache = false,
+            nativeCompilerServices = false
+        }),
+        {moduleName = "struct_move", strict = false}
+    )
+    test.eq(#diagnostics, 1)
+    test.eq(diagnostics[1].code, "NUPP2601")
 end
 
 local function refuses(action, message)

@@ -1,0 +1,272 @@
+--[[
+The partial evaluator's policy: layer 4 of the design in
+specs/todo/compiler/partial-evaluation-compiler.md. It decides how far
+evaluation goes, and nothing else: whether a loop runs at evaluation time, is
+unrolled or stays a loop, whether a call is inlined or called, and what
+happens when a budget runs out. The semantics rules ask it and do what it
+answers; it knows nothing about how they compute.
+
+Every budget counts work the evaluator can count exactly, never time, so the
+same input makes the same decisions on every host and `nupp fixpoint` stays
+byte-identical:
+
+- `work`: the runtime charges evaluation consumes instead of the residual code,
+  one per call and per taken back edge, as the runtime contracts' budget
+  counts them (5.2b). A loop run at evaluation time and a call interpreted
+  outright spend it.
+- `code`: the instructions one specialization emits. Unrolling and inlining
+  stop where it runs out.
+- `depth`: the frames all-known interpretation may hold.
+
+There is one profile each for build-time compilation, the JIT and explicit
+`comptime`. The first two fall back to residual code when a budget runs out:
+the loop is left a loop, the call is called. An explicit `comptime` block needs
+its value during compilation, so it never falls back: running out is the
+`NUPP2412` diagnostic it is in `comptime/` (Decision 8).
+
+The build profile does not unroll a loop that emits code, and inlines a callee
+that branches, where a leaf could call it, only as a branch's test: there each
+of its returns goes straight to the arm it decides, so inlining adds no join.
+The spike found unrolling every loop with a known bound the wrong default
+twice, and the scalar corpus holds build-time graphs to `functiongraph`'s
+size, which inlining `spread`'s `maxOf` in value position exceeds (seven blocks
+for its one) to run fewer instructions. The JIT, which specializes what a
+profile says is hot, does both within its budgets.
+]]
+module nupp.compiler.pe.policy
+
+--- What a profile allows. `unroll` is the iterations of one loop that may be
+--- unrolled and `unrollCode` the instructions they may emit; `inlineSize` is
+--- the largest callee body, in core nodes, that is inlined, and
+--- `inlineDepth` the inlined frames that may nest; `branching` whether a
+--- callee that branches is inlined when a leaf could call it instead:
+--- "always", "test" where the call is a branch's test, or "never".
+--- `fallback` is false where running out is a diagnostic.
+export type Profile = {
+    name: string,
+    work: integer,
+    code: integer,
+    depth: integer,
+    unroll: integer,
+    unrollCode: integer,
+    inlineSize: integer,
+    inlineDepth: integer,
+    branching: string,
+    fallback: boolean
+}
+
+-- The comptime walker's bounds (comptime/init.nupp), which the all-known
+-- profile replaces and keeps.
+const COMPTIME_STEPS = 100000
+const COMPTIME_FRAMES = 128
+
+export const BUILD: Profile = {
+    name = "build",
+    work = 10000,
+    code = 4096,
+    depth = COMPTIME_FRAMES,
+    unroll = 0,
+    unrollCode = 0,
+    inlineSize = 48,
+    inlineDepth = 8,
+    branching = "test",
+    fallback = true
+}
+
+export const JIT: Profile = {
+    name = "jit",
+    work = 2000,
+    code = 2048,
+    depth = COMPTIME_FRAMES,
+    unroll = 16,
+    unrollCode = 256,
+    inlineSize = 64,
+    inlineDepth = 4,
+    branching = "always",
+    fallback = true
+}
+
+export const COMPTIME: Profile = {
+    name = "comptime",
+    work = COMPTIME_STEPS,
+    code = 0,
+    depth = COMPTIME_FRAMES,
+    unroll = 0,
+    unrollCode = 0,
+    inlineSize = 0,
+    inlineDepth = 0,
+    branching = "never",
+    fallback = false
+}
+
+local PROFILES: {[string]: Profile} = {build = BUILD, jit = JIT, comptime = COMPTIME}
+
+local FIELDS: {
+    string
+} = {"work", "code", "depth", "unroll", "unrollCode", "inlineSize", "inlineDepth", "branching", "fallback"}
+
+--- The marker an exhausted budget raises where the profile falls back, so the
+--- rule that spent it can leave residual code instead.
+export const EXHAUSTED = {exhausted = true}
+
+--- The profile named `name` (default build), with `overrides` replacing any
+--- of its limits.
+export function profile(name: string?, overrides: any?): Profile
+    local base = PROFILES[name or "build"]
+    if base == nil then
+        error("policy: no profile " .. tostring(name), 0)
+    end
+    if overrides == nil then
+        return base
+    end
+    local out: any = {name = base.name}
+    for _, field in ipairs(FIELDS) do
+        local value = overrides[field]
+        if value == nil then
+            value = (base as any)[field]
+        end
+        out[field] = value
+    end
+
+    return out as Profile
+end
+
+--- The spending of one specialization under `p`.
+export function start(p: Profile): any
+    return {profile = p, work = 0, code = 0, exhausted = false}
+end
+
+--- A diagnostic for running out where the profile cannot fall back, raised
+--- as a table `diagnostic` recognizes.
+--- @raises table always: the `NUPP2412` diagnostic.
+local function fail(node: any, message: string, help: string): any
+    error(
+        {
+            diagnostic = true,
+            code = "NUPP2412",
+            severity = "error",
+            message = message,
+            help = help,
+            line = node and node.line or nil,
+            col = node and node.col or nil
+        },
+        0
+    )
+end
+
+--- The diagnostic an error carries, or nil for any other error.
+export function diagnostic(err: any): any
+    if type(err) == "table" and err.diagnostic == true then
+        return err
+    end
+
+    return nil
+end
+
+--- Whether `err` is a budget running out where the profile falls back.
+export function exhausted(err: any): boolean
+    return rawequal(err, EXHAUSTED)
+end
+
+--- Spends `amount` runtime charges of work. Answers whether evaluation may
+--- go on; past the budget a falling-back profile answers false from then on
+--- and the all-known one raises `NUPP2412`.
+export function spend(state: any, amount: integer, node: any): boolean
+    local p = state.profile
+    state.work = state.work + amount
+    if state.work <= p.work then
+        return true
+    end
+    if not p.fallback then
+        fail(
+            node,
+            string.format("comptime evaluation exceeded %d steps", p.work),
+            "make the computation smaller or move the unbounded work to run time"
+        )
+    end
+    state.exhausted = true
+
+    return false
+end
+
+--- Checks the frames all-known interpretation holds.
+export function enter(state: any, depth: integer, node: any): nil
+    local p = state.profile
+    if depth <= p.depth then
+        return
+    end
+    if not p.fallback then
+        fail(
+            node,
+            string.format("comptime call depth exceeded %d frames", p.depth),
+            "make the recursion shallower or move the unbounded work to run time"
+        )
+    end
+    state.exhausted = true
+    error(EXHAUSTED, 0)
+end
+
+--- Whether evaluation-time work may start at all: false once a budget ran
+--- out, so the rest of the specialization is residual.
+export function working(state: any): boolean
+    return not state.exhausted
+end
+
+--- Records `count` instructions emitted.
+export function emitted(state: any, count: integer): nil
+    state.code = count
+end
+
+--- Whether a loop that emits code is unrolled once more, after `iterations`
+--- unrolled iterations that emitted `code` instructions.
+export function unroll(state: any, iterations: integer, code: integer): boolean
+    local p = state.profile
+    return iterations < p.unroll and code < p.unrollCode and state.code < p.code
+end
+
+--- How a call whose arguments are not all known is evaluated: "inline" or
+--- "call". `call` describes it: `open` when the callee is already being
+--- evaluated, `depth` the inlined frames around it, `size` the callee's body
+--- in core nodes, `branches` whether that body branches, `test` whether the
+--- call is a branch's test, `callable` whether a leaf can call it.
+export function call(state: any, c: any): string
+    local p = state.profile
+    if c.open then
+        return "call"
+    elseif not c.callable then
+        -- Nothing but inlining evaluates it.
+        return "inline"
+    elseif c.branches and not (p.branching == "always" or p.branching == "test" and c.test) then
+        return "call"
+    elseif c.size > p.inlineSize or c.depth >= p.inlineDepth or state.code >= p.code then
+        return "call"
+    end
+
+    return "inline"
+end
+
+--- The size of a core-form body in nodes, the measure `call` bounds.
+export function size(body: {any}): integer
+    local count: integer = 0
+    local seen: {[any]: boolean} = {}
+    local visit: any
+    visit = function(node: any): nil
+        if type(node) ~= "table" or seen[node] then
+            return
+        end
+        seen[node] = true
+        if node.kind ~= nil then
+            count = count + 1
+        end
+        for key, child in pairs(node) do
+            if type(child) == "table" and key ~= "type" and key ~= "effects" and key ~= "definition" then
+                visit(child)
+            end
+        end
+    end
+    for _, s in ipairs(body) do
+        visit(s)
+    end
+
+    return count
+end

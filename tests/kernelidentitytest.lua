@@ -83,6 +83,37 @@ return value, dependency, shared
     end)
 end
 
+-- A member read `a.Point` asks the project index only about module `a`'s file.
+-- Asking for every declaration named `Point` made the check depend on all of
+-- them, so adding one in an unrelated module made it, and every build record
+-- kept of it, stale.
+function M.memberReadsObserveOnlyTheirModulesDeclarations()
+    local envMod = require("nupp.compiler.project.env")
+    local point = {tag = "nominal", declKind = "record"}
+    local asked = {}
+    local env = {
+        projectEntries = function()
+            error("a member read asked about every declaration of its name")
+        end,
+        projectModulePath = function(_, name)
+            asked[#asked + 1] = name
+            return name == "a" and "/project/src/a.nupp" or nil
+        end,
+        projectPathEntries = function(_, path)
+            assert(path == "/project/src/a.nupp", path)
+            return {
+                {name = "new", kind = "function", visibility = "module", moduleName = "a"},
+                {name = "Point", kind = "record", visibility = "module", moduleName = "a", type = point},
+            }
+        end,
+        resolveModuleExports = function()
+            return nil
+        end,
+    }
+    assert(envMod.exportedNominal(env, "a", "Point") == point)
+    assert(table.concat(asked, ",") == "a")
+end
+
 function M.checkedExternalInputsIncludeAbsentCandidates()
     fixture(function(root, write)
         write("src/imported.nupp", "local header = cheader('observed.h')\nreturn header\n")

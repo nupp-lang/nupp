@@ -27,9 +27,6 @@ local NATIVE = {
             return builder.emit(b, "NativeBoolean", {known.k}, "boolean")
         end
         return builder.emit(b, "NativeConstant", {tostring(known.k)}, "int64")
-    end,
-    unreachable = function(b)
-        builder.ret(b, builder.emit(b, "NativeConstant", {"0"}, "int64"))
     end
 }
 
@@ -532,18 +529,45 @@ function M.regionsNameEveryJoinTerminalArmAndLoopIdentity()
     test.eq(terminal, 1)
 end
 
-function M.armsThatBothReturnLeaveAnUnreachableMergeTheTreeStillWalks()
+function M.armsThatBothReturnLeaveNoMerge()
     local program = {
         {"if", {"<", p(1), k(0)}, {{"return", k(-1)}}, {{"return", p(1)}}},
         {"set", 1, k(5)},
         {"return", v(1)}
     }
+    -- `graph.regions` does not yet take a selection without a merge.
     local g = agrees(program, 1, {{-1}, {3}})
-    local r = tree(g)
-    test.eq(r.count, 3)
-    local merge = g.blocks[g.blocks[1].region.merge]
-    test.eq(#merge.params, 0)
-    test.eq(merge.term.kind, "return", "options.unreachable terminated the merge")
+    test.eq(g.blocks[1].region.kind, "selection")
+    test.eq(g.blocks[1].region.merge, 0, "no path reaches a merge")
+    test.eq(#g.blocks, 3, "the entry and the two returning arms")
+end
+
+function M.nestedSelectionsEndingAnArmShareTheEnclosingMerge()
+    -- if a then x = 1 elseif b then x = 2 else x = 3 end: the inner
+    -- selection ends the outer one's else arm, so both meet in one block.
+    local program = {
+        {"set", 1, k(0)},
+        {
+            "if",
+            {"<", p(1), k(0)},
+            {{"set", 1, k(1)}},
+            {{"if", {"<", p(1), k(5)}, {{"set", 1, k(2)}}, {{"set", 1, k(3)}}}}
+        },
+        {"return", {"+", v(1), p(1)}}
+    }
+    local g = agrees(program, 1, {{-1}, {3}, {9}})
+    local outer, inner = g.blocks[1].region, nil
+    for _, b in ipairs(g.blocks) do
+        if b.id ~= 1 and b.region then
+            inner = b.region
+        end
+    end
+    test(inner ~= nil, "the inner selection keeps its region")
+    test.eq(inner.merge, outer.merge, "one merge for the chain")
+    test.eq(#g.blocks[outer.merge].params, 1)
+    -- entry, the first arm, the inner test, its two arms and the merge
+    test.eq(#g.blocks, 6)
+    tree(g)
 end
 
 function M.structuredLoopsAndSelectionsWalkForTheGpuConsumer()

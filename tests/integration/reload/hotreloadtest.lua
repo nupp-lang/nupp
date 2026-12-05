@@ -105,6 +105,78 @@ local function readFile(path)
     return text
 end
 
+function M.directCallRestartsWhenAnUnchangedCalleeLosesItsEscapeGuarantee()
+    local function source(store, callBody)
+        return (
+            [[
+local held: {[string]: integer}? = nil
+
+local function inspect(value: {[string]: integer}): integer
+    %s
+    local previous = held
+    if previous then
+        return previous.value or 0
+    end
+    return value.value or 0
+end
+
+local function read(value: {[string]: integer}): integer
+    return inspect(value)
+end
+
+local function call(value: {[string]: integer}): integer
+    %s
+end
+
+return call
+]]
+        ):format(store, callBody or "return read(value)")
+    end
+
+    local dir = temporaryProject({["main.nupp"] = source("")})
+    local path = dir .. "/main.nupp"
+    local compiler = require("nupp.compiler.vm.corechunk")
+    local previousEnvironment = compiler.environmentInUse()
+    local ok, problem = pcall(function()
+        local session = hotSession.new(dir, {cache = false})
+        compiler.useEnvironment(session.inc.env)
+        session.lowerChunk = function(file, module, pinLibraries)
+            return compiler.compileWatched(readFile(file), file, "@" .. file, module, true, pinLibraries)
+        end
+        local initial = session:initial({path})
+        testAssert.eq(initial.kind, "initial", initial.diagnostics and initial.diagnostics[1].msg)
+        local manifest = initial.entryManifest
+        session:loaded(manifest.module, initial.generation, manifest)
+        local previous = assert(manifest.escapeAssumptions.read, "the caller must have a direct escape proof")
+        testAssert.eq(previous.summary.escape.retains, 0)
+
+        write(path, source("", "return read ~= nil and (value.value or 1) or 0"))
+        session:diskChanged(path, 2)
+        local edited = session:prepare({path})
+        testAssert.eq(edited.kind, "prepared", edited.diagnostics and edited.diagnostics[1].msg)
+        session:committed(edited.generation)
+        local retained = session.running[manifest.module].escapeAssumptions.read
+        assert(retained == previous, "an earlier caller body keeps its escape proof")
+
+        write(path, source("held = value"))
+        session:diskChanged(path, 3)
+        local changed = session:initial({path})
+        testAssert.eq(changed.kind, "initial", changed.diagnostics and changed.diagnostics[1].msg)
+        local replacement = assert(changed.entryManifest.escapeAssumptions.read)
+        testAssert.eq(replacement.implementation, previous.implementation, "read still calls the same definition")
+        testAssert.eq(replacement.summary.escape.retains, 1, "the checked caller sees the new retention")
+
+        local rejected = session:prepare({path})
+        testAssert.eq(rejected.kind, "restart-required")
+        testAssert.eq(rejected.reason.kind, "call-escape", rejected.diagnostics[1].msg)
+        testAssert.eq(session.generation, edited.generation)
+        testAssert.eq(session.running[manifest.module].escapeAssumptions.read.summary.escape.retains, 0)
+    end)
+    compiler.useEnvironment(previousEnvironment)
+    os.execute("rm -rf '" .. dir .. "'")
+    assert(ok, problem)
+end
+
 local function loadedCompilerSession(dir, path)
     local session = hotSession.new(dir, {cache = false})
     local initialBuild = session:initial({path})
