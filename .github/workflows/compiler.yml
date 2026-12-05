@@ -412,9 +412,6 @@ jobs:
             ${{ contains(steps.classify.outputs.selection, '"core"')
             || contains(steps.classify.outputs.selection, '"everything"')
             || contains(steps.classify.outputs.selection, '"unclassified"') }}
-          # A change confined to the partial evaluator, which nothing the
-          # compiler runs reaches yet: Linux runs its group as one leg.
-          SELECTED_PE_ONLY: ${{ steps.classify.outputs.pe-only == 'true' }}
           SELECTED_LINUX_COMPILER: >-
             ${{ steps.classify.outputs.fast-checks == 'true'
             || steps.classify.outputs.docs-site == 'true'

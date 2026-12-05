@@ -2,9 +2,6 @@
 -- built by the partial evaluator (case peRecords, perecordstest) and every
 -- other owner by the tagged profile, and answers the compiled program. Every
 -- function owner of the entry module must be the evaluator's.
---
--- guestbuild loads this from the tests rather than requiring the evaluator,
--- so nothing under src/ reaches it (pewiringtest).
 local coreform = require("nupp.compiler.pe.coreform")
 local evaluate = require("nupp.compiler.pe.evaluate")
 local programgraph = require("nupp.compiler.vm.programgraph")
