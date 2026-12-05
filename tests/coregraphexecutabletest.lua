@@ -6,6 +6,7 @@ local program = require("nupp.compiler.vm.programgraph")
 local tagged = require("nupp.compiler.vm.taggedprofile")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local bytecode = require("nupp.compiler.vm.corebytecode")
+local library = require("nupp.compiler.vm.corelibrary")
 local copies = require("nupp.compiler.vm.graphcopies")
 local graph = require("nupp.compiler.vm.graph")
 local localrecord = require("nupp.compiler.vm.localrecord")
@@ -377,6 +378,50 @@ end
 return compute(true, {})
 ]]
     )
+end
+
+function M.localRecordScalarsMaterializeBeforeSuspension()
+    local source = plainPair
+        .. [[
+local function compute(pause: boolean): integer
+    local p = Pair(left = 2, right = 3)
+    local alias = p
+    if pause then
+        coroutine.yield(7)
+        alias.left = 4
+        return p.left
+    end
+    return p.right
+end
+return compute(false)
+]]
+    local baseline, before = recordBody(source, false)
+    local candidate, after = recordBody(source)
+    test.eq(emittedRecords(baseline), 2)
+    test.eq(emittedRecords(candidate), 2)
+    local allocationLine
+    for at, op in ipairs(before.blocks[1].op) do
+        if op == "NewTable" then
+            allocationLine = before.positions[before.blocks[1].pos[at]].line
+        end
+    end
+    assert(allocationLine)
+    test.eq(allocates(after.blocks[1]), false)
+    local branch = after.blocks[1].term
+    test.eq(branch.kind, "branch")
+    local suspended = after.blocks[branch.edges[1].target]
+    local allocations, suspension = {}, nil
+    for at, op in ipairs(suspended.op) do
+        if op == "NewTable" then
+            allocations[#allocations + 1] = at
+        elseif op == "LibCall" and library.split(suspended.args[at][1]) == library.id("COROUTINE_YIELD") then
+            suspension = at
+        end
+    end
+    test.eq(#allocations, 2)
+    test.eq(after.positions[suspended.pos[allocations[1]]].line, allocationLine)
+    assert(suspension and allocations[2] < suspension)
+    test.eq(canAllocate(after, branch.edges[2].target, {}), false)
 end
 
 function M.localRecordScalarsRefuseIdentityObservationBeforeMaterialization()

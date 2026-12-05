@@ -1,6 +1,8 @@
 module nupp.compiler.vm.recordflow
 
 local signatures = require("nupp.compiler.vm.graphsignatures")
+local recordfacts = require("nupp.compiler.vm.recordfacts")
+local {type Suspensions} = require("nupp.compiler.vm.recordfacts")
 local recordplan = require("nupp.compiler.vm.recordplan")
 local {type Block} = require("nupp.compiler.vm.recordplan")
 local library = require("nupp.compiler.vm.corelibrary")
@@ -131,6 +133,7 @@ local function proveBlock(
     plan: any,
     aliases: any,
     accesses: any,
+    suspensions: Suspensions?,
     transparent: function(any, integer): boolean,
     virtual: boolean
 ): boolean
@@ -139,8 +142,12 @@ local function proveBlock(
     local last = #entry.outgoing > 0 and #b.op or 0
     local uses = {}
     local boundary = entry.escapeTerm and #b.op + 1 or nil
+    local suspension: integer? = nil
     for at = first, #b.op do
         local op, args = b.op[at], b.args[at]
+        if not suspension and suspensions and recordfacts.isSuspension(b, suspensions, at) then
+            suspension = at
+        end
         local signature = signatures.parsed[op]
         for index, value in ipairs(args) do
             local class = signatures.operandClass(signature, index)
@@ -154,6 +161,11 @@ local function proveBlock(
                     or op == "SetIdx" and aliases[args[1]] and aliases[args[3]]
                 then
                     return false
+                end
+                -- A value needed by the suspension or its continuation must
+                -- already exist before the coroutine builds its yield pack.
+                if suspension and (boundary == nil or suspension < boundary) then
+                    boundary = suspension
                 end
                 if boundary and at >= boundary then
                     continue
@@ -176,9 +188,12 @@ local function proveBlock(
             end
         end
     end
+    if entry.escapeTerm and suspension and (boundary == nil or suspension < boundary) then
+        boundary = suspension
+    end
     if boundary then
-        -- After publication the remainder of this block uses a concrete
-        -- record. A live edge would need a concrete continuation.
+        -- The remainder of this block uses a concrete record. A live edge
+        -- would need a concrete continuation.
         if #entry.outgoing > 0 then
             return false
         end
@@ -227,11 +242,21 @@ export function prove(
         return nil, nil
     end
     local empty = {}
+    local source = virtual and recordfacts.get(g)
+    local suspensions = source and source.suspensions or empty
     local escaping, localExit = false, false
     for _, block in ipairs(g.blocks) do
         local entry = blocks[block.id]
         if entry then
-            if not proveBlock(entry, plan, aliases, accesses[block] or empty, transparent, virtual) then
+            if not proveBlock(
+                entry,
+                plan,
+                aliases,
+                accesses[block] or empty,
+                suspensions[block],
+                transparent,
+                virtual
+            ) then
                 return nil, nil
             end
             if entry.boundary then
