@@ -355,7 +355,9 @@ end
 --- a loop header with `{kind = "loop", merge, continuing}` and a branching
 --- block with `{kind = "selection", merge}` (`"guard"` when one arm raises,
 --- `"clamp"` for a tail clamp, which the structured GPU walk does not take);
---- an arm may end in a return or a raise instead of reaching the merge.
+--- an arm may end in a return or a raise instead of reaching the merge. A
+--- selection whose arms all leave names merge 0: its arms record merge 0
+--- and run to where the enclosing region stops, and nothing follows it.
 --- Nothing is inferred: an unannotated
 --- branch, a block reached twice, or a block the tree never reaches is an
 --- error.
@@ -414,16 +416,21 @@ export function regions(g: any): any
                 id = r.merge
             elseif t.kind == "branch" then
                 if not (
-                    r and (r.kind == "selection" or r.kind == "guard" or r.kind == "clamp") and blocks[r.merge]
+                    r
+                    and (r.kind == "selection" or r.kind == "guard" or r.kind == "clamp")
+                    and (blocks[r.merge] or r.kind == "selection" and r.merge == 0)
                 ) then
                     error("selection has no merge", 0)
                 end
+                -- A selection whose arms all leave has no merge: they run on
+                -- to where the enclosing path stops, and nothing follows.
+                local after = r.merge == 0 and stop or r.merge
                 local yes, no = t.edges[1].target, t.edges[2].target
                 local thenArm = open("then", region, id, yes == r.merge and 0 or yes, 0, r.merge)
-                path(yes, r.merge, thenArm)
+                path(yes, after, thenArm)
                 local elseArm = open("else", region, id, no == r.merge and 0 or no, 0, r.merge)
-                path(no, r.merge, elseArm)
-                id = r.merge
+                path(no, after, elseArm)
+                id = after
             else
                 if r then
                     error("region on a non-branch", 0)

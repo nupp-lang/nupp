@@ -52,18 +52,21 @@ export function events(g: any): any
                 visit("endloop", b, nil)
                 id = r.merge
             elseif t.kind == "branch" then
-                if not (r and r.kind == "selection" and g.blocks[r.merge]) then
+                if not (r and r.kind == "selection" and (r.merge == 0 or g.blocks[r.merge])) then
                     error("selection has no merge", 0)
                 end
+                -- Merge 0: every arm leaves, running on to where the
+                -- enclosing path stops, and nothing follows the selection.
+                local after = r.merge == 0 and stop or r.merge
                 visit("block", b, nil)
                 visit("if", b, nil)
                 visit("edge", b, t.edges[1])
-                path(t.edges[1].target, r.merge)
+                path(t.edges[1].target, after)
                 visit("else", b, nil)
                 visit("edge", b, t.edges[2])
-                path(t.edges[2].target, r.merge)
+                path(t.edges[2].target, after)
                 visit("endif", b, nil)
-                id = r.merge
+                id = after
             else
                 if not (not r) then
                     error("region on a non-branch", 0)

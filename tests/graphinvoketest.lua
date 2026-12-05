@@ -490,4 +490,100 @@ function M.nativeGraphsAndFrozenConsumersExplicitlyRefuse()
     )
 end
 
+-- A selection whose arms all return or leave the enclosing path has no
+-- merge: it names merge 0, its arms run to where the enclosing path stops,
+-- and nothing follows it.
+local function mergelessSelection()
+    local g = graph.new(1)
+    g.name = "mergeless_fixture"
+    local entry, yes, no = graph.block(g), graph.block(g), graph.block(g)
+    entry.term = {kind = "branch", value = 1, edges = {{target = yes.id, args = {}}, {target = no.id, args = {}}}}
+    entry.region = {kind = "selection", merge = 0}
+    yes.term = {kind = "return", edges = {}}
+    no.term = {kind = "return", edges = {}}
+
+    return g, entry, yes, no
+end
+
+function M.regionsTakeASelectionWhoseArmsAllLeave()
+    local g, entry, yes, no = mergelessSelection()
+    local tree = graph.regions(g)
+    assert(tree.count == 3, "body and the two arms")
+    assert(tree.kinds[2] == "then" and tree.kinds[3] == "else")
+    assert(tree.parents[2] == 1 and tree.parents[3] == 1)
+    assert(tree.heads[2] == entry.id and tree.heads[3] == entry.id)
+    assert(tree.entries[2] == yes.id and tree.entries[3] == no.id)
+    assert(tree.merges[2] == 0 and tree.merges[3] == 0, "neither arm reaches a merge")
+    assert(tree.blockRegion[entry.id] == 1 and tree.blockRegion[yes.id] == 2 and tree.blockRegion[no.id] == 3)
+    local walked = regions.events(g)
+    assert(
+        table.concat(walked.kinds, " ", 1, walked.count) == "block if edge block return else edge block return endif"
+    )
+end
+
+function M.regionsTakeAMergelessSelectionWhoseArmsContinueALoop()
+    -- while c do if c then continue else continue end end: both arms jump
+    -- to the loop's continue block, which ends the loop body's path.
+    local g = graph.new(1)
+    g.name = "mergeless_loop_fixture"
+    local entry, header, body, yes, no, continuing, exit = graph.block(
+        g
+    ), graph.block(g), graph.block(g), graph.block(g), graph.block(g), graph.block(g), graph.block(g)
+
+    local function jump(target)
+        return {kind = "jump", edges = {{target = target.id, args = {}}}}
+    end
+
+    local function branch(a, b)
+        return {kind = "branch", value = 1, edges = {{target = a.id, args = {}}, {target = b.id, args = {}}}}
+    end
+
+    entry.term = jump(header)
+    header.term = branch(body, exit)
+    header.region = {kind = "loop", merge = exit.id, continuing = continuing.id}
+    body.term = branch(yes, no)
+    body.region = {kind = "selection", merge = 0}
+    yes.term, no.term, continuing.term = jump(continuing), jump(continuing), jump(header)
+    exit.term = {kind = "return", edges = {}}
+    local tree = graph.regions(g)
+    assert(tree.count == 4, "body, the loop and the two arms")
+    assert(tree.kinds[2] == "loop" and tree.kinds[3] == "then" and tree.kinds[4] == "else")
+    assert(tree.parents[3] == 2 and tree.parents[4] == 2)
+    assert(tree.blockRegion[continuing.id] == 2 and tree.blockRegion[exit.id] == 1)
+    assert(tree.blockRegion[yes.id] == 3 and tree.blockRegion[no.id] == 4)
+    local walked = regions.events(g)
+    assert(
+        table.concat(
+            walked.kinds,
+            " ",
+            1,
+            walked.count
+        ) == "block edge loop block exit edge block if edge block edge else edge block edge endif block edge endloop block return"
+    )
+end
+
+function M.regionsStillRefuseAMissingMergeBlock()
+    local g = mergelessSelection()
+    g.blocks[1].region = {kind = "selection", merge = 9}
+    refuses(
+        function()
+            graph.regions(g)
+        end,
+        "selection has no merge"
+    )
+    refuses(
+        function()
+            regions.events(g)
+        end,
+        "selection has no merge"
+    )
+    g.blocks[1].region = {kind = "guard", merge = 0}
+    refuses(
+        function()
+            graph.regions(g)
+        end,
+        "selection has no merge"
+    )
+end
+
 return M
