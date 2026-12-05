@@ -1,0 +1,35 @@
+module nupp.compiler.vm.recordfacts
+
+-- Source facts for the checked graph, before register allocation. Block
+-- instruction indices survive transport pruning, which renumbers SSA values.
+-- A consumer reads the current operands and definitions from the block.
+local facts: any = setmetatable({}, {__mode = "k"})
+
+local function ensure(g: any): any
+    local held = facts[g]
+    if held == nil then
+        held = {constructions = {}, accesses = {}}
+        facts[g] = held
+    end
+
+    return held
+end
+
+export function construction(g: any, block: any, at: integer, finish: integer, origin: any, node: any): nil
+    local sites = ensure(g).constructions
+    sites[#sites + 1] = {block = block, at = at, finish = finish, origin = origin, node = node}
+end
+
+export function access(g: any, block: any, at: integer, origin: any, name: string, write: boolean, valueType: any): nil
+    local accesses = ensure(g).accesses
+    local fields = accesses[block]
+    if fields == nil then
+        fields = {}
+        accesses[block] = fields
+    end
+    fields[at] = {origin = origin, name = name, write = write, valueType = valueType}
+end
+
+export function get(g: any): any
+    return facts[g]
+end

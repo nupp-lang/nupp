@@ -18,6 +18,7 @@ local functiongraph = require("nupp.compiler.vm.functiongraph")
 local scalartypeof = require("nupp.compiler.vm.scalartypeof")
 local ownedcallables = require("nupp.compiler.vm.ownedcallables")
 local forwardedexports = require("nupp.compiler.vm.forwardedexports")
+local localrecord = require("nupp.compiler.vm.localrecord")
 local derivedrecipes = require("nupp.compiler.vm.derivedrecipes")
 local managedcalls = require("nupp.compiler.vm.managedcalls")
 local recordcallables = require("nupp.compiler.vm.recordcallables")
@@ -2649,6 +2650,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             -- Construction reads the record's table, its instances' metatable:
             -- by its name, or through the module that declares it.
             if built.call.obj and built.call.obj.kind == "name" then
+                localrecord.classRead(p, built.call.obj.token)
                 reference(built.call.obj.token, owner)
             elseif built.call.obj then
                 collect(built.call.obj, owner)
