@@ -27,6 +27,7 @@ local columnaraccess = require("nupp.compiler.vm.columnaraccess")
 local sendableoutline = require("nupp.compiler.vm.sendableoutline")
 local recordfacts = require("nupp.compiler.vm.recordfacts")
 local localrecord = require("nupp.compiler.vm.localrecord")
+local recordscalars = require("nupp.compiler.vm.recordscalars")
 export const booleanKind = "tagged"
 local binding = taggedvalues.binding
 local catalog = taggedvalues.catalog
@@ -1091,8 +1092,17 @@ local function logSite(ctx: any, node: any): nil
     ctx.release(logModule)
 end
 
+local function compactTagged(g: any): nil
+    graph.prune(g)
+    for value = g.nparams + 1, #g.types do
+        g.slots[value] = value - g.nparams - 1
+    end
+    g.counts.v = #g.types - g.nparams
+end
+
 -- A profile for one checked-source graph version (see coregraphschema).
-export function forVersion(version: integer): any
+-- Differential tests can retain record storage in the same version.
+export function forVersion(version: integer, eliminateRecords: boolean?): any
     local profile = {}
     -- Every export of this module, which is the version 2 profile.
     for name, member in pairs(require("nupp.compiler.vm.taggedprofile")) do
@@ -1567,7 +1577,7 @@ export function forVersion(version: integer): any
                 {corelibrary.id("SETMETATABLE"), ctx.readHeld(held), ctx.readHeld(heldClass)},
                 "tagged"
             )
-            recordfacts.construction(ctx.g, block, allocation, #block.op, origin, node)
+            recordfacts.construction(ctx.g, block, allocation, #block.op, origin, node, slots)
             ctx.hasRecordConstruction = true
             record = ctx.readHeld(held)
             ctx.release(held)
@@ -3053,18 +3063,21 @@ export function forVersion(version: integer): any
             need(g.counts.i == 0 and g.counts.f == 0 and g.counts.x == 0, "tagged graph has physical slot hints")
             -- The frontend verified the original graph. Remove only unused
             -- transport, then compact hints before the core's bounded copy.
-            graph.prune(g)
-            local count: integer = 0
-            for value = g.nparams + 1, #g.types do
-                g.slots[value] = count
-                count += 1
-            end
-            g.counts.v = count
+            compactTagged(g)
             graph.verify(g)
             if ctx.hasRecordConstruction then
                 localrecord.analyze(g, catalog(ctx))
                 local decisions = localrecord.decisions(g)
-                if #decisions > 1 and constructionreuse.apply(decisions) then
+                local rewrites: any = nil
+                if eliminateRecords ~= false then
+                    rewrites, decisions = recordscalars.plan(g, decisions)
+                end
+                local reused = #decisions > 1 and constructionreuse.apply(decisions)
+                if rewrites then
+                    recordscalars.apply(rewrites)
+                    compactTagged(g)
+                end
+                if rewrites or reused then
                     graph.verify(g)
                 end
             end

@@ -15,19 +15,31 @@ local function ensure(g: any): any
     return held
 end
 
-export function construction(g: any, block: any, at: integer, finish: integer, origin: any, node: any): nil
-    local sites = ensure(g).constructions
-    sites[#sites + 1] = {block = block, at = at, finish = finish, origin = origin, node = node}
+export function construction(
+    g: any,
+    block: any,
+    at: integer,
+    finish: integer,
+    origin: any,
+    node: any,
+    initializers: {string}
+): nil
+    local held = ensure(g)
+    local sites = held.constructions
+    sites[
+        #sites + 1
+    ] = {block = block, at = at, finish = finish, origin = origin, node = node, initializers = initializers}
+    held.accesses[block] = held.accesses[block] or {}
 end
 
 export function access(g: any, block: any, at: integer, origin: any, name: string, write: boolean, valueType: any): nil
-    local accesses = ensure(g).accesses
-    local fields = accesses[block]
-    if fields == nil then
-        fields = {}
-        accesses[block] = fields
+    local held = facts[g]
+    local fields = held and held.accesses[block]
+    -- Admission does not transport objects between blocks. Accesses before
+    -- the first local construction can't belong to an admitted allocation.
+    if fields then
+        fields[at] = {origin = origin, name = name, write = write, valueType = valueType}
     end
-    fields[at] = {origin = origin, name = name, write = write, valueType = valueType}
 end
 
 export function get(g: any): any

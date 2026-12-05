@@ -214,10 +214,16 @@ local function classifyUse(
     if op == "Move" then
         aliases[dst] = plan
         plan.aliases[#plan.aliases + 1] = dst
+        plan.moves = plan.moves or {}
+        plan.moves[#plan.moves + 1] = at
         use(plan, at, barriers, nil)
         return true
     end
     if op == "LibCall" and at == plan.site.finish and args[1] == attachClass and operand == 2 then
+        -- The attachment returns the same record. The generated code drops
+        -- that result, but a later use would need the same alias proof.
+        aliases[dst] = plan
+        plan.aliases[#plan.aliases + 1] = dst
         use(plan, at, barriers, nil)
         return true
     end
