@@ -260,7 +260,10 @@ tests. Exceeding one triggers a design review before more code lands.
 ### Migration
 
 The evaluator lands beside `functiongraph` and takes over one construct at a
-time. A construct moves when its graphs verify, its results agree with the
+time. From `pe-route-functions` on, the real build sends every function the
+evaluator supports through it, and each later compiler task deletes
+`functiongraph`'s handling of the constructs it moves, so `derived-aot` is
+the last deletion rather than a single switch. A construct moves when its graphs verify, its results agree with the
 lowerer and with interpretation, its graphs are no larger, and its compile
 time is no slower, all on the same corpus. The lowerer's handling of a
 construct is deleted when the evaluator owns it, so a pause at any point
@@ -300,10 +303,16 @@ closures or suspension follows the compiler track.
     - [ ] `pe-compile-records` Compile records and tables through the evaluator
       - Record and table construction, field access and method calls lower through the evaluator, and the allocation-elimination graph pass removes non-escaping objects from its output.
       - Identity, aliasing, insertion order and barriers match the runtime contracts under collect-at-every-allocation stress.
+    - [ ] `pe-route-functions` Route supported functions through the evaluator in the real build
+      - Every function whose constructs the evaluator supports compiles through it in the real build; the rest fall back to `functiongraph`, and the build records which path each function took.
+      - `nupp fixpoint` is byte-identical, the full suite passes, and self-build time is within 5% of the generated-C baseline.
+      - The narrow `pe` CI rule and `pewiringtest` are removed, so evaluator changes select the compiler's checks.
     - [ ] `pe-compile-closures-errors` Compile closures, errors and cleanup through the evaluator
       - Closures, captures, `error`, `pcall`, `defer` and metamethod dispatch lower through the evaluator and agree with `functiongraph` and interpretation, including error order.
+      - Functions using them route through the evaluator in the real build, and `functiongraph`'s handling of them is deleted.
     - [ ] `pe-compile-suspension` Compile suspension and coroutines through the evaluator
       - Parks, resumes and coroutines lower through the evaluator, and a park inside inlined code materializes every logical frame first.
+      - Functions using them route through the evaluator in the real build, and `functiongraph`'s handling of them is deleted.
     - [ ] `numeric-loop-specialization` Specialize statically known numeric loops
       - Eliminate unreachable arms using checked facts and preserve overflow, zero-step diagnoses and exact numeric behavior.
     - [ ] `derived-aot` Self-build the compiler through the evaluator
