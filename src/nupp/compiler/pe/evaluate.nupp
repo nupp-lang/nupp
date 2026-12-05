@@ -631,6 +631,63 @@ local function signatureKinds(ev: any, node: any, fn: any, known: {[integer]: an
     return kinds, result
 end
 
+-- Whether a function's body branches: an `if`, a loop or a short-circuit.
+local function branches(fn: any): boolean
+    local found = false
+    local expression: any
+    local statements: any
+    expression = function(e: any): nil
+        if found or type(e) ~= "table" then
+            return
+        elseif e.kind == "cond" then
+            found = true
+            return
+        end
+        for _, field in ipairs({"operand", "lhs", "rhs", "value", "body", "callee", "object", "key"}) do
+            if type(e[field]) == "table" and e[field].kind then
+                expression(e[field])
+            end
+        end
+        for _, a in ipairs(e.args or {}) do
+            expression(a)
+        end
+    end
+    statements = function(stats: {any}): nil
+        for _, st in ipairs(stats) do
+            if st.kind == "if" or st.kind == "loop" then
+                found = true
+                return
+            end
+            expression(st.value)
+            for _, v in ipairs(st.values or {}) do
+                expression(v)
+            end
+        end
+    end
+    statements(fn.body)
+
+    return found
+end
+
+-- Whether a native leaf can call `fn`: scalar parameters and result.
+local function leafCallable(ev: any, fn: any): boolean
+    for _, n in ipairs(fn.params) do
+        local t = ev.m.vars[n].type
+        local kind = typeKind(t)
+        if kind == nil or kind == "nil" or kind == "float64" or nullableType(t) then
+            return false
+        end
+    end
+    local rets = fn.signature and fn.signature.rets or {}
+    if #rets > 1
+        or rets[1] and (nullableType(rets[1]) or typeKind(rets[1]) == nil or typeKind(rets[1]) == "float64")
+    then
+        return false
+    end
+
+    return true
+end
+
 -- A call to `fn`'s generic version, which the graph names by declaration.
 local function residual(ev: any, node: any, fn: any, args: any): any
     local kinds, result = signatureKinds(ev, node, fn)
@@ -762,8 +819,11 @@ local function call(ev: any, e: any, decision: any?): any
         end
         return knownList(results)
     end
-    -- Policy: inline unless the callee is already being evaluated.
-    if (ev.inlining[fn.index] or 0) > 0 then
+    -- Policy: inline a callee that does not branch, unless it is already
+    -- being evaluated; call one that branches, as `functiongraph` does, when
+    -- its signature lets a leaf call it. `bounded-specialization` replaces
+    -- this with budgets.
+    if (ev.inlining[fn.index] or 0) > 0 or branches(fn) and leafCallable(ev, fn) then
         return residual(ev, e, fn, args)
     end
     if decision ~= nil and resultCount(fn) > 1 then
