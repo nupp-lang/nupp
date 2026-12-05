@@ -1,7 +1,11 @@
 module nupp.compiler.vm.constructionreuse
 
+local graph = require("nupp.compiler.vm.graph")
 local library = require("nupp.compiler.vm.corelibrary")
-const SET_METATABLE = library.id("SETMETATABLE")
+local recordplan = require("nupp.compiler.vm.recordplan")
+local recordkinds = require("nupp.compiler.vm.recordkinds")
+const RAW_SET = library.id("RAWSET")
+local {type Layout} = require("nupp.compiler.vm.recordplan")
 
 -- Both constructions must replace the entire layout. A field omitted from
 -- the new construction could otherwise keep the old value alive.
@@ -24,55 +28,40 @@ local function complete(site: any): boolean
     return true
 end
 
--- The original attachment has already installed this class on the source.
--- An arbitrary library call at either site cannot serve as that proof.
-local function classOf(site: any): integer?
-    local block = site.block
-    local attachment = block.args[site.finish]
-    if block.op[site.at] ~= "NewTable"
-        or block.op[site.finish] ~= "LibCall"
-        or attachment[1] ~= SET_METATABLE
-        or attachment[2] ~= block.dst[site.at]
-    then
-        return nil
-    end
-
-    return attachment[3]
-end
-
-local function refusal(previous: any, current: any): string?
+local function refusal(g: any, previous: any, current: any): (string?, Layout?)
     if previous == nil then
-        return "no earlier local construction"
+        return "no earlier local construction", nil
     end
 
     local old, new = previous.site, current.site
     if old.origin ~= new.origin then
-        return "layout"
+        return "layout", nil
     elseif previous.last > new.finish then
-        return "aliasing"
+        return "aliasing", nil
     elseif previous.last >= new.at then
-        return "field order"
+        return "field order", nil
     elseif previous.reason ~= nil then
-        return previous.reason
+        return previous.reason, nil
     end
 
-    local oldClass, newClass = classOf(old), classOf(new)
-    if oldClass == nil or newClass ~= oldClass then
-        return "identity use"
+    local before, after = recordplan.layout(g, old), recordplan.layout(g, new)
+    if not before or not after or before.class ~= after.class then
+        return "identity use", nil
     elseif not complete(old) or not complete(new) then
-        return "layout"
+        return "layout", nil
     end
 
-    return nil
+    return nil, after
 end
 
 -- Reuse a locally admitted construction after its last use in this block.
 -- Lowering already evaluated all of the new field values before allocation.
 -- The original stores keep that order and use the ordinary table barrier.
-export function apply(decisions: {any}, explain: boolean?): (boolean, {any}?)
+export function apply(g: any, decisions: {any}, explain: boolean?): (boolean, {any}?)
     local previous: {[any]: any} = {}
     local results: {any}? = explain and {} or nil
     local changed = false
+    local known: {[integer]: string}? = nil
     for _, current in ipairs(decisions) do
         local site = current.site
         if site == nil then
@@ -83,11 +72,24 @@ export function apply(decisions: {any}, explain: boolean?): (boolean, {any}?)
         end
         local block = site.block
         local source = previous[block]
-        local reason = refusal(source, current)
+        local reason, layout = refusal(g, source, current)
+        local raw: {integer} = {}
+        if layout then
+            known = known or recordkinds.infer(g)
+            raw = recordplan.rawInitializers(site, layout, known)
+            if #raw > 0 and not recordplan.fits(g, #raw) then
+                reason = "no room for raw initialization"
+            end
+        end
         if reason == nil then
             local value = block.dst[site.at]
             block.op[site.at], block.args[site.at] = "Move", {source.definition}
             block.op[site.finish], block.args[site.finish] = "Move", {value}
+            for _, at in ipairs(raw) do
+                local args = block.args[at]
+                block.op[at], block.args[at] = "LibCall", {RAW_SET, args[1], args[2], args[3]}
+                block.dst[at] = graph.value(g, "v")
+            end
             changed = true
         end
         if results ~= nil then

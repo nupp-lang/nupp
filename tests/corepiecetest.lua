@@ -160,6 +160,15 @@ export const result = swapped(2) + withLiveAlias(2)
         local owner = program.select(catalog, moduleName, name)
         local graph = program.functionGraph(catalog, owner, tagged.forVersion(8, false))
         local allocations = 0
+        local rawWrites = 0
+        local rawSet = require("nupp.compiler.vm.corelibrary").id("RAWSET")
+        for _, block in ipairs(graph.blocks) do
+            for at, op in ipairs(block.op) do
+                if op == "LibCall" and block.args[at][1] == rawSet then
+                    rawWrites = rawWrites + 1
+                end
+            end
+        end
         for _, decision in ipairs(localrecord.decisions(graph)) do
             local site = assert(decision.site, decision.reason)
             if site.block.op[site.at] == "NewTable" then
@@ -167,10 +176,12 @@ export const result = swapped(2) + withLiveAlias(2)
             end
         end
 
-        return allocations
+        return allocations, rawWrites
     end
 
-    test.eq(tables("swapped"), 1)
+    local reuse, rawWrites = tables("swapped")
+    test.eq(reuse, 1)
+    test.eq(rawWrites, 2)
     test.eq(tables("withLiveAlias"), 2)
     test.eq(tables("rebuild"), 1)
 end

@@ -80,7 +80,7 @@ local function compute(a: integer, b: integer): integer
     local p = Pair(left = a, right = b)
     local before = p.left
     local alias = p
-    alias.left = b
+    alias.left = 3
     return before * 10 + p.left
 end
 return compute(2, 3)
@@ -90,21 +90,41 @@ return compute(2, 3)
     test.eq(emittedRecords(baseline), 1)
     test.eq(emittedRecords(candidate), 0)
     assert(#lowered.blocks[1].op < #allowed.blocks[1].op)
-    local reads = {}
+    local reads, updated = {}
     for at, op in ipairs(lowered.blocks[1].op) do
         assert(op ~= "NewTable" and op ~= "LibCall" and op ~= "GetIdx" and op ~= "SetIdx")
         if op == "Move" then
             reads[#reads + 1] = lowered.blocks[1].args[at][1]
         end
+        if op == "K" and tostring(lowered.constants[lowered.blocks[1].args[at][1] + 1].value) == "3" then
+            updated = lowered.blocks[1].dst[at]
+        end
     end
     test.eq(reads[1], 1)
-    test.eq(reads[2], 2)
+    test.eq(reads[2], assert(updated))
 
     local decision = localrecord.decisions(allowed)[1]
     decision.site.initializers[1] = "unknown"
     local edits, rejected = recordscalars.plan(allowed, {decision})
     test.eq(edits, nil)
     test.eq(rejected[1], decision)
+end
+
+function M.localRecordScalarsPreserveRuntimeFieldChecksInOneBlock()
+    local source = plainPair
+        .. [[
+local function compute(supplied: any): any
+    local p = Pair(left = 2, right = 3)
+    p.left = supplied as integer
+    return p.left
+end
+return compute("wrong")
+]]
+    local before, beforeCode = emittedRecords(recordBody(source, false))
+    local after, afterCode = emittedRecords(recordBody(source))
+    test.eq(before, 1)
+    test.eq(after, 1)
+    test.eq(afterCode, beforeCode)
 end
 
 function M.localRecordScalarsKeepTheRefusedBodyByteIdentical()
