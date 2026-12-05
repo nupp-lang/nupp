@@ -29,6 +29,13 @@ published, so a caller changing its table afterwards changes nothing
 checked. The loader never runs the evaluator: Decision 4's source-free
 loader can load it with only the graph verifier and the canonical encoding.
 
+`loadCode` does the same for a per-opcode code template
+(nupp.compiler.pe.codetemplate), which the stitcher copies into executable
+code: its holes are where the format says and of the forms the stitcher
+fills, every branch in it stays inside it or is a hole, a call or a return,
+it reads no memory relative to its own address, and every callee is one the
+caller names.
+
 Recovery items are scalar today. A virtual object the allocation-elimination
 passes keep would be a third item form naming an object to materialize; the
 checker refuses any item form it does not know, so adding one needs a new
@@ -36,11 +43,13 @@ format revision and its check here.
 ]]
 module nupp.compiler.pe.templateloader
 
+local codetemplate = require("nupp.compiler.pe.codetemplate")
 local graph = require("nupp.compiler.vm.graph")
 local numeric = require("nupp.compiler.pe.numeric")
 local template = require("nupp.compiler.pe.template")
 
 local published: any = setmetatable({}, {__mode = "k"})
+local publishedCode: any = setmetatable({}, {__mode = "k"})
 
 const KINDS: {[string]: boolean} = {int64 = true, float64 = true, boolean = true, value = true}
 const RECOVERY_KINDS: {[string]: boolean} = {call = true, backedge = true}
@@ -317,5 +326,120 @@ end
 --- `load` did not answer.
 export function inspect(handle: any): any
     local t = published[handle]
+    return t and copy(t) or nil
+end
+
+-- The word displacement of a relative branch, or nil for any other word.
+local function displacement(word: integer): integer?
+    local function signed(value: integer, bits: integer): integer
+        return value >= 1 << (bits - 1) and value - (1 << bits) or value
+    end
+
+    if word & 0x7c000000 == 0x14000000 then
+        return signed(word & 0x03ffffff, 26)
+    elseif word & 0xff000010 == 0x54000000 or word & 0x7e000000 == 0x34000000 then
+        return signed((word >> 5) & 0x7ffff, 19)
+    elseif word & 0x7e000000 == 0x36000000 then
+        return signed((word >> 5) & 0x3fff, 14)
+    end
+
+    return nil
+end
+
+local function checkCodeHoles(t: any, claimed: {[integer]: string}): nil
+    local words = t.words
+    need(type(t.operands) == "table" and #t.operands <= codetemplate.HOLES, "code template operands")
+    for _, o in ipairs(t.operands) do
+        need(type(o) == "table" and (o.width == 1 or o.width == 2 or o.width == 4 or o.width == 8), "operand width")
+        need(
+            integer(o.offset, 1, 16 - (o.width as integer)) and type(o.signed) == "boolean",
+            "operand outside its instruction"
+        )
+    end
+    need(type(t.sites) == "table", "code template sites")
+    for _, site in ipairs(t.sites) do
+        need(type(site) == "table" and integer(site.operand, 1, #t.operands), "a site of no operand")
+        need(integer(site.word, 1, #words - 3) and integer(site.rd, 0, 30), "a site outside the code")
+        need(
+            codetemplate.sequence(words, site.word, codetemplate.marker(codetemplate.OPERAND, site.operand)) == site.rd,
+            "a site that is not its operand's hole"
+        )
+        for i = site.word, site.word + 3 do
+            need(claimed[i] == nil, "overlapping holes")
+            claimed[i] = "hole"
+        end
+    end
+    need(type(t.continuations) == "table" and #t.continuations <= codetemplate.HOLES, "code template continuations")
+    for _, c in ipairs(t.continuations) do
+        need(type(c) == "table" and integer(c.word, 1, #words), "a continuation outside the code")
+        need(words[c.word] == codetemplate.BR_X16 and claimed[c.word] == nil, "a continuation that is not its branch")
+        need(integer(c.c, -(1 << 40), 1 << 40) and type(c.terms) == "table", "a continuation's pc")
+        for k, m in pairs(c.terms) do
+            need(integer(k, 1, #t.operands) and integer(m, -(1 << 20), 1 << 20), "a continuation's pc")
+        end
+        claimed[c.word] = "continuation"
+    end
+end
+
+local function checkCodeCalls(t: any, expect: any, claimed: {[integer]: string}): nil
+    need(type(t.calls) == "table", "code template calls")
+    for _, call in ipairs(t.calls) do
+        need(type(call) == "table" and integer(call.word, 1, #t.words), "a call outside the code")
+        need(t.words[call.word] == codetemplate.BL and claimed[call.word] == nil, "a call that is not its relocation")
+        need(type(call.name) == "string" and type(expect.callees) == "table", "a call of no callee")
+        need(expect.callees[call.name] == true, "a call of a function the loader does not bind")
+        claimed[call.word] = "call"
+    end
+end
+
+-- Every word that leaves or branches is a hole, a call, a return, or a
+-- branch inside the code; no word reads memory relative to its own address
+-- or carries a marker outside a hole.
+local function checkCodeFlow(t: any, claimed: {[integer]: string}): nil
+    local words = t.words
+    for at, word in ipairs(words) do
+        need(integer(word, 0, 0xffffffff), "a code word out of range")
+        local imm = codetemplate.wideImmediate(word)
+        if imm == codetemplate.OPERAND[4] then
+            need(claimed[at] == "hole", "an operand marker outside its hole")
+        end
+        need(word & 0x1f000000 ~= 0x10000000 and word & 0x3b000000 ~= 0x18000000, "a read relative to the code")
+        if claimed[at] == nil and codetemplate.branches(word) then
+            local d = displacement(word)
+            if d ~= nil then
+                need(word & 0xfc000000 ~= 0x94000000, "a call that is not a relocation")
+                need(integer(at + d, 1, #words), "a branch out of the template")
+            else
+                need(word == 0xd65f03c0, "an indirect branch that is not a hole")
+            end
+        end
+    end
+end
+
+--- Checks per-opcode code template `t` against `expect = {opcode, callees}`:
+--- the opcode it was built for and the set of function names the stitcher
+--- may bind its calls to. Answers the published handle; raises on a refusal
+--- and publishes nothing.
+export function loadCode(t: any, expect: any): any
+    need(type(t) == "table" and type(expect) == "table", "template and expectation required")
+    t = copy(t)
+    need(t.format == codetemplate.FORMAT, "unknown code template format")
+    need(integer(t.opcode, 0, 255) and t.opcode == expect.opcode, "code template of another opcode")
+    need(type(t.words) == "table" and #t.words >= 1, "code template words")
+    need(integer(t.frameBytes, 0, 1 << 20) and t.frameBytes % 16 == 0, "code template frame")
+    local claimed: {[integer]: string} = {}
+    checkCodeHoles(t, claimed)
+    checkCodeCalls(t, expect, claimed)
+    checkCodeFlow(t, claimed)
+    local handle = {}
+    publishedCode[handle] = t
+
+    return handle
+end
+
+--- A detached copy of the code template a handle published, or nil for
+--- anything `loadCode` did not answer.
+export function inspectCode(handle: any): any
+    local t = publishedCode[handle]
     return t and copy(t) or nil
 end

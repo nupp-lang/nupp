@@ -1,0 +1,376 @@
+--[[
+Per-opcode code templates: the build-time half of the baseline tier's
+copy-and-patch (specs/todo/compiler/partial-evaluation-compiler.md, Decisions
+10 and 11). A template is one opcode's handler, derived from the bytecode step
+function (nupp.compiler.pe.handlers), lowered through the owned backend to
+ARM64 with holes where the instruction it runs on is not yet known:
+
+- an operand hole for each read of the instruction (`program.readByte` and
+  its kin), a `movz`/`movk` sequence materializing a marker the stitcher
+  overwrites with the operand's value: a slot index or a displacement;
+- a continuation hole for each `dispatch`, the `br x16` the stitcher turns
+  into a branch to the code of the instruction it continues at, or to an exit
+  into the interpreter. The pc the handler would dispatch to is recorded as a
+  linear form in the instruction's own pc and its operands, so the stitcher
+  computes the target without running the handler;
+- a relocation for each call of a runtime function, bound by name.
+
+The handler ABI is unchanged, so a stitched instruction's code enters and
+leaves exactly as the handler would, and the pc still advances in `x0`: an
+exit dispatches through the context's table at the pc the code computed.
+
+`templateloader.loadCode` checks a template before the stitcher may use it.
+A template carries:
+
+- `format`, `opcode`, `name`;
+- `words`, the code, and `frameBytes`, the arena frame it spills in;
+- `operands`, per hole `{offset, width, signed}`, where the operand is in the
+  16-byte instruction;
+- `sites`, per materialization `{word, rd, operand}`: a hole's four words and
+  the register they fill (one hole may be materialized more than once);
+- `continuations`, per dispatch `{word, c, terms}`: its `br x16`, and the pc
+  it dispatches to as the instruction's pc plus `c` plus `terms[k]` times
+  operand `k`;
+- `calls`, per call `{word, name}`: a `bl` the stitcher binds to `name`.
+
+x86-64 would carry the same holes as `mov r64, imm64` and `jmp rel32`; its
+templates wait on the owned backend's x86-64 stage.
+]]
+module nupp.compiler.pe.codetemplate
+
+local allocate = require("nupp.compiler.s0.allocate")
+local graph = require("nupp.compiler.vm.graph")
+local selector = require("nupp.compiler.s0.select")
+local sink = require("nupp.compiler.s0.nativegraph")
+
+--- The code template format this module writes and the loader reads.
+export const FORMAT = 1
+
+--- The four 16-bit halves of hole markers, low first: an operand's and a
+--- continuation's. Hole `k` adds `k` to each of the low three. Every half is
+--- neither zero nor all ones, so the backend materializes a marker as one
+--- `movz` and three `movk`, and the top half names the kind of hole.
+export const OPERAND: {integer} = {0x3A00, 0x4E00, 0x2D00, 0x7C1B}
+
+export const CONTINUATION: {integer} = {0x6900, 0x1C00, 0x5B00, 0x6E2D}
+
+--- `br x16`, the branch through a continuation's target.
+export const BR_X16 = 0xd61f0200
+
+--- `bl` with no displacement, a call the stitcher binds.
+export const BL = 0x94000000
+
+--- The most holes of one kind a template may have.
+export const HOLES = 255
+
+--- The marker of hole `k` of kind `halves`.
+export function marker(halves: {integer}, k: integer): integer
+    return (halves[1] + k) | ((halves[2] + k) << 16) | ((halves[3] + k) << 32) | (halves[4] << 48)
+end
+
+-- `movz xd` or `movk xd`: its half, immediate and register.
+local function moveWide(word: integer, base: integer): (integer?, integer, integer)
+    if word & 0xff800000 ~= base then
+        return nil, 0, 0
+    end
+
+    return (word >> 21) & 3, (word >> 5) & 0xffff, word & 31
+end
+
+--- The register the four words of `words` at `at` fill with `value`, as one
+--- `movz` and three `movk`, or nil.
+export function sequence(words: {integer}, at: integer, value: integer): integer?
+    local half, imm, rd = moveWide(words[at] or 0, 0xd2800000)
+    if half ~= 0 or imm ~= value & 0xffff then
+        return nil
+    end
+    for h = 1, 3 do
+        local got, part, reg = moveWide(words[at + h] or 0, 0xf2800000)
+        if got ~= h or reg ~= rd or part ~= (value >> (h * 16)) & 0xffff then
+            return nil
+        end
+    end
+
+    return rd
+end
+
+--- The 16-bit immediate of a `movz` or `movk`, or nil for any other word.
+export function wideImmediate(word: integer): integer?
+    local half, imm = moveWide(word, 0xd2800000)
+    if half == nil then
+        half, imm = moveWide(word, 0xf2800000)
+    end
+
+    return half ~= nil and imm or nil
+end
+
+--- Whether `word` is a branch, call or return.
+export function branches(word: integer): boolean
+    return word & 0xfc000000 == 0x14000000
+        or word & 0xfc000000 == 0x94000000
+        or word & 0xff000010 == 0x54000000
+        or word & 0x7e000000 == 0x34000000
+        or word & 0x7e000000 == 0x36000000
+        or word & 0xfffffc1f == 0xd61f0000
+        or word & 0xfffffc1f == 0xd63f0000
+        or word & 0xfffffc1f == 0xd65f0000
+end
+
+local function copy(value: any): any
+    if type(value) ~= "table" then
+        return value
+    end
+    local out: any = {}
+    for k, v in pairs(value) do
+        out[k] = copy(v)
+    end
+
+    return out
+end
+
+-- Where each value is defined: a block parameter or an instruction.
+local function definitions(g: any): any
+    local out: any = {}
+    for bi, b in ipairs(g.blocks) do
+        for p, v in ipairs(b.params) do
+            out[v] = {block = bi, param = p}
+        end
+        for i, v in ipairs(b.dst) do
+            if v ~= 0 then
+                out[v] = {block = bi, index = i}
+            end
+        end
+    end
+
+    return out
+end
+
+-- The arguments each block's incoming edges pass.
+local function incoming(g: any): any
+    local out: any = {}
+    for _, b in ipairs(g.blocks) do
+        for _, e in ipairs(b.term.edges or {}) do
+            local list = out[e.target] or {}
+            list[#list + 1] = e.args
+            out[e.target] = list
+        end
+    end
+
+    return out
+end
+
+local function same(a: any, b: any): boolean
+    if a.base ~= b.base or a.c ~= b.c then
+        return false
+    end
+    for k, v in pairs(a.terms) do
+        if b.terms[k] ~= v then
+            return false
+        end
+    end
+    for k, v in pairs(b.terms) do
+        if a.terms[k] ~= v then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- Value `v` as `base * pc + c + sum(terms[k] * operand k)`, or nil. The pc
+-- is graph parameter 1. A block parameter has a form when every edge into
+-- its block passes the same one.
+local function linear(g: any, defs: any, preds: any, holes: any, v: any, depth: integer): any
+    if depth > 64 then
+        return nil
+    elseif v == 1 then
+        return {base = 1, c = 0, terms = {}}
+    elseif holes[v] then
+        return {base = 0, c = 0, terms = {[holes[v]] = 1}}
+    end
+    local d = defs[v]
+    if d == nil then
+        return nil
+    elseif d.param then
+        local found: any = nil
+        for _, args in ipairs(preds[d.block] or {}) do
+            local f = linear(g, defs, preds, holes, args[d.param], depth + 1)
+            if f == nil or found ~= nil and not same(found, f) then
+                return nil
+            end
+            found = f
+        end
+
+        return found
+    end
+    local b = g.blocks[d.block]
+    local op, args = b.op[d.index], b.args[d.index]
+    if op == "NativeConstant" then
+        return {base = 0, c = math.tointeger(tonumber(args[1])), terms = {}}
+    elseif op == "NativeAddress" or op == "NativePointer" or op == "NativeWordCast" then
+        return linear(g, defs, preds, holes, args[1], depth + 1)
+    elseif op == "IAdd" or op == "ISub" then
+        local x = linear(g, defs, preds, holes, args[1], depth + 1)
+        local y = linear(g, defs, preds, holes, args[2], depth + 1)
+        if x == nil or y == nil then
+            return nil
+        end
+        local s = op == "IAdd" and 1 or -1
+        local terms = copy(x.terms)
+        for k, c in pairs(y.terms) do
+            terms[k] = (terms[k] or 0) + s * c
+        end
+
+        return {base = x.base + s * y.base, c = x.c + s * y.c, terms = terms}
+    elseif op == "IShl" then
+        local x = linear(g, defs, preds, holes, args[1], depth + 1)
+        local y = linear(g, defs, preds, holes, args[2], depth + 1)
+        if x == nil or y == nil or y.base ~= 0 or next(y.terms) ~= nil or y.c < 0 or y.c > 16 then
+            return nil
+        end
+        local m = 1 << y.c
+        local terms: any = {}
+        for k, c in pairs(x.terms) do
+            terms[k] = c * m
+        end
+
+        return {base = x.base * m, c = x.c * m, terms = terms}
+    end
+
+    return nil
+end
+
+-- `g` copied, its calls' service declarations dropped: a template's calls
+-- are relocations, which no catalog issues.
+local function unissued(g: any): any
+    local out = copy(g)
+    for _, block in ipairs(out.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "NativeLeafCall" then
+                block.args[at][1].service = nil
+            end
+        end
+    end
+
+    return out
+end
+
+-- Replaces each instruction read in `g` with its hole's marker: answers the
+-- holes by graph value and their descriptions.
+local function operandHoles(g: any, defs: any): (any, {any})
+    local holes: any = {}
+    local operands: {any} = {}
+    for _, b in ipairs(g.blocks) do
+        for at, op in ipairs(b.op) do
+            if op == "ProgramLoad" then
+                local args = b.args[at]
+                assert(args[1] == 1, "codetemplate: an instruction read away from the pc")
+                local d = defs[args[2]]
+                assert(
+                    d ~= nil and d.index ~= nil and g.blocks[d.block].op[d.index] == "NativeConstant",
+                    "codetemplate: an instruction read at an unknown offset"
+                )
+                local k = #operands + 1
+                assert(k <= HOLES, "codetemplate: too many operand holes")
+                operands[
+                    k
+                ] = {
+                    offset = math.tointeger(tonumber(g.blocks[d.block].args[d.index][1])),
+                    width = args[3].width,
+                    signed = args[3].kind == "int32" or args[3].signed == true
+                }
+                holes[b.dst[at]] = k
+                b.op[at] = "NativeConstant"
+                b.args[at] = {string.format("0x%x", marker(OPERAND, k))}
+            end
+        end
+    end
+
+    return holes, operands
+end
+
+-- The words a lowering made, with every hole found in them.
+local function locate(words: {integer}, operands: {any}, continuations: {any}): {any}
+    local sites: {any} = {}
+    local claimed: {[integer]: boolean} = {}
+    for at = 1, #words do
+        for k = 1, #operands do
+            local rd = sequence(words, at, marker(OPERAND, k))
+            if rd ~= nil then
+                sites[#sites + 1] = {word = at, rd = rd, operand = k}
+                for i = at, at + 3 do
+                    claimed[i] = true
+                end
+            end
+        end
+        for j, c in ipairs(continuations) do
+            if sequence(words, at, marker(CONTINUATION, j)) ~= nil then
+                assert(c.word == nil, "codetemplate: a continuation materialized twice")
+                for i = at, at + 3 do
+                    claimed[i] = true
+                end
+                local w = at + 4
+                while words[w] ~= BR_X16 do
+                    assert(w <= #words and not branches(words[w]), "codetemplate: a continuation without its branch")
+                    w = w + 1
+                end
+                c.word = w
+            end
+        end
+    end
+    for j, c in ipairs(continuations) do
+        assert(c.word ~= nil, "codetemplate: continuation " .. j .. " has no branch")
+    end
+    -- Any other word carrying a marker's top half is a hole the stitcher
+    -- could not fill.
+    for at, word in ipairs(words) do
+        local imm = wideImmediate(word)
+        if imm ~= nil and not claimed[at] and (imm == OPERAND[4] or imm == CONTINUATION[4]) then
+            error("codetemplate: a hole materialized in a form the stitcher cannot fill", 0)
+        end
+    end
+
+    return sites
+end
+
+--- The code template of `opcode`, from its handler graph `g` as
+--- `handlers.derive` answers it. `name` names the lowering.
+export function build(g: any, opcode: integer, name: string): any
+    g = unissued(g)
+    local defs = definitions(g)
+    local holes, operands = operandHoles(g, defs)
+    local preds = incoming(g)
+    local continuations: {any} = {}
+    local literals: {[integer]: string} = {}
+    for bi, b in ipairs(g.blocks) do
+        if b.term.kind == "dispatch" then
+            local f = linear(g, defs, preds, holes, b.term.args[1], 0)
+            assert(f ~= nil and f.base == 1, "codetemplate: a continuation not relative to the pc")
+            local j = #continuations + 1
+            assert(j <= HOLES, "codetemplate: too many continuations")
+            continuations[j] = {c = f.c, terms = f.terms}
+            literals[bi] = string.format("0x%x", marker(CONTINUATION, j))
+        end
+    end
+    graph.verify(copy(g))
+    local result = sink.template(g, name, literals)
+    local code = selector.run(result.machine, allocate.run(result.machine, selector.target()))
+    local sites = locate(code.words, operands, continuations)
+    local calls: {any} = {}
+    for i, kind in ipairs(code.fixupKind) do
+        assert(kind == selector.BL26, "codetemplate: a fixup other than a call")
+        calls[#calls + 1] = {word = code.fixupWord[i], name = code.fixupName[i]}
+    end
+
+    return {
+        format = FORMAT,
+        opcode = opcode,
+        name = name,
+        words = copy(code.words),
+        frameBytes = code.frameBytes,
+        operands = operands,
+        sites = sites,
+        continuations = continuations,
+        calls = calls
+    }
+end
