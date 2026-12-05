@@ -432,18 +432,20 @@ function M.everyScalarFunctionAgreesWithInterpretationAndFunctiongraph()
     test(compared >= 80, "the corpus ran only " .. compared .. " cases")
 end
 
--- Where the spike and `functiongraph` cannot both bound the evaluator, each
--- having bought one measure with another, the measure is named here and held
--- to the other baseline instead. The spike computed `inRange` and `exclusive`
--- with `IAnd`/`IOr` (fewer blocks, more instructions than `functiongraph`)
--- and unrolled `run`'s loop (157 run, but 33 instructions and 28 blocks);
--- `functiongraph` calls `maxOf` from `spread` where the spike and the
--- evaluator inline it. Anything not listed meets both.
-local CONFLICTS = {
-    spread = {functiongraph = {blocks = true}},
-    inRange = {spike = {blocks = true}},
-    exclusive = {spike = {blocks = true, ran = true}},
-    run = {spike = {ran = true}}
+-- The spec's third bullet: "On ops, blocks and instructions run, every
+-- function is at or under `functiongraph`, and at or under the spike's
+-- recorded numbers except where the spike traded one measure for another by
+-- unrolling, inlining or branch-free logic." Those trades are named here, and
+-- the traded measure is held to `functiongraph` instead: the spike computed
+-- `inRange` and `exclusive` branch-free with `IAnd`/`IOr`, inlined the
+-- branching callees of `countIn` and `spread`, which the evaluator calls as
+-- `functiongraph` does, and unrolled `run`'s loop.
+local SPIKE_TRADES = {
+    inRange = {blocks = true},
+    exclusive = {blocks = true, ran = true},
+    countIn = {ran = true},
+    spread = {ran = true},
+    run = {ran = true}
 }
 
 local function bounded(name, entry, label, base, other, waived)
@@ -487,22 +489,16 @@ function M.noGraphIsLargerOrSlowerThanFunctiongraphOrTheSpike()
     for _, name in ipairs(scalar.order) do
         local entry = measured[name]
         local spike = baseline.functions[name]
-        local waived = CONFLICTS[name] or {}
+        local traded = SPIKE_TRADES[name]
         if entry and entry.lowerer then
-            -- Bullet two holds the evaluator to size; instructions run are
-            -- held where the spike does not bound them instead.
-            local size = {ops = entry.lowerer.ops, blocks = entry.lowerer.blocks}
-            if not spike then
-                size.ran = entry.lowerer.ran
-            end
-            bounded(name, entry, "functiongraph", size, spike, waived.functiongraph)
+            bounded(name, entry, "functiongraph", entry.lowerer, nil, nil)
         end
         if entry and spike then
-            bounded(name, entry, "the spike", spike, entry.lowerer, waived.spike)
+            bounded(name, entry, "the spike", spike, entry.lowerer, traded)
         end
     end
-    for name in pairs(CONFLICTS) do
-        test(measured[name] ~= nil, "a conflict for a function the corpus does not measure: " .. name)
+    for name in pairs(SPIKE_TRADES) do
+        test(measured[name] ~= nil, "a trade for a function the corpus does not measure: " .. name)
     end
 end
 
