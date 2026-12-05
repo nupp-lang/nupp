@@ -567,6 +567,9 @@ local CASES: {[string]: {
 }
 
 -- The handlers a profile version dispatches, in table order.
+-- The module of the bytecode step function the derived handlers come from.
+export const STEP_MODULE = "nupp.runtime.core.gueststep"
+
 local function handlerNames(caseName: string, version: integer): {string}
     local names = {"K", "Nil", "Move", "NewClosure", "CallK", "Ret", "Jmp", "JmpIf", "Invalid"}
     if caseName == "modulePair" or version >= 8 then
@@ -659,6 +662,7 @@ local RUNTIME = {
     "guestentry",
     "guestops",
     "guesthandlers",
+    "gueststep",
     "integerrecipe",
     "guestscope",
     "coretables",
@@ -693,6 +697,10 @@ export function runtimeUnits(root: string, audited: boolean): (any, any, any)
         roots[#roots + 1] = {"nupp.runtime.core.guesthandlers", name}
         handlers["nupp.runtime.core.guesthandlers." .. name] = true
     end
+    -- The step function the derived handlers are issued as graphs of
+    -- (nupp.compiler.pe.handlers): a handler, so its calls are in the closure.
+    roots[#roots + 1] = {STEP_MODULE, "step"}
+    handlers[STEP_MODULE .. ".step"] = true
     roots[#roots + 1] = {"nupp.runtime.core.guestentry", "start"}
     roots[#roots + 1] = {"nupp.runtime.core.guestentry", "complete"}
     for _, name in ipairs({"prepareOwned", "open", "close", "finish"}) do
