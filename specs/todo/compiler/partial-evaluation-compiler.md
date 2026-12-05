@@ -260,7 +260,7 @@ leaves both halves working.
   - Cache keys include body and dependency identity and compare known values by kind and exact bits. A warm-cache test specializing `1.0 / x` on `+0.0` and `-0.0` in both orders gets both infinities right.
   - Retained cache entries and bytes stay under a deterministic bound. A stream of fresh keys past it evicts or falls back, and retained size stays bounded.
   - Two builds of the same input are byte-identical, and inlined calls still charge the per-call budget.
-  - Unrolled loops still charge, poll and service finalizers per original iteration. A short-slice test shows a task parks at the same iteration with the same visible state as the interpreter.
+  - Unrolled loops, loops run at evaluation time and inlined calls record a safepoint with a stack map at every point the interpreter would charge, so a running tier can charge, poll and service finalizers per original iteration. A short-slice test on a model budget parks at the same charge with the same frames and values as the interpreter.
 - [ ] `pe-program-generator` Generate random programs for differential runs
   - Generated core programs run through interpretation, the evaluator and reference Lua 5.5 where they are in the Lua subset, and a failure shrinks to a minimal committed case.
 
@@ -294,6 +294,7 @@ closures or suspension follows the compiler track.
     - [ ] `baseline-tier` Build a baseline tier from build-time templates
       - Per-construct templates are evaluated at build time and stitched at run time, with frames, roots, exits and suspensions intact.
       - Report compile latency per instruction and run time against the interpreter and generated C.
+      - Compiled code charges the budget, polls and services finalizers at the evaluator's recorded safepoints. A short-slice test shows a task parks at the same iteration with the same visible state as the interpreter.
     - [ ] `typed-hot-code` Compile typed hot code with guards and exits
       - Measure guards and uncommon exits using representative shapes and fallback paths.
   - [ ] `pe-region-merges` Accept selections whose arms all leave in the region tree

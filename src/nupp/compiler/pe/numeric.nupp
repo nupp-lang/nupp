@@ -1,0 +1,319 @@
+--[[
+The scalar rules the partial evaluator folds with, shared by all-known
+interpretation (`interpret`) and the evaluator (`evaluate`) so an operation
+means the same thing in both.
+
+They are the runtime contracts' numeric rules (specs/todo/runtime/
+nupp-native-runtime/nupp-runtime-contracts.md 1.2 and specs/todo/runtime/
+core-design-values.md): integer `+ - *` wrap at 64 bits, `/` and `^` produce
+floats, `//` and `%` keep integers for two integer operands, floats stay floats
+and keep their signed zero, mixed integer and float comparisons are exact past
+2^53, and a computed NaN is the canonical quiet NaN. The host's integers and
+floats already follow every one of these but the last, so a fold computes on
+the host and canonicalizes what it produced.
+
+The rules here also say how a comparison between an unknown integer and a
+known float, or an unknown float and a known integer, becomes an exact
+comparison of two values of one kind, which is what the evaluator emits.
+]]
+module nupp.compiler.pe.numeric
+
+local floatparts = require("nupp.compiler.floatparts")
+
+-- The quiet NaN with no payload, `0x7ff8000000000000`: the one NaN a fold
+-- produces and the bits every materialized NaN carries.
+const NAN_BITS = 0x7ff8000000000000
+const INFINITY_BITS = 0x7ff0000000000000
+const MANTISSA_BITS = 52
+const EXPONENT_BIAS = 1023
+const SMALLEST_EXPONENT = -1074
+-- 2^63, the first float above every integer.
+const TWO_63 = 9223372036854775808.0
+
+--- The canonical quiet NaN.
+export const nan = 0.0 / 0.0
+
+--- The kind of a scalar value: "int64", "float64", "boolean" or "nil", and
+--- "host" for anything else the evaluator only ever holds as known.
+export function kind(v: any): string
+    local t = math.type(v)
+    if t == "integer" then
+        return "int64"
+    elseif t == "float" then
+        return "float64"
+    elseif type(v) == "boolean" then
+        return "boolean"
+    elseif v == nil then
+        return "nil"
+    end
+
+    return "host"
+end
+
+--- A computed float as the contracts box it: a NaN is the canonical one.
+export function canonical(v: any): any
+    if math.type(v) == "float" and v ~= v then
+        return nan
+    end
+
+    return v
+end
+
+--- The IEEE binary64 bits of `x`, as a 64-bit integer; every NaN gives the
+--- canonical NaN's bits.
+export function bits(x: number): integer
+    if x ~= x then
+        return NAN_BITS
+    end
+    local sign = (x < 0 or x == 0 and 1 / x < 0) and math.mininteger or 0
+    local magnitude = math.abs(x)
+    if magnitude == math.huge then
+        return sign | INFINITY_BITS
+    elseif magnitude == 0 then
+        return sign
+    end
+    local significand, exponent = floatparts.frexp(magnitude)
+    local biased = exponent - 1 + EXPONENT_BIAS
+    if biased <= 0 then
+        -- Subnormal: the significand counts units of 2^-1074.
+        return sign | math.tointeger(magnitude / 2.0 ^ SMALLEST_EXPONENT) as integer
+    end
+    local fraction = math.tointeger((significand * 2 - 1) * 2.0 ^ MANTISSA_BITS) as integer
+
+    return sign | (biased << MANTISSA_BITS) | fraction
+end
+
+--- Whether two known values have the same representation: the same kind and,
+--- for floats, the same bits, so `+0.0` and `-0.0` differ and a NaN is itself.
+--- This is identity for specialization, not the language's `==`.
+export function same(a: any, b: any): boolean
+    if math.type(a) == "float" and math.type(b) == "float" then
+        return bits(a) == bits(b)
+    end
+
+    return math.type(a) == math.type(b) and rawequal(a, b)
+end
+
+--- Lua's truth: everything but nil and false.
+export function truthy(v: any): boolean
+    return v ~= nil and v ~= false
+end
+
+local BINARY: any = {
+    ["+"] = function(a: any, b: any): any
+        return a + b
+    end,
+    ["-"] = function(a: any, b: any): any
+        return a - b
+    end,
+    ["*"] = function(a: any, b: any): any
+        return a * b
+    end,
+    ["/"] = function(a: any, b: any): any
+        return a / b
+    end,
+    ["//"] = function(a: any, b: any): any
+        return a // b
+    end,
+    ["%"] = function(a: any, b: any): any
+        return a % b
+    end,
+    ["^"] = function(a: any, b: any): any
+        return a ^ b
+    end,
+    [".."] = function(a: any, b: any): any
+        return a .. b
+    end,
+    ["=="] = function(a: any, b: any): any
+        return a == b
+    end,
+    ["<"] = function(a: any, b: any): any
+        return a < b
+    end,
+    ["<="] = function(a: any, b: any): any
+        return a <= b
+    end,
+    [">"] = function(a: any, b: any): any
+        return a > b
+    end,
+    [">="] = function(a: any, b: any): any
+        return a >= b
+    end,
+    ["&"] = function(a: any, b: any): any
+        return a & b
+    end,
+    ["|"] = function(a: any, b: any): any
+        return a | b
+    end,
+    ["~"] = function(a: any, b: any): any
+        return a ~ b
+    end,
+    ["<<"] = function(a: any, b: any): any
+        return a << b
+    end,
+    [">>"] = function(a: any, b: any): any
+        return a >> b
+    end
+}
+
+--- `a op b` for a binary operator of the core form. Raises as the runtime
+--- does, for an integer division by zero or an operand of the wrong type.
+export function binary(op: string, a: any, b: any): any
+    return canonical(BINARY[op](a, b))
+end
+
+--- `op a` for a unary operator of the core form.
+export function unary(op: string, a: any): any
+    if op == "-" then
+        return canonical(-a)
+    elseif op == "not" then
+        return not a
+    elseif op == "#" then
+        return #a
+    end
+
+    return ~a
+end
+
+--- The comparison `b op' a` that means `a op b`.
+export const flipped: {[string]: string} = {["=="] = "==", ["<"] = ">", ["<="] = ">=", [">"] = "<", [">="] = "<="}
+
+--- `x op f` for an unknown integer `x` and a known float `f`, as either a
+--- constant answer (`true`, its value) or an integer comparison `x op' n`
+--- (`false`, op', n) that holds exactly when the mixed one does. Rounding `x`
+--- to a float instead would make 2^53 + 1 equal 2^53.
+export function integerAgainstFloat(op: string, f: number): (boolean, any, integer?)
+    if f ~= f then
+        return true, false, nil
+    elseif f >= TWO_63 then
+        return true, op == "<" or op == "<=", nil
+    elseif f < -TWO_63 then
+        return true, op == ">" or op == ">=", nil
+    end
+    local floor = math.floor(f)
+    local whole = floor == f
+    local n = math.tointeger(floor) as integer
+    if op == "==" then
+        if not whole then
+            return true, false, nil
+        end
+        return false, "==", n
+    elseif op == "<" then
+        return false, whole and "<" or "<=", n
+    elseif op == "<=" then
+        return false, "<=", n
+    elseif op == ">" then
+        return false, ">", n
+    end
+
+    return false, whole and ">=" or ">", n
+end
+
+-- The float after positive finite `d`, and the one before it.
+local function above(d: number): number
+    local _, e = floatparts.frexp(d)
+    return d + 2.0 ^ (e - MANTISSA_BITS - 1)
+end
+
+local function below(d: number): number
+    local m, e = floatparts.frexp(d)
+    if m == 0.5 then
+        return d - 2.0 ^ (e - MANTISSA_BITS - 2)
+    end
+
+    return d - 2.0 ^ (e - MANTISSA_BITS - 1)
+end
+
+local function adjacent(d: number, up: boolean): number
+    if d < 0 then
+        return -(up and below(-d) or above(-d))
+    end
+
+    return up and above(d) or below(d)
+end
+
+--- `x op n` for an unknown float `x` and a known integer `n`, as a constant
+--- answer (`true`, its value) or a float comparison `x op' d` (`false`, op', d)
+--- that holds exactly when the mixed one does. An integer a float cannot
+--- represent lies strictly between two floats, and `x` is compared with the
+--- nearer one on its side; NaN fails both, as it fails the mixed comparison.
+export function floatAgainstInteger(op: string, n: integer): (boolean, any, number?)
+    local d = n + 0.0
+    if d == n then
+        return false, op, d
+    elseif op == "==" then
+        return true, false, nil
+    end
+    local lo, hi = d, d
+    if d < n then
+        hi = adjacent(d, true)
+    else
+        lo = adjacent(d, false)
+    end
+    if op == "<" or op == "<=" then
+        return false, "<=", lo
+    end
+
+    return false, ">=", hi
+end
+
+-- Whether `a` is below `b` read as unsigned integers.
+export function unsignedBelow(a: any, b: any): boolean
+    return (a ~ math.mininteger) < (b ~ math.mininteger)
+end
+
+--- The first value and the limit of `for v = start, stop, step`, as Lua's
+--- rules convert them, or nil when the loop runs no iteration. Raises for a
+--- zero step.
+export function fornumprep(start: any, stop: any, step: any): (any, any)
+    if math.type(start) == "integer" and math.type(step) == "integer" then
+        if step == 0 then
+            error("'for' step is zero")
+        end
+        local limit: any = stop
+        if math.type(stop) ~= "integer" then
+            -- A float limit clips to the integers the loop can reach.
+            if stop ~= stop then
+                return nil, nil
+            end
+            local rounded = step > 0 and math.floor(stop) or math.ceil(stop)
+            limit = math.tointeger(rounded)
+            if limit == nil then
+                if (rounded > 0) ~= (step > 0) then
+                    return nil, nil
+                end
+                limit = rounded > 0 and math.maxinteger or math.mininteger
+            end
+        end
+        if step > 0 and start > limit or step < 0 and start < limit then
+            return nil, nil
+        end
+        return start, limit
+    end
+    local first, limit, by = start + 0.0, stop + 0.0, step + 0.0
+    if by == 0 then
+        error("'for' step is zero")
+    end
+    if by > 0 and first > limit or by < 0 and first < limit then
+        return nil, nil
+    end
+
+    return first, limit
+end
+
+--- The next value of a numeric loop, or nil past its limit. Integer loops
+--- compare the remaining distance unsigned, so they stop before overflowing.
+export function fornumnext(i: any, limit: any, step: any): any
+    if math.type(i) == "integer" then
+        if step > 0 then
+            return not unsignedBelow(limit - i, step) and i + step or nil
+        end
+        return not unsignedBelow(i - limit, -step) and i + step or nil
+    end
+    local after = i + step
+    if step > 0 and after > limit or step < 0 and after < limit then
+        return nil
+    end
+
+    return after
+end

@@ -251,11 +251,12 @@ function M.aCatalogContractChangeRepairsThePrivateBuildAutomatically()
     assert(readFile(dir .. "/selected-during-repair") == selected)
     assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\ncg01\ncg03\n")
 
+    -- The private compiler made the repair's pieces, so it builds the next edit.
     plant("src/compiler.nupp", "-- Changed private body\n")
     assert(os.execute(("touch -t 202001010000 '%s/.nupp/core-cli/stamp'"):format(dir)) == 0)
     out = ran(dir, "check")
     assert(out:find("CORE cg05 check", 1, true) and out:find("exit=0", 1, true), out)
-    assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\ncg01\ncg03\ncg04\n")
+    assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\ncg01\ncg03\ncg03\n")
     remove(dir)
 end
 

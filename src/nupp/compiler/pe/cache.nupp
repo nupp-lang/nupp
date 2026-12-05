@@ -1,0 +1,343 @@
+--[[
+The partial evaluator's specialization cache: layer 5 of the design in
+specs/todo/compiler/partial-evaluation-compiler.md.
+
+An entry is keyed by the function, the profile it was evaluated under, the
+pattern of its known arguments, and two identities in the sense
+specs/todo/compiler/shared-incremental-compiler.md gives them: the body's,
+which is the core form of the function itself, and its dependencies', which
+are the bodies of every function it can call. A changed callee therefore
+misses even though the caller's text did not change.
+
+Known values compare by representation, not by `==`: the value's kind and
+exact bits, so `+0.0` and `-0.0` are different keys and an integer never shares
+one with a float. Any other value, a table or a function, keys by identity,
+numbered in the order this cache first meets it.
+
+Retention is bounded in entries and bytes, an entry's bytes being the length
+of its canonical encoding. Past either bound the least recently used entries
+are evicted, in an order a logical clock decides, and an entry larger than the
+byte bound is not retained at all: the caller keeps the result it computed and
+the next request computes it again. A cache is an object its owner passes in.
+Nothing is retained merely because the process stays alive.
+]]
+module nupp.compiler.pe.cache
+
+local hash = require("nupp.compiler.hash")
+local numeric = require("nupp.compiler.pe.numeric")
+const {type Module} = require("nupp.compiler.pe.coreform")
+
+-- The fields of a core node that are not its construct: the checker's
+-- annotations, which the source's identity already covers and which hold
+-- cycles.
+local ANNOTATIONS: {[string]: boolean} = {type = true, effects = true, definition = true, signature = true}
+
+-- A canonical spelling of a scalar: kind and exact bits.
+local function scalar(v: any): string?
+    local kind = numeric.kind(v)
+    if kind == "int64" then
+        return "i" .. tostring(v)
+    elseif kind == "float64" then
+        return string.format("f%016x", numeric.bits(v))
+    elseif kind == "boolean" then
+        return v and "T" or "F"
+    elseif kind == "nil" then
+        return "N"
+    elseif type(v) == "string" then
+        return "s" .. #v .. ":" .. v
+    end
+
+    return nil
+end
+
+-- Keys sorted by their canonical spelling, so a table encodes the same way
+-- whatever order `pairs` visits it in.
+local function sortedKeys(t: any): {any}
+    local spelled: {string} = {}
+    local byName: {[string]: any} = {}
+    for k in pairs(t) do
+        local name = scalar(k) or tostring(k)
+        spelled[#spelled + 1] = name
+        byName[name] = k
+    end
+    table.sort(spelled)
+    local keys: {any} = {}
+    for i, name in ipairs(spelled) do
+        keys[i] = byName[name]
+    end
+
+    return keys
+end
+
+-- Appends the canonical encoding of `v` to `out`. Tables encode by content,
+-- skipping `skip` keys; a table met again on the current path is a cycle.
+local function encodeInto(out: {string}, v: any, skip: {[string]: boolean}?, open: {[any]: boolean}): nil
+    local s = scalar(v)
+    if s ~= nil then
+        out[#out + 1] = s
+        return
+    elseif type(v) ~= "table" then
+        error("cache: no canonical encoding for a " .. type(v), 0)
+    elseif open[v] then
+        error("cache: a cycle has no canonical encoding", 0)
+    end
+    open[v] = true
+    out[#out + 1] = "{"
+    for _, k in ipairs(sortedKeys(v)) do
+        if not (skip and skip[k]) then
+            encodeInto(out, k, nil, open)
+            out[#out + 1] = "="
+            encodeInto(out, v[k], skip, open)
+            out[#out + 1] = ";"
+        end
+    end
+    out[#out + 1] = "}"
+    open[v] = nil
+end
+
+--- The canonical encoding of a graph or a result: plain data spelled with
+--- sorted keys and exact float bits, so equal content is equal bytes.
+export function encode(v: any): string
+    local out: {string} = {}
+    encodeInto(out, v, nil, {})
+
+    return table.concat(out)
+end
+
+--- A cache retaining at most `limits.entries` entries and `limits.bytes`
+--- bytes.
+export function new(limits: any): any
+    assert(limits.entries >= 0 and limits.bytes >= 0, "cache bounds")
+    return {
+        limits = {entries = limits.entries, bytes = limits.bytes},
+        entries = {},
+        count = 0,
+        bytes = 0,
+        clock = 0,
+        identities = setmetatable({}, {__mode = "k"}),
+        identityCount = 0,
+        bodies = setmetatable({}, {__mode = "k"}),
+        stats = {hits = 0, misses = 0, stored = 0, evicted = 0, refused = 0}
+    }
+end
+
+-- The calls in a body to functions of the module, by function index.
+local function callees(m: Module, body: {any}): {integer}
+    local functionOf: {[integer]: any} = {}
+    for _, fn in ipairs(m.functions) do
+        functionOf[fn.var] = fn
+    end
+    local found: {[integer]: boolean} = {}
+    local seen: {[any]: boolean} = {}
+    local visit: any
+    visit = function(node: any): nil
+        if type(node) ~= "table" or seen[node] then
+            return
+        end
+        seen[node] = true
+        if node.kind == "var" and functionOf[node.var] then
+            found[functionOf[node.var].index] = true
+        end
+        for k, child in pairs(node) do
+            if not ANNOTATIONS[k] then
+                visit(child)
+            end
+        end
+    end
+    visit(body)
+    local out: {integer} = {}
+    for index in pairs(found) do
+        out[#out + 1] = index
+    end
+    table.sort(out)
+
+    return out
+end
+
+-- What a variable's checked type contributes to a body's identity: the
+-- native kind and whether it may be nil, which is what the rules read of it.
+local function typeShape(t: any): string
+    if t == nil then
+        return "?"
+    end
+    local tag = tostring(t.tag)
+    if tag == "union" then
+        local members: {string} = {}
+        for i, member in ipairs(t.members or {}) do
+            members[i] = typeShape(member)
+        end
+        table.sort(members)
+        return "u" .. (t.hasNil and "n" or "") .. "(" .. table.concat(members, ",") .. ")"
+    end
+
+    return tag
+end
+
+-- The identity of one function's own body: its construct tree, its
+-- parameters, the shapes of the variables it holds and its results.
+local function bodyIdentity(c: any, m: Module, fn: any): string
+    local memo = c.bodies[fn]
+    if memo ~= nil then
+        return memo
+    end
+    local shapes: {string} = {}
+    for n, v in ipairs(m.vars) do
+        if v.owner == fn.index then
+            shapes[#shapes + 1] = n .. ":" .. typeShape(v.type)
+        end
+    end
+    local rets: {string} = {}
+    for i, t in ipairs(fn.signature and fn.signature.rets or {}) do
+        rets[i] = typeShape(t)
+    end
+    local out: {string} = {fn.name, "(", table.concat(shapes, ","), ")", table.concat(rets, ","), ":"}
+    encodeInto(out, fn.params, nil, {})
+    encodeInto(out, fn.body, ANNOTATIONS, {})
+    memo = hash.digest(table.concat(out))
+    c.bodies[fn] = memo
+
+    return memo
+end
+
+-- The identity of every function `fn` can call, transitively: their body
+-- identities in function order.
+local function dependencyIdentity(c: any, m: Module, fn: any): string
+    local byIndex: {[integer]: any} = {}
+    for _, f in ipairs(m.functions) do
+        byIndex[f.index] = f
+    end
+    local reached: {[integer]: boolean} = {}
+    local pending: {integer} = callees(m, fn.body)
+    while #pending > 0 do
+        local index = table.remove(pending) as integer
+        if not reached[index] then
+            reached[index] = true
+            for _, next in ipairs(callees(m, byIndex[index].body)) do
+                pending[#pending + 1] = next
+            end
+        end
+    end
+    local order: {integer} = {}
+    for index in pairs(reached) do
+        order[#order + 1] = index
+    end
+    table.sort(order)
+    local parts: {string} = {}
+    for i, index in ipairs(order) do
+        parts[i] = index .. "=" .. bodyIdentity(c, m, byIndex[index])
+    end
+
+    return hash.digest(table.concat(parts, ";"))
+end
+
+-- A known argument as a key: kind and bits for a scalar, identity otherwise.
+local function knownKey(c: any, v: any): string
+    local s = scalar(v)
+    if s ~= nil then
+        return s
+    end
+    local id = c.identities[v]
+    if id == nil then
+        c.identityCount = c.identityCount + 1
+        id = c.identityCount
+        c.identities[v] = id
+    end
+
+    return "r" .. tostring(id)
+end
+
+--- The key of function `fn` of module `m` specialized on `known`
+--- (`{[index] = value}`) under profile `profile`. `options.module` names the
+--- module.
+export function key(c: any, m: Module, fn: any, known: {[integer]: any}?, profile: string, options: any?): string
+    local pattern: {string} = {}
+    for i = 1, #fn.params do
+        local v: any = nil
+        if known ~= nil then
+            v = known[i]
+        end
+        if v == nil then
+            pattern[i] = "?"
+        else
+            pattern[i] = knownKey(c, v)
+        end
+    end
+    local module = options and options.module or "?"
+
+    return table.concat(
+        {module, fn.name, profile, bodyIdentity(c, m, fn), dependencyIdentity(c, m, fn), table.concat(pattern, ",")},
+        "|"
+    )
+end
+
+--- The result stored under `k`, or nil.
+export function lookup(c: any, k: string): any
+    local entry = c.entries[k]
+    if entry == nil then
+        c.stats.misses = c.stats.misses + 1
+        return nil
+    end
+    c.clock = c.clock + 1
+    entry.used = c.clock
+    c.stats.hits = c.stats.hits + 1
+
+    return entry.value
+end
+
+-- Evicts the least recently used entry; ties cannot happen, since every
+-- store and hit advances the clock.
+local function evictOne(c: any): nil
+    local oldest: string? = nil
+    local at: integer = 0
+    for k, entry in pairs(c.entries) do
+        if oldest == nil or entry.used < at then
+            oldest, at = k, entry.used
+        end
+    end
+    local entry = c.entries[oldest]
+    c.entries[oldest] = nil
+    c.count = c.count - 1
+    c.bytes = c.bytes - entry.bytes
+    c.stats.evicted = c.stats.evicted + 1
+end
+
+--- Stores `value` under `k` as `bytes` bytes, evicting what the bounds need.
+--- Answers whether it is retained: an entry past the byte bound is not.
+export function store(c: any, k: string, value: any, bytes: integer): boolean
+    local limits = c.limits
+    if bytes > limits.bytes or limits.entries == 0 then
+        c.stats.refused = c.stats.refused + 1
+        return false
+    end
+    local old = c.entries[k]
+    if old ~= nil then
+        c.entries[k] = nil
+        c.count = c.count - 1
+        c.bytes = c.bytes - old.bytes
+    end
+    while c.count + 1 > limits.entries or c.bytes + bytes > limits.bytes do
+        evictOne(c)
+    end
+    c.clock = c.clock + 1
+    c.entries[k] = {value = value, bytes = bytes, used = c.clock}
+    c.count = c.count + 1
+    c.bytes = c.bytes + bytes
+    c.stats.stored = c.stats.stored + 1
+
+    return true
+end
+
+--- What the cache retains and has done: `entries`, `bytes`, and the counts
+--- of hits, misses, stores, evictions and refusals.
+export function stats(c: any): any
+    local s = c.stats
+    return {
+        entries = c.count,
+        bytes = c.bytes,
+        hits = s.hits,
+        misses = s.misses,
+        stored = s.stored,
+        evicted = s.evicted,
+        refused = s.refused
+    }
+end

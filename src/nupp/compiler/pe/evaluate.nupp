@@ -1,0 +1,1875 @@
+--[[
+The partial evaluator's scalar semantics: layer 2 of the design in
+specs/todo/compiler/partial-evaluation-compiler.md. One rule per core
+construct, written as an interpreter would be: a rule computes when its inputs
+are known and otherwise asks the builder to emit. Rules make no blocks and no
+block parameters; the builder owns those.
+
+A rule's inputs and results are bindings: a graph value id, a known value
+(`{known = true, value = v}`) or an optional scalar whose presence is not known
+(`{optional = true, present = p, some = v}`). Folding goes through `numeric`,
+the rules all-known interpretation folds with, so a known operation means the
+same in both; a call whose arguments are all known is interpreted outright.
+
+A variable the core form may leave nil is two builder variables: its value
+and its presence. Everything else is one. Branching on an unknown condition
+knows the condition in each arm, so a loop's nil test makes its counter
+present in the body.
+
+How far evaluation goes is `policy`'s to decide, within its budgets: whether a
+loop runs now, is unrolled or stays a loop, and whether a call is inlined or
+called. Specializations are kept in a `cache` when the caller passes one.
+
+Every point where the runtime's budget would charge (runtime contracts 5.2b),
+each call and each taken back edge, is a builder safepoint carrying the frames
+visible there, so a loop run now, an unrolled iteration and an inlined call
+keep their logical charge, poll and finalizer service where the original
+would have had them. The charges evaluation spends instead of the residual
+code are recorded on the safepoint where it spent them, each with its state.
+]]
+module nupp.compiler.pe.evaluate
+
+local builder = require("nupp.compiler.pe.builder")
+local cache = require("nupp.compiler.pe.cache")
+local graph = require("nupp.compiler.vm.graph")
+local interpret = require("nupp.compiler.pe.interpret")
+local numeric = require("nupp.compiler.pe.numeric")
+local policy = require("nupp.compiler.pe.policy")
+const {type Module} = require("nupp.compiler.pe.coreform")
+
+-- How a statement list stopped early in a loop run at evaluation time.
+const BREAK = 1
+const CONTINUE = 2
+
+-- Library tables whose members fold: `math.maxinteger` is a known integer.
+const LIBRARIES: {[string]: boolean} = {math = true}
+
+local ARITHMETIC: {[string]: string} = {["+"] = "IAdd", ["-"] = "ISub", ["*"] = "NativeIMul"}
+local FLOAT_ARITHMETIC: {[string]: string} = {["+"] = "FAdd", ["-"] = "FSub", ["*"] = "FMul", ["/"] = "FDiv"}
+local BITWISE: {[string]: string} = {["&"] = "IAnd", ["|"] = "IOr", ["~"] = "IXor", ["<<"] = "IShl", [">>"] = "IShrU"}
+local COMPARISON: {[string]: boolean} = {["=="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
+
+local function K(v: any): any
+    return {known = true, value = v}
+end
+
+local function isKnown(x: any): boolean
+    return type(x) == "table" and x.known == true
+end
+
+local function isOptional(x: any): boolean
+    return type(x) == "table" and x.optional == true
+end
+
+local function refuse(ev: any, node: any, what: string): any
+    local at = node and node.line and string.format(" at %d:%d", node.line, node.col) or ""
+    error("evaluate: unsupported " .. what .. at .. " in " .. ev.root.name, 0)
+end
+
+-- The native kind of a checked type, or nil when it has none. An optional
+-- scalar has its non-nil member's kind.
+local function typeKind(t: any): string?
+    if t == nil then
+        return nil
+    end
+    local tag = t.tag
+    if tag == "union" and t.hasNil and t.members then
+        local found: string? = nil
+        for _, member in ipairs(t.members) do
+            local k = typeKind(member)
+            if k ~= nil and k ~= "nil" then
+                if found ~= nil and found ~= k then
+                    return nil
+                end
+                found = k
+            end
+        end
+        return found
+    elseif tag == "int64" or tag == "integer" then
+        return "int64"
+    elseif tag == "float64" or tag == "float" then
+        return "float64"
+    elseif tag == "boolean" then
+        return "boolean"
+    elseif tag == "nil" then
+        return "nil"
+    end
+
+    return nil
+end
+
+local function nullableType(t: any): boolean
+    return t ~= nil and (t.tag == "nil" or t.tag == "union" and t.hasNil == true)
+end
+
+-- The kind a binding's value has.
+local function kindOf(ev: any, x: any): string
+    if isKnown(x) then
+        return numeric.kind(x.value)
+    elseif isOptional(x) then
+        return kindOf(ev, x.some)
+    end
+
+    return ev.g.exactTypes[x]
+end
+
+--- Facts about the module the rules read: which variables may be nil, and
+--- the variables each function's frame holds.
+local function survey(m: Module): any
+    local owned: {[integer]: {integer}} = {}
+    for n, v in ipairs(m.vars) do
+        if v.owner ~= nil then
+            local list = owned[v.owner]
+            if list == nil then
+                list = {}
+                owned[v.owner] = list
+            end
+            list[#list + 1] = n
+        end
+    end
+    local functionOf: {[integer]: any} = {}
+    for _, fn in ipairs(m.functions) do
+        functionOf[fn.var] = fn
+    end
+    local nullable: {[integer]: boolean} = {}
+    for n, v in ipairs(m.vars) do
+        if v.owner ~= nil and nullableType(v.type) then
+            nullable[n] = true
+        end
+    end
+    -- Whether an expression may produce nil, given what is known nullable.
+    local mayBeNil: any
+    mayBeNil = function(e: any): boolean
+        local kind = e.kind
+        if kind == "const" then
+            return e.value == nil
+        elseif kind == "var" then
+            return nullable[e.var] == true
+        elseif kind == "cond" then
+            return mayBeNil(e.yes) or mayBeNil(e.no)
+        elseif kind == "let" then
+            return mayBeNil(e.body)
+        elseif kind == "call" then
+            local callee = e.callee.kind == "var" and functionOf[e.callee.var]
+            local rets = callee and callee.signature and callee.signature.rets
+            return not (rets and rets[1] and not nullableType(rets[1]))
+        elseif kind == "prim" or kind == "index" or kind == "global" then
+            return true
+        end
+
+        return false
+    end
+    local changed = true
+
+    local function mark(n: integer): nil
+        if not nullable[n] then
+            nullable[n] = true
+            changed = true
+        end
+    end
+
+    local visit: any
+    visit = function(stats: {any}): nil
+        for _, s in ipairs(stats) do
+            local kind = s.kind
+            if kind == "bind" then
+                for i, n in ipairs(s.vars) do
+                    local value = s.values[i]
+                    if value == nil or mayBeNil(value) then
+                        mark(n)
+                    end
+                end
+            elseif kind == "set" then
+                if mayBeNil(s.value) then
+                    mark(s.var)
+                end
+            elseif kind == "if" then
+                visit(s.yes)
+                visit(s.no)
+            elseif kind == "loop" then
+                visit(s.body)
+                visit(s.step)
+            end
+        end
+    end
+    while changed do
+        changed = false
+        for _, fn in ipairs(m.functions) do
+            visit(fn.body)
+        end
+    end
+
+    return {owned = owned, functionOf = functionOf, nullable = nullable}
+end
+
+-- Variables: core variable `n` is builder variable `n`, and its presence,
+-- when it may be nil, builder variable `n + #vars`. A temporary is a pair of
+-- builder temporaries.
+local function varSlot(ev: any, n: integer): any
+    local slot = ev.slots[n]
+    if slot == nil then
+        local v = ev.m.vars[n]
+        slot = {value = n, presence = ev.facts.nullable[n] and n + ev.offset or nil, type = v.type, kind = nil}
+        ev.slots[n] = slot
+    end
+
+    return slot
+end
+
+local function tempSlot(ev: any, nullable: boolean, t: any): any
+    local b = ev.b
+    return {value = builder.temp(b), presence = nullable and builder.temp(b) or nil, type = t, kind = nil}
+end
+
+local SCALAR_KINDS: {[string]: boolean} = {int64 = true, float64 = true, boolean = true}
+
+-- The frames visible here, outermost first, as a stack map's layout: each
+-- frame's function and, for every core variable in scope, the builder
+-- variables of its value and presence. A value a nil write may leave unwritten
+-- is not read.
+local function frameLayout(ev: any): ({any}, {integer})
+    local frames: {any} = {}
+    local vars: {integer} = {}
+    for _, f in ipairs(ev.frames) do
+        local entry: any = {fn = f.fn.index, vars = {}}
+        for _, n in ipairs(f.scope) do
+            local slot = varSlot(ev, n)
+            local item: any = {}
+            if slot.presence ~= nil then
+                item.presence = slot.presence
+                vars[#vars + 1] = slot.presence
+            end
+            if SCALAR_KINDS[slot.kind or typeKind(slot.type) or "nil"] then
+                item.value = slot.value
+                vars[#vars + 1] = slot.value
+            end
+            entry.vars[n] = item
+        end
+        frames[#frames + 1] = entry
+    end
+
+    return frames, vars
+end
+
+-- A point where the runtime charges its budget: `kind` "call" or "backedge",
+-- `removed` when the residual code has no instruction there that would, and
+-- `charges` the charges evaluation spent there instead, each with the frames
+-- it saw past the visible ones. `callee`, for a residual call, is the frame
+-- the call makes: its function and the builder variables of its arguments.
+local function safepoint(ev: any, kind: string, removed: boolean, charges: {any}?, callee: any?): nil
+    if not builder.reachable(ev.b) then
+        return
+    end
+    local frames, vars = frameLayout(ev)
+    if callee ~= nil then
+        frames[#frames + 1] = callee.frame
+        for _, v in ipairs(callee.vars) do
+            vars[#vars + 1] = v
+        end
+    end
+    builder.safepoint(ev.b, {kind = kind, removed = removed, frames = frames, charges = charges}, vars)
+end
+
+-- Starts a frame's scope: the variables visible in it, in binding order.
+local function bindScope(ev: any, n: integer): nil
+    local scope = ev.frames[#ev.frames].scope
+    scope[#scope + 1] = n
+end
+
+-- What a known fact says a dynamic boolean is in the code being built.
+local function decided(ev: any, x: any): any
+    if type(x) == "number" then
+        local fact = ev.known[x]
+        if fact ~= nil then
+            return K(fact)
+        end
+    end
+
+    return x
+end
+
+local function write(ev: any, node: any, slot: any, x: any): nil
+    local b = ev.b
+    if isOptional(x) and slot.presence == nil and slot.type ~= nil and not nullableType(slot.type) then
+        -- The checker proved the variable never holds nil, whatever the
+        -- evaluator could not tell about the value.
+        x = x.some
+    end
+    if isKnown(x) and x.value == nil or isOptional(x) then
+        if slot.presence == nil then
+            refuse(ev, node, "nil in a variable that cannot hold it")
+        end
+        if isOptional(x) then
+            builder.write(b, slot.presence, x.present)
+            builder.write(b, slot.value, x.some)
+            slot.kind = slot.kind or kindOf(ev, x.some)
+            return
+        end
+        builder.write(b, slot.presence, K(false))
+        local kind = slot.kind or typeKind(slot.type)
+        if kind == "int64" then
+            builder.write(b, slot.value, K(0))
+        elseif kind == "float64" then
+            builder.write(b, slot.value, K(0.0))
+        elseif kind == "boolean" then
+            builder.write(b, slot.value, K(false))
+        end
+        return
+    end
+    if slot.presence ~= nil then
+        builder.write(b, slot.presence, K(true))
+    end
+    slot.kind = slot.kind or kindOf(ev, x)
+    builder.write(b, slot.value, x)
+end
+
+local function read(ev: any, slot: any): any
+    local b = ev.b
+    if slot.presence ~= nil then
+        local present = decided(ev, builder.read(b, slot.presence))
+        if isKnown(present) then
+            if not present.value then
+                return K(nil)
+            end
+            return builder.read(b, slot.value)
+        end
+        return {optional = true, present = present, some = builder.read(b, slot.value)}
+    end
+
+    return builder.read(b, slot.value)
+end
+
+-- Materialization: a known scalar as an instruction, made once per block.
+local function materialize(ev: any, x: any): integer
+    local v = x.value
+    local kind = numeric.kind(v)
+    local at = builder.block(ev.b) as integer
+    local cache = ev.constants[at]
+    if cache == nil then
+        cache = {}
+        ev.constants[at] = cache
+    end
+    local key = kind .. ":" .. (kind == "float64" and tostring(numeric.bits(v)) or tostring(v))
+    local id = cache[key]
+    if id ~= nil then
+        return id
+    end
+    local b = ev.b
+    if kind == "int64" then
+        id = builder.emit(b, "NativeConstant", {tostring(v)}, "int64")
+    elseif kind == "boolean" then
+        id = builder.emit(b, "NativeBoolean", {v}, "boolean")
+    elseif kind == "float64" then
+        local word = builder.emit(b, "NativeConstant", {string.format("0x%016x", numeric.bits(v))}, "uint64")
+        id = builder.emit(b, "NativeFloatFromBits", {word}, "float64")
+    else
+        error("evaluate: a " .. kind .. " value has no graph value in " .. ev.root.name, 0)
+    end
+    cache[key] = id
+
+    return id as integer
+end
+
+-- `x` as a graph value of `kind`, when it has that kind.
+local function lift(ev: any, node: any, x: any, kind: string?): integer
+    if isOptional(x) then
+        refuse(ev, node, "use of a value that may be nil")
+    end
+    if kind ~= nil and kindOf(ev, x) ~= kind then
+        refuse(ev, node, kindOf(ev, x) .. " where " .. kind .. " is wanted")
+    end
+    if isKnown(x) then
+        return materialize(ev, x)
+    end
+
+    return x as integer
+end
+
+local function emit(ev: any, op: any, args: {any}, kind: string?): any
+    return builder.emit(ev.b, op, args, kind)
+end
+
+-- `not c` for a boolean binding. Negating a negation answers the original.
+local function negate(ev: any, c: any): any
+    if isKnown(c) then
+        return K(not c.value)
+    end
+    local original = ev.negationOf[c]
+    if original ~= nil then
+        return original
+    end
+    local n = emit(ev, "NativeICmp", {c, materialize(ev, K(false)), "=="}, "boolean")
+    ev.negationOf[n] = c
+
+    return n
+end
+
+-- Whether a binding is true in Lua's sense: known, or a boolean graph value.
+local function truth(ev: any, node: any, x: any): any
+    x = decided(ev, x)
+    if isKnown(x) then
+        return K(numeric.truthy(x.value))
+    elseif isOptional(x) then
+        if kindOf(ev, x.some) == "boolean" then
+            refuse(ev, node, "test of an optional boolean")
+        end
+        return decided(ev, x.present)
+    elseif kindOf(ev, x) ~= "boolean" then
+        -- A number is never nil or false.
+        return K(true)
+    end
+
+    return x
+end
+
+-- Knowing a condition in the code a branch on it leads to: pushes the fact
+-- and answers how to forget it.
+local function assume(ev: any, c: any, value: boolean): integer
+    local undo = ev.undo
+    local mark = #undo
+
+    local function set(id: any, v: boolean): nil
+        undo[#undo + 1] = {id = id, was = ev.known[id]}
+        ev.known[id] = v
+    end
+
+    set(c, value)
+    local original = ev.negationOf[c]
+    if original ~= nil then
+        set(original, not value)
+    end
+
+    return mark
+end
+
+local function forget(ev: any, mark: integer): nil
+    local undo = ev.undo
+    while #undo > mark do
+        local entry = undo[#undo]
+        undo[#undo] = nil
+        ev.known[entry.id] = entry.was
+    end
+end
+
+local function toFloat(ev: any, node: any, x: any): any
+    if isKnown(x) then
+        -- Not `x + 0.0` for a float, which turns -0.0 into 0.0.
+        return math.type(x.value) == "float" and x or K(x.value + 0.0)
+    end
+    local kind = kindOf(ev, x)
+    if kind == "float64" then
+        return x
+    elseif kind ~= "int64" then
+        refuse(ev, node, "float conversion of " .. kind)
+    end
+
+    return emit(ev, "NativeIntToFloat", {x}, "float64")
+end
+
+local function fold(ev: any, node: any, f: any, ...: any): any
+    local ok, result = pcall(f, ...)
+    if not ok then
+        refuse(ev, node, "fold that raises (" .. tostring(result) .. ")")
+    end
+
+    return K(result)
+end
+
+-- `a op b` for a comparison.
+local function compare(ev: any, node: any, op: string, a: any, b: any): any
+    if isKnown(a) and isKnown(b) then
+        return fold(ev, node, numeric.binary, op, a.value, b.value)
+    end
+    if op == "==" and (isKnown(a) and a.value == nil or isKnown(b) and b.value == nil) then
+        local other = isKnown(a) and a.value == nil and b or a
+        if isOptional(other) then
+            return negate(ev, other.present)
+        end
+        return K(isKnown(other) and other.value == nil)
+    end
+    if isOptional(a) or isOptional(b) then
+        refuse(ev, node, "comparison of a value that may be nil")
+    end
+    local ka, kb = kindOf(ev, a), kindOf(ev, b)
+    if ka == kb and (ka == "int64" or ka == "boolean" and op == "==") then
+        return emit(ev, "NativeICmp", {lift(ev, node, a), lift(ev, node, b), op}, "boolean")
+    elseif ka == kb and ka == "float64" then
+        return emit(ev, "NativeFCmp", {lift(ev, node, a), lift(ev, node, b), op}, "boolean")
+    elseif ka == "int64" and kb == "float64" or ka == "float64" and kb == "int64" then
+        -- Exact mixed comparison: the known side decides an equivalent
+        -- comparison within the unknown side's kind.
+        local unknown, other, relation = a, b, op
+        if isKnown(a) then
+            unknown, other, relation = b, a, numeric.flipped[op]
+        elseif not isKnown(b) then
+            refuse(ev, node, "comparison of an unknown integer with an unknown float")
+        end
+        local constant: boolean = false
+        local answer: any = nil
+        local bound: any = nil
+        if kindOf(ev, unknown) == "int64" then
+            constant, answer, bound = numeric.integerAgainstFloat(relation, other.value)
+        else
+            constant, answer, bound = numeric.floatAgainstInteger(relation, other.value)
+        end
+        if constant then
+            return K(answer)
+        end
+        local cmp = kindOf(ev, unknown) == "int64" and "NativeICmp" or "NativeFCmp"
+        return emit(ev, cmp, {unknown, materialize(ev, K(bound)), answer}, "boolean")
+    elseif op == "==" and (ka == "boolean") ~= (kb == "boolean") then
+        return K(false)
+    end
+
+    return refuse(ev, node, "comparison of " .. ka .. " with " .. kb)
+end
+
+-- Floor division and modulo of two integers as Lua defines them: truncate,
+-- then step toward negative infinity when the remainder is nonzero and its
+-- sign differs from the divisor's, as `functiongraph` lowers them.
+local function floorDivision(ev: any, op: string, a: integer, b: integer): integer
+    local quotient = emit(ev, "NativeSDiv", {a, b}, "int64")
+    local remainder = emit(ev, "NativeSRem", {a, b}, "int64")
+    local zero = emit(ev, "NativeConstant", {"0"}, "int64")
+    local nonzero = emit(ev, "NativeICmp", {remainder, zero, "~="}, "boolean")
+    local signs = emit(ev, "IXor", {remainder, b}, "int64")
+    local differ = emit(ev, "NativeICmp", {signs, zero, "<"}, "boolean")
+    local exact: any = nil
+    local stepped: any = nil
+    if op == "//" then
+        local one = emit(ev, "NativeConstant", {"1"}, "int64")
+        exact, stepped = quotient, emit(ev, "ISub", {quotient, one}, "int64")
+    else
+        exact, stepped = remainder, emit(ev, "IAdd", {remainder, b}, "int64")
+    end
+    local adjusted = emit(ev, "NativeSelect", {differ, stepped, exact}, "int64")
+
+    return emit(ev, "NativeSelect", {nonzero, adjusted, exact}, "int64")
+end
+
+-- `a op b`.
+local function binary(ev: any, node: any, op: string, a: any, b: any): any
+    if COMPARISON[op] then
+        return compare(ev, node, op, a, b)
+    end
+    if isKnown(a) and isKnown(b) then
+        return fold(ev, node, numeric.binary, op, a.value, b.value)
+    end
+    local ka, kb = kindOf(ev, a), kindOf(ev, b)
+    if ka == "int64" and kb == "int64" then
+        if ARITHMETIC[op] or BITWISE[op] then
+            return emit(ev, ARITHMETIC[op] or BITWISE[op], {lift(ev, node, a), lift(ev, node, b)}, "int64")
+        elseif op == "//" or op == "%" then
+            return floorDivision(ev, op, lift(ev, node, a), lift(ev, node, b))
+        end
+    end
+    if FLOAT_ARITHMETIC[op] and (ka == "int64" or ka == "float64") and (kb == "int64" or kb == "float64") then
+        local x, y = toFloat(ev, node, a), toFloat(ev, node, b)
+        if isKnown(x) and isKnown(y) then
+            return fold(ev, node, numeric.binary, op, x.value, y.value)
+        end
+        return emit(ev, FLOAT_ARITHMETIC[op], {lift(ev, node, x), lift(ev, node, y)}, "float64")
+    end
+
+    return refuse(ev, node, "operator " .. op .. " on " .. tostring(ka) .. " and " .. tostring(kb))
+end
+
+-- The comparison that holds exactly when `op` does not, on integers and
+-- Booleans; on floats only `==` has one, since NaN fails `<` and `>=` alike.
+local INVERSE: {[string]: string} = {["=="] = "~=", ["<"] = ">=", ["<="] = ">", [">"] = "<=", [">="] = "<"}
+
+-- `not (a op b)`, which is how the core form spells `~=`: the inverse
+-- comparison where there is one, rather than a comparison and its negation.
+local function compareNot(ev: any, node: any, op: string, a: any, b: any): any
+    if not (isKnown(a) and isKnown(b)) and not isOptional(a) and not isOptional(b) then
+        local ka, kb = kindOf(ev, a), kindOf(ev, b)
+        if ka == kb and (ka == "int64" or ka == "boolean" and op == "==") then
+            return emit(ev, "NativeICmp", {lift(ev, node, a), lift(ev, node, b), INVERSE[op]}, "boolean")
+        elseif ka == kb and ka == "float64" and op == "==" then
+            return emit(ev, "NativeFCmp", {lift(ev, node, a), lift(ev, node, b), "~="}, "boolean")
+        end
+    end
+    if op == "=="
+        and (isKnown(b) and b.value == nil and isOptional(a) or isKnown(a) and a.value == nil and isOptional(b))
+    then
+        return isOptional(a) and a.present or b.present
+    end
+    local t = compare(ev, node, op, a, b)
+    if isKnown(t) then
+        return K(not t.value)
+    end
+
+    return negate(ev, t)
+end
+
+local function unary(ev: any, node: any, op: string, a: any): any
+    if op == "not" then
+        local t = truth(ev, node, a)
+        if isKnown(t) then
+            return K(not t.value)
+        end
+        return negate(ev, t)
+    end
+    if isKnown(a) then
+        return fold(ev, node, numeric.unary, op, a.value)
+    end
+    local kind = kindOf(ev, a)
+    if op == "-" and kind == "int64" then
+        return emit(ev, "ISub", {materialize(ev, K(0)), lift(ev, node, a)}, "int64")
+    elseif op == "-" and kind == "float64" then
+        -- Not `0.0 - a`, which loses the sign of a zero.
+        return emit(ev, "FNeg", {lift(ev, node, a)}, "float64")
+    elseif op == "~" and kind == "int64" then
+        return emit(ev, "INot", {lift(ev, node, a)}, "int64")
+    end
+
+    return refuse(ev, node, "operator " .. op .. " on " .. tostring(kind))
+end
+
+local eval: any
+local evalList: any
+local exec: any
+
+local function pack(...: any): any
+    return {n = select("#", ...), ...}
+end
+
+local function allKnown(values: any): boolean
+    for i = 1, values.n do
+        if not isKnown(values[i]) then
+            return false
+        end
+    end
+
+    return true
+end
+
+local function values(list: any): any
+    local out: any = {n = list.n}
+    for i = 1, list.n do
+        out[i] = list[i].value
+    end
+
+    return out
+end
+
+local function knownList(results: any): any
+    local out: any = {n = results.n}
+    for i = 1, results.n do
+        out[i] = K(results[i])
+    end
+
+    return out
+end
+
+local function signatureKinds(ev: any, node: any, fn: any, known: {[integer]: any}?): ({string}, string)
+    local kinds: {string} = {}
+    for i, n in ipairs(fn.params) do
+        local kind = typeKind(ev.m.vars[n].type)
+        if kind == nil or kind == "nil" or nullableType(ev.m.vars[n].type) then
+            refuse(ev, node, "parameter " .. i .. " of " .. fn.name .. " without a native kind")
+        end
+        if kind == "float64" and (known == nil or known[i] == nil) then
+            -- The native leaf ABI passes and returns no float.
+            refuse(ev, node, "float parameter " .. i .. " of " .. fn.name)
+        end
+        kinds[i] = kind as string
+    end
+    local rets = fn.signature and fn.signature.rets or {}
+    local result = "nil"
+    if #rets > 1 or rets[1] and nullableType(rets[1]) then
+        refuse(ev, node, "result of " .. fn.name .. " without a native kind")
+    elseif rets[1] then
+        result = typeKind(rets[1]) or refuse(ev, node, "result of " .. fn.name .. " without a native kind")
+    end
+    if result == "float64" then
+        refuse(ev, node, "float result of " .. fn.name)
+    end
+
+    return kinds, result
+end
+
+-- Whether a function's body branches: an `if`, a loop or a short-circuit.
+local function branches(fn: any): boolean
+    local found = false
+    local expression: any
+    local statements: any
+    expression = function(e: any): nil
+        if found or type(e) ~= "table" then
+            return
+        elseif e.kind == "cond" then
+            found = true
+            return
+        end
+        for _, field in ipairs({"operand", "lhs", "rhs", "value", "body", "callee", "object", "key"}) do
+            if type(e[field]) == "table" and e[field].kind then
+                expression(e[field])
+            end
+        end
+        for _, a in ipairs(e.args or {}) do
+            expression(a)
+        end
+    end
+    statements = function(stats: {any}): nil
+        for _, st in ipairs(stats) do
+            if st.kind == "if" or st.kind == "loop" then
+                found = true
+                return
+            end
+            expression(st.value)
+            for _, v in ipairs(st.values or {}) do
+                expression(v)
+            end
+        end
+    end
+    statements(fn.body)
+
+    return found
+end
+
+-- Whether a native leaf can call `fn`: scalar parameters and result.
+local function leafCallable(ev: any, fn: any): boolean
+    for _, n in ipairs(fn.params) do
+        local t = ev.m.vars[n].type
+        local kind = typeKind(t)
+        if kind == nil or kind == "nil" or kind == "float64" or nullableType(t) then
+            return false
+        end
+    end
+    local rets = fn.signature and fn.signature.rets or {}
+    if #rets > 1
+        or rets[1] and (nullableType(rets[1]) or typeKind(rets[1]) == nil or typeKind(rets[1]) == "float64")
+    then
+        return false
+    end
+
+    return true
+end
+
+-- A call to `fn`'s generic version, which the graph names by declaration.
+local function residual(ev: any, node: any, fn: any, args: any): any
+    local kinds, result = signatureKinds(ev, node, fn)
+    local operands: {
+        any
+    } = {
+        {
+            moduleName = ev.options.module,
+            name = fn.name,
+            params = kinds,
+            result = result,
+            abi = "leaf",
+            source = {path = ev.options.path, module = ev.options.module, name = fn.name}
+        }
+    }
+    local frame: any = {fn = fn.index, vars = {}}
+    local held: {integer} = {}
+    for i, kind in ipairs(kinds) do
+        operands[i + 1] = lift(ev, node, args[i], kind)
+        local t = builder.temp(ev.b)
+        builder.write(ev.b, t, operands[i + 1])
+        frame.vars[fn.params[i]] = {value = t}
+        held[#held + 1] = t
+    end
+    safepoint(ev, "call", false, nil, {frame = frame, vars = held})
+    ev.calls[fn.name] = true
+    local value = emit(ev, "NativeLeafCall", operands, result ~= "nil" and result or nil)
+    if result == "nil" then
+        return pack()
+    end
+
+    return pack(value)
+end
+
+-- How many values `fn` returns at most, read from its return statements.
+local function resultCount(fn: any): integer
+    local most: integer = 0
+    local visit: any
+    visit = function(stats: {any}): nil
+        for _, s in ipairs(stats) do
+            if s.kind == "return" then
+                if #s.values > most then
+                    most = #s.values
+                end
+            elseif s.kind == "if" then
+                visit(s.yes)
+                visit(s.no)
+            elseif s.kind == "loop" then
+                visit(s.body)
+                visit(s.step)
+            end
+        end
+    end
+    visit(fn.body)
+
+    return most
+end
+
+-- The call evaluated in place: the callee's body in an inlined frame, its
+-- returns meeting where the call continues.
+local decide: any
+
+-- With `decision`, the call is a branch's test: each return goes to its
+-- label for the truth of what it returns, and the call answers nothing.
+local function inline(ev: any, node: any, fn: any, args: any, decision: any?): any
+    local b = ev.b
+    local rets = fn.signature and fn.signature.rets or {}
+    local results: {any} = {}
+    if decision == nil then
+        for i = 1, resultCount(fn) do
+            local t = rets[i]
+            results[i] = tempSlot(ev, t == nil or nullableType(t), t)
+        end
+    end
+    local frame = {fn = fn, exit = builder.label(b), results = results, loops = {}, decision = decision, scope = {}}
+    builder.enterFrame(b, {name = fn.name, index = fn.index})
+    for i, n in ipairs(fn.params) do
+        write(ev, node, varSlot(ev, n), args[i] or K(nil))
+    end
+    ev.inlining[fn.index] = (ev.inlining[fn.index] or 0) + 1
+    ev.frames[#ev.frames + 1] = frame
+    for _, n in ipairs(fn.params) do
+        bindScope(ev, n)
+    end
+    -- The call still charges where it would have (Decision 6).
+    safepoint(ev, "call", true)
+    exec(ev, fn.body)
+    if decision ~= nil and builder.reachable(b) then
+        builder.jump(b, decision.no)
+    elseif builder.reachable(b) then
+        for _, slot in ipairs(results) do
+            write(ev, node, slot, K(nil))
+        end
+        builder.jump(b, frame.exit)
+    end
+    ev.frames[#ev.frames] = nil
+    ev.inlining[fn.index] = ev.inlining[fn.index] - 1
+    builder.place(b, frame.exit)
+    builder.leaveFrame(b)
+    if decision ~= nil then
+        return nil
+    elseif not builder.reachable(b) then
+        return pack()
+    end
+    local out: any = {n = #results}
+    for i, slot in ipairs(results) do
+        out[i] = read(ev, slot)
+    end
+
+    return out
+end
+
+-- The frames all-known interpretation is running, each with every variable
+-- it has written, as a safepoint's charge records them.
+local function interpretedFrames(stack: {any}): {any}
+    local out: {any} = {}
+    for i, f in ipairs(stack) do
+        local vars: any = {}
+        for n, v in pairs(f.values) do
+            -- A function or table the frame holds is not visible state a
+            -- scalar graph keeps.
+            if numeric.kind(v) ~= "host" then
+                vars[n] = {known = true, v = v}
+            end
+        end
+        out[i] = {fn = f.fn.index, vars = vars}
+    end
+
+    return out
+end
+
+-- Interprets `fn` on known `args` within the work budget, recording in
+-- `charges` each charge the interpretation spends with the frames it held.
+-- Answers true and the results, or false when the budget ran out first.
+local function interpretWithin(ev: any, fn: any, args: any, charges: {any}): (boolean, any)
+    local state = ev.state
+    local depth = #ev.frames
+    state.stack = {}
+    state.charge = function(kind: string, node: any): nil
+        policy.enter(ev.spend, depth + #state.stack, node)
+        if not policy.spend(ev.spend, 1, node) then
+            error(policy.EXHAUSTED, 0)
+        end
+        charges[#charges + 1] = {kind = kind, frames = interpretedFrames(state.stack)}
+    end
+    local ok, results = pcall(interpret.apply, state, fn, args)
+    state.charge = nil
+    state.stack = {}
+    if ok then
+        return true, results
+    elseif policy.exhausted(results) then
+        return false, nil
+    elseif policy.diagnostic(results) then
+        error(results, 0)
+    end
+
+    return refuse(ev, fn, "call that raises (" .. tostring(results) .. ")")
+end
+
+local function bodySize(ev: any, fn: any): integer
+    local n = ev.sizes[fn]
+    if n == nil then
+        n = policy.size(fn.body)
+        ev.sizes[fn] = n
+    end
+
+    return n
+end
+
+-- A call's results, or nil when `decision` is given and the call was
+-- inlined as a branch's test.
+local function call(ev: any, e: any, decision: any?): any
+    local callee = eval(ev, e.callee)
+    local args = evalList(ev, e.args)
+    if not isKnown(callee) then
+        return refuse(ev, e, "call of an unknown function")
+    end
+    local f = callee.value
+    local fn = ev.functions[f]
+    if fn == nil then
+        if type(f) == "function" and allKnown(args) then
+            local results = pack(pcall(f, table.unpack(values(args), 1, args.n)))
+            if not results[1] then
+                refuse(ev, e, "call that raises (" .. tostring(results[2]) .. ")")
+            end
+            table.remove(results, 1)
+            results.n = results.n - 1
+            return knownList(results)
+        end
+        return refuse(ev, e, "call of a library function on unknown arguments")
+    end
+    builder.position(ev.b, e.line or 0, e.col or 0)
+    if allKnown(args) and policy.working(ev.spend) then
+        -- Every input known: the call is interpreted, within the work
+        -- budget; past it the call is evaluated as if its arguments were not.
+        local charges: {any} = {}
+        local ok, results = interpretWithin(ev, fn, values(args), charges)
+        if ok then
+            safepoint(ev, "call", true, charges)
+            return knownList(results)
+        end
+    end
+    builder.position(ev.b, e.line or 0, e.col or 0)
+    policy.emitted(ev.spend, builder.emitted(ev.b))
+    local how = policy.call(ev.spend, {
+        open = (ev.inlining[fn.index] or 0) > 0,
+        callable = leafCallable(ev, fn),
+        branches = branches(fn),
+        test = decision ~= nil and resultCount(fn) <= 1,
+        size = bodySize(ev, fn),
+        depth = #ev.frames - 1
+    })
+    if how == "call" then
+        return residual(ev, e, fn, args)
+    end
+    if decision ~= nil and resultCount(fn) > 1 then
+        decision = nil
+    end
+
+    return inline(ev, e, fn, args, decision)
+end
+
+-- The first value and limit of a numeric loop, the first nil when it runs no
+-- iteration, as `numeric.fornumprep` computes them. Where that is not known
+-- the limit is answered as it would be when the loop runs: the core form
+-- reads it only where the first value is present.
+local function fornumprep(ev: any, e: any, start: any, stop: any, step: any): any
+    if not isKnown(step) or numeric.kind(step.value) == "host" then
+        return refuse(ev, e, "numeric for with an unknown step")
+    elseif step.value == 0 then
+        return refuse(ev, e, "numeric for with a zero step")
+    end
+    local by = step.value
+    local up = by > 0
+    if kindOf(ev, start) == "int64" and math.type(by) == "integer" then
+        local limit = stop
+        if kindOf(ev, stop) == "float64" then
+            if not isKnown(stop) then
+                return refuse(ev, e, "numeric for with an unknown float limit")
+            end
+            -- The clip `numeric.fornumprep` applies, from a first value it
+            -- does not depend on.
+            local _, clipped = numeric.fornumprep(up and math.mininteger or math.maxinteger, stop.value, by)
+            if clipped == nil then
+                return pack(K(nil), K(nil))
+            end
+            limit = K(clipped)
+        elseif kindOf(ev, stop) ~= "int64" then
+            return refuse(ev, e, "numeric for limit of kind " .. kindOf(ev, stop))
+        end
+        local present = compare(ev, e, up and "<=" or ">=", start, limit)
+        return pack({optional = true, present = present, some = start}, limit)
+    end
+    local first, limit = toFloat(ev, e, start), toFloat(ev, e, stop)
+    local present = compare(ev, e, up and "<=" or ">=", first, limit)
+
+    return pack({optional = true, present = present, some = first}, limit)
+end
+
+-- The next value of a numeric loop, or nil past its limit, as
+-- `numeric.fornumnext` computes it.
+local function fornumnext(ev: any, e: any, i: any, limit: any, step: any): any
+    if not isKnown(step) then
+        return refuse(ev, e, "numeric for with an unknown step")
+    end
+    local by = step.value
+    local up = by > 0
+    local after = binary(ev, e, "+", i, step)
+    if kindOf(ev, i) == "int64" then
+        -- The distance left, compared unsigned, so the counter stops before
+        -- it wraps.
+        local distance = up and binary(ev, e, "-", limit, i) or binary(ev, e, "-", i, limit)
+        local present: any
+        if isKnown(distance) then
+            present = K(not numeric.unsignedBelow(distance.value, up and by or -by))
+        else
+            local word = emit(ev, "NativeWordCast", {distance}, "uint64")
+            local least = emit(ev, "NativeConstant", {tostring(up and by or -by)}, "uint64")
+            present = emit(ev, "NativeICmp", {word, least, ">="}, "boolean")
+        end
+        return pack({optional = true, present = present, some = after})
+    end
+
+    return pack({optional = true, present = compare(ev, e, up and "<=" or ">=", after, limit), some = after})
+end
+
+-- An optional whose presence is known is what that says it is.
+local function settle(x: any): any
+    if isOptional(x) and isKnown(x.present) then
+        return x.present.value and x.some or K(nil)
+    end
+
+    return x
+end
+
+local function prim(ev: any, e: any): any
+    local args = evalList(ev, e.args)
+    if allKnown(args) then
+        local rule: any = e.op == "fornumprep" and numeric.fornumprep or numeric.fornumnext
+        local ok, a, b = pcall(rule, args[1].value, args[2].value, args[3].value)
+        if not ok then
+            refuse(ev, e, "fold that raises (" .. tostring(a) .. ")")
+        end
+        return e.op == "fornumprep" and pack(K(a), K(b)) or pack(K(a))
+    end
+    local results = e.op == "fornumprep" and fornumprep(ev, e, args[1], args[2], args[3])
+        or fornumnext(ev, e, args[1], args[2], args[3])
+    for i = 1, results.n do
+        results[i] = settle(results[i])
+    end
+
+    return results
+end
+
+-- A module binding: a function, read as the interpreter's host function.
+local function moduleBinding(ev: any, e: any): any
+    local value = ev.state.globals[e.var]
+    if value == nil then
+        refuse(ev, e, "module binding " .. ev.m.vars[e.var].name)
+    end
+
+    return K(value)
+end
+
+-- `cond(test, yes, no)`. An arm that is only a variable or a constant is
+-- written before the branch, so it needs no block of its own.
+local function cond(ev: any, e: any): any
+    local test = truth(ev, e, eval(ev, e.test))
+    if isKnown(test) then
+        return eval(ev, test.value and e.yes or e.no)
+    end
+    local b = ev.b
+    local join = tempSlot(ev, true, e.type)
+    -- The arm that is the test itself goes first, so a short-circuit's
+    -- deciding edge goes straight to the join.
+    local early = 0
+
+    local function simple(x: any): boolean
+        return x.kind == "var" or x.kind == "const"
+    end
+
+    local function isTest(x: any): boolean
+        return x.kind == "var" and e.test.kind == "var" and x.var == e.test.var
+    end
+
+    if simple(e.yes) and (isTest(e.yes) or not simple(e.no)) then
+        early = 1
+    elseif simple(e.no) then
+        early = 2
+    end
+    if early ~= 0 then
+        write(ev, e, join, eval(ev, early == 1 and e.yes or e.no))
+    end
+    local sel = builder.select(b, test)
+    for which = 1, 2 do
+        if which ~= early then
+            builder.arm(b, sel, which)
+            local mark = assume(ev, test, which == 1)
+            write(ev, e, join, eval(ev, which == 1 and e.yes or e.no))
+            forget(ev, mark)
+        end
+    end
+    builder.join(b, sel)
+
+    return read(ev, join)
+end
+
+local function frame(ev: any): any
+    return ev.frames[#ev.frames]
+end
+
+eval = function(ev: any, e: any): any
+    local kind = e.kind
+    if kind == "const" then
+        return K(e.value)
+    elseif kind == "var" then
+        if ev.m.vars[e.var].owner == nil then
+            return moduleBinding(ev, e)
+        end
+        return read(ev, varSlot(ev, e.var))
+    elseif kind == "global" then
+        if not LIBRARIES[e.name] then
+            refuse(ev, e, "global " .. e.name)
+        end
+        return K(_G[e.name])
+    elseif kind == "unop" then
+        local operand = e.operand
+        if e.op == "not" and operand.kind == "binop" and COMPARISON[operand.op] then
+            local a = eval(ev, operand.lhs)
+            return compareNot(ev, e, operand.op, a, eval(ev, operand.rhs))
+        end
+        return unary(ev, e, e.op, eval(ev, operand))
+    elseif kind == "binop" then
+        local a = eval(ev, e.lhs)
+        return binary(ev, e, e.op, a, eval(ev, e.rhs))
+    elseif kind == "cond" then
+        return cond(ev, e)
+    elseif kind == "let" then
+        write(ev, e, varSlot(ev, e.var), eval(ev, e.value))
+        return eval(ev, e.body)
+    elseif kind == "call" then
+        local results = call(ev, e)
+        return results.n > 0 and results[1] or K(nil)
+    elseif kind == "prim" then
+        return prim(ev, e)[1]
+    elseif kind == "index" then
+        local object = eval(ev, e.object)
+        local key = eval(ev, e.key)
+        if isKnown(object) and isKnown(key) and type(object.value) == "table" then
+            return K(object.value[key.value])
+        end
+        return refuse(ev, e, "index of an unknown value")
+    end
+
+    return refuse(ev, e, "expression " .. tostring(kind))
+end
+
+-- Values of an expression list, the last call or primitive supplying all of
+-- its results.
+evalList = function(ev: any, exprs: {any}): any
+    local out: any = {n = #exprs}
+    for i, e in ipairs(exprs) do
+        if i == #exprs and (e.kind == "call" and not e.single or e.kind == "prim") then
+            local rest = e.kind == "call" and call(ev, e) or prim(ev, e)
+            for j = 1, rest.n do
+                out[i + j - 1] = rest[j]
+            end
+            out.n = i - 1 + rest.n
+        else
+            out[i] = eval(ev, e)
+        end
+    end
+
+    return out
+end
+
+-- What a loop reads and binds, for deciding whether it runs at evaluation
+-- time, and the variables it may write, for the builder's loop.
+local function loopFacts(ev: any, s: any): any
+    local cached = ev.loopFacts[s]
+    if cached ~= nil then
+        return cached
+    end
+    local reads: {[integer]: boolean} = {}
+    local binds: {[integer]: boolean} = {}
+    local writes: {[integer]: boolean} = {}
+    local callees: {[any]: boolean} = {}
+    local unknownCallee = false
+    local expression: any
+    local statements: any
+    expression = function(e: any): nil
+        local kind = e.kind
+        if kind == "var" then
+            reads[e.var] = true
+        elseif kind == "unop" then
+            expression(e.operand)
+        elseif kind == "binop" then
+            expression(e.lhs)
+            expression(e.rhs)
+        elseif kind == "cond" then
+            expression(e.test)
+            expression(e.yes)
+            expression(e.no)
+        elseif kind == "let" then
+            binds[e.var], writes[e.var] = true, true
+            expression(e.value)
+            expression(e.body)
+        elseif kind == "call" or kind == "prim" then
+            if kind == "call" then
+                local fn = e.callee.kind == "var" and ev.facts.functionOf[e.callee.var]
+                if fn then
+                    callees[fn] = true
+                else
+                    unknownCallee = true
+                end
+                expression(e.callee)
+            end
+            for _, a in ipairs(e.args) do
+                expression(a)
+            end
+        elseif kind == "index" then
+            expression(e.object)
+            expression(e.key)
+        end
+    end
+    statements = function(stats: {any}): nil
+        for _, st in ipairs(stats) do
+            local kind = st.kind
+            if kind == "bind" then
+                for _, n in ipairs(st.vars) do
+                    binds[n], writes[n] = true, true
+                end
+                for _, v in ipairs(st.values) do
+                    expression(v)
+                end
+            elseif kind == "set" then
+                writes[st.var] = true
+                expression(st.value)
+            elseif kind == "store" then
+                expression(st.object)
+                expression(st.key)
+                expression(st.value)
+            elseif kind == "eval" then
+                expression(st.value)
+            elseif kind == "if" then
+                expression(st.test)
+                statements(st.yes)
+                statements(st.no)
+            elseif kind == "loop" then
+                statements(st.body)
+                statements(st.step)
+            elseif kind == "return" then
+                for _, v in ipairs(st.values) do
+                    expression(v)
+                end
+            end
+        end
+    end
+    statements(s.body)
+    statements(s.step)
+    local outside: {integer} = {}
+    for n in pairs(reads) do
+        if not binds[n] and ev.m.vars[n].owner ~= nil then
+            outside[#outside + 1] = n
+        end
+    end
+    table.sort(outside)
+    cached = {outside = outside, writes = writes, callees = callees, unknownCallee = unknownCallee}
+    ev.loopFacts[s] = cached
+
+    return cached
+end
+
+-- The facts of a function's whole body.
+local function bodyFacts(ev: any, fn: any): any
+    local key = ev.bodies[fn]
+    if key == nil then
+        key = {body = fn.body, step = {}}
+        ev.bodies[fn] = key
+    end
+
+    return loopFacts(ev, key)
+end
+
+-- The builder variables a loop may write: what it binds and sets, the
+-- frames of every function a call in it may inline, and the results of the
+-- frame it is in.
+local function loopWrites(ev: any, s: any): any
+    local facts = loopFacts(ev, s)
+    local out: {[integer]: boolean} = {}
+
+    local function add(n: integer): nil
+        local slot = varSlot(ev, n)
+        out[slot.value] = true
+        if slot.presence ~= nil then
+            out[slot.presence] = true
+        end
+    end
+
+    for n in pairs(facts.writes) do
+        add(n)
+    end
+    local open: {[integer]: boolean} = {}
+    for _, f in ipairs(ev.frames) do
+        open[f.fn.index] = true
+    end
+    -- Every function a call may reach, through the calls in its body; all
+    -- of them but the open frames when a callee is not known.
+    local reached: {any} = {}
+    local everything = facts.unknownCallee
+    local seen: {[integer]: boolean} = {}
+    local pending: {any} = {}
+    for fn in pairs(facts.callees) do
+        pending[#pending + 1] = fn
+    end
+    while #pending > 0 and not everything do
+        local fn = table.remove(pending)
+        if not seen[fn.index] and not open[fn.index] then
+            seen[fn.index] = true
+            reached[#reached + 1] = fn
+            local inner = bodyFacts(ev, fn)
+            everything = inner.unknownCallee
+            for callee in pairs(inner.callees) do
+                pending[#pending + 1] = callee
+            end
+        end
+    end
+    if everything then
+        reached = {}
+        for _, fn in ipairs(ev.m.functions) do
+            if not open[fn.index] then
+                reached[#reached + 1] = fn
+            end
+        end
+    end
+    for _, fn in ipairs(reached) do
+        for _, n in ipairs(ev.facts.owned[fn.index] or {}) do
+            add(n)
+        end
+    end
+    for _, slot in ipairs(frame(ev).results or {}) do
+        out[slot.value] = true
+        if slot.presence ~= nil then
+            out[slot.presence] = true
+        end
+    end
+
+    return out
+end
+
+-- Whether every variable a loop reads from outside it is known, so the loop
+-- computes entirely at evaluation time.
+local function static(ev: any, s: any): boolean
+    for _, n in ipairs(loopFacts(ev, s).outside) do
+        local x = read(ev, varSlot(ev, n))
+        if not isKnown(x) then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- The loop's leading `if c then else break end` (or `if c then break end`),
+-- which is its test: the condition to stay in the loop, or nil.
+local function leadingTest(ev: any, s: any): any
+    local first = s.body[1]
+    if first == nil or first.kind ~= "if" then
+        return nil
+    end
+    local leaves = function(stats: {any}): boolean
+        return #stats == 1 and stats[1].kind == "break"
+    end
+    if #first.yes == 0 and leaves(first.no) then
+        return {stay = true, node = first}
+    elseif #first.no == 0 and leaves(first.yes) then
+        return {stay = false, node = first}
+    end
+
+    return nil
+end
+
+-- Runs a loop whose every input is known at evaluation time, each taken back
+-- edge spending work and leaving its safepoint. Answers whether it finished;
+-- where the budget runs out first the rest of it is left a loop.
+local function runStatic(ev: any, s: any): boolean
+    local loops = frame(ev).loops
+    loops[#loops + 1] = {static = true}
+    local finished = false
+    while true do
+        exec(ev, s.body)
+        if ev.signal == BREAK or not builder.reachable(ev.b) then
+            finished = true
+            break
+        end
+        ev.signal = nil
+        exec(ev, s.step)
+        if ev.signal == BREAK or not builder.reachable(ev.b) then
+            finished = true
+            break
+        end
+        ev.signal = nil
+        safepoint(ev, "backedge", true)
+        if not policy.spend(ev.spend, 1, s) then
+            break
+        end
+    end
+    ev.signal = nil
+    loops[#loops] = nil
+
+    return finished
+end
+
+-- Whether a loop test computes now: only variables, constants and operators,
+-- every variable known.
+local function decidedNow(ev: any, e: any): boolean
+    local kind = e.kind
+    if kind == "const" then
+        return true
+    elseif kind == "var" then
+        return ev.m.vars[e.var].owner ~= nil and isKnown(read(ev, varSlot(ev, e.var)))
+    elseif kind == "unop" then
+        return decidedNow(ev, e.operand)
+    elseif kind == "binop" then
+        return decidedNow(ev, e.lhs) and decidedNow(ev, e.rhs)
+    end
+
+    return false
+end
+
+-- Unrolls a loop whose test computes now and whose body emits code, an
+-- iteration at a time while the policy allows. Each unrolled back edge keeps
+-- its safepoint. A `break` or `continue` an unknown condition takes goes to
+-- the loop's exit or the iteration's end, so nothing is rolled back. Answers
+-- whether the loop finished, and the label its exits meet at.
+local function unroll(ev: any, s: any): (boolean, any)
+    local b = ev.b
+    local leading = leadingTest(ev, s)
+    local exit = builder.label(b)
+    if leading == nil or ev.spend.profile.unroll == 0 then
+        return false, exit
+    end
+    local loops = frame(ev).loops
+    local top: any = {unrolled = true, exit = exit, next = nil}
+    loops[#loops + 1] = top
+    local finished = false
+    local iterations: integer = 0
+    local first: integer = builder.emitted(b)
+    while true do
+        policy.emitted(ev.spend, builder.emitted(b))
+        if not decidedNow(ev, leading.node.test)
+            or not policy.unroll(ev.spend, iterations, builder.emitted(b) - first)
+        then
+            break
+        end
+        local c = truth(ev, leading.node, eval(ev, leading.node.test))
+        if c.value ~= leading.stay then
+            finished = true
+            break
+        end
+        top.next = builder.label(b)
+        local mark = #ev.undo
+        exec(ev, s.body, 2)
+        builder.jump(b, top.next)
+        builder.place(b, top.next)
+        forget(ev, mark)
+        if builder.reachable(b) then
+            exec(ev, s.step)
+        end
+        if not builder.reachable(b) then
+            finished = true
+            break
+        end
+        safepoint(ev, "backedge", true)
+        iterations = iterations + 1
+    end
+    loops[#loops] = nil
+
+    return finished, exit
+end
+
+local function loop(ev: any, s: any): nil
+    local b = ev.b
+    if policy.working(ev.spend) and static(ev, s) and runStatic(ev, s) then
+        return
+    end
+    local unrolled, exit = unroll(ev, s)
+    if unrolled then
+        builder.jump(b, exit)
+        builder.place(b, exit)
+        return
+    end
+    local lp = builder.loop(b, loopWrites(ev, s))
+    local loops = frame(ev).loops
+    loops[#loops + 1] = {lp = lp}
+    local mark = #ev.undo
+    local start = 1
+    local leading = leadingTest(ev, s)
+    if leading ~= nil then
+        start = 2
+        builder.position(b, leading.node.line or 0, leading.node.col or 0)
+        local test = leading.node.test
+        if not leading.stay then
+            test = {kind = "unop", op = "not", operand = test, line = test.line, col = test.col}
+        end
+        local c = truth(ev, leading.node, eval(ev, test))
+        if isKnown(c) then
+            if not c.value then
+                builder.breakLoop(b, lp)
+            end
+        else
+            builder.test(b, lp, c)
+            assume(ev, c, true)
+        end
+    end
+    exec(ev, s.body, start)
+    if lp.continuing ~= 0 or builder.reachable(b) then
+        builder.continuing(b, lp)
+        exec(ev, s.step)
+    end
+    safepoint(ev, "backedge", false)
+    forget(ev, mark)
+    builder.endLoop(b, lp)
+    loops[#loops] = nil
+    builder.jump(b, exit)
+    builder.place(b, exit)
+end
+
+local function returnFrom(ev: any, s: any): nil
+    local b = ev.b
+    local f = frame(ev)
+    if f.decision ~= nil then
+        decide(ev, s.values[1] or {kind = "const", value = nil}, f.decision.yes, f.decision.no)
+        return
+    end
+    local results = evalList(ev, s.values)
+    if f.exit == nil then
+        if ev.result == "nil" then
+            builder.ret(b, nil)
+        else
+            builder.ret(b, lift(ev, s, settle(results[1] or K(nil)), ev.result))
+        end
+        return
+    end
+    for i, slot in ipairs(f.results) do
+        write(ev, s, slot, results[i] or K(nil))
+    end
+    builder.jump(b, f.exit)
+end
+
+-- Branch on a test that reaches its truth through control flow, a
+-- short-circuit or an inlined call: each path that decides it goes to the
+-- label for its answer, so no join materializes the Boolean.
+decide = function(ev: any, e: any, yes: any, no: any): nil
+    local b = ev.b
+    local kind = e.kind
+    if kind == "unop"
+        and e.op == "not"
+        and (e.operand.kind == "cond" or e.operand.kind == "let" or e.operand.kind == "call")
+    then
+        decide(ev, e.operand, no, yes)
+        return
+    elseif kind == "let" then
+        write(ev, e, varSlot(ev, e.var), eval(ev, e.value))
+        decide(ev, e.body, yes, no)
+        return
+    elseif kind == "cond" then
+        local test = truth(ev, e, eval(ev, e.test))
+        if isKnown(test) then
+            decide(ev, test.value and e.yes or e.no, yes, no)
+            return
+        end
+        local sel = builder.select(b, test)
+        for which = 1, 2 do
+            builder.arm(b, sel, which)
+            local mark = assume(ev, test, which == 1)
+            decide(ev, which == 1 and e.yes or e.no, yes, no)
+            forget(ev, mark)
+        end
+        builder.join(b, sel)
+        return
+    end
+    local value: any = nil
+    if kind == "call" then
+        local results = call(ev, e, {yes = yes, no = no})
+        if results == nil then
+            return
+        end
+        value = results.n > 0 and results[1] or K(nil)
+    else
+        value = eval(ev, e)
+    end
+    local test = truth(ev, e, value)
+    if isKnown(test) then
+        builder.jump(b, test.value and yes or no)
+        return
+    end
+    local sel = builder.select(b, test)
+    builder.arm(b, sel, 1)
+    builder.jump(b, yes)
+    builder.arm(b, sel, 2)
+    builder.jump(b, no)
+    builder.join(b, sel)
+end
+
+-- Whether a test is decided through control flow rather than as a value.
+local function flowTest(e: any): boolean
+    if e.kind == "unop" and e.op == "not" then
+        e = e.operand
+    end
+
+    return e.kind == "cond" or e.kind == "let" or e.kind == "call"
+end
+
+local function conditional(ev: any, s: any): nil
+    local b = ev.b
+    if flowTest(s.test) then
+        local yes, no, after = builder.label(b), builder.label(b), builder.label(b)
+        decide(ev, s.test, yes, no)
+        for which = 1, 2 do
+            builder.place(b, which == 1 and yes or no)
+            if builder.reachable(b) then
+                exec(ev, which == 1 and s.yes or s.no)
+                builder.jump(b, after)
+            end
+        end
+        builder.place(b, after)
+        return
+    end
+    local test = truth(ev, s, eval(ev, s.test))
+    if isKnown(test) then
+        exec(ev, test.value and s.yes or s.no)
+        return
+    end
+    local loops = frame(ev).loops
+    assert(#loops == 0 or not loops[#loops].static, "an unknown test where every input is known")
+    local sel = builder.select(b, test)
+    local continues: {boolean} = {true, true}
+    for which = 1, 2 do
+        local arm = which == 1 and s.yes or s.no
+        if #arm > 0 then
+            builder.arm(b, sel, which)
+            local mark = assume(ev, test, which == 1)
+            exec(ev, arm)
+            continues[which] = builder.reachable(b)
+            forget(ev, mark)
+        end
+    end
+    builder.join(b, sel)
+    -- Past an `if` one arm of which always leaves, as a loop's nil test does,
+    -- the condition is what the other arm knew. The enclosing arm or loop
+    -- forgets it with its own facts.
+    if continues[1] ~= continues[2] then
+        assume(ev, test, continues[1])
+    end
+end
+
+local function leave(ev: any, s: any, signal: integer): nil
+    local loops = frame(ev).loops
+    local top = loops[#loops]
+    if top == nil then
+        refuse(ev, s, s.kind .. " outside a loop")
+    elseif top.static then
+        ev.signal = signal
+    elseif top.unrolled then
+        builder.jump(ev.b, signal == BREAK and top.exit or top.next)
+    elseif signal == BREAK then
+        builder.breakLoop(ev.b, top.lp)
+    else
+        builder.continueLoop(ev.b, top.lp)
+    end
+end
+
+exec = function(ev: any, stats: {any}, start: integer?): nil
+    local b = ev.b
+    local scope = frame(ev).scope
+    local mark = #scope
+    for i = start or 1, #stats do
+        if ev.signal ~= nil or not builder.reachable(b) then
+            break
+        end
+        local s = stats[i]
+        if s.line then
+            builder.position(b, s.line, s.col)
+        end
+        local kind = s.kind
+        if kind == "bind" then
+            local values = evalList(ev, s.values)
+            for j, n in ipairs(s.vars) do
+                write(ev, s, varSlot(ev, n), values[j] or K(nil))
+                scope[#scope + 1] = n
+            end
+        elseif kind == "set" then
+            write(ev, s, varSlot(ev, s.var), eval(ev, s.value))
+        elseif kind == "eval" then
+            evalList(ev, {s.value})
+        elseif kind == "if" then
+            conditional(ev, s)
+        elseif kind == "loop" then
+            loop(ev, s)
+        elseif kind == "break" then
+            leave(ev, s, BREAK)
+        elseif kind == "continue" then
+            leave(ev, s, CONTINUE)
+        elseif kind == "return" then
+            returnFrom(ev, s)
+        else
+            refuse(ev, s, "statement " .. tostring(kind))
+        end
+    end
+    for i = #scope, mark + 1, -1 do
+        scope[i] = nil
+    end
+end
+
+local function zero(kind: string): any
+    if kind == "float64" then
+        return 0.0
+    elseif kind == "boolean" then
+        return false
+    end
+
+    return 0
+end
+
+-- The evaluation of one specialization, without the cache.
+local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: any, p: any): any
+    local ev: any = {m = m, root = fn, options = options, offset = #m.vars, calls = {}, sizes = {}}
+    ev.spend = policy.start(p)
+    ev.facts = survey(m)
+    ev.state = interpret.instance(m)
+    ev.functions = {}
+    for _, f in ipairs(m.functions) do
+        ev.functions[ev.state.globals[f.var]] = f
+    end
+    local everything = true
+    for i = 1, #fn.params do
+        if known[i] == nil then
+            everything = false
+        end
+    end
+    if not p.fallback and not everything then
+        error("evaluate: the " .. p.name .. " profile needs every argument of " .. fn.name .. " known", 0)
+    end
+    if everything then
+        -- Every input known: the call is interpreted, within the budget. An
+        -- explicit `comptime` reports running out; the other profiles build
+        -- the residual graph instead.
+        local args: any = {n = #fn.params}
+        for i = 1, #fn.params do
+            args[i] = known[i]
+        end
+        ev.frames = {}
+        local ok, done, results = pcall(interpretWithin, ev, fn, args, {})
+        if not ok then
+            local d = policy.diagnostic(done)
+            if d ~= nil then
+                return {diagnostics = {d}}
+            end
+            error(done, 0)
+        elseif done then
+            return {values = results}
+        end
+    end
+    -- Past the budget with every argument known, the residual graph still
+    -- takes them all, since a leaf has at least one parameter; it folds
+    -- them in and reads none.
+    local kinds, result = signatureKinds(ev, fn, fn, not everything and known or nil)
+    local dynamic: {string} = {}
+    for i, kind in ipairs(kinds) do
+        if known[i] == nil or everything then
+            dynamic[#dynamic + 1] = kind
+        end
+    end
+    local g = graph.newNative(dynamic, result, "leaf")
+    ev.g, ev.result = g, result
+    ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
+    ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
+    ev.frames = {{fn = fn, loops = {}, scope = {}}}
+    local b = builder.new(g, {
+        kindOf = function(x: any): string
+            return numeric.kind(x.value)
+        end,
+        same = function(x: any, y: any): boolean
+            return numeric.same(x.value, y.value)
+        end,
+        materialize = function(_: any, x: any): integer
+            return materialize(ev, x)
+        end
+    })
+    ev.b = b
+    if fn.line then
+        builder.position(b, fn.line, fn.col or 0)
+    end
+    local param = 0
+    for i, n in ipairs(fn.params) do
+        if known[i] == nil or everything then
+            param = param + 1
+        end
+        if known[i] == nil then
+            write(ev, fn, varSlot(ev, n), param)
+        else
+            write(ev, fn, varSlot(ev, n), K(known[i]))
+        end
+        bindScope(ev, n)
+    end
+    exec(ev, fn.body)
+    if builder.reachable(b) then
+        builder.ret(b, result ~= "nil" and materialize(ev, K(zero(result))) or nil)
+    end
+    builder.finish(b)
+    local stats = builder.stats(b)
+    stats.spent, stats.exhausted = ev.spend.work, ev.spend.exhausted
+
+    return {graph = g, calls = ev.calls, stats = stats, fallback = everything or nil}
+end
+
+--- The graph of module `m`'s function `name` with the parameters `known` names
+--- (`{[index] = value}`) fixed, the others its graph's parameters in order. `options`
+--- names the module and path residual calls declare, the `profile` ("build", the
+--- default, "jit" or "comptime"), `limits` replacing its budgets, and a `cache` from
+--- `cache.new` that results are reused from. Answers `{graph, calls, stats}`, where
+--- `calls` holds the names of the functions it calls residually and the graph's
+--- `safepoints` are where the runtime's budget charges; `{values}` when every parameter
+--- is known and the call is interpreted, or the graph taking every argument with
+--- `fallback` set when that ran out of budget; or `{diagnostics}` when the comptime
+--- profile runs out of a budget. Raises on a construct outside the scalar semantics.
+export function specialize(m: Module, name: string, known: {[integer]: any}?, options: any?): any
+    local fn = m.byName[name]
+    if fn == nil then
+        error("evaluate: no function " .. name, 0)
+    end
+    known = known or {}
+    options = options or {}
+    local p = policy.profile(options.profile, options.limits)
+    local c = options.cache
+    local k: string? = nil
+    if c ~= nil then
+        k = cache.key(c, m, fn, known, p.name, options)
+        local hit = cache.lookup(c, k as string)
+        if hit ~= nil then
+            return hit
+        end
+    end
+    local out = evaluate(m, fn, known, options, p)
+    if c ~= nil and out.diagnostics == nil then
+        cache.store(c, k as string, out, #cache.encode(out.graph or out.values))
+    end
+
+    return out
+end
+
+--- The generic graph of function `name` and of every function it calls
+--- residually, keyed by name, into `into` when given.
+export function compileAll(m: Module, name: string, options: any?, into: any?): any
+    local graphs = into or {}
+    if graphs[name] then
+        return graphs
+    end
+    local result = specialize(m, name, nil, options)
+    graphs[name] = result.graph
+    for callee in pairs(result.calls) do
+        compileAll(m, callee, options, graphs)
+    end
+
+    return graphs
+end

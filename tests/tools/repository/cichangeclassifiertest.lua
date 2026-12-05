@@ -168,7 +168,8 @@ function M.branchRunsLeaveTheFixpointToTheTrunk()
     test(trunk.jobs.fixpoint, "a trunk push keeps the fixpoint")
 
     local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
-    local workflow = file:read("*a")
+    -- A Windows checkout translates the workflow to CRLF.
+    local workflow = file:read("*a"):gsub("\r\n", "\n")
     file:close()
     local expression = workflow:match("NUPP_CI_NO_FIXPOINT: >%-\n(.-)\n%s*run:")
     test(expression, "the classify step sets NUPP_CI_NO_FIXPOINT")
