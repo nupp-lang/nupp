@@ -3969,7 +3969,9 @@ export function ownerGraph(p: any, owner: any, profile: any): any
         or chosen.scalarVectorFallback == true and type(chosen.absentBinding) == "function",
         "profile does not support scalar capability bindings"
     )
-    local g = functiongraph.compile(owner, {program = p}, chosen)
+    -- A profile that builds an owner's graph another way (the partial
+    -- evaluator's) answers it, or nil to lower it here.
+    local g = chosen.ownerGraph and chosen.ownerGraph(p, owner) or functiongraph.compile(owner, {program = p}, chosen)
     g.name, g.module, g.path, g.programOwner = owner.name, owner.scope.name, owner.scope.path, owner.id
 
     return g
