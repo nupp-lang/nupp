@@ -4,6 +4,8 @@ module nupp.compiler.vm.graphcalls
 --- invoke keeps, and which calls are the core's library calls.
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 
+local analysis = require("nupp.compiler.analysis")
+
 local scalarintrinsics = require("nupp.compiler.scalarintrinsics")
 local lexer = require("nupp.compiler.syntax.lexer")
 local cst = require("nupp.compiler.syntax.cst")
@@ -411,6 +413,30 @@ local function scalarValueCall(call: any, called: any): boolean
         and #called.params == #supplied
 end
 
+local function invokeEffects(summary: any): any
+    -- Near-term lowering keeps the existing safepoints and unwind edges.
+    -- Lifetime decisions use the checked summary on the same contract.
+    return {
+        mayCollect = true,
+        mayRaise = true,
+        mayPark = false,
+        pure = false,
+        callSummary = summary or analysis.callEffectSummary(nil)
+    }
+end
+
+-- An eligible body gives the escape pass one candidate to try. Caller use
+-- still needs a proof before it can remove the returned allocation.
+export function allocationInlineCandidate(contract: any, remainingNodes: integer): any
+    local summary = analysis.callEffectSummary(contract.effects.callSummary)
+    local size = summary.escape.allocationBodySize
+    if contract.owner and not contract.construct and size and size <= remainingNodes then
+        return contract.body
+    end
+
+    return nil
+end
+
 export function checkcontract(contract: any): nil
     checkingcall = contract.call
     if contract.dynamic then
@@ -427,6 +453,10 @@ export function checkcontract(contract: any): nil
             spread = true,
             iterator = true
         })
+        assert(
+            contract.effects.callSummary == analysis.callEffectSummary(nil),
+            "dynamic invoke requires unknown call effects"
+        )
         local call, called = contract.call, contract.callSignature
         -- A method the program has no body for, `b:put(x)` on a declared
         -- type: read from the receiver and called with it first.
@@ -684,7 +714,13 @@ export function checkcontract(contract: any): nil
             "invoke argument expansion is unsupported"
         )
     end
-    nativeContract(contract.effects, {mayCollect = true, mayRaise = true, mayPark = true, pure = true})
+    nativeContract(contract.effects, {
+        mayCollect = true,
+        mayRaise = true,
+        mayPark = true,
+        pure = true,
+        callSummary = true
+    })
     assert(
         contract.effects.mayCollect == true
         and contract.effects.mayRaise == true
@@ -692,6 +728,7 @@ export function checkcontract(contract: any): nil
         and contract.effects.pure == false,
         "invoke requires conservative scalar guest effects"
     )
+    assert(contract.effects.callSummary == summary, "invoke call summary differs from its checked callee")
 end
 
 -- A call through a function value: no known callee, the call's checked
@@ -1668,7 +1705,7 @@ export function iteratorcontract(stat: any, count: integer): any
         given = 2,
         call = stat,
         callSignature = held,
-        effects = {mayCollect = true, mayRaise = true, mayPark = false, pure = false}
+        effects = invokeEffects(nil)
     }
     checkcontract(contract)
 
@@ -1710,7 +1747,7 @@ export function dynamicmethodcontract(call: any, count: integer?): any
         method = true,
         call = call,
         callSignature = signature,
-        effects = {mayCollect = true, mayRaise = true, mayPark = false, pure = false}
+        effects = invokeEffects(nil)
     }
     checkcontract(contract)
 
@@ -1752,12 +1789,7 @@ export function dynamicInvokeContract(call: any, count: integer?): any
     then
         called = anySignature(call, count or 1)
     end
-    local contract = {
-        dynamic = true,
-        call = call,
-        callSignature = called,
-        effects = {mayCollect = true, mayRaise = true, mayPark = false, pure = false}
-    }
+    local contract = {dynamic = true, call = call, callSignature = called, effects = invokeEffects(nil)}
     checkcontract(contract)
 
     return contract
@@ -1771,7 +1803,7 @@ export function foreignValueContract(call: any, count: integer?): any
         dynamic = true,
         call = call,
         callSignature = anySignature(call, count or 1),
-        effects = {mayCollect = true, mayRaise = true, mayPark = false, pure = false}
+        effects = invokeEffects(nil)
     }
     checkcontract(contract)
 
@@ -2005,7 +2037,7 @@ export function callbackInvokeContract(call: any, given: integer, spread: boolea
         spread = spread == true or nil,
         call = call,
         callSignature = call.args.exprs[argument].inferredType,
-        effects = {mayCollect = true, mayRaise = true, mayPark = false, pure = false}
+        effects = invokeEffects(nil)
     }
     checkcontract(contract)
 
@@ -2030,7 +2062,7 @@ export function protectedInvokeContract(call: any): any
         handled = handled or nil,
         call = call,
         callSignature = called,
-        effects = {mayCollect = true, mayRaise = true, mayPark = false, pure = false}
+        effects = invokeEffects(nil)
     }
     checkcontract(contract)
 
@@ -2047,7 +2079,7 @@ export function constructContract(owner: any, call: any): any
         call = call,
         callSignature = call.signatureType,
         summary = owner.body.effectSummary,
-        effects = {mayCollect = true, mayRaise = true, mayPark = false, pure = false},
+        effects = invokeEffects(owner.body.effectSummary),
         construct = true
     }
     checkcontract(contract)
@@ -2064,7 +2096,7 @@ export function invokeContract(owner: any, call: any): any
         call = call,
         callSignature = callsignatureof(owner, call),
         summary = owner.body.effectSummary,
-        effects = {mayCollect = true, mayRaise = true, mayPark = false, pure = false}
+        effects = invokeEffects(owner.body.effectSummary)
     }
     checkcontract(contract)
 
