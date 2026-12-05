@@ -80,7 +80,12 @@ export function preserves(previous: any, replacement: any): boolean
     if previous and previous.top ~= true and previous.external ~= true then
         for _, name in ipairs(checkedEffects) do
             if previous[name] == false
-                and (not replacement or replacement.top == true or replacement[name] ~= false)
+                and (
+                    not replacement
+                    or replacement.top == true
+                    or replacement.external == true
+                    or replacement[name] ~= false
+                )
             then
                 return false
             end
@@ -142,6 +147,7 @@ local nested: {
 }
 local indexKinds: {[string]: boolean} = {dotIndex = true, bracketIndex = true, safeIndex = true, safeBracket = true}
 local callKinds: {[string]: boolean} = {call = true, methodCall = true, safeCall = true}
+local immediate: {[string]: boolean} = {nilExpr = true, trueExpr = true, falseExpr = true, number = true}
 
 local function definition(node: any): any
     while node and (node.kind == "paren" or node.kind == "castExpr") do
@@ -182,6 +188,22 @@ local function recordConstruction(call: any): boolean
     return origin and origin.declKind == "record" or false
 end
 
+local function freshConstruction(node: any): boolean
+    if node.kind == "tableExpr" then
+        return true
+    end
+    if not recordConstruction(node) then
+        return false
+    end
+    for _, field in ipairs(node.recordFields or {}) do
+        if field.isDefault then
+            return false
+        end
+    end
+
+    return true
+end
+
 local function expressionAt(exprs: {any}, index: integer): (any, integer)
     if index <= #exprs then
         return exprs[index], 1
@@ -201,9 +223,18 @@ export function infer(
     if not contents or arity > MAX_PARAMS or body.varargParam then
         return unknown
     end
-    local facts: Facts = {top = false, retains = 0, exposes = 0, mutates = 0, returns = {}, reenters = false}
+    local facts: Facts = {
+        top = false,
+        retains = 0,
+        exposes = 0,
+        mutates = 0,
+        returns = {},
+        retainedResults = 0,
+        reenters = false
+    }
     local origins: {[any]: integer} = {}
     local locals: {[any]: boolean} = {}
+    local held: {[any]: boolean} = {}
     local formalCount: integer = 0
     for binding, index in pairs(parameters) do
         origins[binding] = 1 << (index - 1)
@@ -252,6 +283,11 @@ export function infer(
                     #assignments + 1
                 ] = {binding = definition(target), target = target, value = value, slot = slot}
             end
+        elseif node.kind == "compoundAssign" then
+            local binding = definition(node.target)
+            if binding then
+                held[binding] = true
+            end
         end
         for _, child in ipairs(node) do
             collect(child)
@@ -279,6 +315,27 @@ export function infer(
     local function effects(call: any): Facts
         local known = resolve(call)
         return known and of(known.summary) or unknown
+    end
+
+    local function valueMayBeRetained(node: any, slot: integer, publishes: boolean): boolean
+        if not node or cst.isToken(node) then
+            return false
+        end
+        local kind = node.kind
+        if kind == "paren" or kind == "castExpr" then
+            return slot == 1 and valueMayBeRetained(node.expr, 1, publishes)
+        elseif immediate[kind] or freshConstruction(node) then
+            return false
+        elseif callKinds[kind] and not plainConstruction(node) then
+            return publishes or retainsResult(effects(node), slot)
+        elseif slot ~= 1 then
+            return false
+        elseif kind == "name" then
+            local binding = definition(node)
+            return publishes or not locals[binding] or held[binding] == true
+        end
+
+        return true
     end
 
     valueOf = function(node: any, slot: integer): integer
@@ -331,6 +388,9 @@ export function infer(
                 if combined ~= previous then
                     origins[binding.binding], changed = combined, true
                 end
+                if not held[binding.binding] and valueMayBeRetained(binding.value, binding.slot, false) then
+                    held[binding.binding], changed = true, true
+                end
             end
         end
         if not changed then
@@ -342,8 +402,10 @@ export function infer(
         return unknown
     end
 
+    local publishes = false
     for _, binding in ipairs(assignments) do
         if not binding.binding or not locals[binding.binding] then
+            publishes = true
             local retained = valueOf(binding.value, binding.slot)
             facts.retains = facts.retains | retained
             facts.exposes = facts.exposes | retained
@@ -352,7 +414,6 @@ export function infer(
             end
         end
     end
-    local resultCount: integer = 0
     for _, node in ipairs(nodes) do
         if callKinds[node.kind]
             and not plainConstruction(node)
@@ -369,44 +430,51 @@ export function infer(
             facts.exposes = facts.exposes | substitute(called.exposes, args)
             facts.mutates = facts.mutates | substitute(called.mutates, args)
             facts.reenters = facts.reenters or called.reenters
-        elseif node.kind == "compoundAssign" and node.target and indexKinds[node.target.kind] then
-            facts.mutates = facts.mutates | valueOf(node.target.obj, 1)
-        elseif node.kind == "returnStmt" then
-            local exprs = node.exprs or {}
-            local count = #exprs
-            if count > MAX_RESULTS then
-                return unknown
+            publishes = publishes or called.retains ~= 0 or called.exposes ~= 0 or called.reenters
+        elseif node.kind == "compoundAssign" and node.target then
+            if indexKinds[node.target.kind] then
+                facts.mutates = facts.mutates | valueOf(node.target.obj, 1)
             end
-            local tail = exprs[count]
-            if tail and callKinds[tail.kind] and not plainConstruction(tail) then
-                count = MAX_RESULTS
-            end
-            resultCount = math.max(resultCount, count)
-            for index = 1, count do
-                local value, slot = expressionAt(exprs, index)
-                local roots = valueOf(value, slot)
-                if roots ~= 0 then
-                    facts.returns[index] = (facts.returns[index] or 0) | roots
-                end
-            end
+            publishes = publishes or not locals[definition(node.target)]
         end
     end
 
+    local retainedResults: integer = 0
+
+    local function recordReturns(exprs: {any}): boolean
+        local count: integer = #exprs
+        if count > MAX_RESULTS then
+            return false
+        end
+        local tail = exprs[count]
+        if tail and callKinds[tail.kind] and not plainConstruction(tail) then
+            count = MAX_RESULTS
+        end
+        for index = 1, count do
+            local value, slot = expressionAt(exprs, index)
+            -- A published reference can be read back through an alias the
+            -- local provenance does not track, for example through a field.
+            local roots = valueOf(value, slot) | facts.exposes
+            if roots ~= 0 then
+                facts.returns[index] = (facts.returns[index] or 0) | roots
+            end
+            if valueMayBeRetained(value, slot, publishes) then
+                retainedResults = retainedResults | (1 << (index - 1))
+            end
+        end
+
+        return true
+    end
+
+    for _, node in ipairs(nodes) do
+        if node.kind == "returnStmt" and not recordReturns(node.exprs or {}) then
+            return unknown
+        end
+    end
     if body.kind == "shortfn" and body.expr == contents then
-        resultCount = 1
-        local roots = valueOf(contents, 1)
-        if roots ~= 0 then
-            facts.returns[1] = roots
-        end
+        recordReturns({contents})
     end
-
-    -- A reference published through a store or call can be read back through
-    -- another alias. Without field provenance, any result may carry it.
-    if facts.exposes ~= 0 then
-        for index = 1, resultCount do
-            facts.returns[index] = (facts.returns[index] or 0) | facts.exposes
-        end
-    end
+    facts.retainedResults = retainedResults
 
     local first = contents.stats and #contents.stats == 1 and contents.stats[1]
     if first

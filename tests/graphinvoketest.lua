@@ -107,6 +107,31 @@ function M.checkedContractRetainsIdentityAndConservativeEffects()
     assert(tree.blockRegion[entry.id] == tree.blockRegion[continuation.id])
 end
 
+function M.invokeUsesTheImportedSummaryOnlyWhileTheBodyPreservesIt()
+    local protocol = require("nupp.tools.build.parallelcheckprotocol")
+    local g, entry = fixture()
+    local call = entry.term.contract.call
+    local owner = entry.term.contract.owner
+    local summary = owner.body.effectSummary
+    local imported = assert(protocol.decode(protocol.encode(summary)))
+    assert(imported ~= summary and imported.escape.retains == 0)
+    call.importedEffects = {summary = imported}
+    entry.term.contract = graph.invokeContract(owner, call)
+    assert(entry.term.contract.effects.callSummary == imported)
+    graph.verify(g)
+
+    summary.escape.retains = 1
+    refuses(
+        function()
+            graph.verify(g)
+        end,
+        "invoke call summary differs from its checked callee"
+    )
+    entry.term.contract = graph.invokeContract(owner, call)
+    assert(entry.term.contract.effects.callSummary.top and entry.term.contract.effects.callSummary.escape.retains == -1)
+    graph.verify(g)
+end
+
 function M.pruneKeepsCalleeEveryArgumentAndLiveResult()
     local g, entry, continuation = fixture()
     graph.verify(g)
