@@ -170,6 +170,31 @@ Five layers. Each knows nothing about the ones beside it.
    types stay erased and are never tested. Virtual objects count as
    allocated for snapshot allocation counters, and materialization marks
    them dirty, so counters and dirty tracking agree across tiers.
+10. **Baseline templates are per opcode.** Each is derived by evaluating the
+    bytecode step function with its opcode known, so the baseline JIT reuses
+    the one definition of the language (D1) and no hand-written map from
+    bytecode to constructs exists.
+11. **Copy-and-patch.** Templates are lowered through the owned backend at
+    build time, per architecture, into code with holes for slot offsets,
+    branch targets and exit pcs. Run-time stitching is typed runtime code
+    that copies those bytes and fills the holes; no compiler runs inside the
+    runtime. Until run-time publication exists, stitching runs in the
+    compiler process and the code runs through the bridge's bundle loader.
+12. **The bridge publishes code.** One bridge export maps, write-protects,
+    flushes and frees compiled code, amending the owned backend's
+    Decision 7. The JIT is opt-in; the no-JIT gate stays the default, and
+    compiled code has an arena owner the collector traces.
+13. **Tier-up follows contracts 5.3.** Per-loop-header back-edge counters in
+    `Jmp` request compilation and the frame driver enters compiled code.
+    A stitched function uses the handler ABI, reads its operands from the
+    frame windows, and exits by writing live slots and returning the exit pc
+    to the handler.
+14. **Derived handlers switch over one opcode at a time.** `__core-c` emits a
+    handler from its derived graph when the step function covers its opcode,
+    and from source otherwise, under the same name and dispatch slot. The
+    switch lives in the step function, not in `nupp.lua`, which the pinned
+    image reads. Derived graphs are issued through the same native frame and
+    service contracts as shipped handler graphs.
 
 ### Contracts the evaluator inherits
 
@@ -288,22 +313,34 @@ closures or suspension follows the compiler track.
     - [ ] `pe-comptime` Replace compile-time evaluation with all-known evaluation
       - `comptime/` evaluation runs through the evaluator with the current refusals and diagnostics unchanged, including `NUPP2412` for an endless loop and for exceeded helper call depth, and module initializers never run at build time.
       - The same `pairs` loop iterates in sorted order inside a `comptime` block and in insertion order when ordinary runtime code is folded.
-  - [ ] `pe-jit-track` Compile scalar hot code at run time
+  - [ ] `pe-runtime-track` Derive the handlers and the baseline JIT
     - [ ] `residual-loader` Validate residual template loading
       - Check template operands, provenance, layouts and recovery descriptors before publishing executable code.
-    - [ ] `baseline-tier` Build a baseline tier from build-time templates
-      - Per-construct templates are evaluated at build time and stitched at run time, with frames, roots, exits and suspensions intact.
-      - Report compile latency per instruction and run time against the interpreter and generated C.
-      - Compiled code charges the budget, polls and services finalizers at the evaluator's recorded safepoints. A short-slice test shows a task parks at the same iteration with the same visible state as the interpreter.
-    - [ ] `typed-hot-code` Compile typed hot code with guards and exits
-      - Measure guards and uncommon exits using representative shapes and fallback paths.
+    - [ ] `residual-step` Derive the first handlers from the bytecode step function
+      - The bytecode step function binds the handler ABI to the runtime's guest-value operations, which the evaluator evaluates rather than reimplements. `Move` derived with unknown operands decodes its registers, updates the frame window, advances the pc and dispatches, and matches the shipped handler.
+      - The handlers for `Move`, `Nil`, `Not`, `JmpIf`, `JmpIfNot` and `GetCell` come from evaluating the step function with the opcode known and every operand unknown, run through generated C, and leave the same frame windows, results and dispatch as the shipped handlers.
+    - [ ] `pe-handlers-and-baseline` Replace the handlers and build the baseline JIT (**PARALLEL**)
+      - [ ] `residual-graphs` Replace the shipped handlers with derived ones
+        - Every dispatched handler comes from the step function, issued through the native frame and service contracts, and `__core-c` emits it under the shipped name.
+        - Derived handlers agree with the shipped handlers on the full suite and are no slower on the native comparison suite before the shipped handlers are deleted.
+      - [ ] `pe-baseline-track` Build the baseline JIT
+        - [ ] `baseline-stitch` Stitch per-opcode templates into compiled functions
+          - Per-opcode templates are lowered through the owned backend at build time into ARM64 code with holes for slot offsets, branch targets and exit pcs, and a stitcher copies and patches them into one handler-ABI function per hot function.
+          - Stitched functions read operands from the frame windows, exit by writing live slots and returning the exit pc to the handler, run through the bridge's bundle loader, and agree with interpretation on the scalar corpus and generated programs.
+        - [ ] `baseline-safepoints` Charge, poll and service finalizers in compiled code
+          - Compiled code charges the budget, polls and services finalizers at the evaluator's recorded safepoints. A short-slice test shows a task parks at the same iteration with the same visible state as the interpreter.
+        - [ ] `baseline-measure` Measure the baseline JIT
+          - Report compile latency per instruction, split by pass, and run time against the interpreter and generated C.
+        - [ ] `baseline-publish` Publish compiled code at run time
+          - A bridge export maps, write-protects, flushes and frees compiled code, the JIT is opt-in with the no-JIT gate as the default, and compiled code has an arena owner the collector traces.
+          - A test installs, runs and frees stitched code inside a running program.
+        - [ ] `baseline-tier` Tier up hot functions in the running runtime
+          - Per-construct templates are evaluated at build time and stitched at run time, with frames, roots, exits and suspensions intact.
+          - Back-edge counters in the interpreter request compilation and the frame driver enters stitched code, as contracts 5.3 describes, without the compiler process.
+        - [ ] `typed-hot-code` Compile typed hot code with guards and exits
+          - Measure guards and uncommon exits using representative shapes and fallback paths.
   - [ ] `pe-region-merges` Accept selections whose arms all leave in the region tree
     - `graph.regions` and the GPU region walk accept a selection with no merge block because every arm returns or jumps out, and the builder test walks the region tree for that shape instead of asserting the missing merge.
-  - [ ] `pe-interpreter-track` Derive the interpreter
-    - [ ] `residual-graphs` Derive interpreter handlers from the bytecode step function
-      - The bytecode step function binds the handler ABI to the shared semantics rules. `Move` derived with unknown operands decodes its registers, updates the frame window, advances the pc and dispatches, and matches the shipped handler.
-      - Each handler's graph comes from evaluating the step function with its opcode known and every operand unknown, and runs through generated C.
-      - Derived handlers agree with the shipped handlers on the full suite and are no slower on the native comparison suite before the shipped handlers are deleted.
 
 ### Specialized JIT
 
