@@ -1,0 +1,158 @@
+local allocator = require("bytes.allocator")
+local bytes = require("bytes")
+local type Allocator = allocator.Allocator
+local type Block = allocator.Block
+local type Buffer = bytes.Buffer
+
+const LANES: integer = 16
+const CHUNK: integer = 512
+const LARGE: integer = 128 * 1024
+const BUDGET: integer = 512 * 1024
+
+local file = assert(io.open("tests/fixtures/compression-codec/input.bin", "rb"))
+local payload = assert(file:read("*a"))
+file:close()
+local chunk = payload:rep(math.ceil(CHUNK / #payload)):sub(1, CHUNK)
+local largeText = chunk:rep(LARGE // CHUNK)
+
+local function checkBytes(borrows buffer: Buffer, expected: string): nil
+    local extent: integer = #expected
+    assert(#buffer == extent)
+    -- Core may share reads at least a quarter of the buffer's backing.
+    -- Smaller reads verify the bytes without making reuse detach a snapshot.
+    local slice: integer = extent // 4 - 1
+    for offset = 0, extent - 1, slice do
+        local count = math.min(slice, extent - offset) as integer
+        assert(buffer:readstring(offset, count) == expected:sub(offset + 1, offset + count))
+    end
+end
+
+local record Budget is Allocator
+    allocations: integer
+    retained: integer
+
+    function allocate(self, count: integer, alignment: integer): Block
+        @nosuspend do
+            if count > BUDGET - self.retained then
+                error("stream backing exceeds the 512 KiB budget", 2)
+            end
+            local block: Block = allocator.system:allocate(count, alignment)
+            self.allocations = self.allocations + 1
+            self.retained = self.retained + count
+            return block
+        end
+    end
+end
+
+local function makeBuffers(policy: Allocator?): {any}
+    local buffers: {any} = {}
+    for lane = 1, LANES do
+        local buffer = bytes.Buffer.create(CHUNK, allocator = policy)
+        -- Each entry owns its buffer until closeBuffers takes it back.
+        buffers[lane] = @unsafe own.release(buffer)
+    end
+
+    return buffers
+end
+
+local function closeBuffers(buffers: {any}): nil
+    for lane = 1, LANES do
+        local raw = buffers[lane]
+        buffers[lane] = nil
+        local buffer: affine(Buffer) = @unsafe own.adopt<affine(Buffer)>(raw)
+        buffer:close()
+    end
+end
+
+local type Metrics = {
+    backing: integer,
+    requests: integer,
+    peak: integer,
+    between: integer
+}
+
+local function run(mode: string, observe: boolean): Metrics
+    local budget = mode == "arena" and Budget(allocations = 0, retained = 0) or nil
+    local arena = budget and allocator.arena(pageSize = BUDGET, allocator = budget) or nil
+    local reused = mode == "reuse" and makeBuffers(nil) or nil
+    local requests: integer = reused and LANES or 0
+    local peak: integer = 0
+    local between: integer = 0
+
+    for largest = 1, LANES do
+        local buffers = reused or makeBuffers(arena)
+        if reused == nil then
+            requests = requests + LANES
+        end
+        for offset = CHUNK, LARGE, CHUNK do
+            for lane = 1, LANES do
+                if lane == largest or offset == CHUNK then
+                    local buffer = buffers[lane]
+                    if observe then
+                        local before = buffer:capacity()
+                        buffer:put(chunk)
+                        if buffer:capacity() ~= before then
+                            requests = requests + 1
+                        end
+                    else
+                        buffer:put(chunk)
+                    end
+                end
+            end
+        end
+        local visible: integer = 0
+        for lane = 1, LANES do
+            local buffer = buffers[lane]
+            checkBytes(buffer, lane == largest and largeText or chunk)
+            if observe then
+                visible = visible + (buffer:capacity() as integer)
+            end
+        end
+        if observe then
+            local retained = budget and budget.retained or visible
+            peak = math.max(peak, retained) as integer
+            between = math.max(between, budget and budget.retained or (reused and visible or 0)) as integer
+        end
+
+        if reused ~= nil then
+            for lane = 1, LANES do
+                reused[lane]:reset()
+            end
+        else
+            closeBuffers(buffers)
+            if arena ~= nil then
+                arena:reset()
+            end
+        end
+    end
+    if reused ~= nil then
+        closeBuffers(reused)
+    end
+    if arena ~= nil then
+        arena:close()
+    end
+
+    return {backing = budget and budget.allocations or requests, requests = requests, peak = peak, between = between}
+end
+
+local arguments = (rawget(_G, "arg") or {}) as {string}
+local mode = arguments[1]
+assert(mode == "fresh" or mode == "reuse" or mode == "arena", "choose fresh, reuse, or arena")
+local cycles = assert(math.tointeger(tonumber(arguments[2] or "1")))
+assert(cycles >= 0, "workload cycles must be nonnegative")
+local observe = arguments[3] == "observe"
+local metrics: Metrics? = nil
+
+local started = os.monotonic()
+for _ = 1, cycles do
+    metrics = run(mode, observe)
+end
+local elapsed = os.monotonic() - started
+print(("elapsed_ms %.3f"):format(elapsed))
+if metrics ~= nil and observe then
+    print(
+        (
+            "backing %d requests %d peak %d between %d"
+        ):format(metrics.backing, metrics.requests, metrics.peak, metrics.between)
+    )
+end
