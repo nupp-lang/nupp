@@ -52,6 +52,7 @@ local SAMPLES = {
     countdown = {{10, 1}, {10, 3}, {0, 1}, {7, 7}},
     pairsBelow = {{0}, {10}, {30}},
     nearTop = {{0}, {3}},
+    nearBottom = {{0, 1}, {10, 3}, {10, 4}, {5, 6}},
     quarters = {{0}, {1}, {4}},
     collatz = {{1}, {6}, {27}},
     fibPair = {{0}, {1}, {20}, {93}},
@@ -226,7 +227,10 @@ function M.typesAndEffectsRideAlong()
 end
 
 function M.unsupportedSyntaxIsRefusedByName()
-    local parsed = parser.parse("local function f(x: integer): integer\n    goto done\n    ::done::\n    return x\nend\nreturn f\n", "pegoto.nupp")
+    local parsed = parser.parse(
+        "local function f(x: integer): integer\n    goto done\n    ::done::\n    return x\nend\nreturn f\n",
+        "pegoto.nupp"
+    )
     checker.check(parsed, "pegoto.nupp", env)
     local ok, problem = pcall(coreform.desugar, parsed.root, "pegoto.nupp")
     test(not ok, "goto desugared")
