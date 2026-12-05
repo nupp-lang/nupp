@@ -678,6 +678,9 @@ export function new(rootDir: string, opts: table?): Inc
     env.projectPathEntries = function(_: any, path: string): any
         return q:get("projectPathEntries", path)
     end
+    env.projectModulePath = function(_: any, name: string): any
+        return q:get("projectModulePath", name)
+    end
     env.projectModuleBasenames = function(_: any, short: string): any
         return q:get("projectModuleBasenames", short)
     end
