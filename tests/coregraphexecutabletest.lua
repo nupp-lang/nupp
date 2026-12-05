@@ -165,6 +165,81 @@ return compute(true, 2, 3), compute(false, 2, 3)
     test.eq(afterCode, beforeCode)
 end
 
+function M.localRecordScalarsCarryFieldsThroughAWhileLoop()
+    local source = plainPair
+        .. [[
+local function compute(trips: integer): integer
+    local p = Pair(left = 2, right = 3)
+    local alias = p
+    local i: integer = 0
+    while i < trips do
+        local previousLeft = alias.left
+        p.left = p.right + i
+        alias.right = previousLeft + 1
+        i = i + 1
+    end
+    return alias.left * 100 + p.right
+end
+return compute(0), compute(1), compute(4)
+]]
+    test.eq(emittedRecords(recordBody(source, false)), 1)
+    test.eq(emittedRecords(recordBody(source)), 0)
+end
+
+function M.localRecordScalarsResetFreshFieldsEachIteration()
+    local source = plainPair
+        .. [[
+local function compute(trips: integer): integer
+    local total: integer = 0
+    local i: integer = 0
+    while i < trips do
+        local even = i % 2 == 0
+        local p = Pair(left = i + 2, right = i + 3)
+        local alias = p
+        if even then
+            alias.left = p.right + 5
+        else
+            p.right = alias.left - 1
+        end
+        total = total + p.left * 10 + alias.right
+        i = i + 1
+    end
+    return total
+end
+return compute(0), compute(1), compute(4)
+]]
+    test.eq(emittedRecords(recordBody(source, false)), 1)
+    test.eq(emittedRecords(recordBody(source)), 0)
+end
+
+function M.localRecordScalarsKeepDifferentIterationsSeparate()
+    local source = plainPair
+        .. [[
+local function compute(trips: integer): integer
+    local previous: Pair? = nil
+    local total: integer = 0
+    local i: integer = 0
+    while i < trips do
+        local current = Pair(left = i + 2, right = i + 3)
+        if i > 0 then
+            local prior = previous as Pair
+            prior.left = prior.left + 10
+            total = total + prior.left * 10 + current.left
+        end
+        previous = current
+        i = i + 1
+    end
+    return total
+end
+return compute(0), compute(1), compute(4)
+]]
+    local before, beforeCode = emittedRecords(recordBody(source, false))
+    local after, afterCode = emittedRecords(recordBody(source))
+    test.eq(before, 1)
+    test.eq(after, 1)
+    test.eq(afterCode, beforeCode)
+end
+
 function M.localRecordAdmissionTracksAliasesAndEndsAtTheLastUse()
     local plans = recordDecisions(
         plainPair
