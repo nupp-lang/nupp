@@ -51,7 +51,9 @@ local function load(file, name)
                     kinds[i] = param.type.resolvedType.tag
                 end
                 local result = body.signatureType.rets[1]
-                scope.functions[stat.name.text] = {
+                scope.functions[
+                    stat.name.text
+                ] = {
                     name = stat.name.text,
                     node = stat,
                     body = body,
@@ -148,6 +150,7 @@ local function truncatedDivision(a, b)
     if q < 0 and q * b ~= a then
         q = q + 1
     end
+
     return q, a - q * b
 end
 
@@ -384,7 +387,14 @@ local function agrees(label, corpus, g, name, inputs, known, graphs)
         end
         test(
             agree(got, want),
-            string.format("%s %s(%s): got %s, want %s", label, name, table.concat(shownArgs, ", "), shown(got), shown(want))
+            string.format(
+                "%s %s(%s): got %s, want %s",
+                label,
+                name,
+                table.concat(shownArgs, ", "),
+                shown(got),
+                shown(want)
+            )
         )
         ran = ran + steps
     end
@@ -421,7 +431,15 @@ function M.everyScalarFunctionAgreesWithInterpretationAndFunctiongraph()
             local ops, blocks = size(evaluator[name])
             local entry = {ops = ops, blocks = blocks, ran = ran}
             if lowerer[name] then
-                local lran = agrees("functiongraph", scalar, lowerer[name], name, samplesFor(scalar, name), nil, lowerer)
+                local lran = agrees(
+                    "functiongraph",
+                    scalar,
+                    lowerer[name],
+                    name,
+                    samplesFor(scalar, name),
+                    nil,
+                    lowerer
+                )
                 local lops, lblocks = size(lowerer[name])
                 entry.lowerer = {ops = lops, blocks = lblocks, ran = lran}
             end
@@ -475,7 +493,9 @@ function M.noGraphIsLargerOrSlowerThanFunctiongraphOrTheSpike()
         if entry then
             local spike = baseline.functions[name]
             local l = entry.lowerer
-            rows[#rows + 1] = string.format(
+            rows[
+                #rows + 1
+            ] = string.format(
                 "%-11s evaluator %3d ops %3d blocks %5d ran | functiongraph %s | spike %s",
                 name,
                 entry.ops,
@@ -503,7 +523,6 @@ function M.noGraphIsLargerOrSlowerThanFunctiongraphOrTheSpike()
     end
 end
 
-
 -- The spike's specializations: known arguments fold through the body, a call
 -- whose arguments are all known is interpreted, and the graph agrees with
 -- interpretation on the spike's samples.
@@ -528,7 +547,9 @@ function M.spikeSpecializationsAgreeWithInterpretation()
             graph.verify(result.graph)
             local ran = agrees("specialized", scalar, result.graph, name, samplesFor(scalar, name), known, evaluator)
             local ops, blocks = size(result.graph)
-            rows[#rows + 1] = string.format(
+            rows[
+                #rows + 1
+            ] = string.format(
                 "%-20s evaluator %3d ops %3d blocks %5d ran | spike %3d ops %3d blocks %5d ran",
                 label,
                 ops,
@@ -569,7 +590,19 @@ function M.foldingWrapsKeepsFloatsSignedZeroAndTheCanonicalNaN()
     test(binary("<", TWO53 + 0.0, TWO53 + 1))
     test(binary("<", MAX, 2.0 ^ 63))
     test(not binary("==", MAX, 2.0 ^ 63))
-    for _, x in ipairs({0.0, -0.0, 1.5, -2.75, 5e-324, -5e-324, 2.0 ^ -1022, 1.7976931348623157e308, math.huge, -math.huge, 0.1}) do
+    for _, x in ipairs({
+        0.0,
+        -0.0,
+        1.5,
+        -2.75,
+        5e-324,
+        -5e-324,
+        2.0 ^ -1022,
+        1.7976931348623157e308,
+        math.huge,
+        -math.huge,
+        0.1
+    }) do
         test(numeric.same(fromBits(bits(x)), x), "bits of " .. string.format("%a", x))
     end
     test.eq(bits(1.0), 0x3ff0000000000000)
@@ -664,11 +697,36 @@ local MIXED = {
     atMostFloat = {position = 2, known = FLOATS, others = INTEGERS, refused = "float parameter"},
     equalsFloat = {position = 2, known = FLOATS, others = INTEGERS, refused = "float parameter"},
     halved = {position = 2, known = FLOATS, others = INTEGERS, refused = "float parameter"},
-    scaled = {position = 1, known = {1.5, -0.0, 0.75, NAN, math.huge, 2.0 ^ -1074}, others = {0, 1, 2, -1, MAX}, refused = "float parameter"},
-    quartersBelow = {position = 2, known = {0.1, 1.25, 1.26, 30.0, NAN}, others = {0, 1, 4}, refused = "float parameter"},
-    quarterAbove = {position = 2, known = {TWO53 + 1, TWO53, MAX, MIN, 1, -2}, others = QUARTERS, refused = "unknown integer with an unknown float"},
-    quarterBelow = {position = 2, known = {TWO53 + 1, TWO53, MAX, MIN, 1, -2}, others = QUARTERS, refused = "unknown integer with an unknown float"},
-    quarterEquals = {position = 2, known = {TWO53 + 1, TWO53, MAX, MIN, 1, -2}, others = QUARTERS, refused = "unknown integer with an unknown float"}
+    scaled = {
+        position = 1,
+        known = {1.5, -0.0, 0.75, NAN, math.huge, 2.0 ^ -1074},
+        others = {0, 1, 2, -1, MAX},
+        refused = "float parameter"
+    },
+    quartersBelow = {
+        position = 2,
+        known = {0.1, 1.25, 1.26, 30.0, NAN},
+        others = {0, 1, 4},
+        refused = "float parameter"
+    },
+    quarterAbove = {
+        position = 2,
+        known = {TWO53 + 1, TWO53, MAX, MIN, 1, -2},
+        others = QUARTERS,
+        refused = "unknown integer with an unknown float"
+    },
+    quarterBelow = {
+        position = 2,
+        known = {TWO53 + 1, TWO53, MAX, MIN, 1, -2},
+        others = QUARTERS,
+        refused = "unknown integer with an unknown float"
+    },
+    quarterEquals = {
+        position = 2,
+        known = {TWO53 + 1, TWO53, MAX, MIN, 1, -2},
+        others = QUARTERS,
+        refused = "unknown integer with an unknown float"
+    }
 }
 
 function M.numericCorpusFoldsAndEmitsWithTheContractsRules()
@@ -678,7 +736,10 @@ function M.numericCorpusFoldsAndEmitsWithTheContractsRules()
     for _, name in ipairs(numbers.order) do
         local mixed = MIXED[name]
         if mixed then
-            test(refused[name] ~= nil and refused[name]:find(mixed.refused, 1, true), name .. ": " .. tostring(refused[name]))
+            test(
+                refused[name] ~= nil and refused[name]:find(mixed.refused, 1, true),
+                name .. ": " .. tostring(refused[name])
+            )
             local position = mixed.position
             for _, k in ipairs(mixed.known) do
                 local result = evaluate.specialize(numbers.core, name, {[position] = k}, numbers.options)
@@ -697,7 +758,10 @@ function M.numericCorpusFoldsAndEmitsWithTheContractsRules()
             local inputs = numbers.samples[name]
             for _, args in ipairs(inputs) do
                 local want = shipped[name](table.unpack(args))
-                test(agree(interpret.run(numbers.core, name, args)[1], want), name .. ": interpretation and the shipped interpreter")
+                test(
+                    agree(interpret.run(numbers.core, name, args)[1], want),
+                    name .. ": interpretation and the shipped interpreter"
+                )
             end
             agrees("evaluator", numbers, graphs[name], name, inputs, nil, graphs)
             cases = cases + #inputs
@@ -749,6 +813,5 @@ function M.knownOperandsFoldToConstantsWithExactBits()
     test.eq(all.values[1], wrapped)
     test(wrapped < 0, "3^41 wraps past the 64-bit range")
 end
-
 
 return M
