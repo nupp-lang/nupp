@@ -57,9 +57,9 @@ function M.layout(rawSpec, element)
     return array._layout(facts(rawSpec, element))
 end
 
-function M.allocate(element, count, rawSpec)
+function M.allocate(element, count, rawSpec, allocator)
     -- Main's storage adapter checks count-dependent layout and overflow.
-    return array._allocateColumns(element, count, facts(rawSpec, element))
+    return array._allocateColumns(element, count, facts(rawSpec, element), allocator)
 end
 
 return M

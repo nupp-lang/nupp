@@ -297,8 +297,8 @@ end
 
 --- `table.Array.alloc(element, count, "columnar")`, with the checker's field
 --- specification `raw`.
-export function allocate(element: any, count: any, raw: any): any
-    return arrays()._allocateColumns(element, count, facts(raw, element))
+export function allocate(element: any, count: any, raw: any, allocator: any?): any
+    return arrays()._allocateColumns(element, count, facts(raw, element), allocator)
 end
 
 --- `table.Array.layoutof(element)`, with the checker's field specification

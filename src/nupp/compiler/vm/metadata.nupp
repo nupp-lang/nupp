@@ -6,6 +6,7 @@ const assert2 = require("assert")
 -- Recipes and descriptors come from semantic analysis, never generated Lua.
 local numbertext = require("nupp.compiler.numbertext")
 local callable = require("nupp.compiler.vm.callable")
+local namedArguments = require("nupp.compiler.vm.namedarguments")
 
 -- Declaration keys are spelled independently of the checkout's location.
 local portable = require("nupp.compiler.reflection").portableKey
@@ -1194,12 +1195,18 @@ export function expand(root: any, moduleName: string?): any
             -- The VM binding measures main's columnar layout from the row's
             -- storage descriptor and the checker's declared fields.
             local spec = current.soaLayout
+            namedArguments.normalize(current)
             local arguments = current.args and current.args.exprs or {}
             local raw = data({name = spec.name, spec = spec.spec, printed = spec.printed})
             local soa = required("nupp.vm.arraylayout")
             local lowered
             if current.soaOperation == "allocate" then
-                lowered = call(field(soa, "allocate"), {arguments[1] or data(nil), arguments[2] or data(nil), raw})
+                lowered = call(field(soa, "allocate"), {
+                    arguments[1] or data(nil),
+                    arguments[2] or data(nil),
+                    raw,
+                    arguments[4]
+                })
             else
                 lowered = call(field(soa, "layout"), {raw, arguments[1] or data(nil)})
             end

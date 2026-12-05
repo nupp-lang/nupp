@@ -1,0 +1,35 @@
+@!internal
+module bytes.internal.allocatorstorage
+
+local contract = require("bytes.internal.allocatorcontract")
+
+local function checkedPointer(
+    exclusive block: contract.Block,
+    bytes: integer,
+    alignment: integer
+): uint8[?] borrows (block)
+    if block.size < bytes or block.alignment < alignment or block.alignment % alignment ~= 0 then
+        error("nupp: allocator returned insufficient storage or alignment", 2)
+    end
+    local view = block:write()
+    local pointer, count = view:ref()
+    if count < bytes then
+        error("nupp: allocator returned a short write span", 2)
+    end
+
+    return pointer
+end
+
+-- Array and Buffer retain the Block until no pointer into it is in use.
+export const pointer: function(
+    exclusive block: contract.Block,
+    bytes: integer,
+    alignment: integer
+): uint8[?] = checkedPointer as any
+
+export function dispose(borrows raw: any): nil
+    @nosuspend do
+        local close: @nosuspend function(borrows block: any): nil = raw.close as any
+        close(raw)
+    end
+end

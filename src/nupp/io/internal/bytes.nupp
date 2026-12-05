@@ -6,6 +6,7 @@ local immutable = require("bytes.internal.bytestypes")
 local physical = require("nupp.runtime.storage")
 local span = require("bytes.span")
 local bufferstate = require("nupp.io.internal.bufferstate")
+local allocation = require("bytes.internal.allocatorcontract")
 -- Raw storage stays private; every lent view retains the buffer as its anchor.
 local foreignRead: function(
     borrows owner: any,
@@ -332,7 +333,7 @@ local readBuffer: function(exclusive source: Buffer): affine(Reader) borrows (so
 local readSpan: function(borrows source: span.Span<uint8>): affine(Reader) borrows (source)
 local readSharedBytes: function(source: immutable.SharedBytes): Reader
 local writeBuffer: function(exclusive destination: Buffer): affine(Writer) borrows (destination)
-local createBuffer: function(initial: integer | string?): affine(Buffer)
+local createBuffer: function(initial: integer | string?, allocator: allocation.Allocator?): affine(Buffer)
 
 --- An appending byte sink.
 ---
@@ -678,8 +679,8 @@ local writeAt: function(exclusive self: Buffer, bytes: string, offset: integer?)
 --- @export
 export sealed interface Buffer is own.Closeable
     --- Creates growable byte storage from bytes or a starting capacity.
-    function create(initial: integer | string?): affine(Buffer)
-        return createBuffer(initial)
+    function create(initial: integer | string?, allocator: allocation.Allocator?): affine(Buffer)
+        return createBuffer(initial, allocator)
     end
 
     metamethod __len: function(borrows self: Buffer): integer
@@ -1758,17 +1759,18 @@ end
 --- ```
 ---
 --- @param initial the starting bytes, a starting capacity, or nothing
+--- @param allocator the allocator for the initial backing and later growth
 --- @return the buffer, owned by the caller
 --- @raises string when initial is neither bytes nor a capacity
 --- @export
-export function newBuffer(initial: integer | string?): affine(Buffer)
+export function newBuffer(initial: integer | string?, allocator: allocation.Allocator?): affine(Buffer)
     if initial ~= nil and type(initial) ~= "number" and type(initial) ~= "string" then
         error("nupp: bytes.Buffer.create initial value must be bytes or a capacity", 2)
     end
     local bytes = type(initial) == "string" and initial as string or ""
     local capacity = type(initial) == "number" and bounds.count(initial, "bytes.Buffer.create capacity", 2) or #bytes
 
-    return bufferFacade(HeapBuffer(_state = bufferstate.create(bytes, capacity)))
+    return bufferFacade(HeapBuffer(_state = bufferstate.create(bytes, capacity, allocator)))
 end
 
 createBuffer = newBuffer

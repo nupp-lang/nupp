@@ -91,6 +91,11 @@ end
 
 local M = {}
 
+function M.allocatorFollowsTheLayoutAndBufferGrowth()
+    local root = require("helpers.paths").absoluteTests .. "/fixtures/allocator-storage"
+    require("helpers.contractproject").open(root).run("src/main.nupp")
+end
+
 function M.directFieldsAndWholeRowsKeepValueSemantics()
     local value, code = runs(
         PRELUDE
