@@ -2112,6 +2112,43 @@ function M.scopesKeepDeliveryExplicitAndRejectUnassignedSuites()
     os.execute(("rm -rf %q"):format(dir))
 end
 
+-- A scope glob claims the suites no name does, and one matching nothing is
+-- refused rather than quietly scoping nothing. A group's `!name` takes a
+-- suite its glob matched back out, and only one the group holds.
+function M.scopeGlobsAndGroupExclusionsHoldTheirMembers()
+    local dir = os.tmpname()
+    os.remove(dir)
+    assert(os.execute(("mkdir -p %q"):format(dir .. "/tests")) == 0)
+    write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
+    write(dir .. "/tests/unittest.lua", "return {passes = function() end}\n")
+    write(dir .. "/tests/peonetest.lua", "return {passes = function() end}\n")
+    write(dir .. "/tests/petwotest.lua", "return {passes = function() end}\n")
+    write(
+        dir .. "/tests/groups.lua",
+        'return {}, {scopes = {unittest = "unit", petwotest = "delivery"}, scopeGlobs = {["pe*test"] = "component"}}\n'
+    )
+    local json = require("testjson")
+    local component = json.decode(runJson(dir, "--scope=component --jobs=1 --fresh --json"))
+    test.eq(component.total, 1)
+    test.eq(component.tests[1].scope, "component")
+    test.eq(json.decode(runJson(dir, "--scope=delivery --jobs=1 --json")).total, 1)
+    write(
+        dir .. "/tests/groups.lua",
+        'return {pe = {"pe*test", "!petwotest"}, stray = {"pe*test", "!unittest"}}, '
+        .. '{scopes = {unittest = "unit", peonetest = "unit", petwotest = "unit"}, '
+        .. 'scopeGlobs = {["zz*test"] = "unit"}}\n'
+    )
+    test.matches(run(dir, "--list-suites"), "scopes zz%*test, which matches no suite")
+    write(
+        dir .. "/tests/groups.lua",
+        'return {pe = {"pe*test", "!petwotest"}, stray = {"pe*test", "!unittest"}}, '
+        .. '{scopes = {unittest = "unit", peonetest = "unit", petwotest = "unit"}}\n'
+    )
+    test.eq(run(dir, "--scope=all --group=pe --list-suites"):match("^%s*(.-)%s*$"), "peonetest")
+    test.matches(run(dir, "--group=stray --list-suites"), "excludes unittest, which it does not hold")
+    os.execute(("rm -rf %q"):format(dir))
+end
+
 -- A suite or case tests/groups.lua requires of one runtime is reported as not
 -- executed, with its reason, on the other, and a held-back suite is never
 -- loaded. Whichever runtime runs this, exactly one side of each pair runs, and

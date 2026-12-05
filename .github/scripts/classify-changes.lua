@@ -80,6 +80,16 @@ local rules = {
     {"^scripts/docs%-serve%.mjs$", {"docs"}},
     {"^scripts/rust%-dependency%-notices", {"docs", "packaging"}},
 
+    -- The partial evaluator is not reachable from the compiler's entry point
+    -- yet: nothing the compiler, its tools or the runtime run requires it, so
+    -- a change to it or its suites can affect only those suites. `pe` is held
+    -- to that by tests/tools/repository/pewiringtest.lua, which fails once a
+    -- module outside it requires it; remove these two rules and the `except`s
+    -- below that name them when it does, and the evaluator is a compiler
+    -- change like any other.
+    {"^src/nupp/compiler/pe/", {"pe"}},
+    {"^tests/compiler/pe/", {"pe"}},
+
     {"^src/nupp/compiler/aot/", {"compiler", "aot", "browser"}},
     {"^src/nupp/tools/build/project%.nupp$", {"compiler"}},
     {"^src/nupp/compiler/check/aot%.nupp$", {"compiler", "aot"}},
@@ -95,7 +105,7 @@ local rules = {
     -- its suite and its fixpoint, so they select what compiler source does.
     {"^src/nupp/tools/", {"compiler"}},
     {"^scripts/module%-exports%.lua$", {"compiler"}},
-    {"^src/nupp/compiler/", {"compiler"}},
+    {"^src/nupp/compiler/", {"compiler"}, except = {"^src/nupp/compiler/pe/"}},
     {"^src/simd%.nupp$", {"library", "aot", "browser", "simd"}},
     {"^src/simd/", {"library", "aot", "browser", "simd"}},
     -- The generated conformance programs allocate and view their lanes through
@@ -165,7 +175,7 @@ local rules = {
     {"^src/math/random%.nupp$", {"library", "browser"}},
     {"^src/math/internal/random%.nupp$", {"library", "browser"}},
     {"^src/package/nupp/", {"compiler", "library", "browser", "native"}},
-    {"^src/nupp/", {"library"}},
+    {"^src/nupp/", {"library"}, except = {"^src/nupp/compiler/pe/"}},
 
     {"^native/", {"native"}, except = {"^native/proofs/"}},
     {"^runtime/wasm/", {"browser"}},
@@ -199,7 +209,8 @@ local rules = {
             ["tests/tools/toolchain/wgpunativepintest.py"] = true,
             ["tests/fixtures/wgpu/abi.c"] = true,
             ["tests/fixtures/naga-panic.spv"] = true
-        }
+        },
+        except = {"^tests/compiler/pe/"}
     },
 
     -- What a clean machine's setup, build and packaging run through, and what
@@ -367,7 +378,7 @@ function classifier.classify(paths)
 
     -- Every source change gets the fast checker and the in-process suites. That
     -- is the floor, not a judgement about what the change can reach.
-    local source = surfaces.compiler
+    local broadSource = surfaces.compiler
         or surfaces.library
         or surfaces.native
         or surfaces.browser
@@ -379,6 +390,7 @@ function classifier.classify(paths)
         or surfaces.editors
         or surfaces.measurement
         or surfaces.evals
+    local source = broadSource or surfaces.pe
     if source then
         select(jobs, "fast-checks", "source changed", reasons)
         select(jobs, "linux-integration", "source changed", reasons)
@@ -407,7 +419,12 @@ function classifier.classify(paths)
         select(jobs, "gpu-windows", why, reasons)
     end
 
-    return {surfaces = surfaces, jobs = jobs, reasons = reasons, proofs = proofs}
+    -- The partial evaluator alone reaches only its own suites, which the Linux
+    -- matrix composer runs as a single leg (`--group=partial-evaluation`) when
+    -- this is set. Any other source surface keeps the change's full lanes.
+    local peOnly = surfaces.pe == true and not broadSource and not surfaces.everything and not surfaces.unclassified
+
+    return {surfaces = surfaces, jobs = jobs, reasons = reasons, proofs = proofs, peOnly = peOnly}
 end
 
 -- The jobs that provision a macOS or Windows runner.
@@ -439,6 +456,19 @@ function classifier.withoutMacos(selection)
             selection.jobs[name] = nil
             selection.reasons[name] = "a push runs macOS only when asked ([ci macos]); nightly runs it"
         end
+    end
+
+    return selection
+end
+
+--- A pull request or a push to a task branch leaves the fixpoint out: it is
+--- the longest Linux job, and a change to the compiler's sources is held to it
+--- locally before it is pushed (AGENTS.md). Trunk pushes, the nightly run and
+--- a dispatch keep it whenever the change selects it.
+function classifier.withoutFixpoint(selection)
+    if selection.jobs.fixpoint then
+        selection.jobs.fixpoint = nil
+        selection.reasons.fixpoint = "the fixpoint runs on trunk pushes, nightly and dispatch"
     end
 
     return selection
@@ -490,10 +520,16 @@ if invokedDirectly then
     if os.getenv("NUPP_CI_NO_MACOS") == "true" then
         classifier.withoutMacos(selection)
     end
+    if os.getenv("NUPP_CI_NO_FIXPOINT") == "true" then
+        classifier.withoutFixpoint(selection)
+    end
     io.stdout:write(classifier.encode(selection), "\n")
     for _, name in ipairs(classifier.jobs) do
         local chosen = selection.jobs[name] and "true" or "false"
         io.stderr:write(("%-20s %-5s %s\n"):format(name, chosen, selection.reasons[name] or ""))
+    end
+    if selection.peOnly then
+        io.stderr:write("only the partial evaluator changed: Linux runs --group=partial-evaluation\n")
     end
     local output = os.getenv("GITHUB_OUTPUT")
     if output then
@@ -502,6 +538,7 @@ if invokedDirectly then
             handle:write(("%s=%s\n"):format(name, selection.jobs[name] and "true" or "false"))
         end
         handle:write("proof-names=", table.concat(selection.proofs, " "), "\n")
+        handle:write("pe-only=", selection.peOnly and "true" or "false", "\n")
         handle:write("selection=", classifier.encode(selection), "\n")
         handle:close()
     end
