@@ -438,8 +438,9 @@ end
 -- unrolling, inlining or branch-free logic." Those trades are named here, and
 -- the traded measure is held to `functiongraph` instead: the spike computed
 -- `inRange` and `exclusive` branch-free with `IAnd`/`IOr`, inlined the
--- branching callees of `countIn` and `spread`, which the evaluator calls as
--- `functiongraph` does, and unrolled `run`'s loop.
+-- branching callee of `spread`, which the evaluator's build profile calls as
+-- `functiongraph` does (it inlines `countIn`'s, a branch's test), and
+-- unrolled `run`'s loop.
 local SPIKE_TRADES = {
     inRange = {blocks = true},
     exclusive = {blocks = true, ran = true},

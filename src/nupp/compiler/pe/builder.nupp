@@ -32,6 +32,13 @@ first needs it, so a selection ending an arm shares the enclosing merge, and
 one whose arms both leave has none: its region names merge 0. A `label` is
 the same forward meeting point without a branch, such as where an inlined
 call's returns continue.
+
+A `safepoint` records where the runtime's budget would be charged in the
+code being built, with a stack map: the values a set of variables hold there.
+It is metadata, not an instruction, so it changes no block, parameter or
+instruction of the graph. It sits after an instruction of a block or, where
+the current point is an untaken edge, on that edge, and `finish` renumbers its
+values with the graph's. A value nothing else keeps alive is dropped from it.
 ]]
 module nupp.compiler.pe.builder
 
@@ -265,6 +272,8 @@ export function new(g: any, options: any?): any
         kinds = {},
         loopOf = {},
         loops = {},
+        safepoints = {},
+        emitted = 0,
         temps = 0,
         removed = 0,
         work = 0,
@@ -371,6 +380,7 @@ export function emit(s: any, op: string, args: any, kind: string?, slot: integer
         id = graph.emit(g, b, op, args, s.pos, nil, slot)
     end
     b.frame[#b.op] = s.frame
+    s.emitted = s.emitted + 1
     if id ~= nil then
         s.defBlock[id] = b.id
     end
@@ -423,6 +433,41 @@ export function read(s: any, var: integer): any
     end
 
     return value
+end
+
+-- What `vars` hold at the end of block `at`, read as `read` would but without
+-- marking a parameter used, so a stack map keeps no parameter alive.
+local function peekIn(s: any, at: integer, vars: {integer}): any
+    local out: any = {}
+    for _, var in ipairs(vars) do
+        out[var] = readIn(s, at, var)
+    end
+
+    return out
+end
+
+--- Records a safepoint here: `info`, which the builder does not read, and the
+--- values variables `vars` hold. Where several paths reach the current point
+--- and no block joins them yet, each path gets its own, so recording one
+--- makes no block.
+export function safepoint(s: any, info: any, vars: {integer}): nil
+    local at = assert(s.current, "a safepoint where no path reaches")
+    local list = s.safepoints
+    if type(at) ~= "table" then
+        local b = s.g.blocks[at]
+        list[#list + 1] = {block = at, after = #b.op, info = info, values = peekIn(s, at, vars), pos = s.pos}
+        return
+    end
+    for _, entry in ipairs(at.entries) do
+        if type(entry) == "number" then
+            local b = s.g.blocks[entry]
+            list[#list + 1] = {block = entry, after = #b.op, info = info, values = peekIn(s, entry, vars), pos = s.pos}
+        else
+            list[
+                #list + 1
+            ] = {block = entry.from, edge = entry.edge, info = info, values = peekIn(s, entry.from, vars), pos = s.pos}
+        end
+    end
 end
 
 local function terminate(s: any, term: any): nil
@@ -823,16 +868,122 @@ export function finish(s: any): any
             end
         end
     end
+    for _, sp in ipairs(s.safepoints) do
+        for var, binding in pairs(sp.values) do
+            sp.values[var] = resolve(s, binding)
+        end
+    end
+    -- The ids pruning will give the values it keeps, worked out as it does:
+    -- a parameter is kept when an instruction or terminator uses it, or an
+    -- edge carries it to one that is kept; ids go densely to the function's
+    -- parameters, then block by block to kept parameters and results.
+    local used: {[integer]: boolean} = {}
+    local feeders: {[integer]: {integer}} = {}
+    for id = 1, #blocks do
+        local b = blocks[id]
+        for i = 1, #b.op do
+            local sig, args = parsed[b.op[i]], b.args[i]
+            for j = 1, #args do
+                if type(args[j]) == "number" and valueOperand(sig, j) then
+                    used[args[j]] = true
+                end
+            end
+        end
+        local t = b.term
+        if t.value ~= nil then
+            used[t.value] = true
+        end
+        for _, v in ipairs(t.values or {}) do
+            used[v] = true
+        end
+        for _, e in ipairs(t.edges) do
+            for i, p in ipairs(blocks[e.target].params) do
+                local list = feeders[p] or {}
+                feeders[p] = list
+                list[#list + 1] = e.args[i]
+            end
+        end
+    end
+    local pending: {integer} = {}
+    for v in pairs(used) do
+        pending[#pending + 1] = v
+    end
+    while #pending > 0 do
+        local v = table.remove(pending) as integer
+        for _, f in ipairs(feeders[v] or {}) do
+            if not used[f] then
+                used[f] = true
+                pending[#pending + 1] = f
+            end
+        end
+    end
+    local renumber: {[integer]: integer} = {}
+    local count: integer = g.nparams
+    for i = 1, g.nparams do
+        renumber[i] = i
+    end
+    local kept: {integer} = {}
+    for id = 1, #blocks do
+        local b = blocks[id]
+        kept[id] = 0
+        for _, v in ipairs(b.params) do
+            if used[v] then
+                count = count + 1
+                renumber[v] = count
+                kept[id] = kept[id] + 1
+            end
+        end
+        for _, v in ipairs(b.dst) do
+            if v ~= 0 then
+                count = count + 1
+                renumber[v] = count
+            end
+        end
+    end
     -- A parameter whose value was read but then never used, as a copy into a
     -- variable nothing reads, goes with the ids removed parameters left.
     graph.prune(g)
+    for id = 1, #blocks do
+        assert(#blocks[id].params == kept[id], "pruning kept the parameters the safepoints were renumbered for")
+    end
+
+    local function renumbered(v: integer): integer?
+        return renumber[v]
+    end
+
+    local out: {any} = {}
+    for _, sp in ipairs(s.safepoints) do
+        local values: any = {}
+        for var, binding in pairs(sp.values) do
+            if known(binding) then
+                values[var] = binding
+            else
+                values[var] = renumbered(binding)
+            end
+        end
+        local edge: integer? = nil
+        if sp.edge ~= nil then
+            for i, e in ipairs(blocks[sp.block].term.edges) do
+                if rawequal(e, sp.edge) then
+                    edge = i
+                end
+            end
+        end
+        out[#out + 1] = {block = sp.block, after = sp.after, edge = edge, info = sp.info, values = values, pos = sp.pos}
+    end
+    g.safepoints = out
 
     return g
 end
 
 --- What building cost and kept: `work`, the reads, carries and operand
 --- visits done, which grows with the graph emitted; `removed`, the trivial
---- parameters removed.
+--- parameters removed; `emitted`, the instructions emitted.
 export function stats(s: any): any
-    return {work = s.work, removed = s.removed}
+    return {work = s.work, removed = s.removed, emitted = s.emitted}
+end
+
+--- The instructions emitted so far, which the policy's code budget counts.
+export function emitted(s: any): integer
+    return s.emitted
 end
