@@ -20,6 +20,29 @@ local function countOf(count)
     return count
 end
 
+-- Keep the original address, which may precede the aligned usable bytes.
+function M.allocatebytes(count, alignment)
+    countOf(count)
+    local minimum = math.max(1, count)
+    assert(minimum <= nativeLimit - alignment + 1, "nupp: aligned byte extent is too large")
+    local owner = foreign.C.malloc(minimum + alignment - 1)
+    assert(owner ~= nil, "nupp: byte allocation failed")
+    foreign.gc(owner, foreign.C.free)
+    local remainder = assert(tonumber(foreign.cast("uintptr_t", owner) % alignment))
+    local pointer = foreign.cast("uint8_t *", owner) + (alignment - remainder) % alignment
+    foreign.fill(pointer, count)
+
+    return pointer, owner
+end
+
+function M.freebytes(owner)
+    foreign.C.free(foreign.gc(owner, nil))
+end
+
+function M.finalizer(close)
+    return foreign.gc(foreign.new("uint8_t[1]"), close)
+end
+
 function M.row(element, layout, columns, index)
     local value = foreign.new(element)
     for ordinal, field in ipairs(layout.fields) do

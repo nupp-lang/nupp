@@ -1,7 +1,9 @@
 -- Managed arrays retain storage owners instead of native malloc pointers.
-local _DYNAMIC_REQUIRES = "@requires-dynamically nupp.runtime.storage"
+local _DYNAMIC_REQUIRES = "@requires-dynamically nupp.runtime.storage, nupp.runtime.provider.heapstorage"
 local storageModule = table.concat({"nupp", "runtime", "storage"}, ".")
 local physical = require(storageModule)
+local heapModule = table.concat({"nupp", "runtime", "provider", "heapstorage"}, ".")
+local heap = require(heapModule)
 local M = {}
 local MAX_EXACT_INTEGER = 9007199254740991
 
@@ -12,6 +14,18 @@ local function countOf(count)
     )
 
     return count
+end
+
+function M.allocatebytes(count, alignment)
+    return heap.allocalignedbytes(countOf(count), alignment)
+end
+
+function M.freebytes(_owner)
+    -- Managed backing is released after the last reference is cleared.
+end
+
+function M.finalizer(close)
+    return setmetatable({}, {__gc = close})
 end
 
 -- A struct instance with no fields by name (the native core's bytes) is

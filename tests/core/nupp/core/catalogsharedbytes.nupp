@@ -4,6 +4,7 @@ const {SharedBytes as SharedBytes2} = require("bytes")
 const {type SharedBytes as SharedBytes2} = require("bytes")
 const bytes = require("bytes")
 
+const allocator = require("bytes.allocator")
 local ffi = require("ffi")
 local calls = require("nupp.runtime.storagecalls")
 local SharedBytes = SharedBytes2
@@ -117,6 +118,20 @@ assert(not calls.aligned("abcd", 0, 0))
 assert(not calls.aligned("abcd", 0, 3))
 assert(not calls.aligned("abcd", 0, 16))
 assert(not calls.aligned(4, 0, 1))
+
+local function alignedBlocks(policy: allocator.Allocator): nil
+    local first = policy:allocate(3, 64)
+    local block = policy:allocate(7, 64)
+    assert(calls.aligned(first:read():ref(), 0, 64))
+    local pointer = block:read():ref()
+    assert(calls.aligned(pointer, 0, 64))
+    assert(not calls.aligned(pointer, 1, 64))
+end
+
+alignedBlocks(allocator.system)
+local arena = allocator.arena(256)
+alignedBlocks(arena)
+arena:close()
 
 local function deferred(name: string): any
     return require(name)

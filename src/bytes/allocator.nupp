@@ -1,0 +1,273 @@
+module bytes.allocator
+
+local contract = require("bytes.internal.allocatorcontract")
+local span = require("bytes.span")
+local spans = require("nupp.mem.span")
+local physical = require("nupp.runtime.storage")
+local pages = require("bytes.internal.allocatorpages")
+local type Page = pages.Page
+local type ArenaState = pages.ArenaState
+
+export type Block = contract.Block
+export type Allocator = contract.Allocator
+
+local storage = require("nupp.array.internal.storage") as {
+    allocatebytes: @nosuspend function(integer, integer): (uint8[?], any),
+    freebytes: @nosuspend function(borrows owner: any): nil,
+    finalizer: function(close: @nosuspend function(): nil): any
+}
+local fill = physical.fill as @nosuspend function(borrows pointer: any, integer, integer): nil
+local readBytes = rawget(
+    spans as table,
+    "__arrayRead"
+) as function(borrows anchor: any, any, integer): span.Span<uint8> borrows (anchor)
+local writeBytes = rawget(
+    spans as table,
+    "__arrayWrite"
+) as function(borrows anchor: any, any, integer): span.Writable<uint8> borrows (anchor)
+
+const MAX_EXTENT: integer = 9007199254740991
+const DEFAULT_PAGE_SIZE: integer = 65536
+
+local function validate(count: integer, alignment: integer): nil
+    @nosuspend do
+        if not (count >= 0 and count <= MAX_EXTENT and count % 1 == 0) then
+            error("nupp: byte allocation size must be a non-negative integer within the exact range", 2)
+        end
+        if not (alignment > 0 and alignment <= MAX_EXTENT and alignment % 1 == 0)
+            or (alignment & (alignment - 1)) ~= 0
+        then
+            error("nupp: byte allocation alignment must be a positive power of two", 2)
+        end
+    end
+end
+
+local record SystemBlock is contract.Block
+    @readonly size: integer
+    @readonly alignment: integer
+    @private _owner: any
+    @private _pointer: uint8[?]?
+
+    function read(borrows self): span.Span<uint8> borrows (self)
+        local pointer = assert(self._pointer, "nupp: byte block is closed")
+        return readBytes(self, pointer, self.size)
+    end
+
+    function write(exclusive self): span.Writable<uint8> borrows (self)
+        local pointer = assert(self._pointer, "nupp: byte block is closed")
+        return writeBytes(self, pointer, self.size)
+    end
+
+    function close(takes self): nil
+        @nosuspend do
+            if self._pointer == nil then
+                return
+            end
+            local owner = self._owner
+            self._pointer, self._owner = nil, nil
+            storage.freebytes(owner)
+        end
+    end
+end
+
+local record System is contract.Allocator
+    function allocate(self, count: integer, alignment: integer): Block
+        @nosuspend do
+            validate(count, alignment)
+            local pointer, owner = storage.allocatebytes(count, alignment)
+            return SystemBlock(size = count, alignment = alignment, _owner = owner, _pointer = pointer)
+        end
+    end
+end
+
+export const system: Allocator = System()
+
+local function acquirePage(page: Page): nil
+    local block = page._block
+    local write = block.write as function(exclusive owner: any): span.Writable<uint8> borrows (owner)
+    local writable = write(block)
+    @unsafe do
+        -- The stored writer retains the pointer's bounds and its exclusive
+        -- loan on the backing block until the page is released.
+        local ref = writable.ref as any as function(exclusive owner: span.Writable<uint8>): (any, integer)
+        local pointer, count = ref(writable)
+        if count ~= page.capacity then
+            error("nupp: arena backing returned the wrong writable extent", 2)
+        end
+        page._writer = own.release(writable)
+        page._pointer = pointer
+    end
+end
+
+local function pagePointer(page: Page, offset: integer): any
+    if page._pointer == nil then
+        if page._opening then
+            error("nupp: arena backing view is already being opened", 2)
+        end
+        page._opening = true
+        local ok, reason = pcall(acquirePage, page)
+        page._opening = false
+        if not ok then
+            error(reason, 0)
+        end
+    end
+
+    @unsafe do
+        local pointer = borrowFrom(page._pointer as uint8*, page)
+        return (pointer + offset) as any
+    end
+end
+
+local record ArenaBlock is contract.Block
+    @readonly size: integer
+    @readonly alignment: integer
+    @private _state: ArenaState
+    @private _page: Page?
+    @private @readonly _offset: integer
+
+    function read(borrows self): span.Span<uint8> borrows (self)
+        local page = assert(self._page, "nupp: byte block is closed")
+        return readBytes(self, pagePointer(page, self._offset), self.size)
+    end
+
+    function write(exclusive self): span.Writable<uint8> borrows (self)
+        local page = assert(self._page, "nupp: byte block is closed")
+        return writeBytes(self, pagePointer(page, self._offset), self.size)
+    end
+
+    function close(takes self): nil
+        @nosuspend do
+            if self._page == nil then
+                return
+            end
+            self._page = nil
+            local state = self._state
+            state.leased = state.leased - 1
+            if state.closed and state.leased == 0 then
+                pages.release(state)
+            end
+        end
+    end
+end
+
+local function pageFor(state: ArenaState, count: integer, alignment: integer): (Page?, integer)
+    @nosuspend do
+        for _, page in ipairs(state.pages) do
+            if page.alignment % alignment == 0 then
+                local padding = (-page.used) % alignment
+                local free = page.capacity - page.used
+                if padding <= free and count <= free - padding then
+                    return page, (page.used + padding) as integer
+                end
+            end
+        end
+
+        return nil, 0
+    end
+end
+
+export record Arena is contract.Allocator
+    @private @readonly _state: ArenaState
+    @private @readonly _backing: Allocator
+    @private @readonly _pageSize: integer
+    @private @readonly _finalizer: any
+
+    function allocate(self, count: integer, alignment: integer): Block
+        @nosuspend do
+            validate(count, alignment)
+            local state = self._state
+            if state.closed then
+                error("nupp: byte arena is closed", 2)
+            end
+            local page, offset = pageFor(state, count, alignment)
+            local value = ArenaBlock(size = count, alignment = alignment, _state = state, _page = nil, _offset = offset)
+            if page == nil then
+                local capacity = count > self._pageSize and count or self._pageSize
+                local backing: Block = self._backing:allocate(capacity, alignment)
+                if backing.size ~= capacity or backing.alignment < alignment or backing.alignment % alignment ~= 0 then
+                    backing:close()
+                    error("nupp: arena backing returned an incompatible block", 2)
+                end
+                page = pages.Page(
+                    capacity = capacity,
+                    alignment = backing.alignment,
+                    used = 0,
+                    _block = false,
+                    _writer = nil,
+                    _pointer = nil,
+                    _opening = false
+                )
+                state.pages[#state.pages + 1] = page
+                page._block = @unsafe own.release(backing)
+            end
+            page.used = offset + count
+            state.leased = state.leased + 1
+            value._page = page
+
+            return value
+        end
+    end
+
+    function reset(self): nil
+        @nosuspend do
+            local state = self._state
+            if state.closed then
+                error("nupp: byte arena is closed", 2)
+            elseif state.leased ~= 0 then
+                error("nupp: byte arena still has live blocks", 2)
+            end
+            for _, page in ipairs(state.pages) do
+                if page._pointer ~= nil then
+                    fill(page._pointer, page.used, 0)
+                end
+                page.used = 0
+            end
+        end
+    end
+
+    function close(self): nil
+        @nosuspend do
+            pages.release(self._state, true)
+        end
+    end
+end
+
+export function arena(pageSize: integer?, allocator: Allocator?): Arena
+    local capacity = pageSize or DEFAULT_PAGE_SIZE
+    validate(capacity, 1)
+    if capacity == 0 then
+        error("nupp: byte arena page size must be positive", 2)
+    end
+    local state = pages.ArenaState(pages = {}, leased = 0, closed = false)
+    local close: @nosuspend function(): nil = function(): nil
+        pages.release(state, true)
+    end
+
+    return Arena(
+        _state = state,
+        _backing = allocator or system,
+        _pageSize = capacity,
+        _finalizer = storage.finalizer(close)
+    )
+end
+
+local record RequestLimit is contract.Allocator
+    @private @readonly _backing: Allocator
+    @private @readonly _maximum: integer
+
+    function allocate(self, count: integer, alignment: integer): Block
+        @nosuspend do
+            validate(count, alignment)
+            if count > self._maximum then
+                error("nupp: byte allocation exceeds the request limit", 2)
+            end
+
+            return self._backing:allocate(count, alignment)
+        end
+    end
+end
+
+export function limit(allocator: Allocator, maximum: integer): Allocator
+    validate(maximum, 1)
+    return RequestLimit(_backing = allocator, _maximum = maximum)
+end
