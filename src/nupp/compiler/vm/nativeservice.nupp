@@ -19,6 +19,7 @@ local managedPlans: any = setmetatable({}, {__mode = "k"})
 local managedRows: any = setmetatable({}, {__mode = "k"})
 local allowed = {
     ["nupp.runtime.vm.arena"] = true,
+    ["nupp.runtime.vm.allocationsites"] = true,
     ["nupp.runtime.vm.heap"] = true,
     ["nupp.runtime.vm.collector"] = true,
     ["nupp.runtime.vm.marking"] = true,
@@ -3696,6 +3697,7 @@ end
 
 local paths = {
     {"nupp.runtime.vm.arena", "src/nupp/runtime/vm/arena.nupp"},
+    {"nupp.runtime.vm.allocationsites", "src/nupp/runtime/vm/allocationsites.nupp"},
     {"nupp.runtime.vm.heap", "src/nupp/runtime/vm/heap.nupp"},
     {"nupp.runtime.vm.collector", "src/nupp/runtime/vm/collector.nupp"},
     {"nupp.runtime.vm.marking", "src/nupp/runtime/vm/marking.nupp"},
@@ -3812,6 +3814,7 @@ local function buildX64Startup(systemV: boolean): any
         "nupp.runtime.core.guestscope",
         "nupp.runtime.core.gcstats",
         "nupp.runtime.vm.arena",
+        "nupp.runtime.vm.allocationsites",
         "nupp.runtime.vm.heap",
         "nupp.runtime.vm.values",
         "nupp.runtime.vm.objecthash",

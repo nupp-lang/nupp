@@ -87,6 +87,7 @@ export const HELPER_MODULES: {
 -- moves these functions to the common graph along with the other support code.
 local function allocatorModule(name: string): boolean
     return name == "nupp.runtime.vm.arena"
+        or name == "nupp.runtime.vm.allocationsites"
         or name == "nupp.runtime.vm.heap"
         or name == "nupp.runtime.vm.allocator"
         or name == "nupp.runtime.vm.marking"
@@ -116,6 +117,7 @@ export const RUNTIME_MODULES = {
     "src/nupp/runtime/vm/objectweak.nupp",
     "src/nupp/runtime/vm/objectconstruct.nupp",
     "src/nupp/runtime/vm/arena.nupp",
+    "src/nupp/runtime/vm/allocationsites.nupp",
     "src/nupp/runtime/vm/heap.nupp",
     "src/nupp/runtime/vm/allocator.nupp",
     "src/nupp/runtime/vm/marking.nupp",
