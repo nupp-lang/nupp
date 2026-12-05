@@ -1,0 +1,187 @@
+--[[
+The baseline stitcher: the run-time half of copy-and-patch
+(specs/todo/compiler/partial-evaluation-compiler.md, Decisions 11 and 13). It
+copies the published code template (nupp.compiler.pe.codetemplate) of each
+instruction of a function's bytecode into one handler-ABI function and fills
+its holes:
+
+- each operand hole with the operand the instruction encodes;
+- each continuation with a branch to the code of the instruction it
+  continues at, when that instruction is stitched, or to an exit;
+- each exit, one per pc the code leaves at, sets `x0` to that pc and
+  dispatches through the context's table to the interpreter's handler, so
+  the interpreter resumes there with the frame the code left.
+
+A stitched function keeps every slot in its frame window, as the handlers
+do, so an exit has no register to write back: the window is already the
+interpreter's. Calls stay relocations until `place` puts the code at an
+address. Stitching is linear in the instructions stitched.
+
+D11 makes run-time stitching typed runtime code. Until the bridge publishes
+code (D12), this runs in the compiler process and its output runs through
+the bridge's bundle loader; it is written as flat word arrays so it ports
+without a change of algorithm.
+]]
+module nupp.compiler.pe.stitch
+
+local arm = require("nupp.compiler.s0.arm64")
+local codetemplate = require("nupp.compiler.pe.codetemplate")
+local loader = require("nupp.compiler.pe.templateloader")
+
+--- The bytes of one instruction.
+export const INSTRUCTION_BYTES = 16
+
+-- The handler ABI's context register and the dispatch scratch registers.
+const CONTEXT = 4
+const TARGET = 16
+const OPCODE = 17
+
+-- Operand `spec` of the instruction at byte `at` of `code`.
+local function operand(code: string, at: integer, spec: any): integer
+    local width, offset = spec.width as integer, spec.offset as integer
+    local value: integer = 0
+    for i = width - 1, 0, -1 do
+        value = (value << 8) | (string.byte(code, at + offset + i + 1) as integer)
+    end
+    local bits = width * 8
+    if spec.signed and bits < 64 and value >= 1 << (bits - 1) then
+        value = value - (1 << bits)
+    end
+
+    return value
+end
+
+--- Stitches instructions `first` to `last`, numbered from 0, of bytecode
+--- `code`, with the template handles `handles` publishes by opcode;
+--- `dispatchOffset` is where the context holds the dispatch table. Answers
+--- `{words, entry, exits, calls, frameBytes}`: the code, the word offset of
+--- instruction `first`, the exit pcs and calls `place` fills, and the arena
+--- frame the code needs.
+export function stitch(
+    handles: {[integer]: any},
+    code: string,
+    first: integer,
+    last: integer,
+    dispatchOffset: integer
+): any
+    assert(
+        first >= 0 and last >= first and (last + 1) * INSTRUCTION_BYTES <= #code,
+        "stitch: instructions outside the code"
+    )
+    local templates: {[integer]: any} = {}
+    for op, handle in pairs(handles) do
+        templates[op] = assert(loader.inspectCode(handle), "stitch: a template the loader did not publish")
+    end
+    local starts: {[integer]: integer} = {}
+    local size: integer = 0
+    for i = first, last do
+        local t = templates[string.byte(code, i * INSTRUCTION_BYTES + 1)]
+        if t ~= nil then
+            starts[i] = size
+            size = size + (#t.words as integer)
+        end
+    end
+    local words: {integer} = {}
+    local exitOrder: {integer} = {}
+    local exitAt: {[integer]: integer} = {}
+    local calls: {any} = {}
+    local pending: {any} = {}
+    local frameBytes: integer = 0
+
+    local function exit(index: integer): nil
+        if exitAt[index] == nil then
+            exitAt[index] = -1
+            exitOrder[#exitOrder + 1] = index
+        end
+    end
+
+    for i = first, last do
+        local t = templates[string.byte(code, i * INSTRUCTION_BYTES + 1)]
+        if t ~= nil then
+            local base = starts[i] as integer
+            for w, word in ipairs(t.words) do
+                words[base + w] = word as integer
+            end
+            local bytes = t.frameBytes as integer
+            if bytes > frameBytes then
+                frameBytes = bytes
+            end
+            local values: {integer} = {}
+            for k, spec in ipairs(t.operands) do
+                values[k] = operand(code, i * INSTRUCTION_BYTES, spec)
+            end
+            for _, site in ipairs(t.sites) do
+                local v = values[site.operand as integer]
+                local at, rd = base + (site.word as integer), site.rd as integer
+                words[at] = arm.movz(64, rd, v & 0xffff, 0)
+                for half = 1, 3 do
+                    words[at + half] = arm.movk(64, rd, (v >> (half * 16)) & 0xffff, half)
+                end
+            end
+            for _, c in ipairs(t.continuations) do
+                local byte: integer = i * INSTRUCTION_BYTES + (c.c as integer)
+                for k, m in pairs(c.terms) do
+                    byte = byte + (m as integer) * values[k as integer]
+                end
+                assert(byte % INSTRUCTION_BYTES == 0, "stitch: a continuation between instructions")
+                local target = byte // INSTRUCTION_BYTES
+                if starts[target] == nil then
+                    exit(target)
+                end
+                pending[#pending + 1] = {word = base + (c.word as integer), target = target}
+            end
+            for _, call in ipairs(t.calls) do
+                calls[#calls + 1] = {word = base + (call.word as integer), name = call.name}
+            end
+        end
+    end
+    if starts[first] == nil then
+        exit(first)
+    end
+    -- One exit per pc the code leaves at: that pc, then the table dispatch.
+    local exits: {any} = {}
+    for _, index in ipairs(exitOrder) do
+        exitAt[index] = #words
+        exits[#exits + 1] = {word = #words + 1, index = index}
+        words[#words + 1] = arm.adr(0, 0)
+        words[#words + 1] = arm.ldr(8, TARGET, CONTEXT, dispatchOffset)
+        words[#words + 1] = arm.ldr(1, OPCODE, 0, 0)
+        words[#words + 1] = arm.memory64(false, TARGET, TARGET, OPCODE)
+        words[#words + 1] = codetemplate.BR_X16
+    end
+    for _, p in ipairs(pending) do
+        local dest = (starts[p.target] or exitAt[p.target]) as integer
+        local at = p.word as integer
+        words[at] = arm.b((dest + 1 - at) * 4)
+    end
+
+    return {
+        words = words,
+        entry = starts[first] or exitAt[first],
+        exits = exits,
+        calls = calls,
+        frameBytes = frameBytes
+    }
+end
+
+--- The words of stitched code `s` placed at byte `codeAt` of a region whose
+--- instruction 0 is at byte `bytecodeAt`, its calls bound to the byte offsets
+--- `symbols` names. Exits reach their pc by `adr`, so the instructions are
+--- within a megabyte of the code.
+export function place(s: any, codeAt: integer, bytecodeAt: integer, symbols: {[string]: integer}): {integer}
+    local words: {integer} = {}
+    for i, word in ipairs(s.words) do
+        words[i] = word
+    end
+    for _, e in ipairs(s.exits) do
+        local at, index = e.word as integer, e.index as integer
+        words[at] = arm.adr(0, bytecodeAt + index * INSTRUCTION_BYTES - (codeAt + (at - 1) * 4))
+    end
+    for _, c in ipairs(s.calls) do
+        local target = assert(symbols[c.name], "stitch: an unbound callee " .. c.name)
+        local at = c.word as integer
+        words[at] = arm.bl(target - (codeAt + (at - 1) * 4))
+    end
+
+    return words
+end
