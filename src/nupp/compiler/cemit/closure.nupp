@@ -10,6 +10,8 @@ local guestbuild = require("nupp.core.guestbuild")
 local opcodes = require("nupp.compiler.vm.opcodes")
 local corebytecode = require("nupp.compiler.vm.corebytecode")
 local names = require("nupp.compiler.cemit.names")
+local coreform = require("nupp.compiler.pe.coreform")
+local handlers = require("nupp.compiler.pe.handlers")
 local types = require("nupp.compiler.cemit.types")
 
 const HANDLERS = "nupp.runtime.core.guesthandlers"
@@ -86,6 +88,33 @@ local function dispatchTable(handlers: {[string]: boolean}): {string}
     return dispatch
 end
 
+-- The handlers the step function derives (nupp.compiler.pe.handlers), by
+-- the guesthandlers function each one replaces: Decision 14's switch-over,
+-- one opcode at a time, under the shipped name and dispatch slot.
+local function derivedHandlers(state: any, units: any): {[any]: any}
+    local derived: {[any]: any} = {}
+    local ok, tree = pcall(units.session.tree, handlers.STEP_MODULE)
+    if not ok then
+        return derived
+    end
+    local m = coreform.desugar(tree.root, state.session.module(handlers.STEP_MODULE).path)
+    local byName: {[string]: any} = {}
+    for _, fn in ipairs(state.functions) do
+        if fn.scope.name == HANDLERS then
+            byName[fn.name] = fn
+        end
+    end
+    local opcodeNames = opcodes.names()
+    for _, opcode in ipairs(handlers.covered(tree)) do
+        local fn = byName[opcodeNames[opcode + 1] or ""]
+        if fn ~= nil and state.handler[fn] then
+            derived[fn] = handlers.derive(m, opcode, {catalog = units.catalog, session = units.session}).graph
+        end
+    end
+
+    return derived
+end
+
 -- Loads the runtime under source root `root` and answers the emission
 -- state every other part of the emitter reads.
 export function load(root: string): (any, any)
@@ -151,6 +180,13 @@ export function load(root: string): (any, any)
             state.functionC[fn] = names.localName(fn.name)
         end
     end
+    -- The C name of every function by its qualified name, for the calls a
+    -- derived handler's graph makes.
+    state.cnames = {}
+    for _, fn in ipairs(state.functions) do
+        state.cnames[fn.scope.name .. "." .. fn.name] = state.functionC[fn]
+    end
+    state.derived = derivedHandlers(state, units)
     state.dispatch = dispatchTable(handlerNames)
     state.handlerFunctions = {}
     for name in pairs(handlerNames) do
