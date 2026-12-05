@@ -767,7 +767,37 @@ local function declareConstant(st: any, stat: any): nil
     end
 end
 
-export function desugar(root: any, filename: string): Module
+-- Declares record `stat`, or where refusals are tolerated (`refused`) leaves
+-- one it cannot declare undeclared, as module state its readers refuse.
+local function declareRecordOrNot(st: any, stat: any, refused: {[any]: string}?): nil
+    if refused == nil then
+        declareRecord(st, stat)
+        return
+    end
+    local vars, functions = #st.vars, #st.functions
+    if pcall(declareRecord, st, stat) then
+        return
+    end
+    for n = #st.vars, vars + 1, -1 do
+        local definition = st.vars[n].definition
+        if definition ~= nil then
+            st.byDefinition[definition] = nil
+            st.bodies[definition] = nil
+        end
+        st.records[n] = nil
+        st.vars[n] = nil
+    end
+    for i = #st.functions, functions + 1, -1 do
+        st.byName[st.functions[i].name] = nil
+        st.functions[i] = nil
+    end
+end
+
+--- The core form of a checked chunk's declarations, as above. A construct
+--- the core form lacks raises, unless `refused` is given: then a function
+--- whose body holds one keeps a body that refuses to be evaluated or
+--- interpreted, and `refused` maps its checked definition to why.
+export function desugar(root: any, filename: string, refused: {[any]: string}?): Module
     local st = newState()
     st.filename = filename
     for _, part in ipairs(root.blocks) do
@@ -788,13 +818,34 @@ export function desugar(root: any, filename: string): Module
             elseif stat and stat.kind == "localFuncStmt" then
                 declareFunction(st, stat.name, stat.body, stat.name.text)
             elseif stat and stat.kind == "recordDecl" then
-                declareRecord(st, stat)
+                declareRecordOrNot(st, stat, refused)
             end
         end
     end
     local functions: {any} = {}
     for i, fn in ipairs(st.functions) do
-        functions[i] = defineFunction(st, fn)
+        if refused == nil then
+            functions[i] = defineFunction(st, fn)
+        else
+            local ok, defined = pcall(defineFunction, st, fn)
+            if ok then
+                functions[i] = defined
+            else
+                local why = tostring(defined)
+                refused[st.vars[fn.var].definition] = why
+                functions[
+                    i
+                ] = {
+                    index = fn.index,
+                    name = fn.name,
+                    var = fn.var,
+                    params = {},
+                    body = {{kind = "refused", reason = why}},
+                    signature = fn.node.signatureType,
+                    effects = fn.node.effectSummary
+                }
+            end
+        end
     end
     local byName: {[string]: any} = {}
     for _, fn in ipairs(functions) do
