@@ -14,6 +14,7 @@ const guestscope = require("nupp.runtime.core.guestscope")
 const texts = require("nupp.runtime.core.guesttexts")
 const ints = require("nupp.runtime.core.coreintegers")
 const librarycalls = require("nupp.runtime.core.librarycalls")
+const exactintegerlibrary = require("nupp.runtime.core.exactintegerlibrary")
 const tablelibrary = require("nupp.runtime.core.tablelibrary")
 const stringfills = require("nupp.runtime.core.stringfills")
 const loadlibrary = require("nupp.runtime.core.loadlibrary")
@@ -368,6 +369,8 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return guestnumbers.divide(ctx, a, b)
     elseif id == librarycalls.FLOOR_DIVIDE then
         return guestnumbers.floorDivide(ctx, a, b)
+    elseif id == exactintegerlibrary.EXACT_INTEGER_CHAIN then
+        return guestnumbers.exactIntegerChain(ctx, a, b, c, d)
     elseif id == librarycalls.NEXT_STEP then
         return nextStep(ctx, a)
     elseif id == librarycalls.TONUMBER then

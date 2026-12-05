@@ -874,11 +874,12 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
 
     -- A profile's guarded operation uses the same binding transport as source
     -- branches, including values held across its callback.
-    ctx.when = function(node: any, condition: integer, action: any, preserveCleanups: boolean?): nil
+    ctx.when = function(node: any, condition: integer, action: any, preserveCleanups: boolean?, unless: boolean?): nil
         local before = need(block, "conditional operation after terminator")
         need(profile.valueKind(g, condition) == profile.booleanKind, "conditional operation requires a Boolean")
         local yes, done = branch(), branch()
-        before.term = {kind = "branch", value = condition, edges = {yes.edge, done.edge}, pos = position(node)}
+        local edges = unless and {done.edge, yes.edge} or {yes.edge, done.edge}
+        before.term = {kind = "branch", value = condition, edges = edges, pos = position(node)}
         resume(yes)
         context()
         local cleanupDepth = #cleanups

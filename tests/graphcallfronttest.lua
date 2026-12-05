@@ -114,6 +114,48 @@ return function(value: integer) return calls.i32wrap(value) end
     assert(not node.scalarIntrinsic)
 end
 
+function M.exactIntegerChainKeepsTaggedBranchesAndOpaqueCalls()
+    local catalog = checked(
+        [[
+local calls = require("nupp.runtime.scalarcalls")
+
+return function(a: uint64, b: uint64, c: uint64, observe: function(any): any): any
+    local result = calls.u64sub(a, b) & c
+    return observe(result)
+end
+]],
+        "nupp.runtime.exactintegerfront"
+    )
+    local compiled = program.compile(catalog, tagged.forVersion(8))
+    local g = compiled.graphs[2]
+    local library = require("nupp.compiler.vm.corelibrary")
+    local exact, ordinary = 0, 0
+    local ids = {}
+    for _, operation in ipairs(operations(g, "LibCall")) do
+        ids[#ids + 1] = tostring(operation.args[1])
+        if operation.args[1] == library.id("EXACT_INTEGER_CHAIN") then
+            exact = exact + 1
+            assert(#operation.args == 5)
+            assert(operation.block.term.kind == "branch" and operation.block.term.value == operation.dst)
+        elseif operation.args[1] == library.id("MATH_U64_SUB") then
+            ordinary = ordinary + 1
+        end
+    end
+    assert(
+        exact == 1 and ordinary == 1,
+        (
+            "the sealed chain has one exact path and one ordinary fallback, got library calls %s"
+        ):format(table.concat(ids, ", "))
+    )
+    assert(g.counts.i == 0, "raw words never enter a tagged frame")
+    assert(#calls(g) == 1, "an opaque observer still receives the ordinary tagged value")
+end
+
+function M.exactIntegerChainMatchesOrdinaryArithmeticAcrossBoundaries()
+    local project = require("helpers.contractproject").open(ROOT .. "/tests/fixtures/exact-integer-chains")
+    project.run("src/main.nupp")
+end
+
 function M.publicCoroutineConstructorsKeepHandlerAwareValueRouting()
     for _, name in ipairs({"create", "wrap"}) do
         local input = checked(

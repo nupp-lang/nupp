@@ -411,6 +411,10 @@ local RESOURCES = {
     },
     {source = "src/nupp/checksum/internal/builtin.nupp", output = "nupp/compiler/nupp/checksum/internal/builtin.nupp"},
     {source = "src/nupp/runtime/core/crccodec.nupp", output = "nupp/compiler/nupp/runtime/core/crccodec.nupp"},
+    {
+        source = "src/nupp/runtime/core/integerrecipe.nupp",
+        output = "nupp/compiler/nupp/runtime/core/integerrecipe.nupp"
+    },
     {source = "src/nupp/runtime/core/yamlcodec.nupp", output = "nupp/compiler/nupp/runtime/core/yamlcodec.nupp"},
     {
         source = "src/nupp/runtime/provider/nativecrc.nupp",

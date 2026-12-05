@@ -78,6 +78,11 @@ case "$1" in
     __core-compiler)
         printf '%s\n' "$(tail -c 4 "$bundle")" >> "$root/corebuilds.log"
         printf '%s\n' "${NUPP_CORE_DISCOVERY_PROBE-default}" >> "$root/corebuildmodes.log"
+        case "$bundle" in
+            */.contract-builder.*/compiler.bundle)
+                cat "$root/.nupp/core-cli/current" > "$root/selected-during-repair"
+                ;;
+        esac
         [ ! -f "$root/fail-build" ] || exit 1
         count=$(wc -l < "$root/corebuilds.log" | tr -d ' ')
         if [ -f "$root/keep-compiler" ]; then
@@ -92,7 +97,23 @@ case "$1" in
             cp "$root/runtime-sidecar" "$2/lib/source"
         fi
         ;;
-    __core-c) printf 'generated runtime\n' > "$2/runtime.c" ;;
+    __core-c)
+        printf 'generated runtime\n' > "$2/runtime.c"
+        if [ -f "$root/catalog-mismatch-builder" ]; then
+            mismatch=$(cat "$root/catalog-mismatch-builder")
+            if [ "$mismatch" = always ] || [ "$mismatch" = "$(tail -c 4 "$bundle")" ]; then
+                printf 'incompatible\n' > "$NUPP_CORE_RUNTIME_FACTS"
+            else
+                printf 'compatible\n' > "$NUPP_CORE_RUNTIME_FACTS"
+            fi
+        fi
+        ;;
+    run)
+        cp "$3" "$4"
+        if [ "$(cat "$3")" = incompatible ]; then
+            printf 'emitted catalog facts have the old contract\n' > "$5"
+        fi
+        ;;
     *) printf 'CORE %s %s\n' "$(tail -c 4 "$bundle")" "$*" ;;
 esac
 ]=]
@@ -215,6 +236,42 @@ function M.aRebuildOnlyRepeatsWhenCompilerOutputChanges()
     plant("runtime-sidecar", "A changed library")
     rebuild("-- A change that adds a runtime file\n")
     assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\ncg01\ncg01\ncg01\n")
+    remove(dir)
+end
+
+function M.aCatalogContractChangeRepairsThePrivateBuildAutomatically()
+    local dir, plant = coreTree()
+    assert(ran(dir, "check"):find("CORE cg02 check", 1, true))
+    local selected = assert(readFile(dir .. "/.nupp/core-cli/current"))
+    plant("catalog-mismatch-builder", "cg01")
+    plant("src/compiler.nupp", "-- Changed catalog contract\n")
+    assert(os.execute(("touch -t 202001010000 '%s/.nupp/core-cli/stamp'"):format(dir)) == 0)
+    local out = ran(dir, "check")
+    assert(out:find("CORE cg04 check", 1, true) and out:find("exit=0", 1, true), out)
+    assert(readFile(dir .. "/selected-during-repair") == selected)
+    assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\ncg01\ncg03\n")
+
+    plant("src/compiler.nupp", "-- Changed private body\n")
+    assert(os.execute(("touch -t 202001010000 '%s/.nupp/core-cli/stamp'"):format(dir)) == 0)
+    out = ran(dir, "check")
+    assert(out:find("CORE cg05 check", 1, true) and out:find("exit=0", 1, true), out)
+    assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\ncg01\ncg03\ncg04\n")
+    remove(dir)
+end
+
+function M.aCatalogContractRepairFailureKeepsThePreviousCoreGeneration()
+    local dir, plant = coreTree()
+    assert(ran(dir, "check"):find("CORE cg02 check", 1, true))
+    local selected = assert(readFile(dir .. "/.nupp/core-cli/current"))
+    plant("catalog-mismatch-builder", "always")
+    plant("src/compiler.nupp", "-- Changed catalog contract\n")
+    assert(os.execute(("touch -t 202001010000 '%s/.nupp/core-cli/stamp'"):format(dir)) == 0)
+    local out = ran(dir, "check")
+    assert(out:find("the core compiler did not build", 1, true), out)
+    assert(out:find("CORE cg02 check", 1, true) and out:find("exit=0", 1, true), out)
+    assert(readFile(dir .. "/selected-during-repair") == selected)
+    assert(readFile(dir .. "/.nupp/core-cli/current") == selected)
+    assert(readFile(dir .. "/corebuilds.log") == "seed\ncg01\ncg01\ncg03\n")
     remove(dir)
 end
 
