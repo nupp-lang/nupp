@@ -34,11 +34,10 @@ end
 
 export function access(g: any, block: any, at: integer, origin: any, name: string, write: boolean, valueType: any): nil
     local held = facts[g]
-    local fields = held and held.accesses[block]
-    -- Admission does not transport objects between blocks. Accesses before
-    -- the first local construction can't belong to an admitted allocation.
-    if fields then
+    if held then
+        local fields = held.accesses[block] or {}
         fields[at] = {origin = origin, name = name, write = write, valueType = valueType}
+        held.accesses[block] = fields
     end
 end
 
