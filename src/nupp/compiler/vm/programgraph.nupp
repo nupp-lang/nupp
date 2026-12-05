@@ -2010,6 +2010,17 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         then
             local origin = taggedvalues.recordOrigin(node.typeTestTarget)
             local declaration = origin and origin.deriveDeclaration
+            if declaration == nil and origin and origin.runtimeDeclarationKey ~= nil then
+                local foreign = moduleNames[origin.moduleName]
+                if foreign then
+                    -- An imported interface carries the declaration's key. A
+                    -- retained catalog can recover its class from the producer tree.
+                    if not owner.scope.definitionsOnly then
+                        stubmodules.demand(p, foreign.name)
+                    end
+                    declaration = witnessDeclarations[origin.runtimeDeclarationKey]
+                end
+            end
             if declaration and p.recordDecls[declaration] then
                 local definition = need(declaration.name.definition, "record test lacks its checked declaration")
                 local anchor = need(cst.firstToken(node), "record test lacks its source position")
@@ -3549,10 +3560,18 @@ export function verify(p: any): boolean
         end
     end
     for node, item in pairs(p.recordTests) do
+        local origin, declaration = item.origin, item.declaration
+        local sameDeclaration = origin.deriveDeclaration == declaration
+        if not sameDeclaration and origin.deriveDeclaration == nil and origin.runtimeDeclarationKey ~= nil then
+            local declared = taggedvalues.recordOrigin(declaration.resolvedType or declaration.hoistedType)
+            sameDeclaration = declared ~= nil
+                and declared.moduleName == origin.moduleName
+                and declared.runtimeDeclarationKey == origin.runtimeDeclarationKey
+        end
         need(
             node.kind == "isExpr"
-            and taggedvalues.recordOrigin(node.typeTestTarget) == item.origin
-            and item.origin.deriveDeclaration == item.declaration
+            and taggedvalues.recordOrigin(node.typeTestTarget) == origin
+            and sameDeclaration
             and (
                 p.recordDecls[item.declaration]
                 or item.chunkRequire ~= nil and p.chunk

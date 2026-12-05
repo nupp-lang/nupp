@@ -1804,6 +1804,53 @@ return matches
     )
 end
 
+function M.projectedRecordTestsDemandAndResolveTheirDeclaringModule()
+    local interfaceimage = require("nupp.compiler.project.interfaceimage")
+    local keptcatalog = require("nupp.core.keptcatalog")
+    local stubmodules = require("nupp.compiler.vm.stubmodules")
+    local dependency = checked("module nominaltypes\nexport record Item value: integer end", "nominaltypes")
+    local semantic = {exports = dependency.parsed.moduleExports, type = dependency.type, path = dependency.path}
+    local image = assert(interfaceimage.encode({nominaltypes = semantic}, {projectPaths = {dependency.path}}))
+    local projected = assert(interfaceimage.decode(image, {nominals = {}})).nominaltypes
+    local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
+    env.loaded.nominaltypes = projected
+    local consumer = checked(
+        [[
+local {type Item} = require("nominaltypes")
+local function matches(value: any): boolean return value is Item end
+return matches
+]],
+        "nominalconsumer",
+        env
+    )
+    local checkedDependency = stubmodules.forModule(dependency)
+    local loaded = false
+    local p = assert(
+        keptcatalog.describeRetained(
+            function()
+                return recordfactory.inputs({consumer, checkedDependency})
+            end,
+            consumer.name,
+            function(name)
+                test.eq(name, dependency.name)
+                test.eq(loaded, false)
+                loaded, checkedDependency = true, dependency
+                return true
+            end
+        )
+    )
+    test.eq(loaded, true)
+    local node, site = next(p.recordTests)
+    assert(node and next(p.recordTests, node) == nil)
+    test.eq(site.origin.deriveDeclaration, nil)
+    test.eq(site.declaration.name.text, "Item")
+    test.eq(site.expression.qualifiedModule, "nominaltypes")
+    local complete = program.compile(p, tagged.forVersion(8))
+    local calls = operations(complete.graphs[site.owner + 1], "LibCall")
+    test.eq(#calls, 1)
+    test.eq(calls[1].args[1], require("nupp.compiler.vm.corelibrary").id("RECORD_IS"))
+end
+
 function M.importedMethodSignaturesResolveToTheirCheckedBodies()
     local dependency = checked(
         [[
