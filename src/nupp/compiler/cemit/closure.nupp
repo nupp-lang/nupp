@@ -135,7 +135,9 @@ export function load(root: string): (any, any)
     end
     local handlerNames: {[string]: boolean} = {}
     for qualified in pairs(handlerRoots) do
-        handlerNames[qualified:sub(#HANDLERS + 2)] = true
+        if qualified:sub(1, #HANDLERS + 1) == HANDLERS .. "." then
+            handlerNames[qualified:sub(#HANDLERS + 2)] = true
+        end
     end
     for _, fn in ipairs(state.functions) do
         local m = state.modules[fn.scope.name]
