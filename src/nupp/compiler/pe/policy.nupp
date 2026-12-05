@@ -99,7 +99,22 @@ export const COMPTIME: Profile = {
     fallback = false
 }
 
-local PROFILES: {[string]: Profile} = {build = BUILD, jit = JIT, comptime = COMPTIME}
+-- Deriving an interpreter handler from the step function: a handler is one
+-- function, so every call the step function makes is inlined.
+export const HANDLER: Profile = {
+    name = "handler",
+    work = 10000,
+    code = 4096,
+    depth = COMPTIME_FRAMES,
+    unroll = 0,
+    unrollCode = 0,
+    inlineSize = 4096,
+    inlineDepth = COMPTIME_FRAMES,
+    branching = "always",
+    fallback = true
+}
+
+local PROFILES: {[string]: Profile} = {build = BUILD, jit = JIT, comptime = COMPTIME, handler = HANDLER}
 
 local FIELDS: {
     string
