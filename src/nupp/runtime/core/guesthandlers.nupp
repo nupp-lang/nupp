@@ -683,19 +683,6 @@ export function NewCell(
     return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
 end
 
--- The header of a cell value, or zero.
-local function cellHeader(value: uint64): uint64
-    if value & values.TAG_MASK ~= values.TAG_OBJ then
-        return 0ULL
-    end
-    local header = native.pointer(value & values.PAYLOAD)
-    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CELL then
-        return 0ULL
-    end
-
-    return value & values.PAYLOAD
-end
-
 export function GetCell(
     pc: voidptr,
     regs: voidptr,
@@ -707,7 +694,7 @@ export function GetCell(
     local dst = program.readByte(pc, 1)
     local src = program.readByte(pc, 2)
     -- Admission keeps every register operand in the window (chunkadmission).
-    local header = cellHeader(slots.readValue(frame, regs, src))
+    local header = ops.cellHeader(slots.readValue(frame, regs, src))
     if header == 0ULL then
         ops.fail(ctx, frame, pc, ops.INVALID)
         return native.fail()
@@ -732,7 +719,7 @@ export function SetCell(
     local cell = program.readByte(pc, 1)
     local src = program.readByte(pc, 2)
     -- Admission keeps every register operand in the window (chunkadmission).
-    local header = cellHeader(slots.readValue(frame, regs, cell))
+    local header = ops.cellHeader(slots.readValue(frame, regs, cell))
     if header == 0ULL then
         ops.fail(ctx, frame, pc, ops.INVALID)
         return native.fail()

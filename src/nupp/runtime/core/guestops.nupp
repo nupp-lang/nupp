@@ -90,6 +90,20 @@ export function allocationSite(ctx: voidptr, frame: voidptr, pc: voidptr): nil
     end
 end
 
+-- The header of a cell value, or zero: what GetCell and SetCell read and
+-- write through.
+export function cellHeader(value: uint64): uint64
+    if value & values.TAG_MASK ~= values.TAG_OBJ then
+        return 0ULL
+    end
+    local header = native.pointer(value & values.PAYLOAD)
+    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CELL then
+        return 0ULL
+    end
+
+    return value & values.PAYLOAD
+end
+
 export function fail(ctx: voidptr, frame: voidptr, pc: voidptr, status: uint64): nil
     if native.load64(ctx, context.STATUS) == 0ULL then
         native.store64(ctx, context.STATUS, status)
