@@ -4,9 +4,10 @@ const MAGIC = "NUPPCORE"
 const WORD_BYTES = 8
 const HEADER_BYTES = #MAGIC + 8 * WORD_BYTES
 const UNWIND_ENTRY_BYTES = 12
+const CATALOG_TAG = 4
 const ARCHITECTURE_TAGS: {
     [string]: integer
-} = {aarch64 = 1, ["x86_64-pc-windows-msvc"] = 2, ["x86_64-unknown-linux-gnu"] = 3, catalog = 4}
+} = {aarch64 = 1, ["x86_64-pc-windows-msvc"] = 2, ["x86_64-unknown-linux-gnu"] = 3, catalog = CATALOG_TAG}
 
 local function transportWord(value: integer): string
     local bytes: {string} = {}
@@ -17,10 +18,37 @@ local function transportWord(value: integer): string
     return table.concat(bytes)
 end
 
+local function transportHeader(
+    format: integer,
+    tag: integer,
+    entry: integer,
+    code: integer,
+    data: integer,
+    scratch: integer,
+    outputs: integer,
+    unwind: integer
+): string
+    return table.concat({
+        MAGIC,
+        transportWord(format),
+        transportWord(tag),
+        transportWord(entry),
+        transportWord(code),
+        transportWord(data),
+        transportWord(scratch),
+        transportWord(outputs),
+        transportWord(unwind)
+    })
+end
+
 -- The transport's code region holds one metadata word for a checked catalog.
 -- Zero means no worker initializer, otherwise it is a one-based ordinal.
+export function catalogPrefix(dataBytes: integer, scratch: integer, outputs: integer, worker: integer): string
+    return transportHeader(1, CATALOG_TAG, 0, WORD_BYTES, dataBytes, scratch, outputs, 0) .. transportWord(worker)
+end
+
 export function catalog(data: string, scratch: integer, outputs: integer, worker: integer): string
-    return encode("catalog", 0, transportWord(worker), data, scratch, outputs)
+    return catalogPrefix(#data, scratch, outputs, worker) .. data
 end
 
 -- Serialize selected machine code. The caller names the code's ABI, which
@@ -42,20 +70,18 @@ export function encode(
         )
     end
 
-    return table.concat({
-        MAGIC,
-        transportWord(unwind and 2 or 1),
-        transportWord(tag),
-        transportWord(entry),
-        transportWord(#code),
-        transportWord(#data),
-        transportWord(scratch),
-        transportWord(outputs),
-        transportWord(unwind and #unwind or 0),
-        code,
-        data,
-        unwind or ""
-    })
+    local header = transportHeader(
+        unwind and 2 or 1,
+        tag,
+        entry,
+        #code,
+        #data,
+        scratch,
+        outputs,
+        unwind and #unwind or 0
+    )
+
+    return table.concat({header, code, data, unwind or ""})
 end
 
 local function readWord(bytes: string, offset: integer): integer

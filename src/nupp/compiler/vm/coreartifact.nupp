@@ -8,6 +8,10 @@ module nupp.compiler.vm.coreartifact
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local schema = require("nupp.compiler.vm.coregraphschema")
 local bytecode = require("nupp.compiler.vm.corebytecode")
+local buffer = require("nupp.io.internal.bytes")
+local span = require("nupp.mem.span")
+local {type Writable} = require("nupp.mem.span")
+local own = require("own")
 -- The constant-word tag of a v8 string constant; the payload is its offset.
 local STRING_CONSTANT = 0x7ffe000000000000
 -- A wide integer constant (past the 48-bit immediate) over its eight bytes'
@@ -230,6 +234,62 @@ local function assemble(pieces: {[integer]: string}, bytes: integer): string
     return table.concat(parts)
 end
 
+-- Catalog transport has a fixed prefix followed by the artifact. Store each
+-- fragment at its final offset, retaining only the scalar extents until the
+-- overlap check and zero padding are complete.
+local function assembleInline(
+    prefix: string,
+    bytes: integer,
+    emit: function(borrows place: function(integer, string): nil): nil
+): string
+    local total = #prefix + bytes
+    local destination = buffer.newBuffer(total)
+    local lease = destination:reserve(total)
+    local lengths: {[integer]: integer} = {}
+    local offsets: {uint32} = {}
+    do
+        local writable: Writable<uint8> = lease:span()
+        local prefixBytes = span.fromString(prefix)
+        local zeros = span.fromString(ZERO_RUN)
+        writable:copyfrom(1, prefixBytes, 1, #prefix)
+
+        local function place(at: integer, piece: string): nil
+            local count = #piece
+            assert(at >= 0 and count <= bytes - at and lengths[at] == nil, "guest artifact piece")
+            local source = span.fromString(piece)
+            writable:copyfrom(#prefix + at + 1, source, 1, count)
+            lengths[at] = count
+            offsets[#offsets + 1] = math.u32.wrap(at)
+        end
+
+        emit(place)
+        table.sort(offsets)
+        local cursor: integer = 0
+
+        local function pad(ending: integer): nil
+            assert(ending >= cursor, "overlapping guest artifact pieces")
+            while cursor < ending do
+                local count = math.min(ending - cursor, #ZERO_RUN) as integer
+                writable:copyfrom(#prefix + cursor + 1, zeros, 1, count)
+                cursor += count
+            end
+        end
+
+        for _, offset in ipairs(offsets) do
+            local at = offset as integer
+            pad(at)
+            cursor = at + assert(lengths[at])
+        end
+        pad(bytes)
+        own.drop(writable)
+    end
+    lease:commit(total)
+    local result = destination:tostring()
+    destination:close()
+
+    return result
+end
+
 -- True when an int64 constant's little-endian bytes do not fit the signed
 -- 48-bit immediate.
 local function wide(bytes: string): boolean
@@ -248,7 +308,13 @@ end
 -- This writes a trusted checked-source artifact, not a native loader token.
 -- `raises` lists the runtime's literal raises ({id, site, literal}), whose
 -- texts a v8 program carries for the errors they raise.
-export function encode(code: any, dispatch: {integer}, codeBytes: integer, raises: {any}?): any
+export function encode(
+    code: any,
+    dispatch: {integer},
+    codeBytes: integer,
+    raises: {any}?,
+    prefix: (function(integer): string)?
+): any
     revalidate(code)
     assert(#dispatch >= 1 and #dispatch <= 256, "guest dispatch extent")
     local layouts = recordLayouts
@@ -371,224 +437,239 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
         end
     end
     assert(cursor <= ARTIFACT_BOUND and cursor % 8 == 0, "guest artifact byte budget")
-    -- The artifact is written as pieces at their offsets, each a whole record,
-    -- word run or payload, and joined in offset order with zeros between.
-    local pieces: {[integer]: string} = {}
 
-    local function place(at: integer, piece: string): nil
-        assert(at >= 0 and at + #piece <= cursor and pieces[at] == nil, "guest artifact piece")
-        pieces[at] = piece
-    end
-
-    local function word(at: integer, value: int64): nil
-        assert(at % 8 == 0)
-        place(at, wordbytes(value))
-    end
-
-    -- The words a value per instruction, or per parameter, makes, at `at`.
-    local function run(at: integer, list: {any}, map: (function(any): int64)?): nil
-        local words: {string} = {}
-        for index, value in ipairs(list) do
-            words[index] = wordbytes(map and map(value) or value as int64)
-        end
-        if #words > 0 then
+    local function emit(borrows place: function(integer, string): nil): nil
+        local function word(at: integer, value: int64): nil
             assert(at % 8 == 0)
-            place(at, table.concat(words))
+            place(at, wordbytes(value))
         end
-    end
 
-    local function record(name: string, base: integer, values: any): nil
-        local layout = layouts[name]
-        local words: {string} = {}
-        for index = 1, layout.size // 8 do
-            words[index] = ZERO_WORD
+        -- The words a value per instruction, or per parameter, makes, at `at`.
+        local function run(at: integer, list: {any}, map: (function(any): int64)?): nil
+            local words: {string} = {}
+            for index, value in ipairs(list) do
+                words[index] = wordbytes(map and map(value) or value as int64)
+            end
+            if #words > 0 then
+                assert(at % 8 == 0)
+                place(at, table.concat(words))
+            end
         end
-        for key, value in pairs(values) do
-            words[(assert(layout.offsets[key], "catalog field") as integer) // 8 + 1] = wordbytes(value)
+
+        local function record(name: string, base: integer, values: any): nil
+            local layout = layouts[name]
+            local words: {string} = {}
+            for index = 1, layout.size // 8 do
+                words[index] = ZERO_WORD
+            end
+            for key, value in pairs(values) do
+                words[(assert(layout.offsets[key], "catalog field") as integer) // 8 + 1] = wordbytes(value)
+            end
+            for _, field in ipairs(layout.fields) do
+                assert(values[field.name] ~= nil, "missing catalog field " .. field.name)
+            end
+            assert(base % 8 == 0)
+            place(base, table.concat(words))
         end
-        for _, field in ipairs(layout.fields) do
-            assert(values[field.name] ~= nil, "missing catalog field " .. field.name)
+
+        local function kind(name: string): integer
+            assert(
+                name == "boolean"
+                or name == "nil"
+                or version >= 3 and name == "number"
+                or version >= 8 and name == "value",
+                "scalar signature kind"
+            )
+
+            return name == "boolean" and 1 or name == "nil" and 2 or name == "number" and 3 or 4
         end
-        assert(base % 8 == 0)
-        place(base, table.concat(words))
-    end
 
-    local function kind(name: string): integer
-        assert(
-            name == "boolean" or name == "nil" or version >= 3 and name == "number" or version >= 8 and name == "value",
-            "scalar signature kind"
-        )
-
-        return name == "boolean" and 1 or name == "nil" and 2 or name == "number" and 3 or 4
-    end
-
-    local descriptor: any = {
-        version = version,
-        bytes = cursor,
-        ownerCount = #records,
-        entry = code.entry,
-        records = recordOffset,
-        signatures = signatureOffset,
-        signatureCount = #signatures,
-        contracts = callOffset,
-        contractCount = #calls,
-        targets = targetOffset,
-        instanceBound = code.instanceCapacity,
-        frameDepth = code.frameDepth,
-        dispatch = dispatchOffset,
-        handlerCount = #dispatch
-    }
-    if version ~= 1 then
-        descriptor.moduleCount, descriptor.modules = #code.initializers, moduleOffset
-    end
-    if code.diagnostics then
-        descriptor.format = constants.DIAGNOSTIC_FORMAT
-        descriptor.diagnostics = diagnosticOffset
-        descriptor.diagnosticCount = #calls
-    end
-    record(descriptorName, 0, descriptor)
-    local scalars = {["true"] = constants.TRUE, ["false"] = constants.FALSE, ["nil"] = constants.NIL}
-    local nextCall = 0
-
-    local function floatBits(bytes: string): int64
-        assert(#bytes == 8, "checked float constant width")
-
-        return wordOf(bytes)
-    end
-
-    -- An integer constant is an immediate: TAG_INTEGER over the low 48 bits
-    -- of its two's-complement bytes. The graph verifier refused any other.
-    local function integerBits(bytes: string): int64
-        assert(#bytes == 8, "checked integer constant width")
-        local sign, low, high = bytes:byte(6, 8)
-        assert(
-            low == 0 and high == 0 and sign < 0x80 or low == 0xff and high == 0xff and sign >= 0x80,
-            "integer constant exceeds the immediate range"
-        )
-
-        return INTEGER_TAG | (wordOf(bytes) & IMMEDIATE_BITS)
-    end
-
-    for index, owner in ipairs(records) do
-        local fn = code.functions[index]
-        assert(fn.owner == owner.id and owner.id == index - 1)
-        record("Function", (recordOffset + (index - 1) * layouts.Function.size) as integer, {
-            id = owner.id,
-            parentPlusOne = owner.parent ~= nil and owner.parent + 1 or 0,
-            kind = owner.kind == "module" and 0 or 1,
-            signature = owner.signature,
-            effect = owner.effect,
-            code = codeOffsets[index],
-            instructionCount = fn.instructionCount,
-            valueCount = fn.valueCount,
-            constants = constantOffsets[index],
-            constantCount = #fn.constants,
-            firstCall = nextCall,
-            callCount = #fn.calls,
-            lines = lineOffsets[index] or 0,
-            lands = version >= 8 and fn.lands and 1 or 0,
-            chunk = type(fn.chunk) == "string"
-            and lineOffsets[index]
-            and STRING_CONSTANT | assert(stringOffsets[fn.chunk])
-            or 0
-        })
-        if lineOffsets[index] then
-            run(lineOffsets[index], fn.lines)
-            local defined = fn.defined or {}
-            local source = type(fn.source) == "string" and STRING_CONSTANT | assert(stringOffsets[fn.source]) or 0
-            run((lineOffsets[index] + fn.instructionCount * 8) as integer, {defined[1] or 0, defined[2] or 0, source})
+        local descriptor: any = {
+            version = version,
+            bytes = cursor,
+            ownerCount = #records,
+            entry = code.entry,
+            records = recordOffset,
+            signatures = signatureOffset,
+            signatureCount = #signatures,
+            contracts = callOffset,
+            contractCount = #calls,
+            targets = targetOffset,
+            instanceBound = code.instanceCapacity,
+            frameDepth = code.frameDepth,
+            dispatch = dispatchOffset,
+            handlerCount = #dispatch
+        }
+        if version ~= 1 then
+            descriptor.moduleCount, descriptor.modules = #code.initializers, moduleOffset
         end
-        nextCall += #fn.calls
-        word((targetOffset + (index - 1) * 8) as integer, owner.id)
-        -- A static module name is checked in the graph and encoded as a
-        -- target owner in Require. It has no runtime value-pool payload.
-        run(constantOffsets[index], fn.constants, function(constant: any): int64
-            return constant.kind == "num" and version >= 3 and floatBits(constant.value)
-                or constant.kind == "int64"
-                and version >= 8
-                and wide(constant.value)
-                and INTEGER_CONSTANT | assert(integerOffsets[constant.value])
-                or constant.kind == "int64" and version >= 6 and integerBits(constant.value)
-                or constant.kind == "str" and version >= 8 and STRING_CONSTANT | assert(stringOffsets[constant.value])
-                or assert(scalars[constant.kind] or constant.kind == "str" and scalars["nil"])
-        end)
-        if #fn.code > 0 then
-            place(codeOffsets[index], fn.code)
+        if code.diagnostics then
+            descriptor.format = constants.DIAGNOSTIC_FORMAT
+            descriptor.diagnostics = diagnosticOffset
+            descriptor.diagnosticCount = #calls
         end
-    end
-    if version ~= 1 then
-        for index, owner in ipairs(code.initializers) do
-            word((moduleOffset + (index - 1) * 8) as integer, owner)
+        record(descriptorName, 0, descriptor)
+        local scalars = {["true"] = constants.TRUE, ["false"] = constants.FALSE, ["nil"] = constants.NIL}
+        local nextCall = 0
+
+        local function floatBits(bytes: string): int64
+            assert(#bytes == 8, "checked float constant width")
+
+            return wordOf(bytes)
         end
-    end
-    for index, signature in ipairs(signatures) do
-        record("Signature", (signatureOffset + (index - 1) * layouts.Signature.size) as integer, {
-            parameterCount = #signature.params,
-            variadic = signature.variadic and 1 or 0,
-            resultKind = kind(signature.result),
-            parameters = parameterOffsets[index]
-        })
-        run(parameterOffsets[index], signature.params, function(parameter: any): int64
-            return kind(parameter)
-        end)
-    end
-    for index, entry in ipairs(calls) do
-        local call = entry.call
-        record("Callsite", (callOffset + (index - 1) * layouts.Callsite.size) as integer, {
-            id = call.contract,
-            owner = entry.owner,
-            pc = call.pc,
-            resumePC = call.resumePC,
-            target = call.target,
-            signature = call.signature,
-            argumentCount = call.argumentCount,
-            argumentBase = call.argumentBase,
-            wanted = call.wanted,
-            resultSlot = call.resultSlot,
-            spread = call.spread and 1 or 0
-        })
-    end
-    if code.diagnostics then
-        for index = 1, #calls do
-            local diagnostic = code.diagnostics[index]
-            record("CallDiagnostic", (diagnosticOffset + (index - 1) * layouts.CallDiagnostic.size) as integer, {
-                method = (
-                    diagnostic.method and constants.CALL_METHOD or 0
-                ) + (
-                    diagnostic.tail and constants.CALL_TAIL or 0
-                ) + (diagnostic.namewhat and assert(NAMEWHAT[diagnostic.namewhat], "call name kind") or 0),
-                name = diagnostic.name and assert(stringOffsets[diagnostic.name]) or 0,
-                forward = diagnostic.forward
+
+        -- An integer constant is an immediate: TAG_INTEGER over the low 48 bits
+        -- of its two's-complement bytes. The graph verifier refused any other.
+        local function integerBits(bytes: string): int64
+            assert(#bytes == 8, "checked integer constant width")
+            local sign, low, high = bytes:byte(6, 8)
+            assert(
+                low == 0 and high == 0 and sign < 0x80 or low == 0xff and high == 0xff and sign >= 0x80,
+                "integer constant exceeds the immediate range"
+            )
+
+            return INTEGER_TAG | (wordOf(bytes) & IMMEDIATE_BITS)
+        end
+
+        for index, owner in ipairs(records) do
+            local fn = code.functions[index]
+            assert(fn.owner == owner.id and owner.id == index - 1)
+            record("Function", (recordOffset + (index - 1) * layouts.Function.size) as integer, {
+                id = owner.id,
+                parentPlusOne = owner.parent ~= nil and owner.parent + 1 or 0,
+                kind = owner.kind == "module" and 0 or 1,
+                signature = owner.signature,
+                effect = owner.effect,
+                code = codeOffsets[index],
+                instructionCount = fn.instructionCount,
+                valueCount = fn.valueCount,
+                constants = constantOffsets[index],
+                constantCount = #fn.constants,
+                firstCall = nextCall,
+                callCount = #fn.calls,
+                lines = lineOffsets[index] or 0,
+                lands = version >= 8 and fn.lands and 1 or 0,
+                chunk = type(fn.chunk) == "string"
+                and lineOffsets[index]
+                and STRING_CONSTANT | assert(stringOffsets[fn.chunk])
+                or 0
+            })
+            if lineOffsets[index] then
+                run(lineOffsets[index], fn.lines)
+                local defined = fn.defined or {}
+                local source = type(fn.source) == "string" and STRING_CONSTANT | assert(stringOffsets[fn.source]) or 0
+                run((lineOffsets[index] + fn.instructionCount * 8) as integer, {
+                    defined[1] or 0,
+                    defined[2] or 0,
+                    source
+                })
+            end
+            nextCall += #fn.calls
+            word((targetOffset + (index - 1) * 8) as integer, owner.id)
+            -- A static module name is checked in the graph and encoded as a
+            -- target owner in Require. It has no runtime value-pool payload.
+            run(constantOffsets[index], fn.constants, function(constant: any): int64
+                return constant.kind == "num" and version >= 3 and floatBits(constant.value)
+                    or constant.kind == "int64"
+                    and version >= 8
+                    and wide(constant.value)
+                    and INTEGER_CONSTANT | assert(integerOffsets[constant.value])
+                    or constant.kind == "int64" and version >= 6 and integerBits(constant.value)
+                    or constant.kind == "str"
+                    and version >= 8
+                    and STRING_CONSTANT | assert(stringOffsets[constant.value])
+                    or assert(scalars[constant.kind] or constant.kind == "str" and scalars["nil"])
+            end)
+            if #fn.code > 0 then
+                place(codeOffsets[index], fn.code)
+            end
+        end
+        if version ~= 1 then
+            for index, owner in ipairs(code.initializers) do
+                word((moduleOffset + (index - 1) * 8) as integer, owner)
+            end
+        end
+        for index, signature in ipairs(signatures) do
+            record("Signature", (signatureOffset + (index - 1) * layouts.Signature.size) as integer, {
+                parameterCount = #signature.params,
+                variadic = signature.variadic and 1 or 0,
+                resultKind = kind(signature.result),
+                parameters = parameterOffsets[index]
+            })
+            run(parameterOffsets[index], signature.params, function(parameter: any): int64
+                return kind(parameter)
+            end)
+        end
+        for index, entry in ipairs(calls) do
+            local call = entry.call
+            record("Callsite", (callOffset + (index - 1) * layouts.Callsite.size) as integer, {
+                id = call.contract,
+                owner = entry.owner,
+                pc = call.pc,
+                resumePC = call.resumePC,
+                target = call.target,
+                signature = call.signature,
+                argumentCount = call.argumentCount,
+                argumentBase = call.argumentBase,
+                wanted = call.wanted,
+                resultSlot = call.resultSlot,
+                spread = call.spread and 1 or 0
             })
         end
-    end
-    for _, offset in ipairs(dispatch) do
-        assert(
-            codeBytes > 0 and codeBytes < 134217728 and offset >= 0 and offset % 4 == 0 and offset + 4 <= codeBytes,
-            "selected handler offset"
-        )
-    end
-    run(dispatchOffset, dispatch)
-    if version >= 8 then
-        local raised: {int64} = {#raiseList}
-        for _, raising in ipairs(raiseList) do
-            raised[#raised + 1] = raising.id
-            raised[#raised + 1] = raising.site
-            raised[#raised + 1] = assert(stringOffsets[raising.literal])
+        if code.diagnostics then
+            for index = 1, #calls do
+                local diagnostic = code.diagnostics[index]
+                record("CallDiagnostic", (diagnosticOffset + (index - 1) * layouts.CallDiagnostic.size) as integer, {
+                    method = (
+                        diagnostic.method and constants.CALL_METHOD or 0
+                    ) + (
+                        diagnostic.tail and constants.CALL_TAIL or 0
+                    ) + (diagnostic.namewhat and assert(NAMEWHAT[diagnostic.namewhat], "call name kind") or 0),
+                    name = diagnostic.name and assert(stringOffsets[diagnostic.name]) or 0,
+                    forward = diagnostic.forward
+                })
+            end
         end
-        run(raiseOffset, raised)
+        for _, offset in ipairs(dispatch) do
+            assert(
+                codeBytes > 0 and codeBytes < 134217728 and offset >= 0 and offset % 4 == 0 and offset + 4 <= codeBytes,
+                "selected handler offset"
+            )
+        end
+        run(dispatchOffset, dispatch)
+        if version >= 8 then
+            local raised: {int64} = {#raiseList}
+            for _, raising in ipairs(raiseList) do
+                raised[#raised + 1] = raising.id
+                raised[#raised + 1] = raising.site
+                raised[#raised + 1] = assert(stringOffsets[raising.literal])
+            end
+            run(raiseOffset, raised)
+        end
+        for _, text in ipairs(stringOrder) do
+            place(assert(stringOffsets[text]), wordbytes(#text) .. text)
+        end
+        for _, raw in ipairs(integerOrder) do
+            assert(#raw == 8, "checked integer constant width")
+            place(assert(integerOffsets[raw]), raw)
+        end
+        revalidate(code)
     end
-    for _, text in ipairs(stringOrder) do
-        place(assert(stringOffsets[text]), wordbytes(#text) .. text)
+
+    local bytes: string
+    if prefix ~= nil then
+        bytes = assembleInline(prefix(cursor), cursor, emit)
+    else
+        local pieces: {[integer]: string} = {}
+        emit(function(at: integer, piece: string): nil
+            assert(at >= 0 and at + #piece <= cursor and pieces[at] == nil, "guest artifact piece")
+            pieces[at] = piece
+        end)
+        bytes = assemble(pieces, cursor)
     end
-    for _, raw in ipairs(integerOrder) do
-        assert(#raw == 8, "checked integer constant width")
-        place(assert(integerOffsets[raw]), raw)
-    end
-    revalidate(code)
 
     return {
-        bytes = assemble(pieces, cursor),
+        bytes = bytes,
         layouts = layouts,
         dispatchOffset = dispatchOffset,
         codeOffsets = codeOffsets,

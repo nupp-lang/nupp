@@ -40,7 +40,7 @@ local function fixture()
 
     local name = "nupp.core.artifactcallfixture"
     local path = "=" .. name .. ".nupp"
-    local parsed = parser.parse("module " .. name .. "\nexport = true", path)
+    local parsed = parser.parse("module " .. name .. "\n" .. [=[export = "\000\255\128catalog"]=], path)
     test.eq(#parsed.errors, 0)
     local diagnostics = checker.check(parsed, path, env, {moduleName = name})
     for _, d in ipairs(diagnostics) do
@@ -184,6 +184,20 @@ function M.issuedExecutableEncodesWithTheRealSplitCallScopes()
     local packed = encode(f)
     assert(type(packed.bytes) == "string" and #packed.bytes > 0)
     assert(packed.layouts.Function.size > 0)
+end
+
+function M.inlineCatalogKeepsTheTransportAndArtifactBytes()
+    local f = fixture()
+    local transport = require("nupp.core.transportbundle")
+    local raw = encode(f).bytes
+    local scratch, output, worker = 65536, 1, 257
+    local packed = f.writer.encode(f.code, f.scopes, {0}, 4, nil, nil, nil, function(bytes)
+        return transport.catalogPrefix(bytes, scratch, output, worker)
+    end)
+
+    assert(raw:find("\0\255\128catalog\0", 1, true), "binary string and its zero padding")
+    test.eq(packed.bytes:sub(73, 80), "\1\1\0\0\0\0\0\0")
+    test.eq(packed.bytes, transport.encode("catalog", 0, "\1\1\0\0\0\0\0\0", raw, scratch, output))
 end
 
 function M.missingSplitScopeCannotFallBackToTheDefaultOwner()

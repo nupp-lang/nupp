@@ -173,11 +173,12 @@ export function encode(
     codeBytes: integer,
     raises: {any}?,
     target: string?,
-    facts: any?
+    facts: any?,
+    prefix: (function(integer): string)?
 ): any
     validate(scopes, false, target or DEFAULT_TARGET, facts)
 
-    return writer.encode(code, dispatch, codeBytes, raises)
+    return writer.encode(code, dispatch, codeBytes, raises, prefix)
 end
 
 -- A binary chunk (coreartifact.chunk), once `scopes` agree with it.

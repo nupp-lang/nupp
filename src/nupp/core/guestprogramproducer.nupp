@@ -158,10 +158,13 @@ local function catalogBytes(source: any, capacity: integer): string
         CATALOG_METADATA_BYTES,
         source.raises,
         nil,
-        source.facts
+        source.facts,
+        function(dataBytes: integer): string
+            return transport.catalogPrefix(dataBytes, capacity, BUNDLE_OUTPUT_WORDS, worker)
+        end
     )
 
-    return transport.catalog(packed.bytes, capacity, BUNDLE_OUTPUT_WORDS, worker)
+    return packed.bytes
 end
 
 -- `words`, each four little-endian bytes. Each is its own `string.char` of
