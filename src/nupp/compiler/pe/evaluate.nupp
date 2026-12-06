@@ -51,6 +51,10 @@ local FLOAT_ARITHMETIC: {[string]: string} = {["+"] = "FAdd", ["-"] = "FSub", ["
 local BITWISE: {[string]: string} = {["&"] = "IAnd", ["|"] = "IOr", ["~"] = "IXor", ["<<"] = "IShl", [">>"] = "IShrU"}
 local COMPARISON: {[string]: boolean} = {["=="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
 
+-- The fields of a core node that are not its construct: the checker's
+-- annotations and source node, which hold cycles.
+const ANNOTATIONS: {[string]: boolean} = {type = true, effects = true, definition = true, signature = true, node = true}
+
 local function K(v: any): any
     return {known = true, value = v}
 end
@@ -2321,16 +2325,20 @@ end
 -- expression made from it, which is the one that computes its value.
 local function coreNodes(body: {any}): any
     local out: any = {}
+    -- A core node is reached once: the core form shares nodes, and the
+    -- checker's annotations it carries hold cycles.
+    local seen: {[any]: boolean} = {}
     local visit: any
     visit = function(x: any): nil
-        if type(x) ~= "table" then
+        if type(x) ~= "table" or seen[x] then
             return
         end
+        seen[x] = true
         if x.kind ~= nil and x.node ~= nil and out[x.node] == nil then
             out[x.node] = x
         end
         for key, child in pairs(x) do
-            if type(child) == "table" and key ~= "node" and key ~= "type" and key ~= "effects" then
+            if type(child) == "table" and not ANNOTATIONS[key] then
                 visit(child)
             end
         end
