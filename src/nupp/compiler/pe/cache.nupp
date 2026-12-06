@@ -124,7 +124,9 @@ end
 local function callees(m: Module, body: {any}): {integer}
     local functionOf: {[integer]: any} = {}
     for _, fn in ipairs(m.functions) do
-        functionOf[fn.var] = fn
+        if fn.var ~= nil and not fn.nested then
+            functionOf[fn.var] = fn
+        end
     end
     local found: {[integer]: boolean} = {}
     local seen: {[any]: boolean} = {}

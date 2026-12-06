@@ -250,6 +250,8 @@ local CASES: {[string]: {
     callsGeneric = {fixture = "catalog-calls-generic", version = 8},
     recordsMethods = {fixture = "catalog-records-methods", version = 8},
     peRecords = {fixture = "catalog-pe-records", version = 8, compiler = "tests/core/guests/evaluated.lua"},
+    peClosures = {fixture = "catalog-pe-closures", version = 8, compiler = "tests/core/guests/evaluated.lua"},
+    peClosuresLowered = {fixture = "catalog-pe-closures", version = 8, compiler = "tests/core/guests/lowered.lua"},
     callsProtected = {fixture = "catalog-calls-protected", version = 8},
     protectedpacks = {fixture = "catalog-protected-packs", version = 8},
     compoundfloat = {fixture = "catalog-compound-float", version = 8},
