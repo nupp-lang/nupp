@@ -229,6 +229,13 @@ function M.stepOpcodesAreTheTablesNumbers()
     test.eq(exported.JMP_IF.value, opcode("JmpIf"))
     test.eq(exported.JMP_IF_NOT.value, opcode("JmpIfNot"))
     test.eq(exported.GET_CELL.value, opcode("GetCell"))
+    test.eq(exported.K.value, opcode("K"))
+    test.eq(exported.ADD.value, opcode("Add"))
+    test.eq(exported.SUB.value, opcode("Sub"))
+    test.eq(exported.LT.value, opcode("Lt"))
+    test.eq(exported.LE.value, opcode("Le"))
+    test.eq(exported.JMP.value, opcode("Jmp"))
+    test.eq(exported.RET.value, opcode("Ret"))
 end
 
 function M.moveDecodesWritesAdvancesAndDispatches()
@@ -272,7 +279,7 @@ function M.straightHandlersAreTheShippedHandlersGraphs()
 end
 
 function M.anOpcodeWithoutAnArmFails()
-    local g = derive("Add")
+    local g = derive("Mul")
     graph.verify(g)
     test.eq(#g.blocks, 1)
     test.eq(g.blocks[1].term.kind, "nativeFail")
@@ -592,6 +599,27 @@ function M.derivedHandlersRunThroughGeneratedCAsTheShippedOnesDo()
     test(ok, output)
     test(output:find("failures 0", 1, true), output)
     os.execute("rm -rf '" .. dir .. "'")
+end
+
+-- The arms baseline stitching added derive and dispatch. K's graph verifies
+-- once its service calls are plain declarations. The others can resume another
+-- frame (a metamethod call, a finalizer, a return), and a dispatch that changes
+-- the frame verifies only in a graph the native frame contract issued, which
+-- derived graphs are not yet (Decision 14).
+function M.theBaselineArmsDerive()
+    graph.verify(unissued(derive("K")))
+    for _, name in ipairs({"Add", "Sub", "Lt", "Le", "Jmp", "Ret"}) do
+        local g = derive(name)
+        local dispatches = 0
+        for _, block in ipairs(g.blocks) do
+            if block.term.kind == "dispatch" then
+                dispatches = dispatches + 1
+            end
+        end
+        test(dispatches > 1, name .. " dispatches on its paths")
+        local ok, err = pcall(graph.verify, unissued(g))
+        test(not ok and tostring(err):find("native dispatch changes frame", 1, true), name .. ": " .. tostring(err))
+    end
 end
 
 return M
