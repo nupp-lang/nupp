@@ -266,7 +266,7 @@ export function tableClone(ctx: voidptr, list: uint64): uint64
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         local t = guestvalues.tablearg(ctx, list, 1ULL)
-        local copy: uint64
+        local copy = 0ULL
         if tables.isSet(t) then
             copy = tables.createSet(h, tables.length(t))
         else
