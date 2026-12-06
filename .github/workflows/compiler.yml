@@ -27,6 +27,9 @@ on:
   # both doubled the queue for one answer, and the two runs could not even
   # share a cache, since a pull request's merge ref is a cache scope of its own.
   pull_request:
+  # A merge queue waits for `required-ci` on the commit it would land.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
     inputs:
       macos:
