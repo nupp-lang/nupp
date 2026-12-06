@@ -318,11 +318,8 @@ local function packedreserve(h: heap.Heap*, d: storage.Storage*, wanted: uint64)
     end
 end
 
-local function allocateTable(h: heap.Heap*, extension: uint64): heap.Header*
+local function initializeTable(o: heap.Header*, bytes: uint64): nil
     @unsafe do
-        local bytes = native.sizeOf<heap.TableBody>() + extension
-        h.coreTables = 1ULL
-        local o = collector.allocate(h, heap.KIND_TABLE, bytes)
         local body = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES)
         local i: uint64 = 0ULL
         while i < bytes do
@@ -332,14 +329,15 @@ local function allocateTable(h: heap.Heap*, extension: uint64): heap.Header*
         native.store64(body, native.fieldOffset<heap.TableBody>("meta"), values.NIL)
         o.auxPtr = 0ULL
         o.auxLen = 0ULL
-
-        return o
     end
 end
 
 local function empty(h: heap.Heap*, extension: uint64, aux: uint64): uint64
     @unsafe do
-        local o = allocateTable(h, extension)
+        local bytes = native.sizeOf<heap.TableBody>() + extension
+        h.coreTables = 1ULL
+        local o = collector.allocate(h, heap.KIND_TABLE, bytes)
+        initializeTable(o, bytes)
         o.aux = aux
         collector.initialized(h, o)
 
@@ -400,7 +398,10 @@ export function createpacked(h: heap.Heap*, kind: uint64, capacity: uint64): uin
         return create(h)
     end
     @unsafe do
-        local o = allocateTable(h, native.sizeOf<heap.CoreTableTail>())
+        local bytes = native.sizeOf<heap.TableBody>() + native.sizeOf<heap.CoreTableTail>()
+        h.coreTables = 1ULL
+        local o = collector.allocate(h, heap.KIND_TABLE, bytes)
+        initializeTable(o, bytes)
         local tail = packedtail(o)
         tail.owner = native.address(h as voidptr)
         local words = (native.sizeOf<storage.Storage>() + WORD_BYTES - 1ULL) // WORD_BYTES
