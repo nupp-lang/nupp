@@ -1614,7 +1614,9 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     -- The callee is read after its arguments here, which no checked program
     -- can tell: it is a declaration the module never reassigns.
     -- A global callee is the profile's to read, or not, as a library call.
-    if graph.coreLibraryCall(node) == nil and (e.callee.kind ~= "global" or LIBRARIES[e.callee.name]) then
+    -- So is a loader's, whose call is the require.
+    local loads = node.runtimeLoader ~= nil or graph.coreLibraryCall(node) ~= nil
+    if not loads and (e.callee.kind ~= "global" or LIBRARIES[e.callee.name]) then
         prepared[node.obj] = lift(ev, e, eval(ev, e.callee))
     end
     if fn then
