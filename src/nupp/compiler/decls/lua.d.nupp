@@ -36,6 +36,10 @@ interface Set<T>
     metamethod __len: function(self): integer
 end
 
+--- Names the contract inside the table declaration's own scope.
+--- @internal
+type nupp.__SetContract<T> = Set<T>
+
 --- Writes every argument to standard output, converted with `tostring`, separated by
 --- tabs and followed by a newline.
 ---
@@ -806,7 +810,7 @@ local string: {
 --- Stores members as keys with the value `true`.
 ---
 --- `#s` returns the number of members. Assign `nil` at a key to remove it.
-record table.Set<T>
+record table.Set<T> is nupp.__SetContract<T>
     @readonly [T]: true
     @writeonly [T]: true?
 end
