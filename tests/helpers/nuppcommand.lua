@@ -29,4 +29,10 @@ for index, argument in ipairs(argv) do
 end
 M.command = table.concat(parts, " ")
 
+--- `command`, or the executable `path` quoted when one is named (a suite's
+--- `NUPP_TEST_BIN`, which is a program of its own and runs as it is).
+function M.unless(path)
+    return path and quote(path) or M.command
+end
+
 return M
