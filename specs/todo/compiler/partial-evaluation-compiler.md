@@ -309,10 +309,10 @@ closures or suspension follows the compiler track.
       - The narrow `pe` CI rule and `pewiringtest` are removed, so evaluator changes select the compiler's checks.
     - [ ] `pe-compile-closures-errors` Compile closures, errors and cleanup through the evaluator
       - Closures, captures, `error`, `pcall`, `defer` and metamethod dispatch lower through the evaluator and agree with `functiongraph` and interpretation, including error order.
-      - Functions using them route through the evaluator in the real build, and `functiongraph`'s handling of them is deleted.
+      - Functions using them route through the evaluator in the real build whenever their other constructs are supported, and `functiongraph`'s handling of a construct is deleted once no function using it still falls back.
     - [ ] `pe-compile-suspension` Compile suspension and coroutines through the evaluator
       - Parks, resumes and coroutines lower through the evaluator, and a park inside inlined code materializes every logical frame first.
-      - Functions using them route through the evaluator in the real build, and `functiongraph`'s handling of them is deleted.
+      - Functions using them route through the evaluator in the real build whenever their other constructs are supported, and `functiongraph`'s handling of a construct is deleted once no function using it still falls back.
     - [ ] `numeric-loop-specialization` Specialize statically known numeric loops
       - Eliminate unreachable arms using checked facts and preserve overflow, zero-step diagnoses and exact numeric behavior.
     - [ ] `derived-aot` Self-build the compiler through the evaluator
