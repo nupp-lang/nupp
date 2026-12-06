@@ -5775,8 +5775,11 @@ function M.tableBuiltinsUseFunctionCategoriesAndLuaBadges()
     local items = {}
     for _, item in ipairs(library.items) do
         items[item.name] = item
-        assert(item.kind == "function", item.name .. " was grouped as a value")
+        if item.name ~= "Set" then
+            assert(item.kind == "function", item.name .. " was grouped as a value")
+        end
     end
+    assert(items.Set and items.Set.kind == "record", "missing table.Set record")
     for _, name in ipairs({"insert", "move"}) do
         local item = assert(items[name], "missing table." .. name)
         assert(item.lua and item.kind == "function", "table." .. name .. " lost its Lua function badge")
@@ -5787,6 +5790,7 @@ function M.tableBuiltinsUseFunctionCategoriesAndLuaBadges()
     assert(items.move.returns[1].type == "{V}" and items.move.returns[1].text == "the destination table")
     local summary = doc.markdown({library})
     assert(summary:find("**functions**", 1, true), summary)
+    assert(summary:find("**types**", 1, true), summary)
     assert(not summary:find("**values**", 1, true), "table acquired a bogus Values category")
     local model = require("testjson").decode(doc.json({library}))
     local found = {}
@@ -5804,6 +5808,7 @@ function M.tableBuiltinsUseFunctionCategoriesAndLuaBadges()
     )
     local rendered = readFile(dir .. "/site/modules/table/index.html")
     assert(rendered:find('id="table.insert"', 1, true) and rendered:find('id="table.move"', 1, true))
+    assert(rendered:find('id="table.Set"', 1, true))
     assert(not rendered:find(">Values</h3>", 1, true), "the rendered table page has a bogus Values category")
     os.execute("rm -rf '" .. dir .. "'")
 end
