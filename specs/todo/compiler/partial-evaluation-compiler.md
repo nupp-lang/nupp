@@ -340,7 +340,7 @@ closures or suspension follows the compiler track.
           - Per-opcode templates are lowered through the owned backend at build time into ARM64 code with holes for slot offsets, branch targets and exit pcs, and a stitcher copies and patches them into one handler-ABI function per hot function.
           - Stitched functions read operands from the frame windows, exit by writing live slots and returning the exit pc to the handler, run through the bridge's bundle loader, and agree with the shipped interpreter on generated programs.
         - [ ] `baseline-safepoints` Charge, poll and service finalizers in compiled code
-          - Compiled code charges the budget, polls and services finalizers at the evaluator's recorded safepoints. A short-slice test shows a task parks at the same iteration with the same visible state as the interpreter.
+          - Stitched code charges the budget and polls where the interpreter's handlers do, and resumes at any instruction through per-instruction entries. A multi-slice test shows a task parks at the same pc with the same window and remaining budget as the interpreter at every slice.
         - [ ] `baseline-measure` Measure the baseline JIT
           - Report compile latency per instruction, split by pass, and run time against the interpreter and generated C.
         - [ ] `baseline-publish` Publish compiled code at run time
@@ -353,6 +353,7 @@ closures or suspension follows the compiler track.
           - Measure guards and uncommon exits using representative shapes and fallback paths.
     - [ ] `baseline-scalar-corpus` Run the scalar corpus through stitched code
       - Templates cover the opcodes whose handlers can resume another frame, issued through the native frame contract, and the scalar corpus runs through stitched code linked against the real runtime functions and agrees with interpretation.
+      - Stitched back edges service pending finalizers as the interpreter's `Jmp` does.
   - [ ] `pe-region-merges` Accept selections whose arms all leave in the region tree
     - `graph.regions` and the GPU region walk accept a selection with no merge block because every arm returns or jumps out, and the builder test walks the region tree for that shape instead of asserting the missing merge.
 
