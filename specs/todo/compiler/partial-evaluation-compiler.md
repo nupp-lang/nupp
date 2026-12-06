@@ -310,6 +310,9 @@ closures or suspension follows the compiler track.
     - [ ] `pe-compile-closures-errors` Compile closures, errors and cleanup through the evaluator
       - Closures, captures, `error`, `pcall`, `defer` and metamethod dispatch lower through the evaluator and agree with `functiongraph` and interpretation, including error order.
       - Functions using them route through the evaluator in the real build whenever their other constructs are supported, and `functiongraph`'s handling of a construct is deleted once no function using it still falls back.
+    - [ ] `pe-compile-casts` Compile casts and parameter modes through the evaluator
+      - Casts, parameter modes, implicit method receivers and records declared in other modules lower through the evaluator and agree with `functiongraph` and interpretation.
+      - Functions using them route through the evaluator in the real build whenever their other constructs are supported, and `functiongraph`'s handling of a construct is deleted once no function using it still falls back.
     - [ ] `pe-compile-suspension` Compile suspension and coroutines through the evaluator
       - Parks, resumes and coroutines lower through the evaluator, and a park inside inlined code materializes every logical frame first.
       - Functions using them route through the evaluator in the real build whenever their other constructs are supported, and `functiongraph`'s handling of a construct is deleted once no function using it still falls back.
