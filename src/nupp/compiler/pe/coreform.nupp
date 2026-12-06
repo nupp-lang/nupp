@@ -44,6 +44,7 @@ unless it is `single`, as a parenthesized call is.
 module nupp.compiler.pe.coreform
 
 local cst = require("nupp.compiler.syntax.cst")
+local graph = require("nupp.compiler.vm.graph")
 local lexer = require("nupp.compiler.syntax.lexer")
 
 --- A numbered variable. `owner` is the function whose frame holds it, or nil
@@ -676,7 +677,7 @@ local function statement(st: any, out: {any}, stat: any): nil
         for i, node in ipairs(stat.exprs) do
             values[i] = expression(st, node)
         end
-        push(out, position(stat, {kind = "return", values = values}))
+        push(out, position(stat, {kind = "return", values = values, node = stat}))
     elseif kind == "ifStmt" then
         conditional(st, out, stat)
     elseif kind == "whileStmt" then
@@ -762,7 +763,8 @@ local function defineFunction(st: any, fn: any): any
     end
     st.owner = fn.index
     local params: {integer} = {}
-    for i, param in ipairs(body.params) do
+    -- A method's implicit `self` comes first, as the owner's graph takes it.
+    for i, param in ipairs(graph.parameters(body)) do
         if param.vararg or param.modeTok or param.constTok then
             refuse(param, "parameter mode")
         else
@@ -849,6 +851,13 @@ local function declareRecordOrNot(st: any, stat: any, refused: {[any]: {string}}
     for i = #st.functions, functions + 1, -1 do
         st.byName[st.functions[i].name] = nil
         st.functions[i] = nil
+    end
+    -- Its methods are functions still, which nothing here calls by name.
+    for _, entry in ipairs(stat.entries or {}) do
+        if entry.kind == "inlineMethod" and not entry.inlineStatic and entry.name ~= nil then
+            nested(st, entry.body, stat.name.text .. ":" .. entry.name.text, nil)
+            st.functions[#st.functions].nested = false
+        end
     end
 end
 
