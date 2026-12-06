@@ -1092,6 +1092,14 @@ local function call(ev: any, e: any, decision: any?): any
         return f.apply(primitiveRules(ev, e), args, e)
     end
     local fn = ev.functions[f]
+    if fn ~= nil and ev.options.call then
+        -- A call the ABI the evaluation is bound to makes itself, such as
+        -- a handler's leaf call of a helper that takes the service scope.
+        local made = ev.options.call(primitiveRules(ev, e), fn, args, e)
+        if made ~= nil then
+            return made
+        end
+    end
     if fn == nil then
         if type(f) == "function" and allKnown(args) then
             local results = pack(pcall(f, table.unpack(values(args), 1, args.n)))
