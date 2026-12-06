@@ -1255,6 +1255,9 @@ end
 
 local function prim(ev: any, e: any): any
     local args = evalList(ev, e.args)
+    if ev.tagged and not allKnown(args) then
+        return refuse(ev, e, "numeric for over unknown bounds in a guest graph")
+    end
     if allKnown(args) then
         local rule: any = e.op == "fornumprep" and numeric.fornumprep or numeric.fornumnext
         local ok, a, b = pcall(rule, args[1].value, args[2].value, args[3].value)
@@ -1487,7 +1490,15 @@ local function guestIndex(ev: any, e: any): any
     if isKnown(object) and type(object.value) == "table" then
         local key = eval(ev, e.key)
         if isKnown(key) then
-            return K(object.value[key.value])
+            -- A member a guest graph can hold as a constant folds; a library
+            -- function or table is read from the library the profile reads.
+            local member = object.value[key.value]
+            if numeric.kind(member) ~= "host" or type(member) == "string" then
+                return K(member)
+            end
+        end
+        if e.object.kind == "global" then
+            object = guest.lower(ev, "constant", e.object.node, nil, nil)
         end
     end
     local node = e.node
@@ -2139,6 +2150,16 @@ local function returnFrom(ev: any, s: any): nil
     if f.decision ~= nil then
         decide(ev, s.values[1] or {kind = "const", value = nil}, f.decision.yes, f.decision.no)
         return
+    end
+    if ev.tagged and s.node ~= nil then
+        -- `return f()` gives every result the call gives, as the tagged
+        -- profile's return lowers it.
+        local last = s.values[#s.values]
+        local node = last ~= nil and not last.single and last.node or nil
+        if node ~= nil and (node.kind == "call" or node.kind == "methodCall") and graph.expandsResults(node) then
+            guest.lower(ev, "returnStatement", s.node)
+            return
+        end
     end
     local results = evalList(ev, s.values)
     if ev.tagged then
