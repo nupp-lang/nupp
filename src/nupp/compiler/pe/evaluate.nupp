@@ -1594,6 +1594,15 @@ eval = function(ev: any, e: any): any
         end
         return read(ev, varSlot(ev, e.var))
     elseif kind == "global" then
+        -- A global the ABI the evaluation is bound to knows, such as a
+        -- handler's `error`.
+        local bound = not LIBRARIES[e.name] and ev.options.externals and ev.options.externals({
+            global = true,
+            name = e.name
+        })
+        if bound ~= nil then
+            return bound
+        end
         if not LIBRARIES[e.name] then
             refuse(ev, e, "global " .. e.name)
         end
