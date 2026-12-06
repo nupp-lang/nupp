@@ -10,6 +10,7 @@ this module when it takes a library function as a value.
 ]]
 
 local hostcalls = require("nupp.runtime.hostcalls")
+local snapshotobjects = require("nupp.runtime.snapshotobjects")
 local scalarcalls = require("nupp.runtime.scalarcalls")
 local debugcalls = require("nupp.runtime.debugcalls")
 
@@ -554,7 +555,14 @@ export const functions: {[string]: any} = {
         end
     end,
     ["table.createset"] = function(...: any): any
-        return table.createset(...)
+        local count = select("#", ...)
+        local set = hostcalls.snapshotnewobject(-(snapshotobjects.SET as integer), count)
+        for index = 1, count do
+            local member = select(index, ...)
+            rawset(set, member, true)
+        end
+
+        return set
     end,
     ["table.new"] = function(narray: number, nhash: number): table
         return table.new(narray, nhash)

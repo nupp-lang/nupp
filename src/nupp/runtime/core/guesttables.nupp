@@ -210,15 +210,6 @@ export function newSet(ctx: voidptr, wanted: uint64): uint64
     end
 end
 
-export function isSet(value: uint64): uint64
-    local table = guestmeta.tableof(value)
-    if table ~= 0ULL and tables.isSet(table) then
-        return values.TRUE
-    end
-
-    return values.FALSE
-end
-
 export function tableCreateSet(ctx: voidptr, arguments: uint64): uint64
     @unsafe do
         local h = guestvalues.guestheap(ctx)

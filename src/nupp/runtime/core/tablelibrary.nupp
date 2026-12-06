@@ -12,4 +12,3 @@ export const SNAPSHOT_TARGET_GUARD: uint64 = 235ULL
 export const SNAPSHOT_METATABLE: uint64 = 237ULL
 export const TABLE_CREATESET: uint64 = 208ULL
 export const TABLE_NEWSET: uint64 = 210ULL
-export const TABLE_ISSET: uint64 = 211ULL

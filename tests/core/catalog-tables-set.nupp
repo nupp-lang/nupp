@@ -57,6 +57,10 @@ assert(#wide == 2 and wide[math.maxinteger] == true)
 local empty: table.Set<string> = table.createset()
 assert(#empty == 0)
 
+local constructor: any = table.createset
+local invoked, indirect = pcall(constructor, "first", "second", "first")
+assert(invoked and #indirect == 2 and indirect.first == true)
+
 local function temporary(): any
     local key: any = {}
     local marked: any = table.createset(key, "permanent")
