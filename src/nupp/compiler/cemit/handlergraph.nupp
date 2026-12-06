@@ -19,7 +19,9 @@ local CTYPE: {
 local ARITHMETIC: {[string]: string} = {IAdd = "+", ISub = "-", NativeIMul = "*", IAnd = "&", IOr = "|", IXor = "^"}
 local FLOAT_ARITHMETIC: {[string]: string} = {FAdd = "+", FSub = "-", FMul = "*", FDiv = "/"}
 -- The nuppcore.h function of a one-operand native operation.
-local UNARY_CALL: {[string]: string} = {
+local UNARY_CALL: {
+    [string]: string
+} = {
     NativeFloor = "native_floor",
     NativeCeil = "native_ceil",
     NativeSqrt = "native_sqrt",
@@ -209,7 +211,9 @@ local function terminator(g: any, term: any, out: {string}, names: any): nil
         for i, a in ipairs(term.args) do
             args[i] = v(a)
         end
-        out[#out + 1] = "  NUPP_MUSTTAIL return " .. calleeName(names, term.callee) .. "(" .. table.concat(args, ", ") .. ");"
+        out[
+            #out + 1
+        ] = "  NUPP_MUSTTAIL return " .. calleeName(names, term.callee) .. "(" .. table.concat(args, ", ") .. ");"
     elseif kind == "nativeFail" then
         out[#out + 1] = "  return 0;"
     elseif kind == "return" then

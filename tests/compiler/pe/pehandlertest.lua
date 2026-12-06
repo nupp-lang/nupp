@@ -300,6 +300,7 @@ local function dispatched()
         end
     end
     table.sort(names)
+
     return names
 end
 
