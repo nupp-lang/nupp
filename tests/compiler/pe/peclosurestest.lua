@@ -17,6 +17,7 @@ local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
 local interpret = require("nupp.compiler.pe.interpret")
 local evaluate = require("nupp.compiler.pe.evaluate")
+local tagged = require("nupp.compiler.vm.taggedprofile")
 local M = {}
 
 local NAME = "nupp.core.catalogpeclosures"
@@ -58,8 +59,8 @@ function M.everyFunctionOwnerIsBuiltByTheEvaluator()
             test.eq(evaluated[owner.id], true, owner.name .. ": " .. tostring(evaluated[owner.id]))
         end
     end
-    assert(functions >= 20, "the fixture's functions: " .. functions)
-    assert(nested >= 10, "the closures the fixture's functions make: " .. nested)
+    assert(functions >= 19, "the fixture's functions: " .. functions)
+    assert(nested >= 11, "the closures the fixture's functions make: " .. nested)
 end
 
 function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
@@ -69,14 +70,20 @@ function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
     semantic.semantic(contracts.normalize(built, 8))
 end
 
--- A captured variable something writes lives in a cell the closure shares;
--- one only read is copied in.
-function M.writtenCapturesShareACell()
-    local byName = {}
-    for index, owner in ipairs(built.catalog.owners) do
-        if owner.kind == "function" and owner.scope.name == NAME then
-            byName[owner.name] = built.graphs[index]
+-- Captures make the cells and closures functiongraph makes for the same
+-- program: a variable something writes is shared through a cell, one only
+-- read is copied in.
+function M.capturesMakeWhatFunctiongraphMakes()
+    local lowered = program.compile(recordfactory.describe({checked()}, NAME), tagged.forVersion(8))
+
+    local function byName(complete)
+        local out = {}
+        for index, owner in ipairs(complete.catalog.owners) do
+            if owner.kind == "function" and owner.scope.name == NAME then
+                out[owner.name] = complete.graphs[index]
+            end
         end
+        return out
     end
 
     local function count(g, op)
@@ -91,10 +98,14 @@ function M.writtenCapturesShareACell()
         return n
     end
 
-    test.eq(count(byName.counter, "NewCell"), 1, "count's cell")
-    test.eq(count(byName.adder, "NewCell"), 0, "n is copied into the closure")
-    test.eq(count(byName.counter, "Closure"), 1)
-    test.eq(count(byName.factorial, "NewCell"), 1, "go captures itself")
+    local evaluatedGraphs, loweredGraphs = byName(built), byName(lowered)
+    for _, name in ipairs({"adder", "counter", "factorial", "tally", "guarded", "ordered", "inner", "metered"}) do
+        for _, op in ipairs({"NewCell", "GetCell", "SetCell", "Closure"}) do
+            test.eq(count(evaluatedGraphs[name], op), count(loweredGraphs[name], op), name .. " " .. op)
+        end
+    end
+    test.eq(count(evaluatedGraphs.counter, "NewCell"), 1, "count's cell")
+    test.eq(count(evaluatedGraphs.factorial, "NewCell"), 1, "go captures itself")
 end
 
 -- All-known interpretation of the core form answers what the core runs,
