@@ -1055,15 +1055,23 @@ local function primitiveRules(ev: any, node: any): any
             okay = truth(ev, node, okay)
             if isKnown(okay) then
                 if not okay.value then
-                    builder.finishBlock(ev.b, term)
+                    builder.finishBlock(ev.b, type(term) == "function" and term() or term)
                 end
                 return
             end
             local sel = builder.select(ev.b, okay)
             builder.arm(ev.b, sel, 2)
-            builder.finishBlock(ev.b, term)
+            builder.finishBlock(ev.b, type(term) == "function" and term() or term)
             builder.join(ev.b, sel)
-        end
+        end,
+        -- Ends the code here with `term`, a terminator without edges.
+        finish = function(term: any): nil
+            builder.finishBlock(ev.b, term)
+        end,
+        -- The function whose body the call is in, and whether its value is
+        -- discarded (a call statement).
+        within = ev.frames[#ev.frames].fn,
+        statement = ev.statement == node
     }
 end
 
@@ -1084,6 +1092,14 @@ local function call(ev: any, e: any, decision: any?): any
         return f.apply(primitiveRules(ev, e), args, e)
     end
     local fn = ev.functions[f]
+    if fn ~= nil and ev.options.call then
+        -- A call the ABI the evaluation is bound to makes itself, such as
+        -- a handler's leaf call of a helper that takes the service scope.
+        local made = ev.options.call(primitiveRules(ev, e), fn, args, e)
+        if made ~= nil then
+            return made
+        end
+    end
     if fn == nil then
         if type(f) == "function" and allKnown(args) then
             local results = pack(pcall(f, table.unpack(values(args), 1, args.n)))
@@ -1578,6 +1594,15 @@ eval = function(ev: any, e: any): any
         end
         return read(ev, varSlot(ev, e.var))
     elseif kind == "global" then
+        -- A global the ABI the evaluation is bound to knows, such as a
+        -- handler's `error`.
+        local bound = not LIBRARIES[e.name] and ev.options.externals and ev.options.externals({
+            global = true,
+            name = e.name
+        })
+        if bound ~= nil then
+            return bound
+        end
         if not LIBRARIES[e.name] then
             refuse(ev, e, "global " .. e.name)
         end
@@ -2197,7 +2222,9 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
                 evalList(ev, {value})
             end
         elseif kind == "eval" then
+            ev.statement = s.value
             evalList(ev, {s.value})
+            ev.statement = nil
         elseif kind == "store" and ev.tagged then
             ev.guestStore(ev, s)
         elseif kind == "if" then
@@ -2278,7 +2305,9 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
             dynamic[#dynamic + 1] = kind
         end
     end
-    local g = graph.newNative(dynamic, result, options.abi or "leaf")
+    -- A graph the caller made, such as one a native service issues for the
+    -- function's owner, takes the place of a fresh one.
+    local g = options.graph or graph.newNative(dynamic, result, options.abi or "leaf")
     ev.g, ev.result = g, result
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
@@ -2310,11 +2339,17 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
         end
         bindScope(ev, n)
     end
+    if options.entry then
+        options.entry(primitiveRules(ev, fn))
+    end
     exec(ev, fn.body)
     if builder.reachable(b) then
         builder.ret(b, result ~= "nil" and materialize(ev, K(zero(result))) or nil)
     end
     builder.finish(b)
+    if options.finish then
+        options.finish(g)
+    end
     local stats = builder.stats(b)
     stats.spent, stats.exhausted = ev.spend.work, ev.spend.exhausted
 

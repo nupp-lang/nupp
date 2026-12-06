@@ -17,6 +17,15 @@ local CTYPE: {
 } = {voidptr = "void *", uint64 = "uint64_t", int64 = "int64_t", boolean = "bool", float64 = "double"}
 
 local ARITHMETIC: {[string]: string} = {IAdd = "+", ISub = "-", NativeIMul = "*", IAnd = "&", IOr = "|", IXor = "^"}
+local FLOAT_ARITHMETIC: {[string]: string} = {FAdd = "+", FSub = "-", FMul = "*", FDiv = "/"}
+-- The nuppcore.h function of a one-operand native operation.
+local UNARY_CALL: {[string]: string} = {
+    NativeFloor = "native_floor",
+    NativeCeil = "native_ceil",
+    NativeSqrt = "native_sqrt",
+    NativeFloatBits = "native_bits",
+    NativeFloatFromBits = "native_fromBits"
+}
 local COMPARISON: {
     [string]: string
 } = {["=="] = "==", ["~="] = "!=", ["<"] = "<", ["<="] = "<=", [">"] = ">", [">="] = ">="}
@@ -122,6 +131,30 @@ local function operation(g: any, block: any, at: integer, names: any): string
     elseif op == "FrameSlotRead" then
         need(args[4].class == "v" and not args[4].write, "slot read of class " .. tostring(args[4].class))
         return into .. "slots_readValue(" .. v(args[1]) .. ", " .. v(args[2]) .. ", " .. v(args[3]) .. ");"
+    elseif op == "PointerOffset" then
+        return into .. "(void *)((uint8_t *)" .. v(args[1]) .. " + " .. v(args[2]) .. ");"
+    elseif op == "INot" then
+        return into .. "(" .. cnamed(kind as string) .. ")~(uint64_t)" .. v(args[1]) .. ";"
+    elseif op == "NativeAsWord" then
+        return into .. "(uint64_t)" .. v(args[1]) .. ";"
+    elseif FLOAT_ARITHMETIC[op] then
+        return into .. v(args[1]) .. " " .. FLOAT_ARITHMETIC[op] .. " " .. v(args[2]) .. ";"
+    elseif op == "FNeg" then
+        return into .. "-" .. v(args[1]) .. ";"
+    elseif UNARY_CALL[op] then
+        return into .. UNARY_CALL[op] .. "(" .. v(args[1]) .. ");"
+    elseif op == "NativeIntToFloat" then
+        return into .. "(double)" .. v(args[1]) .. ";"
+    elseif op == "NativeFloatToInt" then
+        local convert = kind == "uint64" and "native_unsignedInt" or "native_toInt"
+        return into .. convert .. "(" .. v(args[1]) .. ");"
+    elseif op == "NativeSDiv" or op == "NativeUDiv" then
+        return into .. v(args[1]) .. " / " .. v(args[2]) .. ";"
+    elseif op == "NativeSRem" or op == "NativeURem" then
+        return into .. v(args[1]) .. " % " .. v(args[2]) .. ";"
+    elseif op == "NativeFCmp" then
+        local relation = need(COMPARISON[args[3]], "comparison " .. tostring(args[3]))
+        return into .. v(args[1]) .. " " .. relation .. " " .. v(args[2]) .. ";"
     elseif op == "NativeLoad" then
         local access = args[3]
         need(not access.write, "load contract writes")
@@ -130,7 +163,7 @@ local function operation(g: any, block: any, at: integer, names: any): string
         local access = args[4]
         need(access.write, "store contract reads")
         return memoryAccessor(access) .. "(" .. v(args[1]) .. ", " .. v(args[2]) .. ", " .. v(args[3]) .. ");"
-    elseif op == "NativeLeafCall" then
+    elseif op == "NativeLeafCall" or op == "NativeHelperCall" then
         local operands: {string} = {}
         for i = 2, #args do
             operands[#operands + 1] = v(args[i])
@@ -163,7 +196,7 @@ local function edge(g: any, e: any, indent: string, out: {string}): nil
     out[#out + 1] = indent .. "goto b" .. tostring(e.target) .. ";"
 end
 
-local function terminator(g: any, term: any, out: {string}): nil
+local function terminator(g: any, term: any, out: {string}, names: any): nil
     local kind = term.kind
     if kind == "dispatch" then
         local args: {string} = {}
@@ -171,6 +204,12 @@ local function terminator(g: any, term: any, out: {string}): nil
             args[i] = v(a)
         end
         out[#out + 1] = "  NUPP_MUSTTAIL return NUPP_DISPATCH(" .. table.concat(args, ", ") .. ");"
+    elseif kind == "nativeTail" then
+        local args: {string} = {}
+        for i, a in ipairs(term.args) do
+            args[i] = v(a)
+        end
+        out[#out + 1] = "  NUPP_MUSTTAIL return " .. calleeName(names, term.callee) .. "(" .. table.concat(args, ", ") .. ");"
     elseif kind == "nativeFail" then
         out[#out + 1] = "  return 0;"
     elseif kind == "return" then
@@ -211,26 +250,34 @@ local function prototypes(g: any, names: any, out: {string}): nil
 end
 
 --- The C definition of handler graph `g` as function `name`, the entry block
---- first, after a prototype of each function it calls. A call's C name is
---- `names(declaration)` when `names` is given and answers one. It needs
---- nuppcore.h, and its dispatch the context's dispatch table.
-export function emit(g: any, name: string, names: any?): string
+--- first, after a prototype of each function it calls unless `declared` says
+--- a header declares them. A call's C name is `names(declaration)` when
+--- `names` is given and answers one. It needs nuppcore.h, and its dispatch the
+--- context's dispatch table. It compiles clean under -Wall -Wextra: every
+--- parameter is used, a value nothing reads is marked unused, and only a
+--- block an edge reaches has a label.
+export function emit(g: any, name: string, names: any?, declared: boolean?): string
     need(g.native and g.native.abi == "handler" and #g.native.params == 6, "handler graph required")
     local out: {string} = {}
-    prototypes(g, names, out)
+    if not declared then
+        prototypes(g, names, out)
+    end
     local params: {string} = {}
     for i = 1, 6 do
         params[i] = "void *" .. v(i)
     end
     out[#out + 1] = "NUPP_HANDLER uint64_t " .. name .. " (" .. table.concat(params, ", ") .. ") {"
+    for i = 1, 6 do
+        out[#out + 1] = "  (void)" .. v(i) .. ";"
+    end
     -- Every value but the parameters, declared up front so a label never
     -- jumps over a declaration.
-    local declared: {[integer]: boolean} = {}
+    local seen: {[integer]: boolean} = {}
 
     local function declare(id: integer): nil
-        if id > 6 and not declared[id] then
-            declared[id] = true
-            out[#out + 1] = "  " .. ctype(g, id) .. " " .. v(id) .. ";"
+        if id > 6 and not seen[id] then
+            seen[id] = true
+            out[#out + 1] = "  " .. ctype(g, id) .. " " .. v(id) .. " __attribute__((unused));"
         end
     end
 
@@ -244,12 +291,20 @@ export function emit(g: any, name: string, names: any?): string
             end
         end
     end
+    local targeted: {[integer]: boolean} = {}
     for _, block in ipairs(g.blocks) do
-        out[#out + 1] = "b" .. tostring(block.id) .. ":;"
+        for _, e in ipairs(block.term and block.term.edges or {}) do
+            targeted[e.target] = true
+        end
+    end
+    for _, block in ipairs(g.blocks) do
+        if targeted[block.id] then
+            out[#out + 1] = "b" .. tostring(block.id) .. ":;"
+        end
         for at = 1, #block.op do
             out[#out + 1] = "  " .. operation(g, block, at, names)
         end
-        terminator(g, need(block.term, "block " .. tostring(block.id) .. " is open"), out)
+        terminator(g, need(block.term, "block " .. tostring(block.id) .. " is open"), out, names)
     end
     out[#out + 1] = "}"
 

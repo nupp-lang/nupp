@@ -9,6 +9,7 @@ local targetlayout = require("nupp.compiler.targetlayout")
 local names = require("nupp.compiler.cemit.names")
 local types = require("nupp.compiler.cemit.types")
 local functions = require("nupp.compiler.cemit.functions")
+local handlergraph = require("nupp.compiler.cemit.handlergraph")
 
 const TARGET = "aarch64-apple-darwin"
 
@@ -329,8 +330,24 @@ export function source(state: any, m: any): {string}
         if not m.scope.exports[fn.name] then
             statics[#statics + 1] = functions.signature(state, fn) .. ";"
         end
-        for _, textLine in ipairs(functions.emit(state, m, fn)) do
-            bodies[#bodies + 1] = textLine
+        local derived = state.derived and state.derived[fn]
+        if derived then
+            -- A handler the step function derives: its graph, as C.
+            local text = handlergraph.emit(
+                derived,
+                state.functionC[fn],
+                function(declaration: any): string?
+                    return state.cnames[declaration.moduleName .. "." .. declaration.name]
+                end,
+                true
+            )
+            for textLine in text:gmatch("([^\n]*)\n") do
+                bodies[#bodies + 1] = textLine
+            end
+        else
+            for _, textLine in ipairs(functions.emit(state, m, fn)) do
+                bodies[#bodies + 1] = textLine
+            end
         end
         bodies[#bodies + 1] = ""
     end

@@ -2,47 +2,48 @@
 The interpreter row of the partial-evaluation design
 (specs/todo/compiler/partial-evaluation-compiler.md): each opcode's handler is
 the bytecode step function, nupp.runtime.core.gueststep's `step`, evaluated
-with its opcode known and every other argument unknown.
+with its instruction's opcode byte known and every operand unknown.
 
-This module binds the evaluator to the handler ABI. The step function reads
-its instruction, its frame's window and its next pc through the runtime's
-declared primitives (nupp.runtime.vm.program, slots and intrinsics); here each
-of those becomes the native graph operation the checked lowering of a shipped
-handler makes of it (nupp.compiler.vm.nativegraph), read from the same
-declared contracts. Other modules' number constants are known values of their
-declared kind, and a field offset is the layout's.
-
-A call of a runtime function, a guest-value operation such as
-`guestops.charge` or `guestops.cellHeader`, is a residual call of that
-function's checked declaration under the service ABI the runtime's closure
-gives it: a function that takes the service scope gets it from the context,
-and its failure ends the handler. The evaluator calls the runtime's own
-operation rather than a second definition of it. Everything else, the
-branching, the truthiness of a word and the arithmetic of the next pc, is
-the evaluator's ordinary rules.
+This module binds the evaluator to the handler ABI and to the runtime's
+native service. `step` is a handler of the runtime's service closure, so a
+derived handler is a graph the native service issues for `step`'s owner,
+under its service signature (Decision 14). Every runtime primitive the step
+function calls (nupp.runtime.vm.program, slots, intrinsics) and every runtime
+function it calls (a guest-value operation such as `guestops.charge`) is
+lowered by the native lowering's own rule for that call
+(nupp.compiler.vm.nativegraph), given the operands the evaluator computed: a
+derived handler's loads, slot accesses, service calls and failure exits are
+what the shipped handlers' lowering makes of the same calls. The binding
+adds only what evaluation knows and the lowering does not: the opcode byte,
+other modules' number constants and field offsets, a word choice on a known
+condition, and the handler's transfers.
 ]]
 module nupp.compiler.pe.handlers
 
 const {type Module} = require("nupp.compiler.pe.coreform")
+local coreform = require("nupp.compiler.pe.coreform")
 local evaluate = require("nupp.compiler.pe.evaluate")
-local graph = require("nupp.compiler.vm.graph")
 local nativegraph = require("nupp.compiler.vm.nativegraph")
 local nativelayout = require("nupp.compiler.vm.nativelayout")
-local programcontract = require("nupp.compiler.vm.programcontract")
-local slotcontract = require("nupp.compiler.vm.slotcontract")
+local service = require("nupp.compiler.vm.nativeservice")
 
 const INTRINSICS = "nupp.runtime.vm.intrinsics"
 const PROGRAM = "nupp.runtime.vm.program"
-const SLOTS = "nupp.runtime.vm.slots"
-const CONTEXT = "nupp.runtime.core.context"
 
 --- The module the step function is in.
 export const STEP_MODULE = "nupp.runtime.core.gueststep"
 
--- The handler ABI's six arguments, after the opcode: pc, the three windows,
--- the context and the frame. The context is graph parameter 5.
+-- The handler ABI's six arguments: pc, the three windows, the context and the
+-- frame. The pc is graph parameter 1.
 const HANDLER_ARGUMENTS = 6
-const HANDLER_CONTEXT = 5
+const HANDLER_PC = 1
+
+local function need(ok: any, message: string): any
+    if not ok then
+        error("derived handler: " .. message, 0)
+    end
+    return ok
+end
 
 local function primitive(apply: any): any
     return {known = true, value = {primitive = true, apply = apply}}
@@ -65,188 +66,312 @@ local function operands(rules: any, args: any, kinds: {string}): {any}
     return out
 end
 
--- A word-typed unary intrinsic: one operation from one kind to another.
-local function conversion(op: string, from: string, to: string): any
-    return primitive(function(rules: any, args: any): any
-        local x = operands(rules, args, {from})
-
-        return pack(rules.emit(op, x, to))
-    end)
-end
-
-local INTRINSIC: {[string]: any} = {
-    address = conversion("NativeAddress", "voidptr", "uint64"),
-    pointer = conversion("NativePointer", "uint64", "voidptr"),
-    word = conversion("NativeWordCast", "int64", "uint64"),
-    index = conversion("NativeWordCast", "uint64", "int64"),
-    -- `chooseWord(c, a, b)`: a known condition chooses now.
-    chooseWord = primitive(function(rules: any, args: any): any
-        if rules.isKnown(args[1]) then
-            return pack(args[1].value and args[2] or args[3])
-        end
-
-        return pack(rules.emit("NativeSelect", operands(rules, args, {"boolean", "uint64", "uint64"}), "uint64"))
-    end),
-    -- The handler's transfers: to the next instruction's handler, or out.
-    dispatch = primitive(function(rules: any, args: any): any
-        local kinds: {string} = {}
-        for i = 1, HANDLER_ARGUMENTS do
-            kinds[i] = "voidptr"
-        end
-
-        return pack({transfer = {kind = "dispatch", args = operands(rules, args, kinds)}})
-    end),
-    fail = primitive(function(rules: any, args: any): any
-        operands(rules, args, {})
-
-        return pack({transfer = {kind = "nativeFail"}})
-    end)
-}
-
--- `native.load64(base, offset)` and its kin: memory the handler reads live.
-local function memory(name: string): any
-    local access = nativegraph.memoryAccess(name, false)
-    if access == nil then
-        return nil
+-- The handler's transfers: to the next instruction's handler, or out.
+local dispatch = primitive(function(rules: any, args: any): any
+    local kinds: {string} = {}
+    for i = 1, HANDLER_ARGUMENTS do
+        kinds[i] = "voidptr"
     end
 
-    return primitive(function(rules: any, args: any): any
-        if access.write then
-            local x = operands(rules, args, {"voidptr", "int64", access.kind})
-            x[4] = access
-            rules.emit("NativeStore", x, nil)
-            return pack()
-        end
-        local x = operands(rules, args, {"voidptr", "int64"})
-        x[3] = access
-
-        return pack(rules.emit("NativeLoad", x, access.kind))
-    end)
-end
-
--- `native.fieldOffset<T>("field")`: known, from the checked layout of `T`.
-local fieldOffset = primitive(function(rules: any, args: any, e: any): any
-    local text = nativelayout.fieldOffset(e.node, nil)
-
-    return pack(rules.typed(math.tointeger(tonumber(text)), "int64"))
+    return pack({transfer = {kind = "dispatch", args = operands(rules, args, kinds)}})
 end)
 
--- `program.<name>(code, offset)`: a load from the instruction stream.
-local function programLoad(e: any): any
-    local contract = programcontract.read(e.definition, e.name)
+local fail = primitive(function(rules: any, args: any): any
+    operands(rules, args, {})
 
-    return primitive(function(rules: any, args: any): any
-        local x = operands(rules, args, {"voidptr", "int64"})
-        x[3] = contract
+    return pack({transfer = {kind = "nativeFail"}})
+end)
 
-        return pack(rules.emit("ProgramLoad", x, contract.result))
-    end)
-end
+--- What one derivation lowers through: the runtime's service catalogue and
+--- unit session (nupp.compiler.vm.nativeservice.buildUnits), with every
+--- handler, `step` among them, a root with the handler ABI.
+export type Runtime = {
+    catalog: any,
+    session: any
+}
 
--- `slots.<name>(frame, window, slot[, value])`: the frame window's slots.
-local function slotAccess(e: any): any
-    local contract = slotcontract.read(e.definition, e.name)
-    if contract.class == "vararg" then
-        return nil
+-- The number constants each module `m` requires exports, by module.
+local function constants(runtime: Runtime, m: Module): {[string]: any}
+    local out: {[string]: any} = {}
+    for _, name in ipairs(m.requires or {}) do
+        local ok, tree = pcall(runtime.session.tree, name)
+        if ok and tree and tree.root then
+            out[name] = coreform.exportedConstants(tree.root)
+        end
     end
 
-    return primitive(function(rules: any, args: any): any
-        if contract.write then
-            local x = operands(rules, args, {"voidptr", "voidptr", "int64", contract.kind})
-            x[5] = contract
-            rules.emit("FrameSlotWrite", x, nil)
-            return pack()
-        end
-        local x = operands(rules, args, {"voidptr", "voidptr", "int64"})
-        x[4] = contract
-
-        return pack(rules.emit("FrameSlotRead", x, contract.kind))
-    end)
+    return out
 end
 
--- A call of runtime function `item.owner` under its service signature: the
--- scope from the context when it takes one, and the end of the handler when
--- the call leaves an error in the scope.
-local function runtimeCall(item: any, services: any, constants: {[string]: any}): any
-    local owner = item.owner
-    local declaration = graph.nativeLeafDeclaration(owner, nil, nil, nil, item.signature)
+-- The lowering of one evaluated call `e` of a runtime member by the native
+-- lowering's rule for it: a context that answers each operand with the value
+-- the evaluator computed, and the evaluator's builder for what it emits.
+local function lowered(d: any, rules: any, args: any, e: any): any
+    local n = need(e.node, "member call without its checked call")
+    local exprs: {any} = n.args.exprs or {}
+    local owner = need(d.owners[rules.within.name], "no checked owner for " .. tostring(rules.within.name))
+    local ctx: any = {g = d.g, fn = owner, options = d.options}
 
-    return primitive(function(rules: any, args: any): any
-        local x = operands(rules, args, owner.paramKinds)
-        local scope: any = nil
-        if item.scoped then
-            local slot = rules.lift(rules.typed(constants[CONTEXT].SERVICE_SCOPE.value, "int64"), "int64")
-            scope = rules.emit(
-                "NativeLoad",
-                {HANDLER_CONTEXT, slot, nativegraph.memoryAccess("loadPointer", false)},
-                "voidptr"
-            )
-            x[#x + 1] = scope
-        end
-        if #x ~= #declaration.params then
-            rules.refuse("call of " .. owner.name .. " with " .. #x .. " of " .. #declaration.params .. " operands")
-        end
-        table.insert(x, 1, declaration)
-        local result = rules.emit("NativeLeafCall", x, declaration.result ~= "nil" and declaration.result or nil)
-        if item.scoped then
-            local at = rules.lift(rules.typed(services.layout.offsets.error, "int64"), "int64")
-            local status = rules.emit("NativeLoad", {scope, at, nativegraph.memoryAccess("load64", false)}, "uint64")
-            local zero = rules.lift(rules.typed(0, "uint64"), "uint64")
-            rules.unless(rules.emit("NativeICmp", {status, zero, "=="}, "boolean"), {kind = "nativeFail"})
-        end
-        if result == nil then
-            return pack()
-        end
-
-        return pack(result)
-    end)
-end
-
---- The evaluator's `externals` for the step function: a member of another
---- module, given `constants[module][name] = {value, kind}` for the modules it
---- requires and the runtime's service closure (nupp.compiler.vm.nativeservice),
---- as a known constant or a primitive, or nil when it is neither.
-export function bind(constants: {[string]: any}, services: any): any
-    local functions: {[string]: any} = {}
-    for _, item in ipairs(services.order) do
-        functions[item.owner.scope.name .. "." .. item.owner.name] = item
-    end
-
-    return function(e: any): any
-        if e.module == INTRINSICS then
-            if e.name == "fieldOffset" then
-                return fieldOffset
+    local function operand(node: any, kind: string?): integer
+        for i, x in ipairs(exprs) do
+            if x == node then
+                return rules.lift(args[i], kind)
             end
-            return INTRINSIC[e.name] or memory(e.name)
-        elseif e.module == PROGRAM then
-            return programLoad(e)
-        elseif e.module == SLOTS then
-            return slotAccess(e)
-        end
-        local found = constants[e.module] and constants[e.module][e.name]
-        local callee = functions[e.module .. "." .. e.name]
-        if found == nil and callee ~= nil then
-            return runtimeCall(callee, services, constants)
-        elseif found == nil then
-            return nil
-        elseif found.kind == "int64" then
-            return {known = true, value = found.value}
         end
 
-        return {known = true, value = found.value, kind = found.kind}
+        return rules.refuse("operand outside the call")
     end
+
+    ctx.emit = function(_: any, op: string, a: any, kind: string?): integer?
+        return rules.emit(op, a, kind)
+    end
+    ctx.position = function(_: any): integer
+        return 0
+    end
+    ctx.operands = function(nodes: any, kinds: any): any
+        local out: {any} = {}
+        for i, kind in ipairs(kinds) do
+            out[i] = operand(nodes[i], kind)
+        end
+
+        return out
+    end
+    ctx.expression = operand
+    ctx.callee = function(call: any): any
+        local handled, target = nativegraph.resolveCallee(ctx, call)
+        return handled and target or nil
+    end
+    ctx.checkedCallee = function(call: any, target: any): any
+        return nativegraph.declaration(ctx, call, target)
+    end
+    ctx.storage = function(_: any): integer
+        return need(d.scope, "service scope used before entry")
+    end
+    ctx.beforeCall = function(_: any): nil
+    end
+
+    -- The service's failure exit, as the lowering ends a failed call: a
+    -- terminator the service registers, in a block of the evaluator's.
+    local function failure(node: any): any
+        local held: any = {op = {}}
+        ctx.block = held
+        service.failure(ctx, node)
+        ctx.block = nil
+
+        return need(held.term, "service failure made no terminator")
+    end
+
+    ctx.afterCall = function(node: any, value: integer?, success: integer): integer?
+        rules.unless(success, function(): any
+            return failure(node)
+        end)
+        return value
+    end
+    ctx.fail = function(node: any): nil
+        rules.finish(failure(node))
+    end
+    if rules.statement then
+        nativegraph.statementCall(ctx, n)
+        return pack()
+    end
+    local value = nativegraph.call(ctx, n, nil)
+    if value == nil then
+        return pack()
+    end
+
+    return pack(value)
+end
+
+-- The evaluator's `externals`: a member of another module as a known
+-- constant or a primitive, or nil when it is neither.
+local function externals(d: any): any
+    return function(e: any): any
+        if e.global then
+            -- `error(message)`: the raise the native lowering makes of it.
+            if e.name ~= "error" then
+                return nil
+            end
+            return primitive(function(rules: any, args: any, call: any): any
+                return lowered(d, rules, args, call)
+            end)
+        elseif e.module == INTRINSICS and e.name == "dispatch" then
+            return dispatch
+        elseif e.module == INTRINSICS and e.name == "fail" then
+            return fail
+        end
+        local found = d.constants[e.module] and d.constants[e.module][e.name]
+        if found ~= nil then
+            return {known = true, value = found.value, kind = found.kind ~= "int64" and found.kind or nil}
+        end
+
+        return primitive(function(rules: any, args: any, call: any): any
+            if e.module == PROGRAM
+                and e.name == "readByte"
+                and args[1] == HANDLER_PC
+                and rules.isKnown(args[2])
+                and args[2].value == 0
+            then
+                -- The instruction's opcode byte: what the derivation knows.
+                return pack(rules.typed(d.opcode, "int64"))
+            elseif e.module == INTRINSICS and e.name == "fieldOffset" then
+                local text = nativelayout.fieldOffset(call.node, nil)
+                return pack(rules.typed(math.tointeger(tonumber(text)), "int64"))
+            elseif e.module == INTRINSICS and e.name == "chooseWord" and rules.isKnown(args[1]) then
+                return pack(args[1].value and args[2] or args[3])
+            end
+
+            return lowered(d, rules, args, call)
+        end)
+    end
+end
+
+-- Whether core function `fn` calls anything but a primitive of the handler
+-- ABI: a runtime function, a helper or a global such as `error`.
+local primitiveModules: {[string]: boolean} = {[INTRINSICS] = true, [PROGRAM] = true, ["nupp.runtime.vm.slots"] = true}
+local runtimeCallers: {[any]: boolean} = setmetatable({}, {__mode = "k"})
+
+local function callsRuntime(fn: any): boolean
+    local cached = runtimeCallers[fn]
+    if cached ~= nil then
+        return cached
+    end
+    local found = false
+    local seen: {[any]: boolean} = {}
+    local visit: any
+    visit = function(node: any): nil
+        if found or type(node) ~= "table" or seen[node] then
+            return
+        end
+        seen[node] = true
+        if node.kind == "call" then
+            local callee = node.callee
+            if callee.kind ~= "member" or not primitiveModules[callee.module] then
+                found = true
+                return
+            end
+        end
+        for key, child in pairs(node) do
+            if key ~= "type" and key ~= "effects" and key ~= "definition" and key ~= "node" and key ~= "signature" then
+                visit(child)
+            end
+        end
+    end
+    visit(fn.body)
+    runtimeCallers[fn] = found
+
+    return found
+end
+
+-- Whether value `id` is an operand anywhere in `g`.
+local function used(g: any, id: integer): boolean
+    for _, block in ipairs(g.blocks) do
+        for _, args in ipairs(block.args) do
+            for _, a in ipairs(args) do
+                if a == id then
+                    return true
+                end
+            end
+        end
+        local term = block.term
+        if term.value == id then
+            return true
+        end
+        for _, a in ipairs(term.args or {}) do
+            if a == id then
+                return true
+            end
+        end
+        for _, edge in ipairs(term.edges or {}) do
+            for _, a in ipairs(edge.args) do
+                if a == id then
+                    return true
+                end
+            end
+        end
+    end
+
+    return false
 end
 
 --- The handler graph of `opcode`: the step function of core module `m` (the
---- core form of gueststep) evaluated with `opcode` known and the six handler
---- arguments unknown, under the handler profile, calling the runtime functions
---- of the service closure `services`. Answers the evaluator's
---- `{graph, calls, stats}`.
-export function derive(m: Module, opcode: integer, constants: {[string]: any}, services: any): any
-    return evaluate.specialize(m, "step", {[1] = opcode}, {
-        profile = "handler",
-        abi = "handler",
-        module = STEP_MODULE,
-        externals = bind(constants, services)
-    })
+--- core form of gueststep, desugared from the tree `runtime`'s session
+--- checked) evaluated with the opcode byte known and the six handler arguments
+--- unknown, under the handler profile, issued by the native service as a
+--- graph of `step`. Answers the evaluator's `{graph, calls, stats}`.
+export function derive(m: Module, opcode: integer, runtime: Runtime): any
+    local module = runtime.session.module(STEP_MODULE)
+    local stepOwner = need(module.exports.step, "the step function is not in the runtime")
+    need(stepOwner.nativeABI == "handler", "the step function is not a handler of the runtime")
+    local owners: {[string]: any} = {}
+    for name, fn in pairs(module.functions) do
+        owners[name] = fn
+    end
+    owners.step = stepOwner
+    local closure = service.closure(runtime.catalog)
+    local item = closure.owners[stepOwner]
+    local known = constants(runtime, m)
+
+    -- One evaluation, loading the service scope at entry when `scoped`.
+    local function run(scoped: boolean): (any, any)
+        local options = service.options(runtime.catalog, stepOwner)
+        local g = nativegraph.initialize(stepOwner, options)
+        g.source = {path = stepOwner.scope.path, module = stepOwner.scope.name, name = stepOwner.name}
+        local d: any = {g = g, options = options, owners = owners, opcode = opcode, constants = known}
+        local out = evaluate.specialize(m, "step", {}, {
+            profile = "handler",
+            abi = "handler",
+            module = STEP_MODULE,
+            graph = g,
+            externals = externals(d),
+            -- A helper of the step module that calls the runtime is a leaf
+            -- call, as the shipped handlers call theirs: a failure exit of a
+            -- call it makes is its own, and only step's own graph may end in
+            -- one. A helper of primitives alone is evaluated in place.
+            call = function(rules: any, fn: any, args: any, e: any): any
+                local callee = owners[fn.name]
+                if callee ~= nil and callee ~= stepOwner and callsRuntime(fn) then
+                    return lowered(d, rules, args, e)
+                end
+                return nil
+            end,
+            entry = function(rules: any): nil
+                if scoped then
+                    local ctx: any = {g = g, fn = stepOwner}
+                    ctx.emit = function(_: any, op: string, a: any, kind: string?): integer?
+                        return rules.emit(op, a, kind)
+                    end
+                    ctx.bind = function(_: any, value: integer): nil
+                        d.scope = value
+                    end
+                    service.entryBindings(ctx, stepOwner.node)
+                end
+            end,
+            finish = function(done: any): nil
+                nativegraph.finish({g = done, fn = stepOwner})
+            end
+        })
+
+        return out, d
+    end
+
+    local out, d = run(item ~= nil and item.scoped == true)
+    -- A handler that calls nothing scoped loads no scope: evaluated again
+    -- without the entry's load.
+    if d.scope ~= nil and not used(out.graph, d.scope) then
+        out = run(false)
+    end
+
+    return out
+end
+
+--- The opcodes the step function derives: the exported number constants of
+--- its module's checked tree, `nupp.compiler.vm.opcodes`' numbers.
+export function covered(tree: any): {integer}
+    local out: {integer} = {}
+    for _, constant in pairs(coreform.exportedConstants(tree.root)) do
+        out[#out + 1] = constant.value
+    end
+    table.sort(out)
+
+    return out
 end
