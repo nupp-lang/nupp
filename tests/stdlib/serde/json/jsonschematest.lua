@@ -7,7 +7,7 @@
 local json = require("testjson")
 
 local HERE = require("helpers.paths").absoluteTests
-local NUPP = HERE .. "/../bin/nupp"
+local NUPP = require("helpers.nuppcommand").command
 
 local M = {}
 
@@ -111,7 +111,7 @@ end
 
 local function capture(dir, argv)
     local prefix = dir and ("cd '" .. dir .. "' && ") or ""
-    local pipe = assert(io.popen(prefix .. ("'%s' %s 2>/dev/null"):format(NUPP, argv)))
+    local pipe = assert(io.popen(prefix .. ("%s %s 2>/dev/null"):format(NUPP, argv)))
     local out = pipe:read("*a")
     pipe:close()
 
@@ -288,7 +288,7 @@ end
 -- Runs a command and returns what it wrote to stdout and its exit status.
 local function statusOf(dir, argv)
     local prefix = dir and ("cd '" .. dir .. "' && ") or ""
-    local pipe = assert(io.popen(prefix .. ("'%s' %s 2>/dev/null; echo \"__exit__:$?\""):format(NUPP, argv)))
+    local pipe = assert(io.popen(prefix .. ("%s %s 2>/dev/null; echo \"__exit__:$?\""):format(NUPP, argv)))
     local out = pipe:read("*a")
     pipe:close()
     local code = assert(tonumber(out:match("__exit__:(%d+)%s*$")), "no exit status in:\n" .. out)
