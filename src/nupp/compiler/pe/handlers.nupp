@@ -262,7 +262,8 @@ export function derive(m: Module, opcode: integer, runtime: Runtime): any
         owners[name] = fn
     end
     owners.step = stepOwner
-    local item = service.closure(runtime.catalog).owners[stepOwner]
+    local closure = service.closure(runtime.catalog)
+    local item = closure.owners[stepOwner]
     local known = constants(runtime, m)
 
     -- One evaluation, loading the service scope at entry when `scoped`.
@@ -277,6 +278,18 @@ export function derive(m: Module, opcode: integer, runtime: Runtime): any
             module = STEP_MODULE,
             graph = g,
             externals = externals(d),
+            -- A helper of the step module that takes the service scope is a
+            -- leaf call, as the shipped handlers call theirs: its failure
+            -- exits are its own, and only step's own graph may end in one.
+            -- Any other helper is evaluated in place.
+            call = function(rules: any, fn: any, args: any, e: any): any
+                local callee = owners[fn.name]
+                local held = callee and closure.owners[callee]
+                if held and held.scoped and callee ~= stepOwner then
+                    return lowered(d, rules, args, e)
+                end
+                return nil
+            end,
             entry = function(rules: any): nil
                 if scoped then
                     local ctx: any = {g = g, fn = stepOwner}

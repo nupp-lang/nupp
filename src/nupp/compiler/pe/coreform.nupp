@@ -295,11 +295,10 @@ end
 local function call(st: any, node: any, callee: any, args: {any}): any
     local out = expressionNode(node, {kind = "call", callee = callee, args = args})
     out.effects = calleeEffects(st, callee)
-    if callee.kind == "member" then
-        -- The checked call itself, for a primitive whose meaning the checker
-        -- fixed at it, such as a field offset's layout.
-        out.node = node
-    end
+    -- The checked call itself, for a primitive whose meaning the checker
+    -- fixed at it, such as a field offset's layout, and for a call an ABI
+    -- the evaluation is bound to lowers itself.
+    out.node = node
 
     return out
 end
