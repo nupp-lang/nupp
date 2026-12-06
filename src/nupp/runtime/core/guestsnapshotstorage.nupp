@@ -26,6 +26,9 @@ end
 -- An owned numeric array answers its element kind and byte length. A view
 -- names the storage or string it keeps, its byte offset and its element count.
 export function inspect(ctx: voidptr, value: uint64): uint64
+    if guestvalues.objkind(value) == heap.KIND_TABLE and tables.isSet(value & values.PAYLOAD) then
+        return values.TRUE
+    end
     if not storage.isstorage(value) then
         return values.NIL
     end
