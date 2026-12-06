@@ -329,9 +329,12 @@ closures or suspension follows the compiler track.
       - The bytecode step function binds the handler ABI to the runtime's guest-value operations, which the evaluator evaluates rather than reimplements. `Move` derived with unknown operands decodes its registers, updates the frame window, advances the pc and dispatches, and matches the shipped handler.
       - The handlers for `Move`, `Nil`, `Not`, `JmpIf`, `JmpIfNot` and `GetCell` come from evaluating the step function with the opcode known and every operand unknown, run through generated C, and leave the same frame windows, results and dispatch as the shipped handlers.
     - [ ] `pe-handlers-and-baseline` Replace the handlers and build the baseline JIT (**PARALLEL**)
-      - [ ] `residual-graphs` Replace the shipped handlers with derived ones
-        - Every dispatched handler comes from the step function, issued through the native frame and service contracts, and `__core-c` emits it under the shipped name.
-        - Derived handlers agree with the shipped handlers on the full suite and are no slower on the native comparison suite before the shipped handlers are deleted.
+      - [ ] `pe-handlers-track` Replace the interpreter handlers
+        - [ ] `residual-graphs` Replace the shipped handlers with derived ones
+          - Every dispatched handler comes from the step function, issued through the native frame and service contracts, and `__core-c` emits it under the shipped name.
+          - Derived handlers replace the shipped ones in the generated runtime, the full suite passes, and each derived handler compiles to no more instructions than the shipped one.
+        - [ ] `residual-shipped-handlers` Delete the shipped handlers
+          - Derived handlers are no slower than the shipped ones on the native comparison suite that `benchmark-suite` publishes, and the shipped handler bodies are deleted.
       - [ ] `pe-baseline-track` Build the baseline JIT
         - [ ] `baseline-stitch` Stitch per-opcode templates into compiled functions
           - Per-opcode templates are lowered through the owned backend at build time into ARM64 code with holes for slot offsets, branch targets and exit pcs, and a stitcher copies and patches them into one handler-ABI function per hot function.
