@@ -33,6 +33,7 @@ local function factorial(n: integer): integer
         end
         return k * go(k - 1)
     end
+
     return go(n)
 end
 
@@ -40,7 +41,7 @@ end
 -- themselves in module state.
 local function tally(n: integer): integer
     local fs: {function(): integer} = {}
-    local i = 1
+    local i: integer = 1
     while i <= n do
         local at = i
         fs[at] = function(): integer
@@ -49,12 +50,13 @@ local function tally(n: integer): integer
         end
         i = i + 1
     end
-    local total = 0
-    local j = 1
+    local total: integer = 0
+    local j: integer = 1
     while j <= n do
         total = total + fs[j]()
         j = j + 1
     end
+
     return total
 end
 
@@ -70,6 +72,7 @@ local function guarded(fail: boolean): string
         log[#log + 1] = "b"
     end)
     log[#log + 1] = ok and "ok" or tostring(err)
+
     return table.concat(log, ",")
 end
 
@@ -77,37 +80,43 @@ end
 -- the first raise stops the rest.
 local function ordered(): string
     local log: {string} = {}
+
     local function step(name: string, fail: boolean): string
         log[#log + 1] = name
         if fail then
             error(name .. " failed", 0)
         end
+
         return name
     end
+
     local ok, err = pcall(function(): nil
         step("call", false)
         local _ = step("first", false) .. step("second", true) .. step("third", false)
     end)
     log[#log + 1] = tostring(err)
+
     return table.concat(log, ",") .. (ok and "!" or "")
 end
 
 -- An error inside a protected call inside another reaches the inner one,
 -- and a table raised arrives as itself.
 local function inner(): integer
-    local raised = {code = 7}
-    local okOuter, value = pcall(function(): integer
+    local raised: {code: integer} = {code = 7}
+    local code: integer = 0
+    local okOuter = pcall(function(): nil
         local okInner, caught = pcall(function(): nil
             error(raised)
         end)
         assert(not okInner and caught == raised)
-        return caught.code * 6
+        code = raised.code * 6
     end)
-    return okOuter and value or -1
+
+    return okOuter and code or -1
 end
 
 -- Arithmetic and indexing dispatched through metamethods at run time.
-local function metered(a: integer, b: integer): integer
+local function metered(a: integer, b: integer): any
     local mt: any = {}
     mt.__add = function(x: any, y: any): any
         return setmetatable({value = x.value + y.value}, mt)
@@ -118,6 +127,7 @@ local function metered(a: integer, b: integer): integer
     local left: any = setmetatable({value = a}, mt)
     local right: any = setmetatable({value = b}, mt)
     local sum: any = left + right
+
     return sum.value + sum.missing
 end
 

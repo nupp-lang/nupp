@@ -137,7 +137,8 @@ end
 function M.supportedFunctionsAreTheEvaluators()
     local taken = routes()
     for _, key in ipairs({"twice", "answer", "sum", "say", "greet", "adder", "adder/<function>", "bump"}) do
-        test.eq(taken[key], true, key .. ": " .. tostring(taken[key] and taken[key][1]))
+        local route = taken[key]
+        test.eq(route, true, key .. ": " .. (type(route) == "table" and table.concat(route, "; ") or tostring(route)))
     end
 end
 
@@ -149,7 +150,7 @@ function M.theRestFallBackWithTheirReason()
     test.eq(type(reasons), "table")
     local all = table.concat(reasons, "; ")
     assert(#reasons >= 2, all)
-    assert(all:find("variadic", 1, true), all)
+    assert(all:find("parameter mode", 1, true), all)
     assert(all:find("castExpr", 1, true), all)
 end
 
