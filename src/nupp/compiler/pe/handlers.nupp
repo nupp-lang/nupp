@@ -186,7 +186,15 @@ end
 -- constant or a primitive, or nil when it is neither.
 local function externals(d: any): any
     return function(e: any): any
-        if e.module == INTRINSICS and e.name == "dispatch" then
+        if e.global then
+            -- `error(message)`: the raise the native lowering makes of it.
+            if e.name ~= "error" then
+                return nil
+            end
+            return primitive(function(rules: any, args: any, call: any): any
+                return lowered(d, rules, args, call)
+            end)
+        elseif e.module == INTRINSICS and e.name == "dispatch" then
             return dispatch
         elseif e.module == INTRINSICS and e.name == "fail" then
             return fail
@@ -215,6 +223,43 @@ local function externals(d: any): any
             return lowered(d, rules, args, call)
         end)
     end
+end
+
+-- Whether core function `fn` calls anything but a primitive of the handler
+-- ABI: a runtime function, a helper or a global such as `error`.
+local primitiveModules: {[string]: boolean} = {[INTRINSICS] = true, [PROGRAM] = true, ["nupp.runtime.vm.slots"] = true}
+local runtimeCallers: {[any]: boolean} = setmetatable({}, {__mode = "k"})
+
+local function callsRuntime(fn: any): boolean
+    local cached = runtimeCallers[fn]
+    if cached ~= nil then
+        return cached
+    end
+    local found = false
+    local seen: {[any]: boolean} = {}
+    local visit: any
+    visit = function(node: any): nil
+        if found or type(node) ~= "table" or seen[node] then
+            return
+        end
+        seen[node] = true
+        if node.kind == "call" then
+            local callee = node.callee
+            if callee.kind ~= "member" or not primitiveModules[callee.module] then
+                found = true
+                return
+            end
+        end
+        for key, child in pairs(node) do
+            if key ~= "type" and key ~= "effects" and key ~= "definition" and key ~= "node" and key ~= "signature" then
+                visit(child)
+            end
+        end
+    end
+    visit(fn.body)
+    runtimeCallers[fn] = found
+
+    return found
 end
 
 -- Whether value `id` is an operand anywhere in `g`.
@@ -278,14 +323,13 @@ export function derive(m: Module, opcode: integer, runtime: Runtime): any
             module = STEP_MODULE,
             graph = g,
             externals = externals(d),
-            -- A helper of the step module that takes the service scope is a
-            -- leaf call, as the shipped handlers call theirs: its failure
-            -- exits are its own, and only step's own graph may end in one.
-            -- Any other helper is evaluated in place.
+            -- A helper of the step module that calls the runtime is a leaf
+            -- call, as the shipped handlers call theirs: a failure exit of a
+            -- call it makes is its own, and only step's own graph may end in
+            -- one. A helper of primitives alone is evaluated in place.
             call = function(rules: any, fn: any, args: any, e: any): any
                 local callee = owners[fn.name]
-                local held = callee and closure.owners[callee]
-                if held and held.scoped and callee ~= stepOwner then
+                if callee ~= nil and callee ~= stepOwner and callsRuntime(fn) then
                     return lowered(d, rules, args, e)
                 end
                 return nil
