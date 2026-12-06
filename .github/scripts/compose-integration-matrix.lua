@@ -28,6 +28,7 @@ end
 -- These suites own each fixture within its case. Dealing their cases
 -- together prevents the largest suites from setting the runtime of a shard.
 local SHELL_CASES = "benchprojectstest,referencetest,buildtest,bundlethreadtest,builtinyamltest,sqliteclosuretest"
+local WINDOWS_SHELL_CASES = SHELL_CASES .. ",lsptest"
 local SHARED_CASES = "serdedocumentcontracttest,serdebindingcontracttest,serdeprotocolcontracttest,builtinclosuretest"
 
 local function caseLeg(title, suites, shards)
@@ -154,8 +155,10 @@ composer.platforms = {
         -- behavior here, and these legs wait on an ARM64 Windows toolchain,
         -- seed and C libraries to move to ARM64 runners (#134).
         legs = {
-            lane("shell", GROUPED .. ",windows-preflight", 6, 0, 2, false, SHELL_CASES),
-            caseLeg("shell cases", SHELL_CASES, 7),
+            -- A single Windows LSP suite can occupy a shell worker for 17 minutes.
+            -- Deal its independent cases into the existing case jobs.
+            lane("shell", GROUPED .. ",windows-preflight", 6, 0, 2, false, WINDOWS_SHELL_CASES),
+            caseLeg("shell cases", WINDOWS_SHELL_CASES, 7),
             {kind = "check", title = "check"},
             {kind = "gates", title = "native gates"},
             {
