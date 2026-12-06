@@ -251,7 +251,7 @@ local function varSlot(ev: any, n: integer): any
     if slot == nil then
         local v = ev.m.vars[n]
         local presence = not ev.tagged and ev.facts.nullable[n] and n + ev.offset or nil
-        slot = {value = n, presence = presence, type = v.type, kind = nil}
+        slot = {value = n, presence = presence, type = v.type, kind = nil, definition = nil, cell = false}
         if ev.tagged and v.definition ~= nil then
             -- A variable a closure captures and something writes lives in a
             -- cell the tagged profile makes, which the variable then holds.
@@ -1586,8 +1586,11 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     end
     -- The callee is read after its arguments here, which no checked program
     -- can tell: it is a declaration the module never reassigns.
-    prepared[node.obj] = lift(ev, e, eval(ev, e.callee))
-    if fn ~= nil then
+    -- A global callee is the profile's to read, or not, as a library call.
+    if graph.coreLibraryCall(node) == nil and (e.callee.kind ~= "global" or LIBRARIES[e.callee.name]) then
+        prepared[node.obj] = lift(ev, e, eval(ev, e.callee))
+    end
+    if fn then
         local frame: any = {fn = fn.index, vars = {}}
         safepoint(ev, "call", false, nil, {frame = frame, vars = {}})
     end

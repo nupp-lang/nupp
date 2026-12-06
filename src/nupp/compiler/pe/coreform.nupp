@@ -184,7 +184,7 @@ end
 
 local function newVar(st: any, name: string, definition: any, t: any, owner: integer?): integer
     local n = #st.vars + 1
-    st.vars[n] = {name = name, definition = definition, type = t, owner = owner}
+    st.vars[n] = {name = name, definition = definition, type = t, owner = owner, state = false}
     if definition ~= nil then
         st.byDefinition[definition] = n
     end
@@ -725,7 +725,7 @@ end
 local function declareFunction(st: any, token: any, body: any, name: string): nil
     local n = declare(st, token)
     st.bodies[token.definition] = body
-    local fn = {index = #st.functions + 1, name = name, var = n, node = body}
+    local fn = {index = #st.functions + 1, name = name, var = n, node = body, nested = false, parent = nil}
     st.functions[fn.index] = fn
     st.byName[name] = fn
 end
