@@ -54,9 +54,12 @@ end
 --- Stitches instructions `first` to `last`, numbered from 0, of bytecode
 --- `code`, with the template handles `handles` publishes by opcode;
 --- `dispatchOffset` is where the context holds the dispatch table. Answers
---- `{words, entry, exits, calls, frameBytes}`: the code, the word offset of
---- instruction `first`, the exit pcs and calls `place` fills, and the arena
---- frame the code needs.
+--- `{words, entry, entries, exits, calls, frameBytes}`: the code, the word
+--- offset of instruction `first`, the word offset of every stitched
+--- instruction by its number, the exit pcs and calls `place` fills, and the
+--- arena frame the code needs. Every stitched instruction is an entry: a task
+--- the charge parked there resumes there (contracts 5.3), its code entered
+--- with the handler ABI's arguments a dispatch to that instruction passes.
 export function stitch(
     handles: {[integer]: any},
     code: string,
@@ -158,6 +161,7 @@ export function stitch(
     return {
         words = words,
         entry = starts[first] or exitAt[first],
+        entries = starts,
         exits = exits,
         calls = calls,
         frameBytes = frameBytes
