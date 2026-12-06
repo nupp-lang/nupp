@@ -407,6 +407,14 @@ export struct CoreTableTail
     storage: uint64
 end
 
+-- The counted set flag leaves the weak bits, packed kind and card record alone.
+export const TABLE_SET: uint64 = 0x40ULL
+
+-- A set table appends its count after the standard table body.
+export function tableSetCount(o: Header*): voidptr
+    return native.pointer(native.address(o as voidptr) + HEADER_BYTES + native.sizeOf<TableBody>())
+end
+
 --- A record's owned array descriptor and nullable overflow pointer.
 export struct RecordTail
     arrayOwner: uint64

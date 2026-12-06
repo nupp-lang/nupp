@@ -47,6 +47,7 @@ const KIND_TYPED_STORAGE = 16
 const KIND_STORAGE_VIEW = 17
 const KIND_CHECKPOINT_THREAD = 18
 const KIND_CHECKPOINT_MAIN = 19
+const KIND_SET = 20
 const STORAGE_UINT8 = 1
 const STORAGE_FLOAT64 = 10
 
@@ -277,7 +278,13 @@ export type StorageBindings = {
     view: function(any, integer, integer, integer): any
 }
 
+export type SetBindings = {
+    inspect: function(any): boolean,
+    allocate: function(integer): table
+}
+
 export type Options = {
+    sets: SetBindings?,
     strict: boolean,
     checksum: function(string): integer,
     capture: (function(any): (string?, string?))?,
@@ -322,6 +329,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
     local captureBinding = options and options.captureBinding
     local threadBindings = options and options.threads
     local storage = options and options.storage
+    local sets = options and options.sets
     local executable = false
 
     local function discover(item: any): nil
@@ -411,6 +419,9 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
                 frameKind = LEGACY_GRAPH
             end
         end
+        if objectKind == KIND_TABLE and sets ~= nil and sets.inspect(item) then
+            objectKind, frameKind = KIND_SET, LEGACY_GRAPH
+        end
         objects[
             #objects + 1
         ] = {
@@ -430,7 +441,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
     local index: integer = 1
     while index <= #objects do
         local pending = objects[index]
-        if pending.kind == KIND_TABLE or pending.kind == KIND_RECORD then
+        if pending.kind == KIND_TABLE or pending.kind == KIND_RECORD or pending.kind == KIND_SET then
             local slotNames: {[any]: boolean}? = nil
             if pending.kind == KIND_RECORD then
                 local schema = schemas[(pending.shape as integer) + 1]
@@ -447,7 +458,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             -- index reads look first; everything else is a pair.
             local array: {any} = {}
             local length: integer = 0
-            while rawget(tableValue, length + 1) ~= nil do
+            while pending.kind ~= KIND_SET and rawget(tableValue, length + 1) ~= nil do
                 length = length + 1
                 array[length] = rawget(tableValue, length)
                 discover(array[length])
@@ -502,7 +513,10 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             if pending.metatable ~= nil then
                 discover(pending.metatable)
                 local kind = objects[assert(ids[pending.metatable]) + 1].kind
-                assert(kind == KIND_TABLE or kind == KIND_RECORD, "snapshot: metatable must be a table or record")
+                assert(
+                    kind == KIND_TABLE or kind == KIND_RECORD or kind == KIND_SET,
+                    "snapshot: metatable must be a table or record"
+                )
             end
         elseif pending.kind == KIND_CLOSURE or pending.kind == KIND_CELL then
             local capture = assert(callables).capture
@@ -579,7 +593,7 @@ export function encode(value: any, ordered: boolean?, options: Options?): string
             put(string.char(keyed[text] and 1 or 0))
             put(u32bytes(#text))
             put(text)
-        elseif pending.kind == KIND_TABLE then
+        elseif pending.kind == KIND_TABLE or pending.kind == KIND_SET then
             local array = pending.array as {any}
             local list = pending.pairs as {any}
             refs(array, #array)
@@ -664,6 +678,7 @@ export function decode(bytes: string, options: Options?): any
     local callables = options and options.callables
     local threadBindings = options and options.threads
     local storage = options and options.storage
+    local sets = options and options.sets
     if #bytes < FRAME_HEADER or bytes:sub(1, #MAGIC) ~= MAGIC or (kind ~= PLAIN_GRAPH and not legacy) then
         error("unsupported persistence version or kind", 0)
     end
@@ -781,10 +796,13 @@ export function decode(bytes: string, options: Options?): any
                 error("invalid string flag", 0)
             end
             nodes[i] = {kind = kind, text = text()}
-        elseif kind == KIND_TABLE then
+        elseif kind == KIND_TABLE or (kind == KIND_SET and legacy and sets ~= nil) then
             local array = refs()
             local list = refs()
             local meta = ref()
+            if kind == KIND_SET and (#array ~= 0 or #list % 2 ~= 0) then
+                error("snapshot: invalid set layout", 0)
+            end
             if meta.bits ~= NIL_BITS and not (legacy and tableMetatable ~= nil and meta.object ~= nil) then
                 error("plain data cannot contain resources, closures, or metatables", 0)
             end
@@ -845,7 +863,8 @@ export function decode(bytes: string, options: Options?): any
         for _, owner in pairs(metatables) do
             local metatable = nodes[owner]
             assert(
-                metatable ~= nil and (metatable.kind == KIND_TABLE or metatable.kind == KIND_RECORD),
+                metatable ~= nil
+                and (metatable.kind == KIND_TABLE or metatable.kind == KIND_RECORD or metatable.kind == KIND_SET),
                 "snapshot: metatable must reference a table or record"
             )
             assert(
@@ -894,6 +913,8 @@ export function decode(bytes: string, options: Options?): any
             values[i] = assert(threadBindings).newObject()
         elseif node.kind == KIND_CHECKPOINT_MAIN then
             values[i] = assert(threadBindings).main()
+        elseif node.kind == KIND_SET then
+            values[i] = assert(sets).allocate(#assert(node.pairs) // 2)
         elseif node.kind == KIND_TABLE or node.kind == KIND_RECORD or node.kind == KIND_RESOURCE then
             local bound: any = nil
             if node.kind == KIND_RESOURCE and bindResource ~= nil then
@@ -972,7 +993,7 @@ export function decode(bytes: string, options: Options?): any
                 captures[slot] = resolve(item)
             end
             assert(callables).fill(values[i], captures)
-        elseif node.kind == KIND_TABLE or node.kind == KIND_RECORD then
+        elseif node.kind == KIND_TABLE or node.kind == KIND_RECORD or node.kind == KIND_SET then
             local target = values[i] as {[any]: any}
             local protected: {[string]: boolean}? = nil
             if node.kind == KIND_RECORD then
@@ -1004,7 +1025,11 @@ export function decode(bytes: string, options: Options?): any
                 if protected ~= nil and protected[key] then
                     error("extra record field duplicates a slot", 0)
                 end
-                store(target, key, resolve(list[p + 1]))
+                local item = resolve(list[p + 1])
+                if node.kind == KIND_SET and (item ~= true or (key ~= nil and rawget(target, key) ~= nil)) then
+                    error("snapshot: invalid set member", 0)
+                end
+                store(target, key, item)
             end
         end
     end

@@ -1761,6 +1761,16 @@ local function check(a: Type, b: Type): boolean, string?
         return true
     end
 
+    if atag == "nominal" and btag == "map" then
+        local origin = a.origin or a
+        if origin.tag == "nominal"
+            and origin.runtimePath == "table.Set"
+            and (origin.declarationKey or ""):match("^nupp:lua%.d%.nupp%z")
+        then
+            return isA(T.indexer(a.indexReadKey, a.indexReadValue, a.indexWriteKey, a.indexWriteValue), b)
+        end
+    end
+
     if atag == "map" and btag == "map" then
         if b.readable and (not a.readable or not isA(b.key, a.key) or not isA(a.value, b.value)) then
             return fail(a, b)

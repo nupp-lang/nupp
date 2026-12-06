@@ -200,6 +200,55 @@ export function tableNew(ctx: voidptr, array: uint64, hashed: uint64): uint64
     end
 end
 
+export function newSet(ctx: voidptr, wanted: uint64): uint64
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local result = tables.createSet(h, capacity(wanted))
+        tables.drain(h)
+
+        return values.TAG_OBJ | result
+    end
+end
+
+export function isSet(value: uint64): uint64
+    local table = guestmeta.tableof(value)
+    if table ~= 0ULL and tables.isSet(table) then
+        return values.TRUE
+    end
+
+    return values.FALSE
+end
+
+export function tableCreateSet(ctx: voidptr, arguments: uint64): uint64
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local pack = arguments & values.PAYLOAD
+        local count = tables.get(pack, values.TAG_INTEGER)
+        local result = newSet(ctx, count)
+        local address = result & values.PAYLOAD
+        local root = collector.scopeOpen(h)
+        collector.scopePush(h, result)
+        local n = ints.bitsOf(count)
+        local i: uint64 = 1ULL
+        while i <= n do
+            local key = tables.get(pack, values.TAG_INTEGER | i)
+            local status = tables.set(h, address, key, values.TRUE)
+            if status ~= tables.OK then
+                collector.scopeClose(h, root)
+                if status == tables.BAD_KEY then
+                    error("table.createset: element is nil or NaN")
+                end
+                error("not enough memory")
+            end
+            i = i + 1ULL
+        end
+        tables.drain(h)
+        collector.scopeClose(h, root)
+
+        return result
+    end
+end
+
 export function tableClear(ctx: voidptr, list: uint64, all: boolean): uint64
     @unsafe do
         local h = guestvalues.guestheap(ctx)
@@ -226,7 +275,12 @@ export function tableClone(ctx: voidptr, list: uint64): uint64
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         local t = guestvalues.tablearg(ctx, list, 1ULL)
-        local copy = guestscope.newTable(ctx)
+        local copy: uint64
+        if tables.isSet(t) then
+            copy = tables.createSet(h, tables.length(t))
+        else
+            copy = guestscope.newTable(ctx)
+        end
         local result = values.TAG_OBJ | copy
         local root = collector.scopeOpen(h)
         collector.scopePush(h, result)

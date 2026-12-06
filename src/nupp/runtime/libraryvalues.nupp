@@ -553,6 +553,9 @@ export const functions: {[string]: any} = {
             table.insert(t, position as integer, value)
         end
     end,
+    ["table.createset"] = function(...: any): any
+        return table.createset(...)
+    end,
     ["table.new"] = function(narray: number, nhash: number): table
         return table.new(narray, nhash)
     end,

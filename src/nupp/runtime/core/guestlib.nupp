@@ -443,6 +443,12 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return guesttables.tableClear(ctx, a, id == tablelibrary.TABLE_CLEAR_ALL)
     elseif id == tablelibrary.TABLE_CLONE then
         return guesttables.tableClone(ctx, a)
+    elseif id == tablelibrary.TABLE_CREATESET then
+        return guesttables.tableCreateSet(ctx, a)
+    elseif id == tablelibrary.TABLE_NEWSET then
+        return guesttables.newSet(ctx, a)
+    elseif id == tablelibrary.TABLE_ISSET then
+        return guesttables.isSet(a)
     elseif id == tablelibrary.SNAPSHOT_TARGET_GUARD then
         return guestmeta.snapshotGuard(ctx, a, b)
     elseif id == tablelibrary.SNAPSHOT_METATABLE then

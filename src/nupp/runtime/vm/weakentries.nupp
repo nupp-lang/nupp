@@ -91,7 +91,8 @@ export function weakMarkViews(
 end
 
 -- Returns the surviving array length. A nonnull changedOut receives whether an
--- entry was cleared; it is a separately borrowed word when present.
+-- entry was cleared. A nonnull setCount names the live count to decrement
+-- for each cleared hash entry.
 -- Clearing preserves bucket keys and insertion ranks. Arrays trim trailing nils
 -- only after a value is cleared, preserving an unchanged owner's current extent.
 export function weakClearViews(
@@ -100,7 +101,8 @@ export function weakClearViews(
     buckets: voidptr,
     capacity: uint64,
     mode: uint64,
-    changedOut: voidptr
+    changedOut: voidptr,
+    setCount: voidptr
 ): uint64
     @unsafe do
         local changed: boolean = false
@@ -124,6 +126,7 @@ export function weakClearViews(
             end
         end
         local i: uint64 = 0ULL
+        local removed: uint64 = 0ULL
         while i < capacity do
             local key = native.load64(buckets, native.index(i * 16ULL))
             local item = native.load64(buckets, native.index(i * 16ULL + 8ULL))
@@ -137,13 +140,16 @@ export function weakClearViews(
                 end
                 if gone then
                     native.store64(buckets, native.index(i * 16ULL + 8ULL), values.NIL)
-                    changed = true
+                    removed = removed + 1ULL
                 end
             end
             i = i + 1ULL
         end
         if native.address(changedOut) ~= 0ULL then
-            native.store64(changedOut, 0, native.asWord(changed))
+            native.store64(changedOut, 0, native.asWord(changed or removed ~= 0ULL))
+        end
+        if native.address(setCount) ~= 0ULL then
+            native.store64(setCount, 0, native.load64(setCount, 0) - removed)
         end
         return kept
     end

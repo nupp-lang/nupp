@@ -17,6 +17,10 @@ local record hostcalls
     -- The metatable attached to a table the snapshot codec is visiting.
     snapshotmetatable: function(borrows object: any): any
 
+    -- Snapshot and worker codecs reconstruct the table kind from checked data.
+    istableset: @nosuspend function(value: any): boolean
+    newtableset: @nosuspend function(capacity: integer): table
+
     -- The digest and closure identities of the packaged program.
     snapshotcode: function(unused: nil): string
     snapshotchunk: function(cursor: integer?): string?

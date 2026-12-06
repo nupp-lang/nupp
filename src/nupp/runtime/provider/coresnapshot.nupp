@@ -81,8 +81,18 @@ local storage: codec.StorageBindings = {
 
 cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"nuppzlib"
 
+local setBindings: codec.SetBindings = {
+    inspect = function(value: any): boolean
+        return hostcalls.istableset(value)
+    end,
+    allocate = function(capacity: integer): table
+        return hostcalls.newtableset(capacity)
+    end
+}
+
 local options: codec.Options = {
     strict = true,
+    sets = setBindings,
     checksum = function(bytes: string): integer
         return crc32_z(0ULL, bytes, #bytes as uint64)
     end,
@@ -413,6 +423,7 @@ local function saveGraph(
         recordSchema = record and record.recordSchema,
         captureSlots = record and record.captureSlots,
         tableMetatable = tableMetatable,
+        sets = setBindings,
         copyTableField = copyTableField,
         captureBinding = checkpoint and captureCheckpointBinding
         or copyTableField ~= nil and captureScratchBinding
@@ -501,6 +512,7 @@ local function prepareGraph(
         checksum = options.checksum,
         bindRecord = record.bindRecord,
         tableMetatable = tableMetatable,
+        sets = setBindings,
         prepareTables = prepareTables,
         bindResource = checkpoint and bindCheckpointResource or prepareTables ~= nil and bindScratchResource or nil,
         callables = executable and callables or nil,

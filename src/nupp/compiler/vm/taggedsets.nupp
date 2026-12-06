@@ -1,0 +1,60 @@
+module nupp.compiler.vm.taggedsets
+
+local graphcalls = require("nupp.compiler.vm.graphcalls")
+local corelibrary = require("nupp.compiler.vm.corelibrary")
+local taggedvalues = require("nupp.compiler.vm.taggedvalues")
+local taggedcalls = require("nupp.compiler.vm.taggedcalls")
+local pool = taggedvalues.pool
+
+local function constantMembers(ctx: any, arguments: {any}): {any}?
+    local constants = taggedvalues.catalog(ctx).byNode
+    local members: {any} = {}
+    local seen: {[string]: boolean} = {}
+    for _, argument in ipairs(arguments) do
+        while argument.kind == "paren" do
+            argument = argument.expr
+        end
+        local key = constants[argument]
+        if key == nil or key.kind == "nil" then
+            return nil
+        end
+        local identity = key.kind .. ":" .. key.bytes
+        if not seen[identity] then
+            seen[identity] = true
+            members[#members + 1] = key
+        end
+    end
+
+    return members
+end
+
+local function literal(ctx: any, node: any, members: {any}): integer
+    local capacity = ctx.emit(node, "K", {pool(ctx, "int64", tostring(#members))}, "tagged")
+    local result = ctx.emit(node, "LibCall", {corelibrary.id("TABLE_NEWSET"), capacity}, "tagged")
+    local member = ctx.emit(node, "K", {pool(ctx, "true", "")}, "tagged")
+    for _, key in ipairs(members) do
+        local text = (key.kind == "int64" or key.kind == "uint64") and key.text or key.bytes
+        local operand = ctx.emit(node, "K", {pool(ctx, key.kind, text)}, "tagged")
+        ctx.emit(node, "SetIdx", {result, operand, member}, nil)
+    end
+
+    return result as integer
+end
+
+-- Like a table literal, a constant member list still makes a fresh table on
+-- every call. Open results and runtime members travel in the argument pack.
+export function create(ctx: any, node: any, arguments: {any}): integer?
+    if not graphcalls.spreadsLast(node) then
+        local members = constantMembers(ctx, arguments)
+        if members ~= nil then
+            return literal(ctx, node, members)
+        end
+    end
+
+    local pack = taggedcalls.valuespack(ctx, node, arguments)
+    if pack == nil or ctx.block == nil then
+        return nil
+    end
+
+    return ctx.emit(node, "LibCall", {corelibrary.id("TABLE_CREATESET"), pack}, "tagged") as integer
+end
