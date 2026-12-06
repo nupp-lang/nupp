@@ -45,6 +45,11 @@ local record Slot
     spare: integer
 end
 
+local record CheckedSlot
+    value: integer
+    spare: integer
+end
+
 local record Mark
     seen: integer
     count: integer
@@ -56,9 +61,18 @@ local function local_sum(a: integer, b: integer): integer
     return p.x * 10 + p.y
 end
 
--- A field written through an alias is the one the record reads.
+-- An initialized numeric field supplies runtime evidence for the alias store.
 local function aliased(a: integer): integer
     local p = Slot(value = a, spare = 0)
+    local q = p
+    q.spare = q.spare + 8
+    return p.spare + q.value
+end
+
+-- Arithmetic over a tagged argument can invoke a metamethod. A static
+-- parameter type alone cannot remove the record's runtime write check.
+local function checked_store(a: integer): integer
+    local p = CheckedSlot(value = a, spare = 0)
     local q = p
     q.spare = a * 2
     return p.spare + q.value
@@ -97,7 +111,9 @@ local function chosen(a: integer): integer
     local m = Mark(seen = a, count = 1)
     local limit = 3
     if limit > 2 then
-        m.count = a + 2
+        m.count = m.count + 7
+    else
+        return type(m) == "table" and 0 or 1
     end
     return m.count + m.seen
 end
@@ -218,6 +234,7 @@ function M.nonEscapingRecordsLoseTheirAllocation()
     local expected = {
         local_sum = {0, 0},
         aliased = {0, 0},
+        checked_store = {1, 1},
         publish = {1, 1},
         method = {1, 1},
         distinct = {2, 2},
@@ -285,6 +302,7 @@ function M.interpretationAnswersTheFixture()
 
     test.eq(run("local_sum", 2, 3), 23)
     test.eq(run("aliased", 4), 12)
+    test.eq(run("checked_store", 4), 12)
     test.eq(run("method", 1, 2), 7)
     test.eq(run("distinct", 1), false)
     test.eq(run("tables", 5), 19)
