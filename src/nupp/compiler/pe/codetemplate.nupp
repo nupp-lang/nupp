@@ -240,10 +240,13 @@ local function linear(g: any, defs: any, preds: any, holes: any, v: any, depth: 
     return nil
 end
 
--- `g` copied, its calls' service declarations dropped: a template's calls
--- are relocations, which no catalog issues.
+-- `g` copied, its service signature and its calls' service declarations
+-- dropped: a template's calls are relocations, which no catalog issues, and a
+-- derived handler's graph is one the native service issued for the step
+-- function, whose copies it does not.
 local function unissued(g: any): any
     local out = copy(g)
+    out.nativeService = nil
     for _, block in ipairs(out.blocks) do
         for at, op in ipairs(block.op) do
             if op == "NativeLeafCall" then
