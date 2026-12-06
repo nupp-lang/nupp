@@ -148,9 +148,13 @@ local function survey(m: Module): any
             list[#list + 1] = n
         end
     end
+    -- A nested function reads variables of the call that made it, so it is
+    -- never called by name here, nor interpreted.
     local functionOf: {[integer]: any} = {}
     for _, fn in ipairs(m.functions) do
-        functionOf[fn.var] = fn
+        if fn.var ~= nil and not fn.nested then
+            functionOf[fn.var] = fn
+        end
     end
     local nullable: {[integer]: boolean} = {}
     for n, v in ipairs(m.vars) do
@@ -248,6 +252,13 @@ local function varSlot(ev: any, n: integer): any
         local v = ev.m.vars[n]
         local presence = not ev.tagged and ev.facts.nullable[n] and n + ev.offset or nil
         slot = {value = n, presence = presence, type = v.type, kind = nil}
+        if ev.tagged and v.definition ~= nil then
+            -- A variable a closure captures and something writes lives in a
+            -- cell the tagged profile makes, which the variable then holds.
+            local b = ev.p.byDefinition[v.definition]
+            slot.definition = v.definition
+            slot.cell = b ~= nil and b.storage == "cell" or ev.p.classCells[v.definition] ~= nil
+        end
         ev.slots[n] = slot
     end
 
@@ -336,10 +347,27 @@ local function guestTyped(ev: any, x: any, t: any): any
     return x
 end
 
-local function write(ev: any, node: any, slot: any, x: any): nil
+local lift: any
+
+-- Writes `x` to variable `slot`; `initial` when the write declares it, which
+-- for a variable in a cell makes the cell.
+local function write(ev: any, node: any, slot: any, x: any, initial: boolean?): nil
     local b = ev.b
     if ev.tagged then
         -- A guest variable holds any tagged value, nil among them.
+        if slot.cell then
+            local value = lift(ev, node, x)
+            if initial then
+                builder.write(b, slot.value, guest.lower(ev, "initializeBinding", nil, nil, slot.definition, value))
+            else
+                local cell = builder.read(b, slot.value)
+                -- What is assigned is no declaration, whose kind the profile
+                -- tells an immutable binding's first write by.
+                local site = node and node.node or {kind = "assignStmt"}
+                guest.lower(ev, "writeBinding", site, nil, slot.definition, cell, value)
+            end
+            return
+        end
         builder.write(b, slot.value, x)
         return
     end
@@ -379,7 +407,11 @@ end
 local function read(ev: any, slot: any): any
     local b = ev.b
     if ev.tagged then
-        return guestTyped(ev, builder.read(b, slot.value), slot.type)
+        local value = builder.read(b, slot.value)
+        if slot.cell then
+            value = guest.lower(ev, "readBinding", nil, nil, slot.definition, value, nil)
+        end
+        return guestTyped(ev, value, slot.type)
     end
     if slot.presence ~= nil then
         local present = decided(ev, builder.read(b, slot.presence))
@@ -437,7 +469,7 @@ local function materialize(ev: any, x: any): integer
 end
 
 -- `x` as a graph value of `kind`, when it has that kind.
-local function lift(ev: any, node: any, x: any, kind: string?): integer
+lift = function(ev: any, node: any, x: any, kind: string?): integer
     if ev.tagged then
         return isKnown(x) and materialize(ev, x) or x as integer
     end
@@ -1337,6 +1369,57 @@ local function guestBinding(ev: any, e: any): any
     return guestTyped(ev, guest.lower(ev, "readBinding", e.node, nil, v.definition, value), v.type)
 end
 
+-- Whether core variable `n` belongs to a function around the one being
+-- built: a capture, which its entry bound.
+local function captured(ev: any, n: integer): boolean
+    local owner = ev.m.vars[n].owner
+
+    return owner ~= nil and owner ~= ev.root.index
+end
+
+-- `v = x` for a captured variable `v`, through the cell its capture holds.
+local function guestCaptureWrite(ev: any, s: any, x: any): nil
+    local v = ev.m.vars[s.var]
+    local cell = ev.ctx.captures[v.definition]
+    if cell == nil then
+        refuse(ev, s, "write of " .. v.name .. ", which the function does not capture")
+    end
+    guest.lower(ev, "writeBinding", {kind = "assignStmt"}, nil, v.definition, cell, lift(ev, s, x))
+end
+
+-- What a closure made here captures of binding `key`: the value or cell a
+-- variable of this function holds, or the capture this function's entry
+-- bound for one it captures itself.
+local function guestStorage(ev: any, key: any): integer
+    local n = ev.varOf[key]
+    if n ~= nil and ev.m.vars[n].owner == ev.root.index then
+        return lift(ev, nil, builder.read(ev.b, varSlot(ev, n).value))
+    end
+    local value = ev.ctx.captures[key]
+    if value == nil then
+        return refuse(ev, nil, "capture of a binding the function does not hold")
+    end
+
+    return value
+end
+
+-- `local function f`, nested: a closure in `f`'s variable, made after the
+-- cell it captures itself through when it is recursive, as `functiongraph`
+-- makes it.
+local function guestFunction(ev: any, s: any): nil
+    local slot = varSlot(ev, s.var)
+    local key = slot.definition
+    local initial = guest.lower(ev, "recursiveBinding", s.node, nil, key)
+    if initial ~= nil then
+        builder.write(ev.b, slot.value, initial)
+        local value = guest.lower(ev, "closure", s.node, nil, nil)
+        guest.lower(ev, "writeBinding", s.node, nil, key, initial, value)
+        return
+    end
+    local value = guest.lower(ev, "closure", s.node, nil, nil)
+    builder.write(ev.b, slot.value, guest.lower(ev, "initializeBinding", s.node, nil, key, value))
+end
+
 local function checkedNode(ev: any, e: any, kind: string): any
     local node = e.node
     if node == nil or node.kind ~= kind then
@@ -1499,8 +1582,12 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     local args = evalList(ev, e.args)
     if fn and allKnown(args) and unobservable(fn) and policy.working(ev.spend) then
         local charges: {any} = {}
-        local ok, results = interpretWithin(ev, fn, values(args), charges)
-        if ok and scalarResults(results) then
+        -- A call that raises is made, so it raises when it runs, in order.
+        local ran, ok, results = pcall(interpretWithin, ev, fn, values(args), charges)
+        if not ran and policy.diagnostic(ok) ~= nil then
+            error(ok, 0)
+        end
+        if ran and ok and scalarResults(results) then
             safepoint(ev, "call", true, charges)
             return knownList(results)
         end
@@ -1550,6 +1637,8 @@ local function guestEval(ev: any, e: any): any
         return guestTyped(ev, guest.lower(ev, "construction", made, nil, nil), e.type)
     elseif kind == "table" then
         return guestTyped(ev, guest.lower(ev, "tableConstructor", checkedNode(ev, e, "tableExpr"), nil, nil), e.type)
+    elseif kind == "closure" then
+        return guestTyped(ev, guest.lower(ev, "closure", checkedNode(ev, e, "funcExpr"), nil, nil), e.type)
     elseif kind == "prim" then
         local args = evalList(ev, e.args)
         if not allKnown(args) then
@@ -1562,8 +1651,12 @@ end
 
 eval = function(ev: any, e: any): any
     local kind = e.kind
+    if ev.tagged and kind == "global" and not LIBRARIES[e.name] then
+        -- A global or builtin, read as the tagged profile reads one.
+        return guestTyped(ev, guest.lower(ev, "constant", e.node, nil, nil), e.type)
+    end
     if ev.tagged and kind ~= "const" and kind ~= "cond" and kind ~= "global" then
-        if kind == "var" and ev.m.vars[e.var].owner ~= nil then
+        if kind == "var" and ev.m.vars[e.var].owner ~= nil and not captured(ev, e.var) then
             return read(ev, varSlot(ev, e.var))
         elseif kind == "let" and not (e.node ~= nil and e.node.kind == "methodCall" and e.body.kind == "call") then
             write(ev, e, varSlot(ev, e.var), eval(ev, e.value))
@@ -1728,6 +1821,8 @@ local function loopFacts(ev: any, s: any): any
             elseif kind == "set" then
                 writes[st.var] = true
                 expression(st.value)
+            elseif kind == "function" then
+                binds[st.var], writes[st.var] = true, true
             elseif kind == "store" then
                 expression(st.object)
                 expression(st.key)
@@ -1844,6 +1939,10 @@ end
 -- computes entirely at evaluation time.
 local function static(ev: any, s: any): boolean
     for _, n in ipairs(loopFacts(ev, s).outside) do
+        -- A capture is a cell or value the function's entry read: unknown.
+        if ev.tagged and captured(ev, n) then
+            return false
+        end
         local x = read(ev, varSlot(ev, n))
         if not isKnown(x) then
             return false
@@ -1910,7 +2009,9 @@ local function decidedNow(ev: any, e: any): boolean
     if kind == "const" then
         return true
     elseif kind == "var" then
-        return ev.m.vars[e.var].owner ~= nil and isKnown(read(ev, varSlot(ev, e.var)))
+        return ev.m.vars[e.var].owner ~= nil
+            and not (ev.tagged and captured(ev, e.var))
+            and isKnown(read(ev, varSlot(ev, e.var)))
     elseif kind == "unop" then
         return decidedNow(ev, e.operand)
     elseif kind == "binop" then
@@ -2191,6 +2292,31 @@ local function leave(ev: any, s: any, signal: integer): nil
     end
 end
 
+-- The values a guest binding of `count` variables takes from `exprs`: a last
+-- call giving other than one result gives `count` less the values before it,
+-- as the tagged profile's `callResults` lowers `local ok, err = pcall(f)`.
+local function guestValues(ev: any, exprs: {any}, count: integer): any
+    local last = exprs[#exprs]
+    local node = last ~= nil and not last.single and last.node or nil
+    if node == nil
+        or #exprs > count
+        or node.kind ~= "call" and node.kind ~= "methodCall"
+        or not graph.expandsResults(node)
+    then
+        return evalList(ev, exprs)
+    end
+    local out: any = {n = count}
+    for i = 1, #exprs - 1 do
+        out[i] = eval(ev, exprs[i])
+    end
+    local results = guest.lower(ev, "callResults", node, nil, count - #exprs + 1)
+    for j, value in ipairs(results or {}) do
+        out[#exprs - 1 + j] = value
+    end
+
+    return out
+end
+
 exec = function(ev: any, stats: {any}, start: integer?): nil
     local b = ev.b
     local scope = frame(ev).scope
@@ -2205,13 +2331,24 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
         end
         local kind = s.kind
         if kind == "bind" then
-            local values = evalList(ev, s.values)
+            local values = ev.tagged and guestValues(ev, s.values, #s.vars) or evalList(ev, s.values)
+            if not builder.reachable(b) then
+                break
+            end
             for j, n in ipairs(s.vars) do
-                write(ev, s, varSlot(ev, n), values[j] or K(nil))
+                write(ev, s, varSlot(ev, n), values[j] or K(nil), true)
                 scope[#scope + 1] = n
             end
+        elseif kind == "set" and ev.tagged and (captured(ev, s.var) or ev.m.vars[s.var].owner == nil) then
+            -- A capture, or module state: what the function's entry bound.
+            guestCaptureWrite(ev, s, eval(ev, s.value))
+        elseif kind == "set" and ev.m.vars[s.var].owner == nil then
+            refuse(ev, s, "write of module state " .. ev.m.vars[s.var].name)
         elseif kind == "set" then
             write(ev, s, varSlot(ev, s.var), eval(ev, s.value))
+        elseif kind == "function" and ev.tagged then
+            guestFunction(ev, s)
+            scope[#scope + 1] = s.var
         elseif kind == "eval" and ev.tagged then
             local value = s.value
             local made = value.kind == "let" and value.node ~= nil and value.node.kind == "methodCall" and value.body
@@ -2264,7 +2401,9 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
     ev.state = interpret.instance(m)
     ev.functions = {}
     for _, f in ipairs(m.functions) do
-        ev.functions[ev.state.globals[f.var]] = f
+        if f.var ~= nil and not f.nested then
+            ev.functions[ev.state.globals[f.var]] = f
+        end
     end
     local everything = true
     for i = 1, #fn.params do
@@ -2393,7 +2532,7 @@ end
 export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     local fn: any = nil
     for _, f in ipairs(m.functions) do
-        if m.vars[f.var].definition == owner.definition then
+        if f.node == owner.body or f.var ~= nil and not f.nested and m.vars[f.var].definition == owner.definition then
             fn = f
         end
     end
@@ -2408,7 +2547,9 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     ev.state = interpret.instance(m)
     ev.functions = {}
     for _, f in ipairs(m.functions) do
-        ev.functions[ev.state.globals[f.var]] = f
+        if f.var ~= nil and not f.nested then
+            ev.functions[ev.state.globals[f.var]] = f
+        end
     end
     ev.varOf = {}
     for n, v in ipairs(m.vars) do
@@ -2417,6 +2558,10 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
         end
     end
     ev.coreOf = coreNodes(fn.body)
+    ev.p = p
+    ev.storage = function(key: any): integer
+        return guestStorage(ev, key)
+    end
     ev.guestCall, ev.guestStore = guestCall, guestStore
     local g = guest.start(p, owner)
     ev.g, ev.result = g, "tagged"
@@ -2443,7 +2588,7 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
         builder.position(b, fn.line, fn.col or 0)
     end
     for i, n in ipairs(fn.params) do
-        write(ev, fn, varSlot(ev, n), guestTyped(ev, i, m.vars[n].type))
+        write(ev, fn, varSlot(ev, n), guestTyped(ev, i, m.vars[n].type), true)
         bindScope(ev, n)
     end
     guest.lower(ev, "entryBindings", owner.node)

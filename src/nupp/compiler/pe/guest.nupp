@@ -78,6 +78,14 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     ctx.bind = function(key: any, value: integer): nil
         ctx.captures[key] = value
     end
+    -- What a closure made here captures of binding `key`, and that read as
+    -- the profile reads it.
+    ctx.storage = function(key: any): integer
+        return ev.storage(key)
+    end
+    ctx.readname = function(node: any, key: any): integer?
+        return profile(ev.options.keepRecords).readBinding(ctx, node, key, ev.storage(key), nil)
+    end
     ctx.bound = function(key: any): boolean
         return ctx.captures[key] ~= nil
     end
