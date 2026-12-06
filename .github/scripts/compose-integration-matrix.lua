@@ -107,9 +107,8 @@ composer.platforms = {
         -- two, because as one leg it ran past the timeout (17 November), and
         -- its second half starts as soon as the short native gates leg ends.
         timeout = 150,
-        -- A push runs no macOS unless asked (the classifier's withoutMacos).
-        -- The lanes run only in a full macOS run: nightly, or when one is asked
-        -- for (MACOS_FULL); a manual run without that asks for the short legs.
+        -- The full macOS lanes run nightly or on request. The merge queue's
+        -- smoke test runs on the compiler build runner, outside this matrix.
         legs = {
             {kind = "gates", title = "native gates"},
             {kind = "native-core", title = "native core", select = "--group=native-runtime", jobs = 1},
@@ -257,7 +256,7 @@ if invokedDirectly then
     -- documentation and the fixpoint all run the compiler it saves.
     local builds = {
         linux = selected.linux or os.getenv("SELECTED_LINUX_COMPILER") == "true",
-        macos = selected.macos,
+        macos = selected.macos or os.getenv("SELECTED_MACOS_SMOKE") == "true",
         windows = selected.windows or os.getenv("SELECTED_WINDOWS_COMPILER") == "true",
     }
 
