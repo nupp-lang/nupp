@@ -198,6 +198,7 @@ jobs:
           REF: ${{ github.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
           PUSH_BEFORE: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
@@ -218,6 +219,15 @@ jobs:
           base=""
           if [ "$EVENT" = pull_request ]; then
             base=$PR_BASE
+          elif [ "$EVENT" = merge_group ]; then
+            # Include every queued change the synthetic commit would land.
+            # Its previous queue commit may carry work still outside the trunk.
+            case "$MERGE_GROUP_BASE_REF" in
+              refs/heads/*)
+                target="refs/remotes/origin/${MERGE_GROUP_BASE_REF#refs/heads/}"
+                base=$(git merge-base "$target" "$HEAD_SHA" 2>/dev/null || true)
+                ;;
+            esac
           elif [ "$EVENT" = push ] && [ "$trunk" = true ]; then
             # A trunk is compared against the last commit of its own that a
             # run of this workflow passed.
