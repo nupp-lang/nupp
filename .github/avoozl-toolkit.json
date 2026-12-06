@@ -13,5 +13,9 @@
   },
   "progress": "pull",
   "approvers": ["mtdowling"],
-  "unattended": false
+  "unattended": false,
+  "projects": {
+    "board": "https://github.com/orgs/nupp-lang/projects/2",
+    "epicBoards": true
+  }
 }
