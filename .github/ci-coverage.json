@@ -57,6 +57,10 @@
         {
           "name": "Build the compiler",
           "guarantees": ["the compiler builds from these sources, once, for every macOS leg"]
+        },
+        {
+          "name": "Prepare the catalog kernels",
+          "guarantees": ["the macOS core guest legs reuse one validated set of catalog kernels"]
         }
       ]
     },
@@ -67,16 +71,6 @@
         {
           "name": "Build the compiler",
           "guarantees": ["the compiler builds from these sources, once, for every Windows leg"]
-        }
-      ]
-    },
-    "runner-macos": {
-      "platforms": ["macos"],
-      "selectedBy": "macos-integration",
-      "steps": [
-        {
-          "name": "Prepare the catalog kernels",
-          "guarantees": ["the macOS core guest legs reuse one validated set of catalog kernels"]
         }
       ]
     },

@@ -527,6 +527,36 @@ jobs:
         with:
           save: "true"
 
+      # Every catalog slice selects the same normal, spill and lifecycle
+      # kernels. Prime them while this runner has the compiler installed.
+      - name: Identify the catalog kernel cache
+        id: catalog-key
+        if: contains(needs.classify.outputs.macos-legs, '"kind":"core"')
+        shell: bash
+        env: &catalog-key-inputs
+          CATALOG_INPUTS: >-
+            ${{ hashFiles('src/nupp/compiler/decls/**', 'src/nupp/runtime/vm/**',
+            'native/crates/vm/decls/**', 'tests/core/units/nupp.lua') }}
+        run: &catalog-key-script |
+          generation=$(cat .nupp/core-cli/current)
+          printf 'key=nupp-catalog-kernels-v1-%s-%s-%s-%s\n' \
+            "$RUNNER_OS" "$RUNNER_ARCH" "$generation" "$CATALOG_INPUTS" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the catalog kernels
+        id: catalog-kernels
+        if: steps.catalog-key.outputs.key != ''
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/nupp/kernels
+          key: ${{ steps.catalog-key.outputs.key }}
+
+      - name: Prepare the catalog kernels
+        if: steps.catalog-key.outputs.key != '' && steps.catalog-kernels.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          ./bin/nupp run tests/core/guests/acceptance.nupp --ci --target aarch64-apple-darwin --jobs 2 fresh
+          test -n "$(find "$HOME/.cache/nupp/kernels" -type f -name '*.json' -print -quit)"
+
   build-windows:
     name: Build the compiler / Windows x64
     needs: classify
@@ -570,51 +600,6 @@ jobs:
             echo "smoke-timeout=$remaining" >> "$GITHUB_OUTPUT"
             echo "Windows compiler setup took ${elapsed}s. This PR has ${remaining} minutes for Windows preflight, bridge, reload and packaging checks. The full matrix runs on the trunk." >> "$GITHUB_STEP_SUMMARY"
           fi
-
-  runner-macos:
-    name: Prepare macOS guest prerequisites
-    needs: [classify, build-macos]
-    if: needs.classify.outputs.macos-integration == 'true'
-    runs-on: macos-15
-    timeout-minutes: 120
-    outputs:
-      catalog-kernels-key: ${{ steps.catalog-key.outputs.key }}
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v5
-
-      - name: Prepare the compiler
-        uses: ./.github/actions/prepare
-
-      # Every catalog slice selects the same normal, spill and lifecycle
-      # kernels. Prime their content-keyed store once on a cold cache.
-      - name: Identify the catalog kernel cache
-        id: catalog-key
-        if: contains(needs.classify.outputs.macos-legs, '"kind":"core"')
-        shell: bash
-        env:
-          CATALOG_INPUTS: >-
-            ${{ hashFiles('src/nupp/compiler/decls/**', 'src/nupp/runtime/vm/**',
-            'native/crates/vm/decls/**', 'tests/core/units/nupp.lua') }}
-        run: |
-          generation=$(cat .nupp/core-cli/current)
-          printf 'key=nupp-catalog-kernels-v1-%s-%s-%s-%s\n' \
-            "$RUNNER_OS" "$RUNNER_ARCH" "$generation" "$CATALOG_INPUTS" >> "$GITHUB_OUTPUT"
-
-      - name: Cache the catalog kernels
-        id: catalog-kernels
-        if: steps.catalog-key.outputs.key != ''
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/nupp/kernels
-          key: ${{ steps.catalog-key.outputs.key }}
-
-      - name: Prepare the catalog kernels
-        if: steps.catalog-key.outputs.key != '' && steps.catalog-kernels.outputs.cache-hit != 'true'
-        shell: bash
-        run: |
-          ./bin/nupp run tests/core/guests/acceptance.nupp --ci --target aarch64-apple-darwin --jobs 2 fresh
-          test -n "$(find "$HOME/.cache/nupp/kernels" -type f -name '*.json' -print -quit)"
 
   # Formatting and the checker: what a change can get wrong without running.
   # The suites that used to follow them here are legs of the Linux platform
@@ -849,12 +834,19 @@ jobs:
           ${{ matrix.shard }} ${{ matrix.shards }} ${{ matrix.batch }} ${{ matrix.jobs }}
           ${{ matrix.select }}
 
+      - name: Identify the catalog kernel cache
+        id: catalog-key
+        if: matrix.kind == 'core'
+        shell: bash
+        env: *catalog-key-inputs
+        run: *catalog-key-script
+
       - name: Restore the prepared catalog kernels
         if: matrix.kind == 'core'
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/nupp/kernels
-          key: ${{ needs.runner-macos.outputs.catalog-kernels-key }}
+          key: ${{ steps.catalog-key.outputs.key }}
 
       - name: Restore compiled macOS guest selections
         id: guest-selections
@@ -1083,7 +1075,7 @@ jobs:
 
   integration-macos:
     name: ${{ matrix.name }}
-    needs: [classify, runner-macos]
+    needs: [classify, build-macos]
     if: needs.classify.outputs.macos-integration == 'true'
     runs-on: macos-15
     timeout-minutes: ${{ matrix.timeout }}
@@ -1416,7 +1408,6 @@ jobs:
       - build-linux
       - build-macos
       - build-windows
-      - runner-macos
       - fast-checks
       - integration-linux
       - integration-macos
