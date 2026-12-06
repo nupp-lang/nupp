@@ -146,6 +146,14 @@ export struct ClearCursor
     changed: uint64
 end
 
+local function setCount(o: heap.Header*): voidptr
+    if @unsafe(o.aux as uint64) & heap.TABLE_SET ~= 0ULL then
+        return heap.tableSetCount(o)
+    end
+
+    return native.pointer(0ULL)
+end
+
 export function weakCycleClearNext(h: heap.Heap*, cursor: ClearCursor*): uint64
     @unsafe do
         cursor.header = 0ULL
@@ -164,7 +172,8 @@ export function weakCycleClearNext(h: heap.Heap*, cursor: ClearCursor*): uint64
                     native.pointer(t.hashPtr),
                     t.hashCap,
                     mode,
-                    changed
+                    changed,
+                    setCount(o)
                 )
                 objecttable.coredeadkeys(h, o, 0ULL, 0xffffffffffffffffULL)
                 t.arrayLen = length
@@ -205,7 +214,8 @@ export function clearSides(h: heap.Heap*, first: uint64, last: uint64, sides: ui
                     native.pointer(t.hashPtr),
                     t.hashCap,
                     mode & (sides | WEAK_MINOR),
-                    native.pointer(0ULL)
+                    native.pointer(0ULL),
+                    setCount(o)
                 )
                 objecttable.coredeadkeys(h, o, 0ULL, 0xffffffffffffffffULL)
                 t.arrayLen = length

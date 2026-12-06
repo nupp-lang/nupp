@@ -383,6 +383,8 @@ local CASES: {[string]: {
     tablesfrozen = {fixture = "catalog-tables-frozen", version = 8},
     tablespacked = {fixture = "catalog-tables-packed", version = 8},
     tablespackedsemantics = {fixture = "catalog-tables-packed-semantics", version = 8},
+    tablesset = {fixture = "catalog-tables-set", version = 8},
+    settransfer = {fixture = "catalog-set-transfer", version = 8, follow = true},
     hostlibrary = {fixture = "catalog-host-library", version = 8},
     benchforms = {fixture = "catalog-bench-forms", version = 8},
     callarguments = {fixture = "catalog-call-arguments", version = 8},

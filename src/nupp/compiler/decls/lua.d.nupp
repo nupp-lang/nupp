@@ -803,6 +803,14 @@ local string: {
 -- table
 ----------------------------------------------------------------------------
 
+--- Stores members as keys with the value `true`.
+---
+--- `#s` returns the number of members. Assign `nil` at a key to remove it.
+record table.Set<T>
+    @readonly [T]: true
+    @writeonly [T]: true?
+end
+
 --- Manipulates tables and their sequences.
 const table: {
     --- Joins the elements `t[i]` through `t[j]`, each of which must be a string or a
@@ -896,6 +904,14 @@ const table: {
     --- @param nhash how many hash slots to reserve
     --- @return the new table
     @readonly new: function(narray: number, nhash: number): table,
+
+    --- Creates a set from its arguments and stores each distinct element once.
+    ---
+    --- @typearg T the element type
+    --- @param ... the elements to add
+    --- @return the new set
+    --- @raises string when an element is `nil` or NaN
+    @readonly createset: @nosuspend function<T = any>(...: T): table.Set<T>,
 
     --- Removes every key from `t` while keeping the space it has already allocated, so
     --- it can be refilled without reallocating.

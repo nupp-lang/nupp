@@ -802,6 +802,8 @@ local coreLibrary: {[string]: boolean} = {
     ["hostcalls.arguments"] = true,
     ["hostcalls.snapshotguard"] = true,
     ["hostcalls.snapshotmetatable"] = true,
+    ["hostcalls.istableset"] = true,
+    ["hostcalls.newtableset"] = true,
     ["hostcalls.snapshotcode"] = true,
     ["hostcalls.snapshotchunk"] = true,
     ["hostcalls.snapshotfunctionid"] = true,
@@ -873,6 +875,7 @@ local coreLibrary: {[string]: boolean} = {
     ["table.clear"] = true,
     ["table.clone"] = true,
     ["table.contains"] = true,
+    ["table.createset"] = true,
     ["string.reverse"] = true,
     print = true,
     ["string.format"] = true,
@@ -945,6 +948,7 @@ local libraryValues: {[string]: boolean} = {
     ["table.unpack"] = true,
     ["table.pack"] = true,
     ["table.contains"] = true,
+    ["table.createset"] = true,
     -- The prelude's `unpack` is `table.unpack`, as a call of it is.
     unpack = true,
     -- LuaJIT's `jit` library, which the core does not have: as a value it
@@ -996,8 +1000,9 @@ local libraryValues: {[string]: boolean} = {
 -- value packs.
 const packsLast: {[string]: boolean} = {
     select = true,
-    -- table.pack takes them all, as the pack its table is made from.
+    -- These constructors accept every value of an open argument pack.
     ["table.pack"] = true,
+    ["table.createset"] = true,
     ["string.format"] = true,
     ["coroutine.create"] = true,
     ["coroutine.resume"] = true,

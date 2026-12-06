@@ -32,6 +32,9 @@ export type Packed = {
 --- region, a channel endpoint. Each crosses as a kind and the bytes the host
 --- writes for it, and is made again from them where it arrives.
 export type Attachments = {
+    isSet: (function(value: any): boolean)?,
+    newSet: (function(capacity: integer): table)?,
+
     --- The kind `value` crosses as, or nil for an ordinary value.
     kind: function(value: any): string?,
 
@@ -221,6 +224,7 @@ local NOT_A_NUMBER = "X"
 local STRING = "S"
 local TABLE = "t"
 local RECORD = "r"
+local SET = "s"
 local ATTACHMENT = "A"
 
 -- What one encoding writes to, and the bytes its attachments hold besides
@@ -276,9 +280,12 @@ local function writeValue(writer: Writer, value: any): nil
             entries[#entries + 1] = key
             entries[#entries + 1] = item
         end
+        local isSet = attachments and attachments.isSet
         if address ~= nil then
             out[#out + 1] = RECORD
             writeString(out, address as string)
+        elseif isSet ~= nil and isSet(value) then
+            out[#out + 1] = SET
         else
             out[#out + 1] = TABLE
         end
@@ -374,7 +381,7 @@ local function readValue(bytes: string, cursor: Cursor, depth: integer, attachme
         local attached = readString(bytes, cursor)
 
         return (attachments as Attachments).read(attached, readString(bytes, cursor))
-    elseif tag == TABLE or tag == RECORD then
+    elseif tag == TABLE or tag == RECORD or tag == SET then
         if depth >= MAX_DEPTH then
             error("nupp: a worker message nests too deeply", 0)
         end
@@ -384,6 +391,13 @@ local function readValue(bytes: string, cursor: Cursor, depth: integer, attachme
         end
         local count = readLength(bytes, cursor)
         local value: {[any]: any} = {}
+        if tag == SET then
+            local allocate = attachments and attachments.newSet
+            if allocate == nil or count > (#bytes - cursor.at + 1) // 2 then
+                error("nupp: a worker message is malformed", 0)
+            end
+            value = allocate(count) as {[any]: any}
+        end
         for _ = 1, count do
             local key = readValue(bytes, cursor, depth + 1, attachments)
             local item = readValue(bytes, cursor, depth + 1, attachments)
@@ -392,6 +406,7 @@ local function readValue(bytes: string, cursor: Cursor, depth: integer, attachme
                 or (keyKind ~= "boolean" and keyKind ~= "number" and keyKind ~= "string")
                 or key ~= key
                 or item == nil
+                or tag == SET and item ~= true
                 or value[key] ~= nil
             then
                 error("nupp: a worker message is malformed", 0)
