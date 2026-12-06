@@ -10,7 +10,10 @@ end
 
 local set = make()
 local second = make()
+local view: Set<string> = set
+local contains = table.contains
 assert(#set == 2)
+assert(#view == 2 and table.contains(view, "b") and not contains(set, "missing"))
 assert(set.a == true and set.b == true and set.c == nil)
 set.a = true
 assert(#set == 2)
@@ -25,8 +28,10 @@ assert(#set == 3 and set.c == true)
 
 local order = ""
 for key, value in pairs(set) do
-    assert(value == true)
-    order = order .. key
+    local element: string = key
+    local member: true = value
+    assert(member == true)
+    order = order .. element
 end
 assert(order == "bac")
 
