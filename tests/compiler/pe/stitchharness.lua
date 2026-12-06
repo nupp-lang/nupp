@@ -98,11 +98,16 @@ local function built()
             constants[name] = coreform.exportedConstants(tree.root)
         end
     end
-    local templates, handles = {}, {}
+    local templates, handles, graphs, phases = {}, {}, {}, {}
     for _, name in ipairs(DERIVED) do
         local code = opcode(name)
-        templates[code] = codetemplate.build(handlers.derive(m, code, build).graph, code, "template_" .. name)
+        local started = os.clock()
+        graphs[code] = handlers.derive(m, code, build).graph
+        phases[code] = {derive = os.clock() - started}
+        templates[code] = codetemplate.build(graphs[code], code, "template_" .. name, phases[code])
+        started = os.clock()
         handles[code] = loader.loadCode(templates[code], {opcode = code, callees = CALLEES})
+        phases[code].load = os.clock() - started
     end
     local heap = build.session.module("nupp.runtime.vm.heap").checkedExports.types.Header
     local context = constants["nupp.runtime.core.context"]
@@ -111,6 +116,8 @@ local function built()
         constants = constants,
         templates = templates,
         handles = handles,
+        graphs = graphs,
+        phases = phases,
         dispatch = context.DISPATCH_TABLE.value,
         serviceScope = context.SERVICE_SCOPE.value,
         scopeError = closure.layout.offsets.error,
@@ -240,7 +247,9 @@ end
 
 -- Scratch layout of a bridge run.
 local CTX, TABLE, SCOPE, FRAME, HEADER, BODY, VARS = 0x1000, 0x2000, 0x3000, 0x4000, 0x5000, 0x5800, 0x6000
-local QUANTUM, CHARGES, FAILS, EXIT, CELLVALUE = VARS, VARS + 8, VARS + 16, VARS + 24, VARS + 32
+local QUANTUM, CHARGES, FAILS, EXIT, CELLVALUE, TICKS = VARS, VARS + 8, VARS + 16, VARS + 24, VARS + 32, VARS + 40
+-- `isb`, and `mrs` of the virtual counter and its frequency, register zero.
+local ISB, MRS_CNTVCT, MRS_CNTFRQ = 0xd5033fdf, 0xd53be040, 0xd53be000
 local SPILL, SCRATCH = 0x10000, 0x100000
 local INPUT_WORDS = 13
 -- The statuses guestops.charge leaves (nupp.runtime.core.context).
@@ -328,7 +337,17 @@ local function bundle(s, stitched, code)
     emit(arm.movz(64, 3, 0x20, 0))
     addOffset(w, 4, 19, CTX)
     addOffset(w, 5, 19, FRAME)
+    -- The counter before and after, isb ordering each read (`mrs xN,
+    -- cntvct_el0`), and its frequency.
+    emit(ISB)
+    emit(MRS_CNTVCT | 9)
+    emit(arm.str(8, 9, 19, TICKS))
     emit(arm.blr(12))
+    emit(ISB)
+    emit(MRS_CNTVCT | 9)
+    emit(arm.ldr(8, 10, 19, TICKS))
+    emit(arm.sub_reg(64, 9, 9, 10, 0))
+    emit(arm.str(8, 9, 19, TICKS))
     -- Outputs, in FIELDS order.
     emit(arm.ldr(8, 16, 31, 160))
     emit(arm.str(8, 0, 16, 0))
@@ -340,6 +359,10 @@ local function bundle(s, stitched, code)
         emit(arm.ldr(8, 9, 19, FRAME + 32 + i * 8))
         emit(arm.str(8, 9, 16, (8 + i) * 8))
     end
+    emit(arm.ldr(8, 9, 19, TICKS))
+    emit(arm.str(8, 9, 16, #FIELDS * 8))
+    emit(MRS_CNTFRQ | 9)
+    emit(arm.str(8, 9, 16, (#FIELDS + 1) * 8))
     -- Where the charge parked the task: one past its instruction, or zero.
     emit(arm.ldr(8, 9, 19, QUANTUM))
     emit(arm.cbz(64, 9, 6 * 4))
@@ -448,7 +471,7 @@ local function bundle(s, stitched, code)
         table.concat(bytes) .. code .. table.concat(entries),
         string.rep("\0", 8),
         SCRATCH,
-        #FIELDS
+        #FIELDS + 2
     )
 end
 
@@ -601,6 +624,18 @@ uint64_t guestops_cellHeader (uint64_t value) {
   return value == CELL ? (uint64_t)(uintptr_t)cellHeaderBytes : 0;
 }
 
+static inline uint64_t ticks (void) {
+  uint64_t t;
+  __asm__ volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(t));
+  return t;
+}
+
+static inline uint64_t frequency (void) {
+  uint64_t f;
+  __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+  return f;
+}
+
 static NUPP_HANDLER uint64_t recorder (void *pc, void *regs, void *ints, void *floats, void *ctx, void *frame) {
   (void)regs; (void)ints; (void)floats; (void)ctx; (void)frame;
   exitAt = (uint64_t)(((const uint8_t *)pc - codeBase) / 16) + 1;
@@ -617,7 +652,7 @@ int main (void) {
     for (int i = 0; i < 256; i++) {
       table[i] = recorder;
     }
-    TABLE
+    setups[p](table);
     uint64_t *regs = frame + 4;
     for (int i = 0; i < 8; i++) {
       regs[i] = g->input[5 + i];
@@ -638,14 +673,18 @@ int main (void) {
       charges = fails = exitAt = 0;
       quantum = 0;
       const uint8_t *at = g->code + entry * 16;
+      uint64_t before = ticks();
       uint64_t result = table[*at]((void *)at, regs, (void *)0x10, (void *)0x20, context, frame);
-      uint64_t out[17] = {result, context[0], context[1], context[2], scope[SCOPE_ERROR / 8], exitAt, charges, fails};
+      uint64_t elapsed = ticks() - before;
+      uint64_t out[19] = {result, context[0], context[1], context[2], scope[SCOPE_ERROR / 8], exitAt, charges, fails};
       for (int i = 0; i < 8; i++) {
         out[8 + i] = regs[i];
       }
       out[16] = quantum ? (uint64_t)((quantum - g->code) / 16) + 1 : 0;
-      for (int i = 0; i < 17; i++) {
-        printf("0x%llx%c", (unsigned long long)out[i], i == 16 ? '\n' : ' ');
+      out[17] = elapsed;
+      out[18] = frequency();
+      for (int i = 0; i < 19; i++) {
+        printf("0x%llx%c", (unsigned long long)out[i], i == 18 ? '\n' : ' ');
       }
       if (!g->slice || context[2] != QUANTUM_STATUS) {
         break;
@@ -660,29 +699,111 @@ int main (void) {
 }
 ]==]
 
+-- Derived handler graph `g` with each instruction read replaced by what the
+-- instruction at byte `at` of `code` holds there: that instruction's handler,
+-- specialized, as generated C would compile it. The rest of the graph is
+-- shared with `g`, so its declarations keep their identity.
+local function specialized(g, code, at)
+    local defs = {}
+    for _, b in ipairs(g.blocks) do
+        for i, v in ipairs(b.dst) do
+            if v ~= 0 then
+                defs[v] = {b, i}
+            end
+        end
+    end
+    local out = {}
+    for k, v in pairs(g) do
+        out[k] = v
+    end
+    out.blocks = {}
+    for bi, b in ipairs(g.blocks) do
+        local copy = {}
+        for k, v in pairs(b) do
+            copy[k] = v
+        end
+        copy.op, copy.args = {}, {}
+        for i, op in ipairs(b.op) do
+            copy.op[i], copy.args[i] = op, b.args[i]
+            if op == "ProgramLoad" then
+                local d = assert(defs[b.args[i][2]], "an instruction read at an unknown offset")
+                local offset = math.tointeger(tonumber(d[1].args[d[2]][1]))
+                local access = b.args[i][3]
+                local value = 0
+                for byte = access.width - 1, 0, -1 do
+                    value = value << 8 | code:byte(at + offset + byte + 1)
+                end
+                local bits = access.width * 8
+                if (access.kind == "int32" or access.signed == true) and bits < 64 and value >= 1 << (bits - 1) then
+                    value = value - (1 << bits)
+                end
+                copy.op[i], copy.args[i] = "NativeConstant", {tostring(value)}
+            end
+        end
+        out.blocks[bi] = copy
+    end
+
+    return out
+end
+
 -- Each program run by the shipped interpreter's handlers, as generated C,
 -- threaded through a dispatch table whose other entries record the exit.
-local function runInterpreted(s, programs, dir)
-    local parts, declarations, entries = {'#include "nuppcore.h"'}, {}, {}
-    for _, name in ipairs(DERIVED) do
-        parts[#parts + 1] = handlergraph.emit(shipped(s, name), "shipped_" .. name)
+-- With `perInstruction`, each instruction instead runs its own derived
+-- handler specialized to it, dispatched by the instruction's number in
+-- place of its opcode: generated C for the code the stitcher makes.
+local function runInterpreted(s, programs, dir, perInstruction)
+    local parts, declarations, setups = {'#include "nuppcore.h"'}, {}, {}
+
+    local function declare(name)
         declarations[
             #declarations + 1
-        ] = "NUPP_HANDLER uint64_t shipped_" .. name .. " (void *, void *, void *, void *, void *, void *);"
-        entries[#entries + 1] = ("table[%d] = shipped_%s;"):format(opcode(name), name)
+        ] = "NUPP_HANDLER uint64_t " .. name .. " (void *, void *, void *, void *, void *, void *);"
+    end
+
+    local shippedEntries = {}
+    for _, name in ipairs(DERIVED) do
+        if not perInstruction then
+            parts[#parts + 1] = handlergraph.emit(shipped(s, name), "shipped_" .. name)
+            declare("shipped_" .. name)
+        end
+        shippedEntries[#shippedEntries + 1] = ("table[%d] = shipped_%s;"):format(opcode(name), name)
+    end
+    local codes = {}
+    for p, program in ipairs(programs) do
+        local entries, code = {}, program.code
+        if perInstruction then
+            local bytes = {}
+            for i = 0, #code // 16 - 1 do
+                local op = code:byte(i * 16 + 1)
+                bytes[#bytes + 1] = string.char(i) .. code:sub(i * 16 + 2, i * 16 + 16)
+                if s.graphs[op] then
+                    local name = ("ins_%d_%d"):format(p, i)
+                    parts[#parts + 1] = handlergraph.emit(specialized(s.graphs[op], code, i * 16), name)
+                    declare(name)
+                    entries[#entries + 1] = ("table[%d] = %s;"):format(i, name)
+                end
+            end
+            code = table.concat(bytes)
+        else
+            entries = shippedEntries
+        end
+        codes[p] = code
+        setups[
+            #setups + 1
+        ] = ("static void setup_%d (nupp_handler *table) {\n  %s\n}"):format(p, table.concat(entries, "\n  "))
     end
     write(dir .. "/handlers.c", table.concat(parts, "\n"))
     local rows = {
         "typedef struct { uint64_t input[13]; uint64_t slice, entry; uint8_t code[512]; } Program;",
         "static const Program programs[] = {"
     }
-    for _, program in ipairs(programs) do
+    for p, program in ipairs(programs) do
         local input, bytes = {}, {}
         for i, v in ipairs(inputOf(program)) do
             input[i] = ("0x%xULL"):format(v)
         end
-        for i = 1, #program.code do
-            bytes[i] = tostring(program.code:byte(i))
+        for i = 1, #codes[p] do
+            bytes[i] = tostring(codes[p]:byte(i))
         end
         rows[
             #rows + 1
@@ -694,6 +815,12 @@ local function runInterpreted(s, programs, dir)
         ) .. "ULL, " .. tostring(program.entry or 0) .. "ULL, {" .. table.concat(bytes, ", ") .. "}},"
     end
     rows[#rows + 1] = "};"
+    rows[#rows + 1] = table.concat(setups, "\n")
+    local names = {}
+    for p = 1, #programs do
+        names[p] = "setup_" .. p
+    end
+    rows[#rows + 1] = "static void (*const setups[])(nupp_handler *) = {" .. table.concat(names, ", ") .. "};"
     local main = ORACLE:gsub("DECLARATIONS", function()
         return table.concat(
             declarations,
@@ -715,13 +842,11 @@ local function runInterpreted(s, programs, dir)
         ):format(CANCELLED_STATUS, QUANTUM_STATUS, SLICES)
     end):gsub("PROGRAMS", function()
         return table.concat(rows, "\n")
-    end):gsub("TABLE", function()
-        return table.concat(entries, "\n    ")
     end)
     write(dir .. "/main.c", main)
     local status, text = shellRun(
         (
-            "clang -std=c11 -O1 -w -I%s %s %s -o %s"
+            "clang -std=c11 -O2 -w -I%s %s %s -o %s"
         ):format(
             quote(paths.root .. "/native/corec"),
             quote(dir .. "/handlers.c"),
