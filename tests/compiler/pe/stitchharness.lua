@@ -101,9 +101,7 @@ local function built()
     local templates, handles = {}, {}
     for _, name in ipairs(DERIVED) do
         local code = opcode(name)
-        templates[
-            code
-        ] = codetemplate.build(handlers.derive(m, code, build).graph, code, "template_" .. name)
+        templates[code] = codetemplate.build(handlers.derive(m, code, build).graph, code, "template_" .. name)
         handles[code] = loader.loadCode(templates[code], {opcode = code, callees = CALLEES})
     end
     local heap = build.session.module("nupp.runtime.vm.heap").checkedExports.types.Header
