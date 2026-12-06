@@ -85,30 +85,25 @@ local function built()
     if state then
         return state
     end
-    local path = modulePath(handlers.STEP_MODULE)
-    local parsed = parser.parse(source(path), path)
-    for _, diagnostic in ipairs(checker.check(parsed, path, env)) do
-        test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
-    end
-    local m = coreform.desugar(parsed.root, path)
-    local constants = {}
-    for _, name in ipairs(m.requires) do
-        local p = modulePath(name)
-        local file = io.open(p, "rb")
-        if file then
-            file:close()
-            constants[name] = coreform.exportedConstants(parser.parse(source(p), p).root)
-        end
-    end
     local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
     local build = service.buildUnits(fixtures, roots, handlerRoots)
     local closure = service.closure(build.catalog)
+    -- The step function's core form, from the tree the runtime's session
+    -- checked, so its derived handlers are issued as graphs of it.
+    local m = coreform.desugar(build.session.tree(handlers.STEP_MODULE).root, modulePath(handlers.STEP_MODULE))
+    local constants = {}
+    for _, name in ipairs(m.requires) do
+        local ok, tree = pcall(build.session.tree, name)
+        if ok then
+            constants[name] = coreform.exportedConstants(tree.root)
+        end
+    end
     local templates, handles = {}, {}
     for _, name in ipairs(DERIVED) do
         local code = opcode(name)
         templates[
             code
-        ] = codetemplate.build(handlers.derive(m, code, constants, closure).graph, code, "template_" .. name)
+        ] = codetemplate.build(handlers.derive(m, code, build).graph, code, "template_" .. name)
         handles[code] = loader.loadCode(templates[code], {opcode = code, callees = CALLEES})
     end
     local heap = build.session.module("nupp.runtime.vm.heap").checkedExports.types.Header

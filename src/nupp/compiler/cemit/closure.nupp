@@ -112,10 +112,24 @@ local function derivedHandlers(state: any, units: any): {[any]: any}
     for name, id in pairs(corebytecode.coreOnly()) do
         opcodeNames[id] = name
     end
+    local runtime = {catalog = units.catalog, session = units.session}
+    local covered: {[integer]: boolean} = {}
     for _, opcode in ipairs(handlers.covered(tree)) do
+        covered[opcode] = true
         local fn = byName[opcodeNames[opcode] or ""]
         if fn ~= nil and state.handler[fn] then
-            derived[fn] = handlers.derive(m, opcode, {catalog = units.catalog, session = units.session}).graph
+            derived[fn] = handlers.derive(m, opcode, runtime).graph
+        end
+    end
+    -- Invalid fills every slot no opcode names: the step function with a
+    -- byte none of its arms takes.
+    local invalid = byName.Invalid
+    if invalid ~= nil and state.handler[invalid] then
+        for byte = 0, 255 do
+            if opcodeNames[byte] == nil and not covered[byte] then
+                derived[invalid] = handlers.derive(m, byte, runtime).graph
+                break
+            end
         end
     end
 
