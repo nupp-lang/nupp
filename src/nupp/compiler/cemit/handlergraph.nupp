@@ -138,11 +138,11 @@ local function operation(g: any, block: any, at: integer, names: any): string
     elseif op == "NativeAsWord" then
         return into .. "(uint64_t)" .. v(args[1]) .. ";"
     elseif FLOAT_ARITHMETIC[op] then
-        return into .. v(args[1]) .. " " .. FLOAT_ARITHMETIC[op] .. " " .. v(args[2]) .. ";"
+        return into .. v(args[1]) .. " " .. (FLOAT_ARITHMETIC[op] as string) .. " " .. v(args[2]) .. ";"
     elseif op == "FNeg" then
         return into .. "-" .. v(args[1]) .. ";"
     elseif UNARY_CALL[op] then
-        return into .. UNARY_CALL[op] .. "(" .. v(args[1]) .. ");"
+        return into .. (UNARY_CALL[op] as string) .. "(" .. v(args[1]) .. ");"
     elseif op == "NativeIntToFloat" then
         return into .. "(double)" .. v(args[1]) .. ";"
     elseif op == "NativeFloatToInt" then

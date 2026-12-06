@@ -113,18 +113,28 @@ local function derivedHandlers(state: any, units: any): {[any]: any}
         opcodeNames[id] = name
     end
     local runtime = {catalog = units.catalog, session = units.session}
+    -- NUPP_DERIVED_HANDLERS names the handlers to derive, comma-separated,
+    -- or `none`; unset derives every one the step function covers.
+    local only: {[string]: boolean}? = nil
+    local named = os.getenv("NUPP_DERIVED_HANDLERS")
+    if named ~= nil and named ~= "" then
+        only = {}
+        for name in named:gmatch("[^,]+") do
+            only[name] = true
+        end
+    end
     local covered: {[integer]: boolean} = {}
     for _, opcode in ipairs(handlers.covered(tree)) do
         covered[opcode] = true
         local fn = byName[opcodeNames[opcode] or ""]
-        if fn ~= nil and state.handler[fn] then
+        if fn ~= nil and state.handler[fn] and (only == nil or only[fn.name]) then
             derived[fn] = handlers.derive(m, opcode, runtime).graph
         end
     end
     -- Invalid fills every slot no opcode names: the step function with a
     -- byte none of its arms takes.
     local invalid = byName.Invalid
-    if invalid ~= nil and state.handler[invalid] then
+    if invalid ~= nil and state.handler[invalid] and (only == nil or only.Invalid) then
         for byte = 0, 255 do
             if opcodeNames[byte] == nil and not covered[byte] then
                 derived[invalid] = handlers.derive(m, byte, runtime).graph
