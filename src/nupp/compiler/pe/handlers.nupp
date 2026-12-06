@@ -332,6 +332,7 @@ export function derive(m: Module, opcode: integer, runtime: Runtime): any
                 if callee ~= nil and callee ~= stepOwner and callsRuntime(fn) then
                     return lowered(d, rules, args, e)
                 end
+
                 return nil
             end,
             entry = function(rules: any): nil
