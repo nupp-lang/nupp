@@ -888,9 +888,9 @@ export function contract(unit: any, index: integer, owner: any, source: any): ni
                     matched ~= nil,
                     "require graph differs from checked callsite: " .. tostring(
                         constant.value
-                    ) .. " at " .. tostring(position.line) .. ":" .. tostring(position.column) .. " in " .. tostring(
-                        g.name
-                    ) .. " of " .. tostring(g.path)
+                    ) .. " at " .. tostring(
+                        position.line
+                    ) .. ":" .. tostring(position.column) .. " in " .. tostring(g.name) .. " of " .. tostring(g.path)
                 )
                 if frame.module then
                     frame.module(constant.value)

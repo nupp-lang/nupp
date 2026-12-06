@@ -52,11 +52,13 @@ end
 export function context(ev: any, p: any, owner: any, operand: any): any
     local b = ev.b
     local ctx: any = {g = ev.g, fn = owner, options = {program = p}, captures = {}, hasRecordConstruction = false}
+
     -- Where checked node `node` starts, as `functiongraph` places what it
     -- emits for it: a require's site is matched to its call by that place.
     local function token(node: any): any
         return type(node) == "table" and node.kind ~= nil and cst.firstToken(node) or nil
     end
+
     -- Runs `f` with the builder at `node`'s place, when it has one.
     local function at(node: any, f: any): any
         local first = token(node)
@@ -69,13 +71,16 @@ export function context(ev: any, p: any, owner: any, operand: any): any
         if line ~= nil then
             builder.position(b, line, col)
         end
+
         return result
     end
+
     ctx.position = function(node: any): integer
         local first = token(node)
         if first == nil then
             return b.pos
         end
+
         return graph.position(ev.g, first.line, first.col)
     end
     ctx.emit = function(node: any, op: string, args: any, kind: string?): integer?

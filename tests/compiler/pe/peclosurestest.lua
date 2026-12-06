@@ -83,6 +83,7 @@ function M.capturesMakeWhatFunctiongraphMakes()
                 out[owner.name] = complete.graphs[index]
             end
         end
+
         return out
     end
 
@@ -95,6 +96,7 @@ function M.capturesMakeWhatFunctiongraphMakes()
                 end
             end
         end
+
         return n
     end
 
