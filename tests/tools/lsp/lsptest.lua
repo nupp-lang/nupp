@@ -1,5 +1,4 @@
--- Integration test: drives bin/nupp lsp over stdio with framed JSON-RPC
--- and asserts diagnostics come back.
+-- Exercises framed JSON-RPC against LSP sessions and the stdio server.
 local json = require("testjson")
 local test = require("assert")
 
@@ -67,26 +66,73 @@ local function frame(msg)
     return "Content-Length: " .. #body .. "\r\n\r\n" .. body
 end
 
+-- Semantic transcripts use the server's framing and a fresh session in this
+-- process. The real stdio cases below exercise the relay and process boundary.
 local function runSession(messages, rootDir)
-    local input = {}
-    for _, m in ipairs(messages) do
-        input[#input + 1] = frame(m)
+    local frames = require("nupp.tools.lsp.transport").new()
+    local output = {}
+    local currentId
+    local host = {
+        cancellation = {},
+        pump = function()
+        end,
+        cancelled = function()
+            return currentId ~= nil and frames.isCancelled(currentId)
+        end,
+        cancel = frames.cancel,
+        isCancelled = frames.isCancelled,
+        clearCancelled = frames.clearCancelled,
+        documentVersion = frames.documentVersion,
+    }
+    local session = require("nupp.tools.lsp").newSession(
+        rootDir or scratchRoot(),
+        function(message)
+            output[#output + 1] = frame(message)
+        end,
+        host
+    )
+
+    for _, message in ipairs(messages) do
+        local problem = frames.feed(frame(message))
+        assert(problem == nil, problem)
     end
-    local infile = os.tmpname()
-    local outfile = os.tmpname()
-    local errfile = os.tmpname()
+    while session.running() and frames.pending() do
+        local message = frames.take()
+        assert(not message.malformed, message.message)
+        currentId = message.id
+        session.dispatch(message)
+        currentId = nil
+    end
+
+    return table.concat(output)
+end
+
+local function serveRaw(input, rootDir)
+    local infile, outfile, errfile = os.tmpname(), os.tmpname(), os.tmpname()
     local f = assert(io.open(infile, "wb"))
-    f:write(table.concat(input))
+    f:write(input)
     f:close()
-    local served = rootDir or scratchRoot()
-    local exit = os.execute(
-        ("'%s/bin/nupp' lsp serve '%s' < '%s' > '%s' 2>'%s'"):format(ROOT, served, infile, outfile, errfile)
+    local status = os.execute(
+        (
+            "'%s/bin/nupp' lsp serve '%s' < '%s' > '%s' 2>'%s'"
+        ):format(ROOT, rootDir or scratchRoot(), infile, outfile, errfile)
     )
     local out = assert(io.open(outfile, "rb")):read("*a")
     local errors = assert(io.open(errfile, "rb")):read("*a")
     os.remove(infile)
     os.remove(outfile)
     os.remove(errfile)
+
+    return out, errors, status
+end
+
+local function runStdioSession(messages, rootDir)
+    local input = {}
+    for _, message in ipairs(messages) do
+        input[#input + 1] = frame(message)
+    end
+    local served = rootDir or scratchRoot()
+    local out, errors = serveRaw(table.concat(input), served)
     -- A session that said nothing is the one case where the output a failure
     -- prints identifies nothing, and the workspace it served is what most cases
     -- share, so name it here rather than leaving it to be worked out from which
@@ -95,7 +141,7 @@ local function runSession(messages, rootDir)
         out = ("(the server answered nothing over the workspace %s)\n%s"):format(served, errors)
     end
 
-    return out, exit
+    return out
 end
 
 -- A session that is still running while the test changes the world around it.
@@ -833,7 +879,7 @@ function M.queuedRequestsCanBeCancelledWhileComptimeIsInFlight()
     local path = projectDir .. "/main.nupp"
     local uri = fileUri(path)
     local source = "return comptime do while true do end end\n"
-    local out = runSession(
+    local out = runStdioSession(
         {
             {jsonrpc = "2.0", id = 1, method = "initialize", params = {}},
             {
@@ -1136,7 +1182,7 @@ end
 function M.diagnosticsLifecycle()
     local root = scratchRoot()
     local uri = fileUri(root .. "/lifecycle-demo.nupp")
-    local out = runSession({
+    local out = runStdioSession({
         {jsonrpc = "2.0", id = 1, method = "initialize", params = {rootUri = fileUri(root), capabilities = {}}},
         {jsonrpc = "2.0", method = "initialized", params = {}},
         {
@@ -3886,7 +3932,7 @@ local OUTLINE = table.concat(
     "\n"
 ) .. "\n"
 
-local function outlineSession(requests)
+local function outlineSession(requests, drive)
     local projectDir = makeDir()
     writeInto(projectDir, "shapes.nupp", OUTLINE)
     local uri = fileUri(projectDir .. "/shapes.nupp")
@@ -3903,7 +3949,7 @@ local function outlineSession(requests)
     end
     messages[#messages + 1] = {jsonrpc = "2.0", id = 2, method = "shutdown"}
     messages[#messages + 1] = {jsonrpc = "2.0", method = "exit"}
-    local out = runSession(messages, projectDir)
+    local out = (drive or runSession)(messages, projectDir)
     os.execute("rm -rf '" .. projectDir .. "'")
 
     return out
@@ -4067,12 +4113,20 @@ end
 
 -- The input relay may observe cancellation before the queued request reaches dispatch.
 function M.cancellationBeforeAQueuedRequestPreventsItsWork()
-    local out = outlineSession(function(uri)
-        return {
-            {jsonrpc = "2.0", method = "$/cancelRequest", params = {id = 10}},
-            {jsonrpc = "2.0", id = 10, method = "textDocument/documentSymbol", params = {textDocument = {uri = uri}}},
-        }
-    end)
+    local out = outlineSession(
+        function(uri)
+            return {
+                {jsonrpc = "2.0", method = "$/cancelRequest", params = {id = 10}},
+                {
+                    jsonrpc = "2.0",
+                    id = 10,
+                    method = "textDocument/documentSymbol",
+                    params = {textDocument = {uri = uri}}
+                },
+            }
+        end,
+        runStdioSession
+    )
     for _, message in ipairs(decodeMessages(out)) do
         assert(
             not (message.error and message.error.code == -32601),
@@ -5208,25 +5262,6 @@ end
 -- client sends is untrusted, and the dispatcher guards every handler so one bad
 -- message cannot end a session; these are the messages that used to end it
 -- before any handler ran.
-local function serveRaw(input, rootDir)
-    local infile, outfile, errfile = os.tmpname(), os.tmpname(), os.tmpname()
-    local f = assert(io.open(infile, "wb"))
-    f:write(input)
-    f:close()
-    local status = os.execute(
-        (
-            "'%s/bin/nupp' lsp serve '%s' < '%s' > '%s' 2>'%s'"
-        ):format(ROOT, rootDir or scratchRoot(), infile, outfile, errfile)
-    )
-    local out = assert(io.open(outfile, "rb")):read("*a")
-    local err = assert(io.open(errfile, "rb")):read("*a")
-    os.remove(infile)
-    os.remove(outfile)
-    os.remove(errfile)
-
-    return out, err, status
-end
-
 function M.aCancellationWithoutAnIdLeavesTheServerRunning()
     local input = {frame({jsonrpc = "2.0", id = 1, method = "initialize", params = {}})}
     for _, params in ipairs({{}, 5, "x", {id = json.NULL}}) do
