@@ -194,14 +194,28 @@ function M.run(argv, options)
 end
 
 --- Splits a command line as the tests here write one: words separated by
---- spaces, with no quoting.
+--- spaces, a word in single or double quotes kept whole, no escapes.
 function M.words(line)
-    local argv = {}
-    for word in line:gmatch("%S+") do
+    local argv, index = {}, 1
+    while true do
+        index = line:find("%S", index)
+        if index == nil then
+            return argv
+        end
+        local word = ""
+        while index <= #line and not line:sub(index, index):match("%s") do
+            local char = line:sub(index, index)
+            if char == "'" or char == '"' then
+                local close = assert(line:find(char, index + 1, true), "unclosed quote in: " .. line)
+                word = word .. line:sub(index + 1, close - 1)
+                index = close + 1
+            else
+                word = word .. char
+                index = index + 1
+            end
+        end
         argv[#argv + 1] = word
     end
-
-    return argv
 end
 
 return M
