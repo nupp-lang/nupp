@@ -39,8 +39,8 @@ export function sum(a: integer, b: integer): integer
     return p.left + p.right
 end
 
--- Writes to the host, through a global the evaluator does not build yet; a
--- call of it is never run while the program is built.
+-- Writes to the host through a global: a call of it is never run while the
+-- program is built.
 local function say(text: string): nil
     print(text)
 end
@@ -49,8 +49,8 @@ local function greet(): nil
     say("hi")
 end
 
--- A function value the core form does not have yet.
-local function adder(a: integer): any
+-- A closure, and the function it makes, which captures `a`.
+local function adder(a: integer): function(integer): integer
     return function(b: integer): integer
         return a + b
     end
@@ -58,13 +58,18 @@ end
 
 local counter: integer = 0
 
--- Module state, which the core form refuses to read.
+-- Module state, read and written through the module's binding.
 local function bump(): integer
     counter = counter + 1
     return counter
 end
 
-export const result = answer() + sum(1, 2) + bump()
+-- A cast, and a second construct the core form lacks, both reported.
+local function widen(value: any, ...: any): integer
+    return value as integer
+end
+
+export const result = answer() + sum(1, 2) + bump() + widen(1)
 greet()
 adder(1)
 ]]
@@ -131,17 +136,21 @@ end
 
 function M.supportedFunctionsAreTheEvaluators()
     local taken = routes()
-    for _, key in ipairs({"twice", "answer", "sum", "greet"}) do
-        test.eq(taken[key], true, key .. ": " .. tostring(taken[key]))
+    for _, key in ipairs({"twice", "answer", "sum", "say", "greet", "adder", "adder/<function>", "bump"}) do
+        test.eq(taken[key], true, key .. ": " .. tostring(taken[key] and taken[key][1]))
     end
 end
 
 function M.theRestFallBackWithTheirReason()
     local taken = routes()
     test.eq(piece.routes[1], false, "the initializer takes no route")
-    assert(type(taken.adder) == "string" and taken.adder:find("unsupported", 1, true), tostring(taken.adder))
-    assert(type(taken.bump) == "string" and taken.bump:find("module state", 1, true), tostring(taken.bump))
-    assert(type(taken.say) == "string" and taken.say:find("global print", 1, true), tostring(taken.say))
+    -- Every refusal of the core form is recorded, not only the first.
+    local reasons = taken.widen
+    test.eq(type(reasons), "table")
+    local all = table.concat(reasons, "; ")
+    assert(#reasons >= 2, all)
+    assert(all:find("variadic", 1, true), all)
+    assert(all:find("castExpr", 1, true), all)
 end
 
 function M.onlyCallsWithoutEffectsRunAtBuildTime()
@@ -154,14 +163,16 @@ function M.theSummaryCountsEachPath()
     test.eq(made.format, route.FORMAT)
     test.eq(made.case, NAME)
     test.eq(made.functions, made.evaluator + made.functiongraph)
-    test(made.functiongraph >= 3, "adder, bump and say")
-    test(made.evaluator >= 4, "the supported functions")
-    local reasons = 0
+    test.eq(made.functiongraph, 1, "widen")
+    test(made.evaluator >= 8, "the supported functions")
+    local reasons, sole = 0, 0
     for _, entry in ipairs(made.reasons) do
         reasons = reasons + entry.count
+        sole = sole + entry.sole
         assert(not entry.reason:find(" at %d+:%d+"), "a reason kind leaves out its position")
     end
-    test.eq(reasons, made.functiongraph)
+    assert(reasons >= 2, "each kind that refused widen")
+    test.eq(sole, 0, "no kind refused widen alone")
     test.eq(#made.modules, 1)
     test.eq(made.modules[1].module, NAME)
     for _, entry in ipairs(made.modules[1].functions) do

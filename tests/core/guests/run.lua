@@ -173,6 +173,10 @@ local CASES = {
     {"recordsMethods", 0x7FFF000AFDC52FB5},
     -- Records and tables the partial evaluator built (perecordstest).
     {"peRecords", 0x7FFF0000000FEF2D},
+    -- Closures, captures, errors and metamethods the partial evaluator
+    -- built, and the same program through functiongraph (peclosurestest).
+    {"peClosures", 0x7FFF000000000127},
+    {"peClosuresLowered", 0x7FFF000000000127},
     {"callsProtected", 0x7FFF00001E76EFC7},
     {"protectedpacks", 0x7FFF000000000001},
     {"compoundfloat", 0x402F000000000000},
@@ -538,6 +542,7 @@ end
 local STRESS = {
     weakwrappers = true,
     peRecords = true,
+    peClosures = true,
     ownedcallables = true,
     scalartypeof = true,
     optionalmethodcleanups = true,
