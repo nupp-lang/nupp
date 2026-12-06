@@ -1805,6 +1805,44 @@ function M.aDeclaredMetamethodIsHeldToItsContract()
     testAssert.eq(diagsOf(v .. "function V.__add(a: V, b: integer): V\n   return a\nend"), "NUPP2123:6")
 end
 
+function M.setContractRefusesIncompatibleMetamethodsAndArguments()
+    testAssert.eq(
+        diagsOf(
+            [[
+local record Broken is Set<string>
+    metamethod __contains: function(self, element: integer): boolean
+end
+]]
+        ),
+        "NUPP2118:2"
+    )
+    testAssert.eq(
+        diagsOf([[
+local record Broken is Set<string>
+end
+function Broken:__len(): string return "wrong" end
+]]),
+        "NUPP2123:3"
+    )
+    local iteration = diagsOf(
+        [[
+local record Broken is Set<string>
+    metamethod __pairs: function(self): (function(any, any): (string, boolean), nil, nil)
+end
+]]
+    )
+    assert(iteration:find("NUPP2118:2", 1, true), iteration)
+    local diagnostics = diagsOf(
+        [[
+local function wrong(set: Set<string>): boolean
+    return table.contains(set, 1)
+end
+return wrong
+]]
+    )
+    assert(diagnostics:find("NUPP2006:2", 1, true), diagnostics)
+end
+
 -- A generic record's own parameters are in scope inside its body only, so a method
 -- defined after it binds them itself. The refusal names the spelling that does.
 function M.anOuterMethodIsToldToBindTheRecordsParameters()

@@ -28,6 +28,7 @@ const loader = require("nupp.runtime.core.guestloader")
 const texts = require("nupp.runtime.core.guesttexts")
 const librarycalls = require("nupp.runtime.core.librarycalls")
 const bitlibrary = require("nupp.runtime.core.bitlibrary")
+const tablelibrary = require("nupp.runtime.core.tablelibrary")
 const storagelibrary = require("nupp.runtime.core.storagelibrary")
 const loadlibrary = require("nupp.runtime.core.loadlibrary")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
@@ -1218,8 +1219,7 @@ export function LibCall(
     if count >= 4ULL then
         d = slots.readValue(frame, regs, base + 4)
     end
-    -- .., /, //, tostring and unary minus on a table with the metamethod
-    -- call it, its answer landing in dst.
+    -- Calls with a single metamethod result leave its answer in dst.
     local which: uint64 = 0ULL
     local word = libraryId
     if word == librarycalls.CONCAT2 then
@@ -1234,13 +1234,22 @@ export function LibCall(
         which = guestmeta.META_TOSTRING
     elseif word == librarycalls.UNM then
         which = guestmeta.META_UNM
+    elseif word == tablelibrary.TABLE_CONTAINS then
+        if tableHeader(a) == 0ULL then
+            error("bad argument #1 to 'contains' (table expected)")
+        end
+        which = guestmeta.META_CONTAINS
     end
     if which ~= 0ULL then
         local second = b
         if word == librarycalls.TOSTRING or word == librarycalls.UNM then
             second = a
         end
-        local callee = guestmeta.binaryMeta(ctx, which, a, second)
+        local other = second
+        if word == tablelibrary.TABLE_CONTAINS then
+            other = values.NIL
+        end
+        local callee = guestmeta.binaryMeta(ctx, which, a, other)
         if callee ~= 0ULL then
             local top = native.index(valueCount - 4ULL)
             slots.writeValue(frame, regs, top, callee)
@@ -1624,6 +1633,12 @@ export function LibCall(
             after = b
         end
         slots.writeValue(frame, regs, dst, basics.rawnext(ctx, a, after, libraryId == librarycalls.NEXT_ALL))
+    elseif libraryId == tablelibrary.TABLE_CONTAINS then
+        local answer = values.FALSE
+        if guestmeta.rawGet(ctx, a, b) == values.TRUE then
+            answer = values.TRUE
+        end
+        slots.writeValue(frame, regs, dst, answer)
     elseif libraryId == librarycalls.MODULE_NAMES then
         -- A loaded chunk requires by name among the program's modules.
         if not loader.installed(ctx, native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))) then
