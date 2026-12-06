@@ -1,0 +1,207 @@
+-- A `nupp` command, run in this process.
+--
+-- `nupp.tools.main` is two lines around `nupp.tools.cli`: read the arguments,
+-- exit with the status `cli.main` returns. A suite about what a command prints
+-- and answers can call `cli.main` itself and skip starting a compiler, loading
+-- it and checking the prelude again for every command. `run` does that from a
+-- working directory and with environment settings, as `cd DIR && NAME=V nupp
+-- ARGS` would, and gives back the status, what went to stdout, what went to
+-- stderr, and both in the order they were written.
+--
+-- Everything it changes it puts back: the output functions, `os.exit`, the
+-- working directory and the variables. A command that calls `os.exit` ends the
+-- call with that status. One that raises ends it as an uncaught error ends a
+-- process: status 1, the message on stderr.
+--
+-- Where this process cannot change its working directory (the runner's host
+-- calls have no `chdir`, as on Windows), the command runs as a process instead,
+-- on the compiler pair `helpers.nuppcommand` names, with the same answer.
+local fs = require("nupp.compiler.fs")
+local nuppcommand = require("helpers.nuppcommand")
+
+local M = {}
+
+local function host()
+    return rawget(_G, "__NUPP_TEST_HOST_CALLS")
+end
+
+local function quote(text)
+    return "'" .. tostring(text):gsub("'", "'\\''") .. "'"
+end
+
+local EXIT = {}
+
+local function inProcess(argv, options)
+    local calls = host()
+    local chunks, out, err = {}, {}, {}
+
+    local function sink(list)
+        local stream = {}
+        function stream:write(...)
+            for index = 1, select("#", ...) do
+                local text = tostring((select(index, ...)))
+                list[#list + 1] = text
+                chunks[#chunks + 1] = text
+            end
+
+            return self
+        end
+
+        function stream:flush()
+            return self
+        end
+
+        function stream:setvbuf()
+            return true
+        end
+
+        function stream:close()
+            return true
+        end
+
+        return stream
+    end
+
+    local stdout, stderr = sink(out), sink(err)
+    local saved = {
+        write = io.write,
+        print = print,
+        stdout = io.stdout,
+        stderr = io.stderr,
+        exit = os.exit,
+        output = io.output,
+    }
+    local cwd = options.cwd and fs.absolute(options.cwd) or nil
+    local before = cwd and assert(require("io.internal.path").cwd()):tostring() or nil
+    local restoreEnv = {}
+    for name, value in pairs(options.env or {}) do
+        restoreEnv[name] = os.getenv(name) or false
+        if value == false then
+            calls.unsetenv(name)
+        else
+            calls.setenv(name, tostring(value), 1)
+        end
+    end
+    if cwd then
+        restoreEnv.PWD = os.getenv("PWD") or false
+        assert(calls.chdir(cwd) == 0, "cannot enter " .. cwd)
+        calls.setenv("PWD", cwd, 1)
+        fs.forgetWorkingDirectory()
+    end
+
+    io.write = function(...)
+        return stdout:write(...)
+    end
+    print = function(...)
+        local parts = {}
+        for index = 1, select("#", ...) do
+            parts[index] = tostring((select(index, ...)))
+        end
+        stdout:write(table.concat(parts, "\t"), "\n")
+    end
+    io.stdout, io.stderr = stdout, stderr
+    io.output = function(file)
+        if file == nil then
+            return stdout
+        end
+        return saved.output(file)
+    end
+    os.exit = function(code)
+        error({[EXIT] = code == true and 0 or code == false and 1 or tonumber(code) or 0}, 0)
+    end
+
+    local ok, result = pcall(require("nupp.tools.cli").main, argv)
+
+    io.write, print, io.stdout, io.stderr = saved.write, saved.print, saved.stdout, saved.stderr
+    io.output, os.exit = saved.output, saved.exit
+    if cwd then
+        calls.chdir(before)
+        fs.forgetWorkingDirectory()
+    end
+    for name, value in pairs(restoreEnv) do
+        if value == false then
+            calls.unsetenv(name)
+        else
+            calls.setenv(name, value, 1)
+        end
+    end
+
+    local code
+    if ok then
+        code = tonumber(result) or 0
+    elseif type(result) == "table" and result[EXIT] then
+        code = result[EXIT]
+    else
+        code = 1
+        local text = tostring(result) .. "\n"
+        err[#err + 1] = text
+        chunks[#chunks + 1] = text
+    end
+
+    return code, table.concat(out), table.concat(err), table.concat(chunks)
+end
+
+local function asProcess(argv, options)
+    local parts = {}
+    if options.cwd then
+        parts[#parts + 1] = "cd " .. quote(options.cwd) .. " &&"
+    end
+    for name, value in pairs(options.env or {}) do
+        parts[#parts + 1] = value == false and ("unset " .. name .. ";") or (name .. "=" .. quote(value))
+    end
+    parts[#parts + 1] = nuppcommand.command
+    for _, argument in ipairs(argv) do
+        parts[#parts + 1] = quote(argument)
+    end
+    local base = os.tmpname()
+    local command = table.concat(parts, " ")
+    local pipe = assert(
+        io.popen(("%s > %s 2> %s; echo $?"):format(command, quote(base .. ".out"), quote(base .. ".err")))
+    )
+    local code = tonumber(pipe:read("*a"):match("(%d+)%s*$"))
+    pipe:close()
+
+    local function slurp(path)
+        local file = io.open(path, "rb")
+        local text = file and file:read("*a") or ""
+        if file then
+            file:close()
+        end
+        os.remove(path)
+
+        return text
+    end
+
+    local out, err = slurp(base .. ".out"), slurp(base .. ".err")
+    os.remove(base)
+    -- shortcut: a process's two streams arrive separately, so `combined` is
+    -- stdout then stderr rather than interleaved.
+
+    return code, out, err, out .. err
+end
+
+--- Runs `nupp ARGV...` and returns status, stdout, stderr, and both streams.
+--- `options.cwd` is the directory it runs from, `options.env` maps names to
+--- values (`false` unsets one) for the duration of the call.
+function M.run(argv, options)
+    options = options or {}
+    local calls = host()
+    if calls and calls.chdir and calls.setenv then
+        return inProcess(argv, options)
+    end
+
+    return asProcess(argv, options)
+end
+
+--- Splits a command line as the tests here write one: words separated by
+--- spaces, with no quoting.
+function M.words(line)
+    local argv = {}
+    for word in line:gmatch("%S+") do
+        argv[#argv + 1] = word
+    end
+
+    return argv
+end
+
+return M
