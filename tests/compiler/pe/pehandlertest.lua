@@ -16,6 +16,7 @@ local lower = require("nupp.compiler.vm.lower")
 local service = require("nupp.compiler.vm.nativeservice")
 local guestbuild = require("nupp.core.guestbuild")
 local opcodes = require("nupp.compiler.vm.opcodes")
+local corebytecode = require("nupp.compiler.vm.corebytecode")
 local coreform = require("nupp.compiler.pe.coreform")
 local handlers = require("nupp.compiler.pe.handlers")
 local handlergraph = require("nupp.compiler.cemit.handlergraph")
@@ -73,6 +74,11 @@ local function step()
 end
 
 local function opcode(name)
+    -- The core's own id first: the one a core-only handler's arm takes.
+    local core = corebytecode.coreOnly()[name]
+    if core then
+        return core
+    end
     for index, candidate in ipairs(opcodes.names()) do
         if candidate == name then
             return index - 1
@@ -81,9 +87,11 @@ local function opcode(name)
     error("no opcode " .. name)
 end
 
+-- A handler's derived graph, by its opcode's name or its opcode byte.
 local function derive(name)
     local s = step()
-    return handlers.derive(s.m, opcode(name), runtime()).graph
+    local byte = type(name) == "number" and name or opcode(name)
+    return handlers.derive(s.m, byte, runtime()).graph
 end
 
 local shippedCache
@@ -283,14 +291,72 @@ end
 
 -- An opcode the step function has no arm for records the invalid
 -- instruction and fails, as the Invalid handler does.
+-- The dispatched handlers, by name: every exported handler of guesthandlers.
+local function dispatched()
+    local names = {}
+    for _, owner in ipairs(service.owners(runtime().catalog)) do
+        if owner.scope.name == HANDLERS and owner.nativeABI == "handler" then
+            names[#names + 1] = owner.name
+        end
+    end
+    table.sort(names)
+    return names
+end
+
+-- A byte no opcode names and no arm takes, as Invalid is derived for.
+local function unnamed()
+    local covered = {}
+    for _, byte in ipairs(handlers.covered(step().parsed)) do
+        covered[byte] = true
+    end
+    local named = {}
+    for index in ipairs(opcodes.names()) do
+        named[index - 1] = true
+    end
+    for _, byte in pairs(corebytecode.coreOnly()) do
+        named[byte] = true
+    end
+    for byte = 0, 255 do
+        if not named[byte] and not covered[byte] then
+            return byte
+        end
+    end
+    error("every byte is an opcode")
+end
+
+-- An opcode the step function has no arm for records the invalid
+-- instruction and fails, as the Invalid handler does.
 function M.anOpcodeWithoutAnArmFails()
-    local g = derive("Add")
+    local g = derive(unnamed())
     graph.verify(g)
     for _, block in ipairs(g.blocks) do
         test(block.term.kind == "nativeFail" or block.term.kind == "branch", block.term.kind)
     end
     test.eq(callees(g), "nupp.runtime.core.guestops.fail")
-    test.eq(table.concat(handlers.covered(step().parsed), " "), "1 2 10 11 86 102")
+end
+
+-- Every dispatched handler but Invalid has an arm, and each derives and
+-- verifies as a graph the native service issued.
+function M.everyDispatchedHandlerDerives()
+    local covered = {}
+    for _, byte in ipairs(handlers.covered(step().parsed)) do
+        covered[byte] = true
+    end
+    local failed = {}
+    for _, name in ipairs(dispatched()) do
+        if name ~= "Invalid" then
+            test(covered[opcode(name)], name .. " has no arm in the step function")
+            local ok, problem = pcall(function()
+                local g = derive(name)
+                graph.verify(g)
+                test.eq(g.native.abi, "handler", name)
+            end)
+            if not ok then
+                failed[#failed + 1] = name .. ": " .. tostring(problem)
+            end
+        end
+    end
+    test(#failed == 0, table.concat(failed, "\n"))
 end
 
 -- A derived handler verifies and calls the runtime operations the shipped one
@@ -551,15 +617,14 @@ function M.derivedHandlersRunThroughGeneratedCAsTheShippedOnesDo()
     os.execute("rm -rf '" .. dir .. "'")
 end
 
--- The arms baseline stitching added derive and dispatch. K's graph verifies
--- once its service calls are plain declarations. The others can resume another
--- frame (a metamethod call, a finalizer, a return), and a dispatch that changes
--- the frame verifies only in a graph the native frame contract issued, which
--- derived graphs are not yet (Decision 14).
+-- The arms baseline stitching added derive, verify as issued, and dispatch
+-- on more than one path: a metamethod call, a finalizer or a return resumes
+-- another frame.
 function M.theBaselineArmsDerive()
-    graph.verify(unissued(derive("K")))
+    graph.verify(derive("K"))
     for _, name in ipairs({"Add", "Sub", "Lt", "Le", "Jmp", "Ret"}) do
         local g = derive(name)
+        graph.verify(g)
         local dispatches = 0
         for _, block in ipairs(g.blocks) do
             if block.term.kind == "dispatch" then
@@ -567,8 +632,6 @@ function M.theBaselineArmsDerive()
             end
         end
         test(dispatches > 1, name .. " dispatches on its paths")
-        local ok, err = pcall(graph.verify, unissued(g))
-        test(not ok and tostring(err):find("native dispatch changes frame", 1, true), name .. ": " .. tostring(err))
     end
 end
 
