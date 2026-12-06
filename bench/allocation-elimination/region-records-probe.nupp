@@ -1,0 +1,77 @@
+-- The `records` workload of bench/vm/workloads.bench.nupp, whose checksum
+-- at scale 1 is 800000. The scale is read from BENCH_SCALE at run time, as the
+-- original reads it, so no compiler can fold it away.
+local scale: number = tonumber(os.getenv("BENCH_SCALE") or "1") or 1
+
+local record Point
+    x: number
+    y: number
+end
+
+local function records(): number
+    local points: {Point} = {}
+    for i = 1, 200000 do
+        points[i] = Point(x = i * scale, y = i * 2)
+    end
+    local acc = 0.0
+    for _ = 1, 20 do
+        for i = 1, #points do
+            local p = points[i]
+            acc = acc + p.x * 0.5 + p.y * 0.25
+        end
+    end
+
+    return math.floor(acc) % 1000003
+end
+
+const allocator = require("bytes.allocator")
+
+local struct PackedPoint
+    x: float64
+    y: float64
+end
+
+local function packed(policy: allocator.Allocator?): number
+    local points = table.Array.alloc(ffi.typeof<PackedPoint>(), 200000, layout = "columnar", allocator = policy)
+    do
+        local rows = points:write()
+        local xs = rows.x
+        local ys = rows.y
+        for i = 1, 200000 do
+            xs[i] = (i * scale) as float64
+            ys[i] = (i * 2) as float64
+        end
+    end
+
+    local rows = points:read()
+    local xs = rows.x
+    local ys = rows.y
+    local acc = 0.0
+    for _ = 1, 20 do
+        for i = 1, #rows do
+            acc = acc + (xs[i] as number) * 0.5 + (ys[i] as number) * 0.25
+        end
+    end
+
+    return math.floor(acc) % 1000003
+end
+
+local function result(): number
+    local mode = os.getenv("NUPP_REGION_MODE") or "objects"
+    if mode == "objects" then
+        return records()
+    elseif mode == "packed" then
+        return packed(nil)
+    else
+        assert(mode == "region")
+        local region = allocator.arena(pageSize = 4 * 1024 * 1024)
+        local sum = packed(region)
+        region:close()
+        return sum
+    end
+end
+
+local start = os.monotonic()
+local outcome = result()
+local elapsed = os.monotonic() - start
+print(("checksum %d elapsed_ms %.3f"):format(outcome, elapsed))
