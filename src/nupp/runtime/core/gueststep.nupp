@@ -219,7 +219,10 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         local dst, lhs, rhs = program.readByte(pc, 1), program.readByte(pc, 2), program.readByte(pc, 3)
         local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
         local left, right = slots.readValue(frame, regs, lhs), slots.readValue(frame, regs, rhs)
-        local operation = opcode == ADD and guestarith.ADD or guestarith.SUB
+        local operation = guestarith.SUB
+        if opcode == ADD then
+            operation = guestarith.ADD
+        end
         local result = guestarith.arithmetic(operation, left, right)
         if result == values.NIL then
             result = guestarith.wideresult(ctx, operation, left, right)
@@ -248,7 +251,10 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         -- Arithmetic on a non-number calls a table operand's metamethod, or is
         -- a guest error, as Lua raises one.
         if result == values.TRUE then
-            local meta = opcode == ADD and guestmeta.META_ADD or guestmeta.META_SUB
+            local meta = guestmeta.META_SUB
+            if opcode == ADD then
+                meta = guestmeta.META_ADD
+            end
             local callee = guestmeta.binaryMeta(ctx, meta, left, right)
             if callee ~= 0ULL then
                 local top = native.index(count - 4ULL)
@@ -293,7 +299,10 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         end
         if result > 1ULL then
             -- A table operand's __lt or __le decides, as a boolean.
-            local meta = orEqual and guestmeta.META_LE or guestmeta.META_LT
+            local meta = guestmeta.META_LT
+            if orEqual then
+                meta = guestmeta.META_LE
+            end
             local callee = guestmeta.binaryMeta(ctx, meta, left, right)
             if callee ~= 0ULL then
                 local top = native.index(count - 4ULL)
