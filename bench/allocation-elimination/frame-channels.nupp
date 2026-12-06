@@ -1,0 +1,55 @@
+module probe.framechannels
+
+local FRAMES = 4096
+local MOD = 1000000007
+local byte, char = string.byte, string.char
+
+local function input(): (string, string)
+    local pcm: {string} = {}
+    local route: {string} = {}
+    for frame = 1, FRAMES do
+        for channel = 1, 8 do
+            local raw = (frame * (257 + channel * 52) + channel * 8192) % 65536
+            pcm[(frame - 1) * 8 + channel] = char(raw % 256, raw // 256)
+        end
+        route[frame] = char((frame * 7) % 8 + 1, (frame * 5 + 2) % 8 + 1)
+    end
+
+    return table.concat(pcm), table.concat(route)
+end
+
+local function sample(low: integer, high: integer): integer
+    return (((low + high * 256 + 32768) % 65536) - 32768) as integer
+end
+
+local function meter(pcm: string, route: string): integer
+    local energy: integer = 0
+    local at: integer = 1
+
+    for offset = 1, #pcm, 16 do
+        local a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8 = byte(pcm, offset, offset + 15)
+        local ch1 = sample(a1 as integer, b1 as integer)
+        local ch2 = sample(a2 as integer, b2 as integer)
+        local ch3 = sample(a3 as integer, b3 as integer)
+        local ch4 = sample(a4 as integer, b4 as integer)
+        local ch5 = sample(a5 as integer, b5 as integer)
+        local ch6 = sample(a6 as integer, b6 as integer)
+        local ch7 = sample(a7 as integer, b7 as integer)
+        local ch8 = sample(a8 as integer, b8 as integer)
+        local x, y = byte(route, at, at + 1)
+        local channels: {integer} = {ch1, ch2, ch3, ch4, ch5, ch6, ch7, ch8}
+        local first, second = channels[x as integer], channels[y as integer]
+        energy = (energy + first * first + second * second * 3) as integer
+        at = at + 2
+    end
+
+    return energy
+end
+
+local pcm, route = input()
+local sum: integer = 0
+for _ = 1, 128 do
+    sum = ((sum + meter(pcm, route)) % MOD) as integer
+end
+
+export const result = sum

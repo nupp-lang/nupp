@@ -18,6 +18,7 @@ const native = require("nupp.runtime.vm.intrinsics")
 const catalog = require("nupp.runtime.core.guestcatalog")
 const frames = require("nupp.runtime.core.frames")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
+const framearrays = require("nupp.runtime.core.framearrayaccess")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
 
 -- A relocation word: its kind over the artifact offset of the operand it
@@ -156,6 +157,15 @@ local function windows(d: voidptr, op: uint64, at: uint64, nv: uint64): boolean
         return nv >= META_VALUES and byteAt(d, at, BYTE_A) + 1ULL < nv
     elseif op == opcodes.DESTROY then
         return nv >= META_VALUES
+    elseif op == opcodes.FRAME_GET then
+        return framearrays.fits(
+            nv,
+            byteAt(d, at, BYTE_C),
+            byteAt(d, at, BYTE_D),
+            byteAt(d, at, BYTE_A),
+            byteAt(d, at, BYTE_B),
+            byteAt(d, at, BYTE_E)
+        )
     end
 
     return true

@@ -293,6 +293,7 @@ local CASES: {[string]: {
     threadsbasic = {fixture = "catalog-threads-basic", version = 8},
     coroutineinheritance = {fixture = "catalog-coroutine-inheritance", version = 8, follow = true},
     recordsuspension = {fixture = "catalog-record-suspension", version = 8, follow = true},
+    framearrays = {fixture = "catalog-frame-arrays", version = 8, follow = true},
     qualifiedrecordcapture = {fixture = "catalog-qualified-record-capture", version = 8},
     assertvalue = {fixture = "catalog-assert-value", version = 8, follow = true},
     threadscalls = {fixture = "catalog-threads-calls", version = 8},
@@ -627,6 +628,9 @@ local function handlerNames(caseName: string, version: integer): {string}
             table.insert(names, 2, name)
         end
     end
+    if version >= 8 then
+        names[#names + 1] = "FrameGet"
+    end
 
     return names
 end
@@ -645,6 +649,7 @@ local RUNTIME = {
     "frames",
     "context",
     "frameaccess",
+    "framearrayaccess",
     "instances",
     "guestcatalog",
     "guestentry",

@@ -25,7 +25,9 @@ export function emit(root: string, out: string): (integer, integer)
         local guestbuild = require("nupp.core.guestbuild")
         local codec = require("nupp.compiler.project.nativeplaincodec")
         local pending = facts .. ".tmp"
-        assert(fs.writeFile(pending, codec.encode(guestbuild.catalogRuntimeFacts(units), true)))
+        local runtime = guestbuild.catalogRuntimeFacts(units)
+        runtime.dispatch = state.dispatch
+        assert(fs.writeFile(pending, codec.encode(runtime, true)))
         assert(os.rename(pending, facts))
     end
     modules.prepare(state)
