@@ -41,6 +41,28 @@ const uncaught = require("nupp.runtime.core.guestuncaught")
 const landing = require("nupp.runtime.core.guestlanding")
 const modules = require("nupp.runtime.core.modules")
 const guestreplay = require("nupp.runtime.core.guestreplay")
+const framearrays = require("nupp.runtime.core.framearrayaccess")
+const guestlib = require("nupp.runtime.core.guestlib")
+const strings = require("nupp.runtime.core.corestrings")
+const tables = require("nupp.runtime.core.coretables")
+const wide = require("nupp.runtime.core.coreintegers")
+const snapshotlibrary = require("nupp.runtime.core.snapshotlibrary")
+const tasks = require("nupp.runtime.core.tasks")
+const guestio = require("nupp.runtime.core.guestio")
+const basics = require("nupp.runtime.core.guestbasics")
+const numbers = require("nupp.runtime.core.guestnumbers")
+const loader = require("nupp.runtime.core.guestloader")
+const texts = require("nupp.runtime.core.guesttexts")
+const librarycalls = require("nupp.runtime.core.librarycalls")
+const bitlibrary = require("nupp.runtime.core.bitlibrary")
+const tablelibrary = require("nupp.runtime.core.tablelibrary")
+const storagelibrary = require("nupp.runtime.core.storagelibrary")
+const loadlibrary = require("nupp.runtime.core.loadlibrary")
+const librarylayouts = require("nupp.runtime.core.librarylayouts")
+const librarytexts = require("nupp.runtime.core.librarytexts")
+const guesttables = require("nupp.runtime.core.guesttables")
+const coreuserdata = require("nupp.runtime.core.coreuserdata")
+const guestgc = require("nupp.runtime.core.guestgc")
 
 -- The opcodes derived here, as nupp.compiler.vm.opcodes numbers them.
 export const K = 0
@@ -56,6 +78,33 @@ export const JMP_IF_NOT = 11
 export const RET = 56
 export const NOT = 86
 export const GET_CELL = 102
+export const MUL = 5
+export const MOD = 32
+export const EQ = 8
+export const REQUIRE = 36
+export const NEW_CLOSURE = 100
+export const NEW_CELL = 101
+export const SET_CELL = 103
+export const GET_UPVAL = 104
+export const NEW_TABLE = 58
+export const GET_IDX = 59
+export const SET_IDX = 60
+export const LEN = 88
+export const MATH_FLOOR = 250
+export const LIB_CALL = 251
+export const CALL_K = 50
+export const RET_N = 252
+export const CALL_V = 253
+export const RET_V = 254
+export const PCALL = 255
+export const XP_HANDLE = 249
+export const DESTROY = 248
+export const FRAME_GET = 247
+
+-- The largest argument position and level a library call admits, as the
+-- shipped LibCall reads them.
+const MAX_ARGUMENT_POSITION: uint64 = 0x7fffffffffffffffULL
+const MAX_ARGUMENT_LEVEL: uint64 = 0x7ffffffffffffffeULL
 
 -- Lua truthiness of a tagged value: everything but false and nil is true.
 local function falsy(value: uint64): boolean
@@ -93,6 +142,38 @@ local function target(pc: voidptr, displacement: int64): voidptr
     return native.pointer(
         native.address(pc) + ops.INSTRUCTION_BYTES + (native.word(displacement) << ops.INSTRUCTION_SHIFT)
     )
+end
+
+-- The header of a table value, or zero.
+local function tableHeader(value: uint64): uint64
+    if value & values.TAG_MASK ~= values.TAG_OBJ then
+        return 0ULL
+    end
+    local header = native.pointer(value & values.PAYLOAD)
+    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_TABLE then
+        return 0ULL
+    end
+
+    return value & values.PAYLOAD
+end
+
+-- Whether `key` names a field of struct `subject` by name, which its
+-- declaration's metatable reads and writes (guestmeta.structmeta), not an
+-- element of its storage.
+local function structNamed(ctx: voidptr, subject: uint64, key: uint64): boolean
+    return strings.header(key) ~= 0ULL and guestmeta.structmeta(ctx, subject) ~= values.NIL
+end
+
+-- math.floor of a float's bits: an integer immediate when the floor is in the
+-- 48-bit range (as Lua answers an integer when it fits), else the float.
+local function floorBits(bits: uint64): uint64
+    local floored = native.floor(native.fromBits(bits))
+    local limit = native.fromBits(0x42e0000000000000ULL)
+    if floored >= -limit and floored < limit then
+        return values.TAG_INTEGER | (native.word(native.toInt(floored)) & values.PAYLOAD)
+    end
+
+    return native.bits(floored)
 end
 
 -- A handler for every opcode below, dispatching on the instruction's opcode
@@ -427,6 +508,2167 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         end
         local body = native.load64(native.pointer(header), native.fieldOffset<heap.Header>("auxPtr"))
         slots.writeValue(frame, regs, dst, native.load64(native.pointer(body), 0))
+    elseif opcode == MUL then
+        local dst, lhs, rhs = program.readByte(pc, 1), program.readByte(pc, 2), program.readByte(pc, 3)
+        local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+        -- Admission keeps every register operand in the window (chunkadmission).
+        -- Admission keeps every register operand in the window (chunkadmission).
+        -- Admission keeps every register operand in the window (chunkadmission).
+        local left, right = slots.readValue(frame, regs, lhs), slots.readValue(frame, regs, rhs)
+        local result = guestarith.arithmetic(guestarith.MUL, left, right)
+        if result == values.NIL then
+            result = guestarith.wideresult(ctx, guestarith.MUL, left, right)
+        end
+        -- Arithmetic on a non-number calls a table operand's metamethod, or is a
+        -- guest error, as Lua raises one.
+        if result == values.TRUE then
+            local callee = guestmeta.binaryMeta(ctx, guestmeta.META_MUL, left, right)
+            if callee ~= 0ULL then
+                local top = native.index(count - 4ULL)
+                slots.writeValue(frame, regs, top, callee)
+                slots.writeValue(frame, regs, top + 1, left)
+                slots.writeValue(frame, regs, top + 2, right)
+                if ops.metaCall(ctx, frame, pc, 2ULL, native.word(dst), 0ULL) ~= 1ULL then
+                    return native.fail()
+                end
+                local s = native.pointer(ops.state(ctx))
+                local current = native.pointer(access.active(s))
+                local currentValues = native.pointer(access.values(s, current))
+                local currentIntegers = native.pointer(access.integers(s, current))
+                local currentFloats = native.pointer(access.floats(s, current))
+                local currentPC = native.pointer(access.pc(s, current))
+                access.refresh(s, current, ctx)
+                return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+            end
+            guesterrors.fault(ctx, guestscope.FAULT_ARITH, left, right)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            return native.fail()
+        end
+        if result == values.NIL then
+            ops.fail(ctx, frame, pc, ops.RESOURCE)
+            return native.fail()
+        end
+        if result == values.FALSE then
+            guesterrors.fault(ctx, guestscope.FAULT_MODZERO, left, right)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            return native.fail()
+        end
+        slots.writeValue(frame, regs, dst, result)
+        -- Admission keeps an instruction that falls through off its function's
+        -- last (chunkadmission): the next one is there.
+        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
+
+        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+    elseif opcode == MOD then
+        local dst, lhs, rhs = program.readByte(pc, 1), program.readByte(pc, 2), program.readByte(pc, 3)
+        local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+        -- Admission keeps every register operand in the window (chunkadmission).
+        -- Admission keeps every register operand in the window (chunkadmission).
+        -- Admission keeps every register operand in the window (chunkadmission).
+        local left, right = slots.readValue(frame, regs, lhs), slots.readValue(frame, regs, rhs)
+        local result = guestarith.arithmetic(guestarith.MOD, left, right)
+        if result == values.NIL then
+            result = guestarith.wideresult(ctx, guestarith.MOD, left, right)
+        end
+        -- Arithmetic on a non-number calls a table operand's metamethod, or is a
+        -- guest error, as Lua raises one.
+        if result == values.TRUE then
+            local callee = guestmeta.binaryMeta(ctx, guestmeta.META_MOD, left, right)
+            if callee ~= 0ULL then
+                local top = native.index(count - 4ULL)
+                slots.writeValue(frame, regs, top, callee)
+                slots.writeValue(frame, regs, top + 1, left)
+                slots.writeValue(frame, regs, top + 2, right)
+                if ops.metaCall(ctx, frame, pc, 2ULL, native.word(dst), 0ULL) ~= 1ULL then
+                    return native.fail()
+                end
+                local s = native.pointer(ops.state(ctx))
+                local current = native.pointer(access.active(s))
+                local currentValues = native.pointer(access.values(s, current))
+                local currentIntegers = native.pointer(access.integers(s, current))
+                local currentFloats = native.pointer(access.floats(s, current))
+                local currentPC = native.pointer(access.pc(s, current))
+                access.refresh(s, current, ctx)
+                return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+            end
+            guesterrors.fault(ctx, guestscope.FAULT_ARITH, left, right)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            return native.fail()
+        end
+        if result == values.NIL then
+            ops.fail(ctx, frame, pc, ops.RESOURCE)
+            return native.fail()
+        end
+        if result == values.FALSE then
+            guesterrors.fault(ctx, guestscope.FAULT_MODZERO, left, right)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            return native.fail()
+        end
+        slots.writeValue(frame, regs, dst, result)
+        -- Admission keeps an instruction that falls through off its function's
+        -- last (chunkadmission): the next one is there.
+        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
+
+        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+    elseif opcode == EQ then
+        local dst, lhs, rhs = program.readByte(pc, 1), program.readByte(pc, 2), program.readByte(pc, 3)
+        local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+        -- Admission keeps every register operand in the window (chunkadmission).
+        -- Admission keeps every register operand in the window (chunkadmission).
+        -- Admission keeps every register operand in the window (chunkadmission).
+        local left, right = slots.readValue(frame, regs, lhs), slots.readValue(frame, regs, rhs)
+        local result = guestarith.equal(left, right)
+        -- Two distinct tables are equal when an __eq of theirs says so.
+        if result ~= 1ULL and tableHeader(left) ~= 0ULL and tableHeader(right) ~= 0ULL then
+            local callee = guestmeta.binaryMeta(ctx, guestmeta.META_EQ, left, right)
+            if callee ~= 0ULL then
+                local top = native.index(count - 4ULL)
+                slots.writeValue(frame, regs, top, callee)
+                slots.writeValue(frame, regs, top + 1, left)
+                slots.writeValue(frame, regs, top + 2, right)
+                if ops.metaCall(ctx, frame, pc, 2ULL, native.word(dst), 1ULL) ~= 1ULL then
+                    return native.fail()
+                end
+                local s = native.pointer(ops.state(ctx))
+                local current = native.pointer(access.active(s))
+                local currentValues = native.pointer(access.values(s, current))
+                local currentIntegers = native.pointer(access.integers(s, current))
+                local currentFloats = native.pointer(access.floats(s, current))
+                local currentPC = native.pointer(access.pc(s, current))
+                access.refresh(s, current, ctx)
+                return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+            end
+        end
+        slots.writeValue(frame, regs, dst, native.chooseWord(result == 1ULL, values.TRUE, values.FALSE))
+        -- Admission keeps an instruction that falls through off its function's
+        -- last (chunkadmission): the next one is there.
+        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
+
+        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+    elseif opcode == REQUIRE then
+        local remaining = native.load64(ctx, context.REMAINING)
+        if native.load64(ctx, context.STATUS) ~= 0ULL
+            or native.load64(ctx, context.CANCELLED) ~= 0ULL
+            or remaining == 0ULL
+        then
+            -- guestops.charge records why.
+            if ops.charge(ctx, frame, pc) ~= 1ULL then
+                return native.fail()
+            end
+        elseif remaining ~= context.UNLIMITED then
+            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        end
+        local dst = program.readByte(pc, 1)
+        local target = program.readSigned32(pc, 4)
+        -- Admission keeps every register operand in the window (chunkadmission).
+        if target < 0 then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        -- From v8 a module's chunk runs when first required, as a call; later
+        -- requires take the value it answered.
+        if modules.lazy(ctx) == 1ULL then
+            local loaded = modules.cached(ctx, native.word(target))
+            if loaded == 0ULL then
+                ops.checkpoint(ctx, frame, pc)
+                if modules.begin(ctx, frame, pc, native.word(target), native.word(dst)) ~= 1ULL then
+                    -- A require cycle runs out of frames as Lua's does.
+                    if texts.overflow(ctx) == 1ULL then
+                        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                    else
+                        ops.failure(ctx, ops.INVALID)
+                    end
+                    return native.fail()
+                end
+                local s = native.pointer(ops.state(ctx))
+                local current = native.pointer(access.active(s))
+                local currentValues = native.pointer(access.values(s, current))
+                local currentIntegers = native.pointer(access.integers(s, current))
+                local currentFloats = native.pointer(access.floats(s, current))
+                local currentPC = native.pointer(access.pc(s, current))
+                access.refresh(s, current, ctx)
+                return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+            end
+            slots.writeValue(frame, regs, dst, loaded)
+            local after = native.address(pc) + ops.INSTRUCTION_BYTES
+            local codeBytes = native.load64(
+                frame,
+                native.fieldOffset<frames.Frame>("instructionCount")
+            ) << ops.INSTRUCTION_SHIFT
+            if after >= native.load64(frame, native.fieldOffset<frames.Frame>("code")) + codeBytes then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+            return native.dispatch(native.pointer(after), regs, ints, floats, ctx, frame)
+        end
+        local value = ops.moduleValue(ctx, frame, pc, native.word(target))
+        if value == 0ULL then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        slots.writeValue(frame, regs, dst, value)
+        -- Admission keeps an instruction that falls through off its function's
+        -- last (chunkadmission): the next one is there.
+        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
+
+        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+    elseif opcode == NEW_CLOSURE then
+        local remaining = native.load64(ctx, context.REMAINING)
+        if native.load64(ctx, context.STATUS) ~= 0ULL
+            or native.load64(ctx, context.CANCELLED) ~= 0ULL
+            or remaining == 0ULL
+        then
+            -- guestops.charge records why.
+            if ops.charge(ctx, frame, pc) ~= 1ULL then
+                return native.fail()
+            end
+        elseif remaining ~= context.UNLIMITED then
+            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        end
+        local dst = program.readByte(pc, 1)
+        local base, captures = program.readByte(pc, 2), program.readByte(pc, 3)
+        local target = program.readWord(pc, 8)
+        local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+        -- Admission keeps every register operand in the window (chunkadmission).
+        if native.word(base) >= count then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        if ops.heapClosures(ctx) == 1ULL then
+            if ops.closureTarget(ctx, frame, pc, target) == 0ULL or native.word(base) + native.word(captures) >= count then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+            -- Slot 0 holds the target as an integer immediate; captures follow.
+            local header = guestscope.allocate(ctx, heap.KIND_CLOSURE, native.word(captures) + 1ULL)
+            local body = native.pointer(native.load64(native.pointer(header), native.fieldOffset<heap.Header>("auxPtr")))
+            native.store64(body, 0, values.TAG_INTEGER | target)
+            local i: int64 = 0
+            while i < captures do
+                native.store64(
+                    body,
+                    native.index((native.word(i) + 1ULL) * 8ULL),
+                    slots.readValue(frame, regs, base + 1 + i)
+                )
+                i = i + 1
+            end
+            guestscope.initialized(ctx, header)
+            slots.writeValue(frame, regs, dst, values.TAG_OBJ | header)
+            local next = native.address(pc) + ops.INSTRUCTION_BYTES
+            local codeBytes = native.load64(
+                frame,
+                native.fieldOffset<frames.Frame>("instructionCount")
+            ) << ops.INSTRUCTION_SHIFT
+            if next >= native.load64(frame, native.fieldOffset<frames.Frame>("code")) + codeBytes then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+
+            return native.dispatch(native.pointer(next), regs, ints, floats, ctx, frame)
+        end
+        if captures ~= 0 then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        local handle = ops.closure(ctx, frame, pc, target)
+        if handle == 0ULL then
+            ops.fail(ctx, frame, pc, ops.RESOURCE)
+            return native.fail()
+        end
+        slots.writeValue(frame, regs, dst, handle)
+        -- Admission keeps an instruction that falls through off its function's
+        -- last (chunkadmission): the next one is there.
+        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
+
+        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+    elseif opcode == NEW_CELL then
+        local remaining = native.load64(ctx, context.REMAINING)
+        if native.load64(ctx, context.STATUS) ~= 0ULL
+            or native.load64(ctx, context.CANCELLED) ~= 0ULL
+            or remaining == 0ULL
+        then
+            -- guestops.charge records why.
+            if ops.charge(ctx, frame, pc) ~= 1ULL then
+                return native.fail()
+            end
+        elseif remaining ~= context.UNLIMITED then
+            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        end
+        local dst = program.readByte(pc, 1)
+        local src = program.readByte(pc, 2)
+        -- Admission keeps every register operand in the window (chunkadmission).
+        local header = guestscope.allocate(ctx, heap.KIND_CELL, 1ULL)
+        local body = native.load64(native.pointer(header), native.fieldOffset<heap.Header>("auxPtr"))
+        native.store64(native.pointer(body), 0, slots.readValue(frame, regs, src))
+        guestscope.initialized(ctx, header)
+        slots.writeValue(frame, regs, dst, values.TAG_OBJ | header)
+        -- Admission keeps an instruction that falls through off its function's
+        -- last (chunkadmission): the next one is there.
+        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
+
+        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+    elseif opcode == SET_CELL then
+        local cell = program.readByte(pc, 1)
+        local src = program.readByte(pc, 2)
+        -- Admission keeps every register operand in the window (chunkadmission).
+        local header = ops.cellHeader(slots.readValue(frame, regs, cell))
+        if header == 0ULL then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        guestscope.store(ctx, header, 0ULL, slots.readValue(frame, regs, src))
+        -- Admission keeps an instruction that falls through off its function's
+        -- last (chunkadmission): the next one is there.
+        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
+
+        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+    elseif opcode == GET_UPVAL then
+        local dst = program.readByte(pc, 1)
+        local index = program.readSigned32(pc, 4)
+        if native.word(dst) >= native.load64(frame, native.fieldOffset<frames.Frame>("valueCount")) or index < 0 then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        local closure = native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
+        if closure & values.TAG_MASK ~= values.TAG_OBJ then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        local header = native.pointer(closure & values.PAYLOAD)
+        local length = native.load64(header, native.fieldOffset<heap.Header>("auxLen"))
+        if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CLOSURE
+            or native.word(index) + 1ULL >= length
+        then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        local body = native.load64(header, native.fieldOffset<heap.Header>("auxPtr"))
+        slots.writeValue(
+            frame,
+            regs,
+            dst,
+            native.load64(native.pointer(body), native.index((native.word(index) + 1ULL) * 8ULL))
+        )
+        -- Admission keeps an instruction that falls through off its function's
+        -- last (chunkadmission): the next one is there.
+        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
+
+        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+    elseif opcode == NEW_TABLE then
+        local remaining = native.load64(ctx, context.REMAINING)
+        if native.load64(ctx, context.STATUS) ~= 0ULL
+            or native.load64(ctx, context.CANCELLED) ~= 0ULL
+            or remaining == 0ULL
+        then
+            -- guestops.charge records why.
+            if ops.charge(ctx, frame, pc) ~= 1ULL then
+                return native.fail()
+            end
+        elseif remaining ~= context.UNLIMITED then
+            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        end
+        local dst = program.readByte(pc, 1)
+        -- Admission keeps every register operand in the window (chunkadmission).
+        slots.writeValue(frame, regs, dst, values.TAG_OBJ | guestscope.newTable(ctx))
+        -- Admission keeps an instruction that falls through off its function's
+        -- last (chunkadmission): the next one is there.
+        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
+
+        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+    elseif opcode == GET_IDX then
+        local remaining = native.load64(ctx, context.REMAINING)
+        if native.load64(ctx, context.STATUS) ~= 0ULL
+            or native.load64(ctx, context.CANCELLED) ~= 0ULL
+            or remaining == 0ULL
+        then
+            -- guestops.charge records why.
+            if ops.charge(ctx, frame, pc) ~= 1ULL then
+                return native.fail()
+            end
+        elseif remaining ~= context.UNLIMITED then
+            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        end
+        local dst = program.readByte(pc, 1)
+        local object = program.readByte(pc, 2)
+        local key = program.readByte(pc, 3)
+        local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+        -- Admission keeps every register operand in the window (chunkadmission).
+        local header = tableHeader(slots.readValue(frame, regs, object))
+        if header == 0ULL
+            and corestorage.isstorage(slots.readValue(frame, regs, object))
+            and not structNamed(ctx, slots.readValue(frame, regs, object), slots.readValue(frame, regs, key))
+        then
+            -- Storage's element at a zero-based index.
+            local element = gueststorage.storageget(
+                ctx,
+                slots.readValue(frame, regs, object),
+                slots.readValue(frame, regs, key)
+            )
+            if element == values.TRUE then
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return native.fail()
+            end
+            slots.writeValue(frame, regs, dst, element)
+            local after = native.address(pc) + ops.INSTRUCTION_BYTES
+            local codeBytes = native.load64(
+                frame,
+                native.fieldOffset<frames.Frame>("instructionCount")
+            ) << ops.INSTRUCTION_SHIFT
+            if after >= native.load64(frame, native.fieldOffset<frames.Frame>("code")) + codeBytes then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+            return native.dispatch(native.pointer(after), regs, ints, floats, ctx, frame)
+        end
+        if header == 0ULL then
+            -- A thread's fields are its shared metatable's (`co:status()`), and a
+            -- userdata's its metatable's __index table.
+            header = guestmeta.objectIndex(ctx, slots.readValue(frame, regs, object))
+        end
+        local keyValue = slots.readValue(frame, regs, key)
+        -- A key no normalization changes (an object or an integer) is read from
+        -- the table directly; its metatable is reached only for a key it lacks.
+        local keyTag = keyValue & values.TAG_MASK
+        if header ~= 0ULL and (keyTag == values.TAG_OBJ or keyTag == values.TAG_INTEGER) then
+            -- An object key is looked for first where this instruction last
+            -- found one (guestscope.fieldSite): a record's field is where the
+            -- record's constructor put it.
+            local site = guestscope.fieldSite(ctx, pc)
+            local direct = values.NIL
+            if keyTag == values.TAG_OBJ and site ~= 0ULL then
+                direct = tables.listedAt(header, keyValue, native.word(native.load8(native.pointer(site), 0)))
+            end
+            if direct == values.NIL then
+                direct = tables.get(header, keyValue)
+                if direct ~= values.NIL and keyTag == values.TAG_OBJ and site ~= 0ULL then
+                    local position = tables.listedPosition(header, keyValue)
+                    if position ~= tables.LISTED_NONE then
+                        native.store8(native.pointer(site), 0, position)
+                    end
+                end
+            end
+            if direct ~= values.NIL or tables.meta(header) == values.NIL then
+                slots.writeValue(frame, regs, dst, direct)
+                local following = native.address(pc) + ops.INSTRUCTION_BYTES
+
+                return native.dispatch(native.pointer(following), regs, ints, floats, ctx, frame)
+            end
+        end
+        local value = values.NIL
+        if header == 0ULL then
+            -- A userdata whose __index is a function is read through it.
+            local indexed = slots.readValue(frame, regs, object)
+            local indexer = guestmeta.objectIndexer(ctx, indexed)
+            if indexer == 0ULL then
+                guesterrors.fault(ctx, guestscope.FAULT_INDEX, indexed, values.NIL)
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return native.fail()
+            end
+            guestmeta.pend(ctx, indexer, indexed & values.PAYLOAD)
+        else
+            value = guestmeta.tableGet(ctx, header, keyValue)
+        end
+        local callee = guestmeta.takeMeta(ctx)
+        if callee ~= 0ULL then
+            -- An __index function: called with the table and the key from the
+            -- top of the call window, its result landing in dst.
+            local top = native.index(count - 4ULL)
+            slots.writeValue(frame, regs, top, callee)
+            slots.writeValue(frame, regs, top + 1, guestmeta.metaSelf(ctx))
+            slots.writeValue(frame, regs, top + 2, keyValue)
+            if ops.metaCall(ctx, frame, pc, 2ULL, native.word(dst), 0ULL) ~= 1ULL then
+                return native.fail()
+            end
+            local s = native.pointer(ops.state(ctx))
+            local current = native.pointer(access.active(s))
+            local currentValues = native.pointer(access.values(s, current))
+            local currentIntegers = native.pointer(access.integers(s, current))
+            local currentFloats = native.pointer(access.floats(s, current))
+            local currentPC = native.pointer(access.pc(s, current))
+            access.refresh(s, current, ctx)
+            return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+        end
+        slots.writeValue(frame, regs, dst, value)
+        -- Admission keeps an instruction that falls through off its function's
+        -- last (chunkadmission): the next one is there.
+        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
+
+        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+    elseif opcode == SET_IDX then
+        local remaining = native.load64(ctx, context.REMAINING)
+        if native.load64(ctx, context.STATUS) ~= 0ULL
+            or native.load64(ctx, context.CANCELLED) ~= 0ULL
+            or remaining == 0ULL
+        then
+            -- guestops.charge records why.
+            if ops.charge(ctx, frame, pc) ~= 1ULL then
+                return native.fail()
+            end
+        elseif remaining ~= context.UNLIMITED then
+            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        end
+        local object = program.readByte(pc, 1)
+        local key = program.readByte(pc, 2)
+        local src = program.readByte(pc, 3)
+        local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+        -- Admission keeps every register operand in the window (chunkadmission).
+        local header = tableHeader(slots.readValue(frame, regs, object))
+        if header == 0ULL
+            and corestorage.isstorage(slots.readValue(frame, regs, object))
+            and not structNamed(ctx, slots.readValue(frame, regs, object), slots.readValue(frame, regs, key))
+        then
+            if gueststorage.storageset(
+                ctx,
+                slots.readValue(frame, regs, object),
+                slots.readValue(frame, regs, key),
+                slots.readValue(frame, regs, src)
+            ) ~= 0ULL then
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return native.fail()
+            end
+            local after = native.address(pc) + ops.INSTRUCTION_BYTES
+            local codeBytes = native.load64(
+                frame,
+                native.fieldOffset<frames.Frame>("instructionCount")
+            ) << ops.INSTRUCTION_SHIFT
+            if after >= native.load64(frame, native.fieldOffset<frames.Frame>("code")) + codeBytes then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+            return native.dispatch(native.pointer(after), regs, ints, floats, ctx, frame)
+        end
+        local status = guestmeta.META_PENDING
+        if header == 0ULL then
+            -- A struct's field written by name, through its declaration's
+            -- __newindex.
+            if not guestmeta.structset(ctx, slots.readValue(frame, regs, object)) then
+                guesterrors.fault(ctx, guestscope.FAULT_INDEX, slots.readValue(frame, regs, object), values.NIL)
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return native.fail()
+            end
+        else
+            status = guestmeta.tableSet(ctx, header, slots.readValue(frame, regs, key), slots.readValue(frame, regs, src))
+        end
+        if status == guestmeta.META_PENDING then
+            -- A __newindex function: called with the table, key and value from
+            -- the top of the call window; its result is dropped.
+            local top = native.index(count - 4ULL)
+            local keyValue = slots.readValue(frame, regs, key)
+            local item = slots.readValue(frame, regs, src)
+            slots.writeValue(frame, regs, top, guestmeta.takeMeta(ctx))
+            slots.writeValue(frame, regs, top + 1, guestmeta.metaSelf(ctx))
+            slots.writeValue(frame, regs, top + 2, keyValue)
+            slots.writeValue(frame, regs, top + 3, item)
+            if ops.metaCall(ctx, frame, pc, 3ULL, count - 1ULL, 0ULL) ~= 1ULL then
+                return native.fail()
+            end
+            local s = native.pointer(ops.state(ctx))
+            local current = native.pointer(access.active(s))
+            local currentValues = native.pointer(access.values(s, current))
+            local currentIntegers = native.pointer(access.integers(s, current))
+            local currentFloats = native.pointer(access.floats(s, current))
+            local currentPC = native.pointer(access.pc(s, current))
+            access.refresh(s, current, ctx)
+            return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+        end
+        if status == guestmeta.READONLY then
+            guesterrors.fault(ctx, guestscope.FAULT_READONLY, values.NIL, values.NIL)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            return native.fail()
+        end
+        if status == tables.BAD_KEY then
+            guesterrors.fault(ctx, guestscope.FAULT_KEY, slots.readValue(frame, regs, key), values.NIL)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            return native.fail()
+        end
+        if status ~= tables.OK then
+            ops.fail(ctx, frame, pc, ops.RESOURCE)
+            return native.fail()
+        end
+        -- Admission keeps an instruction that falls through off its function's
+        -- last (chunkadmission): the next one is there.
+        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
+
+        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+    elseif opcode == LEN then
+        local dst = program.readByte(pc, 1)
+        local src = program.readByte(pc, 2)
+        local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+        -- Admission keeps every register operand in the window (chunkadmission).
+        local value = slots.readValue(frame, regs, src)
+        local header = tableHeader(value)
+        local size: uint64 = 0ULL
+        if header ~= 0ULL then
+            -- A table whose metatable has __len answers what it returns.
+            local callee = guestmeta.binaryMeta(ctx, guestmeta.META_LEN, value, values.NIL)
+            if callee ~= 0ULL then
+                local top = native.index(count - 4ULL)
+                slots.writeValue(frame, regs, top, callee)
+                slots.writeValue(frame, regs, top + 1, value)
+                slots.writeValue(frame, regs, top + 2, value)
+                if ops.metaCall(ctx, frame, pc, 2ULL, native.word(dst), 0ULL) ~= 1ULL then
+                    return native.fail()
+                end
+                local s = native.pointer(ops.state(ctx))
+                local current = native.pointer(access.active(s))
+                local currentValues = native.pointer(access.values(s, current))
+                local currentIntegers = native.pointer(access.integers(s, current))
+                local currentFloats = native.pointer(access.floats(s, current))
+                local currentPC = native.pointer(access.pc(s, current))
+                access.refresh(s, current, ctx)
+                return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+            end
+            size = tables.length(header)
+        else
+            local text = strings.header(value)
+            if text == 0ULL then
+                guesterrors.fault(ctx, guestscope.FAULT_LENGTH, value, values.NIL)
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return native.fail()
+            end
+            size = strings.length(text)
+        end
+        slots.writeValue(frame, regs, dst, values.TAG_INTEGER | size)
+        -- Admission keeps an instruction that falls through off its function's
+        -- last (chunkadmission): the next one is there.
+        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
+
+        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+    elseif opcode == MATH_FLOOR then
+        local dst = program.readByte(pc, 1)
+        local src = program.readByte(pc, 2)
+        -- Admission keeps every register operand in the window (chunkadmission).
+        local value = slots.readValue(frame, regs, src)
+        local result = value
+        if value & 0xffff000000000000ULL ~= values.TAG_INTEGER and not wide.boxed(value) then
+            if value & values.QNAN == values.QNAN and value ~= values.QNAN then
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return native.fail()
+            end
+            result = floorBits(value)
+        end
+        slots.writeValue(frame, regs, dst, result)
+        -- Admission keeps an instruction that falls through off its function's
+        -- last (chunkadmission): the next one is there.
+        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
+
+        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+    elseif opcode == LIB_CALL then
+        local remaining = native.load64(ctx, context.REMAINING)
+        if native.load64(ctx, context.STATUS) ~= 0ULL
+            or native.load64(ctx, context.CANCELLED) ~= 0ULL
+            or remaining == 0ULL
+        then
+            -- guestops.charge records why.
+            if ops.charge(ctx, frame, pc) ~= 1ULL then
+                return native.fail()
+            end
+        elseif remaining ~= context.UNLIMITED then
+            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        end
+        local dst = program.readByte(pc, 1)
+        local base = program.readByte(pc, 2)
+        -- The argument count carries the method-form flag, for the call's errors.
+        local counted = native.word(program.readByte(pc, 3))
+        local count = counted & librarylayouts.COUNT_MASK
+        local libraryId = native.word(program.readSigned32(pc, 4))
+        local valueCount = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+        if native.word(dst) >= valueCount
+            or count < 1ULL
+            or count > librarylayouts.ARGUMENTS
+            or native.word(base) + count >= valueCount
+        then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        local a = slots.readValue(frame, regs, base + 1)
+        local b = values.NIL
+        local c = values.NIL
+        local d = values.NIL
+        if count >= 2ULL then
+            b = slots.readValue(frame, regs, base + 2)
+        end
+        if count >= 3ULL then
+            c = slots.readValue(frame, regs, base + 3)
+        end
+        if count >= 4ULL then
+            d = slots.readValue(frame, regs, base + 4)
+        end
+        -- Calls with a single metamethod result leave its answer in dst.
+        local which: uint64 = 0ULL
+        local word = libraryId
+        if word == librarycalls.CONCAT2 then
+            which = guestmeta.META_CONCAT
+        elseif word == librarycalls.DIVIDE then
+            which = guestmeta.META_DIV
+        elseif word == librarycalls.FLOOR_DIVIDE then
+            which = guestmeta.META_IDIV
+        elseif word == librarycalls.POW then
+            which = guestmeta.META_POW
+        elseif word == librarycalls.TOSTRING then
+            which = guestmeta.META_TOSTRING
+        elseif word == librarycalls.UNM then
+            which = guestmeta.META_UNM
+        elseif word == tablelibrary.TABLE_CONTAINS then
+            if tableHeader(a) == 0ULL then
+                error("bad argument #1 to 'contains' (table expected)")
+            end
+            which = guestmeta.META_CONTAINS
+        end
+        if which ~= 0ULL then
+            local second = b
+            if word == librarycalls.TOSTRING or word == librarycalls.UNM then
+                second = a
+            end
+            local other = second
+            if word == tablelibrary.TABLE_CONTAINS then
+                other = values.NIL
+            end
+            local callee = guestmeta.binaryMeta(ctx, which, a, other)
+            if callee ~= 0ULL then
+                local top = native.index(valueCount - 4ULL)
+                slots.writeValue(frame, regs, top, callee)
+                slots.writeValue(frame, regs, top + 1, a)
+                slots.writeValue(frame, regs, top + 2, second)
+                if ops.metaCall(ctx, frame, pc, 2ULL, native.word(dst), 0ULL) ~= 1ULL then
+                    return native.fail()
+                end
+                local s = native.pointer(ops.state(ctx))
+                local current = native.pointer(access.active(s))
+                local currentValues = native.pointer(access.values(s, current))
+                local currentIntegers = native.pointer(access.integers(s, current))
+                local currentFloats = native.pointer(access.floats(s, current))
+                local currentPC = native.pointer(access.pc(s, current))
+                access.refresh(s, current, ctx)
+                return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+            end
+        end
+        -- error(value [, level]) fails the entry here, so the failure records
+        -- the pc the message's position names.
+        if libraryId == librarycalls.RERAISE then
+            guestscope.raise(ctx, landing.takepending(ctx, native.address(frame)), 0ULL)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            return native.fail()
+        end
+        if libraryId == librarycalls.ARGUMENT_ERROR then
+            if count ~= 4ULL or catalog.diagnostics(native.loadPointer(ctx, context.CATALOG)) == 0ULL then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+            local bad, expected, value = 0ULL, 0ULL, a
+            if not wide.isInteger(a) then
+                bad, expected = 1ULL, librarytexts.TEXT_NUMBER
+            elseif wide.bitsOf(a) == 0ULL or wide.bitsOf(a) > MAX_ARGUMENT_POSITION then
+                bad = 1ULL
+            elseif strings.header(b) == 0ULL then
+                bad, expected, value = 2ULL, librarytexts.TEXT_STRING, b
+            elseif strings.header(c) == 0ULL then
+                bad, expected, value = 3ULL, librarytexts.TEXT_STRING, c
+            elseif not wide.isInteger(d) then
+                bad, expected, value = 4ULL, librarytexts.TEXT_NUMBER, d
+            elseif wide.bitsOf(d) > MAX_ARGUMENT_LEVEL then
+                bad, value = 4ULL, d
+            end
+            if bad ~= 0ULL then
+                -- This precedes librarySite. The explicit guest raise/fail names
+                -- this chunk PC without borrowing a previous library's context.
+                guestscope.raise(ctx, texts.checkedArgument(ctx, bad, expected, librarytexts.TEXT_VALUE_RANGE, value), 1ULL)
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return native.fail()
+            end
+            texts.argumenterror(ctx, wide.bitsOf(a), b, c, wide.bitsOf(d))
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            return native.fail()
+        end
+        if libraryId == librarycalls.ERROR then
+            local level: uint64 = 1ULL
+            if count >= 2ULL then
+                level = guestlib.errorLevel(b)
+            end
+            guestscope.raise(ctx, a, level)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            return native.fail()
+        end
+        -- rawequal(a, b): equality without __eq.
+        if libraryId == librarycalls.RAWEQUAL then
+            if guestarith.equal(a, b) == 1ULL then
+                slots.writeValue(frame, regs, dst, values.TRUE)
+            else
+                slots.writeValue(frame, regs, dst, values.FALSE)
+            end
+            local after = native.address(pc) + ops.INSTRUCTION_BYTES
+            local codeBytes = native.load64(
+                frame,
+                native.fieldOffset<frames.Frame>("instructionCount")
+            ) << ops.INSTRUCTION_SHIFT
+            if after >= native.load64(frame, native.fieldOffset<frames.Frame>("code")) + codeBytes then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+            return native.dispatch(native.pointer(after), regs, ints, floats, ctx, frame)
+        end
+        -- assert(v [, message]): v when it holds; else the message, or
+        -- "assertion failed!" for none, raised as Lua 5.5's error raises it: a
+        -- string after the position of the line that called assert.
+        if libraryId == librarycalls.ASSERT then
+            if a == values.NIL or a == values.FALSE then
+                local message = b
+                if count < 2ULL then
+                    message = texts.textvalue(ctx, librarytexts.TEXT_ASSERTION)
+                end
+                guestscope.raise(ctx, message, 1ULL)
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return native.fail()
+            end
+            slots.writeValue(frame, regs, dst, a)
+            local after = native.address(pc) + ops.INSTRUCTION_BYTES
+            local codeBytes = native.load64(
+                frame,
+                native.fieldOffset<frames.Frame>("instructionCount")
+            ) << ops.INSTRUCTION_SHIFT
+            if after >= native.load64(frame, native.fieldOffset<frames.Frame>("code")) + codeBytes then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+            return native.dispatch(native.pointer(after), regs, ints, floats, ctx, frame)
+        end
+        guestscope.librarySite(ctx, frame, pc, count, counted >> librarylayouts.METHOD_SHIFT)
+        if (counted >> librarylayouts.FORWARD_SHIFT) & 1ULL == 1ULL then
+            guesterrors.callerSite(ctx, frame)
+        end
+        -- The coroutine library. Resume and yield switch threads: the context
+        -- then runs the other thread, from its active frame.
+        if libraryId >= librarycalls.COROUTINES_FIRST and libraryId <= librarycalls.COROUTINES_LAST
+            or libraryId == librarycalls.TASKS
+            or libraryId == snapshotlibrary.SNAPSHOT_STEP_THREAD
+        then
+            guestscope.nameLibrary(ctx, librarycalls.libraryname(libraryId))
+            local switched = true
+            if libraryId == librarycalls.COROUTINE_CLOSE and threads.istask(a) and tasks.closer(ctx) ~= 0ULL then
+                -- Closing a task asks its scheduler: cancellation requested, its
+                -- cleanups waited for, Lua's results.
+                guestscope.libraryReturned(ctx)
+                local top = native.index(valueCount - 4ULL)
+                slots.writeValue(frame, regs, top, tasks.closer(ctx))
+                slots.writeValue(frame, regs, top + 1, a)
+                if ops.metaCall(ctx, frame, pc, 1ULL, native.word(dst), 0ULL) ~= 1ULL then
+                    return native.fail()
+                end
+            elseif libraryId == snapshotlibrary.SNAPSHOT_STEP_THREAD then
+                local answer = threads.step(ctx, frame, pc, a, b, native.word(dst))
+                if answer == threads.RAISED then
+                    ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                    return native.fail()
+                elseif answer == threads.BROKEN then
+                    ops.fail(ctx, frame, pc, ops.INVALID)
+                    return native.fail()
+                end
+                switched = answer == threads.SWITCHED
+            elseif libraryId == librarycalls.TASKS then
+                -- The scheduler's primitives: running and parking switch threads.
+                local op = wide.bitsOf(a)
+                local answer = tasks.switching(ctx, frame, pc, op, b, c, native.word(dst))
+                if answer == threads.RAISED then
+                    ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                    return native.fail()
+                elseif answer == threads.BROKEN then
+                    ops.fail(ctx, frame, pc, ops.INVALID)
+                    return native.fail()
+                elseif answer == threads.REFUSED then
+                    slots.writeValue(frame, regs, dst, tasks.answer(ctx, op, b, c))
+                    switched = false
+                end
+            elseif libraryId == librarycalls.COROUTINE_CLOSE then
+                -- Closing a suspended thread with cleanups runs it to unwind.
+                local answer = threads.close(ctx, frame, pc, a, native.word(dst))
+                if answer == threads.UNWIND then
+                    ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                    return native.fail()
+                elseif answer == threads.BROKEN then
+                    ops.fail(ctx, frame, pc, ops.INVALID)
+                    return native.fail()
+                end
+                switched = answer == threads.SWITCHED
+            elseif libraryId ~= librarycalls.COROUTINE_RESUME and libraryId ~= librarycalls.COROUTINE_YIELD then
+                slots.writeValue(frame, regs, dst, threads.call(ctx, libraryId, a, b))
+                switched = false
+            elseif libraryId == librarycalls.COROUTINE_RESUME then
+                local answer = threads.resume(ctx, frame, pc, a, b, threads.MODE_PACK, native.word(dst) | (1ULL << 32ULL))
+                if answer == threads.RAISED then
+                    ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                    return native.fail()
+                elseif answer == threads.BROKEN then
+                    ops.fail(ctx, frame, pc, ops.INVALID)
+                    return native.fail()
+                end
+                switched = answer == threads.SWITCHED
+            elseif threads.yield(ctx, frame, pc, native.word(dst), a) ~= 1ULL then
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return native.fail()
+            end
+            guestscope.libraryReturned(ctx)
+            if switched then
+                local s = native.pointer(ops.state(ctx))
+                local current = native.pointer(access.active(s))
+                local currentValues = native.pointer(access.values(s, current))
+                local currentIntegers = native.pointer(access.integers(s, current))
+                local currentFloats = native.pointer(access.floats(s, current))
+                local currentPC = native.pointer(access.pc(s, current))
+                access.refresh(s, current, ctx)
+                return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+            end
+            -- Otherwise dst has the answer: a refused resume's false and reason.
+            local after = native.address(pc) + ops.INSTRUCTION_BYTES
+            local codeBytes = native.load64(
+                frame,
+                native.fieldOffset<frames.Frame>("instructionCount")
+            ) << ops.INSTRUCTION_SHIFT
+            if after >= native.load64(frame, native.fieldOffset<frames.Frame>("code")) + codeBytes then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+            return native.dispatch(native.pointer(after), regs, ints, floats, ctx, frame)
+        end
+        -- `require` of a computed name: the module the image holds by it, as a
+        -- static require of it answers or starts it. A loaded chunk's entry
+        -- (`load`) starts as a module does, by its id.
+        if libraryId == librarycalls.MODULE_REQUIRE or libraryId == loadlibrary.MODULE_START then
+            local target: uint64 = 0ULL
+            if libraryId == loadlibrary.MODULE_START then
+                if not wide.isInteger(a) or not loader.installed(ctx, wide.bitsOf(a)) then
+                    ops.fail(ctx, frame, pc, ops.INVALID)
+                    return native.fail()
+                end
+                target = wide.bitsOf(a)
+            else
+                guestscope.nameLibrary(ctx, librarytexts.NAME_REQUIRE)
+                if strings.header(a) == 0ULL then
+                    texts.argumentError(ctx, 1ULL, librarytexts.TEXT_STRING, 0ULL, a)
+                end
+                local found = modules.named(ctx, a)
+                if found == 0ULL then
+                    texts.moduleNotFound(ctx, a)
+                end
+                target = found - 1ULL
+            end
+            local loaded = modules.cached(ctx, target)
+            guestscope.libraryReturned(ctx)
+            if loaded == 0ULL then
+                ops.checkpoint(ctx, frame, pc)
+                if modules.begin(ctx, frame, pc, target, native.word(dst)) ~= 1ULL then
+                    if texts.overflow(ctx) == 1ULL then
+                        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                    else
+                        ops.failure(ctx, ops.INVALID)
+                    end
+                    return native.fail()
+                end
+                local s = native.pointer(ops.state(ctx))
+                local current = native.pointer(access.active(s))
+                local currentValues = native.pointer(access.values(s, current))
+                local currentIntegers = native.pointer(access.integers(s, current))
+                local currentFloats = native.pointer(access.floats(s, current))
+                local currentPC = native.pointer(access.pc(s, current))
+                access.refresh(s, current, ctx)
+                return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+            end
+            slots.writeValue(frame, regs, dst, loaded)
+            local after = native.address(pc) + ops.INSTRUCTION_BYTES
+            local codeBytes = native.load64(
+                frame,
+                native.fieldOffset<frames.Frame>("instructionCount")
+            ) << ops.INSTRUCTION_SHIFT
+            if after >= native.load64(frame, native.fieldOffset<frames.Frame>("code")) + codeBytes then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+            return native.dispatch(native.pointer(after), regs, ints, floats, ctx, frame)
+        end
+        if libraryId == librarycalls.HOST_FILES
+            and wide.isInteger(a)
+            and wide.bitsOf(a) == librarylayouts.PROCESS_CLOSE
+        then
+            -- os.exit(code, true): every marked table's finalizer runs first,
+            -- the call running again as each returns (guestfinalizers.close).
+            local closed = finalizers.close(ctx, frame, pc)
+            if closed == finalizers.FAILED then
+                return native.fail()
+            elseif closed ~= finalizers.NONE then
+                guestscope.libraryReturned(ctx)
+                local s = native.pointer(ops.state(ctx))
+                local current = native.pointer(access.active(s))
+                local currentValues = native.pointer(access.values(s, current))
+                local currentIntegers = native.pointer(access.integers(s, current))
+                local currentFloats = native.pointer(access.floats(s, current))
+                local currentPC = native.pointer(access.pc(s, current))
+                access.refresh(s, current, ctx)
+                return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+            end
+            slots.writeValue(frame, regs, dst, values.NIL)
+        elseif libraryId == librarycalls.HOST_FILES then
+            slots.writeValue(frame, regs, dst, guestio.files(ctx, a, b, c, d))
+        elseif libraryId == librarycalls.OS_MONOTONIC then
+            slots.writeValue(frame, regs, dst, guestio.monotonic())
+        elseif libraryId == librarycalls.COLLECTGARBAGE then
+            -- Its finalizers run before it answers, the call running again as
+            -- each returns (guestgc.call).
+            local answer = guestgc.call(ctx, frame, pc, a, b, c)
+            if answer == guestgc.PENDING then
+                local started = finalizers.step(ctx, frame, pc)
+                if started == finalizers.FAILED then
+                    return native.fail()
+                elseif started ~= finalizers.NONE then
+                    guestscope.libraryReturned(ctx)
+                    local s = native.pointer(ops.state(ctx))
+                    local current = native.pointer(access.active(s))
+                    local currentValues = native.pointer(access.values(s, current))
+                    local currentIntegers = native.pointer(access.integers(s, current))
+                    local currentFloats = native.pointer(access.floats(s, current))
+                    local currentPC = native.pointer(access.pc(s, current))
+                    access.refresh(s, current, ctx)
+                    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+                end
+                answer = guestgc.kept(ctx)
+            end
+            slots.writeValue(frame, regs, dst, answer)
+        elseif libraryId == librarycalls.HOST_RANDOM_BYTES then
+            slots.writeValue(frame, regs, dst, guestio.securebytes(ctx, a))
+        elseif libraryId == librarycalls.HOST_SYSTEM_TEXT then
+            slots.writeValue(frame, regs, dst, guestio.systemtext(ctx, a))
+        elseif libraryId == librarycalls.HOST_SYSTEM_INTEGER then
+            slots.writeValue(frame, regs, dst, guestio.systeminteger(ctx, a))
+        elseif libraryId == librarycalls.STRING_METATABLE then
+            slots.writeValue(frame, regs, dst, guestmeta.stringmeta(ctx, a))
+        elseif libraryId == librarycalls.HOST_ARGUMENTS then
+            slots.writeValue(frame, regs, dst, guestio.arguments(ctx))
+        elseif libraryId >= librarycalls.WIDTHS_FIRST and libraryId <= librarycalls.WIDTHS_LAST then
+            slots.writeValue(frame, regs, dst, numbers.widthcall(ctx, libraryId, a))
+        elseif libraryId >= librarycalls.SCALAR_FIRST and libraryId <= librarycalls.SCALAR_LAST then
+            slots.writeValue(frame, regs, dst, numbers.scalarcall(ctx, libraryId, a, b))
+        elseif libraryId == librarycalls.SAR
+            or libraryId >= bitlibrary.BITS_FIRST and libraryId <= bitlibrary.BITS_LAST
+        then
+            slots.writeValue(frame, regs, dst, numbers.bitcall(ctx, libraryId, a, b))
+        elseif libraryId == librarycalls.FOR_LIMIT then
+            slots.writeValue(frame, regs, dst, numbers.forlimit(ctx, a))
+        elseif libraryId == librarycalls.TONUMBER_BASE then
+            slots.writeValue(frame, regs, dst, numbers.tonumberbase(ctx, a, b))
+        elseif libraryId == storagelibrary.STORAGE_ALLOCBYTES then
+            slots.writeValue(frame, regs, dst, gueststorage.allocate(ctx, values.TAG_INTEGER | corestorage.UINT8, a))
+        elseif libraryId == storagelibrary.STORAGE_ALIGNED then
+            slots.writeValue(frame, regs, dst, gueststorage.aligned(ctx, a, b, c))
+        elseif libraryId == storagelibrary.STORAGE_ALLOCATE then
+            slots.writeValue(frame, regs, dst, gueststorage.allocate(ctx, a, b))
+        elseif libraryId == storagelibrary.STORAGE_STORE_POINTER then
+            slots.writeValue(frame, regs, dst, gueststorage.storePointer(ctx, a, b))
+        elseif libraryId == storagelibrary.STORAGE_LOAD then
+            slots.writeValue(frame, regs, dst, gueststorage.loadat(ctx, a, b, c))
+        elseif libraryId == storagelibrary.STORAGE_STORE then
+            slots.writeValue(frame, regs, dst, gueststorage.storeat(ctx, a, b, c, d))
+        elseif libraryId == storagelibrary.STRUCT_NEW then
+            slots.writeValue(frame, regs, dst, gueststorage.newstruct(ctx, a, b, c))
+        elseif libraryId == storagelibrary.STRUCT_TYPED then
+            slots.writeValue(frame, regs, dst, gueststorage.typed(ctx, a, b))
+        elseif libraryId == storagelibrary.STRUCT_IS then
+            slots.writeValue(frame, regs, dst, gueststorage.istype(ctx, a, b))
+        elseif libraryId == storagelibrary.STRUCT_DECLARE then
+            slots.writeValue(frame, regs, dst, gueststorage.declarestruct(ctx, a, b))
+        elseif libraryId == librarycalls.TABLE_NEWARRAY then
+            slots.writeValue(
+                frame,
+                regs,
+                dst,
+                values.TAG_OBJ | guestscope.newpacked(ctx, a & values.PAYLOAD, b & values.PAYLOAD)
+            )
+        elseif libraryId == librarycalls.TABLE_PACKEDKIND then
+            local packed: uint64 = 0ULL
+            if tableHeader(a) ~= 0ULL then
+                packed = tables.packedkind(tableHeader(a))
+            end
+            slots.writeValue(frame, regs, dst, values.TAG_INTEGER | packed)
+        elseif libraryId == librarycalls.USERDATA_NEW then
+            if guestmeta.tableof(a) == 0ULL then
+                error("hostcalls.userdata: a metatable was expected")
+            end
+            slots.writeValue(frame, regs, dst, coreuserdata.create(ctx, a, b))
+        elseif libraryId == librarycalls.USERDATA_VALUE then
+            slots.writeValue(frame, regs, dst, coreuserdata.carried(a))
+        elseif libraryId == librarycalls.CLEANUP_SET then
+            slots.writeValue(frame, regs, dst, basics.cleanupset(ctx, a, b))
+        elseif libraryId == librarycalls.CLEANUP_GET then
+            slots.writeValue(frame, regs, dst, basics.cleanupget(ctx, a))
+        elseif libraryId == librarycalls.PROTECTED_COUNT then
+            slots.writeValue(frame, regs, dst, basics.protectedcount(ctx, a, b))
+        elseif libraryId >= librarycalls.VIEWS_FIRST and libraryId <= librarycalls.VIEWS_LAST then
+            slots.writeValue(frame, regs, dst, gueststorage.storagecall(ctx, libraryId, count, a, b, c, d))
+        elseif libraryId == librarycalls.NEXT or libraryId == librarycalls.NEXT_ALL then
+            guestscope.nameLibrary(ctx, librarytexts.NAME_NEXT)
+            local after = values.NIL
+            if count >= 2ULL then
+                after = b
+            end
+            slots.writeValue(frame, regs, dst, basics.rawnext(ctx, a, after, libraryId == librarycalls.NEXT_ALL))
+        elseif libraryId == tablelibrary.TABLE_CONTAINS then
+            local answer = values.FALSE
+            if guestmeta.rawGet(ctx, a, b) == values.TRUE then
+                answer = values.TRUE
+            end
+            slots.writeValue(frame, regs, dst, answer)
+        elseif libraryId == librarycalls.MODULE_NAMES then
+            -- A loaded chunk requires by name among the program's modules.
+            if not loader.installed(ctx, native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))) then
+                modules.register(ctx, a)
+            end
+            slots.writeValue(frame, regs, dst, values.NIL)
+        elseif libraryId == librarycalls.MODULE_PUBLISH then
+            modules.store(ctx, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")), a)
+            slots.writeValue(frame, regs, dst, a)
+        else
+            -- The table library over a table with a metatable runs in replay
+            -- (guestreplay.replaybegin): a function __index, __newindex or __len
+            -- it reaches is called here, and the call runs again once it answers.
+            local replay = guestreplay.REPLAY_NONE
+            if guesttables.replays(libraryId) then
+                replay = guestreplay.replaybegin(
+                    ctx,
+                    frame,
+                    slots.readValue(frame, regs, dst),
+                    guesttables.reachesmeta(libraryId, a, b)
+                )
+            end
+            -- Run again, its arguments are its entry's: the metamethod's staging
+            -- overwrote the frame's.
+            if replay == guestreplay.REPLAY_START then
+                guestreplay.replaykeep(ctx, a, b, c, d)
+                guestreplay.replaysave(ctx, guesttables.stepstate(ctx, libraryId, a))
+                guesttables.copystate(ctx, libraryId, a, guestreplay.replaysaved(ctx))
+            elseif replay == guestreplay.REPLAY_AGAIN then
+                a = guestreplay.replayarg(ctx, 0ULL)
+                b = guestreplay.replayarg(ctx, 1ULL)
+                c = guestreplay.replayarg(ctx, 2ULL)
+                d = guestreplay.replayarg(ctx, 3ULL)
+                guesttables.copystate(ctx, libraryId, guestreplay.replaysaved(ctx), a)
+            end
+            local result = guestlib.call(ctx, libraryId, count, a, b, c, d)
+            guestscope.libraryReturned(ctx)
+            local kind: uint64 = 0ULL
+            if replay ~= guestreplay.REPLAY_NONE then
+                kind = guestreplay.replayend(ctx)
+            end
+            if kind ~= 0ULL then
+                local top = native.index(valueCount - 4ULL)
+                slots.writeValue(frame, regs, top, guestmeta.takeMeta(ctx))
+                slots.writeValue(frame, regs, top + 1, guestmeta.metaSelf(ctx))
+                slots.writeValue(frame, regs, top + 2, guestreplay.replaykey(ctx))
+                local nargs: uint64 = 2ULL
+                if kind == guestreplay.ACCESS_SET then
+                    slots.writeValue(frame, regs, top + 3, guestreplay.replayvalue(ctx))
+                    nargs = 3ULL
+                end
+                local child = ops.libraryCall(ctx, frame, pc, nargs, native.word(dst))
+                if child == 0ULL then
+                    return native.fail()
+                end
+                guestreplay.replaywait(ctx, child)
+                local s = native.pointer(ops.state(ctx))
+                local current = native.pointer(access.active(s))
+                local currentValues = native.pointer(access.values(s, current))
+                local currentIntegers = native.pointer(access.integers(s, current))
+                local currentFloats = native.pointer(access.floats(s, current))
+                local currentPC = native.pointer(access.pc(s, current))
+                access.refresh(s, current, ctx)
+                return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+            end
+            slots.writeValue(frame, regs, dst, result)
+        end
+        guestscope.libraryReturned(ctx)
+        -- Admission keeps an instruction that falls through off its function's
+        -- last (chunkadmission): the next one is there.
+        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
+
+        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+    elseif opcode == CALL_K then
+        local remaining = native.load64(ctx, context.REMAINING)
+        if native.load64(ctx, context.STATUS) ~= 0ULL
+            or native.load64(ctx, context.CANCELLED) ~= 0ULL
+            or remaining == 0ULL
+        then
+            -- guestops.charge records why.
+            if ops.charge(ctx, frame, pc) ~= 1ULL then
+                return native.fail()
+            end
+        elseif remaining ~= context.UNLIMITED then
+            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        end
+        local calleeSlot = program.readByte(pc, 1)
+        local base, nargs = program.readByte(pc, 2), program.readByte(pc, 3)
+        local wanted = program.readByte(pc, 4)
+        local hint = program.readWord(pc, 8)
+        if calleeSlot ~= base then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        if native.word(calleeSlot) >= native.load64(frame, native.fieldOffset<frames.Frame>("valueCount")) then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        if nargs > 63 then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        -- Wanting none is wanting every result as one pack.
+        if native.word(wanted) > frames.MAX_RESULTS then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        local callee = slots.readValue(frame, regs, calleeSlot)
+        -- A wrapped coroutine's closure resumes its thread with the arguments,
+        -- whose values land where this call's results would.
+        local wrapped = threads.wrapped(callee)
+        if wrapped ~= 0ULL then
+            local first = native.index(native.word(base) + 1ULL)
+            local args = guestscope.packValues(ctx, native.offset(regs, first * 8), native.word(nargs), 0ULL)
+            -- The frame roots the pack until the thread has it.
+            slots.writeValue(frame, regs, first, args)
+            local answer = threads.resume(
+                ctx,
+                frame,
+                pc,
+                wrapped,
+                args,
+                threads.MODE_CALL,
+                (native.word(base) + 1ULL) | (native.word(wanted) << 32ULL)
+            )
+            if answer == threads.RAISED then
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return native.fail()
+            elseif answer ~= threads.SWITCHED then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+            local resumed = native.pointer(ops.state(ctx))
+            local active = native.pointer(access.active(resumed))
+            local activeValues = native.pointer(access.values(resumed, active))
+            local activeIntegers = native.pointer(access.integers(resumed, active))
+            local activeFloats = native.pointer(access.floats(resumed, active))
+            local activePC = native.pointer(access.pc(resumed, active))
+            access.refresh(resumed, active, ctx)
+            return native.dispatch(activePC, activeValues, activeIntegers, activeFloats, ctx, active)
+        end
+        if ops.uncallable(ctx, callee) == 1ULL then
+            -- A table with __call is called through it, the table first.
+            if ops.callTable(
+                ctx,
+                frame,
+                pc,
+                native.word(base),
+                native.word(nargs),
+                native.word(wanted),
+                0ULL
+            ) ~= ops.CALL_STARTED then
+                return native.fail()
+            end
+            local s = native.pointer(ops.state(ctx))
+            local current = native.pointer(access.active(s))
+            local currentValues = native.pointer(access.values(s, current))
+            local currentIntegers = native.pointer(access.integers(s, current))
+            local currentFloats = native.pointer(access.floats(s, current))
+            local currentPC = native.pointer(access.pc(s, current))
+            access.refresh(s, current, ctx)
+            return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+        end
+        local s = native.pointer(ops.state(ctx))
+        local resumePC = ops.resume(ctx, frame, pc)
+        ops.checkpoint(ctx, frame, pc)
+        local child = ops.prepare(
+            ctx,
+            frame,
+            pc,
+            callee,
+            native.word(base),
+            native.word(nargs) | native.chooseWord(wanted == 0, 1ULL, native.word(wanted)) << 32ULL,
+            hint
+        )
+        if child == 0ULL then
+            if ops.prepareRefused(ctx, frame, pc, native.word(base), native.word(wanted), 0ULL) ~= ops.CALL_FAILED then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+            end
+            return native.fail()
+        end
+        if wanted > 1 and frames.wantResults(s, native.pointer(child), native.word(wanted)) ~= 1ULL then
+            ops.failure(ctx, ops.INVALID)
+            return native.fail()
+        end
+        if wanted == 0 and frames.packResults(s, native.pointer(child)) ~= 1ULL then
+            ops.failure(ctx, ops.INVALID)
+            return native.fail()
+        end
+        if ops.packVarargs(ctx, frame, pc, native.pointer(child), native.word(base), native.word(nargs)) ~= 1ULL then
+            ops.failure(ctx, ops.INVALID)
+            return native.fail()
+        end
+        local published = frames.publish(s, frame, native.pointer(child), resumePC)
+        if published ~= 1ULL then
+            -- A prepared child is retained on failure. The closed entry always
+            -- calls complete, which aborts preparation before deepest-first unwind.
+            ops.failure(ctx, ops.INVALID)
+            return native.fail()
+        end
+        -- The frame now active, read as frameaccess reads it.
+        local current = native.loadPointer(s, native.fieldOffset<frames.State>("active"))
+        local currentValues = native.loadPointer(current, native.fieldOffset<frames.Frame>("values"))
+        local currentIntegers = native.loadPointer(current, native.fieldOffset<frames.Frame>("integers"))
+        local currentFloats = native.loadPointer(current, native.fieldOffset<frames.Frame>("floats"))
+        local currentCode = native.load64(current, native.fieldOffset<frames.Frame>("code"))
+        local resumeIndex = native.load64(current, native.fieldOffset<frames.Frame>("resumePC"))
+        local currentPC = native.pointer(currentCode + (resumeIndex << ops.INSTRUCTION_SHIFT))
+        native.store64(ctx, context.CODE_START, currentCode)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    elseif opcode == RET_N then
+        -- The root run again while the exit runs every marked table's finalizer
+        -- (guestfinalizers.close): it ends with the result it first returned.
+        if ops.root(ctx, frame) == 1ULL and finalizers.closing(ctx) then
+            local closed = finalizers.close(ctx, frame, pc)
+            if closed == finalizers.FAILED then
+                return native.fail()
+            elseif closed ~= finalizers.NONE then
+                local s = native.pointer(ops.state(ctx))
+                local current = native.pointer(access.active(s))
+                local currentValues = native.pointer(access.values(s, current))
+                local currentIntegers = native.pointer(access.integers(s, current))
+                local currentFloats = native.pointer(access.floats(s, current))
+                local currentPC = native.pointer(access.pc(s, current))
+                access.refresh(s, current, ctx)
+                return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+            end
+            if ops.finish(ctx, frame, finalizers.kept(ctx)) ~= 1ULL then
+                ops.failure(ctx, ops.INVALID)
+            end
+            return native.fail()
+        end
+        local src = program.readByte(pc, 1)
+        local count = program.readByte(pc, 2)
+        if native.word(count) > frames.MAX_RESULTS
+            or native.word(src) + native.word(count) > native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+        then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        local value = values.NIL
+        if count > 0 then
+            value = slots.readValue(frame, regs, src)
+        end
+        if ops.result(ctx, frame, pc, value) ~= 1ULL then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        local s = native.pointer(ops.state(ctx))
+        ops.checkpoint(ctx, frame, pc)
+        -- A coroutine's body returns to whoever resumed it, its values in a pack.
+        if native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) == frames.THREAD_DESTINATION then
+            local results = guestscope.packValues(
+                ctx,
+                native.offset(regs, native.index(native.word(src) * 8ULL)),
+                native.word(count),
+                0ULL
+            )
+            if threads.finish(ctx, frame, results) ~= 1ULL then
+                ops.failure(ctx, ops.INVALID)
+                return native.fail()
+            end
+            local resumer = native.pointer(ops.state(ctx))
+            local current = native.pointer(access.active(resumer))
+            local currentValues = native.pointer(access.values(resumer, current))
+            local currentIntegers = native.pointer(access.integers(resumer, current))
+            local currentFloats = native.pointer(access.floats(resumer, current))
+            local currentPC = native.pointer(access.pc(resumer, current))
+            access.refresh(resumer, current, ctx)
+            return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+        end
+        -- The __tostring an error's report waits on: its answer ends the entry.
+        if native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) == frames.REPORT_DESTINATION then
+            uncaught.answered(ctx, value)
+            return native.fail()
+        end
+        -- xpcall's message handler, run on the failing stack: its answer is
+        -- what the protected call answers, once the stack unwinds to it.
+        if native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) == frames.HANDLER_DESTINATION then
+            local handledPC = landing.handled(ctx, value, true)
+            if handledPC == 0ULL then
+                ops.failure(ctx, ops.INVALID)
+                return native.fail()
+            end
+            local unwound = native.pointer(ops.state(ctx))
+            local caller = native.pointer(access.active(unwound))
+            return native.dispatch(
+                native.pointer(handledPC),
+                native.pointer(access.values(unwound, caller)),
+                native.pointer(access.integers(unwound, caller)),
+                native.pointer(access.floats(unwound, caller)),
+                ctx,
+                caller
+            )
+        end
+        if ops.root(ctx, frame) == 1ULL then
+            if value & values.TAG_MASK == values.TAG_OBJ then
+                ops.fail(ctx, frame, pc, ops.RESOURCE)
+                return native.fail()
+            end
+            -- The program's end: every marked table's finalizer runs first, as
+            -- at Lua's lua_close, the result kept meanwhile.
+            local closed = finalizers.ending(ctx, frame, pc, value)
+            if closed == finalizers.FAILED then
+                return native.fail()
+            elseif closed ~= finalizers.NONE then
+                local current = native.pointer(access.active(s))
+                local currentValues = native.pointer(access.values(s, current))
+                local currentIntegers = native.pointer(access.integers(s, current))
+                local currentFloats = native.pointer(access.floats(s, current))
+                local currentPC = native.pointer(access.pc(s, current))
+                access.refresh(s, current, ctx)
+                return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+            end
+            if ops.finish(ctx, frame, value) ~= 1ULL then
+                ops.failure(ctx, ops.INVALID)
+                return native.fail()
+            end
+            return native.fail()
+        end
+        local returned: uint64 = 0ULL
+        if native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) == frames.MODULE_DESTINATION then
+            modules.store(ctx, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")), value)
+        end
+        -- A metamethod a library call waits on: that call runs again next.
+        if native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) == frames.LIBRARY_DESTINATION then
+            guestreplay.answered(ctx, native.address(frame))
+        end
+        if native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) == frames.PROTECTED_PACK_DESTINATION then
+            local packed = guestscope.protectedvalues(
+                ctx,
+                native.offset(regs, native.index(native.word(src) * 8ULL)),
+                native.word(count),
+                0ULL
+            )
+            returned = frames.returnScalar(s, frame, packed)
+        elseif native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) == frames.PACK_DESTINATION then
+            -- A caller taking every result as one pack gets them in a pack.
+            local packed = guestscope.packValues(
+                ctx,
+                native.offset(regs, native.index(native.word(src) * 8ULL)),
+                native.word(count),
+                0ULL
+            )
+            returned = frames.returnScalar(s, frame, packed)
+        else
+            returned = frames.returnValues(
+                s,
+                frame,
+                native.offset(regs, native.index(native.word(src) * 8ULL)),
+                native.word(count)
+            )
+        end
+        if returned ~= 1ULL then
+            ops.failure(ctx, ops.INVALID)
+            return native.fail()
+        end
+        -- The frame now active, read as frameaccess reads it.
+        local current = native.loadPointer(s, native.fieldOffset<frames.State>("active"))
+        local currentValues = native.loadPointer(current, native.fieldOffset<frames.Frame>("values"))
+        local currentIntegers = native.loadPointer(current, native.fieldOffset<frames.Frame>("integers"))
+        local currentFloats = native.loadPointer(current, native.fieldOffset<frames.Frame>("floats"))
+        local currentCode = native.load64(current, native.fieldOffset<frames.Frame>("code"))
+        local resumeIndex = native.load64(current, native.fieldOffset<frames.Frame>("resumePC"))
+        local currentPC = native.pointer(currentCode + (resumeIndex << ops.INSTRUCTION_SHIFT))
+        native.store64(ctx, context.CODE_START, currentCode)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    elseif opcode == CALL_V then
+        local remaining = native.load64(ctx, context.REMAINING)
+        if native.load64(ctx, context.STATUS) ~= 0ULL
+            or native.load64(ctx, context.CANCELLED) ~= 0ULL
+            or remaining == 0ULL
+        then
+            -- guestops.charge records why.
+            if ops.charge(ctx, frame, pc) ~= 1ULL then
+                return native.fail()
+            end
+        elseif remaining ~= context.UNLIMITED then
+            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        end
+        local calleeSlot = program.readByte(pc, 1)
+        local base, nargs = program.readByte(pc, 2), program.readByte(pc, 3)
+        local wanted = program.readByte(pc, 4)
+        local hint = program.readWord(pc, 8)
+        if calleeSlot ~= base then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        if native.word(calleeSlot) >= native.load64(frame, native.fieldOffset<frames.Frame>("valueCount")) then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        if nargs > 63 then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        -- Wanting none is wanting every result as one pack.
+        if native.word(wanted) > frames.MAX_RESULTS then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        local packSlot = program.readByte(pc, 5)
+        if native.word(base) + 64ULL > native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+            or native.word(packSlot) >= native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+        then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        local pack = slots.readValue(frame, regs, packSlot) & values.PAYLOAD
+        local extra = wide.bitsOf(tables.get(pack, values.TAG_INTEGER))
+        -- A spread past what a call stages stages its first values, and its
+        -- callee's `...` takes the rest from the pack, which this frame roots
+        -- past them meanwhile (ops.appendSpread).
+        local overflow: uint64 = 0ULL
+        if native.word(nargs) + extra > ops.CALL_ARGUMENTS then
+            if native.word(nargs) >= ops.SPREAD_STAGED then
+                ops.fail(ctx, frame, pc, ops.RESOURCE)
+                return native.fail()
+            end
+            overflow = native.word(nargs) + extra - ops.SPREAD_STAGED
+            extra = extra - overflow
+            slots.writeValue(frame, regs, base + native.index(ops.SPREAD_ROOT), values.TAG_OBJ | pack)
+        end
+        local k: uint64 = 0ULL
+        while k < extra do
+            slots.writeValue(
+                frame,
+                regs,
+                base + nargs + 1 + native.index(k),
+                tables.get(pack, values.TAG_INTEGER | (k + 1ULL))
+            )
+            k = k + 1ULL
+        end
+        local total = native.word(nargs) + extra
+        local callee = slots.readValue(frame, regs, calleeSlot)
+        -- A wrapped coroutine's closure resumes its thread with the arguments,
+        -- whose values land where this call's results would.
+        local wrapped = threads.wrapped(callee)
+        if wrapped ~= 0ULL and overflow ~= 0ULL then
+            ops.fail(ctx, frame, pc, ops.RESOURCE)
+            return native.fail()
+        end
+        if wrapped ~= 0ULL then
+            local first = native.index(native.word(base) + 1ULL)
+            local args = guestscope.packValues(ctx, native.offset(regs, first * 8), total, 0ULL)
+            -- The frame roots the pack until the thread has it.
+            slots.writeValue(frame, regs, first, args)
+            local answer = threads.resume(
+                ctx,
+                frame,
+                pc,
+                wrapped,
+                args,
+                threads.MODE_CALL,
+                (native.word(base) + 1ULL) | (native.word(wanted) << 32ULL)
+            )
+            if answer == threads.RAISED then
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return native.fail()
+            elseif answer ~= threads.SWITCHED then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+            local resumed = native.pointer(ops.state(ctx))
+            local active = native.pointer(access.active(resumed))
+            local activeValues = native.pointer(access.values(resumed, active))
+            local activeIntegers = native.pointer(access.integers(resumed, active))
+            local activeFloats = native.pointer(access.floats(resumed, active))
+            local activePC = native.pointer(access.pc(resumed, active))
+            access.refresh(resumed, active, ctx)
+            return native.dispatch(activePC, activeValues, activeIntegers, activeFloats, ctx, active)
+        end
+        if ops.uncallable(ctx, callee) == 1ULL then
+            -- A table with __call is called through it, the table first.
+            if ops.callTable(ctx, frame, pc, native.word(base), total, native.word(wanted), 0ULL) ~= ops.CALL_STARTED then
+                return native.fail()
+            end
+            if overflow ~= 0ULL
+                and ops.appendSpread(
+                    ctx,
+                    frame,
+                    slots.readValue(frame, regs, base + native.index(ops.SPREAD_ROOT)) & values.PAYLOAD,
+                    extra,
+                    overflow,
+                    total
+                ) ~= 1ULL
+            then
+                ops.fail(ctx, frame, pc, ops.RESOURCE)
+                return native.fail()
+            end
+            local s = native.pointer(ops.state(ctx))
+            local current = native.pointer(access.active(s))
+            local currentValues = native.pointer(access.values(s, current))
+            local currentIntegers = native.pointer(access.integers(s, current))
+            local currentFloats = native.pointer(access.floats(s, current))
+            local currentPC = native.pointer(access.pc(s, current))
+            access.refresh(s, current, ctx)
+            return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+        end
+        local s = native.pointer(ops.state(ctx))
+        local resumePC = ops.resume(ctx, frame, pc)
+        ops.checkpoint(ctx, frame, pc)
+        local child = ops.prepare(
+            ctx,
+            frame,
+            pc,
+            callee,
+            native.word(base),
+            total | native.chooseWord(wanted == 0, 1ULL, native.word(wanted)) << 32ULL,
+            hint
+        )
+        if child == 0ULL then
+            if ops.prepareRefused(ctx, frame, pc, native.word(base), native.word(wanted), 0ULL) ~= ops.CALL_FAILED then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+            end
+            return native.fail()
+        end
+        if wanted > 1 and frames.wantResults(s, native.pointer(child), native.word(wanted)) ~= 1ULL then
+            ops.failure(ctx, ops.INVALID)
+            return native.fail()
+        end
+        if wanted == 0 and frames.packResults(s, native.pointer(child)) ~= 1ULL then
+            ops.failure(ctx, ops.INVALID)
+            return native.fail()
+        end
+        if ops.packVarargs(ctx, frame, pc, native.pointer(child), native.word(base), total) ~= 1ULL then
+            ops.failure(ctx, ops.INVALID)
+            return native.fail()
+        end
+        local published = frames.publish(s, frame, native.pointer(child), resumePC)
+        if published ~= 1ULL then
+            -- A prepared child is retained on failure. The closed entry always
+            -- calls complete, which aborts preparation before deepest-first unwind.
+            ops.failure(ctx, ops.INVALID)
+            return native.fail()
+        end
+        if overflow ~= 0ULL
+            and ops.appendSpread(
+                ctx,
+                frame,
+                slots.readValue(frame, regs, base + native.index(ops.SPREAD_ROOT)) & values.PAYLOAD,
+                extra,
+                overflow,
+                total
+            ) ~= 1ULL
+        then
+            ops.fail(ctx, frame, pc, ops.RESOURCE)
+            return native.fail()
+        end
+        -- The frame now active, read as frameaccess reads it.
+        local current = native.loadPointer(s, native.fieldOffset<frames.State>("active"))
+        local currentValues = native.loadPointer(current, native.fieldOffset<frames.Frame>("values"))
+        local currentIntegers = native.loadPointer(current, native.fieldOffset<frames.Frame>("integers"))
+        local currentFloats = native.loadPointer(current, native.fieldOffset<frames.Frame>("floats"))
+        local currentCode = native.load64(current, native.fieldOffset<frames.Frame>("code"))
+        local resumeIndex = native.load64(current, native.fieldOffset<frames.Frame>("resumePC"))
+        local currentPC = native.pointer(currentCode + (resumeIndex << ops.INSTRUCTION_SHIFT))
+        native.store64(ctx, context.CODE_START, currentCode)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    elseif opcode == RET_V then
+        -- The root run again while the exit runs every marked table's finalizer
+        -- (guestfinalizers.close): it ends with the result it first returned.
+        if ops.root(ctx, frame) == 1ULL and finalizers.closing(ctx) then
+            local closed = finalizers.close(ctx, frame, pc)
+            if closed == finalizers.FAILED then
+                return native.fail()
+            elseif closed ~= finalizers.NONE then
+                local s = native.pointer(ops.state(ctx))
+                local current = native.pointer(access.active(s))
+                local currentValues = native.pointer(access.values(s, current))
+                local currentIntegers = native.pointer(access.integers(s, current))
+                local currentFloats = native.pointer(access.floats(s, current))
+                local currentPC = native.pointer(access.pc(s, current))
+                access.refresh(s, current, ctx)
+                return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+            end
+            if ops.finish(ctx, frame, finalizers.kept(ctx)) ~= 1ULL then
+                ops.failure(ctx, ops.INVALID)
+            end
+            return native.fail()
+        end
+        local src = program.readByte(pc, 1)
+        local fixed = program.readByte(pc, 2)
+        local packSlot = program.readByte(pc, 3)
+        if native.word(fixed) > frames.MAX_RESULTS
+            or native.word(src) + frames.MAX_RESULTS > native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+            or native.word(packSlot) >= native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+        then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        local pack = slots.readValue(frame, regs, packSlot) & values.PAYLOAD
+        -- A caller taking every result as one pack gets them all, past sixteen,
+        -- as does a coroutine's resumer.
+        local kind = native.load64(frame, native.fieldOffset<frames.Frame>("resultKind"))
+        if (
+            kind == frames.PACK_DESTINATION
+            or kind == frames.PROTECTED_PACK_DESTINATION
+            or kind == frames.THREAD_DESTINATION
+        )
+            and ops.root(ctx, frame) ~= 1ULL
+        then
+            -- The first result is held to the signature, as any return's is.
+            local first = values.NIL
+            if fixed > 0 then
+                first = slots.readValue(frame, regs, src)
+            elseif wide.bitsOf(tables.get(pack, values.TAG_INTEGER)) > 0ULL then
+                first = tables.get(pack, values.TAG_INTEGER | 1ULL)
+            end
+            if ops.result(ctx, frame, pc, first) ~= 1ULL then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+            local packed: uint64 = 0ULL
+            if kind == frames.PROTECTED_PACK_DESTINATION then
+                packed = guestscope.protectedvalues(
+                    ctx,
+                    native.offset(regs, native.index(native.word(src) * 8ULL)),
+                    native.word(fixed),
+                    pack
+                )
+            else
+                packed = guestscope.packValues(
+                    ctx,
+                    native.offset(regs, native.index(native.word(src) * 8ULL)),
+                    native.word(fixed),
+                    pack
+                )
+            end
+            ops.checkpoint(ctx, frame, pc)
+            if kind == frames.THREAD_DESTINATION then
+                if threads.finish(ctx, frame, packed) ~= 1ULL then
+                    ops.failure(ctx, ops.INVALID)
+                    return native.fail()
+                end
+            elseif frames.returnScalar(native.pointer(ops.state(ctx)), frame, packed) ~= 1ULL then
+                ops.failure(ctx, ops.INVALID)
+                return native.fail()
+            end
+            local state = native.pointer(ops.state(ctx))
+            local active = native.pointer(access.active(state))
+            local activeValues = native.pointer(access.values(state, active))
+            local activeIntegers = native.pointer(access.integers(state, active))
+            local activeFloats = native.pointer(access.floats(state, active))
+            local activePC = native.pointer(access.pc(state, active))
+            access.refresh(state, active, ctx)
+            return native.dispatch(activePC, activeValues, activeIntegers, activeFloats, ctx, active)
+        end
+        local extra = wide.bitsOf(tables.get(pack, values.TAG_INTEGER))
+        local count = native.word(fixed)
+        local k: uint64 = 0ULL
+        while k < extra and count < frames.MAX_RESULTS do
+            slots.writeValue(frame, regs, src + native.index(count), tables.get(pack, values.TAG_INTEGER | (k + 1ULL)))
+            count = count + 1ULL
+            k = k + 1ULL
+        end
+        local value = values.NIL
+        if count > 0ULL then
+            value = slots.readValue(frame, regs, src)
+        end
+        if ops.result(ctx, frame, pc, value) ~= 1ULL then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        local s = native.pointer(ops.state(ctx))
+        ops.checkpoint(ctx, frame, pc)
+        -- The __tostring an error's report waits on: its answer ends the entry.
+        if native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) == frames.REPORT_DESTINATION then
+            uncaught.answered(ctx, value)
+            return native.fail()
+        end
+        -- xpcall's message handler, run on the failing stack: its answer is
+        -- what the protected call answers, once the stack unwinds to it.
+        if native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) == frames.HANDLER_DESTINATION then
+            local handledPC = landing.handled(ctx, value, true)
+            if handledPC == 0ULL then
+                ops.failure(ctx, ops.INVALID)
+                return native.fail()
+            end
+            local unwound = native.pointer(ops.state(ctx))
+            local caller = native.pointer(access.active(unwound))
+            return native.dispatch(
+                native.pointer(handledPC),
+                native.pointer(access.values(unwound, caller)),
+                native.pointer(access.integers(unwound, caller)),
+                native.pointer(access.floats(unwound, caller)),
+                ctx,
+                caller
+            )
+        end
+        if ops.root(ctx, frame) == 1ULL then
+            if value & values.TAG_MASK == values.TAG_OBJ then
+                ops.fail(ctx, frame, pc, ops.RESOURCE)
+                return native.fail()
+            end
+            -- The program's end: every marked table's finalizer runs first, as
+            -- at Lua's lua_close, the result kept meanwhile.
+            local closed = finalizers.ending(ctx, frame, pc, value)
+            if closed == finalizers.FAILED then
+                return native.fail()
+            elseif closed ~= finalizers.NONE then
+                local current = native.pointer(access.active(s))
+                local currentValues = native.pointer(access.values(s, current))
+                local currentIntegers = native.pointer(access.integers(s, current))
+                local currentFloats = native.pointer(access.floats(s, current))
+                local currentPC = native.pointer(access.pc(s, current))
+                access.refresh(s, current, ctx)
+                return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+            end
+            if ops.finish(ctx, frame, value) ~= 1ULL then
+                ops.failure(ctx, ops.INVALID)
+                return native.fail()
+            end
+            return native.fail()
+        end
+        if native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) == frames.MODULE_DESTINATION then
+            modules.store(ctx, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")), value)
+        end
+        -- A metamethod a library call waits on: that call runs again next.
+        if native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) == frames.LIBRARY_DESTINATION then
+            guestreplay.answered(ctx, native.address(frame))
+        end
+        local returned = frames.returnValues(s, frame, native.offset(regs, native.index(native.word(src) * 8ULL)), count)
+        if returned ~= 1ULL then
+            ops.failure(ctx, ops.INVALID)
+            return native.fail()
+        end
+        -- The frame now active, read as frameaccess reads it.
+        local current = native.loadPointer(s, native.fieldOffset<frames.State>("active"))
+        local currentValues = native.loadPointer(current, native.fieldOffset<frames.Frame>("values"))
+        local currentIntegers = native.loadPointer(current, native.fieldOffset<frames.Frame>("integers"))
+        local currentFloats = native.loadPointer(current, native.fieldOffset<frames.Frame>("floats"))
+        local currentCode = native.load64(current, native.fieldOffset<frames.Frame>("code"))
+        local resumeIndex = native.load64(current, native.fieldOffset<frames.Frame>("resumePC"))
+        local currentPC = native.pointer(currentCode + (resumeIndex << ops.INSTRUCTION_SHIFT))
+        native.store64(ctx, context.CODE_START, currentCode)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    elseif opcode == PCALL then
+        local remaining = native.load64(ctx, context.REMAINING)
+        if native.load64(ctx, context.STATUS) ~= 0ULL
+            or native.load64(ctx, context.CANCELLED) ~= 0ULL
+            or remaining == 0ULL
+        then
+            -- guestops.charge records why.
+            if ops.charge(ctx, frame, pc) ~= 1ULL then
+                return native.fail()
+            end
+        elseif remaining ~= context.UNLIMITED then
+            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        end
+        local calleeSlot = program.readByte(pc, 1)
+        local base, nargs = program.readByte(pc, 2), program.readByte(pc, 3)
+        local packed = program.readByte(pc, 5)
+        local wanted = program.readByte(pc, 4)
+        local hint = program.readWord(pc, 8)
+        if calleeSlot ~= base then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        if native.word(calleeSlot) >= native.load64(frame, native.fieldOffset<frames.Frame>("valueCount")) then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        if nargs > 63 then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        if native.word(wanted) > frames.MAX_RESULTS then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        if packed ~= 0 then
+            if native.word(base) + 64ULL > native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+                or native.word(packed - 1) >= native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+            then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+            local pack = slots.readValue(frame, regs, packed - 1) & values.PAYLOAD
+            local extra = wide.bitsOf(tables.get(pack, values.TAG_INTEGER))
+            if native.word(nargs) + extra > 63ULL then
+                ops.fail(ctx, frame, pc, ops.RESOURCE)
+                return native.fail()
+            end
+            local index: uint64 = 0ULL
+            while index < extra do
+                slots.writeValue(
+                    frame,
+                    regs,
+                    base + nargs + 1 + native.index(index),
+                    tables.get(pack, values.TAG_INTEGER | (index + 1ULL))
+                )
+                index = index + 1ULL
+            end
+            nargs = nargs + native.index(extra)
+        end
+        local callee = slots.readValue(frame, regs, calleeSlot)
+        -- pcall of a wrapped coroutine's closure resumes its thread: true and its
+        -- values, or false and its error, land where the call's results would.
+        local wrapped = threads.wrapped(callee)
+        if wrapped ~= 0ULL then
+            local first = native.index(native.word(base) + 1ULL)
+            local args = guestscope.packValues(ctx, native.offset(regs, first * 8), native.word(nargs), 0ULL)
+            -- The frame roots the pack until the thread has it.
+            slots.writeValue(frame, regs, first, args)
+            local answer = threads.resume(
+                ctx,
+                frame,
+                pc,
+                wrapped,
+                args,
+                threads.MODE_PROTECTED,
+                (native.word(base) + 1ULL) | (native.word(wanted) << 32ULL)
+            )
+            if answer == threads.REFUSED then
+                local after = native.address(pc) + ops.INSTRUCTION_BYTES
+                local codeBytes = native.load64(
+                    frame,
+                    native.fieldOffset<frames.Frame>("instructionCount")
+                ) << ops.INSTRUCTION_SHIFT
+                if after >= native.load64(frame, native.fieldOffset<frames.Frame>("code")) + codeBytes then
+                    ops.fail(ctx, frame, pc, ops.INVALID)
+                    return native.fail()
+                end
+                return native.dispatch(native.pointer(after), regs, ints, floats, ctx, frame)
+            elseif answer ~= threads.SWITCHED then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+            local resumed = native.pointer(ops.state(ctx))
+            local active = native.pointer(access.active(resumed))
+            local activeValues = native.pointer(access.values(resumed, active))
+            local activeIntegers = native.pointer(access.integers(resumed, active))
+            local activeFloats = native.pointer(access.floats(resumed, active))
+            local activePC = native.pointer(access.pc(resumed, active))
+            access.refresh(resumed, active, ctx)
+            return native.dispatch(activePC, activeValues, activeIntegers, activeFloats, ctx, active)
+        end
+        -- A table with __call, or no function at all: pcall answers false and
+        -- the error for what cannot be called, as Lua's does.
+        if ops.uncallable(ctx, callee) == 1ULL then
+            local called = ops.callTable(ctx, frame, pc, native.word(base), native.word(nargs), native.word(wanted), 1ULL)
+            if called == ops.CALL_ANSWERED then
+                local after = native.address(pc) + ops.INSTRUCTION_BYTES
+                local codeBytes = native.load64(
+                    frame,
+                    native.fieldOffset<frames.Frame>("instructionCount")
+                ) << ops.INSTRUCTION_SHIFT
+                if after >= native.load64(frame, native.fieldOffset<frames.Frame>("code")) + codeBytes then
+                    ops.fail(ctx, frame, pc, ops.INVALID)
+                    return native.fail()
+                end
+                return native.dispatch(native.pointer(after), regs, ints, floats, ctx, frame)
+            elseif called ~= ops.CALL_STARTED then
+                return native.fail()
+            end
+            local s = native.pointer(ops.state(ctx))
+            local current = native.pointer(access.active(s))
+            local currentValues = native.pointer(access.values(s, current))
+            local currentIntegers = native.pointer(access.integers(s, current))
+            local currentFloats = native.pointer(access.floats(s, current))
+            local currentPC = native.pointer(access.pc(s, current))
+            access.refresh(s, current, ctx)
+            return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+        end
+        local s = native.pointer(ops.state(ctx))
+        local resumePC = ops.resume(ctx, frame, pc)
+        ops.checkpoint(ctx, frame, pc)
+        local child = ops.prepare(
+            ctx,
+            frame,
+            pc,
+            callee,
+            native.word(base),
+            native.word(nargs) | native.chooseWord(wanted == 0, 1ULL, native.word(wanted)) << 32ULL,
+            hint
+        )
+        if child == 0ULL then
+            if ops.prepareRefused(ctx, frame, pc, native.word(base), native.word(wanted), 1ULL) ~= ops.CALL_ANSWERED then
+                return native.fail()
+            end
+            local after = native.address(pc) + ops.INSTRUCTION_BYTES
+            local codeBytes = native.load64(
+                frame,
+                native.fieldOffset<frames.Frame>("instructionCount")
+            ) << ops.INSTRUCTION_SHIFT
+            if after >= native.load64(frame, native.fieldOffset<frames.Frame>("code")) + codeBytes then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+            return native.dispatch(native.pointer(after), regs, ints, floats, ctx, frame)
+        end
+        if wanted > 1 and frames.wantResults(s, native.pointer(child), native.word(wanted)) ~= 1ULL then
+            ops.failure(ctx, ops.INVALID)
+            return native.fail()
+        end
+        local protected: uint64 = 0ULL
+        if wanted == 0 then
+            protected = frames.protectpack(s, native.pointer(child))
+        else
+            protected = frames.protect(s, native.pointer(child))
+        end
+        if protected ~= 1ULL then
+            ops.failure(ctx, ops.INVALID)
+            return native.fail()
+        end
+        if ops.packVarargs(ctx, frame, pc, native.pointer(child), native.word(base), native.word(nargs)) ~= 1ULL then
+            ops.failure(ctx, ops.INVALID)
+            return native.fail()
+        end
+        local published = frames.publish(s, frame, native.pointer(child), resumePC)
+        if published ~= 1ULL then
+            -- A prepared child is retained on failure. The closed entry always
+            -- calls complete, which aborts preparation before deepest-first unwind.
+            ops.failure(ctx, ops.INVALID)
+            return native.fail()
+        end
+        -- The frame now active, read as frameaccess reads it.
+        local current = native.loadPointer(s, native.fieldOffset<frames.State>("active"))
+        local currentValues = native.loadPointer(current, native.fieldOffset<frames.Frame>("values"))
+        local currentIntegers = native.loadPointer(current, native.fieldOffset<frames.Frame>("integers"))
+        local currentFloats = native.loadPointer(current, native.fieldOffset<frames.Frame>("floats"))
+        local currentCode = native.load64(current, native.fieldOffset<frames.Frame>("code"))
+        local resumeIndex = native.load64(current, native.fieldOffset<frames.Frame>("resumePC"))
+        local currentPC = native.pointer(currentCode + (resumeIndex << ops.INSTRUCTION_SHIFT))
+        native.store64(ctx, context.CODE_START, currentCode)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    elseif opcode == XP_HANDLE then
+        local status, handlerSlot, wanted = program.readByte(pc, 1), program.readByte(pc, 2), program.readByte(pc, 3)
+        local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+        if native.word(status) + 1ULL >= count or native.word(handlerSlot) >= count or count < 5ULL then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        local result = slots.readValue(frame, regs, status)
+        local failed = result == values.FALSE
+        local problem = slots.readValue(frame, regs, status + 1)
+        if wanted == 0 then
+            local pack = result & values.PAYLOAD
+            failed = tables.get(pack, values.TAG_INTEGER | 1ULL) == values.FALSE
+            problem = tables.get(pack, values.TAG_INTEGER | 2ULL)
+        end
+        -- The handler already answered, on the failing stack: its answer is
+        -- where the error was, and where the code after takes it from.
+        if landing.takehandled(ctx) then
+            if wanted == 0 then
+                slots.writeValue(frame, regs, status + 1, problem)
+            end
+            failed = false
+        end
+        if failed then
+            local top = native.index(count - 4ULL)
+            slots.writeValue(frame, regs, top, slots.readValue(frame, regs, handlerSlot))
+            slots.writeValue(frame, regs, top + 1, problem)
+            local resultSlot = count - 1ULL
+            if wanted == 0 or wanted >= 2 then
+                resultSlot = native.word(status) + 1ULL
+            end
+            if ops.metaCall(ctx, frame, pc, 1ULL, resultSlot, 0ULL) ~= 1ULL then
+                return native.fail()
+            end
+            local s = native.pointer(ops.state(ctx))
+            local current = native.pointer(access.active(s))
+            local currentValues = native.pointer(access.values(s, current))
+            local currentIntegers = native.pointer(access.integers(s, current))
+            local currentFloats = native.pointer(access.floats(s, current))
+            local currentPC = native.pointer(access.pc(s, current))
+            access.refresh(s, current, ctx)
+            return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+        end
+        -- Admission keeps an instruction that falls through off its function's
+        -- last (chunkadmission): the next one is there.
+        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
+
+        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+    elseif opcode == DESTROY then
+        local callee, value = program.readByte(pc, 1), program.readByte(pc, 2)
+        local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+        if native.word(callee) >= count or native.word(value) >= count or count < 5ULL then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        local owned = slots.readValue(frame, regs, value)
+        -- An optional owner holding nil has nothing to destroy.
+        if owned == values.NIL then
+            local after = native.address(pc) + ops.INSTRUCTION_BYTES
+            local codeBytes = native.load64(
+                frame,
+                native.fieldOffset<frames.Frame>("instructionCount")
+            ) << ops.INSTRUCTION_SHIFT
+            if after >= native.load64(frame, native.fieldOffset<frames.Frame>("code")) + codeBytes then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
+            return native.dispatch(native.pointer(after), regs, ints, floats, ctx, frame)
+        end
+        local top = native.index(count - 4ULL)
+        local destructor = slots.readValue(frame, regs, callee)
+        slots.writeValue(frame, regs, top, destructor)
+        slots.writeValue(frame, regs, top + 1, owned)
+        if ops.metaCall(ctx, frame, pc, 1ULL, count - 1ULL, 0ULL) ~= 1ULL then
+            return native.fail()
+        end
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    elseif opcode == FRAME_GET then
+        local remaining = native.load64(ctx, context.REMAINING)
+        if native.load64(ctx, context.STATUS) ~= 0ULL
+            or native.load64(ctx, context.CANCELLED) ~= 0ULL
+            or remaining == 0ULL
+        then
+            if ops.charge(ctx, frame, pc) ~= 1ULL then
+                return native.fail()
+            end
+        elseif remaining ~= context.UNLIMITED then
+            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        end
+        local dst = native.word(program.readByte(pc, 1))
+        local key = native.word(program.readByte(pc, 2))
+        local first = native.word(program.readByte(pc, 3))
+        local length = native.word(program.readByte(pc, 4))
+        local clear = native.word(program.readByte(pc, 5))
+        local window = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+        if not framearrays.fits(window, first, length, dst, key, clear) then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+        local index = framearrays.position(slots.readValue(frame, regs, native.index(key)))
+        local result = values.NIL
+        if index > 0ULL and index <= length then
+            result = slots.readValue(frame, regs, native.index(first + index - 1ULL))
+        end
+        if clear ~= 0ULL then
+            local at = first
+            local stop = first + length
+            while at < stop do
+                slots.writeValue(frame, regs, native.index(at), values.NIL)
+                at = at + 1ULL
+            end
+        end
+        slots.writeValue(frame, regs, native.index(dst), result)
+
+        return native.dispatch(native.pointer(native.address(pc) + ops.INSTRUCTION_BYTES), regs, ints, floats, ctx, frame)
     else
         -- No derived handler: the shipped one runs, and this opcode is not
         -- one the step function dispatches on.
