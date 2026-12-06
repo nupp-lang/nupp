@@ -123,10 +123,11 @@ end
 -- failure exit belongs to the graph step's derived handlers are issued as.
 local function pending(ctx: voidptr): boolean
     local remaining = native.load64(ctx, context.REMAINING)
-    if native.load64(ctx, context.STATUS) ~= 0ULL
-        or native.load64(ctx, context.CANCELLED) ~= 0ULL
-        or remaining == 0ULL
-    then
+    -- Branch-free, as the shipped handlers' C tests it.
+    if native.either(
+        native.either(native.load64(ctx, context.STATUS) ~= 0ULL, native.load64(ctx, context.CANCELLED) ~= 0ULL),
+        remaining == 0ULL
+    ) then
         return true
     elseif remaining ~= context.UNLIMITED then
         native.store64(ctx, context.REMAINING, remaining - 1ULL)
@@ -655,17 +656,9 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
 
         return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
     elseif opcode == REQUIRE then
-        local remaining = native.load64(ctx, context.REMAINING)
-        if native.load64(ctx, context.STATUS) ~= 0ULL
-            or native.load64(ctx, context.CANCELLED) ~= 0ULL
-            or remaining == 0ULL
-        then
-            -- guestops.charge records why.
-            if ops.charge(ctx, frame, pc) ~= 1ULL then
-                return native.fail()
-            end
-        elseif remaining ~= context.UNLIMITED then
-            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        -- guestops.charge records why.
+        if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
+            return native.fail()
         end
         local dst = program.readByte(pc, 1)
         local target = program.readSigned32(pc, 4)
@@ -722,17 +715,9 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
 
         return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
     elseif opcode == NEW_CLOSURE then
-        local remaining = native.load64(ctx, context.REMAINING)
-        if native.load64(ctx, context.STATUS) ~= 0ULL
-            or native.load64(ctx, context.CANCELLED) ~= 0ULL
-            or remaining == 0ULL
-        then
-            -- guestops.charge records why.
-            if ops.charge(ctx, frame, pc) ~= 1ULL then
-                return native.fail()
-            end
-        elseif remaining ~= context.UNLIMITED then
-            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        -- guestops.charge records why.
+        if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
+            return native.fail()
         end
         local dst = program.readByte(pc, 1)
         local base, captures = program.readByte(pc, 2), program.readByte(pc, 3)
@@ -744,13 +729,17 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             return native.fail()
         end
         if ops.heapClosures(ctx) == 1ULL then
-            if ops.closureTarget(ctx, frame, pc, target) == 0ULL or native.word(base) + native.word(captures) >= count then
+            if ops.closureTarget(ctx, frame, pc, target) == 0ULL
+                or native.word(base) + native.word(captures) >= count
+            then
                 ops.fail(ctx, frame, pc, ops.INVALID)
                 return native.fail()
             end
             -- Slot 0 holds the target as an integer immediate; captures follow.
             local header = guestscope.allocate(ctx, heap.KIND_CLOSURE, native.word(captures) + 1ULL)
-            local body = native.pointer(native.load64(native.pointer(header), native.fieldOffset<heap.Header>("auxPtr")))
+            local body = native.pointer(
+                native.load64(native.pointer(header), native.fieldOffset<heap.Header>("auxPtr"))
+            )
             native.store64(body, 0, values.TAG_INTEGER | target)
             local i: int64 = 0
             while i < captures do
@@ -791,17 +780,9 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
 
         return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
     elseif opcode == NEW_CELL then
-        local remaining = native.load64(ctx, context.REMAINING)
-        if native.load64(ctx, context.STATUS) ~= 0ULL
-            or native.load64(ctx, context.CANCELLED) ~= 0ULL
-            or remaining == 0ULL
-        then
-            -- guestops.charge records why.
-            if ops.charge(ctx, frame, pc) ~= 1ULL then
-                return native.fail()
-            end
-        elseif remaining ~= context.UNLIMITED then
-            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        -- guestops.charge records why.
+        if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
+            return native.fail()
         end
         local dst = program.readByte(pc, 1)
         local src = program.readByte(pc, 2)
@@ -864,17 +845,9 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
 
         return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
     elseif opcode == NEW_TABLE then
-        local remaining = native.load64(ctx, context.REMAINING)
-        if native.load64(ctx, context.STATUS) ~= 0ULL
-            or native.load64(ctx, context.CANCELLED) ~= 0ULL
-            or remaining == 0ULL
-        then
-            -- guestops.charge records why.
-            if ops.charge(ctx, frame, pc) ~= 1ULL then
-                return native.fail()
-            end
-        elseif remaining ~= context.UNLIMITED then
-            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        -- guestops.charge records why.
+        if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
+            return native.fail()
         end
         local dst = program.readByte(pc, 1)
         -- Admission keeps every register operand in the window (chunkadmission).
@@ -885,17 +858,9 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
 
         return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
     elseif opcode == GET_IDX then
-        local remaining = native.load64(ctx, context.REMAINING)
-        if native.load64(ctx, context.STATUS) ~= 0ULL
-            or native.load64(ctx, context.CANCELLED) ~= 0ULL
-            or remaining == 0ULL
-        then
-            -- guestops.charge records why.
-            if ops.charge(ctx, frame, pc) ~= 1ULL then
-                return native.fail()
-            end
-        elseif remaining ~= context.UNLIMITED then
-            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        -- guestops.charge records why.
+        if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
+            return native.fail()
         end
         local dst = program.readByte(pc, 1)
         local object = program.readByte(pc, 2)
@@ -1004,17 +969,9 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
 
         return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
     elseif opcode == SET_IDX then
-        local remaining = native.load64(ctx, context.REMAINING)
-        if native.load64(ctx, context.STATUS) ~= 0ULL
-            or native.load64(ctx, context.CANCELLED) ~= 0ULL
-            or remaining == 0ULL
-        then
-            -- guestops.charge records why.
-            if ops.charge(ctx, frame, pc) ~= 1ULL then
-                return native.fail()
-            end
-        elseif remaining ~= context.UNLIMITED then
-            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        -- guestops.charge records why.
+        if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
+            return native.fail()
         end
         local object = program.readByte(pc, 1)
         local key = program.readByte(pc, 2)
@@ -1056,7 +1013,12 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                 return native.fail()
             end
         else
-            status = guestmeta.tableSet(ctx, header, slots.readValue(frame, regs, key), slots.readValue(frame, regs, src))
+            status = guestmeta.tableSet(
+                ctx,
+                header,
+                slots.readValue(frame, regs, key),
+                slots.readValue(frame, regs, src)
+            )
         end
         if status == guestmeta.META_PENDING then
             -- A __newindex function: called with the table, key and value from
@@ -1163,17 +1125,9 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
 
         return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
     elseif opcode == LIB_CALL then
-        local remaining = native.load64(ctx, context.REMAINING)
-        if native.load64(ctx, context.STATUS) ~= 0ULL
-            or native.load64(ctx, context.CANCELLED) ~= 0ULL
-            or remaining == 0ULL
-        then
-            -- guestops.charge records why.
-            if ops.charge(ctx, frame, pc) ~= 1ULL then
-                return native.fail()
-            end
-        elseif remaining ~= context.UNLIMITED then
-            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        -- guestops.charge records why.
+        if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
+            return native.fail()
         end
         local dst = program.readByte(pc, 1)
         local base = program.readByte(pc, 2)
@@ -1281,7 +1235,11 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             if bad ~= 0ULL then
                 -- This precedes librarySite. The explicit guest raise/fail names
                 -- this chunk PC without borrowing a previous library's context.
-                guestscope.raise(ctx, texts.checkedArgument(ctx, bad, expected, librarytexts.TEXT_VALUE_RANGE, value), 1ULL)
+                guestscope.raise(
+                    ctx,
+                    texts.checkedArgument(ctx, bad, expected, librarytexts.TEXT_VALUE_RANGE, value),
+                    1ULL
+                )
                 ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
                 return native.fail()
             end
@@ -1402,7 +1360,15 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                 slots.writeValue(frame, regs, dst, threads.call(ctx, libraryId, a, b))
                 switched = false
             elseif libraryId == librarycalls.COROUTINE_RESUME then
-                local answer = threads.resume(ctx, frame, pc, a, b, threads.MODE_PACK, native.word(dst) | (1ULL << 32ULL))
+                local answer = threads.resume(
+                    ctx,
+                    frame,
+                    pc,
+                    a,
+                    b,
+                    threads.MODE_PACK,
+                    native.word(dst) | (1ULL << 32ULL)
+                )
                 if answer == threads.RAISED then
                     ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
                     return native.fail()
@@ -1697,17 +1663,9 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
 
         return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
     elseif opcode == CALL_K then
-        local remaining = native.load64(ctx, context.REMAINING)
-        if native.load64(ctx, context.STATUS) ~= 0ULL
-            or native.load64(ctx, context.CANCELLED) ~= 0ULL
-            or remaining == 0ULL
-        then
-            -- guestops.charge records why.
-            if ops.charge(ctx, frame, pc) ~= 1ULL then
-                return native.fail()
-            end
-        elseif remaining ~= context.UNLIMITED then
-            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        -- guestops.charge records why.
+        if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
+            return native.fail()
         end
         local calleeSlot = program.readByte(pc, 1)
         local base, nargs = program.readByte(pc, 2), program.readByte(pc, 3)
@@ -1859,7 +1817,9 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         local src = program.readByte(pc, 1)
         local count = program.readByte(pc, 2)
         if native.word(count) > frames.MAX_RESULTS
-            or native.word(src) + native.word(count) > native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+            or native.word(
+                src
+            ) + native.word(count) > native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
         then
             ops.fail(ctx, frame, pc, ops.INVALID)
             return native.fail()
@@ -1952,7 +1912,10 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         if native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) == frames.LIBRARY_DESTINATION then
             guestreplay.answered(ctx, native.address(frame))
         end
-        if native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) == frames.PROTECTED_PACK_DESTINATION then
+        if native.load64(
+            frame,
+            native.fieldOffset<frames.Frame>("resultKind")
+        ) == frames.PROTECTED_PACK_DESTINATION then
             local packed = guestscope.protectedvalues(
                 ctx,
                 native.offset(regs, native.index(native.word(src) * 8ULL)),
@@ -1993,17 +1956,9 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
 
         return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
     elseif opcode == CALL_V then
-        local remaining = native.load64(ctx, context.REMAINING)
-        if native.load64(ctx, context.STATUS) ~= 0ULL
-            or native.load64(ctx, context.CANCELLED) ~= 0ULL
-            or remaining == 0ULL
-        then
-            -- guestops.charge records why.
-            if ops.charge(ctx, frame, pc) ~= 1ULL then
-                return native.fail()
-            end
-        elseif remaining ~= context.UNLIMITED then
-            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        -- guestops.charge records why.
+        if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
+            return native.fail()
         end
         local calleeSlot = program.readByte(pc, 1)
         local base, nargs = program.readByte(pc, 2), program.readByte(pc, 3)
@@ -2099,7 +2054,15 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         end
         if ops.uncallable(ctx, callee) == 1ULL then
             -- A table with __call is called through it, the table first.
-            if ops.callTable(ctx, frame, pc, native.word(base), total, native.word(wanted), 0ULL) ~= ops.CALL_STARTED then
+            if ops.callTable(
+                ctx,
+                frame,
+                pc,
+                native.word(base),
+                total,
+                native.word(wanted),
+                0ULL
+            ) ~= ops.CALL_STARTED then
                 return native.fail()
             end
             if overflow ~= 0ULL
@@ -2211,7 +2174,9 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         local fixed = program.readByte(pc, 2)
         local packSlot = program.readByte(pc, 3)
         if native.word(fixed) > frames.MAX_RESULTS
-            or native.word(src) + frames.MAX_RESULTS > native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+            or native.word(
+                src
+            ) + frames.MAX_RESULTS > native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
             or native.word(packSlot) >= native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
         then
             ops.fail(ctx, frame, pc, ops.INVALID)
@@ -2348,7 +2313,12 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         if native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) == frames.LIBRARY_DESTINATION then
             guestreplay.answered(ctx, native.address(frame))
         end
-        local returned = frames.returnValues(s, frame, native.offset(regs, native.index(native.word(src) * 8ULL)), count)
+        local returned = frames.returnValues(
+            s,
+            frame,
+            native.offset(regs, native.index(native.word(src) * 8ULL)),
+            count
+        )
         if returned ~= 1ULL then
             ops.failure(ctx, ops.INVALID)
             return native.fail()
@@ -2365,17 +2335,9 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
 
         return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
     elseif opcode == PCALL then
-        local remaining = native.load64(ctx, context.REMAINING)
-        if native.load64(ctx, context.STATUS) ~= 0ULL
-            or native.load64(ctx, context.CANCELLED) ~= 0ULL
-            or remaining == 0ULL
-        then
-            -- guestops.charge records why.
-            if ops.charge(ctx, frame, pc) ~= 1ULL then
-                return native.fail()
-            end
-        elseif remaining ~= context.UNLIMITED then
-            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        -- guestops.charge records why.
+        if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
+            return native.fail()
         end
         local calleeSlot = program.readByte(pc, 1)
         local base, nargs = program.readByte(pc, 2), program.readByte(pc, 3)
@@ -2468,7 +2430,15 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         -- A table with __call, or no function at all: pcall answers false and
         -- the error for what cannot be called, as Lua's does.
         if ops.uncallable(ctx, callee) == 1ULL then
-            local called = ops.callTable(ctx, frame, pc, native.word(base), native.word(nargs), native.word(wanted), 1ULL)
+            local called = ops.callTable(
+                ctx,
+                frame,
+                pc,
+                native.word(base),
+                native.word(nargs),
+                native.word(wanted),
+                1ULL
+            )
             if called == ops.CALL_ANSWERED then
                 local after = native.address(pc) + ops.INSTRUCTION_BYTES
                 local codeBytes = native.load64(
@@ -2505,7 +2475,14 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             hint
         )
         if child == 0ULL then
-            if ops.prepareRefused(ctx, frame, pc, native.word(base), native.word(wanted), 1ULL) ~= ops.CALL_ANSWERED then
+            if ops.prepareRefused(
+                ctx,
+                frame,
+                pc,
+                native.word(base),
+                native.word(wanted),
+                1ULL
+            ) ~= ops.CALL_ANSWERED then
                 return native.fail()
             end
             local after = native.address(pc) + ops.INSTRUCTION_BYTES
@@ -2641,16 +2618,8 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
 
         return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
     elseif opcode == FRAME_GET then
-        local remaining = native.load64(ctx, context.REMAINING)
-        if native.load64(ctx, context.STATUS) ~= 0ULL
-            or native.load64(ctx, context.CANCELLED) ~= 0ULL
-            or remaining == 0ULL
-        then
-            if ops.charge(ctx, frame, pc) ~= 1ULL then
-                return native.fail()
-            end
-        elseif remaining ~= context.UNLIMITED then
-            native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
+            return native.fail()
         end
         local dst = native.word(program.readByte(pc, 1))
         local key = native.word(program.readByte(pc, 2))
@@ -2677,7 +2646,14 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         end
         slots.writeValue(frame, regs, native.index(dst), result)
 
-        return native.dispatch(native.pointer(native.address(pc) + ops.INSTRUCTION_BYTES), regs, ints, floats, ctx, frame)
+        return native.dispatch(
+            native.pointer(native.address(pc) + ops.INSTRUCTION_BYTES),
+            regs,
+            ints,
+            floats,
+            ctx,
+            frame
+        )
     else
         -- No derived handler: the shipped one runs, and this opcode is not
         -- one the step function dispatches on.
