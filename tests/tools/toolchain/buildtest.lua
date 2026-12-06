@@ -3,7 +3,7 @@ local testAssert = require("assert")
 -- real binary so the CLI, the runtime loader, and the program a build stamps are
 -- all in the loop.
 local HERE = require("helpers.paths").absoluteTests
-local NUPP = HERE .. "/../bin/nupp"
+local NUPP = require("helpers.nuppcommand").command
 local json = require("testjson")
 
 local function tempProject(files)
@@ -86,7 +86,7 @@ function M.bundleResourcesPreserveEveryByte()
         files[index .. ".bin"] = payload
     end
     local dir = tempProject(files)
-    local out = capture(("cd '%s' && '%s' build"):format(dir, NUPP))
+    local out = capture(("cd '%s' && %s build"):format(dir, NUPP))
     testAssert.eq(out, "", "the resource program builds: " .. out)
     for index, payload in ipairs(payloads) do
         -- Read back from a file rather than a pipe: a pipe is text on Windows, and
@@ -107,7 +107,7 @@ local APP = table.concat({"local lib = require('lib')", "print(lib.double(21))",
 
 function M.buildEmitsTheDependencyClosure()
     local dir = tempProject({["nupp.lua"] = binaryManifest(), ["lib.nupp"] = LIB, ["main.nupp"] = APP,})
-    local out = capture(("cd '%s' && '%s' build"):format(dir, NUPP))
+    local out = capture(("cd '%s' && %s build"):format(dir, NUPP))
     testAssert.eq(out, "", "build is quiet on success: " .. out)
     assert(exists(dir .. "/build/" .. APP_FILE), "the program is stamped")
     assert(not exists(dir .. "/main.lua"), "building leaves authored directories untouched")
@@ -125,7 +125,7 @@ local test = require("assert")
 test.eq(42, 42)
 ]],
     })
-    local out = capture(("cd %q && %q build"):format(dir, NUPP))
+    local out = capture(("cd %q && %s build"):format(dir, NUPP))
     testAssert.eq(out, "", "the public assertion module builds: " .. out)
     local ran = capture(("cd %q && ./build/app && echo passed"):format(dir))
     testAssert.eq(ran, "passed\n", "the linked assertion module runs in the program")
@@ -163,7 +163,7 @@ print(embedded["/asset.txt"])
 ]],
     })
     -- Nested, so the override also proves the build creates its output directory.
-    local out = capture(("cd %q && %q build --output nested/alternate"):format(dir, NUPP))
+    local out = capture(("cd %q && %s build --output nested/alternate"):format(dir, NUPP))
     testAssert.eq(out, "", "project output override builds a resource bundle")
     local ran = capture(("cd %q && ./nested/alternate/application"):format(dir))
     testAssert.eq(ran, "resource from overridden output\n", "the overridden bundle carries its staged resource")
@@ -173,7 +173,7 @@ end
 function M.runLoadsModulesFromSource()
     local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n', ["lib.nupp"] = LIB, ["main.nupp"] = APP,})
     -- no build step: the runtime loader compiles requires on demand
-    local ran = capture(("cd '%s' && '%s' run main.nupp"):format(dir, NUPP))
+    local ran = capture(("cd '%s' && %s run main.nupp"):format(dir, NUPP))
     testAssert.eq(ran, "42\n", "multi-file program runs straight from source")
     assert(not exists(dir .. "/build/lib.lua"), "running leaves no artifacts")
     os.execute("rm -rf '" .. dir .. "'")
@@ -236,7 +236,7 @@ end
 print(handles.closed(), tables.closed)
 ]],
     })
-    local ran = capture(("cd '%s' && '%s' run main.nupp"):format(dir, NUPP))
+    local ran = capture(("cd '%s' && %s run main.nupp"):format(dir, NUPP))
     testAssert.eq(ran, "2\t1\n", "each imported terminal runs once per owner")
     os.execute("rm -rf '" .. dir .. "'")
 end
@@ -252,7 +252,7 @@ function M.buildReportsErrorsInDependencies()
         .. "return {double = double}\n",
         ["main.nupp"] = APP,
     })
-    local out = capture(("cd '%s' && '%s' build"):format(dir, NUPP))
+    local out = capture(("cd '%s' && %s build"):format(dir, NUPP))
     assert(out:find("NUPP2002", 1, true), "a type error inside a dependency is reported: " .. out)
     os.execute("rm -rf '" .. dir .. "'")
 end
@@ -290,7 +290,7 @@ function M.declarationFilesPreservePropertyCapabilities()
             "\n"
         ),
     })
-    local out = capture(("cd '%s' && '%s' check main.nupp"):format(dir, NUPP))
+    local out = capture(("cd '%s' && %s check main.nupp"):format(dir, NUPP))
     testAssert.eq(out, "", "property capabilities survive declaration files: " .. out)
     os.execute("rm -rf '" .. dir .. "'")
 end
@@ -299,7 +299,7 @@ function M.importCWritesAModule()
     -- import-c output carries cdef statements, which generate bindings at
     -- runtime, so it is a module and must be built like one
     local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n'})
-    local out = capture(("cd '%s' && '%s' import-c '%s/fixtures/mini.h' --lib mini"):format(dir, NUPP, HERE))
+    local out = capture(("cd '%s' && %s import-c '%s/fixtures/mini.h' --lib mini"):format(dir, NUPP, HERE))
     assert(out:find("mini.nupp", 1, true), "names the module it wrote: " .. out)
     assert(exists(dir .. "/mini.nupp"), "output is a module, not a .d.nupp")
     assert(not exists(dir .. "/mini.d.nupp"), "no declaration file written")
@@ -320,7 +320,7 @@ function M.buildTakesNoPositionalArguments()
         ["docs/home.md"] = "# Home\n",
     })
 
-    local named = capture(("cd '%s' && '%s' build docs"):format(dir, NUPP))
+    local named = capture(("cd '%s' && %s build docs"):format(dir, NUPP))
     assert(named:find("docs", 1, true), "the stray argument is named: " .. named)
     assert(named:find("nupp help build", 1, true), "validation errors point to command help: " .. named)
     os.execute("rm -rf '" .. dir .. "'")
@@ -332,26 +332,26 @@ end
 function M.readingSomethingThatIsNotAFileSaysWhy()
     local dir = tempProject({["src/mini.nupp"] = "function value(): number return 1 end\n"})
 
-    local directory = capture(("cd '%s' && '%s' check src"):format(dir, NUPP))
+    local directory = capture(("cd '%s' && %s check src"):format(dir, NUPP))
     assert(directory:find("src is a directory", 1, true), "a directory says it is one: " .. directory)
     assert(not directory:find("nupp: nil", 1, true), "no failure reports itself as nil: " .. directory)
 
-    local missing = capture(("cd '%s' && '%s' check nosuch.nupp"):format(dir, NUPP))
+    local missing = capture(("cd '%s' && %s check nosuch.nupp"):format(dir, NUPP))
     assert(missing:find("nosuch.nupp", 1, true), "a missing file is named: " .. missing)
     assert(not missing:find("nupp: nil", 1, true), "no failure reports itself as nil: " .. missing)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
 function M.cliProvidesCommandHelpAndValidatesOptions()
-    local help = capture(("'%s' help build"):format(NUPP))
+    local help = capture(("%s help build"):format(NUPP))
     assert(help:find("Build a configured project target", 1, true), "build help has a command summary: " .. help)
     assert(help:find("--target NAME", 1, true), "build help documents target selection: " .. help)
 
-    local missing = capture(("'%s' build --target"):format(NUPP))
+    local missing = capture(("%s build --target"):format(NUPP))
     assert(missing:find("option --target requires a value", 1, true), "missing option values are rejected: " .. missing)
     assert(missing:find("nupp help build", 1, true), "validation errors point to command help: " .. missing)
 
-    local unknown = capture(("'%s' check --wat"):format(NUPP))
+    local unknown = capture(("%s check --wat"):format(NUPP))
     assert(unknown:find("unknown option --wat", 1, true), "unknown options are rejected: " .. unknown)
 end
 
@@ -362,34 +362,34 @@ function M.theLoweringDialectIsNotAnOptionAKeyOrAField()
         ["nupp.lua"] = 'return {include = {"."}, build = {entries = {"main"}}}\n',
         ["main.nupp"] = "return 42\n",
     })
-    local built = require("testjson").decode(captureJson(("cd '%s' && '%s' build --json"):format(dir, NUPP)))
+    local built = require("testjson").decode(captureJson(("cd '%s' && %s build --json"):format(dir, NUPP)))
     testAssert.eq(built.ok, true)
     testAssert.eq(built.dialect, nil, "the build report has no dialect")
-    local checked = require("testjson").decode(captureJson(("cd '%s' && '%s' check --json"):format(dir, NUPP)))
+    local checked = require("testjson").decode(captureJson(("cd '%s' && %s check --json"):format(dir, NUPP)))
     testAssert.eq(checked.ok, true)
     testAssert.eq(checked.dialect, nil, "the check report has no dialect")
     for _, command in ipairs({"check main.nupp", "build"}) do
-        local refused = capture(("cd '%s' && '%s' %s --dialect luajit"):format(dir, NUPP, command))
+        local refused = capture(("cd '%s' && %s %s --dialect luajit"):format(dir, NUPP, command))
         assert(refused:find("unknown option --dialect", 1, true), command .. ": " .. refused)
     end
     local keyed = tempProject({
         ["nupp.lua"] = 'return {include = {"."}, build = {entries = {"main"}, dialect = "luajit"}}\n',
         ["main.nupp"] = "return 42\n",
     })
-    local refused = capture(("cd '%s' && '%s' check"):format(keyed, NUPP))
+    local refused = capture(("cd '%s' && %s check"):format(keyed, NUPP))
     assert(refused:find('has no key "dialect"', 1, true), refused)
     os.execute("rm -rf '" .. dir .. "' '" .. keyed .. "'")
 end
 
 function M.cliProvidesMainHelpAndRefusesRemovedCommands()
-    local main = capture(("'%s' --help"):format(NUPP))
+    local main = capture(("%s --help"):format(NUPP))
     assert(main:find("Usage:\n  nupp <command>", 1, true), "--help prints main help: " .. main)
     assert(main:find("Commands:", 1, true), "main help lists commands: " .. main)
 
     -- Each command's own `--help` is clitest's everyPublicCommandHelpHasExamples,
     -- which walks every subcommand and resolves the examples it prints.
 
-    local removed = capture(("'%s' tasks"):format(NUPP))
+    local removed = capture(("%s tasks"):format(NUPP))
     assert(removed:find("unknown command tasks", 1, true), "the standalone tasks command still exists: " .. removed)
 end
 
@@ -403,7 +403,7 @@ function M.astCommandDumpsJsonSyntaxTreesCompactOrPretty()
         ["sample.nupp"] = 'local answer: string = "a {brace}, a quote \\" and more" .. 20 + 22\nreturn answer\n',
     })
     local json = require("testjson")
-    local compact = captureJson(("cd '%s' && '%s' ast sample.nupp"):format(dir, NUPP))
+    local compact = captureJson(("cd '%s' && %s ast sample.nupp"):format(dir, NUPP))
     testAssert.eq(select(2, compact:gsub("\n", "")), 1, "the default report is one line")
     local decoded = json.decode(compact)
     testAssert.eq(decoded.file, "sample.nupp", "JSON identifies the input")
@@ -427,7 +427,7 @@ function M.astCommandDumpsJsonSyntaxTreesCompactOrPretty()
 
     assert(containsKind(decoded.root, "binop"), "JSON includes structural expression children")
 
-    local pretty = captureJson(("cd '%s' && '%s' ast --json-pretty sample.nupp"):format(dir, NUPP))
+    local pretty = captureJson(("cd '%s' && %s ast --json-pretty sample.nupp"):format(dir, NUPP))
     assert(select(2, pretty:gsub("\n", "")) > 10, "the pretty report spans lines: " .. pretty)
     assert(pretty:find('{\n  "', 1, true), "the pretty report indents members: " .. pretty)
     assert(pretty:find('"diagnostics": []', 1, true), "an empty list stays on one line: " .. pretty)
@@ -459,7 +459,7 @@ end
 
 function M.astCommandDumpsRecoveredTreesOnParseErrors()
     local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n', ["broken.nupp"] = "local = 1\nreturn 2\n",})
-    local decoded = require("testjson").decode(captureJson(("cd '%s' && '%s' ast broken.nupp"):format(dir, NUPP)))
+    local decoded = require("testjson").decode(captureJson(("cd '%s' && %s ast broken.nupp"):format(dir, NUPP)))
     testAssert.eq(decoded.root.kind, "chunk", "recovered tree is printed")
     assert(#decoded.diagnostics > 0, "parse diagnostics are reported")
     assert(decoded.diagnostics[1].message ~= nil, "a reported parse error carries its message")
@@ -489,16 +489,16 @@ return {
         ["out/app/main.lua"] = "return true\n",
         ["site/index.html"] = "<h1>API</h1>\n",
     })
-    local dry = capture(("cd '%s' && '%s' clean --target docs --dry-run"):format(dir, NUPP))
+    local dry = capture(("cd '%s' && %s clean --target docs --dry-run"):format(dir, NUPP))
     testAssert.eq(dry, "would remove site\n", "dry run reports the selected output")
     assert(exists(dir .. "/site/index.html"), "dry run preserves the output")
 
-    local one = capture(("cd '%s' && '%s' clean --target docs"):format(dir, NUPP))
+    local one = capture(("cd '%s' && %s clean --target docs"):format(dir, NUPP))
     testAssert.eq(one, "removed site\n", "target clean reports the removed output")
     assert(not exists(dir .. "/site/index.html"), "target clean removes its output")
     assert(exists(dir .. "/out/app/main.lua"), "target clean preserves other outputs")
 
-    local all = capture(("cd '%s' && '%s' clean"):format(dir, NUPP))
+    local all = capture(("cd '%s' && %s clean"):format(dir, NUPP))
     assert(all:find("removed out", 1, true), "clean reports all outputs: " .. all)
     assert(not exists(dir .. "/out/app/main.lua"), "clean removes module outputs")
     os.execute("rm -rf '" .. dir .. "'")
@@ -508,7 +508,7 @@ function M.cleanRefusesPathsOutsideTheProject()
     local dir = tempProject({["nupp.lua"] = [[
 return {build = {entries = {"main"}, outDir = "../outside"}}
 ]],})
-    local out = capture(("cd '%s' && '%s' clean"):format(dir, NUPP))
+    local out = capture(("cd '%s' && %s clean"):format(dir, NUPP))
     assert(out:find("refusing to clean unsafe build output path", 1, true), "clean rejects parent traversal: " .. out)
     os.execute("rm -rf '" .. dir .. "'")
 end
@@ -539,7 +539,7 @@ return {
 }
 ]],
     })
-    local listed = capture(("cd '%s' && '%s' task -l"):format(dir, NUPP))
+    local listed = capture(("cd '%s' && %s task -l"):format(dir, NUPP))
 
     -- The listing is a table, so a row is a name, a kind and a description separated
     -- by runs of padding rather than by a fixed " - ".
@@ -577,34 +577,34 @@ return {
         "text listing is sorted by task name: " .. listed
     )
 
-    local detail = capture(("cd '%s' && '%s' task --list --text app"):format(dir, NUPP))
+    local detail = capture(("cd '%s' && %s task --list --text app"):format(dir, NUPP))
     assert(detail:find("Output directory: out", 1, true), "text detail includes inherited configuration: " .. detail)
     assert(detail:find("  - app.main", 1, true), "text detail includes entries: " .. detail)
 
-    local encoded = capture(("cd '%s' && '%s' task --list --json app"):format(dir, NUPP))
+    local encoded = capture(("cd '%s' && %s task --list --json app"):format(dir, NUPP))
     local decoded = require("testjson").decode(encoded)
     testAssert.eq(decoded.name, "app", "JSON detail identifies the task")
     testAssert.eq(decoded.outDir, "out", "JSON detail includes effective defaults")
     testAssert.eq(decoded.entries[1], "app.main", "JSON detail includes entries")
 
-    encoded = capture(("cd '%s' && '%s' task --list --json test"):format(dir, NUPP))
+    encoded = capture(("cd '%s' && %s task --list --json test"):format(dir, NUPP))
     decoded = require("testjson").decode(encoded)
     testAssert.eq(decoded.kind, "test", "JSON identifies the configured action kind")
     testAssert.eq(decoded.buildTarget, "app", "JSON includes the prerequisite target")
     testAssert.eq(decoded.argv[2], "tests/run.lua", "JSON includes the configured argv")
     testAssert.eq(decoded.env.MODE, "test", "JSON includes the configured environment")
 
-    local fixpoint = capture(("cd '%s' && '%s' task --list --text fixpoint"):format(dir, NUPP))
+    local fixpoint = capture(("cd '%s' && %s task --list --text fixpoint"):format(dir, NUPP))
     assert(
         fixpoint:find("Stage zero: scripts/find-stage0", 1, true),
         "text detail includes self-host configuration: " .. fixpoint
     )
-    local release = capture(("cd '%s' && '%s' task --list --text release"):format(dir, NUPP))
+    local release = capture(("cd '%s' && %s task --list --text release"):format(dir, NUPP))
     assert(
         release:find("Working directory: tools", 1, true),
         "text detail includes the configured working directory: " .. release
     )
-    encoded = capture(("cd '%s' && '%s' task --list --json release"):format(dir, NUPP))
+    encoded = capture(("cd '%s' && %s task --list --json release"):format(dir, NUPP))
     decoded = require("testjson").decode(encoded)
     testAssert.eq(decoded.cwd, "tools", "JSON detail includes the configured working directory")
     os.execute("rm -rf '" .. dir .. "'")
@@ -620,7 +620,7 @@ return {
 ]],
         ["src/main.nupp"] = "return true\n",
     })
-    local encoded = capture(("cd '%s' && '%s' task --list --json test"):format(dir, NUPP))
+    local encoded = capture(("cd '%s' && %s task --list --json test"):format(dir, NUPP))
     local decoded = require("testjson").decode(encoded)
     testAssert.eq(decoded.kind, "test", "JSON identifies the default test action")
     testAssert.eq(decoded.argv[1], "nupp", "the default test action uses Nupp")
@@ -642,7 +642,7 @@ return {
 }
 ]],
     })
-    local out = capture(("cd '%s' && '%s' task --list"):format(dir, NUPP))
+    local out = capture(("cd '%s' && %s task --list"):format(dir, NUPP))
     assert(
         out:find("build.default references unknown target missing", 1, true),
         "task discovery validates the manifest: " .. out
@@ -682,11 +682,11 @@ function M.aComputedRequireFindsItsModule()
             "src/app/plugin.nupp"
         ] = "local plugin = {}\n\nfunction plugin.hi(): string\n" .. '    return "found"\nend\n\nreturn plugin\n',
     })
-    local out = capture(("cd '%s' && '%s' build"):format(dir, NUPP))
+    local out = capture(("cd '%s' && %s build"):format(dir, NUPP))
     testAssert.eq(out, "", "the program builds: " .. out)
     local built = capture(("cd '%s' && ./build/app"):format(dir))
     assert(built:find("found", 1, true), "the module named only by a computed require is in the build: " .. built)
-    local ran = capture(("cd '%s' && '%s' run src/app/main.nupp"):format(dir, NUPP))
+    local ran = capture(("cd '%s' && %s run src/app/main.nupp"):format(dir, NUPP))
     assert(ran:find("found", 1, true), "and the program finds it at run time: " .. ran)
     os.execute("rm -rf '" .. dir .. "'")
 end
@@ -701,7 +701,7 @@ function M.checksModulesNothingRequires()
             "src/app/orphan.nupp"
         ] = "local orphan = {}\n\nfunction orphan.wrong(): string\n" .. "    return 42\nend\n\nreturn orphan\n",
     })
-    local out = capture(("cd '%s' && '%s' check"):format(dir, NUPP))
+    local out = capture(("cd '%s' && %s check"):format(dir, NUPP))
     assert(out:find("NUPP2002", 1, true), "the orphan's type error is reported: " .. out)
     assert(out:find("orphan.nupp", 1, true), "and named: " .. out)
     os.execute("rm -rf '" .. dir .. "'")
@@ -726,7 +726,7 @@ return {
         ["src/shared/answer.nupp"] = "return 42\n",
         ["src/other/orphan.nupp"] = "local value: string = 42\nreturn value\n",
     })
-    local out = capture(("cd '%s' && '%s' build --target app"):format(dir, NUPP))
+    local out = capture(("cd '%s' && %s build --target app"):format(dir, NUPP))
     testAssert.eq(out, "", "a scoped target ignores source outside its set: " .. out)
     os.execute("rm -rf '" .. dir .. "'")
 end
@@ -738,7 +738,7 @@ function M.targetSourcesRejectEmptyAndEscapingSelections()
 }}]],
         ["src/main.nupp"] = "return 1\n",
     })
-    local missingOut = capture(("cd '%s' && '%s' build"):format(missing, NUPP))
+    local missingOut = capture(("cd '%s' && %s build"):format(missing, NUPP))
     assert(
         missingOut:find("build.sources matched nothing: src/missing", 1, true),
         "a misspelled source set fails: " .. missingOut
@@ -751,7 +751,7 @@ function M.targetSourcesRejectEmptyAndEscapingSelections()
 }}]],
         ["src/main.nupp"] = "return 1\n",
     })
-    local escapingOut = capture(("cd '%s' && '%s' build"):format(escaping, NUPP))
+    local escapingOut = capture(("cd '%s' && %s build"):format(escaping, NUPP))
     assert(
         escapingOut:find("build.sources must stay inside the project", 1, true),
         "a source set cannot escape its project: " .. escapingOut
@@ -770,7 +770,7 @@ end
 return Model()
 ]],
     })
-    local first = require("testjson").decode(captureJson(("cd '%s' && '%s' build --json"):format(dir, NUPP)))
+    local first = require("testjson").decode(captureJson(("cd '%s' && %s build --json"):format(dir, NUPP)))
     assert(first.ok and #first.derives == 1, "cold build reports all derives")
     local byProvider = {}
     for _, observation in ipairs(first.derives) do
@@ -783,7 +783,7 @@ return Model()
         "build observations expose bounded generation facts"
     )
 
-    local second = require("testjson").decode(captureJson(("cd '%s' && '%s' build --json"):format(dir, NUPP)))
+    local second = require("testjson").decode(captureJson(("cd '%s' && %s build --json"):format(dir, NUPP)))
     assert(second.ok and #second.derives == 1, "cached build preserves derive observations")
     for index, observation in ipairs(first.derives) do
         testAssert.eq(
