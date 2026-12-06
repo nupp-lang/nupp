@@ -4,6 +4,9 @@ local test = require("assert")
 
 local HERE = require("helpers.paths").tests
 local ROOT = HERE .. "/.."
+local NUPP = require("helpers.nuppcommand").command
+local incli = require("helpers.incli")
+local inlsp = require("helpers.inlsp")
 
 -- The URI the server answers with for a path. RFC 8089 gives a Windows drive
 -- path a leading slash, so `C:/x` is `file:///C:/x`, not `file://C:/x`.
@@ -108,14 +111,13 @@ local function runSession(messages, rootDir)
 end
 
 local function serveRaw(input, rootDir)
+    -- A process: the subject is the stdio server, its relay child and framing.
     local infile, outfile, errfile = os.tmpname(), os.tmpname(), os.tmpname()
     local f = assert(io.open(infile, "wb"))
     f:write(input)
     f:close()
     local status = os.execute(
-        (
-            "'%s/bin/nupp' lsp serve '%s' < '%s' > '%s' 2>'%s'"
-        ):format(ROOT, rootDir or scratchRoot(), infile, outfile, errfile)
+        ("%s lsp serve '%s' < '%s' > '%s' 2>'%s'"):format(NUPP, rootDir or scratchRoot(), infile, outfile, errfile)
     )
     local out = assert(io.open(outfile, "rb")):read("*a")
     local errors = assert(io.open(errfile, "rb")):read("*a")
@@ -159,87 +161,35 @@ end
 -- answers with: a round trip proves every message ahead of it has been handled,
 -- and an unknown method is the cheapest one that touches no state.
 local function runLiveSession(steps, rootDir)
-    if package.config:sub(1, 1) == "\\" then
-        test.suite.skip("the live LSP harness requires POSIX named pipes")
-    end
-    local dir = os.tmpname()
-    os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
-    local inPath, outPath = dir .. "/in", dir .. "/out"
-    assert(os.execute("mkfifo '" .. inPath .. "'") == 0)
-    assert(
-        os.execute(
-            (
-                "'%s/bin/nupp' lsp serve '%s' < '%s' > '%s' 2>'%s/err' &"
-            ):format(ROOT, rootDir or scratchRoot(), inPath, outPath, dir)
-        ) == 0
-    )
-
-    local input = assert(io.open(inPath, "wb"))
-    input:setvbuf("no")
-
-    local function output()
-        local file = io.open(outPath, "rb")
-        if not file then
-            return ""
-        end
-        local text = file:read("*a")
-        file:close()
-
-        return text
-    end
-
-    local function waitFor(needle, label)
-        for _ = 1, 1500 do
-            if output():find(needle, 1, true) then
-                return
-            end
-            os.execute("sleep 0.02")
-        end
-        input:close()
-        local stderrFile = io.open(dir .. "/err", "rb")
-        local complaint = stderrFile and stderrFile:read("*a") or ""
-        error(
-            (
-                "timed out waiting for %s\n      server stderr: %s\n      last output: %s"
-            ):format(label or needle, complaint, output():sub(-400)),
-            2
-        )
-    end
-
+    -- In this process (`helpers.inlsp`) the order is the list's: a burst of
+    -- messages is one segment the transport holds whole, and a function step
+    -- runs once every message ahead of it has been answered. The sync request
+    -- the piped harness sent before each function step is still sent, so the
+    -- output is the same.
+    local segments, burst = {}, {}
     local syncId = 90000
 
-    local function sync()
-        syncId = syncId + 1
-        input:write(frame({jsonrpc = "2.0", id = syncId, method = "$/nupp.testSync"}))
-        waitFor('"id":' .. syncId, "the server to catch up")
-    end
-
-    local lastId = nil
-    for _, step in ipairs(steps) do
-        if type(step) == "function" then
-            sync()
-            step()
-        else
-            input:write(frame(step))
-            if step.id then
-                lastId = step.id
-            end
+    local function flush()
+        if #burst > 0 then
+            segments[#segments + 1] = table.concat(burst)
+            burst = {}
         end
     end
-    -- The session's own last request is what says it is finished. Syncing here
-    -- instead would hang: a session ends by asking the server to exit, and a
-    -- server that has exited answers nothing.
-    if lastId then
-        waitFor('"id":' .. lastId, "the session's last request")
-    else
-        sync()
-    end
-    input:close()
-    local text = output()
-    os.execute("rm -rf '" .. dir .. "'")
 
-    return text
+    for _, step in ipairs(steps) do
+        if type(step) == "function" then
+            syncId = syncId + 1
+            burst[#burst + 1] = frame({jsonrpc = "2.0", id = syncId, method = "$/nupp.testSync"})
+            flush()
+            segments[#segments + 1] = step
+        else
+            burst[#burst + 1] = frame(step)
+        end
+    end
+    flush()
+    local out = inlsp.serve(rootDir or scratchRoot(), segments)
+
+    return out
 end
 
 local function decodeMessages(output)
@@ -390,13 +340,9 @@ local M = {}
 -- one way.
 function M.bareLspPrintsHelpAndServingIsSpelledServe()
     local function run(arguments)
-        local pipe = assert(
-            io.popen(("'%s/bin/nupp' %s < /dev/null 2>&1; echo \"__exit__:$?\""):format(ROOT, arguments))
-        )
-        local out = pipe:read("*a")
-        pipe:close()
+        local code, _, _, both = incli.run(incli.words(arguments))
 
-        return out
+        return both .. "__exit__:" .. code
     end
 
     local bare = run("lsp")
@@ -1264,17 +1210,7 @@ function M.theLaunchRootAndTheClientFolderAreOneFolder()
     }) do
         input[#input + 1] = frame(message)
     end
-    local infile, outfile = os.tmpname(), os.tmpname()
-    local f = assert(io.open(infile, "wb"))
-    f:write(table.concat(input))
-    f:close()
-    local here = io.popen("cd '" .. ROOT .. "' && pwd")
-    local launcher = here:read("*l") .. "/bin/nupp"
-    here:close()
-    os.execute(("cd '%s' && '%s' lsp serve . < '%s' > '%s' 2>/dev/null"):format(dir, launcher, infile, outfile))
-    local out = assert(io.open(outfile, "rb")):read("*a")
-    os.remove(infile)
-    os.remove(outfile)
+    local out = inlsp.serve(".", {table.concat(input)}, {cwd = dir})
     os.execute("rm -rf '" .. dir .. "'")
     local published = diagnosticsFor(out, uri)
     assert(#published > 0, "diagnostics published for the opened file:\n" .. out)
