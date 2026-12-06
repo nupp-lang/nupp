@@ -14,6 +14,18 @@ local scalarcalls = require("nupp.runtime.scalarcalls")
 local debugcalls = require("nupp.runtime.debugcalls")
 
 local type PairIterator = @nosuspend function(): ((any, any) | (nil))
+local type PairStep = @nosuspend function(any, any): (any, any)
+local type PairFactory = function(borrows source: table): (PairStep, any, any)
+
+-- Library protocols consult the actual metatable even when it is protected.
+local function protocolMember(borrows value: table, name: string): any
+    local mt: any = hostcalls.snapshotmetatable(value)
+    if mt ~= nil then
+        return rawget(mt, name)
+    end
+
+    return nil
+end
 
 -- The ambient `package` table: its `loaded` and `preload` as Lua's, and
 -- fields a program sets on it. `loaded` holds the standard libraries, as
@@ -407,6 +419,27 @@ export const functions: {[string]: any} = {
         return step, t, 0
     end,
     pairs = function(borrows t: table): PairIterator borrows (t)
+        local factory = protocolMember(t, "__pairs") as PairFactory?
+        if factory ~= nil then
+            local step, state, key = factory(t)
+            local finished = false
+            local iterate: @nosuspend function(): (
+                (any, any) | (nil)
+            ) borrows (t) = function(): ((any, any) | (nil)) borrows (t)
+                if finished then
+                    return nil
+                end
+                local nextkey, value = step(state, key)
+                key = nextkey
+                if nextkey == nil then
+                    finished = true
+                    return nil
+                end
+
+                return nextkey, value
+            end
+            return iterate
+        end
         -- The builtin traverses synchronously and retains no table beyond the call.
         local nextPair = next as @nosuspend function(borrows source: table, key: any?): (any, any)
         local key: any = nil
@@ -528,6 +561,17 @@ export const functions: {[string]: any} = {
     end,
     ["table.clone"] = function(t: table): table
         return table.clone(t)
+    end,
+    ["table.contains"] = function(t: table, element: any): boolean
+        if type(t) ~= "table" then
+            error("bad argument #1 to 'contains' (table expected)", 2)
+        end
+        local contains: any = protocolMember(t, "__contains")
+        if contains ~= nil then
+            return contains(t, element)
+        end
+
+        return rawget(t, element) == true
     end,
     ["math.random"] = function(...: any): number
         local count = select("#", ...)

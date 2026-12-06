@@ -288,6 +288,72 @@ function M.metatablesAnswerAbsentKeysOnly()
     testAssert.eq(viaIndexFn, "computed:anything", "__index as a function is called with the key")
 end
 
+function M.setContractReadsMembersThroughTheMetatable()
+    local present, collision, saved, size, visited, savedKey, stopped, ordinary = run({
+        "local record View is Set<string>",
+        "    count: boolean",
+        "end",
+        "function View:__contains(element: string): boolean return element == 'member' end",
+        "function View:__len(): integer return 1 end",
+        "function View:__pairs(): (function(any, any): ((string, true) | (nil)), string, nil)",
+        "    local function step(name: any, previous: any): ((string, true) | (nil))",
+        "        if previous ~= nil then return nil end",
+        "        return name as string, true",
+        "    end",
+        "    return step, 'member', nil",
+        "end",
+        "local function member<T>(set: Set<T>, element: T): boolean",
+        "    return table.contains(set, element)",
+        "end",
+        "local view = View(count = true)",
+        "local selected: Set<string> = view",
+        "local seen: {string} = {}",
+        "for key, value in pairs(selected) do",
+        "    local present: true = value",
+        "    if present then seen[#seen + 1] = key end",
+        "end",
+        "local contains = table.contains",
+        "local savedPairs: any = pairs",
+        "local iterator: any = savedPairs(view)",
+        "local savedKey = iterator()",
+        "local stop = iterator()",
+        "local stopped = stop == nil and iterator() == nil",
+        "local ordinary = ''",
+        "for key, value in pairs({a = 1, b = 2}) do ordinary = ordinary .. key .. value end",
+        "return member(view, 'member'), table.contains(view, 'count'), contains(view, 'member'),",
+        "    #selected, table.concat(seen, ','), savedKey, stopped, ordinary",
+    })
+    testAssert.eq(present, true)
+    testAssert.eq(collision, false, "a record field is not a set element")
+    testAssert.eq(saved, true, "membership also works when the function is saved")
+    testAssert.eq(size, 1)
+    testAssert.eq(visited, "member", "the iterator sees elements instead of record fields")
+    testAssert.eq(savedKey, "member")
+    testAssert.eq(stopped, true, "exhaustion does not restart the saved iterator")
+    testAssert.eq(ordinary, "a1b2", "ordinary hash tables keep their iteration order")
+end
+
+function M.setMembershipUsesTheActualMetatable()
+    local direct, saved, directKey, savedKey, directReceiver, savedReceiver = run({
+        "local meta = {__metatable = false, __contains = function(_: any, key: any): boolean return key == 'x' end}",
+        "local subject: any = setmetatable({}, meta)",
+        "local library: any = table",
+        "local contains: any = library['contains']",
+        "local raw: any = {x = true}",
+        "local invalid: any = false",
+        "local directReceiver = pcall(function() return table.contains(invalid, 'x') end)",
+        "local savedReceiver = pcall(function() return contains(invalid, 'x') end)",
+        "return table.contains(subject, 'x'), contains(subject, 'x'),",
+        "    table.contains(raw, nil as any), contains(raw, nil), directReceiver, savedReceiver",
+    })
+    testAssert.eq(direct, true)
+    testAssert.eq(saved, true)
+    testAssert.eq(directKey, false)
+    testAssert.eq(savedKey, false)
+    testAssert.eq(directReceiver, false)
+    testAssert.eq(savedReceiver, false)
+end
+
 function M.nilAndNaNKeysAreErrorsAndReadNil()
     local nilOk, nilMessage, nanOk, nanMessage, readNaN = run({
         "local t: {[any]: any} = {}",

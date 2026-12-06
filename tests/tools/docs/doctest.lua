@@ -6126,10 +6126,13 @@ function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch()
     end
     assert(api:find('>functions</a>', 1, true), "global functions need their own group")
     assert(api:find('>globals</a>', 1, true), "global variables need their own group")
-    assert(not api:find('>Intrinsic types</a>', 1, true), "empty root type category")
+    assert(
+        api:find('href="../../../reference/lua/index.html#types">Intrinsic types</a>', 1, true),
+        "the intrinsic type category needs its own group"
+    )
     assert(not api:find('>Layout reflection</a>', 1, true), "retired root reflection category")
     assert(api:find('<code>types</code>', 1, true), "the public types root disappeared")
-    for _, anchor in ipairs({"io.write", "io.style", "io.open", "_G", "print"}) do
+    for _, anchor in ipairs({"io.write", "io.style", "io.open", "_G", "print", "Set"}) do
         assert(not api:find("#" .. anchor .. '\"', 1, true), "a declaration became a left navigation leaf: " .. anchor)
     end
     assert(api:find('href="../../../modules/assert/index.html"', 1, true), "callable global lost its module page")
@@ -6154,6 +6157,7 @@ function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch()
     assert(nested:find('id="io.example.join"', 1, true), "a declaration disappeared from the body")
     assert(not api:find(">LuaJIT</a>", 1, true), "obsolete LuaJIT navigation entry")
     local aggregate = readFile(dir .. "/site/reference/lua/index.html")
+    assert(aggregate:find('id="Set"', 1, true), "the Set type is missing from the API reference")
     for anchor in api:gmatch('href="%.%./%.%./%.%./reference/lua/index%.html#([^"]+)"') do
         assert(aggregate:find('id="' .. anchor .. '"', 1, true), "navigation target does not exist: " .. anchor)
     end

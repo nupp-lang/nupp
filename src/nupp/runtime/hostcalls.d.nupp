@@ -15,7 +15,7 @@ local record hostcalls
     snapshotguard: function(target: any, active: boolean): nil
 
     -- The metatable attached to a table the snapshot codec is visiting.
-    snapshotmetatable: function(object: any): any
+    snapshotmetatable: function(borrows object: any): any
 
     -- The digest and closure identities of the packaged program.
     snapshotcode: function(unused: nil): string

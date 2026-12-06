@@ -51,6 +51,7 @@ export const META_MODE: uint64 = 20ULL
 -- "__nuppfield", a table of each typed field's kind by name, and at 0 the
 -- function that raises when a store would break one.
 export const META_FIELDS: uint64 = 21ULL
+export const META_CONTAINS: uint64 = 22ULL
 
 -- The field kinds a record declaration checks a store against: any number,
 -- a boolean, a string.
@@ -115,6 +116,9 @@ local function makeMetaKey(ctx: voidptr, which: uint64): uint64
         elseif which == META_FIELDS then
             refused = strings.appendWord(h, builder, 0x69667070756e5f5fULL, 8ULL)
                 | strings.appendWord(h, builder, 0x646c65ULL, 3ULL)
+        elseif which == META_CONTAINS then
+            refused = strings.appendWord(h, builder, 0x6961746e6f635f5fULL, 8ULL)
+                | strings.appendWord(h, builder, 0x736eULL, 2ULL)
         else
             refused = strings.appendWord(h, builder, 0x61746174656d5f5fULL, 8ULL)
                 | strings.appendWord(h, builder, 0x656c62ULL, 3ULL)
