@@ -15,6 +15,10 @@ on:
   push:
     branches:
       - "**"
+      # A merge queue branch gets its full run from `merge_group`. A push run
+      # there is the reduced PR profile, and its `required-ci` would gate the
+      # queue first.
+      - "!gh-readonly-queue/**"
     # A pre-release tag (`v0.0.15-vm.1`) names a commit its branch push already
     # tested; running the matrix again over the same commit buys nothing.
     tags:
