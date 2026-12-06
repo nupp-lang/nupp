@@ -273,6 +273,7 @@ export function new(g: any, options: any?): any
         loopOf = {},
         loops = {},
         safepoints = {},
+        fixed = {},
         emitted = 0,
         temps = 0,
         removed = 0,
@@ -512,6 +513,32 @@ export function finishBlock(s: any, term: any): nil
     term.edges = term.edges or {}
     assert(#term.edges == 0, "a terminator with edges goes through select or loop")
     terminate(s, term)
+end
+
+--- Ends the current block in a call, `term` an `invoke` terminator without
+--- its edge, and continues in a new block whose `count` leading parameters
+--- are the call's results, answered in order. Values live across the call
+--- reach the continuation as they reach any block.
+export function invoke(s: any, term: any, count: integer, kind: string): {integer}
+    local from = open(s)
+    local target = newBlock(s)
+    local results: {integer} = {}
+    for i = 1, count do
+        results[i] = newValue(s, kind, target)
+    end
+    s.fixed[target] = results
+    local edge = {target = target, args = {}}
+    term.edges = {edge}
+    term.result = results[1]
+    if count > 1 then
+        term.results = results
+    end
+    terminate(s, term)
+    addPred(s, target, from, edge)
+    seal(s, target)
+    s.current = target
+
+    return results
 end
 
 --- Ends the current block in a branch on `cond`. Build each arm after
@@ -848,6 +875,9 @@ export function finish(s: any): any
     end
     for id = 1, #blocks do
         local params = blocks[id].params
+        for _, v in ipairs(s.fixed[id] or {}) do
+            params[#params + 1] = v
+        end
         local survivors = {}
         for _, phi in ipairs(s.phis[id]) do
             if not phi.removed then
@@ -890,17 +920,32 @@ export function finish(s: any): any
             end
         end
         local t = b.term
-        if t.value ~= nil then
-            used[t.value] = true
+        for _, field in ipairs({"value", "callee", "spread"}) do
+            if type(t[field]) == "number" then
+                used[t[field]] = true
+            end
         end
-        for _, v in ipairs(t.values or {}) do
+        for _, field in ipairs({"values", "args"}) do
+            for _, v in ipairs(t[field] or {}) do
+                if type(v) == "number" then
+                    used[v] = true
+                end
+            end
+        end
+        -- A call's several results keep their positions, as pruning keeps
+        -- them; a single one goes when nothing reads it.
+        local results = t.results or {}
+        for _, v in ipairs(results) do
             used[v] = true
         end
         for _, e in ipairs(t.edges) do
-            for i, p in ipairs(blocks[e.target].params) do
+            local params = blocks[e.target].params
+            local offset = #(s.fixed[e.target] or {})
+            for i = offset + 1, #params do
+                local p = params[i]
                 local list = feeders[p] or {}
                 feeders[p] = list
-                list[#list + 1] = e.args[i]
+                list[#list + 1] = e.args[i - offset]
             end
         end
     end

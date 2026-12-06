@@ -27,10 +27,9 @@ local hash = require("nupp.compiler.hash")
 local numeric = require("nupp.compiler.pe.numeric")
 const {type Module} = require("nupp.compiler.pe.coreform")
 
--- The fields of a core node that are not its construct: the checker's
--- annotations, which the source's identity already covers and which hold
--- cycles.
-local ANNOTATIONS: {[string]: boolean} = {type = true, effects = true, definition = true, signature = true}
+-- The fields of a core node that are not its construct: the checker's annotations and
+-- source node, which the source's identity already covers and which hold cycles.
+local ANNOTATIONS: {[string]: boolean} = {type = true, effects = true, definition = true, signature = true, node = true}
 
 -- A canonical spelling of a scalar: kind and exact bits.
 local function scalar(v: any): string?
