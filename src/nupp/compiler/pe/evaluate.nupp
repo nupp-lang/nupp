@@ -1596,10 +1596,10 @@ eval = function(ev: any, e: any): any
     elseif kind == "global" then
         -- A global the ABI the evaluation is bound to knows, such as a
         -- handler's `error`.
-        local bound = not LIBRARIES[e.name] and ev.options.externals and ev.options.externals({
-            global = true,
-            name = e.name
-        })
+        local bound: any = nil
+        if not LIBRARIES[e.name] and ev.options.externals then
+            bound = ev.options.externals({global = true, name = e.name})
+        end
         if bound ~= nil then
             return bound
         end
