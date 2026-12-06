@@ -31,6 +31,11 @@ there too.
 -- The globals a chunk starts with
 ----------------------------------------------------------------------------
 
+--- A collection of distinct elements with membership, size, and iteration.
+interface Set<T>
+    metamethod __len: function(self): integer
+end
+
 --- Writes every argument to standard output, converted with `tostring`, separated by
 --- tabs and followed by a newline.
 ---
@@ -909,6 +914,14 @@ const table: {
     --- @param t the table to copy
     --- @return a new table holding the same keys, values and metatable
     @readonly clone: @nosuspend function<T is table>(t: T): T,
+
+    --- Tests whether `element` belongs to `set`.
+    ---
+    --- @typearg T the element type
+    --- @param set the set to search
+    --- @param element the element to find
+    --- @return whether the set contains the element
+    @readonly contains: function<T>(set: Set<T>, element: T): boolean,
 
     -- From Luau
 

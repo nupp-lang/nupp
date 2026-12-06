@@ -1954,6 +1954,16 @@ export function install(
             stat.resolvedType = n
             n.deriveDeclaration = stat
             n.moduleName = c.result.moduleName
+            if c.filename == "nupp:lua.d.nupp" and n.name == "Set" and n.declKind == "interface" then
+                -- The pinned checker also reads the prelude. Install the new
+                -- contracts here until that checker recognizes their names.
+                local element = assert(n.typeParams and n.typeParams[1])
+                local item = T.pack({element, T.literal(true, T.boolean)})
+                local results = T.packUnion({item, T.pack({T.nil_})})
+                local step = T.funcWith(T.func({T.any, T.any}, {}) as T.Func, {retPack = results})
+                n.metamethods.__contains = T.func({selfBinder, element}, {T.boolean})
+                n.metamethods.__pairs = T.func({selfBinder}, {step, T.any, T.any})
+            end
             if n.declKind == "interface" and stat.sealedTok then
                 n.sealedModule = n.moduleName or c.filename
             end
@@ -2603,6 +2613,20 @@ export function install(
                         c.diag("NUPP2118", e.name, ("duplicate metamethod contract %q"):format(e.name.text))
                     else
                         localMetamethods[e.name.text] = true
+                        local inherited = n.metamethods[e.name.text]
+                        local set = c.env and c.env.globalTypes and c.env.globalTypes.Set
+                        if inherited
+                            and set
+                            and set.tag == "nominal"
+                            and inheritsDeclaration(n, set)
+                            and not relations.memberIsA(mt, inherited, n, n)
+                        then
+                            c.diag(
+                                "NUPP2118",
+                                e.name,
+                                ("metamethod %s does not satisfy its inherited contract"):format(e.name.text)
+                            )
+                        end
                         n.metamethods[e.name.text] = mt
                         c.markToken(e.name, c.definition(e.name, "method"), mt, "method")
                     end
