@@ -37,12 +37,47 @@ end
 local function broadJobs()
     local jobs = {}
     for _, name in ipairs(classifier().jobs) do
-        if name ~= "proofs" and name ~= "no-rust" then
+        if name ~= "proofs" and name ~= "no-rust" and name ~= "macos-smoke" then
             jobs[#jobs + 1] = name
         end
     end
 
     return jobs
+end
+
+function M.mergeCandidatesRunOnlyTheApplicableMacosSmoke()
+    local ci = classifier()
+    for _, path in ipairs({
+        "src/nupp/compiler/check/callexpr.nupp",
+        "src/nupp/runtime/core/coretables.nupp",
+        ".github/workflows/compiler.yml",
+        "docs/README.md",
+        "tests/editors/lsptest.lua",
+    }) do
+        local jobs = ci.withMacosSmoke(ci.classify({path}), false).jobs
+        test(not jobs["macos-smoke"], path .. " should leave Mac execution to nightly")
+        test(not jobs["macos-integration"] and not jobs["no-rust"], path .. " should leave the full Mac run to nightly")
+    end
+    for _, path in ipairs({
+        "src/nupp/core/guestbuild.nupp",
+        "native/corebridge/tlsbio.c",
+        "src/nupp/compiler/vm/nativeos.nupp",
+        "src/nupp/runtime/core/foreignabi.nupp",
+        "src/nupp/runtime/provider/nativestorage.nupp",
+        "src/nupp/tools/build/package.nupp",
+        "scripts/toolchain.pins",
+        "uncataloged-input",
+    }) do
+        local jobs = ci.withMacosSmoke(ci.classify({path}), false).jobs
+        test(jobs["macos-smoke"], path .. " should run the Mac smoke test")
+        test(not jobs["macos-integration"] and not jobs["no-rust"], path .. " should leave the full Mac run to nightly")
+    end
+    local smoke = ci.withMacosSmoke(ci.classify({}), true)
+    test(smoke.jobs["macos-smoke"], "a missing merge diff keeps a Mac smoke check")
+    ci.linuxOnly(smoke)
+    test(not smoke.jobs["macos-smoke"], "Linux-only mode drops the Mac smoke check")
+    local nightly = ci.classify({}).jobs
+    test(nightly["macos-integration"] and nightly["no-rust"] and not nightly["macos-smoke"])
 end
 
 function M.compilerChangeSelectsEveryPlatformAndFixpoint()

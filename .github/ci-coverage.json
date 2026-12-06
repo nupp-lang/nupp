@@ -52,11 +52,19 @@
     },
     "build-macos": {
       "platforms": ["macos"],
-      "selectedBy": "macos-integration",
+      "selectedBy": "macos-integration, macos-smoke",
       "steps": [
         {
           "name": "Build the compiler",
           "guarantees": ["the compiler builds from these sources, once, for every macOS leg"]
+        },
+        {
+          "name": "Run the macOS native smoke test",
+          "guarantees": ["the macOS runtime loads and passes its C bridge and ABI contracts"]
+        },
+        {
+          "name": "Run the macOS package smoke test",
+          "guarantees": ["bootstrap and packaging changes build and launch a standalone Mac application"]
         },
         {
           "name": "Prepare the catalog kernels",
@@ -117,6 +125,11 @@
         {
           "name": "Run the native platform bridge contracts",
           "guarantees": ["the core bridge's C contracts on hosts running the native core"]
+        },
+        {
+          "name": "Run the Linux native smoke test",
+          "platforms": ["linux"],
+          "guarantees": ["portable native-core changes lower and execute a guest with the tested bridge"]
         },
         {
           "name": "Run the native core suites",

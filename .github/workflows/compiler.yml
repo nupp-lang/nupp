@@ -37,7 +37,7 @@ on:
   workflow_dispatch:
     inputs:
       macos:
-        description: Run the full macOS lanes, not only its gates and native core
+        description: Run the full macOS suite and cold bootstrap
         type: boolean
         default: false
       cold_pr:
@@ -105,6 +105,16 @@ env:
       || github.event_name == 'pull_request'
       || (github.event_name == 'workflow_dispatch' && inputs.cold_pr) }}
   NUPP_CI_COLD_WINDOWS: ${{ github.event_name == 'workflow_dispatch' && inputs.cold_pr }}
+  # Use one Mac runner for sensitive merge candidates. Full runs are nightly
+  # or explicitly requested; task-branch runs leave Macs to the merge queue.
+  NUPP_CI_MACOS_MODE: >-
+    ${{ (github.event_name == 'schedule'
+      || (github.event_name == 'workflow_dispatch' && inputs.macos && !inputs.cold_pr)
+      || (github.event_name == 'push' && contains(github.event.head_commit.message, '[ci macos]'))
+      || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:macos')))
+      && 'full'
+      || (github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && !inputs.cold_pr))
+      && 'smoke' || 'off' }}
   # Pull requests and task branches test the compiler the trunk's builder
   # produced from their sources, without rebuilding it with its own lowering:
   # that rebuild is what the trunk's fixpoint checks. Trunk, nightly and
@@ -149,6 +159,7 @@ jobs:
       fast-checks: ${{ steps.classify.outputs.fast-checks }}
       linux-integration: ${{ steps.classify.outputs.linux-integration }}
       macos-integration: ${{ steps.classify.outputs.macos-integration }}
+      macos-smoke: ${{ steps.classify.outputs.macos-smoke }}
       windows-integration: ${{ steps.classify.outputs.windows-integration }}
       gpu-linux: ${{ steps.classify.outputs.gpu-linux }}
       gpu-windows: ${{ steps.classify.outputs.gpu-windows }}
@@ -372,16 +383,6 @@ jobs:
           NUPP_CI_LINUX_ONLY: >-
             ${{ vars.NUPP_LINUX_ONLY == 'true'
             && github.event_name != 'schedule' }}
-          # A push leaves macOS out unless its commit asks for it, and so does a
-          # pull request without `ci:macos`. The change was already tested on a
-          # Mac before it was pushed (AGENTS.md, Verification); the nightly run
-          # is the macOS backstop.
-          NUPP_CI_NO_MACOS: >-
-            ${{ (github.event_name == 'push'
-            && !contains(github.event.head_commit.message, '[ci macos]'))
-            || (github.event_name == 'pull_request'
-            && !contains(github.event.pull_request.labels.*.name, 'ci:macos'))
-            || (github.event_name == 'workflow_dispatch' && inputs.cold_pr) }}
           # A pull request or a push to a task branch leaves the fixpoint out.
           # A compiler change is run through it locally before it is pushed
           # (AGENTS.md, Verification); trunk pushes, the nightly run and a
@@ -410,16 +411,11 @@ jobs:
         env:
           SELECTED_LINUX: ${{ steps.classify.outputs.linux-integration }}
           SELECTED_MACOS: ${{ steps.classify.outputs.macos-integration }}
+          SELECTED_MACOS_SMOKE: ${{ steps.classify.outputs.macos-smoke }}
           SELECTED_FAST_CHECKS: ${{ steps.classify.outputs.fast-checks }}
           SELECTED_WINDOWS: ${{ steps.classify.outputs.windows-integration }}
           SELECTED_WINDOWS_COMPILER: ${{ steps.classify.outputs.gpu-windows }}
-          # The full macOS lanes: nightly, a dispatch asking for them, a pushed
-          # commit saying `[ci macos]`, or a pull request labeled `ci:macos`.
-          MACOS_FULL: >-
-            ${{ github.event_name == 'schedule'
-            || (github.event_name == 'workflow_dispatch' && inputs.macos)
-            || contains(github.event.head_commit.message, '[ci macos]')
-            || contains(github.event.pull_request.labels.*.name, 'ci:macos') }}
+          MACOS_FULL: ${{ env.NUPP_CI_MACOS_MODE == 'full' }}
           # The core's regression legs: a change the classifier gives the
           # `core` surface, or one whose reach it cannot narrow.
           SELECTED_CORE: >-
@@ -510,6 +506,11 @@ jobs:
     needs: classify
     if: needs.classify.outputs.build-macos == 'true'
     runs-on: macos-15
+    env:
+      NUPP_CI_MACOS_PACKAGE_SMOKE: >-
+        ${{ needs.classify.outputs.macos-smoke == 'true'
+          && (contains(needs.classify.outputs.selection, '"bootstrap"')
+            || contains(needs.classify.outputs.selection, '"packaging"')) }}
     # The measured empty-cache native bootstrap took just under three hours.
     timeout-minutes: 240
     steps:
@@ -517,9 +518,33 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Build the compiler
+        if: needs.classify.outputs.macos-integration == 'true' || env.NUPP_CI_MACOS_PACKAGE_SMOKE == 'true'
         uses: ./.github/actions/prepare
+        env:
+          NUPP_CORE_SECOND_STAGE: ${{ needs.classify.outputs.macos-smoke == 'true' && '0' || env.NUPP_CORE_SECOND_STAGE }}
         with:
           save: "true"
+
+      # Bridge-only checks share the toolchain the nightly compiler build saved.
+      - name: Restore the macOS bridge toolchain
+        if: needs.classify.outputs.macos-smoke == 'true' && env.NUPP_CI_MACOS_PACKAGE_SMOKE != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .nupp-cache/toolchain
+          key: >-
+            nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-${{
+            hashFiles('scripts/toolchain.pins', 'scripts/toolchain') }}
+          restore-keys: nupp-toolchain-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Run the macOS native smoke test
+        if: needs.classify.outputs.macos-smoke == 'true'
+        shell: bash
+        run: ./scripts/core-bridge --test
+
+      - name: Run the macOS package smoke test
+        if: env.NUPP_CI_MACOS_PACKAGE_SMOKE == 'true'
+        shell: bash
+        run: ./bin/nupp test --jobs=1 --case=builtinpackagetest/aBundleThatBindsNothingStagesNoneOfIt
 
       - name: Prepare Node.js for this platform's test jobs
         if: needs.classify.outputs.macos-integration == 'true'
@@ -780,6 +805,35 @@ jobs:
         if: matrix.kind == 'gates' || matrix.kind == 'bridge'
         shell: bash
         run: ./scripts/core-bridge --test
+
+      # The nightly run seeds this store on the default branch so merge
+      # candidates can restore it. Each kernel validates its own content key.
+      - name: Cache the Linux native smoke kernels
+        if: &linux-native-smoke >-
+          runner.os == 'Linux' && matrix.kind == 'gates'
+          && (github.event_name == 'schedule'
+            || (github.event_name == 'merge_group'
+              && contains(needs.classify.outputs.selection, '"core"')))
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/nupp/kernels
+          key: >-
+            nupp-native-smoke-v1-${{ runner.os }}-${{ runner.arch }}-${{
+            hashFiles('src/nupp/compiler/**', 'src/nupp/core/**', 'src/nupp/runtime/core/**', 'tests/core/units/nupp.lua') }}
+          restore-keys: nupp-native-smoke-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Run the Linux native smoke test
+        if: *linux-native-smoke
+        working-directory: tests/core/guests
+        shell: bash
+        env:
+          NUPP_GUEST_BRIDGE: ${{ github.workspace }}/build/c-core-bridge/nupp-core
+          NUPP_GUEST_GUARD: ${{ github.workspace }}/build/c-core-bridge/nupp-core-guard
+          NUPP_GUEST_JOBS: 1
+          NUPP_GUEST_MODES: normal
+          NUPP_GUEST_QUICK: 1
+          NUPP_GUEST_JOB_TIMEOUT: 180
+        run: ../../../bin/nupp run run.lua fresh
 
       # Keep the external corpus and the C importer explicit. A configured
       # corpus used to be absent and silently skipped, while an import-c failure
@@ -1363,9 +1417,7 @@ jobs:
   # checks, builds, tests and packages programs that then run relocated and
   # offline, while shims in front of the runner's own Cargo and rustup fail
   # and record any call. It needs no compiler job: building from nothing is
-  # what it proves. Cold, it is two hours of a runner, so the classifier selects
-  # it only for what a bootstrap runs through, and a push only with
-  # `[ci macos]`; nightly runs it.
+  # what it proves. Run it at night and in requested full macOS runs.
   no-rust-macos:
     name: No Rust toolchain / macOS arm64
     needs: classify
