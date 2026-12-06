@@ -1,5 +1,5 @@
 ---
-repo: nupp
+repo: nupp-pe
 category: Compiler
 ---
 
