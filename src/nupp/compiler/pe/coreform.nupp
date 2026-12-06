@@ -747,7 +747,8 @@ end
 -- A module `const` of one name bound to a `require` of a module or to a
 -- number literal, which a function body may read as what it is.
 local function declareConstant(st: any, stat: any): nil
-    if not stat.isConst or #stat.names ~= 1 or #stat.exprs ~= 1 then
+    -- `const x: T` alone declares a name and binds no value.
+    if not stat.isConst or #(stat.names or {}) ~= 1 or #(stat.exprs or {}) ~= 1 then
         return
     end
     local definition = stat.names[1].definition
