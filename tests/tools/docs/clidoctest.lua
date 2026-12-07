@@ -219,7 +219,10 @@ function M.everyCommandBlockIsWhatTheCommandPrintsInTheExampleProject()
                     4,
                     incli.run(incli.words((command:gsub("^nupp", "", 1))), {
                         cwd = dir,
-                        env = {NO_COLOR = "", CLICOLOR_FORCE = "", PATH = bin .. ":" .. (os.getenv("PATH") or "")}
+                        -- No PATH: only `nupp task` starts `nupp` by name, and it
+                        -- runs as a process above. Spliced here, a POSIX separator
+                        -- broke the Windows PATH of the process fallback.
+                        env = {NO_COLOR = "", CLICOLOR_FORCE = ""}
                     })
                 )
             end
