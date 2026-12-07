@@ -354,6 +354,10 @@ end
 -- read at `path`, when `path` is the checkout's own file: below its root, or
 -- relative to where this process runs and the same text as the checkout's.
 local function moduleEntry(path: string, chunkname: string, requiredName: string?, text: string): string?
+    -- Off unless a test run named the store: no file is read and nothing digested.
+    if os.getenv(chunkfiles.MODULE_VARIABLE) == nil then
+        return nil
+    end
     local root = checkout()
     if root == nil then
         return nil
