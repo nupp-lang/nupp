@@ -58,6 +58,9 @@ intrinsic namespaces and the declared modules:
   representations. [](serde.valuebuilder) supports codec authors.
 - [](utf8) validates and walks UTF-8 text.
 - [](serde) binds application types to reusable serialization schemas.
+- `table.createset` builds a counted set. See
+  [sets.md](../../language/types/sets.md) for membership, operators, and
+  in-place updates.
 - [](bytes.Bitset) is a growable set of bit positions. [](table.Pool) leases
   cleared records or zero-filled struct rows of one declaration;
   [](table.Pool) creates one. Released instances become reusable immediately,

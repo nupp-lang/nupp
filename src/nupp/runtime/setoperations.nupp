@@ -12,6 +12,7 @@ export const DISPLAY: uint64 = 8ULL
 export const UNION_IN_PLACE: uint64 = 9ULL
 export const INTERSECT_IN_PLACE: uint64 = 10ULL
 export const SUBTRACT_IN_PLACE: uint64 = 11ULL
+export const OWNED_UNION: uint64 = 12ULL
 
 export function appendsRight(operation: uint64): boolean
     return operation == UNION or operation == SYMMETRIC_DIFFERENCE or operation == UNION_IN_PLACE
