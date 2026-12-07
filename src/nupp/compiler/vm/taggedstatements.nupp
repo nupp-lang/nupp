@@ -430,6 +430,9 @@ local function ordinaryBinary(ctx: any, node: any, expected: string?, version: i
             if operands == nil then
                 return nil
             end
+            if operation == "|" then
+                ctx.hasSetUnion = true
+            end
             local action = ctx.emit(node, "K", {pool(ctx, "int64", tostring(setBits[operation] as integer))}, "tagged")
 
             return ctx.emit(

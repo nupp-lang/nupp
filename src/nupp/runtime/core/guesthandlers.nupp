@@ -1332,8 +1332,13 @@ export function LibCall(
         d = slots.readValue(frame, regs, base + 4)
     end
     local setOperation: uint64 = 0ULL
+    local ownedUnion = false
     if libraryId == tablelibrary.SET_BITWISE then
         setOperation = a & values.PAYLOAD
+        ownedUnion = setOperation == setoperations.OWNED_UNION
+        if ownedUnion then
+            setOperation = setoperations.UNION
+        end
         a, b = b, c
         if setOperation == setoperations.UNION then
             libraryId = bitlibrary.BOR
@@ -1364,6 +1369,9 @@ export function LibCall(
             end
         end
         if setRoute == values.TRUE then
+            if ownedUnion and not tables.frozen(tableHeader(a)) then
+                setOperation = setoperations.UNION_IN_PLACE
+            end
             slots.writeValue(frame, regs, dst, guestsetops.operate(ctx, setOperation, a, b))
             return native.dispatch(
                 native.offset(pc, native.index(ops.INSTRUCTION_BYTES)),
