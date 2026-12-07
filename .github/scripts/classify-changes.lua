@@ -239,6 +239,10 @@ local rules = {
     -- consumes the source and CI files reached by the tasks it queues.
     {"^%.github/avoozl%-toolkit%.json$", {"automation"}},
 
+    -- A scheduled job of its own (compile cache verify mode), which no pull
+    -- request runs and nothing in the compiler matrix reads.
+    {"^%.github/workflows/compile%-cache%-verify%.yml$", {"scheduled"}},
+
     -- Everything below decides how the whole tree is built, tested or released,
     -- so it has no smaller blast radius than "all of it".
     {
@@ -246,6 +250,7 @@ local rules = {
         {"everything"},
         {
             [".github/avoozl-toolkit.json"] = true,
+            [".github/workflows/compile-cache-verify.yml"] = true,
             [".github/scripts/wgpu-conformance.lua"] = true,
             [".github/scripts/test-wgpu-conformance.py"] = true
         }

@@ -443,6 +443,7 @@ local function compiled(
                     0
                 )
             end
+            chunkfiles.verified(file as string)
         elseif bytes ~= nil and entry ~= nil then
             compile.keepModule(directory as string, file as string, entry as string, text, bytes as string)
         end

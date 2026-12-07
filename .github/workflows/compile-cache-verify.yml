@@ -1,0 +1,64 @@
+name: Compile cache verify
+
+# Whether a kept module chunk is the chunk a fresh compile would make.
+#
+# A chunk the core keeps (nupp.compiler.vm.corechunk, keptModule) is reused while
+# the record of what its check read holds. A read the record leaves out is the one
+# failure that design cannot rule out, and the way to find one is to compile every
+# hit again and compare. That costs what the cache saves, so pull requests, pushes
+# and fixpoint runs never do it; this job does, twice a day, on the trunk.
+#
+# The suites run twice: the first run keeps the chunks, the second runs with
+# NUPP_COMPILE_CACHE_VERIFY=1, which fails a test whose kept chunk differs from a
+# fresh one. A second run that compared nothing fails too, since a verifier that
+# checks nothing passes.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 5,17 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  # Suites that load modules the compiler bundle does not carry.
+  SUITES: nativephysicalgraphtest nativeobjecthashtest pehandlertest nativegraphcliftest nativejittest
+
+jobs:
+  verify:
+    name: Verify kept module chunks / Linux arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+        with:
+          ref: core-dev
+
+      - name: Build the compiler
+        uses: ./.github/actions/prepare
+
+      - name: Keep the chunks
+        shell: bash
+        env:
+          NUPP_CORE_MODULE_CACHE: ${{ runner.temp }}/module-cache
+        run: ./bin/nupp test --jobs=2 $SUITES
+
+      - name: Compare every kept chunk with a fresh compile
+        shell: bash
+        env:
+          NUPP_CORE_MODULE_CACHE: ${{ runner.temp }}/module-cache
+          NUPP_COMPILE_CACHE_VERIFY: "1"
+          NUPP_COMPILE_CACHE_VERIFY_LOG: ${{ runner.temp }}/verified.log
+        run: |
+          ./bin/nupp test --jobs=2 $SUITES
+          if [ ! -s "$NUPP_COMPILE_CACHE_VERIFY_LOG" ]; then
+              echo "verify mode compared no kept chunk" >&2
+              exit 1
+          fi
+          echo "compared $(wc -l < "$NUPP_COMPILE_CACHE_VERIFY_LOG") kept chunk loads"
