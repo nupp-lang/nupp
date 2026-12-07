@@ -145,19 +145,33 @@ end
 
 -- Each way through `chosen`, with the closures it calls made here.
 local function choices(): boolean
-    assert(chosen(function(): any
-        return {}
-    end, nil, function(): string
-        return "/a/src"
-    end) == "/a")
-    assert(chosen(nil, "x", function(): string
-        return "/b/src"
-    end) == "none:x")
-    assert(chosen(function(): any
-        return nil
-    end, "", function(): string
-        return "q"
-    end) == "none:nil")
+    assert(
+        chosen(
+            function(): any
+                return {}
+            end,
+            nil,
+            function(): string
+                return "/a/src"
+            end
+        ) == "/a"
+    )
+    assert(
+        chosen(nil, "x", function(): string
+            return "/b/src"
+        end) == "none:x"
+    )
+    assert(
+        chosen(
+            function(): any
+                return nil
+            end,
+            "",
+            function(): string
+                return "q"
+            end
+        ) == "none:nil"
+    )
 
     return true
 end
