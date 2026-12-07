@@ -513,6 +513,8 @@
     {"id": "unit:builderlandingunits:spill", "status": "pass", "source": "77016dbc49615d58dc3e234d84779a90fd87efad1b1dbdc62ad8dfb21f5cda6f"},
     {"id": "unit:builderunits:normal", "status": "pass", "source": "86507727d029db14866487eb2f13f44494fd8715b0fcb165c4ae7f6366404c11"},
     {"id": "unit:builderunits:spill", "status": "pass", "source": "86507727d029db14866487eb2f13f44494fd8715b0fcb165c4ae7f6366404c11"},
+    {"id": "unit:collectorunits:normal", "status": "pass", "source": "8636692db5a1cd2b3e4c72d230d36bb3e312057344739a7269116a22b41047f5"},
+    {"id": "unit:collectorunits:spill", "status": "pass", "source": "8636692db5a1cd2b3e4c72d230d36bb3e312057344739a7269116a22b41047f5"},
     {"id": "unit:entropyunits:normal", "status": "pass", "source": "84f378a0c13ec3f2ddd177a438d5801233c54f4caffa2135e076fec9e21fbbb6"},
     {"id": "unit:entropyunits:spill", "status": "pass", "source": "84f378a0c13ec3f2ddd177a438d5801233c54f4caffa2135e076fec9e21fbbb6"},
     {"id": "unit:gcoptionunits:normal", "status": "pass", "source": "79822b9d7353a4508f322e35c76be1a9c1711d14722abf929cf0939ccf9f317e"},

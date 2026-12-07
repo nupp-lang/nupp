@@ -1061,6 +1061,31 @@ UNITS[#UNITS + 1] = {
     end
 }
 
+-- Collector edge cases: roots retired idle and mid-cycle, handles and
+-- scopes, allocation while sweeping, finalizer marks across cycles and at
+-- exit, and weak entries stored and dropped while marking.
+UNITS[#UNITS + 1] = {
+    name = "collectorunits",
+    modules = {"collectorunits", "unitentry", "nupp.runtime.core.coretables"},
+    paths = {["nupp.runtime.core.coretables"] = ROOT .. "/src/nupp/runtime/core/coretables.nupp"},
+    entries = {
+        {"collectorunits", "retiredRoots", 1},
+        {"collectorunits", "sweepAllocation", 1},
+        {"collectorunits", "finalizerCycles", 0},
+        {"collectorunits", "weakMarking", 0}
+    },
+    cases = function()
+        return {
+            {"retiredRoots", {0}, 15},
+            {"retiredRoots", {1}, 15},
+            {"sweepAllocation", {10}, 15},
+            {"sweepAllocation", {1000}, 15},
+            {"finalizerCycles", {}, 63},
+            {"weakMarking", {}, 15}
+        }
+    end
+}
+
 -- Strings as little-endian words, for unit inputs.
 local function pack(text, words)
     local result = {}
