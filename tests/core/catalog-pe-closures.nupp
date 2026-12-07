@@ -131,6 +131,39 @@ local function metered(a: integer, b: integer): any
     return sum.value + sum.missing
 end
 
+-- Values chosen by `and` and `or` around calls, as a compiler finds the
+-- files it carries: a call's value, a test of it, and the next choice.
+local function chosen(make: any, named: any, fallback: any): any
+    local made = make and make() or false
+    local found = named ~= nil and named ~= "" and named or fallback():match("^(.*)/src$")
+    if made then
+        return found
+    end
+
+    return "none:" .. tostring(found)
+end
+
+-- Each way through `chosen`, with the closures it calls made here.
+local function choices(): boolean
+    assert(chosen(function(): any
+        return {}
+    end, nil, function(): string
+        return "/a/src"
+    end) == "/a")
+    assert(chosen(nil, "x", function(): string
+        return "/b/src"
+    end) == "none:x")
+    assert(chosen(function(): any
+        return nil
+    end, "", function(): string
+        return "q"
+    end) == "none:nil")
+
+    return true
+end
+
+assert(choices())
+
 local add5 = adder(5)
 local next = counter(10)
 assert(next() == 11 and next() == 12)
