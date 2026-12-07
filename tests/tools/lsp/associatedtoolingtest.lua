@@ -1,14 +1,10 @@
 local testAssert = require("assert")
+
 -- What tooling says about a projection.
 --
 -- The written spelling is kept and its state is added, never substituted:
 -- `Node.Value` and `Node` are not the same question, and answering the second
 -- throws away which declaration the reader pointed at.
-local HERE = require("helpers.paths").absoluteTests
--- Absolute, because the commands below are run from the sample's own project
--- rather than from here, and a relative path stops naming this checkout the
--- moment the working directory moves.
-local ROOT = HERE .. "/.."
 
 local function write(path, text)
     local handle = assert(io.open(path, "w"))

@@ -1,6 +1,5 @@
 -- `nupp run` must derive an entry file's module identity from the project,
 -- independently of how the command line spells its path.
-local HERE = require("helpers.paths").absoluteTests
 local incli = require("helpers.incli")
 
 local function tempProject(files)
