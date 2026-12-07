@@ -299,13 +299,16 @@ changes" and "Verification" above.
 - Work in the task's worktree on the assigned branch. Implement and test the
   task's acceptance criteria, and nothing past them.
 - Run `./bin/nupp fmt --write` on changed code and `scripts/test-changed
-  origin/core-dev` before each push.
-- Before pushing, check that the spec issue's newest claim comment for the
-  task still has your generation and no release. Stop on a changed claim or
-  a material spec change.
+  origin/BASE` before each push, where `BASE` is the assignment's
+  `destination.base`.
+- Before pushing, check that the claim ref
+  `refs/avoozl/claims/<spec>/<task>/<generation>` in the tracker still
+  exists and that its commit's message names your attempt. Stop on a
+  missing or changed claim or a material spec change.
 - Push to the assigned branch by name, without force, and open or update its
-  PR to `core-dev`. Write `Part of nupp-lang/nupp#N` for the spec issue in
-  the body, never `Closes`.
+  PR to the assignment's `destination.base`: `core-dev` for most tasks,
+  `pe-integration` for `nupp-pe` ones. Write `Part of nupp-lang/nupp#N` for
+  the spec issue in the body, never `Closes`.
 - Leave the boxes in `specs/` alone; Avoozl ticks them. Don't merge the PR;
   the driver or a person lands it. Never start a PR or issue comment with `/avoozl`.
 - On a stop request, stop and keep the branch and PR. Return the attempt ID,
