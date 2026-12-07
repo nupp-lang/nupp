@@ -7,7 +7,6 @@ module nupp.compiler.cemit.closure
 -- reaches. On top of it, the C names and conventions the emitter uses.
 local service = require("nupp.compiler.vm.nativeservice")
 local guestbuild = require("nupp.core.guestbuild")
-local opcodes = require("nupp.compiler.vm.opcodes")
 local corebytecode = require("nupp.compiler.vm.corebytecode")
 local names = require("nupp.compiler.cemit.names")
 local types = require("nupp.compiler.cemit.types")
@@ -67,17 +66,12 @@ end
 
 -- The handler each of the 256 opcodes dispatches to, by name, as the guest
 -- shim's table has it (nupp.core.guestshim).
-local function dispatchTable(handlers: {[string]: boolean}): {string}
+export function dispatchTable(handlers: {[string]: boolean}): {string}
     local dispatch: {string} = {}
     for index = 1, 256 do
         dispatch[index] = "Invalid"
     end
-    for index, name in ipairs(opcodes.names()) do
-        if handlers[name] then
-            dispatch[index] = name
-        end
-    end
-    for name, id in pairs(corebytecode.coreOnly()) do
+    for id, name in pairs(corebytecode.dispatchNames()) do
         if handlers[name] then
             dispatch[id + 1] = name
         end

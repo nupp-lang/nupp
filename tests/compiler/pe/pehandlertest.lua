@@ -18,7 +18,7 @@ local cleanup = require("nupp.compiler.vm.nativecleanup")
 local lower = require("nupp.compiler.vm.lower")
 local service = require("nupp.compiler.vm.nativeservice")
 local guestbuild = require("nupp.core.guestbuild")
-local opcodes = require("nupp.compiler.vm.opcodes")
+local corebytecode = require("nupp.compiler.vm.corebytecode")
 local coreform = require("nupp.compiler.pe.coreform")
 local handlers = require("nupp.compiler.pe.handlers")
 local handlergraph = require("nupp.compiler.cemit.handlergraph")
@@ -77,12 +77,7 @@ local function step()
 end
 
 local function opcode(name)
-    for index, candidate in ipairs(opcodes.names()) do
-        if candidate == name then
-            return index - 1
-        end
-    end
-    error("no opcode " .. name)
+    return corebytecode.describe(name).id
 end
 
 local runtimeCache
