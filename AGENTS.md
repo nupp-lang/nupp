@@ -10,8 +10,9 @@ and its pinned formatter.
 
 ## Making changes
 
-Do changes in a worktree. When finished, rebase the originating branch,
-typically main into your worktree, resolve conflicts, and then FF merge.
+Do changes in a worktree. When finished, rebase onto the trunk, `core-dev`,
+resolve conflicts, push your branch and land it through the merge queue (see
+"Verification" below).
 When complete, delete the worktree unless the session removes it (see
 "Worktree setup"). Leave no attribution in commits,
 do not use conventional commits, use imperative language, and keep commit
@@ -25,7 +26,7 @@ formatted commit for each change. Run the union of their affected checks once on
 the finished batch before pushing; that run validates its tip, not every earlier
 commit. Bisect a failing batch by commit. Ordinary changes still land individually.
 
-Main moving underneath you while you integrate, and the rebase that follows,
+The trunk moving underneath you while you integrate, and the rebase that follows,
 is the expected, natural consequence of other agents working in parallel out
 of their own worktrees. Do not report this or call it out as needing
 attention: it is not an incident. Only report when integrating surfaces an
@@ -63,7 +64,7 @@ compiler cache and test timings, reuses the repository-wide toolchain cache,
 and turns the formatting hook on:
 
 ```sh
-./scripts/worktree example-task /private/tmp/nupp-example-task main
+./scripts/worktree example-task /private/tmp/nupp-example-task origin/core-dev
 ```
 
 When `sccache` is installed, `bin/nupp`, `scripts/toolchain` and
@@ -75,7 +76,7 @@ cache path; inspect it instead. Run subsequent Nupp commands from the task
 worktree. Removing the completed worktree removes its local seeded caches, not
 the repository-wide native cache.
 
-Remove your own worktree once its work has landed on `main`, and not before: a
+Remove your own worktree once its work has landed on `core-dev`, and not before: a
 worktree still holding unmerged work is the work. Leave every other worktree
 alone, in whatever state it is in. One that looks abandoned may be a task
 somebody else has open, and uncommitted changes in a tree that is not yours are
@@ -179,8 +180,8 @@ git config core.hooksPath .githooks
 
 It is the one CI failure that never needs judgement — there is a single
 formatted spelling and `nupp fmt --write` produces it — and the one most worth
-catching here, because several worktrees push to one trunk and the run that
-reports it is usually already testing somebody else's commit. `git push
+catching here, because several worktrees land on one trunk through one merge
+queue, and a queued run that fails on it holds up the PRs behind it. `git push
 --no-verify` skips it; CI still asks.
 
 C is laid out as PUC-Rio Lua's own C is (`.clang-format`): two-space
@@ -272,21 +273,22 @@ on `PATH` or uses the executable named by `CBMC`. See
   `tests/tools/repository/cichangeclassifiertest.lua` and
   `.github/ci-coverage.json` hold the classifier, the workflow and the test
   groups to one account of what is covered.
-- Push the finished work straight to `main`. Nothing gates it: no pull request,
-  no review, and no waiting on a run before the fast-forward in "Making
-  changes" above. CI runs on the push and says what it found; a red `main` is
-  fixed forward, by whoever is holding the thread. What stands in for the gate
-  is the run you did here, which is why "run the suites that cover what
-  changed" above is the part worth being strict about -- pushing a task branch
-  and waiting on a remote run is the slow way to learn something a focused
-  local run already knew.
-- A tool that works through pull requests follows the same rule. The PR's
-  author lands it, rebased onto the trunk and fast-forwarded, as soon as the
-  local run passes on the platforms the change can reach. Nobody else is
-  waiting to merge it, and a CI run on the branch is not a gate. A PR left
-  open for a run to turn green is how ten of them came to sit unmerged for a
-  day (17 November) while their runs queued and were cancelled. Open a PR only
-  when a person has asked to review the change.
+- Land finished work through a pull request into `core-dev`. A ruleset holds
+  `core-dev` to a merge queue, so a direct push to it is refused. Push your
+  branch by name, open its PR, and queue it at once with
+  `gh pr merge N --repo nupp-lang/nupp --auto`; no review is needed. The queue
+  runs CI on the PR merged with everything ahead of it and merges it when
+  `required-ci` passes. A red `core-dev` is fixed forward, by whoever is
+  holding the thread. The run you did here still comes first, which is why
+  "run the suites that cover what changed" above is the part worth being
+  strict about -- a queued run that fails drops the PR and delays the ones
+  behind it, and it is the slow way to learn something a focused local run
+  already knew.
+- The PR's author queues it as soon as the local run passes on the platforms
+  the change can reach. Nobody else is waiting to merge it. A PR left open,
+  unqueued, for a run on its branch to turn green is how ten of them came to
+  sit unmerged for a day (17 November) while their runs queued and were
+  cancelled.
 
 ## Work Avoozl runs
 
@@ -297,13 +299,16 @@ changes" and "Verification" above.
 - Work in the task's worktree on the assigned branch. Implement and test the
   task's acceptance criteria, and nothing past them.
 - Run `./bin/nupp fmt --write` on changed code and `scripts/test-changed
-  origin/core-dev` before each push.
-- Before pushing, check that the spec issue's newest claim comment for the
-  task still has your generation and no release. Stop on a changed claim or
-  a material spec change.
+  origin/BASE` before each push, where `BASE` is the assignment's
+  `destination.base`.
+- Before pushing, check that the claim ref
+  `refs/avoozl/claims/<spec>/<task>/<generation>` in the tracker still
+  exists and that its commit's message names your attempt. Stop on a
+  missing or changed claim or a material spec change.
 - Push to the assigned branch by name, without force, and open or update its
-  PR to `core-dev`. Write `Part of nupp-lang/nupp#N` for the spec issue in
-  the body, never `Closes`.
+  PR to the assignment's `destination.base`: `core-dev` for most tasks,
+  `pe-integration` for `nupp-pe` ones. Write `Part of nupp-lang/nupp#N` for
+  the spec issue in the body, never `Closes`.
 - Leave the boxes in `specs/` alone; Avoozl ticks them. Don't merge the PR;
   the driver or a person lands it. Never start a PR or issue comment with `/avoozl`.
 - On a stop request, stop and keep the branch and PR. Return the attempt ID,

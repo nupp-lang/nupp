@@ -37,11 +37,13 @@ local function runOnVm(root, name, source)
     local file = assert(io.open(path, "wb"))
     file:write(source, "\n")
     file:close()
-    local pipe = assert(io.popen("cd '" .. root .. "' && ./bin/nupp run '" .. path .. "' 2>&1; echo __exit__:$?"))
-    local output = pipe:read("*a")
-    pipe:close()
+    local status, _, _, output = require("helpers.incli").run({"run", path}, {
+        cwd = root,
+        descriptors = true,
+        merge = true
+    })
 
-    return tonumber(output:match("__exit__:(%d+)%s*$")), (output:gsub("__exit__:%d+%s*$", ""))
+    return status, output
 end
 
 local M = {}
@@ -303,7 +305,7 @@ end
 
 function M.everyModuleDocblockExampleChecks()
     local problems, counts = {}, {checked = 0}
-    for _, path in ipairs(listed("find src -name '*.nupp'")) do
+    for _, path in ipairs(listed("find src -type f -name '*.nupp'")) do
         examine(
             environment(),
             path,

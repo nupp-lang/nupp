@@ -1,0 +1,91 @@
+@!internal
+module nupp.runtime.hashset
+
+local setoperators = require("nupp.runtime.setoperators")
+
+local type Hash<T> = function(T): integer
+local type Buckets<T> = {[integer]: {[T]: T}}
+
+local function hashCode<T>(hash: Hash<T>, member: T): integer
+    local code = math.tointeger(hash(member))
+    if code == nil then
+        error("table.newhashset: hash must return an integer", 2)
+    end
+
+    return code
+end
+
+local function validKey(key: any): boolean
+    return key ~= nil and rawequal(key, key)
+end
+
+local record HashSet<T> is Set<T>
+    @private hash: Hash<T>
+    @private buckets: Buckets<T>
+    @private count: integer
+
+    function __contains(self, member: T): boolean
+        if not validKey(member) then
+            return false
+        end
+        local bucket = self.buckets[hashCode(self.hash, member)]
+
+        return bucket ~= nil and bucket[member] ~= nil
+    end
+
+    function __len(self): integer
+        return self.count
+    end
+
+    function __pairs(self): (function(any, any): ((T, true) | (nil)), nil, nil)
+        local buckets = self.buckets
+        local code, bucket = next(buckets)
+        local cursor: any = nil
+
+        local function step(_: any, _previous: any): ((T, true) | (nil))
+            while bucket ~= nil do
+                -- A whole float's canonical key may differ from the member we yield.
+                local key, member = next(bucket, cursor)
+                cursor = key
+                if key ~= nil then
+                    return member as T, true
+                end
+                code, bucket = next(buckets, code)
+            end
+
+            return nil
+        end
+
+        return step, nil, nil
+    end
+end
+
+-- The pinned compiler can check a Set record but cannot install its operators.
+setoperators.install(HashSet, "nupp.runtime.hashset")
+
+export function new<T>(hash: Hash<T>, ...: T): Set<T>
+    if type(hash) ~= "function" then
+        error("bad argument #1 to 'newhashset' (function expected)", 2)
+    end
+    local buckets: Buckets<T> = {}
+    local count: integer = 0
+    for index = 1, select("#", ...) do
+        local member: T = select(index, ...)
+        if not validKey(member) then
+            error("table.newhashset: element is nil or NaN", 2)
+        end
+        local code = hashCode(hash, member)
+        local bucket = buckets[code]
+        if bucket == nil then
+            bucket = {}
+            buckets[code] = bucket
+        end
+        if bucket[member] == nil then
+            -- The key may be normalized, as when a whole float becomes an integer.
+            bucket[member] = member
+            count += 1
+        end
+    end
+
+    return HashSet(hash = hash, buckets = buckets, count = count)
+end
