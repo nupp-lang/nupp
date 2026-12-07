@@ -66,10 +66,11 @@ local function stepped(): ({[integer]: any}, integer, any)
         local checkpoint = hostcalls.snapshotthreadstate(thread)
         if tag == 4 then
             assert(yielded == nil and status[2] == 7)
-            yielded = heldRecord(checkpoint)
-            assert(yielded ~= nil)
-            assert(rawget(yielded, "first") == "sample " .. tostring(calls))
-            assert(rawget(yielded, "state") == "ready")
+            local held: any = heldRecord(checkpoint)
+            assert(held ~= nil)
+            assert(rawget(held, "first") == "sample " .. tostring(calls))
+            assert(rawget(held, "state") == "ready")
+            yielded = held
         else
             pauses = pauses + 1
         end
