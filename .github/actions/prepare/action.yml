@@ -9,6 +9,11 @@ inputs:
   save:
     description: Save the toolchain and the compiler this run built.
     default: "false"
+  trunk-commits:
+    description: >-
+      Off the default branch, the default branch's commits this one contains,
+      nearest first. A build may start from a compiler built from one of them.
+    default: ""
 outputs:
   runtime:
     description: The runtime selected by the host's stage-zero pin.
@@ -42,11 +47,15 @@ runs:
         key="$prefix$CORE_INPUTS"
         if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
           # Off the trunk a newer compiler or its pieces may expect library
-          # calls these sources lack, so only these sources' own build is reused.
-          mode=exact
+          # calls these sources lack, so a build starts only from these
+          # sources' own build or from one of an ancestor's.
+          mode=ancestor
         fi
         echo "mode=$mode" >> "$GITHUB_OUTPUT"
         echo "corecli=$key" >> "$GITHUB_OUTPUT"
+        # Names the commit a trunk build was made from, beside its key, so a
+        # branch can find the build of one of its own ancestors.
+        echo "commit-marker=nupp-corecli-at-v1-$family$GITHUB_SHA-${key#"$family"}" >> "$GITHUB_OUTPUT"
         echo "runtime=$(sh scripts/stage0-runtime)" >> "$GITHUB_OUTPUT"
 
     - name: Install the Linux core SDK
@@ -100,6 +109,34 @@ runs:
           echo "Newest restorable compiler: $newest"
         fi
 
+    # Off the trunk the build job starts from the compiler the trunk built
+    # from the nearest ancestor of this commit, and from that build's pieces.
+    # An older compiler building newer sources is what every trunk build does.
+    - id: ancestor
+      if: inputs.save == 'true' && steps.keys.outputs.mode == 'ancestor' && inputs.trunk-commits != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        CORE_FAMILY: ${{ steps.keys.outputs.core-family }}
+        TRUNK_COMMITS: ${{ inputs.trunk-commits }}
+      run: |
+        keys=$(bash .github/scripts/trunk-compiler-keys.sh "$CORE_FAMILY" || true)
+        {
+          echo "corecli<<EOF"
+          printf '%s\n' "$keys"
+          echo "EOF"
+          echo "pieces<<EOF"
+          printf '%s\n' "$keys" | sed '/./s/^/pieces-/'
+          echo "EOF"
+        } >> "$GITHUB_OUTPUT"
+        if [ -n "$keys" ]; then
+          echo "Ancestor compilers on $DEFAULT_BRANCH:"
+          printf '  %s\n' $keys
+        else
+          echo "No compiler built from an ancestor is cached on $DEFAULT_BRANCH."
+        fi
+
     - id: corecli
       uses: actions/cache/restore@v4
       with:
@@ -107,6 +144,7 @@ runs:
         key: ${{ steps.keys.outputs.corecli }}
         restore-keys: |
           ${{ steps.newest.outputs.corecli }}
+          ${{ steps.ancestor.outputs.corecli }}
           ${{ steps.keys.outputs.mode == 'full' && steps.keys.outputs.core-prefix || '' }}
           ${{ steps.keys.outputs.mode == 'full' && steps.keys.outputs.core-family || '' }}
 
@@ -155,7 +193,8 @@ runs:
         path: .nupp-cache/compiler-build/pieces
         key: pieces-${{ steps.keys.outputs.corecli }}
         restore-keys: |
-          ${{ steps.keys.outputs.mode == 'full' && steps.corecli.outputs.cache-matched-key && format('pieces-{0}', steps.corecli.outputs.cache-matched-key) || '' }}
+          ${{ steps.corecli.outputs.cache-matched-key && format('pieces-{0}', steps.corecli.outputs.cache-matched-key) || '' }}
+          ${{ steps.ancestor.outputs.pieces }}
           ${{ steps.keys.outputs.mode == 'full' && format('pieces-{0}', steps.keys.outputs.core-prefix) || '' }}
           ${{ steps.keys.outputs.mode == 'full' && format('pieces-{0}', steps.keys.outputs.core-family) || '' }}
 
@@ -212,12 +251,28 @@ runs:
         include-hidden-files: true
         if-no-files-found: ignore
 
-    - if: inputs.save == 'true' && steps.corecli.outputs.cache-hit != 'true'
+    - id: save-corecli
+      if: inputs.save == 'true' && steps.corecli.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       continue-on-error: true
       with:
         path: .nupp/core-cli
         key: ${{ steps.keys.outputs.corecli }}
+
+    # The marker's key is its answer; the file only gives the cache something
+    # to hold. A trunk commit whose compiler is in the cache gets one, whether
+    # this run built that compiler or found it.
+    - name: Mark the commit this compiler was built from
+      if: inputs.save == 'true' && steps.keys.outputs.mode == 'full' && (github.event_name == 'push' || github.event_name == 'schedule') && (steps.corecli.outputs.cache-hit == 'true' || steps.save-corecli.outcome == 'success')
+      shell: bash
+      run: mkdir -p .nupp-cache/compiler-marker && echo "${{ steps.keys.outputs.corecli }}" > .nupp-cache/compiler-marker/key
+
+    - if: inputs.save == 'true' && steps.keys.outputs.mode == 'full' && (github.event_name == 'push' || github.event_name == 'schedule') && (steps.corecli.outputs.cache-hit == 'true' || steps.save-corecli.outcome == 'success')
+      uses: actions/cache/save@v4
+      continue-on-error: true
+      with:
+        path: .nupp-cache/compiler-marker
+        key: ${{ steps.keys.outputs.commit-marker }}
 
     - if: inputs.save == 'true' && steps.corecli.outputs.cache-hit != 'true' && steps.pieces.outputs.cache-hit != 'true' && hashFiles('.nupp-cache/compiler-build/pieces/*.record') != ''
       uses: actions/cache/save@v4
