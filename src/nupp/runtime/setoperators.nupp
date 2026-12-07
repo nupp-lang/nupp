@@ -1,0 +1,174 @@
+@!internal
+module nupp.runtime.setoperators
+
+local hostcalls = require("nupp.runtime.hostcalls")
+local shapes = require("nupp.runtime.snapshotobjects")
+local operations = require("nupp.runtime.setoperations")
+local protocol = require("nupp.runtime.tableprotocol")
+
+local names: {
+    [uint64]: string
+} = {
+    [operations.UNION] = "__bor",
+    [operations.INTERSECTION] = "__band",
+    [operations.DIFFERENCE] = "__sub",
+    [operations.SYMMETRIC_DIFFERENCE] = "__bxor",
+    [operations.EQUAL] = "__eq",
+    [operations.SUBSET] = "__le",
+    [operations.PROPER_SUBSET] = "__lt",
+    [operations.DISPLAY] = "__tostring",
+}
+
+local counted = protocol.counted
+local memberOf = protocol.contains
+
+local function compare(operation: uint64, left: any, right: any): boolean
+    local n, m = #left, #right
+    if n > m or operation == operations.EQUAL and n ~= m or operation == operations.PROPER_SUBSET and n == m then
+        return false
+    end
+    for key in protocol.pairs(left, counted(left)) do
+        if not memberOf(right, key) then
+            return false
+        end
+    end
+
+    return true
+end
+
+local function display(set: any): string
+    local parts: {string} = {}
+    for key in protocol.pairs(set, counted(set)) do
+        local kind = type(key)
+        if kind == "string" then
+            parts[#parts + 1] = string.format("%q", key)
+        elseif kind == "number" or kind == "boolean" then
+            parts[#parts + 1] = tostring(key)
+        else
+            parts[#parts + 1] = "<object>"
+        end
+    end
+
+    return "Set{" .. table.concat(parts, ", ") .. "}"
+end
+
+local function functional(operation: uint64, left: any, right: any): table
+    local capacity: integer = #left
+    if operations.appendsRight(operation) then
+        capacity = (capacity + #right) as integer
+    end
+    local result = hostcalls.snapshotnewobject(-(shapes.SET as integer), capacity)
+    for key in protocol.pairs(left, counted(left)) do
+        if operation == operations.UNION or operations.keepsLeft(operation, memberOf(right, key)) then
+            rawset(result, key, true)
+        end
+    end
+    if operations.appendsRight(operation) then
+        for key in protocol.pairs(right, counted(right)) do
+            if operation == operations.UNION or not memberOf(left, key) then
+                rawset(result, key, true)
+            end
+        end
+    end
+
+    return result
+end
+
+local function mutable(left: any): nil
+    if not counted(left) then
+        error("set update requires a counted left set and a Set right operand", 2)
+    end
+    if table.isfrozen(left) then
+        error("attempt to modify a readonly table", 2)
+    end
+end
+
+-- Evaluate callbacks before changing the left. A right-hand view may read it
+-- while producing keys or testing membership.
+local function update(operation: uint64, left: any, right: any): table
+    mutable(left)
+    local nativeRight = counted(right)
+    if not nativeRight and protocol.protocolMember(right, "\0setop") == nil then
+        error("set update requires a counted left set and a Set right operand", 2)
+    end
+    local pending: {any} = {}
+    local adding = operation == operations.UNION_IN_PLACE
+    if adding then
+        for key in protocol.pairs(right, nativeRight) do
+            if not rawequal(key, key) then
+                error("set element is NaN", 2)
+            end
+            if rawget(left, key) ~= true then
+                pending[#pending + 1] = key
+            end
+        end
+    else
+        for key in protocol.pairs(left, true) do
+            if not operations.keepsLeft(operation, memberOf(right, key)) then
+                pending[#pending + 1] = key
+            end
+        end
+    end
+    mutable(left)
+    local value = adding and true or nil
+    for _, key in ipairs(pending) do
+        rawset(left, key, value)
+    end
+
+    return left
+end
+
+local function override(operation: uint64, left: any, right: any): any
+    local label = names[operation]
+    if label == nil or counted(left) then
+        return nil
+    end
+    local a: any = hostcalls.snapshotmetatable(left)
+    if a == nil then
+        return nil
+    end
+    if operation ~= operations.DISPLAY then
+        local b: any = hostcalls.snapshotmetatable(right)
+        if b == nil or not rawequal(rawget(a, "\0setkind"), rawget(b, "\0setkind")) then
+            return nil
+        end
+    end
+
+    return rawget(a, label)
+end
+
+-- The native handler stages the operation and operands as ordinary guest
+-- arguments, so a callback's live values stay in a managed frame.
+export function operate(action: integer, left: any, right: any): any
+    local operation = action as uint64
+    if operations.mutates(operation) then
+        return update(operation, left, right)
+    end
+    local implementation: any = override(operation, left, right)
+    if implementation ~= nil then
+        return implementation(left, right)
+    elseif operation == operations.DISPLAY then
+        return display(left)
+    elseif operations.compares(operation) then
+        return compare(operation, left, right)
+    end
+
+    return functional(operation, left, right)
+end
+
+export function install(prototype: table, identity: string): nil
+    rawset(prototype, "\0setop", operate)
+    rawset(prototype, "\0setkind", identity)
+end
+
+export function unionInPlace(left: any, right: any): table
+    return update(operations.UNION_IN_PLACE, left, right)
+end
+
+export function intersectInPlace(left: any, right: any): table
+    return update(operations.INTERSECT_IN_PLACE, left, right)
+end
+
+export function subtractInPlace(left: any, right: any): table
+    return update(operations.SUBTRACT_IN_PLACE, left, right)
+end

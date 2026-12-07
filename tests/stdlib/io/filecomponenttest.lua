@@ -53,7 +53,8 @@ end
 ]]
     )
     -- A preceding check can warm declarations and hide incorrect ownership
-    -- contracts when the build checks the standard modules it reaches.
+    -- contracts when the build checks the standard modules it reaches. So a
+    -- process: the subject is a cold separate-process build.
     local status, output = process.capture({compiler, "build"}, {
         cwd = directory,
         env = {NUPP_CACHE_DIR = directory .. "/cache"},

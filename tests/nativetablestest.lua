@@ -354,6 +354,82 @@ function M.setMembershipUsesTheActualMetatable()
     testAssert.eq(savedReceiver, false)
 end
 
+function M.customHashSetsHandleCollisionsAndUseDefaultOperators()
+    run({
+        [[
+local calls = 0
+local function hash(key: string): integer
+    calls += 1
+    return #key % 2
+end
+
+local set = table.newhashset(hash, "aa", "bb", "c", "bb", "ddd")
+assert(#set == 4 and calls == 5)
+assert(table.contains(set, "aa") and table.contains(set, "bb"))
+assert(table.contains(set, "c") and table.contains(set, "ddd"))
+assert(not table.contains(set, "zz") and calls == 10)
+
+local visited: {[string]: true} = {}
+for key, value in pairs(set) do
+    assert(value and visited[key] == nil)
+    visited[key] = true
+end
+assert(visited.aa and visited.bb and visited.c and visited.ddd and calls == 10)
+
+local builtin = table.createset("aa", "ee")
+assert(getmetatable(builtin) == nil and #builtin == 2)
+assert(rawget(builtin, "aa") == true and table.contains(builtin, "ee") and calls == 10)
+local union: table.Set<string> = set | builtin
+assert(union == table.createset("aa", "bb", "c", "ddd", "ee"))
+assert((set & builtin) == table.createset("aa"))
+assert((set - builtin) == table.createset("bb", "c", "ddd"))
+assert((set ~ builtin) == table.createset("bb", "c", "ddd", "ee"))
+assert(set < union and set <= union and set == (set | set))
+    ]]
+    })
+end
+
+function M.customHashSetsPreserveTheFirstRepresentativeOfEachKey()
+    run({
+        [[
+local function collision(_: any): integer
+    return -7
+end
+
+local a = table.createset("same")
+local b = table.createset("same")
+assert(a == b and not rawequal(a, b))
+local new = table.newhashset
+local set = new(collision, a, b, a, false, false, 1 / 1, 1, 0, -0.0)
+assert(#set == 5)
+assert(table.contains(set, a) and table.contains(set, b) and table.contains(set, false))
+assert(not table.contains(set, table.createset("same")))
+assert(table.contains(set, 1) and table.contains(set, 0))
+local visited: {[any]: true} = {}
+for key in pairs(set) do
+    assert(visited[key] == nil)
+    visited[key] = true
+    if rawequal(key, 1) then
+        assert(math.type(key) == "float")
+    end
+end
+assert(visited[a] and visited[b] and visited[false] and visited[1] and visited[0])
+
+local empty = new(collision)
+assert(#empty == 0 and not table.contains(empty, a))
+for _ in pairs(empty) do
+    error("empty set yielded an element")
+end
+assert(not pcall(function(): nil
+    new(collision, nil)
+end))
+assert(not pcall(function(): nil
+    new(collision, 0 / 0)
+end))
+    ]]
+    })
+end
+
 function M.nilAndNaNKeysAreErrorsAndReadNil()
     local nilOk, nilMessage, nanOk, nanMessage, readNaN = run({
         "local t: {[any]: any} = {}",

@@ -189,23 +189,42 @@ local function scaffoldAndVerify(name, project, expectedOutput, prepare)
     -- traced back to a directory the message never named.
     local scaffolded = name .. " scaffolded into " .. into
     local quoted = "cd '" .. into .. "' && NUPP_CACHE_DIR='" .. SCAFFOLD_STORE .. "' NUPP=" .. NUPP .. " "
-    local ok, out = shell(quoted .. NUPP .. " check")
+    local incli = require("helpers.incli")
+
+    -- `nupp LINE` in the scaffold, in this process unless the run names its
+    -- own executable in NUPP_TEST_BIN, which runs as it is.
+    local function nupp(line)
+        if os.getenv("NUPP_TEST_BIN") then
+            return shell(quoted .. NUPP .. " " .. line)
+        end
+        local status, _, _, output = incli.run(incli.words(line), {
+            cwd = into,
+            env = {NUPP_CACHE_DIR = SCAFFOLD_STORE, NUPP = NUPP},
+            descriptors = true,
+            merge = true
+        })
+
+        return status == 0, output
+    end
+
+    local ok, out = nupp("check")
     assert(ok, scaffolded .. " does not check:\n" .. out)
     -- A template is what somebody's first project looks like, so it is held to the
     -- one formatted spelling, and warns about nothing.
     assert(not out:find("warning", 1, true), scaffolded .. " checks with warnings:\n" .. out)
-    ok, out = shell(quoted .. NUPP .. " fmt --check")
+    ok, out = nupp("fmt --check")
     assert(ok, scaffolded .. " is not formatted:\n" .. out)
-    ok, out = shell(quoted .. NUPP .. " build")
+    ok, out = nupp("build")
     assert(ok, scaffolded .. " does not build:\n" .. out)
     -- A build stages the compiler's runtime sources for a portable target, and the
     -- project's checking must not reach them.
-    ok, out = shell(quoted .. NUPP .. " check")
+    ok, out = nupp("check")
     assert(ok, scaffolded .. " does not check once built:\n" .. out)
-    ok, out = shell(quoted .. NUPP .. " test")
+    -- A process: `nupp test` starts the runner and its worker processes.
+    ok, out = shell(quoted .. require("helpers.nuppcommand").unless(os.getenv("NUPP_TEST_BIN")) .. " test")
     assert(ok, scaffolded .. " does not pass its own tests:\n" .. out)
     if expectedOutput then
-        ok, out = shell(quoted .. NUPP .. " run src/main.nupp")
+        ok, out = nupp("run src/main.nupp")
         assert(ok, scaffolded .. " does not run:\n" .. out)
         assert(
             out:find(expectedOutput, 1, true),

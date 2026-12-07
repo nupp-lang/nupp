@@ -8,7 +8,7 @@
 -- second copy of a provider is its own source of confusion.
 
 local HERE = require("helpers.paths").tests
-local NUPP = HERE .. "/../bin/nupp"
+local NUPP = require("helpers.nuppcommand").command
 
 local M = {}
 
@@ -26,7 +26,9 @@ local function runScript(body)
     local handle = assert(io.open(path, "w"))
     handle:write(body)
     handle:close()
-    local pipe = assert(io.popen(string.format("%q run %q 2>&1 && printf '\\n__exit__:0\\n'", NUPP, path), "r"))
+    -- A process: the subject is which modules a fresh program loads, and this
+    -- one has loaded the compiler and the runner.
+    local pipe = assert(io.popen(string.format("%s run %q 2>&1 && printf '\\n__exit__:0\\n'", NUPP, path), "r"))
     local output = pipe:read("*a")
     pipe:close()
     os.remove(path)

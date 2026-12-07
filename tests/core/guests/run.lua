@@ -275,6 +275,7 @@ local CASES = {
     {"tablespacked", 0x7FFF0000000007FF},
     {"tablespackedsemantics", 0x7FFF00000DEDBD01},
     {"tablesset", 0x7FFF000000000001},
+    {"setoperators", 0x7FFF000000000001},
     {"settransfer", 0x7FFF000000000001},
     {"serdejson", 0x7FFF000000000007},
     {"modulesretry", 0x7FFF00000000007F},
@@ -374,6 +375,9 @@ local CASES = {
     {"forwardfunctions", 0x7FFF000000000003},
     -- A closure capturing seventy values.
     {"closurecaptures", 0x7FFF0000000009B5},
+    -- Closures and their captures across collection, failure and
+    -- suspension: shared cells, moved captures and closure-held roots.
+    {"closuretransport", 0x7FFF0000000003FF},
     -- The os namespace's module first, before anything reads Lua's os.
     {"standardosfirst", 0x7FFF000000000003},
     -- Main's os filesystem and system functions; main answers the same word.
@@ -544,6 +548,7 @@ local STRESS = {
     peRecords = true,
     peClosures = true,
     ownedcallables = true,
+    closuretransport = true,
     scalartypeof = true,
     optionalmethodcleanups = true,
     numericsteps = true,
@@ -604,6 +609,7 @@ local STRESS = {
     tablespacked = true,
     tablespackedsemantics = true,
     tablesset = true,
+    setoperators = true,
     settransfer = true,
     serdejson = true,
     functionsmany = true,
@@ -944,6 +950,7 @@ local NUMERIC = {
     errorsruntime = "catalog-errors-runtime",
     tablespackedsemantics = "catalog-tables-packed-semantics",
     tablesset = "catalog-tables-set",
+    setoperators = "catalog-set-operators",
     settransfer = "catalog-set-transfer",
     stringdynamic = "catalog-string-dynamic",
     stringmetaonly = "catalog-string-metatable-only",

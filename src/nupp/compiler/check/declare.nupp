@@ -16,6 +16,7 @@ local nativeonly = require("nupp.compiler.check.nativeonly")
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 local generics = require("nupp.compiler.types.generics")
+local settypes = require("nupp.compiler.types.settypes")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local operators = require("nupp.compiler.check.operators")
@@ -158,6 +159,8 @@ local type Type = T.Type
 
 --- A node of the tree being checked.
 local type Node = cst.Node
+
+local setOverrides = {"__bor", "__band", "__sub", "__bxor"}
 
 --- Rebinding inherited members can intern types and packs. Their identities must
 --- not depend on the hash iteration order of the member map.
@@ -2612,7 +2615,7 @@ export function install(
                     elseif localMetamethods[e.name.text] then
                         c.diag("NUPP2118", e.name, ("duplicate metamethod contract %q"):format(e.name.text))
                     else
-                        localMetamethods[e.name.text] = true
+                        localMetamethods[e.name.text] = e.name
                         local inherited = n.metamethods[e.name.text]
                         local set = c.env and c.env.globalTypes and c.env.globalTypes.Set
                         if inherited
@@ -3038,6 +3041,18 @@ export function install(
                 end
                 checkInheritedDefaults(stat, n, localMembers)
                 checkInheritedRefinements(stat, n)
+                local globals = c.env and c.env.globalTypes
+                local set = globals and globals.Set
+                if stat.declKind == "record" and set and set.tag == "nominal" and inheritsDeclaration(n, set) then
+                    -- The pinned compiler can build an inline operator body. Only
+                    -- the current compiler can read its explicit Set contract.
+                    for _, name in ipairs(setOverrides) do
+                        local signatures = inlineSignatures[name]
+                        if n.metamethods[name] == nil and signatures and #signatures == 1 then
+                            n.metamethods[name] = signatures[1]
+                        end
+                    end
+                end
                 -- The declaration's surface is complete. Its applications made while
                 -- it was being filled are completed as one made now would be, and
                 -- anything the relation decided about it then was decided about a
@@ -3045,6 +3060,36 @@ export function install(
                 -- permanent.
                 generics.completeDeclaration(n)
                 relations.invalidate()
+                local setSelf: Type? = nil
+                if n.metamethods.__contains then
+                    local self = generics.ownInstance(n)
+                    if settypes.element(self, globals and globals.Set) ~= nil then
+                        setSelf = self
+                    end
+                end
+                if setSelf ~= nil and stat.declKind == "record" then
+                    (stat as any).setProtocol = n.declarationKey
+                    for _, name in ipairs(setOverrides) do
+                        local method = c.metamethodOf(setSelf, name)
+                        if method and method.tag == "func" then
+                            local result = method.rets[1]
+                            if result == nil or settypes.origin(result) ~= n or not isA(result, setSelf) then
+                                c.diag(
+                                    "NUPP2118",
+                                    stat.name,
+                                    ("Set override %s must return its own record type"):format(name)
+                                )
+                            end
+                        end
+                    end
+                elseif setSelf == nil then
+                    for _, name in ipairs(setOverrides) do
+                        local token = localMetamethods[name]
+                        if name ~= "__sub" and token ~= nil then
+                            c.diag("NUPP2118", token, ("metamethod %s requires a Set implementation"):format(name))
+                        end
+                    end
+                end
                 c.popScope()
             end
 

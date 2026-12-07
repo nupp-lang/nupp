@@ -1843,6 +1843,28 @@ return wrong
     assert(diagnostics:find("NUPP2006:2", 1, true), diagnostics)
 end
 
+function M.setOperatorsRequireMatchingElementTypes()
+    local diagnostics = diagsOf(
+        [[
+local function wrong(left: table.Set<string>, right: table.Set<integer>): any
+    return left | right
+end
+return wrong
+]]
+    )
+    assert(diagnostics:find("NUPP2003:2", 1, true), diagnostics)
+
+    diagnostics = diagsOf(
+        [[
+local function wrong(left: table.Set<string>, right: table.Set<integer>): nil
+    left |= right
+end
+return wrong
+]]
+    )
+    assert(diagnostics:find("NUPP2003:2", 1, true), diagnostics)
+end
+
 -- A generic record's own parameters are in scope inside its body only, so a method
 -- defined after it binds them itself. The refusal names the spelling that does.
 function M.anOuterMethodIsToldToBindTheRecordsParameters()
