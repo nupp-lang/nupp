@@ -1,8 +1,9 @@
 /*
 ** The core's hot opcode handlers written in C with the same logic and the
-** same layouts as src/nupp/runtime/core/guesthandlers.nupp: a measuring
-** oracle for the s0 backend. clang -O2's code for each fast path is what s0
-** is held to (build/codegen/compare.md). Never built into anything shipped.
+** same layouts as the handlers derived from the step function
+** (src/nupp/runtime/core/gueststep.nupp): a measuring oracle for the s0
+** backend. clang -O2's code for each fast path is what s0 is held to
+** (build/codegen/compare.md). Never built into anything shipped.
 **
 **   sh bench/codegen-oracle/measure.sh
 */

@@ -7,16 +7,16 @@ handler: it reads the opcode of the instruction at `pc`, decodes its operands,
 updates the frame's value window, applies the operation, advances the pc and
 dispatches. Evaluating it with the opcode byte known and every operand unknown
 gives that opcode's handler (nupp.compiler.pe.handlers), and the exported
-opcode constants below are the opcodes `__core-c` emits from their derived
-handler rather than from guesthandlers (Decision 14).
+opcode constants below are the opcodes it derives. Every dispatched handler
+of every runtime is one of them, or `Invalid`, the step function with a byte
+none of its arms takes.
 
 An operation on guest values is the runtime's own, called here (guestops,
 guestarith, guestmeta, guestfinalizers and the frame services), so the
 evaluator calls it rather than a second definition of it. The runtime is
 built with `step` as a handler so that its calls are part of the service
 closure, and a derived handler is issued as a graph of it; nothing dispatches
-to `step` itself. An opcode with no arm here has no derived handler and keeps
-the shipped one in guesthandlers.
+to `step` itself.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
@@ -104,7 +104,7 @@ export const DESTROY = 248
 export const FRAME_GET = 247
 
 -- The largest argument position and level a library call admits, as the
--- shipped LibCall reads them.
+-- library call reads them.
 const MAX_ARGUMENT_POSITION: uint64 = 0x7fffffffffffffffULL
 const MAX_ARGUMENT_LEVEL: uint64 = 0x7ffffffffffffffeULL
 
@@ -125,7 +125,7 @@ end
 -- failure exit belongs to the graph step's derived handlers are issued as.
 local function pending(ctx: voidptr): boolean
     local remaining = native.load64(ctx, context.REMAINING)
-    -- Branch-free, as the shipped handlers' C tests it.
+    -- Branch-free, so a back edge costs one test.
     if native.either(
         native.either(native.load64(ctx, context.STATUS) ~= 0ULL, native.load64(ctx, context.CANCELLED) ~= 0ULL),
         remaining == 0ULL
@@ -2787,8 +2787,8 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             frame
         )
     else
-        -- No derived handler: the shipped one runs, and this opcode is not
-        -- one the step function dispatches on.
+        -- A byte no arm takes: Invalid's handler, which records the
+        -- invalid instruction.
         ops.fail(ctx, frame, pc, ops.INVALID)
         return native.fail()
     end

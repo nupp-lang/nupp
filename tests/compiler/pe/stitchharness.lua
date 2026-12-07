@@ -1,18 +1,16 @@
 -- The bridge and interpreter harness the baseline stitching tests share:
 -- the derived templates, generated programs, a bundle running stitched code
 -- through the bridge's bundle loader, and the shipped interpreter's handlers
--- run as generated C over the same programs. Both sides call the same
--- stand-ins for the runtime operations the handlers call, and both run a
--- program in slices when it has one: each run after the first resumes where
--- the charge parked the task, with the window it left.
+-- run as the generated C they had (shippedhandlers.lua) over the same
+-- programs. Both sides call the same stand-ins for the runtime operations the
+-- handlers call, and both run a program in slices when it has one: each run
+-- after the first resumes where the charge parked the task, with the window
+-- it left.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("helpers.fragment")
 local environment = require("nupp.compiler.project.env")
 local paths = require("helpers.paths")
-local nativegraph = require("nupp.compiler.vm.nativegraph")
-local cleanup = require("nupp.compiler.vm.nativecleanup")
-local lower = require("nupp.compiler.vm.lower")
 local service = require("nupp.compiler.vm.nativeservice")
 local guestbuild = require("nupp.core.guestbuild")
 local transport = require("nupp.core.transportbundle")
@@ -28,7 +26,7 @@ local stitcher = require("nupp.compiler.pe.stitch")
 local H = {}
 
 local DERIVED = {"Move", "Nil", "Not", "JmpIf", "JmpIfNot", "GetCell"}
-local HANDLERS = "nupp.runtime.core.guesthandlers"
+local SHIPPED = dofile(paths.tests .. "/compiler/pe/shippedhandlers.lua")
 local SOURCE = paths.root .. "/src/"
 local env = environment.new(paths.root, {cache = false, config = {include = {"src"}}})
 local CELL = 0xfffc000000004000
@@ -560,27 +558,6 @@ local function runStitched(s, programs, dir)
     return results
 end
 
-local shippedGraphs = {}
-
-local function shipped(s, name)
-    if shippedGraphs[name] == nil then
-        local owner
-        for _, candidate in ipairs(service.owners(s.build.catalog)) do
-            if candidate.scope.name == HANDLERS and candidate.name == name then
-                owner = candidate
-            end
-        end
-        assert(owner, "no shipped handler " .. name)
-        owner.nativeABI = "handler"
-        local options = service.options(s.build.catalog, owner)
-        local profile = service.needsCleanup(service.signature(owner, options)) and cleanup.profile(nativegraph)
-            or nativegraph
-        shippedGraphs[name] = lower.functionGraph(owner, options, profile)
-    end
-
-    return shippedGraphs[name]
-end
-
 local ORACLE = [==[
 #include <stdio.h>
 #include <string.h>
@@ -746,8 +723,9 @@ local function specialized(g, code, at)
     return out
 end
 
--- Each program run by the shipped interpreter's handlers, as generated C,
--- threaded through a dispatch table whose other entries record the exit.
+-- Each program run by the shipped interpreter's handlers, as the generated C
+-- they had when the derived ones replaced them (shippedhandlers.lua), threaded
+-- through a dispatch table whose other entries record the exit.
 -- With `perInstruction`, each instruction instead runs its own derived
 -- handler specialized to it, dispatched by the instruction's number in
 -- place of its opcode: generated C for the code the stitcher makes.
@@ -763,7 +741,7 @@ local function runInterpreted(s, programs, dir, perInstruction)
     local shippedEntries = {}
     for _, name in ipairs(DERIVED) do
         if not perInstruction then
-            parts[#parts + 1] = handlergraph.emit(shipped(s, name), "shipped_" .. name)
+            parts[#parts + 1] = SHIPPED[name].c
             declare("shipped_" .. name)
         end
         shippedEntries[#shippedEntries + 1] = ("table[%d] = shipped_%s;"):format(opcode(name), name)
