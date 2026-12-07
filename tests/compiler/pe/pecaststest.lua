@@ -127,6 +127,8 @@ function M.interpretationAnswersTheFixture()
     test.eq(run("banked"), 90355)
     test.eq(run("built"), 3712)
     test.eq(run("tallied"), 15)
+    test.eq(run("summed", 4, nil), 1004)
+    test.eq(run("summed", 3, 2), 603)
 end
 
 -- A cast of a known value folds with it: `folded`'s graph multiplies

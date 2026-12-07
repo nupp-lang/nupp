@@ -181,8 +181,12 @@ export function context(ev: any, p: any, owner: any, operand: any): any
 
         return target
     end
+    -- An intrinsic that takes its argument (`own.release(v)`) passes v's
+    -- cleanup obligation on, which `functiongraph` tracks only in a function
+    -- that acquires cleanups. The evaluator builds none of those (`route`).
+    ctx.takeArgument = function(_: any): nil
+    end
     for _, name in ipairs({
-        "takeArgument",
         "varargPack",
         "when",
         "select",

@@ -176,6 +176,8 @@ local function survey(m: Module): any
             return mayBeNil(e.body)
         elseif kind == "cast" then
             return mayBeNil(e.operand)
+        elseif kind == "test" then
+            return false
         elseif kind == "call" and e.callee.kind == "member" then
             -- A primitive's result is what its checked declaration says.
             return e.type == nil or nullableType(e.type)
@@ -1384,6 +1386,10 @@ local function operand(ev: any, node: any): integer
             end
             return guest.lower(ev, "constant", inner, nil, nil)
         end
+    elseif e == nil and ev.tagged and inner.kind == "dotIndex" and inner.qualifiedModule ~= nil then
+        -- A path into another module the catalog made for the profile, such
+        -- as the record a type test names, read as `functiongraph` reads it.
+        return guest.lower(ev, "fieldRead", inner, nil, nil)
     end
     if e == nil then
         return refuse(ev, nil, "operand " .. tostring(inner.kind) .. " outside the core form")
@@ -1655,7 +1661,9 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     -- can tell: it is a declaration the module never reassigns.
     -- A global callee is the profile's to read, or not, as a library call.
     -- So is a loader's, whose call is the require.
-    local loads = node.runtimeLoader ~= nil or graph.coreLibraryCall(node) ~= nil
+    -- So is an ownership intrinsic's (`own.release`), which the profile
+    -- lowers from the checked call with the arguments prepared here.
+    local loads = node.runtimeLoader ~= nil or graph.coreLibraryCall(node) ~= nil or node.ownershipIntrinsic ~= nil
     if not loads and (e.callee.kind ~= "global" or LIBRARIES[e.callee.name]) then
         prepared[node.obj] = lift(ev, e, eval(ev, e.callee))
     end
@@ -1706,6 +1714,11 @@ local function guestEval(ev: any, e: any): any
         return guestTyped(ev, guest.lower(ev, "tableConstructor", checkedNode(ev, e, "tableExpr"), nil, nil), e.type)
     elseif kind == "closure" then
         return guestTyped(ev, guest.lower(ev, "closure", checkedNode(ev, e, "funcExpr"), nil, nil), e.type)
+    elseif kind == "test" then
+        -- `v is T`, as the profile tests the checked node, with the operand
+        -- evaluated here.
+        local node = checkedNode(ev, e, "isExpr")
+        return guest.lower(ev, "typeTest", node, {[node.expr] = lift(ev, e, eval(ev, e.operand))}, nil)
     elseif kind == "prim" then
         local args = evalList(ev, e.args)
         if not allKnown(args) then
@@ -1846,11 +1859,27 @@ local function loopFacts(ev: any, s: any): any
         local kind = e.kind
         if kind == "var" then
             reads[e.var] = true
-        elseif kind == "unop" or kind == "cast" then
+        elseif kind == "unop" or kind == "cast" or kind == "test" then
             expression(e.operand)
         elseif kind == "binop" then
             expression(e.lhs)
             expression(e.rhs)
+        elseif kind == "new" then
+            if e.class then
+                expression(e.class)
+            end
+            for _, field in ipairs(e.fields) do
+                if field.value then
+                    expression(field.value)
+                end
+            end
+        elseif kind == "table" then
+            for _, item in ipairs(e.items) do
+                if item.key then
+                    expression(item.key)
+                end
+                expression(item.value)
+            end
         elseif kind == "cond" then
             expression(e.test)
             expression(e.yes)
@@ -2966,7 +2995,7 @@ export function programProfile(m: Module, options: any?, evaluated: any?): any
         if owner.kind ~= "function" or owner.scope.name ~= (options and options.module) then
             return nil
         end
-        local ok, g = pcall(ownerGraph, m, p, owner, options)
+        local ok, g = xpcall(ownerGraph, debug.traceback, m, p, owner, options)
         if ok then
             record[owner.id] = true
             return g

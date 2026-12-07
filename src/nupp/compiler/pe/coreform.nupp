@@ -30,7 +30,8 @@ checked type, an expression the type the checker inferred for it, and a
 function and a call the effect summary of the body they run.
 
 Expressions are `const`, `var`, `global`, `unop`, `binop`, `cond`, `let`,
-`call`, `prim`, `index`, `new`, `table`, `module` and `member`. A module
+`call`, `prim`, `index`, `new`, `table`, `cast`, `test`, `module` and
+`member`. A module
 `const` bound to a number reads as that `const`, and one bound to a `require`
 as a `module`; a member of a `module` is a `member`, carrying the checked
 declaration it names, which the evaluator asks the ABI it is bound to about.
@@ -530,6 +531,10 @@ expression = function(st: any, node: any): any
     elseif kind == "castExpr" then
         -- `e as T` is the operand's value, read as type `T`.
         return expressionNode(node, {kind = "cast", operand = expression(st, node.expr)})
+    elseif kind == "isExpr" then
+        -- `e is T`: the checked test of the operand's value against `T`,
+        -- a record another module declares included.
+        return expressionNode(node, {kind = "test", operand = expression(st, node.expr)})
     end
 
     return refuse(node, "expression " .. tostring(kind))
@@ -616,7 +621,10 @@ local function compound(st: any, out: {any}, stat: any): nil
     end
     local target = place(st, out, stat.target, true)
     local value = expression(st, stat.value)
-    write(out, target, expressionNode(stat, {kind = "binop", op = op, lhs = target, rhs = value}))
+    -- The operation the checker inferred for the statement is the checked
+    -- binop a tier lowers.
+    local operation = expressionNode(stat.compoundOperation or stat, {kind = "binop", op = op, lhs = target, rhs = value})
+    write(out, target, operation)
 end
 
 local function locals(st: any, out: {any}, stat: any): nil

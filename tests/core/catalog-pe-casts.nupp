@@ -105,6 +105,41 @@ local function built(): integer
     return p.x * 1000 + p.y * 100 + q.x * 10 + q.y + #p.tags + #q.tags
 end
 
+-- Type tests against a record another module declares and one this module
+-- declares.
+local function kind(v: any): integer
+    if v is shapes.Point then
+        return 1
+    elseif v is Account then
+        return 2
+    end
+    return 0
+end
+
+-- A function that takes an affine record another module declares and
+-- releases it.
+local function released(takes h: shapes.Handle): integer
+    local state = @unsafe own.release(h)
+    return state.n
+end
+
+-- Compound assignment to a local and to a field, in a loop, and a loop
+-- whose body makes a table holding a `??`.
+local function summed(n: integer, step: integer?): integer
+    local total: integer = 0
+    local items: {any} = {}
+    for i = 1, n do
+        total += i
+        items[#items + 1] = {v = step ?? i}
+    end
+    local t = Tally(0)
+    t.total += total
+    return t.total * 100 + #items
+end
+
+assert(kind(shapes.Point(1)) == 1 and kind(Account(1)) == 2 and kind(3) == 0, "kind")
+assert(released(shapes.Handle(7)) == 7, "released")
+assert(summed(4, nil) == 1004 and summed(3, 2) == 603, "summed")
 assert(widened(41) == 42)
 assert(folded() == 40)
 assert(either(3, 9) == 30 and either(nil, 9) == 91)
