@@ -1,0 +1,10 @@
+local guestbuild = require("nupp.core.guestbuild")
+local producer = require("nupp.core.guestprogramproducer")
+
+guestbuild.singleProgram()
+local directory = assert(os.getenv("NUPP_SET_BENCH_DIR"))
+local case = guestbuild.declareProgram(directory .. "/workloads")
+local bytes = producer.bundle(case, 1024 * 1024)
+local file = assert(io.open(directory .. "/workloads.bundle", "wb"))
+assert(file:write(bytes))
+assert(file:close())
