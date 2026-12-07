@@ -1524,6 +1524,18 @@ local function guestUnary(ev: any, e: any): any
 end
 
 local function guestIndex(ev: any, e: any): any
+    local checked = e.node
+    if ev.tagged
+        and checked ~= nil
+        and checked.kind == "dotIndex"
+        and e.object.kind == "global"
+        and not LIBRARIES[e.object.name]
+    then
+        -- A member of a builtin (`coroutine.wrap`, which the checker may
+        -- project onto a module) is the profile's to read whole, as
+        -- `functiongraph` reads it.
+        return guestTyped(ev, guest.lower(ev, "fieldRead", checked, nil, nil), e.type)
+    end
     local object = eval(ev, e.object)
     if isKnown(object) and type(object.value) == "table" then
         local key = eval(ev, e.key)

@@ -42,11 +42,30 @@ local function checked()
     return {name = NAME, path = PATH, parsed = parsed, diagnostics = diagnostics}
 end
 
+-- `coroutine` is the checker's projection of the runtime's coroutine module,
+-- which a program reads through its extension and the library table: both
+-- held here as the build holds them, with no members the graphs read.
+local function stub(name, text)
+    local path = "=" .. name .. ".nupp"
+    local parsed = parser.parse("module " .. name .. "\n" .. text, path)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
+    local diagnostics = checker.check(parsed, path, env, {moduleName = name, strict = false})
+    for _, diagnostic in ipairs(diagnostics) do
+        assert(diagnostic.severity ~= "error", diagnostic.msg)
+    end
+
+    return {name = name, path = path, parsed = parsed, diagnostics = diagnostics}
+end
+
+local base = stub("nupp.runtime.libraryvalues", "export const functions = {coroutine = {}}")
+local extension = stub("nupp.runtime.luacoroutine", "export const value: table = {}")
+
 local input = checked()
 local core = coreform.desugar(input.parsed.root, PATH)
 local evaluated = {}
 local built = program.compile(
-    recordfactory.describe({input}, NAME),
+    recordfactory.describe({base, extension, input}, NAME),
     evaluate.programProfile(core, {module = NAME, path = PATH}, evaluated)
 )
 
@@ -83,7 +102,7 @@ end
 -- the coroutine's body rather than inlined into it, in the evaluator's graph
 -- as in functiongraph's.
 function M.parkingCallsStayCalls()
-    local lowered = byName(program.compile(recordfactory.describe({checked()}, NAME), tagged.forVersion(8)))
+    local lowered = byName(program.compile(recordfactory.describe({base, extension, checked()}, NAME), tagged.forVersion(8)))
     local mine = byName(built)
     local function calls(g)
         local n = 0
