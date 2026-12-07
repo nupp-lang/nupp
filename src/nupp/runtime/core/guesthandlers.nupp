@@ -1,5 +1,10 @@
 module nupp.runtime.core.guesthandlers
 
+-- No runtime this compiler builds dispatches these: each runtime derives its
+-- handlers from the step function (nupp.runtime.core.gueststep). They stay
+-- only because the pinned core seed (scripts/toolchain.pins) builds its first
+-- stage's runtime from them, and are deleted once the pin moves past that.
+
 const native = require("nupp.runtime.vm.intrinsics")
 const program = require("nupp.runtime.vm.program")
 const slots = require("nupp.runtime.vm.slots")

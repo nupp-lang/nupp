@@ -664,7 +664,6 @@ local RUNTIME = {
     "guestcatalog",
     "guestentry",
     "guestops",
-    "guesthandlers",
     "gueststep",
     "integerrecipe",
     "guestscope",
@@ -682,10 +681,18 @@ local sessions: {[string]: any} = {}
 -- depend on the mode or the audit, and nothing downstream changes it.
 local programs: {[string]: any} = {}
 
+--- Every handler a runtime dispatches, by name: each is derived from the
+--- step function (nupp.compiler.pe.handlers.dispatched), and every one is
+--- built, so one selection serves every profile version.
+export function dispatchedHandlers(): {string}
+    return handlerNames("modulePair", 8)
+end
+
 -- What the guest runtime is built from, under source root `root`: its
 -- modules (fixtures), the functions it is entered at (roots), and which of
--- those are dispatch handlers. The bundle's runtime and the C runtime
--- (nupp.compiler.cemit) are both built from these.
+-- those take the handler ABI. The bundle's runtime and the C runtime
+-- (nupp.compiler.cemit) are both built from these, with the dispatched
+-- handlers derived from the step function.
 export function runtimeUnits(root: string, audited: boolean): (any, any, any)
     local fixtures = {}
     for _, name in ipairs(RUNTIME) do
@@ -693,14 +700,8 @@ export function runtimeUnits(root: string, audited: boolean): (any, any, any)
             #fixtures + 1
         ] = {moduleName = "nupp.runtime.core." .. name, path = root .. "/src/nupp/runtime/core/" .. name .. ".nupp"}
     end
-    -- Every handler is built, so one selection serves every profile version.
-    local all = handlerNames("modulePair", 8)
     local roots, handlers = {}, {}
-    for _, name in ipairs(all) do
-        roots[#roots + 1] = {"nupp.runtime.core.guesthandlers", name}
-        handlers["nupp.runtime.core.guesthandlers." .. name] = true
-    end
-    -- The step function the derived handlers are issued as graphs of
+    -- The step function the dispatched handlers are issued as graphs of
     -- (nupp.compiler.pe.handlers): a handler, so its calls are in the closure.
     roots[#roots + 1] = {STEP_MODULE, "step"}
     handlers[STEP_MODULE .. ".step"] = true
@@ -799,7 +800,8 @@ local function runtime(mode: string, cacheDirectory: string?, audited: boolean):
             phases[#phases + 1] = {name = name, seconds = os.clock() - started}
             progress(("guest runtime %s %ds\n"):format(name, os.time() - began))
         end,
-        units.session.module("nupp.runtime.core.context")
+        units.session.module("nupp.runtime.core.context"),
+        dispatchedHandlers()
     )
     local names, metrics = {}, {}
     for name in pairs(chosen.codes) do
