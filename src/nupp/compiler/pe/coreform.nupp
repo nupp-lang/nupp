@@ -786,14 +786,17 @@ local function memberFunction(st: any, out: {any}, stat: any): nil
     end
     programgraph.implicitSelf(stat, stat.body)
     local index = nested(st, stat.body, memberName(stat), nil)
-    push(out, position(stat, {
-        kind = "store",
-        object = object,
-        key = {kind = "const", value = fields[#fields]},
-        value = {kind = "closure", fn = index},
-        node = stat,
-        member = true
-    }))
+    push(
+        out,
+        position(stat, {
+            kind = "store",
+            object = object,
+            key = {kind = "const", value = fields[#fields]},
+            value = {kind = "closure", fn = index},
+            node = stat,
+            member = true
+        })
+    )
 end
 
 local function statement(st: any, out: {any}, stat: any): nil

@@ -519,6 +519,7 @@ end
 
 -- This walk discovers semantic owners, not instructions. Only ordered CST
 -- children are visited: named fields alias them and checker metadata has cycles.
+
 --- A `:` method's receiver is implicit: the checker binds `self` without a
 --- declaring token, so its references carry no definition. The core gives it
 --- one, as a synthetic first parameter, and points every `self` in the body

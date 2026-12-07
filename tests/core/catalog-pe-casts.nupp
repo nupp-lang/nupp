@@ -114,5 +114,4 @@ assert(made() == 110507, tostring(made()))
 assert(built() == 3712, tostring(built()))
 assert(tallied() == 15, tostring(tallied()))
 
-export const result = widened(1) + folded() + first({7, 8}) + banked() + made() + built() + either(nil, 2)
-    + tallied()
+export const result = widened(1) + folded() + first({7, 8}) + banked() + made() + built() + either(nil, 2) + tallied()
