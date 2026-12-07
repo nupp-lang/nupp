@@ -179,8 +179,8 @@ local CASES = {
     {"peClosuresLowered", 0x7FFF000000000127},
     -- Casts, `?:` and `??`, parameter modes and other modules' records,
     -- built both ways (pecaststest).
-    {"peCasts", 0x7FFF000000031F64},
-    {"peCastsLowered", 0x7FFF000000031F64},
+    {"peCasts", 0x7FFF000000031F73},
+    {"peCastsLowered", 0x7FFF000000031F73},
     -- Coroutines, built both ways (pesuspensiontest).
     {"peSuspension", 0x7FFF000000000752},
     {"peSuspensionLowered", 0x7FFF000000000752},

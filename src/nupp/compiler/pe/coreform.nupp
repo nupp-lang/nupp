@@ -46,6 +46,7 @@ module nupp.compiler.pe.coreform
 local cst = require("nupp.compiler.syntax.cst")
 local graph = require("nupp.compiler.vm.graph")
 local lexer = require("nupp.compiler.syntax.lexer")
+local programgraph = require("nupp.compiler.vm.programgraph")
 
 --- A numbered variable. `owner` is the function whose frame holds it, or nil
 --- for a module binding: a function, a record or a record method.
@@ -757,6 +758,44 @@ local function genericFor(st: any, out: {any}, stat: any): nil
     push(out, position(stat, {kind = "forin", node = stat, names = names, from = 4, desugared = desugared}))
 end
 
+-- The name `function a.b:c` gives its function: every token of the path.
+local function memberName(stat: any): string
+    local name = ""
+    for _, token in ipairs(stat.name) do
+        name = name .. token.text
+    end
+
+    return name
+end
+
+-- `function a.b:c()` in a body: a closure stored in field `c` of the table
+-- `a.b` names, which the tagged profile makes and stores as `functiongraph`
+-- does. A method's receiver is its implicit first parameter.
+local function memberFunction(st: any, out: {any}, stat: any): nil
+    local path = stat.name
+    local base = path.base
+    local object = name(st, {kind = "name", token = base, inferredType = base.inferredType, base})
+    local fields: {string} = {}
+    for _, part in ipairs(path) do
+        if part ~= base and part.kind == "name" then
+            fields[#fields + 1] = part.text
+        end
+    end
+    for index = 1, #fields - 1 do
+        object = {kind = "index", object = object, key = {kind = "const", value = fields[index]}}
+    end
+    programgraph.implicitSelf(stat, stat.body)
+    local index = nested(st, stat.body, memberName(stat), nil)
+    push(out, position(stat, {
+        kind = "store",
+        object = object,
+        key = {kind = "const", value = fields[#fields]},
+        value = {kind = "closure", fn = index},
+        node = stat,
+        member = true
+    }))
+end
+
 local function statement(st: any, out: {any}, stat: any): nil
     local kind = stat.kind
     if kind == "localStmt" then
@@ -800,6 +839,8 @@ local function statement(st: any, out: {any}, stat: any): nil
         local n = declare(st, stat.name)
         local index = nested(st, stat.body, stat.name.text, n)
         push(out, position(stat, {kind = "function", var = n, fn = index, node = stat}))
+    elseif kind == "funcStmt" and stat.name.base and #stat.name > 1 then
+        memberFunction(st, out, stat)
     elseif kind == "breakStmt" then
         push(out, position(stat, {kind = "break"}))
     elseif kind == "continueStmt" then
@@ -826,6 +867,23 @@ local function declareFunction(st: any, token: any, body: any, name: string): ni
     local fn = {index = #st.functions + 1, name = name, var = n, node = body, nested = false, parent = nil}
     st.functions[fn.index] = fn
     st.byName[name] = fn
+end
+
+-- `function t.f` or `function t:m`: a function the module stores in a table
+-- rather than binds to a local, a method's receiver its implicit `self`.
+local function declareMember(st: any, stat: any): nil
+    local name = memberName(stat)
+    programgraph.implicitSelf(stat, stat.body)
+    local fn = {index = #st.functions + 1, name = name, var = nil, node = stat.body, nested = false, parent = nil}
+    st.functions[fn.index] = fn
+    st.byName[name] = fn
+    -- `function R:m` on a record this module declares is one of its methods.
+    local base = stat.name.base
+    local record = base.definition and st.records[st.byDefinition[base.definition]]
+    if record ~= nil and stat.name.method and #stat.name == 3 then
+        fn.var = temp(st, nil)
+        record.methods[stat.name.method.text] = fn.var
+    end
 end
 
 local function declareRecord(st: any, decl: any): nil
@@ -995,6 +1053,8 @@ export function desugar(root: any, filename: string, refused: {[any]: {string}}?
             if stat and stat.kind == "funcStmt" and #stat.name == 1 and stat.name.base then
                 -- `function f`: one name, not a member or a method.
                 declareFunction(st, stat.name.base, stat.body, stat.name.base.text)
+            elseif stat and stat.kind == "funcStmt" then
+                declareMember(st, stat)
             elseif stat and stat.kind == "localFuncStmt" then
                 declareFunction(st, stat.name, stat.body, stat.name.text)
             elseif stat and stat.kind == "recordDecl" then

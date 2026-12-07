@@ -54,6 +54,23 @@ local record Account
 
 end
 
+-- A method defined outside its record, whose receiver is the implicit
+-- `self`, stored in the table the record's name holds.
+local record Tally
+    total: integer
+end
+
+function Tally:add(n: integer): integer
+    self.total = self.total + n
+    return self.total
+end
+
+local function tallied(): integer
+    local t = Tally(1)
+    t:add(4)
+    return t:add(10)
+end
+
 -- Parameter modes on an ordinary function's parameters.
 local function transfer(exclusive from: Account, borrows to: Account, amount: integer): integer
     from.balance = from.balance - amount
@@ -95,5 +112,7 @@ assert(first({"z", "y"}) == "z")
 assert(banked() == 90355, tostring(banked()))
 assert(made() == 110507, tostring(made()))
 assert(built() == 3712, tostring(built()))
+assert(tallied() == 15, tostring(tallied()))
 
 export const result = widened(1) + folded() + first({7, 8}) + banked() + made() + built() + either(nil, 2)
+    + tallied()

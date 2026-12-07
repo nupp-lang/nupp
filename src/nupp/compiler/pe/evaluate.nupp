@@ -2592,6 +2592,9 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             ev.statement = s.value
             evalList(ev, {s.value})
             ev.statement = nil
+        elseif kind == "store" and ev.tagged and s.member then
+            -- `function a.b:c()`: the profile makes the closure and stores it.
+            guest.lower(ev, "functionStatement", s.node, nil)
         elseif kind == "store" and ev.tagged then
             ev.guestStore(ev, s)
         elseif kind == "if" then
