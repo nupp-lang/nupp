@@ -7,7 +7,8 @@
 local json = require("testjson")
 
 local HERE = require("helpers.paths").absoluteTests
-local NUPP = HERE .. "/../bin/nupp"
+local NUPP = require("helpers.nuppcommand").command
+local incli = require("helpers.incli")
 
 local M = {}
 
@@ -109,13 +110,27 @@ local function validate(value, schema, root, path)
     return true
 end
 
-local function capture(dir, argv)
-    local prefix = dir and ("cd '" .. dir .. "' && ") or ""
-    local pipe = assert(io.popen(prefix .. ("'%s' %s 2>/dev/null"):format(NUPP, argv)))
-    local out = pipe:read("*a")
-    pipe:close()
+-- Runs a command and returns what it wrote to stdout and its exit status.
+local function statusOf(dir, argv)
+    local words = incli.words(argv)
+    -- `nupp test` starts the test runner and its workers, which a run inside
+    -- this runner cannot stand in for: kept as a process (real worker processes).
+    if words[1] == "test" and not argv:find("--schema", 1, true) then
+        local prefix = dir and ("cd '" .. dir .. "' && ") or ""
+        local pipe = assert(io.popen(prefix .. ("%s %s 2>/dev/null; echo \"__exit__:$?\""):format(NUPP, argv)))
+        local out = pipe:read("*a")
+        pipe:close()
+        local code = assert(tonumber(out:match("__exit__:(%d+)%s*$")), "no exit status in:\n" .. out)
 
-    return out
+        return (out:gsub("__exit__:%d+%s*$", "")), code
+    end
+    local code, out = incli.run(words, {cwd = dir})
+
+    return out, code
+end
+
+local function capture(dir, argv)
+    return (statusOf(dir, argv))
 end
 
 --- Runs a command twice: once for its schema, once for real output, and checks
@@ -284,17 +299,6 @@ end
 -- document with `ok` false carries at least one error with a code: a failure before
 -- the work started -- a missing file, a manifest that does not load, a name that
 -- names nothing -- is still a coded diagnostic rather than a line on stderr.
-
--- Runs a command and returns what it wrote to stdout and its exit status.
-local function statusOf(dir, argv)
-    local prefix = dir and ("cd '" .. dir .. "' && ") or ""
-    local pipe = assert(io.popen(prefix .. ("'%s' %s 2>/dev/null; echo \"__exit__:$?\""):format(NUPP, argv)))
-    local out = pipe:read("*a")
-    pipe:close()
-    local code = assert(tonumber(out:match("__exit__:(%d+)%s*$")), "no exit status in:\n" .. out)
-
-    return (out:gsub("__exit__:%d+%s*$", "")), code
-end
 
 -- `jsonFlag` false is for a command whose only report is JSON. `runner` marks `test`,
 -- which answers a failure before its tests started with its own record rather than

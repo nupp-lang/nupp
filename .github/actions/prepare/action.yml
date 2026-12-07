@@ -29,6 +29,7 @@ runs:
           ${{
           hashFiles('src/**', 'templates/**', 'native/**', 'runtime/**', 'scripts/**', 'bin/**',
           'nupp.lua', 'notices/**', 'tests/run.lua') }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       run: |
         echo "toolchain=$TOOLCHAIN" >> "$GITHUB_OUTPUT"
         target=$(sh scripts/stage0-runtime --host)
@@ -42,6 +43,10 @@ runs:
         if [ "$RUNNER_OS" = Windows ] && [ "${NUPP_CI_COLD_WINDOWS:-}" = true ]; then
           mode=cold
           key="$key-cold-$GITHUB_RUN_ID"
+        elif [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+          # Off the trunk a newer compiler or its pieces may expect library
+          # calls these sources lack, so only these sources' own build is reused.
+          mode=exact
         fi
         echo "mode=$mode" >> "$GITHUB_OUTPUT"
         echo "corecli=$key" >> "$GITHUB_OUTPUT"
@@ -79,12 +84,12 @@ runs:
           find "$libraries" -type d -name '*.lock' -prune -exec rm -rf {} +
         fi
 
-    # The build job starts from the newest compiler it may restore, its own
+    # On the trunk the build job starts from the newest compiler it may restore, its own
     # branch's or the base branch's (`.github/scripts/newest-cache.sh`): the
     # restore keys alone take the branch's own, however old. The pieces come
     # from the same run, so the builder it names finds the modules it made.
     - id: newest
-      if: inputs.save == 'true' && steps.keys.outputs.mode != 'cold'
+      if: inputs.save == 'true' && steps.keys.outputs.mode == 'full'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
@@ -105,8 +110,8 @@ runs:
         key: ${{ steps.keys.outputs.corecli }}
         restore-keys: |
           ${{ steps.newest.outputs.corecli }}
-          ${{ steps.keys.outputs.mode != 'cold' && steps.keys.outputs.core-prefix || '' }}
-          ${{ steps.keys.outputs.mode != 'cold' && steps.keys.outputs.core-family || '' }}
+          ${{ steps.keys.outputs.mode == 'full' && steps.keys.outputs.core-prefix || '' }}
+          ${{ steps.keys.outputs.mode == 'full' && steps.keys.outputs.core-family || '' }}
 
     - name: Download the compiler built by this run
       if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save != 'true' && steps.corecli.outputs.cache-hit != 'true'
@@ -117,7 +122,7 @@ runs:
         path: ${{ runner.temp }}/nupp-compiler-handoff
 
     - name: Recover a compiler after cache eviction
-      if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true' && steps.keys.outputs.mode != 'cold' && steps.corecli.outputs.cache-matched-key == ''
+      if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true' && steps.keys.outputs.mode == 'full' && steps.corecli.outputs.cache-matched-key == ''
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
@@ -153,9 +158,9 @@ runs:
         path: .nupp-cache/compiler-build/pieces
         key: pieces-${{ steps.keys.outputs.corecli }}
         restore-keys: |
-          ${{ steps.corecli.outputs.cache-matched-key && format('pieces-{0}', steps.corecli.outputs.cache-matched-key) || '' }}
-          pieces-${{ steps.keys.outputs.core-prefix }}
-          pieces-${{ steps.keys.outputs.core-family }}
+          ${{ steps.keys.outputs.mode == 'full' && steps.corecli.outputs.cache-matched-key && format('pieces-{0}', steps.corecli.outputs.cache-matched-key) || '' }}
+          ${{ steps.keys.outputs.mode == 'full' && format('pieces-{0}', steps.keys.outputs.core-prefix) || '' }}
+          ${{ steps.keys.outputs.mode == 'full' && format('pieces-{0}', steps.keys.outputs.core-family) || '' }}
 
     # The LuaRocks pin also provisions its Lua interpreter. The native
     # launcher fetches its own compiler seed only when it needs to build.

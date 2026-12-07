@@ -15,7 +15,7 @@ local ROOTS = {
     assert = {module = "assert", direct = true},
     table = {
         module = "nupp.runtime.standardtable",
-        members = {move = true, Pool = true, Array = true},
+        members = {move = true, Pool = true, Array = true, keyset = true, newhashset = true},
         namespaces = {Array = "nupp.array.internal.api"},
     },
     io = {

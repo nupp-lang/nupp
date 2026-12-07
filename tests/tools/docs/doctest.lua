@@ -36,6 +36,32 @@ local function capture(command)
     return output
 end
 
+local incli = require("helpers.incli")
+
+-- `nupp LINE` from `dir`: both streams, and with `status` the exit status
+-- appended as `rc=N`, as `2>&1; echo rc=$?` did. In this process, unless the
+-- run names its own executable in NUPP_TEST_BIN, which runs as a process.
+local function nupp(dir, line, status, env)
+    local argv = incli.words(line)
+    local code, output
+    if os.getenv("NUPP_TEST_BIN") then
+        local prefix = ""
+        for name, value in pairs(env or {}) do
+            prefix = prefix .. name .. "='" .. value .. "' "
+        end
+        output = capture(("cd '%s' && %s'%s' %s; echo rc=$?"):format(dir, prefix, NUPP, line))
+        code = tonumber(output:match("rc=(%d+)%s*$"))
+        output = output:gsub("rc=%d+%s*$", "")
+    else
+        code, _, _, output = incli.run(argv, {cwd = dir, env = env})
+    end
+    if status then
+        output = output .. "rc=" .. code .. "\n"
+    end
+
+    return output
+end
+
 local SOURCE = table.concat(
     {
         "--- Arithmetic helpers.",
@@ -72,11 +98,7 @@ end
 function M.htmlSiteNeedsTheCheckoutRenderer()
     local dir = tempProject({["main.nupp"] = SOURCE})
     for _, kind in ipairs({"site", "both"}) do
-        local result = capture(
-            (
-                "cd '%s' && NUPP_MARKDOWN_LIBRARY= '%s' doc --kind %s -o site main.nupp 2>&1; echo rc=$?"
-            ):format(dir, NUPP, kind)
-        )
+        local result = nupp(dir, "doc --kind " .. kind .. " -o site main.nupp", true, {NUPP_MARKDOWN_LIBRARY = ""})
         assert(result:find("HTML site generation is unavailable", 1, true), result)
         assert(result:find("rc=1", 1, true), result)
         assert(not io.open(dir .. "/site/index.html", "rb"))
@@ -3401,7 +3423,7 @@ function M.documentsTheProjectSourcesRatherThanTheWholeTree()
         ["src/.worktree/copy.nupp"] = "--- A hidden copy.\nfunction copied(): number return 1 end\n",
         ["scratch/extra.nupp"] = "--- Outside the include list.\nfunction extra(): number return 2 end\n",
     })
-    local output = capture(("cd '%s' && '%s' doc --kind markdown -o api.md"):format(dir, NUPP))
+    local output = nupp(dir, "doc --kind markdown -o api.md")
     assert(output == "", output)
     local api = readFile(dir .. "/api.md")
     assert(api:find("# `math`", 1, true), api)
@@ -3575,15 +3597,12 @@ end
 -- that happens to name a format is a path like any other.
 function M.theKindIsAnOptionAndEveryArgumentIsAPath()
     local dir = tempProject({["nupp.lua"] = "return { include = {\"src\"} }\n", ["src/math.nupp"] = SOURCE})
-    local output = capture(("cd '%s' && '%s' doc --kind json -o api.json src"):format(dir, NUPP))
+    local output = nupp(dir, "doc --kind json -o api.json src")
     assert(output == "", output)
     assert(readFile(dir .. "/api.json"):find('"modules"', 1, true), "--kind json writes the JSON model")
 
     local function status(arguments)
-        local pipe = assert(io.popen(("cd '%s' && '%s' doc %s 2>&1; echo rc=$?"):format(dir, NUPP, arguments)))
-        local text = pipe:read("*a")
-        pipe:close()
-        return text
+        return nupp(dir, "doc " .. arguments, true)
     end
 
     local positional = status("json -o other.json")
@@ -3601,11 +3620,7 @@ end
 function M.aManifestThatDoesNotLoadStopsTheRun()
     for _, manifest in ipairs({"return { include = { \"src\" }, build = 5\n", "return 5\n", "error('boom')\n",}) do
         local dir = tempProject({["nupp.lua"] = manifest, ["src/math.nupp"] = SOURCE})
-        local pipe = assert(
-            io.popen(("cd '%s' && '%s' doc --kind markdown -o api.md 2>&1; echo rc=$?"):format(dir, NUPP))
-        )
-        local output = pipe:read("*a")
-        pipe:close()
+        local output = nupp(dir, "doc --kind markdown -o api.md", true)
         assert(output:find("rc=1", 1, true), manifest .. output)
         assert(output:find("nupp.lua", 1, true), output)
         assert(not output:find("nupp: nupp:", 1, true), output)
@@ -3626,14 +3641,12 @@ function M.includePrivateCoversUnexportedDeclarationsAndInternalModules()
         .. "local function unexported(): number return 2 end\n",
         ["src/internal/secret.nupp"] = "function secret(): number return 3 end\n",
     })
-    local public = capture(("cd '%s' && '%s' doc --kind markdown -o public.md src"):format(dir, NUPP))
+    local public = nupp(dir, "doc --kind markdown -o public.md src")
     local publicText = readFile(dir .. "/public.md")
     assert(publicText:find("visible", 1, true), public .. publicText)
     assert(not publicText:find("unexported", 1, true), publicText)
     assert(not publicText:find("internal.secret", 1, true), publicText)
-    local complete = capture(
-        ("cd '%s' && '%s' doc --kind markdown --include-private -o complete.md src"):format(dir, NUPP)
-    )
+    local complete = nupp(dir, "doc --kind markdown --include-private -o complete.md src")
     local completeText = readFile(dir .. "/complete.md")
     assert(completeText:find("unexported", 1, true), complete .. completeText)
     assert(completeText:find("internal.secret", 1, true), completeText)
@@ -3862,10 +3875,10 @@ function M.docsBuildTargetWritesSiteAndMarkdown()
 ]],
         ["src/math.nupp"] = SOURCE,
     })
-    local checked = capture(("cd '%s' && '%s' check --target docs"):format(dir, NUPP))
+    local checked = nupp(dir, "check --target docs")
     assert(checked == "", checked)
     assert(not io.open(dir .. "/site/index.html", "rb"), "checking a docs target must not write output")
-    local output = capture(("cd '%s' && '%s' build"):format(dir, NUPP))
+    local output = nupp(dir, "build")
     assert(output == "", output)
     local html = readFile(dir .. "/site/modules/math/index.html")
     assert(html:find("nuppdoc%-shell"), "Nuppdoc layout class missing")
@@ -4622,7 +4635,7 @@ function M.siteMatchesTheNuppdocPageModel()
         -- no engine/gpu module of its own, so that name documents as a namespace
         ["src/engine/gpu/vulkan.nupp"] = "--[[\nThe Vulkan backend.\n]]\n" .. "function submit(): nil end\n",
     })
-    local output = capture(("cd '%s' && '%s' build"):format(dir, NUPP))
+    local output = nupp(dir, "build")
     assert(output == "", output)
 
     local home = readFile(dir .. "/site/index.html")
@@ -6388,7 +6401,7 @@ function M.aMovedPageLeavesAStubWhereItUsedToAnswer()
             "\n"
         ) .. "\n",
     })
-    capture(("cd '%s' && '%s' build"):format(dir, NUPP))
+    nupp(dir, "build")
 
     local stub = readFile(dir .. "/site/tooling/guide/index.html")
     assert(stub:find('url=../../guide/index.html"', 1, true), stub)

@@ -1,7 +1,7 @@
 local json = require("testjson")
 local fs = require("nupp.compiler.fs")
 local text = require("nupp.tools.lsp.text")
-local NUPP = require("helpers.paths").absoluteTests .. "/../bin/nupp"
+local incli = require("helpers.incli")
 local M = {}
 
 local BODY = "local total = value + 1\nlocal twice = total * 2\nreturn twice\n"
@@ -31,9 +31,7 @@ local function project()
 end
 
 local function capture(dir, command)
-    local pipe = assert(io.popen("cd '" .. dir .. "' && '" .. NUPP .. "' " .. command))
-    local output = pipe:read("*a")
-    pipe:close()
+    local _, output = incli.run(incli.words(command), {cwd = dir})
     return output
 end
 
@@ -72,7 +70,7 @@ function M.invalidOptionsAndIncompleteAuditsFail()
     local dir = project()
 
     local function status(args)
-        return capture(dir, args .. " >/dev/null 2>/dev/null; printf '%s' $?")
+        return tostring((incli.run(incli.words(args), {cwd = dir})))
     end
 
     assert(status("duplicates --min-tokens=0") == "2")

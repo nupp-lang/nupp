@@ -5,7 +5,7 @@
 -- which is the only version of the claim that stops the tree drifting away from the
 -- formatter again while every suite stays green.
 --
--- Through the binary rather than the module, because that is what makes it cheap
+-- Through the command rather than the module, because that is what makes it cheap
 -- enough to keep: `nupp fmt` stores each file's verdict, so an unchanged tree is
 -- answered in about the time it takes to start, where formatting all of it in this
 -- process costs a minute and a half and would be the longest thing in the run. The
@@ -47,24 +47,15 @@ end
 
 local function checkPart(part)
     local files = sourceFiles()
-    local mine = {}
+    local argv = {"fmt", "--check"}
     for index = part, #files, PARTS do
-        mine[#mine + 1] = ("'%s'"):format(files[index])
+        argv[#argv + 1] = files[index]
     end
-    assert(#mine > 0, "a part with no files in it is a part that proves nothing")
-    local outfile = os.tmpname()
+    assert(#argv > 2, "a part with no files in it is a part that proves nothing")
     -- One store per part, named for the part rather than for whatever shard it landed
     -- in, so a run reuses what the last run worked out however the two were packed.
     local cache = ("%s/build/.nupp-test-cache/fmt-%d"):format(ROOT, part)
-    local status = os.execute(
-        (
-            "cd '%s' && NUPP_CACHE_DIR='%s' '%s' fmt --check %s > '%s' 2>&1"
-        ):format(ROOT, cache, NUPP, table.concat(mine, " "), outfile)
-    )
-    local file = assert(io.open(outfile, "rb"))
-    local out = file:read("*a")
-    file:close()
-    os.remove(outfile)
+    local status, _, _, out = require("helpers.incli").run(argv, {cwd = ROOT, env = {NUPP_CACHE_DIR = cache}})
     assert(status == 0, ("this tree is not formatted; run `nupp fmt --write`:\n%s"):format(out))
 end
 
