@@ -64,10 +64,14 @@ local function bump(): integer
     return counter
 end
 
--- A variadic parameter and a type test, two constructs the core form
--- lacks, both reported.
+-- A variadic parameter and an unsigned numeric loop, two constructs the core
+-- form lacks, both reported.
 local function widen(value: any, ...: any): integer
-    return value is integer and 1 or 0
+    local n: integer = 0
+    for i = 1ULL, 2ULL do
+        n += 1
+    end
+    return n
 end
 
 export const result = answer() + sum(1, 2) + bump() + widen(1)
@@ -125,7 +129,7 @@ local function routes()
 end
 
 local function invokes(g)
-    local n = 0
+    local n: integer = 0
     for _, block in ipairs(g.blocks) do
         if block.term.kind == "invoke" then
             n = n + 1
@@ -152,7 +156,7 @@ function M.theRestFallBackWithTheirReason()
     local all = table.concat(reasons, "; ")
     assert(#reasons >= 2, all)
     assert(all:find("variadic parameter", 1, true), all)
-    assert(all:find("isExpr", 1, true), all)
+    assert(all:find("unsigned numeric for", 1, true), all)
 end
 
 function M.onlyCallsWithoutEffectsRunAtBuildTime()

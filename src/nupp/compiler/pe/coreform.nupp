@@ -623,7 +623,12 @@ local function compound(st: any, out: {any}, stat: any): nil
     local value = expression(st, stat.value)
     -- The operation the checker inferred for the statement is the checked
     -- binop a tier lowers.
-    local operation = expressionNode(stat.compoundOperation or stat, {kind = "binop", op = op, lhs = target, rhs = value})
+    local operation = expressionNode(stat.compoundOperation or stat, {
+        kind = "binop",
+        op = op,
+        lhs = target,
+        rhs = value
+    })
     write(out, target, operation)
 end
 
