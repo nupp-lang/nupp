@@ -40,15 +40,17 @@ local record HashSet<T> is Set<T>
     function __pairs(self): (function(any, any): ((T, true) | (nil)), nil, nil)
         local buckets = self.buckets
         local code, bucket = next(buckets)
+        local cursor: any = nil
 
-        local function step(_: any, previous: any): ((T, true) | (nil))
+        local function step(_: any, _previous: any): ((T, true) | (nil))
             while bucket ~= nil do
-                local key, member = next(bucket, previous)
+                -- A whole float's canonical key may differ from the member we yield.
+                local key, member = next(bucket, cursor)
+                cursor = key
                 if key ~= nil then
                     return member as T, true
                 end
                 code, bucket = next(buckets, code)
-                previous = nil
             end
 
             return nil
