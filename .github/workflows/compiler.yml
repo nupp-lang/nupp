@@ -714,7 +714,7 @@ jobs:
       # node 22 predates fixes the parser already has: a trailing `..` under a
       # non-special host, and a relative reference against an opaque path.
       - name: Prepare the Node.js test oracle
-        if: matrix.kind != 'bridge' && matrix.kind != 'check'
+        if: matrix.kind != 'bridge'
         uses: ./.github/actions/test-node
 
       # This is a parser/checker oracle, not a build dependency. Pinning the
@@ -787,17 +787,17 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Cache the Windows checker's work
-        if: matrix.kind == 'check'
+        if: matrix.kind == 'gates' && runner.os == 'Windows'
         uses: actions/cache@v4
         with:
           path: build/cache
           key: nupp-windows-check-v1-${{ hashFiles('.nupp/core-cli/current', 'nupp.lua', 'src/**') }}
           restore-keys: nupp-windows-check-v1-
 
-      # Keep the Windows checker independent of the bridge and corpus. On
-      # macOS its check stays with the gates to save one hosted runner.
+      # Linux checks the compiler in fast-checks. The other platforms run
+      # the same check alongside the native contracts on one runner.
       - name: Check the compiler
-        if: matrix.kind == 'check' || (matrix.kind == 'gates' && runner.os == 'macOS')
+        if: matrix.kind == 'gates' && runner.os != 'Linux'
         shell: bash
         run: ./bin/nupp check
 

@@ -1,0 +1,176 @@
+module nupp.runtime.core.guestsetops
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const collector = require("nupp.runtime.vm.collector")
+const tables = require("nupp.runtime.core.coretables")
+const strings = require("nupp.runtime.core.corestrings")
+const guestmeta = require("nupp.runtime.core.guestmeta")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const gueststrings = require("nupp.runtime.core.gueststrings")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+const operations = require("nupp.runtime.setoperations")
+local {type Heap} = require("nupp.runtime.vm.heap")
+
+-- Selects the native path or a private guest dispatcher on an implementing
+-- record. A non-set operand keeps the ordinary operator's behavior.
+local function implementation(ctx: voidptr, value: uint64): uint64
+    local table = guestmeta.tableof(value)
+    if table == 0ULL then
+        return values.NIL
+    elseif tables.isSet(table) then
+        return values.TRUE
+    end
+
+    return guestmeta.metaField(ctx, table, guestmeta.META_SET_OPERATION)
+end
+
+export function route(ctx: voidptr, operation: uint64, a: uint64, b: uint64): uint64
+    local left = implementation(ctx, a)
+    if operation == operations.DISPLAY or left == values.NIL then
+        return left
+    end
+    local right = implementation(ctx, b)
+    if right == values.NIL then
+        return right
+    end
+    if left == values.TRUE then
+        return right
+    end
+
+    return left
+end
+
+local function compare(operation: uint64, left: uint64, right: uint64): uint64
+    if left == right then
+        return native.chooseWord(operation == operations.PROPER_SUBSET, values.FALSE, values.TRUE)
+    end
+    local n, m = tables.length(left), tables.length(right)
+    if n > m or operation == operations.EQUAL and n ~= m or operation == operations.PROPER_SUBSET and n == m then
+        return values.FALSE
+    end
+    local key = tables.nextKey(left, values.NIL)
+    while key ~= values.NIL do
+        if tables.get(right, key) ~= values.TRUE then
+            return values.FALSE
+        end
+        key = tables.nextKey(left, key)
+    end
+
+    return values.TRUE
+end
+
+local function appendKey(h: Heap*, borrows builder: strings.Builder*, key: uint64): uint64
+    local text = strings.header(key)
+    if text ~= 0ULL then
+        return gueststrings.appendQuoted(h, builder, text)
+    elseif guesterrors.identified(key) then
+        return strings.appendWord(h, builder, 0x3e7463656a626f3cULL, 8ULL)
+    end
+
+    return guestvalues.appendtext(h, builder, key)
+end
+
+local function display(h: Heap*, left: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local lifetime = strings.open(h, state as strings.Builder*)
+        local builder = state as strings.Builder*
+        local status = strings.appendWord(h, builder, 0x7b746553ULL, 4ULL)
+        local key = tables.nextKey(left, values.NIL)
+        while key ~= values.NIL and status == 0ULL do
+            status = appendKey(h, builder, key)
+            key = tables.nextKey(left, key)
+            if key ~= values.NIL then
+                status = status | strings.appendWord(h, builder, 0x202cULL, 2ULL)
+            end
+        end
+        if status | strings.appendWord(h, builder, 0x7dULL, 1ULL) ~= 0ULL then
+            strings.release(builder)
+            error("not enough memory")
+        end
+
+        return values.TAG_OBJ | strings.finish(h, builder)
+    end
+end
+
+-- Iterates one operand. Find its next member before an in-place deletion.
+local function copyMembers(
+    h: Heap*,
+    operation: uint64,
+    destination: uint64,
+    source: uint64,
+    other: uint64,
+    addingRight: boolean
+): boolean
+    local key = tables.nextKey(source, values.NIL)
+    while key ~= values.NIL do
+        local following = tables.nextKey(source, key)
+        local keep = true
+        if addingRight or operation ~= operations.UNION then
+            local present = tables.get(other, key) == values.TRUE
+            if addingRight then
+                keep = not present
+            else
+                keep = operations.keepsLeft(operation, present)
+            end
+        end
+        if keep and destination ~= source then
+            if tables.set(h, destination, key, values.TRUE) ~= tables.OK then
+                return false
+            end
+        elseif not keep and destination == source then
+            if tables.set(h, destination, key, values.NIL) ~= tables.OK then
+                return false
+            end
+        end
+        key = following
+    end
+
+    return true
+end
+
+export function operate(ctx: voidptr, operation: uint64, a: uint64, b: uint64): uint64
+    local left, right = a & values.PAYLOAD, b & values.PAYLOAD
+    if operations.compares(operation) then
+        return compare(operation, left, right)
+    end
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        if operation == operations.DISPLAY then
+            return display(h, left)
+        end
+        local mutating = operations.mutates(operation)
+        if mutating and tables.frozen(left) then
+            guestmeta.readonly(ctx)
+        end
+        if operation == operations.UNION_IN_PLACE and left == right then
+            return a
+        end
+        local destination = left
+        local root = collector.scopeOpen(h)
+        if not mutating then
+            local capacity = tables.length(left)
+            if operations.appendsRight(operation) then
+                capacity = capacity + tables.length(right)
+            end
+            destination = tables.createSet(h, capacity)
+            collector.scopePush(h, values.TAG_OBJ | destination)
+        end
+
+        local copied = true
+        if operation ~= operations.UNION_IN_PLACE then
+            copied = copyMembers(h, operation, destination, left, right, false)
+        end
+        if copied and operations.appendsRight(operation) then
+            copied = copyMembers(h, operation, destination, right, left, true)
+        end
+        tables.drain(h)
+        collector.scopeClose(h, root)
+        if not copied then
+            error("not enough memory")
+        end
+
+        return values.TAG_OBJ | destination
+    end
+end

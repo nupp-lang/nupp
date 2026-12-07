@@ -27,8 +27,8 @@ end
 
 -- These suites own each fixture within its case. Dealing their cases
 -- together prevents the largest suites from setting the runtime of a shard.
-local SHELL_CASES = "benchprojectstest,referencetest,buildtest,bundlethreadtest,builtinyamltest,sqliteclosuretest"
-local WINDOWS_SHELL_CASES = SHELL_CASES .. ",lsptest"
+local SHELL_CASES = "benchprojectstest,referencetest,buildtest,bundlethreadtest,builtinyamltest,sqliteclosuretest,lsptest"
+local WINDOWS_SHELL_CASES = SHELL_CASES .. ",parallelchecktest,hotreloadtest,builtinpackagetest"
 local SHARED_CASES = "serdedocumentcontracttest,serdebindingcontracttest,serdeprotocolcontracttest,builtinclosuretest"
 
 local function caseLeg(title, suites, shards)
@@ -81,7 +81,6 @@ composer.platforms = {
             {kind = "lane", title = "worker channels", select = "--group=awaits-core", shards = 2, jobs = 1},
             lane("shared", GROUPED, 4, 32, 0, false, SHARED_CASES),
             caseLeg("shared cases", SHARED_CASES, 7),
-            caseLeg("LSP cases", "lsptest", 3),
             -- The delivery suite builds native bundles inside each worker.
             -- A runner shut down when four builds from that suite ran together.
             {
@@ -92,7 +91,7 @@ composer.platforms = {
                 jobs = 2
             },
             {kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 6, jobs = 2},
-            lane("shell", GROUPED, 3, 0, 0, false, SHELL_CASES .. ",lsptest"),
+            lane("shell", GROUPED, 3, 0, 0, false, SHELL_CASES),
             caseLeg("shell cases", SHELL_CASES, 6),
         },
     },
@@ -159,7 +158,6 @@ composer.platforms = {
             -- Deal its independent cases into the existing case jobs.
             lane("shell", GROUPED .. ",windows-preflight", 6, 0, 2, false, WINDOWS_SHELL_CASES),
             caseLeg("shell cases", WINDOWS_SHELL_CASES, 7),
-            {kind = "check", title = "check"},
             {kind = "gates", title = "native gates"},
             {
                 kind = "lane",

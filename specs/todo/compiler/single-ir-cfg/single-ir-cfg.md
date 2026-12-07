@@ -22,8 +22,8 @@ One older route still exists.
 uses the Nupp legacy emitter. Its remaining call sites include
 `compiler/vm/chunks.nupp`, `tools/vm/project.nupp` and
 `bench/emitbench.nupp`. Review or migrate those consumers before removing
-the emitter. Keep release-pinned input formats readable until the pin no
-longer needs them.
+the emitter. The [opcode retirement design](opcode-retirement.md) records
+the bytecode compatibility constraints and the removal criteria.
 
 Preserve the validation boundary for untrusted images and loaded programs.
 Validate graph references, version and bounds before publication. Use
@@ -33,8 +33,21 @@ image decoder and its recorded format guarantees.
 ## Tasks
 
 - [ ] `cfg-independent-work` Advance independent CFG work (**PARALLEL**)
-  - [ ] `cfg-retire-legacy-lowering` Retire the remaining legacy lowering callers
-    - Account for each lower.emit caller. Migrate or retire it with CLI, chunk and benchmark coverage. Preserve compatibility for the pinned input image until a valid seed transition.
+  - [ ] `cfg-legacy-lowering-retirement` Retire legacy lowering and its opcode handlers
+    - [ ] `cfg-freeze-core-opcode-ids` Give the native core stable opcode IDs
+      - The encoder, admission metadata, and C and native guest dispatch use one authoritative ID definition. Preserve every shipped ID, operand layout, and dispatch mapping in this step.
+      - Verify the shipped ID map independently of the generator, compare representative executable bytes, and pass a cold core fixpoint from the current pinned seed.
+    - [ ] `cfg-legacy-lowering-callers` Move independent callers to core lowering (**PARALLEL**)
+      - [ ] `cfg-core-artifact-inspection` Move bytecode and image inspection to the core compiler
+        - Share one inspection path for `nupp bc` and LSP artifacts. Format listings from core output and preserve instruction source positions, unsaved buffer contents, and structured errors.
+      - [ ] `cfg-core-source-chunks` Retire legacy lowering for dynamically loaded source
+        - Account for chunk loading and the legacy CLI run path. Migrate reachable callers or remove unreachable adapters. Exercise text chunks, custom environments, imports, and syntax failures through the supported entry points.
+    - [ ] `cfg-legacy-tooling-cutover` Migrate the remaining tooling consumers
+      - Account for hot reload and relinking, VM project emission and packaging, the emission benchmark, and retained developer tools. Preserve supported behavior and move each qualifying benchmark or fixture to its supported successor.
+      - Record the disposition of every remaining `lower.emit` reference and test the supported entry points before removing the emitter.
+    - [ ] `cfg-retire-legacy-lowering` Remove the legacy emitter and unused opcode handlers
+      - Use the [opcode retirement design](opcode-retirement.md) to remove unused definitions, handler cases, admission entries, and graph signatures across their consumers. Regenerate derived tables from their source.
+      - Keep supported archived image decoding and dedicated rejection coverage. Exercise retained fixtures, prove cold self-build and core fixpoint, and verify that the shipped opcode IDs stay fixed.
   - [ ] `cfg-regions-and-consumers` Reconcile structured regions and consumers
     - [ ] `cfg-structured-regions` Finish structured regions shared by graph consumers
       - Verify short-circuit joins, terminal arms and loop entry, test and continue identities for graph image and GPU consumers.
