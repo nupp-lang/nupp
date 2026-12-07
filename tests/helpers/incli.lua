@@ -14,7 +14,8 @@
 -- process: status 1, the message on stderr.
 --
 -- Where this process cannot change its working directory (the runner's host
--- calls have no `chdir`, as on Windows), the command runs as a process instead,
+-- calls have no `chdir`, as on Windows, or the suite runs in a shared-lane
+-- worker beside other suites), the command runs as a process instead,
 -- on the compiler pair `helpers.nuppcommand` names, with the same answer.
 local fs = require("nupp.compiler.fs")
 local nuppcommand = require("helpers.nuppcommand")
@@ -186,7 +187,9 @@ end
 function M.run(argv, options)
     options = options or {}
     local calls = host()
-    if calls and calls.chdir and calls.setenv then
+    -- A shared-lane worker shares its process, so its working directory and
+    -- environment, with other suites' threads: a command runs as a process there.
+    if calls and calls.chdir and calls.setenv and rawget(_G, "__NUPP_TEST_CAPTURE") == nil then
         return inProcess(argv, options)
     end
 

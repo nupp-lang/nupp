@@ -27,6 +27,7 @@ function M.serve(rootDir, segments, options)
     local cwd = options and options.cwd or nil
     if cwd then
         local calls = assert(rawget(_G, "__NUPP_TEST_HOST_CALLS"), "no host calls to change directory with")
+        assert(rawget(_G, "__NUPP_TEST_CAPTURE") == nil, "a shared-lane worker cannot change the directory")
         local before = assert(require("io.internal.path").cwd()):tostring()
         local fs = require("nupp.compiler.fs")
         assert(calls.chdir(cwd) == 0, "cannot enter " .. cwd)
