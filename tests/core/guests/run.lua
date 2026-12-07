@@ -374,6 +374,9 @@ local CASES = {
     -- Closures and their captures across collection, failure and
     -- suspension: shared cells, moved captures and closure-held roots.
     {"closuretransport", 0x7FFF0000000003FF},
+    -- Calls, result windows and a closure, each altered past what raw
+    -- admission allows and refused before anything is published.
+    {"rawadmission", 0x7FFF000000000022},
     -- The os namespace's module first, before anything reads Lua's os.
     {"standardosfirst", 0x7FFF000000000003},
     -- Main's os filesystem and system functions; main answers the same word.
@@ -2102,6 +2105,96 @@ local function main()
         end)
     end
 
+    -- Raw admission: the rawadmission program's catalog altered past what
+    -- the core admits, each refused before entry (status 1) and publishing
+    -- nothing. Its register windows, the functions its calls and closure
+    -- name, and the signatures its records and call site name.
+    local function rawAdmission(label, selected, bundleBytes, codeBytes, data, highWater)
+        local word, record, site = 8, 15, 11
+        local owners, records = get64(data, 2 * word), get64(data, 4 * word)
+        local signatures, contracts = get64(data, 6 * word), get64(data, 7 * word)
+        local sites = get64(data, 8 * word)
+        local prefix = bundleBytes:sub(1, 72 + codeBytes)
+
+        local function recordAt(id, field)
+            return records + (id * record + field) * word
+        end
+
+        -- The first instruction `wanted` accepts: its function, pc and offset.
+        local function find(wanted)
+            for index, body in ipairs(selected.programs) do
+                for pc, instruction in ipairs(body.instructions) do
+                    if wanted(instruction) then
+                        return index - 1, pc - 1, selected.catalogOffsets.code[index] + (pc - 1) * 16
+                    end
+                end
+            end
+        end
+
+        local caller, callPc, callAt = find(function(instruction)
+            return instruction[1] == "CallK" and instruction[2] ~= 0xffffffff and instruction[5] == 3
+        end)
+        local returner, _, returnAt = find(function(instruction)
+            return instruction[1] == "RetN" and instruction[3] == 2
+        end)
+        local closer, _, closureAt = find(function(instruction)
+            return instruction[1] == "NewClosure" and instruction[5] == 1
+        end)
+        if not check(caller and returner and closer, label .. " raw admission shapes") then
+            return
+        end
+        local siteAt
+        for index = 0, sites - 1 do
+            local at = contracts + index * site * word
+            if get64(data, at + word) == caller and get64(data, at + 2 * word) == callPc then
+                siteAt = at
+            end
+        end
+        if not check(siteAt ~= nil, label .. " raw admission call site") then
+            return
+        end
+        local callee = get64(data, callAt + 8)
+        local callerValues = get64(data, recordAt(caller, 7))
+
+        local function refused(suffix, ...)
+            local altered = data
+            local edits = {...}
+            for index = 1, #edits, 2 do
+                altered = put(altered, edits[index], edits[index + 1])
+            end
+            local path = OUT .. "/" .. label .. "-raw-" .. suffix .. ".bundle"
+            write(path, prefix .. altered)
+            guarded(label .. " raw " .. suffix, path, empty, highWater, nil, 1)
+            refuses(label .. "-raw-" .. suffix, path, empty)
+        end
+
+        -- Register windows: a call staged past its frame, with too many
+        -- arguments, or its site's window past the frame; results returned
+        -- from past it; and a frame too small for its registers.
+        refused("call-base", callAt + 1, string.char(callerValues - 1, callerValues - 1))
+        refused("call-arguments", callAt + 3, string.char(64))
+        refused("site-arguments", siteAt + 6 * word, u64(callerValues))
+        refused("return-window", returnAt + 1, string.char(get64(data, recordAt(returner, 7)) - 1))
+        refused("return-count", returnAt + 2, string.char(17))
+        refused("frame-values", recordAt(caller, 7), u64(1))
+        -- Functions: a call past the catalog or to an initializer, a closure
+        -- of a function not nested in its maker, a parent past the catalog,
+        -- and an entry past it.
+        refused("call-past", callAt + 8, u64(owners), siteAt + 4 * word, u64(owners))
+        refused("call-initializer", callAt + 8, u64(0), siteAt + 4 * word, u64(0))
+        refused("call-hint", callAt + 8, u64(callee == 0 and 1 or 0))
+        refused("closure-foreign", closureAt + 8, u64(caller == closer and returner or caller))
+        refused("closure-past", closureAt + 8, u64(owners))
+        refused("parent-past", recordAt(callee, 1), u64(owners + 1))
+        refused("entry-past", 3 * word, u64(owners))
+        -- Signatures: a record's and a call site's past the table, and a site
+        -- whose signature is not its callee's.
+        local signature = get64(data, recordAt(callee, 3))
+        refused("record-signature", recordAt(callee, 3), u64(signatures))
+        refused("site-signature-past", siteAt + 5 * word, u64(signatures))
+        refused("site-signature", siteAt + 5 * word, u64(signature == 0 and 1 or 0))
+    end
+
     -- Queue each lifecycle audit with its primary case before publishing its result.
     local function audit(name, mode, expectedWord, primary)
         if QUICK or EMIT_ONLY or os.getenv("NUPP_GUEST_AUDITS") == "0" then
@@ -2477,6 +2570,9 @@ local function main()
                     local past = OUT .. "/" .. label .. "-depth-past.bundle"
                     write(past, prefix .. put(data, depth, u64(200001)))
                     guarded(label .. " depth past the bound", past, empty, highWater, nil, 1)
+                end
+                if name == "rawadmission" then
+                    rawAdmission(label, selected, bundleBytes, codeBytes, data, highWater)
                 end
                 if name == "numberAdd" or name == "numberBranch" then
                     local op = name == "numberAdd" and "Add" or "Lt"
