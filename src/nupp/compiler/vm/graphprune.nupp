@@ -355,9 +355,11 @@ end
 --- a loop header with `{kind = "loop", merge, continuing}` and a branching
 --- block with `{kind = "selection", merge}` (`"guard"` when one arm raises,
 --- `"clamp"` for a tail clamp, which the structured GPU walk does not take);
---- an arm may end in a return or a raise instead of reaching the merge. A
+--- an arm may end in a return or a raise instead of reaching the merge, or
+--- leave the innermost loop by jumping to its exit or continue block. A
 --- selection whose arms all leave names merge 0: its arms record merge 0
---- and run to where the enclosing region stops, and nothing follows it.
+--- and run to where the enclosing region stops, and nothing follows it. An
+--- arm whose edge goes straight to where it ends has entry 0.
 --- Nothing is inferred: an unannotated
 --- branch, a block reached twice, or a block the tree never reaches is an
 --- error.
@@ -383,9 +385,17 @@ export function regions(g: any): any
         return r
     end
 
+    -- The innermost loop's continue and exit blocks: a path that reaches
+    -- either is an arm that continues or breaks, and ends there.
+    local loopContinue, loopExit = 0, 0
+
+    local function ends(id: integer, stop: integer): boolean
+        return id == stop or id == loopContinue or id == loopExit
+    end
+
     local path
     path = function(id: integer, stop: integer, region: integer): nil
-        while id ~= stop do
+        while not ends(id, stop) do
             local b = blocks[id]
             if not b then
                 error("invalid region block", 0)
@@ -408,7 +418,10 @@ export function regions(g: any): any
                 end
                 local loop = open("loop", region, id, t.edges[1].target, r.continuing, r.merge)
                 blockRegion[id] = loop
+                local outerContinue, outerExit = loopContinue, loopExit
+                loopContinue, loopExit = r.continuing, r.merge
                 path(t.edges[1].target, r.continuing, loop)
+                loopContinue, loopExit = outerContinue, outerExit
                 if blockRegion[r.continuing] then
                     error("continue block has another entry", 0)
                 end
@@ -426,9 +439,9 @@ export function regions(g: any): any
                 -- to where the enclosing path stops, and nothing follows.
                 local after = r.merge == 0 and stop or r.merge
                 local yes, no = t.edges[1].target, t.edges[2].target
-                local thenArm = open("then", region, id, yes == r.merge and 0 or yes, 0, r.merge)
+                local thenArm = open("then", region, id, ends(yes, after) and 0 or yes, 0, r.merge)
                 path(yes, after, thenArm)
-                local elseArm = open("else", region, id, no == r.merge and 0 or no, 0, r.merge)
+                local elseArm = open("else", region, id, ends(no, after) and 0 or no, 0, r.merge)
                 path(no, after, elseArm)
                 id = after
             else
