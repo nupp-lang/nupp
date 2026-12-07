@@ -721,9 +721,9 @@ local SETUP = {
         .. "&& export DYLD_INSERT_LIBRARIES=\"$d/libnuppentropyfailure.dylib\"; "
     ):format(OUT, FIXTURE_CFLAGS, TESTS .. "/entropyfailure.c"),
     ffiaggregates = (
-        "d=$(mktemp -d '%s/ffi.XXXXXX') && cc %s -dynamiclib -o \"$d/libnuppffiaggregates.dylib\" '%s' "
-        .. "&& export DYLD_LIBRARY_PATH=\"$d\"; "
-    ):format(OUT, FIXTURE_CFLAGS, TESTS .. "/ffiaggregates.c"),
+        "d=$(mktemp -d '%s/ffi.XXXXXX') && cc %s %s -o \"$d/libnuppffiaggregates.dylib\" '%s' "
+        .. "&& export DYLD_LIBRARY_PATH=\"$d\" LD_LIBRARY_PATH=\"$d\"; "
+    ):format(OUT, FIXTURE_CFLAGS, SHARED_LIBRARY, TESTS .. "/ffiaggregates.c"),
     -- Optimized, so C relies on the ABI's extension of narrow integers.
     ffiabi = (
         "d=$(mktemp -d '%s/ffiabi.XXXXXX') && cc %s -O2 %s -o \"$d/libnuppffiabi.dylib\" '%s' "
