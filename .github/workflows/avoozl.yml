@@ -1,0 +1,69 @@
+# Posts the avoozl/gate status on open PRs by calling Avoozl's reusable
+# workflow. Every trigger here runs this file as it is on the default branch,
+# so a PR can't change what runs with the App key.
+#
+# Copy it to .github/workflows/avoozl.yml, with avoozl-hop.yml beside it.
+# Replace core-dev with the default branch and __CI_WORKFLOWS__
+# with the names of the CI workflows. Set each input, or "" when unused:
+# - tracker: the OWNER/REPO that holds the specs;
+# - repositories: the tracker's name, for the App token;
+# - destinations: on a tracker, the repositories its events go to.
+# The tracker and its destinations share this repository's owner.
+name: Avoozl
+on:
+  workflow_run:
+    workflows: [Linux ARM64 execution seed, Bootstrap stage replay, Bootstrap execution seeds, LuaJIT browser guest candidate, Pinned C libraries, Cache cleanup, Supersede queued runs, CI, Compiler matrix, Cross-platform links, LLVM backend, Measurements, Native bootstrap cold acceptance, Publish website, Refresh native bootstrap execution seeds, Build native compiler packages, Sanitizers, SIMD AVX2 diagnostic, SIMD execution conformance, Spike LLVM artifact, Windows ARM64 probe, Windows AOT diagnosis, Windows AOT reproduction, Windows ARM64 native core, Windows native diagnostic, Windows native gate, Windows probe, Avoozl hop]
+    types: [completed]
+  status:
+  issue_comment:
+    types: [created, edited, deleted]
+  issues:
+    types: [labeled, unlabeled, edited, closed, reopened]
+  push:
+    branches: [core-dev]
+  workflow_dispatch:
+  repository_dispatch:
+    types: [avoozl-gate]
+permissions: {}
+jobs:
+  gate:
+    # Waits for the App setup, and starts no runner for an event that can't
+    # change a gate (GP3.4): a CI run on main, which `push` covers, though a
+    # queued commit's run (MQ4.5) always goes through; a pending
+    # status, the gate's own, or one that isn't a lens or named in
+    # AVOOZL_STATUS_CHECKS; an issue without an Avoozl marker; and a
+    # comment that isn't Avoozl state or a command, before or after an edit.
+    if: >-
+      vars.AVOOZL_APP_ID != '' &&
+      (github.event_name != 'workflow_run' ||
+        github.event.workflow_run.event == 'merge_group' ||
+        github.event.workflow_run.head_branch != github.event.repository.default_branch ||
+        github.event.workflow_run.event != 'push') &&
+      (github.event_name != 'status' ||
+        (github.event.state != 'pending' &&
+          github.event.context != 'avoozl/gate' &&
+          (startsWith(github.event.context, 'avoozl/lens/') ||
+            contains(fromJSON(vars.AVOOZL_STATUS_CHECKS || '[]'), github.event.context)))) &&
+      (github.event_name != 'issues' ||
+        contains(github.event.issue.body, '<!-- avoozl-') ||
+        contains(github.event.changes.body.from, '<!-- avoozl-')) &&
+      (github.event_name != 'issue_comment' ||
+        ((github.event.issue.pull_request ||
+            contains(github.event.issue.body, '<!-- avoozl-')) &&
+          (contains(github.event.comment.body, '<!-- avoozl:') ||
+            contains(github.event.comment.body, '/avoozl') ||
+            contains(github.event.changes.body.from, '<!-- avoozl:') ||
+            contains(github.event.changes.body.from, '/avoozl'))))
+    # A release tag, or a full commit SHA for no tag trust.
+    uses: mtdowling/avoozl/.github/workflows/avoozl-gate.yml@v0
+    # Lets the called job see whether another gate run is waiting.
+    permissions:
+      actions: read
+    with:
+      tracker: ""
+      repositories: ""
+      destinations: ""
+    # The called job reads AVOOZL_APP_KEY from its avoozl-gate environment,
+    # and only when the caller passes the secret, here by name.
+    secrets:
+      AVOOZL_APP_KEY: ${{ secrets.AVOOZL_APP_KEY }}
