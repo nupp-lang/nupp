@@ -29,22 +29,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Linux x86-64
-            os: ubuntu-24.04
-            artifact: nupp-linux-x86_64
-            platform: x86_64-unknown-linux-gnu
-          - name: macOS arm64
-            os: macos-15
-            artifact: nupp-macos-arm64
-            platform: aarch64-apple-darwin
-          - name: Windows x86-64
-            os: windows-2022
-            artifact: nupp-windows-x86_64
-            platform: x86_64-pc-windows-msvc
-          - name: Linux arm64
-            os: ubuntu-24.04-arm
-            artifact: nupp-linux-arm64
-            platform: aarch64-unknown-linux-gnu
           - name: Windows arm64
             os: windows-11-arm
             artifact: nupp-windows-arm64
@@ -54,6 +38,16 @@ jobs:
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
+
+      - name: Provision MSYS2's clangarm64 toolchain
+        if: matrix.platform == 'aarch64-pc-windows-gnullvm'
+        shell: pwsh
+        run: |
+          $bash = 'C:/msys64/usr/bin/bash.exe'
+          if (!(Test-Path $bash)) { throw 'MSYS2 is required at C:/msys64' }
+          & $bash -lc 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
+          if ($LASTEXITCODE) { throw 'clangarm64 provisioning failed' }
+          Add-Content $env:GITHUB_PATH 'C:\msys64\clangarm64\bin'
 
       - name: Require a native core seed
         shell: bash
