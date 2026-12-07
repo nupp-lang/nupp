@@ -65,16 +65,17 @@ int64_t u16widen (uint16_t v) {
 }
 
 /* Narrow and word arguments past the eight integer registers. */
-int64_t narrowspill (int64_t x1, int64_t x2, int64_t x3, int64_t x4,
-                     int64_t x5, int64_t x6, int64_t x7, int64_t x8, int8_t a,
-                     int16_t b, uint8_t c, int32_t d, int64_t e) {
-  return x1 + x2 + x3 + x4 + x5 + x6 + x7 + x8 + a * 100 + b * 10000 +
-         c * 1000000 + (int64_t)d * 100000000 + e * 10000000000;
+int64_t narrowspill (int64_t x1, int64_t x2, int64_t x3, int64_t x4, int64_t x5,
+                     int64_t x6, int64_t x7, int64_t x8, int8_t a, int16_t b,
+                     uint8_t c, int32_t d, int64_t e) {
+  return x1 + x2 + x3 + x4 + x5 + x6 + x7 + x8 + (int64_t)a * 100 +
+         (int64_t)b * 10000 + (int64_t)c * 1000000 + (int64_t)d * 100000000 +
+         e * 10000000000;
 }
 
 /* Two 32-bit arguments on the stack: one word apart, or packed. */
-int64_t int32spill (int32_t a1, int32_t a2, int32_t a3, int32_t a4,
-                    int32_t a5, int32_t a6, int32_t a7, int32_t a8, int32_t a9,
+int64_t int32spill (int32_t a1, int32_t a2, int32_t a3, int32_t a4, int32_t a5,
+                    int32_t a6, int32_t a7, int32_t a8, int32_t a9,
                     int32_t a10) {
   return (int64_t)a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + (int64_t)a9 * 100 +
          (int64_t)a10 * 10000;
@@ -84,8 +85,7 @@ int64_t int32spill (int32_t a1, int32_t a2, int32_t a3, int32_t a4,
 double floatspill (double d1, double d2, double d3, double d4, double d5,
                    double d6, double d7, double d8, float f, double g,
                    int32_t n) {
-  return d1 + d2 + d3 + d4 + d5 + d6 + d7 + d8 + f * 100 + g * 1000 +
-         n * 10000;
+  return d1 + d2 + d3 + d4 + d5 + d6 + d7 + d8 + f * 100 + g * 1000 + n * 10000;
 }
 
 /* Variadic arguments read by the kinds `kinds` names: `l` an int64_t, `i`
@@ -98,6 +98,7 @@ double vsum (const char *kinds, ...) {
   double weight = 1;
 
   va_start(ap, kinds);
+
   for (const char *k = kinds; *k; k++) {
     double value = 0;
 
@@ -116,11 +117,14 @@ double vsum (const char *kinds, ...) {
         break;
       default:
         va_end(ap);
+
         return -1;
     }
+
     total += value * weight;
     weight += 1;
   }
+
   va_end(ap);
 
   return total;
@@ -156,10 +160,13 @@ Counter *counternew (int64_t start) {
   if (start < 0) {
     return NULL;
   }
+
   c = calloc(1, sizeof(*c));
+
   if (c == NULL) {
     return NULL;
   }
+
   c->value = start;
   live++;
 
