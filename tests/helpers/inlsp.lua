@@ -25,9 +25,40 @@ local M = {}
 --- nupp lsp serve ROOT`; it needs the runner's `chdir` host call.
 function M.serve(rootDir, segments, options)
     local cwd = options and options.cwd or nil
+    local calls = rawget(_G, "__NUPP_TEST_HOST_CALLS")
+    if cwd and (type(calls) ~= "table" or calls.chdir == nil or rawget(_G, "__NUPP_TEST_CAPTURE") ~= nil) then
+        -- This process cannot change its directory (Windows has no `chdir`
+        -- host call; a shared-lane worker shares its directory), so the server
+        -- starts there as a process, on the bytes alone.
+        local input = {}
+        for _, segment in ipairs(segments) do
+            assert(type(segment) == "string", "a server started as a process takes bytes, not steps")
+            input[#input + 1] = segment
+        end
+        local infile, outfile, errfile = os.tmpname(), os.tmpname(), os.tmpname()
+        local file = assert(io.open(infile, "wb"))
+        file:write(table.concat(input))
+        file:close()
+        local status = os.execute(
+            (
+                "cd '%s' && %s lsp serve '%s' < '%s' > '%s' 2>'%s'"
+            ):format(cwd, require("helpers.nuppcommand").command, rootDir, infile, outfile, errfile)
+        )
+
+        local function slurp(path)
+            local handle = assert(io.open(path, "rb"))
+            local text = handle:read("*a")
+            handle:close()
+            os.remove(path)
+
+            return text
+        end
+
+        os.remove(infile)
+
+        return slurp(outfile), (status == 0 or status == true) and 0 or 1, slurp(errfile)
+    end
     if cwd then
-        local calls = assert(rawget(_G, "__NUPP_TEST_HOST_CALLS"), "no host calls to change directory with")
-        assert(rawget(_G, "__NUPP_TEST_CAPTURE") == nil, "a shared-lane worker cannot change the directory")
         local before = assert(require("io.internal.path").cwd()):tostring()
         local fs = require("nupp.compiler.fs")
         assert(calls.chdir(cwd) == 0, "cannot enter " .. cwd)
