@@ -23,7 +23,7 @@ local function drained(n: integer): integer
     local total: integer = 0
     local left: integer = n
     while left > 0 do
-        total = total + next()
+        total = total + (next() as integer)
         left = left - 1
     end
 
@@ -33,7 +33,7 @@ end
 -- A yield inside a function the coroutine's body calls parks both frames;
 -- the value resumed with is what the yield answers.
 local function relay(x: integer): integer
-    local back = coroutine.yield(x + 1)
+    local back = coroutine.yield(x + 1) as integer
     return back * 2
 end
 
