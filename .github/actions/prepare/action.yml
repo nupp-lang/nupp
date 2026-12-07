@@ -40,10 +40,7 @@ runs:
         echo "core-prefix=$prefix" >> "$GITHUB_OUTPUT"
         mode=full
         key="$prefix$CORE_INPUTS"
-        if [ "$RUNNER_OS" = Windows ] && [ "${NUPP_CI_COLD_WINDOWS:-}" = true ]; then
-          mode=cold
-          key="$key-cold-$GITHUB_RUN_ID"
-        elif [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+        if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
           # Off the trunk a newer compiler or its pieces may expect library
           # calls these sources lack, so only these sources' own build is reused.
           mode=exact
@@ -152,7 +149,7 @@ runs:
 
     # An exact generation needs no linker inputs. Only a build restores them.
     - id: pieces
-      if: steps.corecli.outputs.cache-hit != 'true' && steps.keys.outputs.mode != 'cold'
+      if: steps.corecli.outputs.cache-hit != 'true'
       uses: actions/cache/restore@v4
       with:
         path: .nupp-cache/compiler-build/pieces
@@ -222,7 +219,7 @@ runs:
         path: .nupp/core-cli
         key: ${{ steps.keys.outputs.corecli }}
 
-    - if: inputs.save == 'true' && steps.corecli.outputs.cache-hit != 'true' && steps.pieces.outputs.cache-hit != 'true' && steps.keys.outputs.mode != 'cold' && hashFiles('.nupp-cache/compiler-build/pieces/*.record') != ''
+    - if: inputs.save == 'true' && steps.corecli.outputs.cache-hit != 'true' && steps.pieces.outputs.cache-hit != 'true' && hashFiles('.nupp-cache/compiler-build/pieces/*.record') != ''
       uses: actions/cache/save@v4
       continue-on-error: true
       with:
