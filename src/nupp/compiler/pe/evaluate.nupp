@@ -520,11 +520,11 @@ local function truth(ev: any, node: any, x: any): any
         local kind = typeKind(t)
         if kind == "boolean" and not nullableType(t) then
             return x
-        elseif (kind == "int64" or kind == "float64") and not nullableType(t) then
-            -- A number is never nil or false.
-            return K(true)
         end
-        -- The profile's truth of any other value, a Boolean.
+        -- The profile's truth of any other value, a Boolean. A value typed
+        -- as a number is not taken to be one: a call past the results it
+        -- gives, as `local a, b = string.byte(s, 1, 2)` on one byte, leaves
+        -- nil where its checked type says a number.
         return decided(ev, guestTyped(ev, guest.lower(ev, "truth", node and node.node, nil, x), BOOLEAN))
     elseif isOptional(x) then
         if kindOf(ev, x.some) == "boolean" then
