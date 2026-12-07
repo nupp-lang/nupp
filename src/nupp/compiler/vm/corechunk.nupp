@@ -34,6 +34,11 @@ local managedruntime = require("nupp.runtime.provider.coremanaged")
 local callableruntime = require("nupp.runtime.provider.corecallable")
 local fs = require("nupp.compiler.fs")
 local builtinextensions = require("nupp.compiler.builtinextensions")
+local incremental: any = require("nupp.compiler.project.incremental")
+local edges = require("nupp.compiler.project.edges")
+local storeMod = require("nupp.compiler.project.store")
+local fingerprint = require("nupp.compiler.project.fingerprint")
+local stable = require("nupp.compiler.stable")
 
 -- The graph profile and executable version the core runs.
 const VERSION = 8
@@ -108,7 +113,8 @@ triviaarena.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
 -- The checking environments, made once: their prelude is the costly part.
 local held: {
     lua: any?,
-    source: any?
+    source: any?,
+    session: any?
 } = {}
 -- Directories checked against beside the checkout (checkingRoot).
 local extraRoots: {string} = {}
@@ -131,7 +137,7 @@ local function checkingEnvironment(moduleInstance: boolean?): any
         for _, extra in ipairs(extraRoots) do
             roots[#roots + 1] = extra
         end
-        found = environment.new(root, {
+        local options: any = {
             -- Lua chunks need only the prelude. Typed module instances also
             -- resolve their imports against the checkout's source modules.
             memoryOnly = #roots == 0,
@@ -144,10 +150,18 @@ local function checkingEnvironment(moduleInstance: boolean?): any
             -- The checkout's nupp.lua configures its projects, not a chunk;
             -- reading it would load Lua text from within `load`.
             config = {include = roots}
-        })
+        }
         if moduleInstance then
+            -- A module instance is checked through a query graph with stores, so
+            -- every check records what it read (`nupp.compiler.project.edges`)
+            -- and a later process can keep its chunk (`keptModule`).
+            options.cache = true
+            options.settleCycles = true
+            held.session = incremental.new(root, options)
+            found = held.session.env
             held.source = found
         else
+            found = environment.new(root, options)
             held.lua = found
         end
     end
@@ -160,6 +174,7 @@ end
 --- the program lives, with the prelude that project already keeps.
 export function useEnvironment(env: any): nil
     held.source = env
+    held.session = nil
 end
 
 --- The environment module instance chunks are checked in, nil before
@@ -230,6 +245,10 @@ local function parsed(text: string, path: string, display: string): (any, string
     return tree, nil
 end
 
+-- The record factory source the module instance being described splices in,
+-- which its kept chunk read beside what its check did.
+local factoryRead: string? = nil
+
 -- The one runtime implementation, in a private lexical function of this
 -- chunk. Tokens, rather than lines, keep comments out and strings intact;
 -- the opening stays on one line, preserving the user's source lines.
@@ -246,6 +265,7 @@ local function recordOpening(text: string): (string, string)
         path = assert(environment.findRuntimeModulePath(env, recordcallables.MODULE), "record factory source missing")
         source = assert(fs.readFile(path))
     end
+    factoryRead = path
     local tree = parser.parse(source, assert(path))
     assert(#tree.errors == 0, "record factory source does not parse")
     local name, suffix = "__nupp_record_factory", 0
@@ -310,13 +330,31 @@ local function recordOpening(text: string): (string, string)
     return table.concat(parts, " "), name
 end
 
+-- The last module instance check made through the session, and what it read.
+local lastCheck: {
+    path: string,
+    deps: {any}
+}? = nil
+
 -- What checking a chunk's tree as module `name` finds.
 local function checked(tree: any, path: string, name: string, moduleInstance: boolean?): {any}
-    return checker.check(tree, path, checkingEnvironment(moduleInstance), {
-        moduleName = name,
-        strict = false,
-        lints = {["unused-binding"] = "off"}
-    })
+    local env = checkingEnvironment(moduleInstance)
+    local options = {moduleName = name, strict = false, lints = {["unused-binding"] = "off"}}
+    local session = moduleInstance and held.session or nil
+    if session ~= nil then
+        local result, deps = session.checkParsed(path, tree, options)
+        -- The record factory's source is spliced into the chunk, so the chunk
+        -- read it as much as its check read its imports.
+        if factoryRead ~= nil then
+            deps[#deps + 1] = {name = "fileText", key = factoryRead}
+        end
+        factoryRead = nil
+        lastCheck = {path = path, deps = deps}
+
+        return result.diags
+    end
+
+    return checker.check(tree, path, env, options)
 end
 
 -- The program catalog of Lua source `text` as a chunk, or nil and a message
@@ -679,4 +717,186 @@ export function inventory(text: string, display: string): (any, string?)
     return described(describe, text, display, nil, function(catalog: any): any
         return program.inventory(catalog, tagged.forVersion(VERSION))
     end)
+end
+
+----------------------------------------------------------------------------
+-- Module chunks kept between processes
+----------------------------------------------------------------------------
+
+-- Bumped when a kept chunk's shape or meaning changes.
+const CHUNK_FORMAT = "core-module-chunk/1"
+-- The key a kept chunk is sealed with, in the cache home.
+const KEY_FILE = "/compile-cache.key"
+const KEY_BYTES = 32
+const BLOCK = 64
+
+-- What every kept chunk and record is stamped with, or nil where the running
+-- compiler cannot name itself: the core bundle, the runtime under it, the
+-- declarations it carries, and the roots module instances are checked against.
+local stampMemo: string | boolean | nil = nil
+
+local function cacheStamp(): string?
+    if stampMemo == nil then
+        local core = fingerprint.coreCompilerIdentity()
+        stampMemo = core ~= nil
+            and edges.contentDigest(
+                table.concat(
+                    {
+                        CHUNK_FORMAT,
+                        edges.FORMAT,
+                        core as string,
+                        fingerprint.runtimeidentity(),
+                        fingerprint.declarationFingerprint(),
+                        table.concat(extraRoots, "\1"),
+                    },
+                    "\0"
+                )
+            )
+            or false
+    end
+
+    return stampMemo ~= false and stampMemo as string or nil
+end
+
+-- The per-user key, made on first use, or nil where it cannot be read or made.
+-- shortcut: the key file takes the process umask; make it owner-only once the
+-- core can set a file's mode.
+local keys: {[string]: string | boolean} = {}
+
+local function userKey(): string?
+    local home = os.getenv("NUPP_CACHE_HOME")
+    if home == nil or home == "" then
+        local user = os.getenv("HOME") or os.getenv("USERPROFILE")
+        home = user and user .. "/.cache/nupp" or nil
+    end
+    if home == nil then
+        return nil
+    end
+    local known = keys[home as string]
+    if known == nil then
+        local path = home .. KEY_FILE
+        local text = fs.readFile(path)
+        if text == nil or #text ~= KEY_BYTES then
+            local random: any = (os as any).randombytes
+            local ok, bytes = pcall(random, KEY_BYTES)
+            if ok and type(bytes) == "string" and #bytes == KEY_BYTES and fs.writeFile(path, bytes) then
+                text = fs.readFile(path)
+            end
+        end
+        known = text ~= nil and #text == KEY_BYTES and text or false
+        keys[home as string] = known
+    end
+
+    return known ~= false and known as string or nil
+end
+
+local function sha256(text: string): string
+    local hex = require("nupp.runtime.provider.coresha256").sha256(text)
+
+    return (hex:gsub("%x%x", function(pair: string): string
+        return string.char(tonumber(pair, 16) as integer)
+    end))
+end
+
+-- HMAC-SHA-256 of `message` under `key`, in hexadecimal.
+local function mac(key: string, message: string): string
+    local inner, outer = {}, {}
+    for at = 1, BLOCK do
+        local byte = key:byte(at) or 0
+        inner[at] = string.char(byte ~ 0x36)
+        outer[at] = string.char(byte ~ 0x5c)
+    end
+    local tag = sha256(table.concat(outer) .. sha256(table.concat(inner) .. message))
+
+    return (tag:gsub(".", function(c: string): string
+        return ("%02x"):format(c:byte())
+    end))
+end
+
+local function sealed(key: string, entry: string, record: any, chunk: string): string
+    return mac(key, table.concat({entry, edges.contentDigest(stable(record)), chunk}, "\0"))
+end
+
+local function chunkFile(directory: string, entry: string): string
+    return directory .. "/chunks/" .. edges.contentDigest(entry) .. ".buf"
+end
+
+-- Records already written by this process, by directory and then path.
+local written: {[string]: {[string]: boolean}} = {}
+
+-- NUPP_COMPILE_CACHE_TRACE=1 says why a module's chunk is compiled again.
+local tracing = os.getenv("NUPP_COMPILE_CACHE_TRACE") == "1"
+
+local function trace(path: string, why: string): nil
+    if tracing then
+        io.stderr:write("compile cache: ", path, ": ", why, "\n")
+    end
+end
+
+--- The chunk kept in `directory` under `entry` (the module's text, names and
+--- settings, as `nupp.runtime.chunkfiles.moduleEntry` spells them) for the
+--- checkout's module at `path` whose text is `text`, or nil. It is answered only
+--- while what its check read holds (`nupp.compiler.project.edges`) and its seal
+--- is this user's.
+export function keptModule(directory: string, path: string, entry: string, text: string): string?
+    local stamp, key = cacheStamp(), userKey()
+    if stamp == nil or key == nil or held.source ~= nil and held.session == nil then
+        trace(path, "nothing is kept: no compiler identity, no key, or a project's environment")
+        return nil
+    end
+    local value = storeMod.openValue(chunkFile(directory, entry), stamp as string).value
+    if type(value) ~= "table"
+        or value.entry ~= entry
+        or type(value.chunk) ~= "string"
+        or type(value.record) ~= "table"
+        or value.record.path ~= path
+    then
+        trace(path, "no chunk is kept for this text and these settings")
+        return nil
+    end
+    if value.mac ~= sealed(key as string, entry, value.record, value.chunk) then
+        trace(path, "the kept chunk is not sealed with this user's key")
+        return nil
+    end
+    checkingEnvironment(true)
+    local session = held.session
+    local records = {directory = directory, stamp = stamp as string}
+    local holding, why = false, "no session"
+    if session ~= nil then
+        holding, why = edges.holds(records, session, value.record, text)
+        -- Deciding read the project's headers; keep them for the next process.
+        session.persist()
+    end
+    if not holding then
+        trace(path, tostring(why))
+        return nil
+    end
+
+    return value.chunk
+end
+
+--- Keeps `chunk`, just compiled from `text` for the checkout's module at `path`,
+--- in `directory` under `entry`, with the record of what its check read and of
+--- every module the session checked on the way. Nothing is kept when the
+--- check did not go through the session or read something no record can say.
+export function keepModule(directory: string, path: string, entry: string, text: string, chunk: string): nil
+    local stamp, key, session, check = cacheStamp(), userKey(), held.session, lastCheck
+    lastCheck = nil
+    if stamp == nil or key == nil or session == nil or check == nil then
+        trace(path, "not kept: the check did not go through the session")
+        return
+    end
+    local record, why = edges.recordOf(session, path, edges.contentDigest(text), check.deps)
+    if record == nil then
+        trace(path, "not kept: " .. tostring(why))
+        return
+    end
+    local records = {directory = directory, stamp = stamp as string}
+    local done = written[directory] or {}
+    written[directory] = done
+    edges.keepChecked(records, session, done)
+    local kept = storeMod.openValue(chunkFile(directory, entry), stamp as string)
+    kept.set({entry = entry, record = record, chunk = chunk, mac = sealed(key as string, entry, record, chunk)})
+    kept.save()
+    session.persist()
 end
