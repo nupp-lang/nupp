@@ -175,7 +175,27 @@ local function inProcess(argv, options)
         error({[EXIT] = code == true and 0 or code == false and 1 or tonumber(code) or 0}, 0)
     end
 
-    local ok, result = pcall(require("nupp.tools.cli").main, argv)
+    -- A program `run` loads its modules into this process's `package.loaded`,
+    -- where the next program of the same name would find them. A new process
+    -- starts without them, so the program's own are let go afterwards; the
+    -- compiler's (`nupp.*`) stay loaded.
+    local loadedBefore = nil
+    if argv[1] == "run" then
+        loadedBefore = {}
+        for name in pairs(package.loaded) do
+            loadedBefore[name] = true
+        end
+    end
+
+    local cliMain = require("nupp.tools.cli").main
+    local ok, result = pcall(cliMain, argv)
+    if loadedBefore then
+        for name in pairs(package.loaded) do
+            if not loadedBefore[name] and not name:match("^nupp%.") then
+                package.loaded[name] = nil
+            end
+        end
+    end
 
     io.write, print, io.stdout, io.stderr = saved.write, saved.print, saved.stdout, saved.stderr
     io.output, os.exit = saved.output, saved.exit
