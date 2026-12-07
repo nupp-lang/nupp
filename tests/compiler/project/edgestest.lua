@@ -128,4 +128,14 @@ function M.aMissingRecordMissesItsReaders()
     end)
 end
 
+function M.pruningDropsTheRecordsOfRemovedModules()
+    fixture(function(root, records)
+        checkAndKeep(root, records, {"top", "other"})
+        os.remove(root .. "/src/other.nupp")
+        edges.prune(records)
+        testAssert.eq(edges.lookup(records, root .. "/src/other.nupp"), nil, "the removed module's record is gone")
+        assert(edges.lookup(records, root .. "/src/top.nupp"), "a kept module's record stays")
+    end)
+end
+
 return M

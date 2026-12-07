@@ -833,8 +833,33 @@ local function sealed(key: string, entry: string, record: any, chunk: string): s
     return mac(key, table.concat({entry, cache().edges.contentDigest(cache().stable(record)), chunk}, "\0"))
 end
 
-local function chunkFile(directory: string, entry: string): string
-    return directory .. "/chunks/" .. cache().edges.contentDigest(entry) .. ".buf"
+-- A chunk's file is named for its module and then its entry, so keeping a new
+-- one can find and drop the module's old ones (`keepModule`).
+local function chunkPrefix(path: string): string
+    return cache().edges.contentDigest(path) .. "-"
+end
+
+local function chunkFile(directory: string, path: string, entry: string): string
+    return directory .. "/chunks/" .. chunkPrefix(path) .. cache().edges.contentDigest(entry) .. ".buf"
+end
+
+-- Drops every chunk kept for the module at `path` but the one in `keep`, and the
+-- records of modules whose file is gone. A module keeps one chunk: an edit or a
+-- new compiler replaces it rather than adding one.
+local function prune(directory: string, path: string, keep: string, records: any): nil
+    local chunks = directory .. "/chunks"
+    local prefix = chunkPrefix(path)
+    local stale: {string} = {}
+    for name in fs.children(chunks) do
+        local file = chunks .. "/" .. (name as string)
+        if (name as string):sub(1, #prefix) == prefix and file ~= keep then
+            stale[#stale + 1] = file
+        end
+    end
+    for _, file in ipairs(stale) do
+        os.remove(file)
+    end
+    cache().edges.prune(records)
 end
 
 -- Records already written by this process, by directory and then path.
@@ -870,7 +895,7 @@ export function keptModule(directory: string, path: string, entry: string, text:
         trace(path, "nothing is kept: no compiler identity or no key")
         return nil
     end
-    local value = cache().store.openValue(chunkFile(directory, entry), stamp as string).value
+    local value = cache().store.openValue(chunkFile(directory, path, entry), stamp as string).value
     if type(value) ~= "table"
         or value.entry ~= entry
         or type(value.chunk) ~= "string"
@@ -926,9 +951,11 @@ export function keepModule(directory: string, path: string, entry: string, text:
     local done = written[directory] or {}
     written[directory] = done
     cache().edges.keepChecked(records, session, done)
-    local kept = cache().store.openValue(chunkFile(directory, entry), stamp as string)
+    local file = chunkFile(directory, path, entry)
+    local kept = cache().store.openValue(file, stamp as string)
     kept.set({entry = entry, record = record, chunk = chunk, mac = sealed(key as string, entry, record, chunk)})
     kept.save()
+    prune(directory, path, file, records)
     session.persist()
 end
 

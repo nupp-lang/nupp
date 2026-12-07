@@ -118,6 +118,21 @@ function M.aKeptChunkAnswersWhileItsRecordHolds()
     end)
 end
 
+function M.aModuleKeepsOneChunk()
+    keptFixture(function(corechunk, directory, path, _, text)
+        local edited = text .. "\n-- edited\n"
+        local key = assert(entry(edited, MODULE))
+        local chunk = assert(corechunk.compileModule(edited, MODULE, "@" .. MODULE))
+        corechunk.keepModule(directory, path, key, edited, chunk)
+        local names = {}
+        for name in fs.children(directory .. "/chunks") do
+            names[#names + 1] = name
+        end
+        test.eq(#names, 1, "the edit's chunk replaced the first one")
+        test.eq(corechunk.keptModule(directory, path, key, edited), chunk)
+    end)
+end
+
 function M.aChunkSealedByAnotherUsersKeyIsNotAnswered()
     keptFixture(function(corechunk, directory, path, key, text)
         local other = directory .. "/other-home"
