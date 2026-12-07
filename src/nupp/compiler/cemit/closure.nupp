@@ -10,11 +10,9 @@ local guestbuild = require("nupp.core.guestbuild")
 local opcodes = require("nupp.compiler.vm.opcodes")
 local corebytecode = require("nupp.compiler.vm.corebytecode")
 local names = require("nupp.compiler.cemit.names")
-local coreform = require("nupp.compiler.pe.coreform")
 local handlers = require("nupp.compiler.pe.handlers")
 local types = require("nupp.compiler.cemit.types")
 
-const HANDLERS = "nupp.runtime.core.guesthandlers"
 const HANDLER_PARAMETERS = 6
 
 -- A function with the dispatch convention: six pointers in, a word out.
@@ -88,60 +86,21 @@ local function dispatchTable(handlers: {[string]: boolean}): {string}
     return dispatch
 end
 
--- The handlers the step function derives (nupp.compiler.pe.handlers), by
--- the guesthandlers function each one replaces: Decision 14's switch-over,
--- one opcode at a time, under the shipped name and dispatch slot.
-local function derivedHandlers(state: any, units: any): {[any]: any}
-    local derived: {[any]: any} = {}
-    local ok, tree = pcall(units.session.tree, handlers.STEP_MODULE)
-    if not ok then
-        return derived
-    end
-    local m = coreform.desugar(tree.root, state.session.module(handlers.STEP_MODULE).path)
-    local byName: {[string]: any} = {}
-    for _, fn in ipairs(state.functions) do
-        if fn.scope.name == HANDLERS then
-            byName[fn.name] = fn
-        end
-    end
-    -- An opcode's handler by its id: the table's opcodes and the core's own.
-    local opcodeNames: {[integer]: string} = {}
-    for index, name in ipairs(opcodes.names()) do
-        opcodeNames[index - 1] = name
-    end
-    for name, id in pairs(corebytecode.coreOnly()) do
-        opcodeNames[id] = name
-    end
+-- The dispatched handlers, each derived from the step function
+-- (nupp.compiler.pe.handlers) and emitted from its graph as a function of
+-- the step module's C, in name order.
+local function derivedHandlers(state: any, units: any, names: {string}): {any}
     local runtime = {catalog = units.catalog, session = units.session}
-    -- NUPP_DERIVED_HANDLERS names the handlers to derive, comma-separated,
-    -- or `none`; unset derives every one the step function covers.
-    local only: {[string]: boolean}? = nil
-    local named = os.getenv("NUPP_DERIVED_HANDLERS")
-    if named ~= nil and named ~= "" then
-        only = {}
-        for name in named:gmatch("[^,]+") do
-            only[name] = true
-        end
+    local prefix = state.prefixes[handlers.STEP_MODULE]
+    local derived: {any} = {}
+    for _, name in ipairs(names) do
+        derived[
+            #derived + 1
+        ] = {name = name, cname = prefix .. "_" .. name, graph = handlers.dispatched(runtime, name)}
     end
-    local covered: {[integer]: boolean} = {}
-    for _, opcode in ipairs(handlers.covered(tree)) do
-        covered[opcode] = true
-        local fn = byName[opcodeNames[opcode] or ""]
-        if fn ~= nil and state.handler[fn] and (only == nil or only[fn.name]) then
-            derived[fn] = handlers.derive(m, opcode, runtime).graph
-        end
-    end
-    -- Invalid fills every slot no opcode names: the step function with a
-    -- byte none of its arms takes.
-    local invalid = byName.Invalid
-    if invalid ~= nil and state.handler[invalid] and (only == nil or only.Invalid) then
-        for byte = 0, 255 do
-            if opcodeNames[byte] == nil and not covered[byte] then
-                derived[invalid] = handlers.derive(m, byte, runtime).graph
-                break
-            end
-        end
-    end
+    table.sort(derived, function(a: any, b: any): boolean
+        return a.name < b.name
+    end)
 
     return derived
 end
@@ -193,11 +152,10 @@ export function load(root: string): (any, any)
             constants = {}
         }
     end
+    local dispatched = guestbuild.dispatchedHandlers()
     local handlerNames: {[string]: boolean} = {}
-    for qualified in pairs(handlerRoots) do
-        if qualified:sub(1, #HANDLERS + 1) == HANDLERS .. "." then
-            handlerNames[qualified:sub(#HANDLERS + 2)] = true
-        end
+    for _, name in ipairs(dispatched) do
+        handlerNames[name] = true
     end
     for _, fn in ipairs(state.functions) do
         local m = state.modules[fn.scope.name]
@@ -217,12 +175,8 @@ export function load(root: string): (any, any)
     for _, fn in ipairs(state.functions) do
         state.cnames[fn.scope.name .. "." .. fn.name] = state.functionC[fn]
     end
-    state.derived = derivedHandlers(state, units)
+    state.derived = derivedHandlers(state, units, dispatched)
     state.dispatch = dispatchTable(handlerNames)
-    state.handlerFunctions = {}
-    for name in pairs(handlerNames) do
-        state.handlerFunctions[name] = HANDLERS .. "." .. name
-    end
 
     return state, units
 end

@@ -18,7 +18,6 @@ local sources: any = setmetatable({}, {__mode = "k"})
 local current: any = nil
 local probeModule = "nupp.runtime.core.framecontractprobe"
 local returnModule = "nupp.runtime.core.returncontractprobe"
-local guestModule = "nupp.runtime.core.guesthandlers"
 local heapBuilds: any = setmetatable({}, {__mode = "k"})
 local negativeCases = {
     RejectNoState = "State has no successful",
@@ -278,7 +277,7 @@ export function verify(g: any): boolean
         need(
             not g.source
             or service.isUnitModule(g.source.module)
-            or (g.source.module ~= probeModule and g.source.module ~= returnModule and g.source.module ~= guestModule),
+            or (g.source.module ~= probeModule and g.source.module ~= returnModule),
             "closed probe graph is unissued"
         )
         return false
@@ -388,7 +387,7 @@ export function refuse(g: any, route: string): nil
         and (
             not g.source
             or service.isUnitModule(g.source.module)
-            or (g.source.module ~= probeModule and g.source.module ~= returnModule and g.source.module ~= guestModule)
+            or (g.source.module ~= probeModule and g.source.module ~= returnModule)
         ),
         route .. " does not carry final frame provenance"
     )

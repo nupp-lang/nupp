@@ -13,7 +13,7 @@ function it calls (a guest-value operation such as `guestops.charge`) is
 lowered by the native lowering's own rule for that call
 (nupp.compiler.vm.nativegraph), given the operands the evaluator computed: a
 derived handler's loads, slot accesses, service calls and failure exits are
-what the shipped handlers' lowering makes of the same calls. The binding
+what lowering checked source with the same calls makes of them. The binding
 adds only what evaluation knows and the lowering does not: the opcode byte,
 other modules' number constants and field offsets, a word choice on a known
 condition, and the handler's transfers.
@@ -26,6 +26,8 @@ local evaluate = require("nupp.compiler.pe.evaluate")
 local nativegraph = require("nupp.compiler.vm.nativegraph")
 local nativelayout = require("nupp.compiler.vm.nativelayout")
 local service = require("nupp.compiler.vm.nativeservice")
+local opcodes = require("nupp.compiler.vm.opcodes")
+local corebytecode = require("nupp.compiler.vm.corebytecode")
 
 const INTRINSICS = "nupp.runtime.vm.intrinsics"
 const PROGRAM = "nupp.runtime.vm.program"
@@ -324,7 +326,7 @@ export function derive(m: Module, opcode: integer, runtime: Runtime): any
             graph = g,
             externals = externals(d),
             -- A helper of the step module that calls the runtime is a leaf
-            -- call, as the shipped handlers call theirs: a failure exit of a
+            -- call, as checked source calls its helpers: a failure exit of a
             -- call it makes is its own, and only step's own graph may end in
             -- one. A helper of primitives alone is evaluated in place.
             call = function(rules: any, fn: any, args: any, e: any): any
@@ -375,4 +377,64 @@ export function covered(tree: any): {integer}
     table.sort(out)
 
     return out
+end
+
+--- The name every runtime selects and emits dispatched handler `name`
+--- under: the step function's module, which it is derived from.
+export function qualified(name: string): string
+    return STEP_MODULE .. "." .. name
+end
+
+-- Per unit session, the step function's core form and the opcode each
+-- dispatched handler name derives from.
+local derivations: any = setmetatable({}, {__mode = "k"})
+
+local function derivation(runtime: Runtime): any
+    local held = derivations[runtime.session]
+    if held ~= nil then
+        return held
+    end
+    local tree = runtime.session.tree(STEP_MODULE)
+    local m = coreform.desugar(tree.root, runtime.session.module(STEP_MODULE).path)
+    local byName: {[string]: integer} = {}
+    local named: {[integer]: boolean} = {}
+    for index, name in ipairs(opcodes.names()) do
+        byName[name], named[index - 1] = index - 1, true
+    end
+    for name, id in pairs(corebytecode.coreOnly()) do
+        byName[name], named[id] = id, true
+    end
+    local opcode: {[string]: integer} = {}
+    local arms: {[integer]: boolean} = {}
+    for _, code in ipairs(covered(tree)) do
+        arms[code] = true
+    end
+    for name, code in pairs(byName) do
+        if arms[code] then
+            opcode[name] = code
+        end
+    end
+    -- Invalid fills every slot no opcode names: the step function with a
+    -- byte none of its arms takes.
+    for byte = 0, 255 do
+        if not named[byte] and not arms[byte] then
+            opcode.Invalid = byte
+            break
+        end
+    end
+    held = {m = m, opcode = opcode}
+    derivations[runtime.session] = held
+
+    return held
+end
+
+--- The graph of dispatched handler `name` -- an opcode's name, a core-only
+--- opcode's or `Invalid` -- derived from the step function of `runtime`.
+--- Every dispatched handler is one; a name the step function has no arm
+--- for is refused.
+export function dispatched(runtime: Runtime, name: string): any
+    local held = derivation(runtime)
+    local opcode = need(held.opcode[name], "the step function has no arm for " .. name)
+
+    return derive(held.m, opcode, runtime).graph
 end

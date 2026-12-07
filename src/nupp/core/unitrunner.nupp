@@ -18,6 +18,7 @@ local linker = require("nupp.core.link")
 local transport = require("nupp.core.transportbundle")
 local sharedcache = require("nupp.core.sharedcache")
 local kernelcompiler = require("nupp.core.kernelcompiler")
+local stepHandlers = require("nupp.compiler.pe.handlers")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 local json = require("serde.json")
 local targetlayout = require("nupp.compiler.targetlayout")
@@ -152,15 +153,18 @@ end
 
 -- Lowers and selects every function of a unit build through the
 -- content-addressed code cache. `handlers` names the owners lowered with the
--- handler ABI; every other owner is a leaf. Answers each function's code and
--- owner by qualified name.
+-- handler ABI; every other owner is a leaf. `dispatched` names the handlers
+-- derived from the build's step function (nupp.compiler.pe.handlers), each
+-- selected under its qualified name with the step function as its owner.
+-- Answers each function's code and owner by qualified name.
 export function select(
     build: any,
     mode: string,
     cacheDirectory: string?,
     handlers: {[string]: boolean}?,
     phase: function(string): nil,
-    context: any?
+    context: any?,
+    dispatched: {string}?
 ): any
     local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
     local scoped = cleanup.profile(base)
@@ -210,6 +214,33 @@ export function select(
             end
         end
     end
+    -- A dispatched handler is a graph of the step function, so its key is
+    -- the step module's, which reaches every module the step function does.
+    local derived: {[string]: string} = {}
+    local stepName = stepHandlers.STEP_MODULE .. ".step"
+    local stepOwner: any = nil
+    if dispatched and #dispatched > 0 then
+        stepOwner = assert(byName[stepName], "dispatched handlers without the step function")
+        for _, handler in ipairs(dispatched) do
+            local name = stepHandlers.qualified(handler)
+            assert(not byName[name], "dispatched handler shadows an owner: " .. name)
+            derived[name] = handler
+            keys[
+                name
+            ] = digestOf(
+                "derived\0" .. mode .. "\0" .. compiler .. "\0" .. (modules[stepHandlers.STEP_MODULE] or "") .. "\0" .. name
+                    .. (ids[stepName] and "\0owner " .. tostring(ids[stepName]) or "")
+            )
+            local cached = cacheDirectory and sharedcache.get(cacheDirectory, keys[name] .. ".json")
+            if cached then
+                local ok, code = pcall(json.decodevalue, cached)
+                if ok and type(code) == "table" and type(code.allocation) == "table" then
+                    codes[name] = code
+                    used[#used + 1] = keys[name] .. ".json"
+                end
+            end
+        end
+    end
     if cacheDirectory then
         sharedcache.touch(cacheDirectory, used)
     end
@@ -217,6 +248,13 @@ export function select(
 
     local function lowered(name: string): any
         if resolved[name] then
+            return resolved[name]
+        end
+        local handler = derived[name]
+        if handler ~= nil then
+            local g = stepHandlers.dispatched({catalog = build.catalog, session = build.session}, handler)
+            resolved[name] = {graph = g, owner = stepOwner}
+
             return resolved[name]
         end
         local owner = assert(byName[name], "unit callee outside the catalog: " .. name)
@@ -240,6 +278,11 @@ export function select(
             missing[#missing + 1] = name
         end
     end
+    for name in pairs(derived) do
+        if not codes[name] then
+            missing[#missing + 1] = name
+        end
+    end
     table.sort(missing)
     for _, name in ipairs(missing) do
         local item = lowered(name)
@@ -256,7 +299,7 @@ export function select(
     for _, name in ipairs(missing) do
         local item = resolved[name]
         local bound = item.owner.nativeABI == "handler" and context or nil
-        local result = sink.compilerGraph(item.graph, item.owner.name, item.owner, resolved, bound)
+        local result = sink.compilerGraph(item.graph, derived[name] or item.owner.name, item.owner, resolved, bound)
         codes[name] = selectCode(result, mode)
         if cacheDirectory then
             -- Written aside and renamed into place: processes sharing the
@@ -265,6 +308,9 @@ export function select(
         end
     end
     phase("selection")
+    for name in pairs(derived) do
+        byName[name] = stepOwner
+    end
 
     return {codes = codes, owners = byName, ownerCount = #owners, selected = #missing, raises = raises}
 end
