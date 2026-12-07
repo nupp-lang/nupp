@@ -92,8 +92,8 @@ end
 
 export function create(owner: any, spec: any): any
     if spec.setProtocol ~= nil then
-        local sets = require("nupp.runtime.setoperators")
-        sets.install(owner, spec.setProtocol)
+        -- Closed graphs without Set records need no Set operator module.
+        require("nupp.runtime.setoperators").install(owner, spec.setProtocol)
     end
     if spec.snapshotName ~= nil then
         local shapes = require("nupp.runtime.provider.corereflection").snapshotShapes()
