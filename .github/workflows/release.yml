@@ -41,6 +41,14 @@ jobs:
             os: windows-2022
             artifact: nupp-windows-x86_64
             platform: x86_64-pc-windows-msvc
+          - name: Linux arm64
+            os: ubuntu-24.04-arm
+            artifact: nupp-linux-arm64
+            platform: aarch64-unknown-linux-gnu
+          - name: Windows arm64
+            os: windows-11-arm
+            artifact: nupp-windows-arm64
+            platform: aarch64-pc-windows-gnullvm
     runs-on: ${{ matrix.os }}
     timeout-minutes: 240
     steps:
