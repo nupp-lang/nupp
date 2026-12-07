@@ -371,6 +371,9 @@ local CASES = {
     {"forwardfunctions", 0x7FFF000000000003},
     -- A closure capturing seventy values.
     {"closurecaptures", 0x7FFF0000000009B5},
+    -- Closures and their captures across collection, failure and
+    -- suspension: shared cells, moved captures and closure-held roots.
+    {"closuretransport", 0x7FFF0000000003FF},
     -- The os namespace's module first, before anything reads Lua's os.
     {"standardosfirst", 0x7FFF000000000003},
     -- Main's os filesystem and system functions; main answers the same word.
@@ -540,6 +543,7 @@ local STRESS = {
     weakwrappers = true,
     peRecords = true,
     ownedcallables = true,
+    closuretransport = true,
     scalartypeof = true,
     optionalmethodcleanups = true,
     numericsteps = true,
