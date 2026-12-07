@@ -11,7 +11,8 @@ if not ROOT then
     p:close()
 end
 ROOT = ROOT:gsub("\\", "/")
-local NUPP = os.getenv("NUPP_TEST_BIN") or ROOT .. "/bin/nupp"
+-- Started as processes: the subject is the runner and its workers.
+local NUPP = require("helpers.nuppcommand").unless(os.getenv("NUPP_TEST_BIN"))
 
 local function read(path)
     local f = assert(io.open(path, "rb"))
@@ -43,7 +44,7 @@ local function coreRunner()
     local scratch = os.tmpname()
     os.remove(scratch)
     local staged = script .. "." .. scratch:match("[^/\\]+$")
-    write(staged, ("#!/bin/sh\nexec %q test --internal-runner \"$@\"\n"):format(NUPP))
+    write(staged, ("#!/bin/sh\nexec %s test --internal-runner \"$@\"\n"):format(NUPP))
     assert(os.execute(("chmod +x %q && mv -f %q %q"):format(staged, staged, script)) == 0, "cannot stage " .. script)
 
     return script
@@ -186,7 +187,7 @@ return M
 
     for _, jobs in ipairs({1, 2}) do
         local output, invocation = capturedRun(
-            ("cd %q && %q test --jobs=%d --json 2>/dev/null"):format(dir, NUPP, jobs)
+            ("cd %q && %s test --jobs=%d --json 2>/dev/null"):format(dir, NUPP, jobs)
         )
         test.eq(invocation.status, 0, "nested suites failed" .. evidence(invocation))
         local report = require("testjson").decode(output)
@@ -332,7 +333,7 @@ return {first = consume, second = consume}
         ):format(fixtureKey .. "-failure")
     )
 
-    local command = ("cd %q && %q test featuretest fixturepeertest --jobs=2 --json 2>/dev/null"):format(dir, NUPP)
+    local command = ("cd %q && %s test featuretest fixturepeertest --jobs=2 --json 2>/dev/null"):format(dir, NUPP)
     local output, invocation = capturedRun(command)
     test.eq(invocation.status, 0, "structured runner case failed" .. evidence(invocation))
     local report = decode(output)
@@ -368,19 +369,19 @@ return {first = consume, second = consume}
     end
     local timingsBefore = decode(read(dir .. "/build/.nupp-test-times.json"))
 
-    local listing, listed = capturedRun(("cd %q && %q test --list-cases 2>&1"):format(dir, NUPP))
+    local listing, listed = capturedRun(("cd %q && %s test --list-cases 2>&1"):format(dir, NUPP))
     test.eq(listed.status, 0, "case listing failed" .. evidence(listed))
     test.matches(listing, "featuretest/alpha")
     test.matches(listing, "featuretest/unavailable")
 
     local filteredListing, filtered = capturedRun(
-        ("cd %q && %q test --case=featuretest/beta --list-cases 2>&1"):format(dir, NUPP)
+        ("cd %q && %s test --case=featuretest/beta --list-cases 2>&1"):format(dir, NUPP)
     )
     test.eq(filtered.status, 0, "filtered case listing failed" .. evidence(filtered))
     test.eq(filteredListing, "featuretest/beta\n")
 
     local exactOutput, exact = capturedRun(
-        ("cd %q && %q test --case=featuretest/beta --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
+        ("cd %q && %s test --case=featuretest/beta --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
     )
     test.eq(exact.status, 0, "exact case selection failed" .. evidence(exact))
     local exactReport = decode(exactOutput)
@@ -396,7 +397,7 @@ return {first = consume, second = consume}
 
     test(os.remove(fixturePath .. "/answer.txt"))
     local rebuiltOutput, rebuilt = capturedRun(
-        ("cd %q && %q test --case=featuretest/alpha --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
+        ("cd %q && %s test --case=featuretest/alpha --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
     )
     test.eq(rebuilt.status, 0, "corrupt fixture recovery failed" .. evidence(rebuilt))
     local rebuiltReport = decode(rebuiltOutput)
@@ -427,7 +428,7 @@ end}
 ]]
     )
     local aliasOutput, aliasRun = capturedRun(
-        ("cd %q && %q test fixturealiastest --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
+        ("cd %q && %s test fixturealiastest --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
     )
     test.eq(aliasRun.status, 0, "fixture key aliases collided" .. evidence(aliasRun))
     local aliasReport = decode(aliasOutput)
@@ -443,7 +444,7 @@ end}
 ]]
     )
     local infrastructureOutput, infrastructure = capturedRun(
-        ("cd %q && %q test --rerun=infrastructure-failures.json --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
+        ("cd %q && %s test --rerun=infrastructure-failures.json --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
     )
     test.eq(infrastructure.status, 0, "infrastructure-report rerun failed" .. evidence(infrastructure))
     local infrastructureReport = decode(infrastructureOutput)
@@ -459,18 +460,18 @@ end}
 ]]
     )
     local workerOnlyOutput, workerOnly = capturedRun(
-        ("cd %q && %q test --rerun=worker-only-failure.json --jobs=1 2>&1"):format(dir, NUPP)
+        ("cd %q && %s test --rerun=worker-only-failure.json --jobs=1 2>&1"):format(dir, NUPP)
     )
     test.eq(workerOnly.status, 2, "a worker-only failure cannot select every suite" .. evidence(workerOnly))
     test.matches(workerOnlyOutput, "contains no rerunnable failed tests")
 
     local failedOutput, failed = capturedRun(
-        ("cd %q && %q test reruntest --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
+        ("cd %q && %s test reruntest --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
     )
     test.eq(failed.status, 1, "the seed failure had the wrong status" .. evidence(failed))
     write(dir .. "/failures.json", failedOutput)
     local rerunOutput, rerun = capturedRun(
-        ("cd %q && %q test --rerun=failures.json --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
+        ("cd %q && %s test --rerun=failures.json --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
     )
     test.eq(rerun.status, 1, "failure-report rerun had the wrong status" .. evidence(rerun))
     local rerunReport = decode(rerunOutput)
@@ -478,7 +479,7 @@ end}
     test.eq(rerunReport.tests[1].id, "reruntest/fails")
 
     local fixtureFailureOutput, fixtureFailure = capturedRun(
-        ("cd %q && %q test fixturefailuretest --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
+        ("cd %q && %s test fixturefailuretest --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
     )
     test.eq(fixtureFailure.status, 1, "fixture failure fan-out had the wrong status" .. evidence(fixtureFailure))
     local fixtureFailureReport = decode(fixtureFailureOutput)
@@ -492,7 +493,7 @@ end}
     )
 
     local retriedOutput, retried = capturedRun(
-        ("cd %q && %q test fixturefailuretest --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
+        ("cd %q && %s test fixturefailuretest --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
     )
     test.eq(retried.status, 1, "fixture retry had the wrong status" .. evidence(retried))
     decode(retriedOutput)
@@ -1496,7 +1497,7 @@ return M
 ]]
     )
     local output, invocation = capturedRun(
-        ("cd %q && %q run tests/run.lua ownedtest --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
+        ("cd %q && %s run tests/run.lua ownedtest --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
     )
     test.eq(invocation.status, 0, evidence(invocation))
     local report = decode(output)
@@ -1510,7 +1511,7 @@ local implementation = require("nupp.fixture")
 return {refused = function(): nil assert(implementation.answer == 42) end}
 ]]
     )
-    local refused, refusal = capturedRun(("cd %q && %q run tests/run.lua publictest --jobs=1 2>&1"):format(dir, NUPP))
+    local refused, refusal = capturedRun(("cd %q && %s run tests/run.lua publictest --jobs=1 2>&1"):format(dir, NUPP))
     test(refusal.status ~= 0, evidence(refusal))
     test.matches(refused, "internal to package namespace")
     os.remove(dir, true)

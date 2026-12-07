@@ -79,6 +79,8 @@
     {"id": "guest:clockprovider:spill", "status": "pass", "source": "2b1c84614184266459b54ab8c33fbfc6d8228aa254aa0ec686a83ad259c33228"},
     {"id": "guest:closurecaptures:normal", "status": "pass", "source": "764f98a63949c10b8f3bc29ec41b84fe8d3070b6d580917d3deadaadf708d749"},
     {"id": "guest:closurecaptures:spill", "status": "pass", "source": "764f98a63949c10b8f3bc29ec41b84fe8d3070b6d580917d3deadaadf708d749"},
+    {"id": "guest:closuretransport:normal", "status": "pass", "source": "e663344dcc49aace3b22b9df0609e1cdfacadee21e217cb6b21d5d3173b777c4"},
+    {"id": "guest:closuretransport:spill", "status": "pass", "source": "e663344dcc49aace3b22b9df0609e1cdfacadee21e217cb6b21d5d3173b777c4"},
     {"id": "guest:compilerbuild:normal", "status": "pass", "source": "2d1df451a40dbb809a9966231c9402c1c924b9d176ee5ad4045f43d602d28314"},
     {"id": "guest:compilerbuild:spill", "status": "pass", "source": "2d1df451a40dbb809a9966231c9402c1c924b9d176ee5ad4045f43d602d28314"},
     {"id": "guest:compilercheck:normal", "status": "pass", "source": "fad7c1309193528fe839de31ea7b3032078e83845285ddccbd4b1671e0a8bb36"},

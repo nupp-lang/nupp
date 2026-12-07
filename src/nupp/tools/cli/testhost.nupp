@@ -20,6 +20,7 @@ cdef function isatty(descriptor: int32): int32
 cdef function setenv(name: string, value: string, overwrite: int32): int32
 cdef function unsetenv(name: string): int32
 cdef function usleep(microseconds: uint32): int32
+cdef function chdir(path: string): int32
 
 cdef function _dup(descriptor: int32): int32
 cdef function _dup2(descriptor: int32, target: int32): int32
@@ -110,6 +111,12 @@ export function calls(): {[string]: any}
         end,
         usleep = function(microseconds: integer): integer
             return usleep(microseconds as uint32)
+        end,
+        -- For a suite that runs a command in this process from the directory
+        -- it would have been started in; `nupp.compiler.fs`
+        -- forgetWorkingDirectory says what else must be told.
+        chdir = function(path: string): integer
+            return chdir(path)
         end
     }
 end

@@ -25,9 +25,6 @@
 -- unreached builtin costs nothing.
 local json = require("testjson")
 
-local ROOT = require("helpers.paths").root
-local NUPP = ROOT .. "/bin/nupp"
-
 local closure = {}
 
 local function quote(text)
@@ -123,21 +120,16 @@ end
 --- the fixture registry `fixture` names when one does. Answers the decoded
 --- `--json` report, whether the build succeeded, and its standard error.
 function closure.build(directory, arguments, fixture)
-    local environment = "NUPP_RUNTIME=core"
-    if fixture ~= nil then
-        environment = environment .. " NUPP_BUILTIN_FIXTURE=" .. quote(fixture)
-    end
-    local errors = directory .. "/.build-stderr"
-    local text, ok = capture(
-        "cd " .. quote(
-            directory
-        ) .. " && env " .. environment .. " " .. quote(
-            NUPP
-        ) .. " build --json " .. (arguments or "") .. " 2>" .. quote(errors)
-    )
+    local incli = require("helpers.incli")
+    local argv = incli.words("build --json " .. (arguments or ""))
+    local status, text, errors = incli.run(argv, {
+        cwd = directory,
+        env = {NUPP_RUNTIME = "core", NUPP_BUILTIN_FIXTURE = fixture or false},
+        descriptors = true
+    })
     local decoded = text ~= "" and json.decode(text) or {ok = false, diagnostics = {}}
 
-    return decoded, ok and decoded.ok == true, read(errors) or ""
+    return decoded, status == 0 and decoded.ok == true, errors
 end
 
 -- Every file of a package generation, by its path under the generation.

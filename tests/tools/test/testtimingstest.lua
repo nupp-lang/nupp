@@ -12,7 +12,8 @@ if not ROOT then
     pwd:close()
 end
 ROOT = ROOT:gsub("\\", "/")
-local NUPP = os.getenv("NUPP_TEST_BIN") or ROOT .. "/bin/nupp"
+-- Started as processes: the subject is the runner and its workers.
+local NUPP = require("helpers.nuppcommand").unless(os.getenv("NUPP_TEST_BIN"))
 
 local function read(path)
     local file = io.open(path, "rb")
@@ -65,7 +66,7 @@ end
 
 local function runner(dir, args)
     return shell(
-        ("cd %q && NUPP_TEST_BUILD=%q %q test --internal-runner --jobs=1 %s"):format(dir, dir .. "/build", NUPP, args)
+        ("cd %q && NUPP_TEST_BUILD=%q %s test --internal-runner --jobs=1 %s"):format(dir, dir .. "/build", NUPP, args)
     )
 end
 
@@ -116,7 +117,7 @@ function M.aRecordThatIsNotADurationIsIgnored()
     )
     local output, status = shell(
         (
-            "cd %q && NUPP_TEST_BUILD=%q %q test --internal-runner --jobs=2 --timings=0"
+            "cd %q && NUPP_TEST_BUILD=%q %s test --internal-runner --jobs=2 --timings=0"
         ):format(dir, dir .. "/build", NUPP)
     )
     test.eq(status, 0, "a damaged record should not stop the run: " .. output)

@@ -8,10 +8,17 @@ local testAssert = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local check = require("helpers.fragment")
 local envMod = require("nupp.compiler.project.env")
-local process = require("nupp.compiler.process")
 
 local HERE = require("helpers.paths").tests
-local NUPP = HERE .. "/../bin/nupp"
+local incli = require("helpers.incli")
+
+-- `nupp ARGV...` in this process: its status and both streams, in order.
+local function nupp(argv)
+    local status, _, _, output = incli.run(argv, {descriptors = true, merge = true})
+
+    return status, output
+end
+
 local env = envMod.new(HERE .. "/..")
 
 local run = 0
@@ -529,9 +536,9 @@ end
 
 function M.theConsumerFixtureChecksStrictlyAndRuns()
     local consumer = HERE .. "/fixtures/events_consumer.nupp"
-    local checked, checkOutput = process.capture({NUPP, "check", consumer})
+    local checked, checkOutput = nupp({"check", consumer})
     assert(checked == 0, checkOutput)
-    local ran, output = process.capture({NUPP, "run", consumer})
+    local ran, output = nupp({"run", consumer})
     assert(ran == 0, output)
     testAssert.eq(
         output,
@@ -557,7 +564,7 @@ end
 
 function M.theDeriveRefusesWhatReusedStorageCannotHold()
     local refusals = HERE .. "/fixtures/events_refusals.nupp"
-    local refused, output = process.capture({NUPP, "check", refusals})
+    local refused, output = nupp({"check", refusals})
     assert(refused ~= 0, "the refusal fixture was accepted")
     contains(output, "declares 2 constructors")
     contains(output, "lets self escape")

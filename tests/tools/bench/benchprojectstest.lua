@@ -22,7 +22,6 @@ if HERE:sub(1, 1) ~= "/" and not HERE:match("^%a:[/\\]") then
     pipe:close()
 end
 local ROOT = HERE .. "/.."
-local NUPP = ROOT .. "/bin/nupp"
 
 local M = {}
 
@@ -95,11 +94,8 @@ for _, name in ipairs(names) do
         if not nativePackagesResolve(read(directory .. "/nupp.lua")) then
             return require("assert").suite.skip("native packages for " .. name .. " are unavailable")
         end
-        local command = ("cd %q && NO_COLOR=1 %q check 2>&1"):format(directory, NUPP)
-        local pipe = assert(io.popen(command))
-        local output = pipe:read("*a")
-        local ok, _, status = pipe:close()
-        assert(ok == true or ok == 0 or status == 0, ("bench/%s did not check:\n%s"):format(name, output))
+        local status, _, _, output = require("helpers.incli").run({"check"}, {cwd = directory, env = {NO_COLOR = "1"}})
+        assert(status == 0, ("bench/%s did not check:\n%s"):format(name, output))
     end
 end
 
