@@ -50,6 +50,20 @@ local function heldRecord(checkpoint: any): any
     return found
 end
 
+-- A paused checkpoint names its own thread as the innermost one, which the
+-- copy takes over before it is filled and activated.
+local function restore(thread: thread, checkpoint: any): thread
+    if not rawequal(checkpoint[8], thread) then
+        return hostcalls.snapshotrestorethread(checkpoint)
+    end
+    local copy = hostcalls.snapshotnewthread(nil)
+    checkpoint[8] = copy
+    hostcalls.snapshotfillthread(copy, checkpoint)
+    hostcalls.snapshotfillthread(copy, nil)
+
+    return copy
+end
+
 -- Steps one instruction at a time and continues each time from a restored
 -- copy of the checkpoint, never from the stepped thread itself.
 local function stepped(): ({[integer]: any}, integer, any)
@@ -74,7 +88,7 @@ local function stepped(): ({[integer]: any}, integer, any)
         else
             pauses = pauses + 1
         end
-        thread = hostcalls.snapshotrestorethread(checkpoint)
+        thread = restore(thread, checkpoint)
         assert(coroutine.status(thread) == "suspended")
     end
 end
