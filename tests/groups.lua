@@ -164,7 +164,7 @@ local groups = {
 local scopes = {}
 for name in (
     [[
-asserttest base64test bitsettest bufferapitest compressionprovidertest
+asserttest base64test bitsettest bufferapitest compressiondifferentialtest compressionprovidertest
 digestprovidertest digesttest sustest taskfailuretest taskstest
 workerstartuptest workersupporttest boundedcachetest portablefiletest
 processfiletest processprovidertest processtest scalaradapterstest jsonfuseddifferentialtest
