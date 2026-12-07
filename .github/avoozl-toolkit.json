@@ -9,6 +9,7 @@
         "required-ci"
       ],
       "reviews": 0,
+      "tasksPerPull": 4,
       "landing": "human",
       "method": "rebase"
     },
