@@ -1384,9 +1384,9 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             node.tableIntrinsic = memberName
         end
         local knownAts = nil
-        -- LuaJIT's pairs accepts every table, including nominal record instances.
-        -- Preserve the precise map overload from the prelude, but use an erased
-        -- iterator contract for records.
+        local customPairs = false
+        -- Keep the inferred key and value types of an explicit __pairs
+        -- contract. The library's wrapper holds its state and control.
         local pairParams = calleeT.tag == "func" and calleeT.typeParams
         local pairMap = calleeT.tag == "func" and calleeT.params[1]
         local isPairsContract = calleeName == "pairs"
@@ -1396,11 +1396,29 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             and pairMap.tag == "map"
             and pairMap.key == pairParams[1]
             and pairMap.value == pairParams[2]
-        if isPairsContract then
+        local pairsGlobal = c.env and c.env.globals and c.env.globals.pairs
+        if isPairsContract and pairsGlobal and c.lookupEntry("pairs") == pairsGlobal then
             local args = argExprs
             if #args == 1 then
                 local at = c.infer(args[1])
-                if at.tag == "nominal" or (at.tag == "typevar" and at.bound and at.bound.tag == "nominal") then
+                local contract = c.metamethodOf(at, "__pairs")
+                if contract and contract.tag == "func" then
+                    local step = (contract as T.Func).rets[1]
+                    if step and step.tag == "func" then
+                        local iterator = T.funcWith(T.func({}, {}) as T.Func, {retPack = (step as T.Func).retPack})
+                        calleeT = T.funcWith(calleeT as T.Func, {
+                            params = {at},
+                            paramPack = T.pack({at}, nil, {"borrows"}, {"t"}),
+                            typeParams = false,
+                            typeBounds = false,
+                            rets = {iterator},
+                            retPack = T.pack({iterator}),
+                            noYield = (contract as T.Func).noYield or false
+                        })
+                        node.calleeType = calleeT
+                        customPairs = true
+                    end
+                elseif at.tag == "nominal" or (at.tag == "typevar" and at.bound and at.bound.tag == "nominal") then
                     local iterator = T.func({}, {T.any, T.any}, false)
                     c.lastCallRets = {iterator}
                     return iterator
@@ -1556,7 +1574,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         end
         local globalEntry = calleeName ~= "" and c.env and c.env.globals and c.env.globals[calleeName] or nil
         local stableGlobal = globalEntry and calleeEntry and globalEntry.definition == calleeEntry.definition
-        node.resolvedGlobal = stableGlobal and calleeName or nil
+        node.resolvedGlobal = stableGlobal and not customPairs and calleeName or nil
         if apiidentity.expression(c, callee) == "setmetatable" then
             local target = argExprs[1] and (argExprs[1] as any).inferredType
             if target and target.tag == "typeobject" then

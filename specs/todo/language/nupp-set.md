@@ -154,9 +154,9 @@ constraints exist; [the associated types plan](associated-types-adoption.md#desi
 7. **In-place updates come from ownership, plus one explicit form.** `a = a | b`
    (and compound `a |= b`) builds a new set by meaning. When the compiler can
    prove `a` is uniquely owned and dead after the operation, allocation
-   elimination's `takes` reuse (A4b) updates `a` in place, so loops that grow a
-   set allocate nothing. Code that wants in-place mutation regardless uses
-   `table.setunion(a, b)`, `table.setintersect(a, b)` and
+   elimination's `takes` reuse (A4b) updates `a` in place, so loops can grow a
+   set without allocating a replacement table. Code that wants in-place mutation
+   uses `table.setunion(a, b)`, `table.setintersect(a, b)` and
    `table.setsubtract(a, b)`, which change `a` and return it; they accept any
    `Set<T>` on the right.
 8. **`bytes.Bitset` implements `Set<integer>`,** with word-wide overrides for
@@ -193,7 +193,7 @@ constraints exist; [the associated types plan](associated-types-adoption.md#desi
       word-wide overrides, `table.keyset(t)` and `table.newhashset(hash, ...)`.
 - [ ] **S5: reuse.** Confirm allocation elimination A4b rewrites `a = a | b`
       in place for uniquely owned `a`, with a benchmark loop that grows a set
-      and allocates nothing.
+      without allocating a replacement table.
 - [ ] **S6: docs.** Reference sections for the contract and the built-in kind,
       an implementation guide (the three primitives, overriding defaults),
       `explain` coverage for the refusals, and the equality pitfall.
@@ -202,6 +202,13 @@ Stage-zero rule: the checker and runtime ship in a pre-release first; `src/`
 uses sets only after the pin moves.
 
 ### Tests
+
+Measure repeated union with identical inputs and results in two cases: an
+owned left operand the compiler can reuse and an aliased left operand whose
+original contents remain observable. Record result-table allocations and
+hash storage growth separately. A steady-state loop with sufficient capacity
+should allocate no new result tables or hash storage when the left operand is
+reusable. A growing loop may still resize hash storage.
 
 Membership, add and remove through raw syntax keep `#s` exact; every operator
 against a reference computed with plain tables, including empty sets and

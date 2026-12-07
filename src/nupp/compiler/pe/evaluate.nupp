@@ -31,7 +31,9 @@ module nupp.compiler.pe.evaluate
 
 local builder = require("nupp.compiler.pe.builder")
 local cache = require("nupp.compiler.pe.cache")
+local construction = require("nupp.compiler.vm.construction")
 local graph = require("nupp.compiler.vm.graph")
+local guest = require("nupp.compiler.pe.guest")
 local interpret = require("nupp.compiler.pe.interpret")
 local numeric = require("nupp.compiler.pe.numeric")
 local policy = require("nupp.compiler.pe.policy")
@@ -49,9 +51,16 @@ local FLOAT_ARITHMETIC: {[string]: string} = {["+"] = "FAdd", ["-"] = "FSub", ["
 local BITWISE: {[string]: string} = {["&"] = "IAnd", ["|"] = "IOr", ["~"] = "IXor", ["<<"] = "IShl", [">>"] = "IShrU"}
 local COMPARISON: {[string]: boolean} = {["=="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
 
+-- The fields of a core node that are not its construct: the checker's
+-- annotations and source node, which hold cycles.
+const ANNOTATIONS: {[string]: boolean} = {type = true, effects = true, definition = true, signature = true, node = true}
+
 local function K(v: any): any
     return {known = true, value = v}
 end
+
+-- The checked type of a Boolean the evaluator makes.
+local BOOLEAN: any = {tag = "boolean"}
 
 -- A known value of a native kind its host value does not say: a `uint64` or
 -- a `voidptr` is a host integer, as an `int64` is.
@@ -237,7 +246,8 @@ local function varSlot(ev: any, n: integer): any
     local slot = ev.slots[n]
     if slot == nil then
         local v = ev.m.vars[n]
-        slot = {value = n, presence = ev.facts.nullable[n] and n + ev.offset or nil, type = v.type, kind = nil}
+        local presence = not ev.tagged and ev.facts.nullable[n] and n + ev.offset or nil
+        slot = {value = n, presence = presence, type = v.type, kind = nil}
         ev.slots[n] = slot
     end
 
@@ -246,7 +256,8 @@ end
 
 local function tempSlot(ev: any, nullable: boolean, t: any): any
     local b = ev.b
-    return {value = builder.temp(b), presence = nullable and builder.temp(b) or nil, type = t, kind = nil}
+    local presence = nullable and not ev.tagged and builder.temp(b) or nil
+    return {value = builder.temp(b), presence = presence, type = t, kind = nil}
 end
 
 local SCALAR_KINDS: {[string]: boolean} = {int64 = true, float64 = true, boolean = true}
@@ -316,8 +327,22 @@ local function decided(ev: any, x: any): any
     return x
 end
 
+-- What a guest value is known to be: its checked type, kept beside its id.
+local function guestTyped(ev: any, x: any, t: any): any
+    if type(x) == "number" and t ~= nil and ev.types[x] == nil then
+        ev.types[x] = t
+    end
+
+    return x
+end
+
 local function write(ev: any, node: any, slot: any, x: any): nil
     local b = ev.b
+    if ev.tagged then
+        -- A guest variable holds any tagged value, nil among them.
+        builder.write(b, slot.value, x)
+        return
+    end
     if isOptional(x) and slot.presence == nil and slot.type ~= nil and not nullableType(slot.type) then
         -- The checker proved the variable never holds nil, whatever the
         -- evaluator could not tell about the value.
@@ -353,6 +378,9 @@ end
 
 local function read(ev: any, slot: any): any
     local b = ev.b
+    if ev.tagged then
+        return guestTyped(ev, builder.read(b, slot.value), slot.type)
+    end
     if slot.presence ~= nil then
         local present = decided(ev, builder.read(b, slot.presence))
         if isKnown(present) then
@@ -378,12 +406,17 @@ local function materialize(ev: any, x: any): integer
         ev.constants[at] = cache
     end
     local key = kind .. ":" .. (kind == "float64" and tostring(numeric.bits(v)) or tostring(v))
+    if kind == "host" then
+        key = type(v) .. ":" .. tostring(v)
+    end
     local id = cache[key]
     if id ~= nil then
         return id
     end
     local b = ev.b
-    if kind == "int64" then
+    if ev.tagged then
+        id = guest.constant(ev.ctx, v)
+    elseif kind == "int64" then
         id = builder.emit(b, "NativeConstant", {tostring(v)}, "int64")
     elseif kind == "uint64" then
         id = builder.emit(b, "NativeConstant", {string.format("0x%x", v)}, "uint64")
@@ -405,6 +438,9 @@ end
 
 -- `x` as a graph value of `kind`, when it has that kind.
 local function lift(ev: any, node: any, x: any, kind: string?): integer
+    if ev.tagged then
+        return isKnown(x) and materialize(ev, x) or x as integer
+    end
     if isOptional(x) then
         refuse(ev, node, "use of a value that may be nil")
     end
@@ -431,7 +467,12 @@ local function negate(ev: any, c: any): any
     if original ~= nil then
         return original
     end
-    local n = emit(ev, "NativeICmp", {c, materialize(ev, K(false)), "=="}, "boolean")
+    local n: any = nil
+    if ev.tagged then
+        n = guestTyped(ev, emit(ev, "Not", {c}), BOOLEAN)
+    else
+        n = emit(ev, "NativeICmp", {c, materialize(ev, K(false)), "=="}, "boolean")
+    end
     ev.negationOf[n] = c
 
     return n
@@ -442,6 +483,17 @@ local function truth(ev: any, node: any, x: any): any
     x = decided(ev, x)
     if isKnown(x) then
         return K(numeric.truthy(x.value))
+    elseif ev.tagged then
+        local t = ev.types[x]
+        local kind = typeKind(t)
+        if kind == "boolean" and not nullableType(t) then
+            return x
+        elseif (kind == "int64" or kind == "float64") and not nullableType(t) then
+            -- A number is never nil or false.
+            return K(true)
+        end
+        -- The profile's truth of any other value, a Boolean.
+        return decided(ev, guestTyped(ev, guest.lower(ev, "truth", node and node.node, nil, x), BOOLEAN))
     elseif isOptional(x) then
         if kindOf(ev, x.some) == "boolean" then
             refuse(ev, node, "test of an optional boolean")
@@ -1018,6 +1070,9 @@ end
 -- A call's results, or nil when `decision` is given and the call was
 -- inlined as a branch's test.
 local function call(ev: any, e: any, decision: any?): any
+    if ev.tagged then
+        return ev.guestCall(ev, e, false)
+    end
     local callee = eval(ev, e.callee)
     local args = evalList(ev, e.args)
     if not isKnown(callee) then
@@ -1226,8 +1281,283 @@ local function frame(ev: any): any
     return ev.frames[#ev.frames]
 end
 
+-- Guest rules: the same constructs on tagged values, where a construct that
+-- does not compute is lowered by the tagged profile (see `guest`).
+
+-- The graph value of checked node `node` when a lowering asks for it: one the
+-- rule prepared, or else the core expression the node became, evaluated now.
+local function operand(ev: any, node: any): integer
+    local prepared = ev.prepared[node]
+    if prepared ~= nil then
+        return prepared
+    end
+    local inner = node
+    while inner.kind == "paren" do
+        inner = inner.expr
+    end
+    local e = ev.coreOf[inner]
+    if e == nil and inner.kind == "name" and inner.token and inner.token.definition then
+        local n = ev.varOf[inner.token.definition]
+        if n ~= nil then
+            e = {kind = "var", var = n, node = inner}
+        end
+    end
+    if e == nil then
+        return refuse(ev, nil, "operand " .. tostring(inner.kind) .. " outside the core form")
+    end
+
+    return lift(ev, e, eval(ev, e))
+end
+
+-- A module binding the function reads, a function or a record's table: the
+-- capture its entry bound, read as the profile reads that binding.
+local function guestBinding(ev: any, e: any): any
+    local v = ev.m.vars[e.var]
+    local value = ev.ctx.captures[v.definition]
+    if value == nil then
+        return refuse(ev, e, "module binding " .. v.name .. " the function does not capture")
+    end
+
+    return guestTyped(ev, guest.lower(ev, "readBinding", e.node, nil, v.definition, value), v.type)
+end
+
+local function checkedNode(ev: any, e: any, kind: string): any
+    local node = e.node
+    if node == nil or node.kind ~= kind then
+        return refuse(ev, e, tostring(e.kind) .. " outside its checked " .. kind)
+    end
+
+    return node
+end
+
+-- A fold, or nil where folding raises, so the operation is emitted to raise
+-- when it runs.
+local function tryFold(f: any, ...: any): any
+    local ok, result = pcall(f, ...)
+    if ok then
+        return K(result)
+    end
+
+    return nil
+end
+
+local function guestBinary(ev: any, e: any, node: any, op: string, lhs: any, rhs: any): any
+    local a = eval(ev, lhs)
+    local b = eval(ev, rhs)
+    if isKnown(a) and isKnown(b) then
+        local folded = tryFold(numeric.binary, op, a.value, b.value)
+        if folded ~= nil then
+            return folded
+        end
+    end
+    local value = guest.lower(ev, "binary", node, {[node.lhs] = lift(ev, e, a), [node.rhs] = lift(ev, e, b)}, nil)
+
+    return guestTyped(ev, value, node.inferredType)
+end
+
+local function guestUnary(ev: any, e: any): any
+    local operand = e.operand
+    if e.op == "not" and operand.kind == "binop" and operand.node == e.node then
+        -- `a ~= b`: the profile lowers the checked node whole.
+        local node = checkedNode(ev, e, "binop")
+        local equal = guestBinary(ev, e, node, "==", operand.lhs, operand.rhs)
+        if isKnown(equal) then
+            return K(not equal.value)
+        end
+        return equal
+    end
+    local a = eval(ev, operand)
+    if isKnown(a) then
+        local folded = e.op == "not" and K(not numeric.truthy(a.value)) or tryFold(numeric.unary, e.op, a.value)
+        if folded ~= nil then
+            return folded
+        end
+    end
+    if e.op == "not" and e.node == nil then
+        -- A negation the core form made, of a loop's exit test.
+        local t = truth(ev, e, a)
+        return isKnown(t) and K(not t.value) or negate(ev, t)
+    end
+    local node = checkedNode(ev, e, "unop")
+
+    return guestTyped(ev, guest.lower(ev, "unary", node, {[node.operand] = lift(ev, e, a)}, nil), node.inferredType)
+end
+
+local function guestIndex(ev: any, e: any): any
+    local object = eval(ev, e.object)
+    if isKnown(object) and type(object.value) == "table" then
+        local key = eval(ev, e.key)
+        if isKnown(key) then
+            return K(object.value[key.value])
+        end
+    end
+    local node = e.node
+    local prepared = {[node and node.obj or e] = lift(ev, e, object)}
+    if node ~= nil and node.kind == "dotIndex" then
+        return guestTyped(ev, guest.lower(ev, "fieldRead", node, prepared, nil), e.type)
+    elseif node ~= nil and node.kind == "bracketIndex" then
+        return guestTyped(ev, guest.lower(ev, "indexRead", node, prepared, nil), e.type)
+    end
+
+    return refuse(ev, e, "index outside its checked node")
+end
+
+-- `object[key] = value`, as the profile's assignment of its checked target.
+local function guestStore(ev: any, s: any): nil
+    local node = s.node
+    if node == nil or node.kind ~= "dotIndex" and node.kind ~= "bracketIndex" then
+        refuse(ev, s, "store outside its checked target")
+    end
+    local prepared: any = {[node.obj] = lift(ev, s, eval(ev, s.object))}
+    if node.kind == "bracketIndex" then
+        prepared[node.expr] = lift(ev, s, eval(ev, s.key))
+    end
+    local rhs = s.value.node
+    local target = guest.lower(ev, "assignmentTarget", node, prepared, rhs)
+    local value = lift(ev, s, eval(ev, s.value))
+    if not builder.reachable(ev.b) then
+        return
+    end
+    target.heldReceiver = ev.ctx.hold(target.receiver)
+    if target.index ~= nil then
+        target.heldIndex = ev.ctx.hold(target.index)
+    end
+    guest.lower(ev, "assignTarget", node, nil, target, target.receiver, value)
+end
+
+-- Whether every result of an interpretation is a scalar a guest graph can
+-- hold as a constant. A table made while interpreting has an identity no
+-- constant can stand for, so the call is made instead.
+local function scalarResults(results: any): boolean
+    for i = 1, results.n do
+        local v = results[i]
+        if numeric.kind(v) == "host" and type(v) ~= "string" then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- The checker's effect facts a function may have and still be run at build
+-- time: interpreting it runs the host's own functions, so a body that reaches
+-- code whose effects are not known, writes through its arguments, installs a
+-- metatable, calls what it was passed or yields is called instead.
+const OBSERVABLE: {string} = {"top", "external", "yields", "writes", "metatables", "calls"}
+
+-- Whether interpreting `fn` at build time leaves nothing a run could observe
+-- beyond its results.
+local function unobservable(fn: any): boolean
+    local summary = fn.effects
+    if type(summary) ~= "table" then
+        return false
+    end
+    for _, kind in ipairs(OBSERVABLE) do
+        local value = summary[kind]
+        if value == true or type(value) == "table" and next(value) ~= nil then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- The call `e`, computed when its callee is a function of the module that
+-- interpreting cannot betray and every argument is known, and otherwise
+-- lowered as the profile lowers it, for its value or, with `statement`, for
+-- its effect.
+local function guestCall(ev: any, e: any, statement: boolean): any
+    local node = e.node
+    if node ~= nil and node.kind == "methodCall" then
+        if statement then
+            guest.lower(ev, "statementCall", node)
+            return pack()
+        end
+        return pack(guestTyped(ev, guest.lower(ev, "methodCall", node, nil, nil), e.type))
+    end
+    node = checkedNode(ev, e, "call")
+    if graph.spreadsLast(node) then
+        return refuse(ev, e, "call spreading its last argument")
+    end
+    local fn = e.callee.kind == "var" and ev.facts.functionOf[e.callee.var]
+    local args = evalList(ev, e.args)
+    if fn and allKnown(args) and unobservable(fn) and policy.working(ev.spend) then
+        local charges: {any} = {}
+        local ok, results = interpretWithin(ev, fn, values(args), charges)
+        if ok and scalarResults(results) then
+            safepoint(ev, "call", true, charges)
+            return knownList(results)
+        end
+    end
+    local prepared: any = {}
+    local exprs = node.args.exprs or {}
+    if #exprs ~= args.n then
+        return refuse(ev, e, "call whose arguments are not one value each")
+    end
+    for i, arg in ipairs(exprs) do
+        prepared[arg] = lift(ev, e, args[i])
+    end
+    -- The callee is read after its arguments here, which no checked program
+    -- can tell: it is a declaration the module never reassigns.
+    prepared[node.obj] = lift(ev, e, eval(ev, e.callee))
+    if fn ~= nil then
+        local frame: any = {fn = fn.index, vars = {}}
+        safepoint(ev, "call", false, nil, {frame = frame, vars = {}})
+    end
+    if statement then
+        guest.lower(ev, "statementCall", node, prepared)
+        return pack()
+    end
+
+    return pack(guestTyped(ev, guest.lower(ev, "call", node, prepared, nil), e.type))
+end
+
+local function guestEval(ev: any, e: any): any
+    local kind = e.kind
+    if kind == "var" then
+        return guestBinding(ev, e)
+    elseif kind == "unop" then
+        return guestUnary(ev, e)
+    elseif kind == "binop" then
+        return guestBinary(ev, e, checkedNode(ev, e, "binop"), e.op, e.lhs, e.rhs)
+    elseif kind == "call" or kind == "let" then
+        local results = guestCall(ev, kind == "let" and e.body or e, false)
+        return results.n > 0 and results[1] or K(nil)
+    elseif kind == "index" then
+        return guestIndex(ev, e)
+    elseif kind == "new" then
+        -- The profile lowers a construction from its `newExpr` wrapper.
+        local made = construction.of(checkedNode(ev, e, "call"))
+        if made == nil then
+            return refuse(ev, e, "construction without its checked wrapper")
+        end
+        return guestTyped(ev, guest.lower(ev, "construction", made, nil, nil), e.type)
+    elseif kind == "table" then
+        return guestTyped(ev, guest.lower(ev, "tableConstructor", checkedNode(ev, e, "tableExpr"), nil, nil), e.type)
+    elseif kind == "prim" then
+        local args = evalList(ev, e.args)
+        if not allKnown(args) then
+            return refuse(ev, e, "numeric for over unknown bounds in a guest graph")
+        end
+    end
+
+    return nil
+end
+
 eval = function(ev: any, e: any): any
     local kind = e.kind
+    if ev.tagged and kind ~= "const" and kind ~= "cond" and kind ~= "global" then
+        if kind == "var" and ev.m.vars[e.var].owner ~= nil then
+            return read(ev, varSlot(ev, e.var))
+        elseif kind == "let" and not (e.node ~= nil and e.node.kind == "methodCall" and e.body.kind == "call") then
+            write(ev, e, varSlot(ev, e.var), eval(ev, e.value))
+            return eval(ev, e.body)
+        end
+        local out = guestEval(ev, e)
+        if out ~= nil then
+            return out
+        end
+    end
     if kind == "const" then
         local native = typeKind(e.type)
         if math.type(e.value) == "integer" and (native == "uint64" or native == "voidptr") then
@@ -1289,6 +1619,14 @@ end
 evalList = function(ev: any, exprs: {any}): any
     local out: any = {n = #exprs}
     for i, e in ipairs(exprs) do
+        -- A guest call gives the profile's one result, so a list may not
+        -- end in one whose every result it takes, as `local _, n =
+        -- s:gsub(p, r)` and `return f()` do when the call gives other than
+        -- one.
+        local node = ev.tagged and i == #exprs and not e.single and e.node or nil
+        if node ~= nil and (node.kind == "call" or node.kind == "methodCall") and graph.expandsResults(node) then
+            refuse(ev, e, "call whose every result a list takes")
+        end
         if i == #exprs and (e.kind == "call" and not e.single or e.kind == "prim") then
             local rest = e.kind == "call" and call(ev, e) or prim(ev, e)
             for j = 1, rest.n do
@@ -1636,7 +1974,9 @@ local function loop(ev: any, s: any): nil
     local leading = leadingTest(ev, s)
     if leading ~= nil then
         start = 2
-        builder.position(b, leading.node.line or 0, leading.node.col or 0)
+        -- A test the core form made has its condition's position.
+        local at = leading.node.line and leading.node or leading.node.test
+        builder.position(b, at.line or 0, at.col or 0)
         local test = leading.node.test
         if not leading.stay then
             test = {kind = "unop", op = "not", operand = test, line = test.line, col = test.col}
@@ -1672,6 +2012,14 @@ local function returnFrom(ev: any, s: any): nil
         return
     end
     local results = evalList(ev, s.values)
+    if ev.tagged then
+        local out: {integer} = {}
+        for i = 1, results.n do
+            out[i] = lift(ev, s, results[i])
+        end
+        guest.ret(ev, out)
+        return
+    end
     local transfer = type(results[1]) == "table" and results[1].transfer or nil
     if transfer ~= nil then
         -- A primitive that ends the function: a dispatch, a failure.
@@ -1707,7 +2055,7 @@ decide = function(ev: any, e: any, yes: any, no: any): nil
     then
         decide(ev, e.operand, no, yes)
         return
-    elseif kind == "let" then
+    elseif kind == "let" and not (ev.tagged and e.node ~= nil and e.node.kind == "methodCall") then
         write(ev, e, varSlot(ev, e.var), eval(ev, e.value))
         decide(ev, e.body, yes, no)
         return
@@ -1839,8 +2187,19 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             end
         elseif kind == "set" then
             write(ev, s, varSlot(ev, s.var), eval(ev, s.value))
+        elseif kind == "eval" and ev.tagged then
+            local value = s.value
+            local made = value.kind == "let" and value.node ~= nil and value.node.kind == "methodCall" and value.body
+                or value
+            if made.kind == "call" then
+                ev.guestCall(ev, made, true)
+            else
+                evalList(ev, {value})
+            end
         elseif kind == "eval" then
             evalList(ev, {s.value})
+        elseif kind == "store" and ev.tagged then
+            ev.guestStore(ev, s)
         elseif kind == "if" then
             conditional(ev, s)
         elseif kind == "loop" then
@@ -1962,6 +2321,114 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
     return {graph = g, calls = ev.calls, stats = stats, fallback = everything or nil}
 end
 
+-- Every checked node a core expression came from, mapped to the outermost
+-- expression made from it, which is the one that computes its value.
+local function coreNodes(body: {any}): any
+    local out: any = {}
+    -- A core node is reached once: the core form shares nodes, and the
+    -- checker's annotations it carries hold cycles.
+    local seen: {[any]: boolean} = {}
+    local visit: any
+    visit = function(x: any): nil
+        if type(x) ~= "table" or seen[x] then
+            return
+        end
+        seen[x] = true
+        if x.kind ~= nil and x.node ~= nil and out[x.node] == nil then
+            out[x.node] = x
+        end
+        for key, child in pairs(x) do
+            if type(child) == "table" and not ANNOTATIONS[key] then
+                visit(child)
+            end
+        end
+    end
+    visit(body)
+
+    return out
+end
+
+--- The guest graph of function owner `owner` of the checked program catalog
+--- `p`, evaluated from module `m`'s core form with every parameter unknown:
+--- the graph `functiongraph` makes through the tagged profile, with the
+--- constructs the rules compute folded. `options` names the `profile` and its
+--- `limits`, as `specialize` takes them, and `keepRecords`, which leaves
+--- every record's storage in place. Raises on a construct outside the
+--- guest semantics.
+export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
+    local fn: any = nil
+    for _, f in ipairs(m.functions) do
+        if m.vars[f.var].definition == owner.definition then
+            fn = f
+        end
+    end
+    if fn == nil then
+        error("evaluate: no core function for " .. tostring(owner.name), 0)
+    end
+    options = options or {}
+    local prof = policy.profile(options.profile, options.limits)
+    local ev: any = {m = m, root = fn, options = options, offset = #m.vars, calls = {}, sizes = {}, tagged = true}
+    ev.spend = policy.start(prof)
+    ev.facts = survey(m)
+    ev.state = interpret.instance(m)
+    ev.functions = {}
+    for _, f in ipairs(m.functions) do
+        ev.functions[ev.state.globals[f.var]] = f
+    end
+    ev.varOf = {}
+    for n, v in ipairs(m.vars) do
+        if v.definition ~= nil then
+            ev.varOf[v.definition] = n
+        end
+    end
+    ev.coreOf = coreNodes(fn.body)
+    ev.guestCall, ev.guestStore = guestCall, guestStore
+    local g = guest.start(p, owner)
+    ev.g, ev.result = g, "tagged"
+    ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
+    ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
+    ev.types, ev.prepared = {}, {}
+    ev.frames = {{fn = fn, loops = {}, scope = {}}}
+    local b = builder.new(g, {
+        kindOf = function(_: any): string
+            return "v"
+        end,
+        same = function(x: any, y: any): boolean
+            return numeric.same(x.value, y.value)
+        end,
+        materialize = function(_: any, x: any): integer
+            return materialize(ev, x)
+        end
+    })
+    ev.b = b
+    ev.ctx = guest.context(ev, p, owner, function(node: any): integer
+        return operand(ev, node)
+    end)
+    if fn.line then
+        builder.position(b, fn.line, fn.col or 0)
+    end
+    for i, n in ipairs(fn.params) do
+        write(ev, fn, varSlot(ev, n), guestTyped(ev, i, m.vars[n].type))
+        bindScope(ev, n)
+    end
+    guest.lower(ev, "entryBindings", owner.node)
+    exec(ev, fn.body)
+    if builder.reachable(b) then
+        guest.ret(ev, {})
+    end
+    builder.finish(b)
+    -- The builder's inlined frames, safepoints and region annotations are
+    -- the evaluator's metadata, which a guest graph does not carry.
+    g.safepoints, g.frames = nil, nil
+    for _, block in ipairs(g.blocks) do
+        block.frame, block.term.frame, block.region = nil, nil, nil
+    end
+    graph.verify(g)
+    guest.profile(options.keepRecords).finish(ev.ctx)
+
+    return g
+end
+
 --- The graph of module `m`'s function `name` with the parameters `known` names
 --- (`{[index] = value}`) fixed, the others its graph's parameters in order. `options`
 --- names the module and path residual calls declare, the `profile` ("build", the
@@ -2037,4 +2504,35 @@ export function layout(m: Module, fn: any): any
     end
 
     return {fn = fn.index, name = fn.name, slots = slots, params = params}
+end
+
+--- A lowering profile for `programgraph.compile` that builds each function
+--- owner of module `m`'s core form through the evaluator and every other
+--- owner as the tagged profile does; `options.keepRecords` leaves out the
+--- allocation-elimination passes. `evaluated[owner.id]` records true for
+--- each owner the evaluator built, or why it refused one, which then falls
+--- back to the tagged profile so a program still compiles whole.
+export function programProfile(m: Module, options: any?, evaluated: any?): any
+    local base = guest.profile(options and options.keepRecords)
+    local out: any = setmetatable({}, {__index = base})
+    local record = evaluated or {}
+    out.ownerGraph = function(p: any, owner: any): any
+        if owner.kind ~= "function" or owner.scope.name ~= (options and options.module) then
+            return nil
+        end
+        local ok, g = pcall(ownerGraph, m, p, owner, options)
+        if ok then
+            record[owner.id] = true
+            return g
+        end
+        record[owner.id] = tostring(g)
+
+        return nil
+    end
+    out.forOwner = function(p: any, owner: any): any
+        local chosen = base.forOwner and base.forOwner(p, owner) or base
+        return chosen == base and out or chosen
+    end
+
+    return out
 end

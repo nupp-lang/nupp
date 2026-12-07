@@ -597,6 +597,28 @@ local function memberIsA(have: Type, want: Type, haveOwner: Type?, wantOwner: Ty
     return (isA(have, want))
 end
 
+local function metamethodsFit(source: Type, target: T.Nominal): (boolean, string?)
+    local methods = target.metamethods or {}
+    for name, want in pairs(methods) do
+        local have = source.tag == "nominal" and source.metamethods and source.metamethods[name] or nil
+        local matches = false
+        if have then
+            if methods.__contains then
+                matches = memberIsA(have, want, source, target)
+            else
+                matches = isA(have, want)
+            end
+        end
+        if not matches then
+            return false, (
+                "%s is not a %s (metamethod %q does not match)"
+            ):format(T.tostring(source), T.tostring(target), name)
+        end
+    end
+
+    return true
+end
+
 --- Whether positions read as `elems` may be read as `b`, a tuple or an array: the
 --- covariant reading a literal or a const view is entitled to.
 local function tupleReadsAs(elems: {Type}, b: Type): boolean, string?
@@ -1404,6 +1426,12 @@ local function check(a: Type, b: Type): boolean, string?
             end
             return true
         end
+        if b.metamethods and b.metamethods.__contains then
+            local metaOk, metaWhy = metamethodsFit(a, b)
+            if not metaOk then
+                return false, metaWhy
+            end
+        end
         if next(a.byname or {}) or next(a.writeByname or {}) or a.indexReadValue or a.indexWriteValue then
             local ok, why = propertiesFit(a, b)
             if not ok then
@@ -1570,20 +1598,7 @@ local function check(a: Type, b: Type): boolean, string?
             if not writeOk then
                 return false, ("%s is not a %s (write indexer does not match)"):format(T.tostring(a), T.tostring(b))
             end
-            for name, want in pairs(b.metamethods or {}) do
-                local have = atag == "nominal" and a.metamethods and a.metamethods[name] or nil
-                if not have then
-                    return false, (
-                        "%s is not a %s (metamethod %q does not match)"
-                    ):format(T.tostring(a), T.tostring(b), name)
-                end
-                if not isA(have, want) then
-                    return false, (
-                        "%s is not a %s (metamethod %q does not match)"
-                    ):format(T.tostring(a), T.tostring(b), name)
-                end
-            end
-            return true
+            return metamethodsFit(a, b)
         end
     end
 
@@ -1744,6 +1759,16 @@ local function check(a: Type, b: Type): boolean, string?
             return fail(a, b)
         end
         return true
+    end
+
+    if atag == "nominal" and btag == "map" then
+        local origin = a.origin or a
+        if origin.tag == "nominal"
+            and origin.runtimePath == "table.Set"
+            and (origin.declarationKey or ""):match("^nupp:lua%.d%.nupp%z")
+        then
+            return isA(T.indexer(a.indexReadKey, a.indexReadValue, a.indexWriteKey, a.indexWriteValue), b)
+        end
     end
 
     if atag == "map" and btag == "map" then

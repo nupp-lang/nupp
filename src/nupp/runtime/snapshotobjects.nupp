@@ -1,0 +1,5 @@
+@!internal
+module nupp.runtime.snapshotobjects
+
+-- Negate these numbers for snapshot shell IDs. Closure targets are nonnegative.
+export const SET: uint64 = 2ULL

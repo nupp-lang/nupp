@@ -91,6 +91,11 @@ local function typeFields(owner: any, spec: any): nil
 end
 
 export function create(owner: any, spec: any): any
+    if spec.setProtocol ~= nil then
+        local operator = require("nupp.runtime.setoperators").operate
+        rawset(owner, "\0setop", operator)
+        rawset(owner, "\0setkind", spec.setProtocol)
+    end
     if spec.snapshotName ~= nil then
         local shapes = require("nupp.runtime.provider.corereflection").snapshotShapes()
         shapes[owner] = {name = spec.snapshotName, slots = spec.snapshotSlots, key = spec.snapshotKey}

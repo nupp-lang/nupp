@@ -60,8 +60,9 @@ const OPCODE: {
     ret: integer,
     newClosure: integer,
     getUpval: integer,
+    frameGet: integer,
     unknown: integer
-} = {k = 0, move = 1, jmp = 9, callK = 50, ret = 56, newClosure = 100, getUpval = 104, unknown = 200}
+} = {k = 0, move = 1, jmp = 9, callK = 50, ret = 56, newClosure = 100, getUpval = 104, frameGet = 247, unknown = 200}
 const FUNCTION_KIND = 1
 -- More copies than the service ledger has mappings for (256), so many
 -- more functions than the catalog's first room holds.
@@ -250,6 +251,17 @@ check(
 -- A function nested in itself, and a call count past the call sites.
 check(20, refused(put(chunk, recordAt(inner, RECORD.parent), bytes(inner + 1, WORD))))
 check(21, refused(put(chunk, recordAt(entry, RECORD.calls), bytes(field(entry, RECORD.calls) + 1, WORD))))
+
+-- The frame array is bounded independently of the surrounding value slots.
+local frame, _, frameAt = find(OPCODE.frameGet)
+assert(early.pick(1.0) == "left" and early.pick("1") == nil and early.pick(3) == nil)
+if frame ~= nil then
+    local first = chunk:byte(frameAt + 4)
+    assert(refused(put(chunk, frameAt + 2, bytes(first, 1))))
+    assert(refused(put(chunk, frameAt + 3, bytes(255, 1))))
+    assert(refused(put(chunk, frameAt + 4, bytes(17, 1))))
+    assert(refused(put(chunk, frameAt + 5, bytes(2, 1))))
+end
 
 -- Each byte inverted in turn: an altered chunk loads, raises as its entry
 -- starts, or is refused, and the program runs on past every one.

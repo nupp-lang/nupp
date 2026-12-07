@@ -1,0 +1,55 @@
+module nupp.compiler.vm.coretarget
+
+-- A paired self-build emits both sides through the same compiler. If no
+-- paired target is selected, the attached runtime's facts describe the
+-- handlers the installed compiler can use. Older facts have no dispatch.
+local paired = os.getenv("NUPP_CORE_SELF_BUILD_TARGET") == "1"
+local explicit = os.getenv("NUPP_CORE_RUNTIME_FACTS")
+local resolved = false
+local facts: string? = nil
+local dispatch: {string}? = nil
+
+local function resolve(): nil
+    if resolved then
+        return
+    end
+    resolved = true
+    local runtime = os.getenv("NUPP_CORE_RUNTIME")
+    if explicit == nil and runtime == nil then
+        return
+    end
+    local fs = require("nupp.compiler.fs")
+    local path = explicit or fs.join(fs.dirname(runtime as string), "catalog-facts")
+    local bytes = fs.readFile(path)
+    if bytes == nil then
+        return
+    end
+    local codec = require("nupp.compiler.project.nativeplaincodec")
+    local ok, held = pcall(codec.decode, bytes)
+    if ok and type(held) == "table" and type(held.dispatch) == "table" then
+        facts, dispatch = bytes, held.dispatch
+    end
+end
+
+export function supports(name: string, opcode: integer): boolean
+    if paired then
+        return true
+    end
+    resolve()
+
+    return dispatch ~= nil and dispatch[opcode + 1] == name
+end
+
+-- The immutable package identity already includes installed runtime facts.
+-- An explicitly selected target may differ from the running package.
+export function cacheInput(digest: function(string): string): string
+    if paired then
+        return "paired"
+    end
+    if explicit ~= nil then
+        resolve()
+        return facts and digest(facts) or "no-dispatch"
+    end
+
+    return "installed"
+end

@@ -127,6 +127,14 @@ export function allocatorWeakClear(
     mode: uint64,
     out: voidptr
 ): nil
-    local kept = weakentries.weakClearViews(array, length, buckets, capacity, mode, native.offset(out, 8))
+    local kept = weakentries.weakClearViews(
+        array,
+        length,
+        buckets,
+        capacity,
+        mode,
+        native.offset(out, 8),
+        native.pointer(0ULL)
+    )
     native.store64(out, 0, kept)
 end

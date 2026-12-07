@@ -80,16 +80,6 @@ local rules = {
     {"^scripts/docs%-serve%.mjs$", {"docs"}},
     {"^scripts/rust%-dependency%-notices", {"docs", "packaging"}},
 
-    -- The partial evaluator is not reachable from the compiler's entry point
-    -- yet: nothing the compiler, its tools or the runtime run requires it, so
-    -- a change to it or its suites can affect only those suites. `pe` is held
-    -- to that by tests/tools/repository/pewiringtest.lua, which fails once a
-    -- module outside it requires it; remove these two rules and the `except`s
-    -- below that name them when it does, and the evaluator is a compiler
-    -- change like any other.
-    {"^src/nupp/compiler/pe/", {"pe"}},
-    {"^tests/compiler/pe/", {"pe"}},
-
     {"^src/nupp/compiler/aot/", {"compiler", "aot", "browser"}},
     {"^src/nupp/tools/build/project%.nupp$", {"compiler"}},
     {"^src/nupp/compiler/check/aot%.nupp$", {"compiler", "aot"}},
@@ -105,7 +95,7 @@ local rules = {
     -- its suite and its fixpoint, so they select what compiler source does.
     {"^src/nupp/tools/", {"compiler"}},
     {"^scripts/module%-exports%.lua$", {"compiler"}},
-    {"^src/nupp/compiler/", {"compiler"}, except = {"^src/nupp/compiler/pe/"}},
+    {"^src/nupp/compiler/", {"compiler"}},
     {"^src/simd%.nupp$", {"library", "aot", "browser", "simd"}},
     {"^src/simd/", {"library", "aot", "browser", "simd"}},
     -- The generated conformance programs allocate and view their lanes through
@@ -122,7 +112,7 @@ local rules = {
     {"^src/serde/valuebuilder%.nupp$", {"library"}},
     {"^src/debug/log%.nupp$", {"library"}},
     {"^src/warn%.nupp$", {"library"}},
-    {"^src/io/", {"library", "native"}},
+    {"^src/io/", {"library", "native", "macos-platform"}},
     {"^src/assert%.nupp$", {"library"}},
     {"^src/io/cli%.nupp$", {"library", "cli"}},
     {"^src/types/", {"compiler", "library"}},
@@ -154,8 +144,8 @@ local rules = {
     },
     -- The native core's build tooling: it builds the guest programs and
     -- runtime units the core runs, so it reaches what core runtime code does.
-    {"^src/nupp/core/", {"native"}},
-    {"^src/nupp/io/", {"library", "native"}},
+    {"^src/nupp/core/", {"native", "macos-platform"}},
+    {"^src/nupp/io/", {"library", "native", "macos-platform"}},
     -- What the native core runs and how its programs are lowered and selected:
     -- the core's guests and units run against their inventoried baseline
     -- (tests/core/guests/acceptance.nupp) when any of it changes.
@@ -175,11 +165,21 @@ local rules = {
     {"^src/math/random%.nupp$", {"library", "browser"}},
     {"^src/math/internal/random%.nupp$", {"library", "browser"}},
     {"^src/package/nupp/", {"compiler", "library", "browser", "native"}},
-    {"^src/nupp/", {"library"}, except = {"^src/nupp/compiler/pe/"}},
+    {"^src/nupp/", {"library"}},
 
-    {"^native/", {"native"}, except = {"^native/proofs/"}},
+    -- The core's portable lowering has a Linux guest smoke test. C bridges,
+    -- host providers and the runtime build can still change Mac execution.
+    {"^src/nupp/runtime/", {"macos-platform"}, except = {"^src/nupp/runtime/core/"}},
+    {"^src/nupp/runtime/core/foreignabi%.nupp$", {"macos-platform"}},
+    {"^src/nupp/compiler/targetlayout%.nupp$", {"macos-platform"}},
+    {"^src/nupp/compiler/targetprofile%.nupp$", {"macos-platform"}},
+    {"^src/nupp/compiler/vm/nativeos%.nupp$", {"macos-platform"}},
+    {"^src/nupp/compiler/vm/nativeframecontract%.nupp$", {"macos-platform"}},
+    {"^src/nupp/compiler/vm/nativeservice%.nupp$", {"macos-platform"}},
+    {"^native/", {"native", "macos-platform"}, except = {"^native/proofs/"}},
     {"^runtime/wasm/", {"browser"}},
     {"^runtime/", {"native"}},
+    {"^runtime/", {"macos-platform"}, except = {"^runtime/wasm/"}},
     {"^NOTICE%.md$", {"native"}},
     {"^notices/", {"native"}},
 
@@ -209,8 +209,7 @@ local rules = {
             ["tests/tools/toolchain/wgpunativepintest.py"] = true,
             ["tests/fixtures/wgpu/abi.c"] = true,
             ["tests/fixtures/naga-panic.spv"] = true
-        },
-        except = {"^tests/compiler/pe/"}
+        }
     },
 
     -- What a clean machine's setup, build and packaging run through, and what
@@ -270,6 +269,7 @@ classifier.jobs = {
     "fast-checks",
     "linux-integration",
     "macos-integration",
+    "macos-smoke",
     "windows-integration",
     "gpu-linux",
     "gpu-windows",
@@ -334,7 +334,7 @@ function classifier.classify(paths)
         for _, name in ipairs(classifier.jobs) do
             -- Proofs require a matching C path even on an otherwise full run,
             -- and the no-Rust lane a bootstrap path or no diff at all.
-            if name ~= "proofs" and name ~= "no-rust" then
+            if name ~= "proofs" and name ~= "no-rust" and name ~= "macos-smoke" then
                 select(jobs, name, why, reasons)
             end
         end
@@ -390,8 +390,7 @@ function classifier.classify(paths)
         or surfaces.editors
         or surfaces.measurement
         or surfaces.evals
-    local source = broadSource or surfaces.pe
-    if source then
+    if broadSource then
         select(jobs, "fast-checks", "source changed", reasons)
         select(jobs, "linux-integration", "source changed", reasons)
     end
@@ -419,16 +418,11 @@ function classifier.classify(paths)
         select(jobs, "gpu-windows", why, reasons)
     end
 
-    -- The partial evaluator alone reaches only its own suites, which the Linux
-    -- matrix composer runs as a single leg (`--group=partial-evaluation`) when
-    -- this is set. Any other source surface keeps the change's full lanes.
-    local peOnly = surfaces.pe == true and not broadSource and not surfaces.everything and not surfaces.unclassified
-
-    return {surfaces = surfaces, jobs = jobs, reasons = reasons, proofs = proofs, peOnly = peOnly}
+    return {surfaces = surfaces, jobs = jobs, reasons = reasons, proofs = proofs}
 end
 
 -- The jobs that provision a macOS or Windows runner.
-classifier.nonLinuxJobs = {"macos-integration", "windows-integration", "gpu-windows", "no-rust"}
+classifier.nonLinuxJobs = {"macos-integration", "macos-smoke", "windows-integration", "gpu-windows", "no-rust"}
 
 --- Drop the macOS and Windows jobs from a selection, in place.
 ---
@@ -446,16 +440,29 @@ function classifier.linuxOnly(selection)
     return selection
 end
 
---- A push leaves macOS out unless asked: five macOS runners serve every branch
---- of the organization, and a dozen task branches each queuing the macOS legs
---- held the trunk's own behind them. A change is tested on a Mac before it is
---- pushed (AGENTS.md); the nightly run and an explicit request still run it.
+--- Nightly and requested full runs keep the macOS suite and cold bootstrap.
+--- A merge candidate can run a native smoke test on the compiler build runner.
 function classifier.withoutMacos(selection)
-    for _, name in ipairs({"macos-integration", "no-rust"}) do
+    for _, name in ipairs({"macos-integration", "macos-smoke", "no-rust"}) do
         if selection.jobs[name] then
             selection.jobs[name] = nil
-            selection.reasons[name] = "a push runs macOS only when asked ([ci macos]); nightly runs it"
+            selection.reasons[name] = "the full macOS suite and cold bootstrap run nightly and on request"
         end
+    end
+
+    return selection
+end
+
+function classifier.withMacosSmoke(selection, undiffed)
+    classifier.withoutMacos(selection)
+    local surfaces = selection.surfaces
+    if undiffed or surfaces.unclassified or surfaces["macos-platform"] or surfaces.bootstrap or surfaces.packaging then
+        select(
+            selection.jobs,
+            "macos-smoke",
+            "the native runtime, toolchain or packaging could change",
+            selection.reasons
+        )
     end
 
     return selection
@@ -514,11 +521,14 @@ if invokedDirectly then
     end
 
     local selection = classifier.classify(paths)
+    local macos = os.getenv("NUPP_CI_MACOS_MODE")
+    if macos == "smoke" then
+        classifier.withMacosSmoke(selection, #paths == 0)
+    elseif macos == "off" then
+        classifier.withoutMacos(selection)
+    end
     if os.getenv("NUPP_CI_LINUX_ONLY") == "true" then
         classifier.linuxOnly(selection)
-    end
-    if os.getenv("NUPP_CI_NO_MACOS") == "true" then
-        classifier.withoutMacos(selection)
     end
     if os.getenv("NUPP_CI_NO_FIXPOINT") == "true" then
         classifier.withoutFixpoint(selection)
@@ -528,9 +538,6 @@ if invokedDirectly then
         local chosen = selection.jobs[name] and "true" or "false"
         io.stderr:write(("%-20s %-5s %s\n"):format(name, chosen, selection.reasons[name] or ""))
     end
-    if selection.peOnly then
-        io.stderr:write("only the partial evaluator changed: Linux runs --group=partial-evaluation\n")
-    end
     local output = os.getenv("GITHUB_OUTPUT")
     if output then
         local handle = assert(io.open(output, "a"))
@@ -538,7 +545,6 @@ if invokedDirectly then
             handle:write(("%s=%s\n"):format(name, selection.jobs[name] and "true" or "false"))
         end
         handle:write("proof-names=", table.concat(selection.proofs, " "), "\n")
-        handle:write("pe-only=", selection.peOnly and "true" or "false", "\n")
         handle:write("selection=", classifier.encode(selection), "\n")
         handle:close()
     end

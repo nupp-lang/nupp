@@ -36,6 +36,8 @@ still holds close when its worker ends (`closeinstance`).
 module nupp.runtime.provider.corechannels
 
 local valuecodec = require("nupp.workers.internal.valuecodec")
+local hostcalls = require("nupp.runtime.hostcalls")
+local snapshotobjects = require("nupp.runtime.snapshotobjects")
 local contract = require("nupp.workers.internal.channeltypes")
 local wakes = require("nupp.runtime.provider.corewakes")
 local scheduler = require("nupp.runtime.scheduler")
@@ -255,6 +257,12 @@ end
 local function attachments(moving: boolean): valuecodec.Attachments
     return {
         kind = kind,
+        isSet = function(value: any): boolean
+            return hostcalls.snapshotinspectstorage(value) == true
+        end,
+        newSet = function(capacity: integer): table
+            return hostcalls.snapshotnewobject(-(snapshotobjects.SET as integer), capacity) as table
+        end,
         refusal = function(value: any, attached: string, path: string): string?
             if attached == "array" then
                 return arrayRefusal(value, path)

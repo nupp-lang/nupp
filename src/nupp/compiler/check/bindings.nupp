@@ -22,6 +22,7 @@ local narrowing = require("nupp.compiler.types.narrowing")
 local cst = require("nupp.compiler.syntax.cst")
 local mutation = require("nupp.compiler.check.mutation")
 local indexedViews = require("nupp.compiler.types.indexedviews")
+local settypes = require("nupp.compiler.types.settypes")
 local state = require("nupp.compiler.check.state")
 
 local isA = relations.isA
@@ -1559,7 +1560,11 @@ export function install(c: state.Checker): state.StatHandlers
             end
         end
         local op = opTok.kind:sub(1, -2) -- drop the '='
-        if op == "&" or op == "|" or op == "~" or op == "<<" or op == ">>" or op == "~>>" then
+        local globals = c.env and c.env.globalTypes
+        local contract = globals and globals.Set
+        local setOperation = settypes.metamethod(op) ~= nil
+            and (settypes.element(targetT, contract) ~= nil or settypes.element(valueT, contract) ~= nil)
+        if not setOperation and (op == "&" or op == "|" or op == "~" or op == "<<" or op == ">>" or op == "~>>") then
             require("nupp.compiler.capabilities").demand(c, "bitops", opTok)
         end
         local operandsFit = true
@@ -1585,7 +1590,7 @@ export function install(c: state.Checker): state.StatHandlers
 
             concatenable(targetT, assignTarget)
             concatenable(valueT, value)
-        else
+        elseif not setOperation then
             local targetFits = c.numericOperand(targetT, assignTarget, op)
             local valueFits = c.numericOperand(valueT, value, op)
             operandsFit = targetFits and valueFits
@@ -1607,6 +1612,7 @@ export function install(c: state.Checker): state.StatHandlers
             dynamic.compoundOperation = operation
             dynamic.fixedArithmetic = operation.fixedArithmetic
             dynamic.wideArithmetic = operation.wideArithmetic
+            dynamic.effectUnknownOperation = operation.effectUnknownOperation
             c.fixedWidth.copy(stat, operation)
         end
         if targetTok then

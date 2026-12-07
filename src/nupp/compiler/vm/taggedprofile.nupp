@@ -11,6 +11,7 @@ local indexedaccess = require("nupp.compiler.vm.indexedaccess")
 local taggedvalues = require("nupp.compiler.vm.taggedvalues")
 local taggedcalls = require("nupp.compiler.vm.taggedcalls")
 local taggedstatements = require("nupp.compiler.vm.taggedstatements")
+local taggedsets = require("nupp.compiler.vm.taggedsets")
 local scalartypeof = require("nupp.compiler.vm.scalartypeof")
 local ownedclosures = require("nupp.compiler.vm.ownedclosures")
 local construction = require("nupp.compiler.vm.construction")
@@ -2707,6 +2708,8 @@ export function forVersion(version: integer, eliminateRecords: boolean?): any
                 local value = ctx.emit(node, "LibCall", {corelibrary.id("SELECT"), pack, ctx.readHeld(held)}, "tagged")
                 ctx.release(held)
                 return value as integer
+            elseif library == "table.createset" then
+                return taggedsets.create(ctx, node, arguments)
             elseif library == "table.pack" then
                 -- table.pack(...): a fresh table of its values, their count
                 -- as `n`, which is a named vararg's own table (PACK_NAMED).

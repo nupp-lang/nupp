@@ -16,6 +16,7 @@ local nativeonly = require("nupp.compiler.check.nativeonly")
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 local generics = require("nupp.compiler.types.generics")
+local settypes = require("nupp.compiler.types.settypes")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local operators = require("nupp.compiler.check.operators")
@@ -158,6 +159,8 @@ local type Type = T.Type
 
 --- A node of the tree being checked.
 local type Node = cst.Node
+
+local setOverrides = {"__bor", "__band", "__sub", "__bxor"}
 
 --- Rebinding inherited members can intern types and packs. Their identities must
 --- not depend on the hash iteration order of the member map.
@@ -1954,6 +1957,16 @@ export function install(
             stat.resolvedType = n
             n.deriveDeclaration = stat
             n.moduleName = c.result.moduleName
+            if c.filename == "nupp:lua.d.nupp" and n.name == "Set" and n.declKind == "interface" then
+                -- The pinned checker also reads the prelude. Install the new
+                -- contracts here until that checker recognizes their names.
+                local element = assert(n.typeParams and n.typeParams[1])
+                local item = T.pack({element, T.literal(true, T.boolean)})
+                local results = T.packUnion({item, T.pack({T.nil_})})
+                local step = T.funcWith(T.func({T.any, T.any}, {}) as T.Func, {retPack = results})
+                n.metamethods.__contains = T.func({selfBinder, element}, {T.boolean})
+                n.metamethods.__pairs = T.func({selfBinder}, {step, T.any, T.any})
+            end
             if n.declKind == "interface" and stat.sealedTok then
                 n.sealedModule = n.moduleName or c.filename
             end
@@ -2602,7 +2615,21 @@ export function install(
                     elseif localMetamethods[e.name.text] then
                         c.diag("NUPP2118", e.name, ("duplicate metamethod contract %q"):format(e.name.text))
                     else
-                        localMetamethods[e.name.text] = true
+                        localMetamethods[e.name.text] = e.name
+                        local inherited = n.metamethods[e.name.text]
+                        local set = c.env and c.env.globalTypes and c.env.globalTypes.Set
+                        if inherited
+                            and set
+                            and set.tag == "nominal"
+                            and inheritsDeclaration(n, set)
+                            and not relations.memberIsA(mt, inherited, n, n)
+                        then
+                            c.diag(
+                                "NUPP2118",
+                                e.name,
+                                ("metamethod %s does not satisfy its inherited contract"):format(e.name.text)
+                            )
+                        end
                         n.metamethods[e.name.text] = mt
                         c.markToken(e.name, c.definition(e.name, "method"), mt, "method")
                     end
@@ -3021,6 +3048,37 @@ export function install(
                 -- permanent.
                 generics.completeDeclaration(n)
                 relations.invalidate()
+                local globals = c.env and c.env.globalTypes
+                local setSelf: Type? = nil
+                if n.metamethods.__contains then
+                    local self = generics.ownInstance(n)
+                    if settypes.element(self, globals and globals.Set) ~= nil then
+                        setSelf = self
+                    end
+                end
+                if setSelf ~= nil and stat.declKind == "record" then
+                    (stat as any).setProtocol = n.declarationKey
+                    for _, name in ipairs(setOverrides) do
+                        local method = c.metamethodOf(setSelf, name)
+                        if method and method.tag == "func" then
+                            local result = method.rets[1]
+                            if result == nil or settypes.origin(result) ~= n or not isA(result, setSelf) then
+                                c.diag(
+                                    "NUPP2118",
+                                    stat.name,
+                                    ("Set override %s must return its own record type"):format(name)
+                                )
+                            end
+                        end
+                    end
+                elseif setSelf == nil then
+                    for _, name in ipairs(setOverrides) do
+                        local token = localMetamethods[name]
+                        if name ~= "__sub" and token ~= nil then
+                            c.diag("NUPP2118", token, ("metamethod %s requires a Set implementation"):format(name))
+                        end
+                    end
+                end
                 c.popScope()
             end
 

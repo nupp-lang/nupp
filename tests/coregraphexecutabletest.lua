@@ -6,6 +6,9 @@ local program = require("nupp.compiler.vm.programgraph")
 local tagged = require("nupp.compiler.vm.taggedprofile")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local bytecode = require("nupp.compiler.vm.corebytecode")
+local contracts = require("nupp.compiler.vm.coregraphcontracts")
+local framearrays = require("nupp.compiler.vm.framearrays")
+local target = require("nupp.compiler.vm.coretarget")
 local library = require("nupp.compiler.vm.corelibrary")
 local copies = require("nupp.compiler.vm.graphcopies")
 local graph = require("nupp.compiler.vm.graph")
@@ -72,6 +75,76 @@ local function emittedRecords(input)
     end
 
     return allocations, output.code
+end
+
+function M.reservesFrameArraySlotsForAProvenDynamicRead()
+    local input = checked(
+        [[
+local function compute(key: any): any
+    local left, right = 17, 31
+    local items: {any} = {left, right}
+    return items[key]
+end
+return compute(1)
+]],
+        tagged.forVersion(8, true)
+    )
+    local owner = program.select(input.catalog, "core_executable", "compute")
+    local normalized = contracts.normalize(input, 8)
+    local g = normalized.graphs[owner.id + 1]
+    local block = g.blocks[1]
+    local proof = nil
+    for at, op in ipairs(block.op) do
+        if op == "NewTable" then
+            proof = framearrays.prove(g, block, at, false)
+        end
+    end
+    assert(proof)
+    test.eq(proof.size, 2)
+
+    local output = executable.fromChecked(input, 8).functions[owner.id + 1]
+    local read, allocation = nil, false
+    for _, instruction in ipairs(output.instructions) do
+        if instruction[1] == "FrameGet" then
+            read = instruction
+        elseif instruction[1] == "NewTable" then
+            allocation = true
+        end
+    end
+    if framearrays.enabled and target.supports("FrameGet", bytecode.coreOnly().FrameGet) then
+        assert(read and not allocation)
+        test.eq(read[5], 2)
+        test.eq(read[6], 1)
+        assert(read[4] + read[5] <= output.copyScratch)
+        assert(read[4] + read[5] <= output.valueCount - 4)
+    else
+        assert(allocation and not read)
+    end
+end
+
+function M.keepsAnArrayThatMayEscapeOnTheHeap()
+    local input = checked(
+        [[
+local function compute(key: any, observe: function({any}): nil): any
+    local left, right = 17, 31
+    local items: {any} = {left, right}
+    observe(items)
+    return items[key]
+end
+return compute(1, function(_: {any}): nil end)
+]],
+        tagged.forVersion(8, true)
+    )
+    local owner = program.select(input.catalog, "core_executable", "compute")
+    local output = executable.fromChecked(input, 8).functions[owner.id + 1]
+    local allocations = 0
+    for _, instruction in ipairs(output.instructions) do
+        assert(instruction[1] ~= "FrameGet")
+        if instruction[1] == "NewTable" then
+            allocations = allocations + 1
+        end
+    end
+    test.eq(allocations, 1)
 end
 
 function M.localRecordScalarsRemoveStorageAndCaptureEachReadAtItsUse()

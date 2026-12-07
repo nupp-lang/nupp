@@ -15,13 +15,13 @@ local record hostcalls
     snapshotguard: function(target: any, active: boolean): nil
 
     -- The metatable attached to a table the snapshot codec is visiting.
-    snapshotmetatable: function(object: any): any
+    snapshotmetatable: function(borrows object: any): any
 
     -- The digest and closure identities of the packaged program.
     snapshotcode: function(unused: nil): string
     snapshotchunk: function(cursor: integer?): string?
     snapshotfunctionid: function(value: any): integer?
-    snapshotnewobject: function(id: integer, captures: integer): any
+    snapshotnewobject: function(id: integer, size: integer): any
     snapshotcapture: function(value: any, slot: integer): any
     snapshotfill: function(value: any, captures: {any}): nil
     snapshotthreadstate: function(value: thread): any
@@ -29,7 +29,8 @@ local record hostcalls
     snapshotrestorethread: function(value: any): thread
     snapshotfillthread: function(value: thread, state: any): nil
     snapshotstepthread: function(value: thread, instructions: integer): {[integer]: any}
-    snapshotinspectstorage: function(value: any): {any}?
+    -- A counted table has the true marker and no numeric storage descriptor.
+    snapshotinspectstorage: function(value: any): ({any} | true | nil)
     snapshotnewstorage: function(kind: integer, bytes: string): any
     snapshotnewview: function(owner: any, kind: integer, offset: integer, count: integer): any
 

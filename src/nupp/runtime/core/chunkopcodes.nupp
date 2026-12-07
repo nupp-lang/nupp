@@ -7,6 +7,7 @@ module nupp.runtime.core.chunkopcodes
 -- register, then what its wider operands are, whether execution may
 -- continue at the next instruction, and that the core runs it at all.
 export const REGISTERS: uint64 = 255ULL
+export const FRAME_ARRAY_LIMIT: uint64 = 16ULL
 export const FUNCTION_OPERAND: uint64 = 256ULL
 export const CONSTANT_OPERAND: uint64 = 512ULL
 export const MODULE_OPERAND: uint64 = 1024ULL
@@ -40,6 +41,7 @@ export const NEW_CELL: uint64 = 101ULL
 export const GET_CELL: uint64 = 102ULL
 export const SET_CELL: uint64 = 103ULL
 export const GET_UPVAL: uint64 = 104ULL
+export const FRAME_GET: uint64 = 247ULL
 export const DESTROY: uint64 = 248ULL
 export const XP_HANDLE: uint64 = 249ULL
 export const MATH_FLOOR: uint64 = 250ULL
@@ -103,6 +105,8 @@ export function shape(op: uint64): uint64
         return 0x3006ULL
     elseif op == GET_UPVAL then
         return 0x3002ULL
+    elseif op == FRAME_GET then
+        return 0x300EULL
     elseif op == DESTROY then
         return 0x3006ULL
     elseif op == XP_HANDLE then

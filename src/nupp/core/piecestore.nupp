@@ -32,6 +32,7 @@ local fs = require("nupp.compiler.fs")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 local checkinputs = require("nupp.compiler.project.checkinputs")
 local corepiece = require("nupp.compiler.vm.corepiece")
+local coretarget = require("nupp.compiler.vm.coretarget")
 local imagemodules = require("nupp.compiler.imagemodules")
 local producermodules = require("nupp.core.producermodules")
 local persisted, persist = pcall(require, "nupp.vm.persist")
@@ -87,7 +88,18 @@ local function producerOf(root: string): string?
         local core = fingerprint.coreCompilerIdentity()
         disabled = core == nil
         if core ~= nil then
-            producer = contentDigest(FORMAT .. "\0" .. corepiece.FORMAT .. "\0" .. (core as string))
+            producer = contentDigest(
+                table.concat(
+                    {
+                        FORMAT,
+                        corepiece.FORMAT,
+                        core as string,
+                        coretarget.cacheInput(contentDigest),
+                        os.getenv("NUPP_FRAME_ARRAYS") == "0" and "heap" or "auto"
+                    },
+                    "\0"
+                )
+            )
         end
         return producer
     end

@@ -5,6 +5,7 @@ const program = require("nupp.runtime.vm.program")
 const slots = require("nupp.runtime.vm.slots")
 const values = require("nupp.runtime.vm.values")
 const frames = require("nupp.runtime.core.frames")
+const framearrays = require("nupp.runtime.core.framearrayaccess")
 const access = require("nupp.runtime.core.frameaccess")
 const ops = require("nupp.runtime.core.guestops")
 const context = require("nupp.runtime.core.context")
@@ -27,6 +28,7 @@ const loader = require("nupp.runtime.core.guestloader")
 const texts = require("nupp.runtime.core.guesttexts")
 const librarycalls = require("nupp.runtime.core.librarycalls")
 const bitlibrary = require("nupp.runtime.core.bitlibrary")
+const tablelibrary = require("nupp.runtime.core.tablelibrary")
 const storagelibrary = require("nupp.runtime.core.storagelibrary")
 const loadlibrary = require("nupp.runtime.core.loadlibrary")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
@@ -42,6 +44,8 @@ const uncaught = require("nupp.runtime.core.guestuncaught")
 const landing = require("nupp.runtime.core.guestlanding")
 const finalizers = require("nupp.runtime.core.guestfinalizers")
 const guestgc = require("nupp.runtime.core.guestgc")
+const setoperations = require("nupp.runtime.setoperations")
+const guestsetops = require("nupp.runtime.core.guestsetops")
 
 -- The closed checked producer binds these program/slot reads to corebytecode's
 -- canonical opcode recipes and its retained complete graph-derived byte stream.
@@ -270,13 +274,40 @@ export function Sub(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, 
     -- Arithmetic on a non-number calls a table operand's metamethod, or is a
     -- guest error, as Lua raises one.
     if result == values.TRUE then
-        local callee = guestmeta.binaryMeta(ctx, guestmeta.META_SUB, left, right)
+        local route = guestsetops.route(ctx, setoperations.DIFFERENCE, left, right)
+        if route == values.TRUE then
+            slots.writeValue(frame, regs, dst, guestsetops.operate(ctx, setoperations.DIFFERENCE, left, right))
+            return native.dispatch(
+                native.offset(pc, native.index(ops.INSTRUCTION_BYTES)),
+                regs,
+                ints,
+                floats,
+                ctx,
+                frame
+            )
+        end
+        local callee = route
+        if callee == values.NIL then
+            callee = guestmeta.binaryMeta(ctx, guestmeta.META_SUB, left, right)
+        end
         if callee ~= 0ULL then
+            if count < 5ULL then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
             local top = native.index(count - 4ULL)
+            local nargs: uint64 = 2ULL
             slots.writeValue(frame, regs, top, callee)
-            slots.writeValue(frame, regs, top + 1, left)
-            slots.writeValue(frame, regs, top + 2, right)
-            if ops.metaCall(ctx, frame, pc, 2ULL, native.word(dst), 0ULL) ~= 1ULL then
+            if route ~= values.NIL then
+                slots.writeValue(frame, regs, top + 1, values.TAG_INTEGER | setoperations.DIFFERENCE)
+                slots.writeValue(frame, regs, top + 2, left)
+                slots.writeValue(frame, regs, top + 3, right)
+                nargs = 3ULL
+            else
+                slots.writeValue(frame, regs, top + 1, left)
+                slots.writeValue(frame, regs, top + 2, right)
+            end
+            if ops.metaCall(ctx, frame, pc, nargs, native.word(dst), 0ULL) ~= 1ULL then
                 return native.fail()
             end
             local s = native.pointer(ops.state(ctx))
@@ -431,13 +462,40 @@ export function Lt(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, c
     end
     if result > 1ULL then
         -- A table operand's __lt decides, as a boolean.
-        local callee = guestmeta.binaryMeta(ctx, guestmeta.META_LT, left, right)
+        local route = guestsetops.route(ctx, setoperations.PROPER_SUBSET, left, right)
+        if route == values.TRUE then
+            slots.writeValue(frame, regs, dst, guestsetops.operate(ctx, setoperations.PROPER_SUBSET, left, right))
+            return native.dispatch(
+                native.offset(pc, native.index(ops.INSTRUCTION_BYTES)),
+                regs,
+                ints,
+                floats,
+                ctx,
+                frame
+            )
+        end
+        local callee = route
+        if callee == values.NIL then
+            callee = guestmeta.binaryMeta(ctx, guestmeta.META_LT, left, right)
+        end
         if callee ~= 0ULL then
+            if count < 5ULL then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
             local top = native.index(count - 4ULL)
+            local nargs: uint64 = 2ULL
             slots.writeValue(frame, regs, top, callee)
-            slots.writeValue(frame, regs, top + 1, left)
-            slots.writeValue(frame, regs, top + 2, right)
-            if ops.metaCall(ctx, frame, pc, 2ULL, native.word(dst), 1ULL) ~= 1ULL then
+            if route ~= values.NIL then
+                slots.writeValue(frame, regs, top + 1, values.TAG_INTEGER | setoperations.PROPER_SUBSET)
+                slots.writeValue(frame, regs, top + 2, left)
+                slots.writeValue(frame, regs, top + 3, right)
+                nargs = 3ULL
+            else
+                slots.writeValue(frame, regs, top + 1, left)
+                slots.writeValue(frame, regs, top + 2, right)
+            end
+            if ops.metaCall(ctx, frame, pc, nargs, native.word(dst), 1ULL) ~= 1ULL then
                 return native.fail()
             end
             local s = native.pointer(ops.state(ctx))
@@ -477,13 +535,40 @@ export function Le(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, c
     end
     if result > 1ULL then
         -- A table operand's __le decides, as a boolean.
-        local callee = guestmeta.binaryMeta(ctx, guestmeta.META_LE, left, right)
+        local route = guestsetops.route(ctx, setoperations.SUBSET, left, right)
+        if route == values.TRUE then
+            slots.writeValue(frame, regs, dst, guestsetops.operate(ctx, setoperations.SUBSET, left, right))
+            return native.dispatch(
+                native.offset(pc, native.index(ops.INSTRUCTION_BYTES)),
+                regs,
+                ints,
+                floats,
+                ctx,
+                frame
+            )
+        end
+        local callee = route
+        if callee == values.NIL then
+            callee = guestmeta.binaryMeta(ctx, guestmeta.META_LE, left, right)
+        end
         if callee ~= 0ULL then
+            if count < 5ULL then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
             local top = native.index(count - 4ULL)
+            local nargs: uint64 = 2ULL
             slots.writeValue(frame, regs, top, callee)
-            slots.writeValue(frame, regs, top + 1, left)
-            slots.writeValue(frame, regs, top + 2, right)
-            if ops.metaCall(ctx, frame, pc, 2ULL, native.word(dst), 1ULL) ~= 1ULL then
+            if route ~= values.NIL then
+                slots.writeValue(frame, regs, top + 1, values.TAG_INTEGER | setoperations.SUBSET)
+                slots.writeValue(frame, regs, top + 2, left)
+                slots.writeValue(frame, regs, top + 3, right)
+                nargs = 3ULL
+            else
+                slots.writeValue(frame, regs, top + 1, left)
+                slots.writeValue(frame, regs, top + 2, right)
+            end
+            if ops.metaCall(ctx, frame, pc, nargs, native.word(dst), 1ULL) ~= 1ULL then
                 return native.fail()
             end
             local s = native.pointer(ops.state(ctx))
@@ -517,13 +602,40 @@ export function Eq(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, c
     local result = guestarith.equal(left, right)
     -- Two distinct tables are equal when an __eq of theirs says so.
     if result ~= 1ULL and tableHeader(left) ~= 0ULL and tableHeader(right) ~= 0ULL then
-        local callee = guestmeta.binaryMeta(ctx, guestmeta.META_EQ, left, right)
+        local route = guestsetops.route(ctx, setoperations.EQUAL, left, right)
+        if route == values.TRUE then
+            slots.writeValue(frame, regs, dst, guestsetops.operate(ctx, setoperations.EQUAL, left, right))
+            return native.dispatch(
+                native.offset(pc, native.index(ops.INSTRUCTION_BYTES)),
+                regs,
+                ints,
+                floats,
+                ctx,
+                frame
+            )
+        end
+        local callee = route
+        if callee == values.NIL then
+            callee = guestmeta.binaryMeta(ctx, guestmeta.META_EQ, left, right)
+        end
         if callee ~= 0ULL then
+            if count < 5ULL then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
             local top = native.index(count - 4ULL)
+            local nargs: uint64 = 2ULL
             slots.writeValue(frame, regs, top, callee)
-            slots.writeValue(frame, regs, top + 1, left)
-            slots.writeValue(frame, regs, top + 2, right)
-            if ops.metaCall(ctx, frame, pc, 2ULL, native.word(dst), 1ULL) ~= 1ULL then
+            if route ~= values.NIL then
+                slots.writeValue(frame, regs, top + 1, values.TAG_INTEGER | setoperations.EQUAL)
+                slots.writeValue(frame, regs, top + 2, left)
+                slots.writeValue(frame, regs, top + 3, right)
+                nargs = 3ULL
+            else
+                slots.writeValue(frame, regs, top + 1, left)
+                slots.writeValue(frame, regs, top + 2, right)
+            end
+            if ops.metaCall(ctx, frame, pc, nargs, native.word(dst), 1ULL) ~= 1ULL then
                 return native.fail()
             end
             local s = native.pointer(ops.state(ctx))
@@ -934,6 +1046,53 @@ export function GetIdx(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
 end
 
+export function FrameGet(
+    pc: voidptr,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local remaining = native.load64(ctx, context.REMAINING)
+    if native.load64(ctx, context.STATUS) ~= 0ULL
+        or native.load64(ctx, context.CANCELLED) ~= 0ULL
+        or remaining == 0ULL
+    then
+        if ops.charge(ctx, frame, pc) ~= 1ULL then
+            return native.fail()
+        end
+    elseif remaining ~= context.UNLIMITED then
+        native.store64(ctx, context.REMAINING, remaining - 1ULL)
+    end
+    local dst = native.word(program.readByte(pc, 1))
+    local key = native.word(program.readByte(pc, 2))
+    local first = native.word(program.readByte(pc, 3))
+    local length = native.word(program.readByte(pc, 4))
+    local clear = native.word(program.readByte(pc, 5))
+    local window = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+    if not framearrays.fits(window, first, length, dst, key, clear) then
+        ops.fail(ctx, frame, pc, ops.INVALID)
+        return native.fail()
+    end
+    local index = framearrays.position(slots.readValue(frame, regs, native.index(key)))
+    local result = values.NIL
+    if index > 0ULL and index <= length then
+        result = slots.readValue(frame, regs, native.index(first + index - 1ULL))
+    end
+    if clear ~= 0ULL then
+        local at = first
+        local stop = first + length
+        while at < stop do
+            slots.writeValue(frame, regs, native.index(at), values.NIL)
+            at = at + 1ULL
+        end
+    end
+    slots.writeValue(frame, regs, native.index(dst), result)
+
+    return native.dispatch(native.pointer(native.address(pc) + ops.INSTRUCTION_BYTES), regs, ints, floats, ctx, frame)
+end
+
 export function SetIdx(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
     local remaining = native.load64(ctx, context.REMAINING)
     if native.load64(ctx, context.STATUS) ~= 0ULL
@@ -1041,8 +1200,10 @@ export function Len(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, 
     local header = tableHeader(value)
     local size: uint64 = 0ULL
     if header ~= 0ULL then
-        -- A table whose metatable has __len answers what it returns.
-        local callee = guestmeta.binaryMeta(ctx, guestmeta.META_LEN, value, values.NIL)
+        local callee: uint64 = 0ULL
+        if not tables.isSet(header) then
+            callee = guestmeta.binaryMeta(ctx, guestmeta.META_LEN, value, values.NIL)
+        end
         if callee ~= 0ULL then
             local top = native.index(count - 4ULL)
             slots.writeValue(frame, regs, top, callee)
@@ -1170,8 +1331,51 @@ export function LibCall(
     if count >= 4ULL then
         d = slots.readValue(frame, regs, base + 4)
     end
-    -- .., /, //, tostring and unary minus on a table with the metamethod
-    -- call it, its answer landing in dst.
+    local setOperation: uint64 = 0ULL
+    if libraryId == tablelibrary.SET_BITWISE then
+        setOperation = a & values.PAYLOAD
+        a, b = b, c
+        if setOperation == setoperations.UNION then
+            libraryId = bitlibrary.BOR
+        elseif setOperation == setoperations.INTERSECTION then
+            libraryId = bitlibrary.BAND
+        elseif setOperation == setoperations.SYMMETRIC_DIFFERENCE then
+            libraryId = bitlibrary.BXOR
+        else
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return native.fail()
+        end
+    elseif libraryId == tablelibrary.TABLE_SETUNION then
+        setOperation = setoperations.UNION_IN_PLACE
+    elseif libraryId == tablelibrary.TABLE_SETINTERSECT then
+        setOperation = setoperations.INTERSECT_IN_PLACE
+    elseif libraryId == tablelibrary.TABLE_SETSUBTRACT then
+        setOperation = setoperations.SUBTRACT_IN_PLACE
+    elseif libraryId == librarycalls.TOSTRING then
+        setOperation = setoperations.DISPLAY
+    end
+    local setRoute = values.NIL
+    if setOperation ~= 0ULL then
+        setRoute = guestsetops.route(ctx, setOperation, a, b)
+        if setoperations.mutates(setOperation) then
+            local destination = tableHeader(a)
+            if destination == 0ULL or not tables.isSet(destination) or setRoute == values.NIL then
+                error("set update requires a counted left set and a Set right operand")
+            end
+        end
+        if setRoute == values.TRUE then
+            slots.writeValue(frame, regs, dst, guestsetops.operate(ctx, setOperation, a, b))
+            return native.dispatch(
+                native.offset(pc, native.index(ops.INSTRUCTION_BYTES)),
+                regs,
+                ints,
+                floats,
+                ctx,
+                frame
+            )
+        end
+    end
+    -- Calls with a single metamethod result leave its answer in dst.
     local which: uint64 = 0ULL
     local word = libraryId
     if word == librarycalls.CONCAT2 then
@@ -1186,19 +1390,46 @@ export function LibCall(
         which = guestmeta.META_TOSTRING
     elseif word == librarycalls.UNM then
         which = guestmeta.META_UNM
+    elseif word == tablelibrary.TABLE_CONTAINS then
+        local receiver = tableHeader(a)
+        if receiver == 0ULL then
+            error("bad argument #1 to 'contains' (table expected)")
+        end
+        if not tables.isSet(receiver) then
+            which = guestmeta.META_CONTAINS
+        end
     end
-    if which ~= 0ULL then
+    if which ~= 0ULL or setRoute ~= values.NIL then
         local second = b
         if word == librarycalls.TOSTRING or word == librarycalls.UNM then
             second = a
         end
-        local callee = guestmeta.binaryMeta(ctx, which, a, second)
+        local other = second
+        if word == tablelibrary.TABLE_CONTAINS then
+            other = values.NIL
+        end
+        local callee = setRoute
+        if callee == values.NIL then
+            callee = guestmeta.binaryMeta(ctx, which, a, other)
+        end
         if callee ~= 0ULL then
+            if valueCount < 5ULL then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return native.fail()
+            end
             local top = native.index(valueCount - 4ULL)
+            local nargs: uint64 = 2ULL
             slots.writeValue(frame, regs, top, callee)
-            slots.writeValue(frame, regs, top + 1, a)
-            slots.writeValue(frame, regs, top + 2, second)
-            if ops.metaCall(ctx, frame, pc, 2ULL, native.word(dst), 0ULL) ~= 1ULL then
+            if setRoute ~= values.NIL then
+                slots.writeValue(frame, regs, top + 1, values.TAG_INTEGER | setOperation)
+                slots.writeValue(frame, regs, top + 2, a)
+                slots.writeValue(frame, regs, top + 3, b)
+                nargs = 3ULL
+            else
+                slots.writeValue(frame, regs, top + 1, a)
+                slots.writeValue(frame, regs, top + 2, second)
+            end
+            if ops.metaCall(ctx, frame, pc, nargs, native.word(dst), 0ULL) ~= 1ULL then
                 return native.fail()
             end
             local s = native.pointer(ops.state(ctx))
@@ -1576,6 +1807,12 @@ export function LibCall(
             after = b
         end
         slots.writeValue(frame, regs, dst, basics.rawnext(ctx, a, after, libraryId == librarycalls.NEXT_ALL))
+    elseif libraryId == tablelibrary.TABLE_CONTAINS then
+        local answer = values.FALSE
+        if guestmeta.rawGet(ctx, a, b) == values.TRUE then
+            answer = values.TRUE
+        end
+        slots.writeValue(frame, regs, dst, answer)
     elseif libraryId == librarycalls.MODULE_NAMES then
         -- A loaded chunk requires by name among the program's modules.
         if not loader.installed(ctx, native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))) then

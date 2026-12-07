@@ -26,6 +26,7 @@ local tagged = require("nupp.compiler.vm.taggedprofile")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local corepiece = require("nupp.compiler.vm.corepiece")
 local corelink = require("nupp.compiler.vm.corelink")
+local route = require("nupp.compiler.pe.route")
 local piecestore = require("nupp.core.piecestore")
 local keptcatalog = require("nupp.core.keptcatalog")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
@@ -186,7 +187,10 @@ local CASES: {[string]: {
     chunks: {string}?,
     -- Nupp module fixtures compiled as module instance chunks
     -- (corechunk.compileModule), written as `chunks` are.
-    instances: {string}?
+    instances: {string}?,
+    -- A script under the checkout compiles the checked program in place of
+    -- the tagged profile: the partial evaluator's, for one.
+    compiler: string?
 }} = {
     bindingconditions = {fixture = "catalog-binding-conditions", version = 8},
     optionalmethodcleanups = {fixture = "catalog-optional-method-cleanups", version = 8},
@@ -245,6 +249,7 @@ local CASES: {[string]: {
     stringsLibrary = {fixture = "catalog-strings-library", version = 8},
     callsGeneric = {fixture = "catalog-calls-generic", version = 8},
     recordsMethods = {fixture = "catalog-records-methods", version = 8},
+    peRecords = {fixture = "catalog-pe-records", version = 8, compiler = "tests/core/guests/evaluated.lua"},
     callsProtected = {fixture = "catalog-calls-protected", version = 8},
     protectedpacks = {fixture = "catalog-protected-packs", version = 8},
     compoundfloat = {fixture = "catalog-compound-float", version = 8},
@@ -289,6 +294,7 @@ local CASES: {[string]: {
     threadsbasic = {fixture = "catalog-threads-basic", version = 8},
     coroutineinheritance = {fixture = "catalog-coroutine-inheritance", version = 8, follow = true},
     recordsuspension = {fixture = "catalog-record-suspension", version = 8, follow = true},
+    framearrays = {fixture = "catalog-frame-arrays", version = 8, follow = true},
     qualifiedrecordcapture = {fixture = "catalog-qualified-record-capture", version = 8},
     assertvalue = {fixture = "catalog-assert-value", version = 8, follow = true},
     threadscalls = {fixture = "catalog-threads-calls", version = 8},
@@ -377,6 +383,9 @@ local CASES: {[string]: {
     tablesfrozen = {fixture = "catalog-tables-frozen", version = 8},
     tablespacked = {fixture = "catalog-tables-packed", version = 8},
     tablespackedsemantics = {fixture = "catalog-tables-packed-semantics", version = 8},
+    tablesset = {fixture = "catalog-tables-set", version = 8},
+    setoperators = {fixture = "catalog-set-operators", version = 8, follow = true},
+    settransfer = {fixture = "catalog-set-transfer", version = 8, follow = true},
     hostlibrary = {fixture = "catalog-host-library", version = 8},
     benchforms = {fixture = "catalog-bench-forms", version = 8},
     callarguments = {fixture = "catalog-call-arguments", version = 8},
@@ -623,6 +632,9 @@ local function handlerNames(caseName: string, version: integer): {string}
             table.insert(names, 2, name)
         end
     end
+    if version >= 8 then
+        names[#names + 1] = "FrameGet"
+    end
 
     return names
 end
@@ -641,6 +653,7 @@ local RUNTIME = {
     "frames",
     "context",
     "frameaccess",
+    "framearrayaccess",
     "instances",
     "guestcatalog",
     "guestentry",
@@ -1492,6 +1505,45 @@ export function catalogModule(name: string, path: string, parsed: any, diagnosti
 end
 
 -- Relinks a retained program using newly checked pieces returned by workers.
+-- Where a build of case `name` records which lowering built each function.
+local function routesPath(root: string, name: string): string
+    return root .. "/build/reports/evaluator/" .. name .. ".json"
+end
+
+-- Records the path each function of case `name`'s `pieces` took, under the
+-- checkout's build reports, and says how many took each on the progress log.
+local function recordRoutes(name: string, pieces: {any}): nil
+    local made = route.summary(name, pieces)
+    progress(
+        (
+            "guest evaluator: %s %d of %d functions, %d through functiongraph\n"
+        ):format(name, made.evaluator, made.functions, made.functiongraph)
+    )
+    local root = os.getenv("NUPP_COMPILER_ROOT")
+    if root == nil or root == "" then
+        return
+    end
+    -- The record is observational: a build that cannot write it still builds.
+    pcall(function(): nil
+        local fs = require("nupp.compiler.fs")
+        local json = require("serde.json")
+        local path = routesPath(root as string, name)
+        local directory = fs.dirname(path)
+        if fs.exists(directory) or fs.mkdir(directory) then
+            fs.writeFile(path, json.encodevalue(made))
+        end
+    end)
+end
+
+-- Links `pieces` into the program whose entry is `entry`, recording for
+-- case `name` which lowering built each of its functions.
+local function link(name: string, pieces: {any}, entry: string, budget: any?): any
+    local linked = corelink.link(pieces, entry, budget)
+    recordRoutes(name, pieces)
+
+    return linked
+end
+
 local function compileRetained(
     root: string,
     caseName: string,
@@ -1624,7 +1676,7 @@ local function compileRetained(
             pieces[index] = result.corePieces[module.name]
         end
     end
-    local ok, linked = pcall(corelink.link, pieces, entry)
+    local ok, linked = pcall(link, caseName, pieces, entry)
     if not ok then
         progress("guest module workers: ", tostring(linked), "\n")
 
@@ -1862,7 +1914,7 @@ local function discoverCold(
         for index, module in ipairs(plan.modules) do
             pieces[index] = assert(result.corePieces[module.name])
         end
-        linked = corelink.link(pieces, plan.entry)
+        linked = link(caseName, pieces, plan.entry)
         local kept, problem = pcall(keepCold, root, caseName, names, version, project, plan, result, pieces)
         if not kept then
             progress("guest cold catalog: could not keep pieces: ", tostring(problem), "\n")
@@ -2204,8 +2256,23 @@ local function programCatalog(
     return catalog, nil
 end
 
+-- A v8 program's functions go through the partial evaluator where it can
+-- build them, whole or a module at a time alike (`nupp.compiler.pe.route`).
 local function profileFor(version: integer): any
+    if version == corepiece.VERSION then
+        return route.profile(tagged.forVersion(version))
+    end
+
     return version >= 5 and tagged.forVersion(version) or tagged
+end
+
+-- A case program compiled by a script under the checkout (`compiler`), which
+-- answers the checked program. It is compiled whole: kept pieces are another
+-- compiler's.
+local function scriptedProgram(catalog: any, version: integer, script: string): any
+    local compile: any = dofile(assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/" .. script)
+
+    return executable.fromChecked(compile(catalog), version)
 end
 
 -- Where two executables first differ, or nil when they are the same data. A
@@ -2352,6 +2419,10 @@ local function compileProgram(
     timings["compile catalog"] = (timings["compile catalog"] or 0) + described - began
     memory("catalog")
     local profile = profileFor(version)
+    local declared = CASES[caseName]
+    if declared ~= nil and declared.compiler ~= nil then
+        return scriptedProgram(catalog, version, declared.compiler as string)
+    end
     if version ~= corepiece.VERSION then
         return executable.fromChecked(programgraph.compile(catalog, profile), version)
     end
@@ -2432,7 +2503,7 @@ local function compileProgram(
         end
     end
     local built = os.clock()
-    local ok, result = pcall(corelink.link, pieces, entry)
+    local ok, result = pcall(link, caseName, pieces, entry)
     if not ok and kept then
         progress("guest pieces: checking ", caseName, " afresh: ", tostring(result), "\n")
         return compileProgram(caseName, fixture, version, true, projectEntry)
@@ -2443,7 +2514,7 @@ local function compileProgram(
         -- build refuses.
         progress("guest pieces: compiling ", caseName, " afresh: ", tostring(result), "\n")
         pieces = assert(piecesOf(catalog, profile, store, keys, true, retainInstructionDetails))
-        result = corelink.link(pieces, entry)
+        result = link(caseName, pieces, entry)
     elseif not ok then
         error(result, 0)
     end

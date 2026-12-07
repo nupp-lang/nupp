@@ -58,7 +58,16 @@ local function catalog(module)
         )
 
     return program.describe(
-        {actualmodule("nupp.runtime.libraryvalues"), coroutineProjection, actualmodule(projection.MODULE), module},
+        {
+            actualmodule("nupp.runtime.libraryvalues"),
+            actualmodule("nupp.runtime.setoperations"),
+            actualmodule("nupp.runtime.setoperators"),
+            actualmodule("nupp.runtime.snapshotobjects"),
+            actualmodule("nupp.runtime.tableprotocol"),
+            coroutineProjection,
+            actualmodule(projection.MODULE),
+            module,
+        },
         module.name
     )
 end

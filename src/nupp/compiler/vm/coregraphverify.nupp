@@ -588,7 +588,9 @@ export function resultKind(g: any, signature: any, output: any): string
             elseif op ~= "K" and op ~= "Nil" and op ~= "Require" and op ~= "Closure" then
                 need(
                     fits(kinds[args[1]], "number") and fits(kinds[args[2]], "number"),
-                    "numeric operation needs numeric operands"
+                    "numeric operation needs numeric operands: " .. op .. " of " .. tostring(
+                        kinds[args[1]]
+                    ) .. " and " .. tostring(kinds[args[2]]) .. " in " .. tostring(g.name) .. " of " .. tostring(g.path)
                 )
             end
         end

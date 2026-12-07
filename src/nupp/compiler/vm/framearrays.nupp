@@ -1,0 +1,148 @@
+module nupp.compiler.vm.framearrays
+
+local bytecode = require("nupp.compiler.vm.corebytecode")
+local signatures = require("nupp.compiler.vm.graphsignatures")
+local library = require("nupp.compiler.vm.corelibrary")
+
+export const enabled = os.getenv("NUPP_FRAME_ARRAYS") ~= "0"
+export const arrayLibrary = library.id("TABLE_NEWARRAY")
+local int64Array = assert(library.packedkind("int64"))
+local limit = bytecode.FRAME_ARRAY_LIMIT
+
+export type Layout = {
+    start: integer,
+    block: integer,
+    size: integer,
+    reads: {[integer]: boolean},
+    stores: {[integer]: integer},
+    last: integer
+}
+
+-- A small positive int64 from the checked catalog's little-endian constant pool.
+local function key(g: any, at: integer): integer?
+    local constant = g.constants[at + 1]
+    if constant.kind ~= "int64" or constant.value:sub(2) ~= "\0\0\0\0\0\0\0" then
+        return nil
+    end
+    local index = constant.value:byte(1) as integer
+    if index >= 1 and index <= limit then
+        return index
+    end
+
+    return nil
+end
+
+local function contains(values: {integer}?, value: integer): boolean
+    if values ~= nil then
+        for _, operand in ipairs(values) do
+            if operand == value then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+local function escapes(term: any, value: integer): boolean
+    if term.value == value
+        or term.callee == value
+        or term.spread == value
+        or contains(term.values, value)
+        or contains(term.args, value)
+    then
+        return true
+    end
+    for _, edge in ipairs(term.edges) do
+        if contains(edge.args, value) then
+            return true
+        end
+    end
+
+    return false
+end
+
+local function beginsDense(block: any, at: integer, value: integer): boolean
+    local op, dst, args = block.op, block.dst, block.args
+
+    return op[at + 1] == "K" and op[at + 2] == "SetIdx" and args[at + 2][1] == value and args[at + 2][2] == dst[at + 1]
+end
+
+local function packedCount(g: any, block: any, at: integer): integer?
+    local op, dst, args = block.op, block.dst, block.args
+    local kind, size = at - 2, at - 1
+    if op[kind] == "K"
+        and op[size] == "K"
+        and dst[kind] == args[at][2]
+        and dst[size] == args[at][3]
+        and key(g, args[kind][1]) == int64Array
+    then
+        return key(g, args[size][1])
+    end
+
+    return nil
+end
+
+-- The catalog has verified closed blocks. A value made in this block cannot
+-- reach another except as an edge argument, so check this block and its
+-- terminator. Any use other than initialization and reads keeps heap storage.
+export function prove(g: any, block: any, at: integer, packed: boolean): Layout?
+    local allocation = block.dst[at]
+    if not beginsDense(block, at, allocation)
+        or not beginsDense(block, at + 2, allocation)
+        or g.map ~= nil
+        or #g.certificates ~= 0
+        or escapes(block.term, allocation)
+    then
+        return nil
+    end
+    local count = packed and packedCount(g, block, at) or (not packed and limit)
+    if not count or key(g, block.args[at + 1][1]) ~= 1 or key(g, block.args[at + 3][1]) ~= 2 then
+        return nil
+    end
+    local layout: Layout = {block = block.id, start = at, size = 0, reads = {}, stores = {}, last = 0}
+    local keys: {[integer]: integer} = {}
+    local known: {[integer]: boolean} = {}
+    local dynamic = false
+    for index, op in ipairs(block.op) do
+        local args = block.args[index]
+        if op == "K" or op == "Nil" then
+            local dst = block.dst[index]
+            known[dst] = true
+            if op == "K" then
+                local position = key(g, args[1])
+                if position ~= nil then
+                    keys[dst] = position
+                end
+            end
+        elseif index > at then
+            local sig = signatures.parsed[op]
+            for operand, value in ipairs(args) do
+                if value ~= allocation then
+                    continue
+                end
+                local class = signatures.operandClass(sig, operand)
+                if signatures.classes[class] == nil and class ~= "a" then
+                    continue
+                end
+                if operand ~= 1 then
+                    return nil
+                elseif op == "SetIdx"
+                    and layout.last == 0
+                    and layout.size < count
+                    and keys[args[2]] == layout.size + 1
+                then
+                    layout.size += 1
+                    layout.stores[index] = layout.size
+                elseif op == "GetIdx" and (not packed or layout.size == count) then
+                    layout.reads[index], layout.last = true, index
+                    dynamic = dynamic or known[args[2]] ~= true
+                else
+                    return nil
+                end
+            end
+        end
+    end
+
+    return dynamic and layout or nil
+end

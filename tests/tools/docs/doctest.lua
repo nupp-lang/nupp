@@ -5775,8 +5775,11 @@ function M.tableBuiltinsUseFunctionCategoriesAndLuaBadges()
     local items = {}
     for _, item in ipairs(library.items) do
         items[item.name] = item
-        assert(item.kind == "function", item.name .. " was grouped as a value")
+        if item.name ~= "Set" then
+            assert(item.kind == "function", item.name .. " was grouped as a value")
+        end
     end
+    assert(items.Set and items.Set.kind == "record", "missing table.Set record")
     for _, name in ipairs({"insert", "move"}) do
         local item = assert(items[name], "missing table." .. name)
         assert(item.lua and item.kind == "function", "table." .. name .. " lost its Lua function badge")
@@ -5787,6 +5790,7 @@ function M.tableBuiltinsUseFunctionCategoriesAndLuaBadges()
     assert(items.move.returns[1].type == "{V}" and items.move.returns[1].text == "the destination table")
     local summary = doc.markdown({library})
     assert(summary:find("**functions**", 1, true), summary)
+    assert(summary:find("**types**", 1, true), summary)
     assert(not summary:find("**values**", 1, true), "table acquired a bogus Values category")
     local model = require("testjson").decode(doc.json({library}))
     local found = {}
@@ -5804,6 +5808,7 @@ function M.tableBuiltinsUseFunctionCategoriesAndLuaBadges()
     )
     local rendered = readFile(dir .. "/site/modules/table/index.html")
     assert(rendered:find('id="table.insert"', 1, true) and rendered:find('id="table.move"', 1, true))
+    assert(rendered:find('id="table.Set"', 1, true))
     assert(not rendered:find(">Values</h3>", 1, true), "the rendered table page has a bogus Values category")
     os.execute("rm -rf '" .. dir .. "'")
 end
@@ -6126,10 +6131,13 @@ function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch()
     end
     assert(api:find('>functions</a>', 1, true), "global functions need their own group")
     assert(api:find('>globals</a>', 1, true), "global variables need their own group")
-    assert(not api:find('>Intrinsic types</a>', 1, true), "empty root type category")
+    assert(
+        api:find('href="../../../reference/lua/index.html#types">Intrinsic types</a>', 1, true),
+        "the intrinsic type category needs its own group"
+    )
     assert(not api:find('>Layout reflection</a>', 1, true), "retired root reflection category")
     assert(api:find('<code>types</code>', 1, true), "the public types root disappeared")
-    for _, anchor in ipairs({"io.write", "io.style", "io.open", "_G", "print"}) do
+    for _, anchor in ipairs({"io.write", "io.style", "io.open", "_G", "print", "Set"}) do
         assert(not api:find("#" .. anchor .. '\"', 1, true), "a declaration became a left navigation leaf: " .. anchor)
     end
     assert(api:find('href="../../../modules/assert/index.html"', 1, true), "callable global lost its module page")
@@ -6154,6 +6162,7 @@ function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch()
     assert(nested:find('id="io.example.join"', 1, true), "a declaration disappeared from the body")
     assert(not api:find(">LuaJIT</a>", 1, true), "obsolete LuaJIT navigation entry")
     local aggregate = readFile(dir .. "/site/reference/lua/index.html")
+    assert(aggregate:find('id="Set"', 1, true), "the Set type is missing from the API reference")
     for anchor in api:gmatch('href="%.%./%.%./%.%./reference/lua/index%.html#([^"]+)"') do
         assert(aggregate:find('id="' .. anchor .. '"', 1, true), "navigation target does not exist: " .. anchor)
     end

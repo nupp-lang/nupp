@@ -26,6 +26,9 @@ module nupp.runtime.core.coretables
 -- not a positive integer keep it packed. So while a table is packed its hash
 -- part holds no positive integer key, and its array part never takes keys
 -- over from the hash part as a general one does.
+--
+-- Set tables store all keys in the hash part, with true as each value. Their
+-- private tail counts live entries rather than insertion ranks.
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
 const collector = require("nupp.runtime.vm.collector")
@@ -315,25 +318,58 @@ local function packedreserve(h: heap.Heap*, d: storage.Storage*, wanted: uint64)
     end
 end
 
--- A fresh empty table on `h`; answers its header address.
-export function create(h: heap.Heap*): uint64
+local function initializeTable(o: heap.Header*, bytes: uint64): nil
     @unsafe do
-        -- Only a packed table carries the tail (createpacked).
-        local bytes = native.sizeOf<heap.TableBody>()
-        h.coreTables = 1ULL
-        local o = collector.allocate(h, heap.KIND_TABLE, bytes)
         local body = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES)
         local i: uint64 = 0ULL
         while i < bytes do
             native.store64(body, native.index(i), 0ULL)
-            i = i + 8ULL
+            i = i + WORD_BYTES
         end
         native.store64(body, native.fieldOffset<heap.TableBody>("meta"), values.NIL)
         o.auxPtr = 0ULL
         o.auxLen = 0ULL
+    end
+end
+
+local function empty(h: heap.Heap*, extension: uint64, aux: uint64): uint64
+    @unsafe do
+        local bytes = native.sizeOf<heap.TableBody>() + extension
+        h.coreTables = 1ULL
+        local o = collector.allocate(h, heap.KIND_TABLE, bytes)
+        initializeTable(o, bytes)
+        o.aux = aux
         collector.initialized(h, o)
 
         return native.address(o as voidptr)
+    end
+end
+
+-- A fresh empty table on `h`; answers its header address.
+export function create(h: heap.Heap*): uint64
+    return empty(h, 0ULL, 0ULL)
+end
+
+-- A fresh set with room for up to `capacity` members. A reserve refusal
+-- leaves an empty hash descriptor, and the first insertion can retry.
+export function createSet(h: heap.Heap*, capacity: uint64): uint64
+    local address = empty(h, WORD_BYTES, heap.TABLE_SET)
+    if capacity ~= 0ULL then
+        @unsafe do
+            local t = hashOf(native.pointer(address) as heap.Header*)
+            if hashes.coreinitialize(t, h, capacity) ~= 0ULL then
+                t.owner = 0ULL
+            end
+        end
+    end
+
+    return address
+end
+
+export function isSet(table: uint64): boolean
+    @unsafe do
+        local o = native.pointer(table) as heap.Header*
+        return (o.aux as uint64) & heap.TABLE_SET ~= 0ULL
     end
 end
 
@@ -365,15 +401,7 @@ export function createpacked(h: heap.Heap*, kind: uint64, capacity: uint64): uin
         local bytes = native.sizeOf<heap.TableBody>() + native.sizeOf<heap.CoreTableTail>()
         h.coreTables = 1ULL
         local o = collector.allocate(h, heap.KIND_TABLE, bytes)
-        local body = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES)
-        local i: uint64 = 0ULL
-        while i < bytes do
-            native.store64(body, native.index(i), 0ULL)
-            i = i + 8ULL
-        end
-        native.store64(body, native.fieldOffset<heap.TableBody>("meta"), values.NIL)
-        o.auxPtr = 0ULL
-        o.auxLen = 0ULL
+        initializeTable(o, bytes)
         local tail = packedtail(o)
         tail.owner = native.address(h as voidptr)
         local words = (native.sizeOf<storage.Storage>() + WORD_BYTES - 1ULL) // WORD_BYTES
@@ -579,6 +607,82 @@ local function packedset(h: heap.Heap*, o: heap.Header*, kind: uint64, index: ui
     end
 end
 
+local function storeHash(h: heap.Heap*, o: heap.Header*, t: heap.ValueTable*, key: uint64, value: uint64): uint64
+    @unsafe do
+        if t.owner == 0ULL then
+            if value == values.NIL then
+                return OK
+            end
+            if hashes.coreinitialize(t, h, 2ULL) ~= 0ULL then
+                t.owner = 0ULL
+                return NO_MEMORY
+            end
+        end
+        if hashes.coreinsert(t, key, value) ~= 0ULL then
+            return NO_MEMORY
+        end
+        collector.corehashstore(h, o, hashes.corebucket(t, key))
+
+        return OK
+    end
+end
+
+-- As an ordinary table, the contiguous positive keys form its array part.
+-- Size that part before the store, then move its entries without allocating.
+local function widenSet(h: heap.Heap*, o: heap.Header*, t: heap.ValueTable*, key: uint64, value: uint64): uint64
+    @unsafe do
+        local length = 0ULL
+        while true do
+            local next = values.TAG_INTEGER | (length + 1ULL)
+            if next ~= key and (t.ptr == 0ULL or hashes.coregetslot(t, next) == 0ULL) then
+                break
+            end
+            length = length + 1ULL
+        end
+        local a = arrayOf(o)
+        if length ~= 0ULL and arrays.arrayInitialize(a, h, length) ~= 0ULL then
+            return NO_MEMORY
+        end
+        local status = storeHash(h, o, t, key, value)
+        if status ~= OK then
+            arrays.arrayRelease(a)
+            return status
+        end
+        local i = 0ULL
+        while i < length do
+            local item = values.TAG_INTEGER | (i + 1ULL)
+            native.store64(native.pointer(a.base), native.index(i * WORD_BYTES), hashes.coregetvalue(t, item))
+            hashes.coreinsert(t, item, values.NIL)
+            i = i + 1ULL
+        end
+        a.length = length
+        mirror(o)
+        collector.arrayrange(h, o, 0ULL, length)
+        o.aux = (o.aux as uint64) & ~heap.TABLE_SET
+
+        return OK
+    end
+end
+
+local function storeSet(h: heap.Heap*, o: heap.Header*, key: uint64, value: uint64): uint64
+    @unsafe do
+        local t = hashOf(o)
+        if value ~= values.TRUE and value ~= values.NIL then
+            return widenSet(h, o, t, key, value)
+        end
+        local present = t.ptr ~= 0ULL and hashes.coregetslot(t, key) ~= 0ULL
+        local status = storeHash(h, o, t, key, value)
+        if status == OK then
+            local count = heap.tableSetCount(o)
+            local before = native.load64(count, 0)
+            local after = before - native.asWord(present) + native.asWord(value == values.TRUE)
+            native.store64(count, 0, after)
+        end
+
+        return status
+    end
+end
+
 -- Stores `value` at `key`; nil removes. Answers OK, BAD_KEY or NO_MEMORY.
 -- The insertion barrier runs before the store; the generational record,
 -- which names the slot so a large table's card is marked, after it.
@@ -602,6 +706,9 @@ export function set(h: heap.Heap*, table: uint64, raw: uint64, value: uint64): u
         end
         collector.insertion(h, o, key)
         collector.insertion(h, o, value)
+        if isSet(table) then
+            return storeSet(h, o, key, value)
+        end
         local a = arrayOf(o)
         local t = hashOf(o)
         local index = position(key)
@@ -645,20 +752,7 @@ export function set(h: heap.Heap*, table: uint64, raw: uint64, value: uint64): u
             collector.arrayrange(h, o, index - 1ULL, a.length)
             return OK
         end
-        if t.owner == 0ULL then
-            if value == values.NIL then
-                return OK
-            end
-            if hashes.coreinitialize(t, h, 2ULL) ~= 0ULL then
-                return NO_MEMORY
-            end
-        end
-        if hashes.coreinsert(t, key, value) ~= 0ULL then
-            return NO_MEMORY
-        end
-        collector.corehashstore(h, o, hashes.corebucket(t, key))
-
-        return OK
+        return storeHash(h, o, t, key, value)
     end
 end
 
@@ -763,10 +857,13 @@ export function freeze(h: heap.Heap*, table: uint64): nil
     end
 end
 
--- A border: the array part's length, which the hash part never extends.
+-- A set counts its elements. An ordinary table's border is the array length.
 export function length(table: uint64): uint64
     @unsafe do
         local o = native.pointer(table) as heap.Header*
+        if isSet(table) then
+            return native.load64(heap.tableSetCount(o), 0)
+        end
         if packedkind(table) ~= 0ULL then
             return packedcount(packedof(o))
         end

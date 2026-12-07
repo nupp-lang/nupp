@@ -1,0 +1,29 @@
+module nupp.core.catalogsettransfer
+
+local snapshot = require("nupp.snapshot")
+local channels = require("nupp.runtime.provider.corechannels")
+
+local original = table.createset("second", "first")
+local shared = {first = original, second = original, ordinary = {first = true}}
+local saved = snapshot.loadData(snapshot.saveData(shared))
+assert(saved.first == saved.second and saved.first ~= original)
+assert(#saved.first == 2 and #saved.ordinary == 0)
+assert(next(saved.first) == "second")
+saved.first.first = nil
+assert(#saved.first == 1 and #original == 2)
+
+local full = snapshot.load(snapshot.save(shared))
+assert(#full.first == 2 and full.first == full.second)
+
+local meta = table.createset("enabled")
+local fullWithMeta = snapshot.load(snapshot.save(setmetatable({}, meta as any)))
+local restoredMeta: any = getmetatable(fullWithMeta)
+assert(#restoredMeta == 1 and restoredMeta.enabled)
+
+local wire = channels.prepare(shared.first)
+local copied: any = channels.received(wire.bytes)
+assert(copied ~= original and copied.first and copied.second and #copied == 2)
+copied.second = nil
+assert(#copied == 1 and original.second == true)
+
+export const result = 1

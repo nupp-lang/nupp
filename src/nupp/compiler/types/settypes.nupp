@@ -1,0 +1,94 @@
+module nupp.compiler.types.settypes
+
+local T = require("nupp.compiler.types")
+local relations = require("nupp.compiler.types.relations")
+local generics = require("nupp.compiler.types.generics")
+local {type Type, type Nominal} = require("nupp.compiler.types")
+
+local operator: {
+    [string]: string
+} = {
+    ["|"] = "__bor",
+    ["&"] = "__band",
+    ["-"] = "__sub",
+    ["~"] = "__bxor",
+    ["=="] = "__eq",
+    ["~="] = "__eq",
+    ["<="] = "__le",
+    [">="] = "__le",
+    ["<"] = "__lt",
+    [">"] = "__lt",
+}
+
+export function metamethod(operation: string): string?
+    return operator[operation]
+end
+
+local function representation(t: Type): Type
+    t = T.unwrapOwnership(t)
+    while t.tag == "const" or t.tag == "typevar" and t.bound ~= nil do
+        if t.tag == "const" then
+            t = t.inner
+        else
+            t = assert(t.bound)
+        end
+    end
+
+    return t
+end
+
+export function origin(t: Type): Nominal?
+    local value = representation(t)
+    if value.tag == "nominal" then
+        return (value.origin or value) as Nominal
+    end
+
+    return nil
+end
+
+export function counted(t: Type): boolean
+    local kind = origin(t)
+
+    return kind ~= nil
+        and kind.runtimePath == "table.Set"
+        and (kind.declarationKey or ""):match("^nupp:lua%.d%.nupp%z") ~= nil
+end
+
+export function instance(base: Type?, element: Type): Type
+    if base ~= nil and base.tag == "nominal" and base.typeParams and base.typeParams[1] then
+        return generics.instantiate(base, {[base.typeParams[1]] = element})
+    end
+
+    return T.any
+end
+
+export function element(t: Type, contract: Type?): Type?
+    local value = representation(t)
+    if value.tag == "union" then
+        local selected: Type? = nil
+        for _, option in ipairs(value.members) do
+            local member = element(option, contract)
+            if member == nil
+                or selected ~= nil and not (relations.isA(member, selected) and relations.isA(selected, member))
+            then
+                return nil
+            end
+            selected = member
+        end
+        return selected
+    end
+    if value.tag ~= "nominal" then
+        return nil
+    end
+    local methods = value.metamethods
+    local membership = methods and methods.__contains
+    if membership == nil or membership.tag ~= "func" or methods.__len == nil or methods.__pairs == nil then
+        return nil
+    end
+    local key = membership.params[2]
+    if key ~= nil and contract ~= nil and relations.isA(value, instance(contract, key)) then
+        return key
+    end
+
+    return nil
+end

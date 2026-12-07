@@ -31,6 +31,15 @@ there too.
 -- The globals a chunk starts with
 ----------------------------------------------------------------------------
 
+--- A collection of distinct elements with membership, size, and iteration.
+interface Set<T>
+    metamethod __len: function(self): integer
+end
+
+--- Names the contract inside the table declaration's own scope.
+--- @internal
+type nupp.__SetContract<T> = Set<T>
+
 --- Writes every argument to standard output, converted with `tostring`, separated by
 --- tabs and followed by a newline.
 ---
@@ -798,6 +807,14 @@ local string: {
 -- table
 ----------------------------------------------------------------------------
 
+--- Stores members as keys with the value `true`.
+---
+--- `#s` returns the number of members. Assign `nil` at a key to remove it.
+record table.Set<T> is nupp.__SetContract<T>
+    @readonly [T]: true
+    @writeonly [T]: true?
+end
+
 --- Manipulates tables and their sequences.
 const table: {
     --- Joins the elements `t[i]` through `t[j]`, each of which must be a string or a
@@ -892,6 +909,23 @@ const table: {
     --- @return the new table
     @readonly new: function(narray: number, nhash: number): table,
 
+    --- Creates a set from its arguments and stores each distinct element once.
+    ---
+    --- @typearg T the element type
+    --- @param ... the elements to add
+    --- @return the new set
+    --- @raises string when an element is `nil` or NaN
+    @readonly createset: @nosuspend function<T = any>(...: T): table.Set<T>,
+
+    --- Adds the members of `source` to `destination` and returns `destination`.
+    @readonly setunion: function<T>(destination: table.Set<T>, source: nupp.__SetContract<T>): table.Set<T>,
+
+    --- Keeps the members common to both sets in `destination` and returns it.
+    @readonly setintersect: function<T>(destination: table.Set<T>, source: nupp.__SetContract<T>): table.Set<T>,
+
+    --- Removes the members of `source` from `destination` and returns `destination`.
+    @readonly setsubtract: function<T>(destination: table.Set<T>, source: nupp.__SetContract<T>): table.Set<T>,
+
     --- Removes every key from `t` while keeping the space it has already allocated, so
     --- it can be refilled without reallocating.
     ---
@@ -909,6 +943,14 @@ const table: {
     --- @param t the table to copy
     --- @return a new table holding the same keys, values and metatable
     @readonly clone: @nosuspend function<T is table>(t: T): T,
+
+    --- Tests whether `element` belongs to `set`.
+    ---
+    --- @typearg T the element type
+    --- @param set the set to search
+    --- @param element the element to find
+    --- @return whether the set contains the element
+    @readonly contains: function<T>(set: Set<T>, element: T): boolean,
 
     -- From Luau
 

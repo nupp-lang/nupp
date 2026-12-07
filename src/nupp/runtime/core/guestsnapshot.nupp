@@ -11,6 +11,8 @@ const hash = require("nupp.runtime.core.guesthash")
 const reload = require("nupp.runtime.core.guestreload")
 const tables = require("nupp.runtime.core.coretables")
 const guestvalues = require("nupp.runtime.core.guestvalues")
+const guesttables = require("nupp.runtime.core.guesttables")
+const snapshotobjects = require("nupp.runtime.snapshotobjects")
 
 -- Code includes the immutable original catalog and every admitted chunk,
 -- in installation order, irrespective of virtual addresses.
@@ -100,6 +102,9 @@ export function newObject(ctx: voidptr, target: uint64, size: uint64): uint64
     local id, count = target & values.PAYLOAD, size & values.PAYLOAD
     if target & values.TAG_MASK ~= values.TAG_INTEGER or size & values.TAG_MASK ~= values.TAG_INTEGER then
         error("snapshot: invalid executable object")
+    end
+    if id == ((0ULL - snapshotobjects.SET) & values.PAYLOAD) then
+        return guesttables.newSet(ctx, size)
     end
     local kind, marker, length = heap.KIND_CLOSURE, id + 1ULL, count + 1ULL
     if target == (values.TAG_INTEGER | values.PAYLOAD) then

@@ -27,7 +27,8 @@ end
 
 -- These suites own each fixture within its case. Dealing their cases
 -- together prevents the largest suites from setting the runtime of a shard.
-local SHELL_CASES = "benchprojectstest,referencetest,buildtest,bundlethreadtest,builtinyamltest,sqliteclosuretest"
+local SHELL_CASES = "benchprojectstest,referencetest,buildtest,bundlethreadtest,builtinyamltest,sqliteclosuretest,lsptest"
+local WINDOWS_SHELL_CASES = SHELL_CASES .. ",parallelchecktest,hotreloadtest,builtinpackagetest"
 local SHARED_CASES = "serdedocumentcontracttest,serdebindingcontracttest,serdeprotocolcontracttest,builtinclosuretest"
 
 local function caseLeg(title, suites, shards)
@@ -80,7 +81,6 @@ composer.platforms = {
             {kind = "lane", title = "worker channels", select = "--group=awaits-core", shards = 2, jobs = 1},
             lane("shared", GROUPED, 4, 32, 0, false, SHARED_CASES),
             caseLeg("shared cases", SHARED_CASES, 7),
-            caseLeg("LSP cases", "lsptest", 3),
             -- The delivery suite builds native bundles inside each worker.
             -- A runner shut down when four builds from that suite ran together.
             {
@@ -91,13 +91,9 @@ composer.platforms = {
                 jobs = 2
             },
             {kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 6, jobs = 2},
-            lane("shell", GROUPED, 3, 0, 0, false, SHELL_CASES .. ",lsptest"),
+            lane("shell", GROUPED, 3, 0, 0, false, SHELL_CASES),
             caseLeg("shell cases", SHELL_CASES, 6),
         },
-        -- What a change confined to the partial evaluator runs instead: nothing
-        -- else can observe it until the compiler reaches it (the classifier's
-        -- `pe` surface), so the lanes above would test an unchanged compiler.
-        peOnlyLegs = {{kind = "lane", title = "partial evaluation", select = "--group=partial-evaluation"},},
     },
     {
         key = "macos",
@@ -111,9 +107,8 @@ composer.platforms = {
         -- two, because as one leg it ran past the timeout (17 November), and
         -- its second half starts as soon as the short native gates leg ends.
         timeout = 150,
-        -- A push runs no macOS unless asked (the classifier's withoutMacos).
-        -- The lanes run only in a full macOS run: nightly, or when one is asked
-        -- for (MACOS_FULL); a manual run without that asks for the short legs.
+        -- The full macOS lanes run nightly or on request. The merge queue's
+        -- smoke test runs on the compiler build runner, outside this matrix.
         legs = {
             {kind = "gates", title = "native gates"},
             {kind = "native-core", title = "native core", select = "--group=native-runtime", jobs = 1},
@@ -159,9 +154,10 @@ composer.platforms = {
         -- behavior here, and these legs wait on an ARM64 Windows toolchain,
         -- seed and C libraries to move to ARM64 runners (#134).
         legs = {
-            lane("shell", GROUPED .. ",windows-preflight", 6, 0, 2, false, SHELL_CASES),
-            caseLeg("shell cases", SHELL_CASES, 7),
-            {kind = "check", title = "check"},
+            -- A single Windows LSP suite can occupy a shell worker for 17 minutes.
+            -- Deal its independent cases into the existing case jobs.
+            lane("shell", GROUPED .. ",windows-preflight", 6, 0, 2, false, WINDOWS_SHELL_CASES),
+            caseLeg("shell cases", WINDOWS_SHELL_CASES, 7),
             {kind = "gates", title = "native gates"},
             {
                 kind = "lane",
@@ -192,12 +188,10 @@ composer.platforms = {
 
 --- Every leg of one platform, one entry per job. A leg marked `fullOnly` is
 --- left out unless `full` is true, and one marked `coreOnly` unless `full` or
---- `core` is. `peOnly` replaces the legs with the platform's `peOnlyLegs`
---- where it has them.
-function composer.compose(platform, full, core, peOnly)
+--- `core` is.
+function composer.compose(platform, full, core)
     local entries = {}
-    local legs = peOnly and platform.peOnlyLegs or platform.legs
-    for _, leg in ipairs(legs) do
+    for _, leg in ipairs(platform.legs) do
         if leg.fullOnly and not full then
             goto continue
         end
@@ -263,7 +257,7 @@ if invokedDirectly then
     -- documentation and the fixpoint all run the compiler it saves.
     local builds = {
         linux = selected.linux or os.getenv("SELECTED_LINUX_COMPILER") == "true",
-        macos = selected.macos,
+        macos = selected.macos or os.getenv("SELECTED_MACOS_SMOKE") == "true",
         windows = selected.windows or os.getenv("SELECTED_WINDOWS_COMPILER") == "true",
     }
 
@@ -314,12 +308,7 @@ if invokedDirectly then
     end
     for _, platform in ipairs(composer.platforms) do
         local legs = selected[platform.key]
-            and composer.compose(
-                platform,
-                os.getenv("MACOS_FULL") == "true",
-                os.getenv("SELECTED_CORE") == "true",
-                os.getenv("SELECTED_PE_ONLY") == "true"
-            )
+            and composer.compose(platform, os.getenv("MACOS_FULL") == "true", os.getenv("SELECTED_CORE") == "true")
             or {}
         local lines = (
             "%s-legs=%s\nbuild-%s=%s\n"

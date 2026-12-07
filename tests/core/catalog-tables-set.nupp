@@ -1,0 +1,82 @@
+module nupp.core.catalogtablesset
+
+local function make(): table.Set<string>
+    return table.createset("b", "a", "b")
+end
+
+local function dynamic(...: integer): table.Set<integer>
+    return table.createset(...)
+end
+
+local set = make()
+local second = make()
+local view: Set<string> = set
+local contains = table.contains
+assert(#set == 2)
+assert(#view == 2 and table.contains(view, "b") and not contains(set, "missing"))
+assert(set.a == true and set.b == true and set.c == nil)
+set.a = true
+assert(#set == 2)
+set["a"] = nil
+set["missing"] = nil
+assert(#set == 1 and second.a == true)
+set["a"] = true
+assert(#set == 2)
+local index: {[string]: true} = set
+index.c = true
+assert(#set == 3 and set.c == true)
+
+local order = ""
+for key, value in pairs(set) do
+    local element: string = key
+    local member: true = value
+    assert(member == true)
+    order = order .. element
+end
+assert(order == "bac")
+
+local copy = table.clone(set)
+assert(#copy == 3 and copy.a and copy.b and copy.c)
+table.clear(copy)
+assert(#copy == 0 and #set == 3)
+local frozen = table.freeze(set)
+local ok = pcall(function(): nil
+    frozen["b"] = nil
+end)
+assert(not ok and #frozen == 3)
+
+local positives = dynamic(1, 2, 5, 2, 9)
+assert(#positives == 4)
+local loosened: any = positives
+loosened.label = false
+assert(#loosened == 2 and loosened.label == false and loosened[5] == true)
+loosened[3] = true
+loosened[4] = true
+assert(#loosened == 5 and loosened[9] == true)
+loosened.label = nil
+assert(#loosened == 5)
+
+local wide = dynamic(math.maxinteger, math.maxinteger, math.mininteger)
+assert(#wide == 2 and wide[math.maxinteger] == true)
+
+local empty: table.Set<string> = table.createset()
+assert(#empty == 0)
+
+local constructor: any = table.createset
+local invoked, indirect = pcall(constructor, "first", "second", "first")
+assert(invoked and #indirect == 2 and indirect.first == true)
+
+local function temporary(): any
+    local key: any = {}
+    local marked: any = table.createset(key, "permanent")
+    setmetatable(marked, {__mode = "k"})
+    assert(#marked == 2)
+
+    return marked
+end
+
+local weak = temporary()
+collectgarbage("collect")
+assert(#weak == 1 and weak.permanent == true)
+
+export const result = 1
