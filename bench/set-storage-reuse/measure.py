@@ -9,7 +9,8 @@ import tempfile
 from textwrap import indent
 
 
-WORKLOADS = {"steady": 1000, "provisioned": 8, "growing": 256}
+WORKLOADS = {"steady": 1000, "prebuilt": 8, "provisioned": 8, "growing": 256}
+DYNAMIC_RIGHT = {"provisioned", "growing"}
 FORMS = {"direct": "left = left | right", "compound": "left |= right"}
 COUNTERS = ("obj02cnt", "extgrow")
 
@@ -19,12 +20,16 @@ def program(name, workload, form, aliased=False, right_only=False):
         prefix = "local right = table.createset(1, 4)\n"
         declaration = ""
         size = "4"
+    elif workload == "prebuilt":
+        prefix = "local right = table.createset(5, 6, 7, 8, 9, 10, 11, 12)\n"
+        declaration = ""
+        size = "(steps > 0 and 12 or 4)"
     else:
         prefix = ""
         declaration = "    local right = table.createset(index + 4)\n"
         size = "steps + 4"
 
-    if workload == "provisioned":
+    if workload in {"prebuilt", "provisioned"}:
         prefix += 'local first = assert(tonumber("1")) as integer\n'
         initial = "first, 2, 3, 4, first, first, first, first, first, first, first, first"
     else:
@@ -34,13 +39,15 @@ def program(name, workload, form, aliased=False, right_only=False):
         work = "    assert(#right == 1 and table.contains(right, index + 4))\n"
         size = "4"
     elif aliased:
-        previous_size = "4" if workload == "steady" else "index + 3"
+        previous_size = {"steady": "4", "prebuilt": "(index == 1 and 4 or 12)"}.get(workload, "index + 3")
         work = f"""    local previous = left
     {FORMS[form]}
     assert(not rawequal(previous, left) and #previous == {previous_size})
 """
-        if workload != "steady":
+        if workload in DYNAMIC_RIGHT:
             work += "    assert(not table.contains(previous, index + 4))\n"
+        elif workload == "prebuilt":
+            work += "    assert(table.contains(previous, 5) == (index > 1))\n"
     else:
         work = f"    {FORMS[form]}\n"
 
@@ -118,7 +125,7 @@ def run(root, package, directory, workloads, forms):
             cases[workload + "_" + form] = program(workload + "_" + form, workload, form)
             name = workload + "_" + form + "_aliased"
             cases[name] = program(name, workload, form, aliased=True)
-        if workload != "steady":
+        if workload in DYNAMIC_RIGHT:
             name = workload + "_right_only"
             cases[name] = program(name, workload, "direct", right_only=True)
     (directory / "workloads.nupp").write_text(fixture(cases))
@@ -145,7 +152,7 @@ def run(root, package, directory, workloads, forms):
     for workload in workloads:
         steps = WORKLOADS[workload]
         control = (0, 0)
-        if workload != "steady":
+        if workload in DYNAMIC_RIGHT:
             _, control = measure(runtime, directory, workload + "_right_only", steps)
         for form in forms:
             name = workload + "_" + form
