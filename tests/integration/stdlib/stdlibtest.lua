@@ -2086,7 +2086,81 @@ function M.bitsetsReachTheCheckedModule()
 
     assert(data.WORD_BITS == nil, "word width is private implementation storage")
     assert(set:wordat(0) == 32)
-    assert(bitset(8) ~= bitset(8))
+    assert(not rawequal(bitset(8), bitset(8)))
+end
+
+function M.bitsetOperatorsAgreeWithCountedSets()
+    runClean(
+        [[
+        local bytes = require("bytes")
+        local left, right = bytes.Bitset(), bytes.Bitset()
+        for _, key in ipairs({0, 31, 32, 1023}) do
+            left:set(key)
+        end
+        for _, key in ipairs({31, 32, 95}) do
+            right:set(key)
+        end
+        right:set(2048)
+        right:clear(2048)
+
+        local a: table.Set<integer> = table.createset(0, 31, 32, 1023)
+        local b: table.Set<integer> = table.createset(31, 32, 95)
+        local union: bytes.Bitset = left | right
+        local intersection: bytes.Bitset = left & right
+        local difference: bytes.Bitset = left - right
+        local symmetric: bytes.Bitset = left ~ right
+        assert(union == (a | b) and intersection == (a & b))
+        assert(difference == (a - b) and symmetric == (a ~ b))
+        assert((left == right) == (a == b) and (left <= right) == (a <= b))
+        assert((intersection < left) == ((a & b) < a) and left <= union and union >= right)
+        assert(left == a and right == b and left == (left | left))
+        assert(#(left - left) == 0 and #(left ~ left) == 0)
+        assert(bytes.Bitset(1) == bytes.Bitset(8))
+
+        local generic: Set<integer> = left
+        local mixed: table.Set<integer> = left | b
+        assert(mixed == union and mixed[95])
+        assert(table.contains(generic, 1023) and not table.contains(generic, -1) and #generic == 4)
+        local keys: {integer} = {}
+        for key, member in pairs(generic) do
+            assert(member == true)
+            keys[#keys + 1] = key
+        end
+        assert(#keys == 4 and keys[1] == 0 and keys[2] == 31 and keys[3] == 32 and keys[4] == 1023)
+        assert(tostring(generic) == "Set{0, 31, 32, 1023}")
+    ]],
+        "bitset-contract.nupp"
+    )
+end
+
+function M.keysetViewsFollowRawTableKeys()
+    runClean(
+        [[
+        local source: {[string]: boolean} = {old = false, keep = true}
+        local view: Set<string> = table.keyset(source)
+        assert(#view == 2 and table.contains(view, "old"))
+        source.old = nil
+        source.new = false
+        assert(not table.contains(view, "old") and table.contains(view, "new"))
+        assert(view == table.createset("keep", "new"))
+
+        local actual: {[string]: true} = {}
+        for key, present in pairs(view) do
+            actual[key] = present
+        end
+        assert(actual.keep and actual.new and actual.old == nil)
+
+        local function viewOnly(): Set<boolean>
+            local keys: {[boolean]: string} = {[false] = "present"}
+            local make = table.keyset
+            return make(keys)
+        end
+        local retained = viewOnly()
+        collectgarbage("collect")
+        assert(#retained == 1 and table.contains(retained, false) and not table.contains(retained, true))
+    ]],
+        "table-keyset.nupp"
+    )
 end
 
 function M.openFilesAreOwnersOverTheSharedReaderContract()
