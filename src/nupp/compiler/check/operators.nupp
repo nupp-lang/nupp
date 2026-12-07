@@ -10,6 +10,7 @@ module nupp.compiler.check.operators
 
 local apiidentity = require("nupp.compiler.apiidentity")
 local consteval = require("nupp.compiler.types.consteval")
+local settypes = require("nupp.compiler.types.settypes")
 
 --- A set of operator tokens.
 local type Set = {[string]: boolean}
@@ -72,6 +73,9 @@ export const contractMetamethod = {
     __len = true,
     __contains = true,
     __pairs = true,
+    __bor = true,
+    __band = true,
+    __bxor = true,
     __eq = true,
     __lt = true,
     __le = true,
@@ -103,6 +107,9 @@ export const runtimeMetamethod = {
     __gc = true,
     __pairs = true,
     __ipairs = true,
+    __bor = true,
+    __band = true,
+    __bxor = true,
 } as Set
 
 local T = require("nupp.compiler.types")
@@ -636,6 +643,56 @@ export function install(c: state.Checker): state.ExprHandlers
             c.diag("NUPP2602", node, "an ownership-bearing value cannot be selected by a logical operator", nil, {
                 help = "move or drop the owner explicitly in each control-flow branch"
             })
+        end
+        local setMethod = settypes.metamethod(op)
+        if setMethod then
+            local globals = c.env and c.env.globalTypes
+            local contract = globals and globals.Set
+            local left, right = settypes.element(lt, contract), settypes.element(rt, contract)
+            if left ~= nil or right ~= nil then
+                local element = left or right or T.any
+                if (left == nil and lt ~= T.any)
+                    or (right == nil and rt ~= T.any)
+                    or (left ~= nil and right ~= nil and not (isA(left, right) and isA(right, left)))
+                then
+                    c.diag("NUPP2003", node, "set operators require sets with the same element type")
+                    return T.any
+                end
+                local typed = node as any
+                local leftCounted, rightCounted = settypes.counted(lt), settypes.counted(rt)
+                typed.setBitwise = bitops[op] == true
+                typed.effectUnknownOperation = not compare[op] or not (leftCounted and rightCounted)
+                local leftOrigin, rightOrigin = settypes.origin(lt), settypes.origin(rt)
+                if leftOrigin ~= nil and leftOrigin == rightOrigin and leftOrigin.declKind == "record" then
+                    local reverse = op == ">" or op == ">="
+                    local override = c.metamethodOf(reverse and rt or lt, setMethod)
+                    if override then
+                        local operands = reverse and {rt, lt} or {lt, rt}
+                        local sites = reverse and {rhs, lhs} or {lhs, rhs}
+                        local result = c.applyContract(override, operands, sites, node, setMethod)
+                        return compare[op] and T.boolean or result
+                    end
+                end
+                if compare[op] then
+                    return T.boolean
+                end
+                if leftCounted
+                    or rightCounted
+                    or leftOrigin ~= nil
+                    and rightOrigin ~= nil
+                    and leftOrigin.declKind == "record"
+                    and rightOrigin.declKind == "record"
+                then
+                    return settypes.instance(globals and globals["table.Set"], element)
+                end
+
+                return settypes.instance(contract, element)
+            elseif lt == T.any and rt == T.any and (bitops[op] or op == "-") then
+                local typed = node as any
+                typed.setBitwise = bitops[op] == true
+                typed.effectUnknownOperation = true
+                return T.any
+            end
         end
         if arith[op] then
             local mmName = op ~= "//" and metamethod[op] or nil

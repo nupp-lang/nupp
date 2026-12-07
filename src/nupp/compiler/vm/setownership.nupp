@@ -1,0 +1,227 @@
+module nupp.compiler.vm.setownership
+
+local library = require("nupp.compiler.vm.corelibrary")
+local signatures = require("nupp.compiler.vm.graphsignatures")
+local operations = require("nupp.runtime.setoperations")
+
+const NEW_SET = library.id("TABLE_NEWSET")
+const CREATE_SET = library.id("TABLE_CREATESET")
+const SET_BITWISE = library.id("SET_BITWISE")
+const TABLE_CONTAINS = library.id("TABLE_CONTAINS")
+const NEXT = library.id("NEXT")
+const YIELD = library.id("COROUTINE_YIELD")
+
+local type Values = {[integer]: boolean}
+local type Transport = {[integer]: {integer}}
+local type Union = {
+    block: any,
+    index: integer,
+    lhs: integer,
+    rhs: integer,
+    result: integer,
+    selector: integer
+}
+
+local function connect(links: Transport, from: integer, to: integer): nil
+    if links[from] == nil then
+        links[from] = {}
+    end
+    local nextValues = links[from] as {integer}
+    nextValues[#nextValues + 1] = to
+end
+
+local function link(links: Transport, a: integer, b: integer): nil
+    connect(links, a, b)
+    connect(links, b, a)
+end
+
+local function unionAt(g: any, block: any, index: integer): Union?
+    local args = block.args[index]
+    local previous = index - 1
+    -- Tagged Set operators emit their own selector immediately before the call.
+    if block.op[previous] ~= "K" or block.dst[previous] ~= args[2] then
+        return nil
+    end
+    local selector = (block.args[previous][1] + 1) as integer
+    local value = g.constants[selector]
+    if value.kind ~= "int64" or value.value ~= tostring(operations.UNION as integer) then
+        return nil
+    end
+
+    return {block = block, index = index, lhs = args[3], rhs = args[4], result = block.dst[index], selector = selector}
+end
+
+local function collect(g: any): (Transport, {Union}, integer)
+    local links: Transport = {}
+    local unions: {Union} = {}
+    local constructors: integer = 0
+    for _, block in ipairs(g.blocks) do
+        for index, name in ipairs(block.op) do
+            if name == "Move" then
+                link(links, block.args[index][1], block.dst[index])
+            elseif name == "LibCall" then
+                local call = block.args[index][1]
+                if call == NEW_SET or call == CREATE_SET then
+                    constructors += 1
+                elseif call == SET_BITWISE then
+                    local candidate = unionAt(g, block, index)
+                    if candidate then
+                        unions[#unions + 1] = candidate
+                    end
+                end
+            end
+        end
+        local offset = signatures.resultOffset(block.term)
+        for _, edge in ipairs(block.term.edges) do
+            local params = g.blocks[edge.target].params
+            for index, argument in ipairs(edge.args) do
+                link(links, argument, params[index + offset])
+            end
+        end
+    end
+
+    return links, unions, constructors
+end
+
+local function aliases(links: Transport, initial: {integer}): Values
+    local seen: Values = {}
+    for _, value in ipairs(initial) do
+        seen[value] = true
+    end
+    local cursor: integer = 1
+    local empty: {integer} = {}
+    while cursor <= #initial do
+        for _, value in ipairs(links[initial[cursor]] or empty) do
+            if not seen[value] then
+                seen[value] = true
+                initial[#initial + 1] = value
+            end
+        end
+        cursor += 1
+    end
+
+    return seen
+end
+
+local function allowedRead(op: string, call: integer, index: integer): boolean
+    return (op == "Move" or op == "Len" or op == "GetIdx") and index == 1
+        or (call == TABLE_CONTAINS or call == NEXT) and index == 2
+end
+
+local function trueConstant(g: any, block: any, index: integer, value: integer): boolean
+    for prior = index - 1, 1, -1 do
+        if block.dst[prior] == value then
+            return block.op[prior] == "K" and g.constants[block.args[prior][1] + 1].kind == "true"
+        end
+    end
+
+    return false
+end
+
+local function termSafe(g: any, term: any, members: Values, current: Values): boolean
+    if members[term.callee]
+        or members[term.spread]
+        or members[term.value] and (term.kind ~= "return" or not current[term.value])
+    then
+        return false
+    end
+    for _, operand in ipairs(term.args or {}) do
+        if members[operand] then
+            return false
+        end
+    end
+    for _, operand in ipairs(term.values or {}) do
+        if members[operand] and (term.kind ~= "return" or not current[operand]) then
+            return false
+        end
+    end
+    local offset = signatures.resultOffset(term)
+    for _, edge in ipairs(term.edges) do
+        local params = g.blocks[edge.target].params
+        for index, parameter in ipairs(params) do
+            if members[parameter] then
+                if index <= offset
+                    or not current[edge.args[index - offset]]
+                    or term.kind ~= "jump" and term.kind ~= "branch"
+                then
+                    return false
+                end
+            end
+        end
+    end
+
+    return true
+end
+
+local function prove(g: any, members: Values, candidate: Union, left: boolean): boolean
+    local fresh: integer = 0
+    for _, block in ipairs(g.blocks) do
+        local current: Values = {}
+        local live = false
+        for _, param in ipairs(block.params) do
+            if members[param] then
+                if live or param <= g.nparams then
+                    return false
+                end
+                current[param], live = true, true
+            end
+        end
+        local initializing = false
+        for index, op in ipairs(block.op) do
+            local args, dst = block.args[index], block.dst[index]
+            local call = op == "LibCall" and library.split(args[1]) or 0
+            local union = block == candidate.block and index == candidate.index
+            local signature = signatures.parsed[op]
+            for operand, value in ipairs(args) do
+                local class = signatures.operandClass(signature, operand)
+                if (class == "a" or signatures.classes[class] ~= nil) and members[value] then
+                    local accepted = allowedRead(op, call, operand)
+                        or union and operand == (left and 3 or 4)
+                        or initializing and op == "SetIdx" and operand == 1 and trueConstant(g, block, index, args[3])
+                    if not current[value] or not accepted then
+                        return false
+                    end
+                end
+            end
+            if live and call == YIELD then
+                return false
+            end
+            if members[dst] then
+                if call == NEW_SET or call == CREATE_SET then
+                    if live or fresh ~= 0 then
+                        return false
+                    end
+                    fresh = dst
+                    initializing = call == NEW_SET
+                elseif union and left then
+                    -- The functional operation ends the old lifetime. An
+                    -- alias of that generation cannot observe the update.
+                    current = {}
+                    initializing = false
+                elseif op ~= "Move" then
+                    return false
+                end
+                current[dst], live = true, true
+            end
+        end
+        if not termSafe(g, block.term, members, current) then
+            return false
+        end
+    end
+
+    return fresh ~= 0
+end
+
+export function apply(g: any): nil
+    local links, unions, constructors = collect(g)
+    if constructors < 2 then
+        return
+    end
+    for _, candidate in ipairs(unions) do
+        local left = aliases(links, {candidate.lhs, candidate.result})
+        local right = aliases(links, {candidate.rhs})
+        if not left[candidate.rhs] and prove(g, left, candidate, true) and prove(g, right, candidate, false) then
+            g.constants[candidate.selector].value = tostring(operations.OWNED_UNION as integer)
+        end
+    end
+end

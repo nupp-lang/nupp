@@ -1,0 +1,35 @@
+@!internal
+module nupp.runtime.setoperations
+
+export const UNION: uint64 = 1ULL
+export const INTERSECTION: uint64 = 2ULL
+export const DIFFERENCE: uint64 = 3ULL
+export const SYMMETRIC_DIFFERENCE: uint64 = 4ULL
+export const EQUAL: uint64 = 5ULL
+export const SUBSET: uint64 = 6ULL
+export const PROPER_SUBSET: uint64 = 7ULL
+export const DISPLAY: uint64 = 8ULL
+export const UNION_IN_PLACE: uint64 = 9ULL
+export const INTERSECT_IN_PLACE: uint64 = 10ULL
+export const SUBTRACT_IN_PLACE: uint64 = 11ULL
+export const OWNED_UNION: uint64 = 12ULL
+
+export function appendsRight(operation: uint64): boolean
+    return operation == UNION or operation == SYMMETRIC_DIFFERENCE or operation == UNION_IN_PLACE
+end
+
+export function keepsLeft(operation: uint64, present: boolean): boolean
+    return operation == UNION
+        or operation == INTERSECTION and present
+        or operation == INTERSECT_IN_PLACE and present
+        or (operation == DIFFERENCE or operation == SYMMETRIC_DIFFERENCE or operation == SUBTRACT_IN_PLACE)
+        and not present
+end
+
+export function compares(operation: uint64): boolean
+    return operation >= EQUAL and operation <= PROPER_SUBSET
+end
+
+export function mutates(operation: uint64): boolean
+    return operation >= UNION_IN_PLACE and operation <= SUBTRACT_IN_PLACE
+end
