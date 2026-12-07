@@ -29,6 +29,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: Windows x86-64
+            os: windows-2022
+            artifact: nupp-windows-x86_64
+            platform: x86_64-pc-windows-msvc
           - name: Windows arm64
             os: windows-11-arm
             artifact: nupp-windows-arm64
