@@ -28,7 +28,7 @@ local record KeyView<K> is Set<K>
         return size
     end
 
-    function __pairs(self): (function(any, any): ((K, true) | (nil)), KeyView<K>, nil)
+    function __pairs(self): (function(any, any): ((K, true) | (nil)), table, nil)
         return keyStep, self, nil
     end
 end
