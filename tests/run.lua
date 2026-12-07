@@ -2563,6 +2563,48 @@ local timingsPath = buildRoot .. "/.nupp-test-times.json"
 --- is a miss rather than a wrong answer.
 local shardCacheRoot = buildRoot .. "/.nupp-test-cache"
 
+-- On the core, a module the compiler bundle does not carry is compiled from its
+-- source by every process that requires it, which for the compiler's own Cranelift
+-- lowering is over a minute a process. The run vouches for what such a compile
+-- reads -- this checkout's src/ as it is now, by a digest of every file in it -- so
+-- its processes keep those chunks for one another (nupp.runtime.chunkfiles,
+-- moduleEntry). Named once, by the first runner; the processes it starts inherit it.
+-- NUPP_TEST_MODULE_CACHE=0 turns it off.
+do
+    local handed = rawget(_G, "__NUPP_TEST_HOST_CALLS")
+    local root = os.getenv("NUPP_COMPILER_ROOT")
+    if engine == "core"
+        and type(handed) == "table"
+        and handed.setenv
+        and root
+        and root ~= ""
+        and os.getenv("NUPP_CORE_MODULE_CACHE_SALT") == nil
+        and os.getenv("NUPP_TEST_MODULE_CACHE") ~= "0"
+    then
+        local made, salt, directory = pcall(function()
+            local fs = require("nupp.compiler.fs")
+            local digest = require("nupp.compiler.hostservices").hash.digest
+            local parts = {}
+
+            -- Dot directories hold build caches, not source.
+            local function hidden(name)
+                return name:sub(1, 1) == "."
+            end
+
+            for _, path in ipairs(fs.listFiles(root .. "/src", hidden)) do
+                parts[#parts + 1] = path .. "\0" .. digest(assert(fs.readFile(path)))
+            end
+
+            return digest(table.concat(parts, "\0")), fs.absolute(shardCacheRoot .. "/modules")
+        end)
+        if made and type(directory) == "string" and os.execute("mkdir -p '" .. directory .. "'") == 0 then
+            handed.setenv("NUPP_CORE_MODULE_CACHE", directory, 1)
+            handed.setenv("NUPP_CORE_MODULE_CACHE_ROOT", root, 1)
+            handed.setenv("NUPP_CORE_MODULE_CACHE_SALT", salt, 1)
+        end
+    end
+end
+
 -- Reports are process-private files. Suite output is never a framing protocol.
 local workerReports = {root = nil, next = 0}
 
