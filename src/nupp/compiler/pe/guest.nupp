@@ -186,6 +186,11 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     -- that acquires cleanups. The evaluator builds none of those (`route`).
     ctx.takeArgument = function(_: any): nil
     end
+    -- A numeric loop's step the evaluator knows, which the profile's plan
+    -- specializes the loop's direction on.
+    ctx.knownStep = function(node: any): any
+        return ev.knownSteps and ev.knownSteps[node]
+    end
     for _, name in ipairs({"varargPack", "when", "select", "write", "trackTemporary", "afterCall", "loop"}) do
         ctx[name] = function(...: any): any
             return refuse("tagged lowering through " .. name)

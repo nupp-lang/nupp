@@ -78,7 +78,7 @@ function M.everyFunctionOwnerIsBuiltByTheEvaluator()
             test.eq(evaluated[owner.id], true, owner.name .. ": " .. tostring(evaluated[owner.id]))
         end
     end
-    assert(functions >= 11, "the fixture's functions: " .. functions)
+    assert(functions >= 15, "the fixture's functions: " .. functions)
 end
 
 function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
@@ -92,7 +92,21 @@ end
 function M.loopsAreNoLargerThanFunctiongraphs()
     local lowered = byName(program.compile(recordfactory.describe({checked()}, NAME), tagged.forVersion(8)))
     local mine = byName(built)
-    for _, name in ipairs({"sum", "countdown", "halves", "odd", "kept", "edge", "none", "listed", "keyed", "iterated"}) do
+    for _, name in ipairs({
+        "sum",
+        "countdown",
+        "halves",
+        "odd",
+        "kept",
+        "edge",
+        "none",
+        "listed",
+        "keyed",
+        "iterated",
+        "strided",
+        "falling",
+        "leaping"
+    }) do
         assert(size(mine[name]) <= size(lowered[name]), name .. ": " .. size(mine[name]) .. " > " .. size(lowered[name]))
     end
 end
@@ -113,6 +127,21 @@ function M.interpretationAnswersTheFixture()
     test.eq(run("listed", {5, 6, 7}), 38)
     test.eq(run("keyed", {a = 1, bb = 2, ccc = 3}), 14)
     test.eq(run("iterated", 4), 134)
+    test.eq(run("strided", 10), 1480)
+    test.eq(run("falling", 7), 7531)
+    test.eq(run("leaping", math.maxinteger - 3), 2)
+    local ok, problem = pcall(run, "stalled", 3)
+    assert(not ok and tostring(problem):find("'for' step is zero", 1, true), tostring(problem))
+end
+
+-- A step the evaluator knows settles the loop's direction: no test of the
+-- step's sign or of zero is left in the graph, which functiongraph keeps.
+function M.knownStepsLeaveOneDirection()
+    local lowered = byName(program.compile(recordfactory.describe({checked()}, NAME), tagged.forVersion(8)))
+    local mine = byName(built)
+    for _, name in ipairs({"strided", "falling", "leaping"}) do
+        assert(size(mine[name]) < size(lowered[name]), name .. ": " .. size(mine[name]) .. " >= " .. size(lowered[name]))
+    end
 end
 
 return M

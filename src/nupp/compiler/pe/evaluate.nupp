@@ -37,6 +37,7 @@ local guest = require("nupp.compiler.pe.guest")
 local interpret = require("nupp.compiler.pe.interpret")
 local numeric = require("nupp.compiler.pe.numeric")
 local policy = require("nupp.compiler.pe.policy")
+local taggedstatements = require("nupp.compiler.vm.taggedstatements")
 const {type Module} = require("nupp.compiler.pe.coreform")
 
 -- How a statement list stopped early in a loop run at evaluation time.
@@ -2382,7 +2383,17 @@ local function plannedLoop(ev: any, s: any): nil
         -- The controls are evaluated, in order, before the loop.
         prepared = {[stat.start] = lift(ev, s, controls[1]), [stat.stop] = lift(ev, s, controls[2])}
         if stat.step ~= nil then
-            prepared[stat.step] = lift(ev, s, controls[3])
+            local step = controls[3]
+            if isKnown(step) and step.value == 0 and typeKind(stat.stop.inferredType) ~= "any" then
+                -- A known zero step raises once the controls are evaluated,
+                -- as the loop would.
+                taggedstatements.zeroStep(ev.ctx, stat)
+                return
+            elseif isKnown(step) and type(step.value) == "number" then
+                ev.knownSteps = ev.knownSteps or {}
+                ev.knownSteps[stat.step] = step.value
+            end
+            prepared[stat.step] = lift(ev, s, step)
         end
     elseif not ev.tagged then
         exec(ev, s.desugared)
