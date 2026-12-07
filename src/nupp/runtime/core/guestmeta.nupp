@@ -52,6 +52,7 @@ export const META_MODE: uint64 = 20ULL
 -- function that raises when a store would break one.
 export const META_FIELDS: uint64 = 21ULL
 export const META_CONTAINS: uint64 = 22ULL
+export const META_SET_OPERATION: uint64 = 23ULL
 
 -- The field kinds a record declaration checks a store against: any number,
 -- a boolean, a string.
@@ -119,6 +120,8 @@ local function makeMetaKey(ctx: voidptr, which: uint64): uint64
         elseif which == META_CONTAINS then
             refused = strings.appendWord(h, builder, 0x6961746e6f635f5fULL, 8ULL)
                 | strings.appendWord(h, builder, 0x736eULL, 2ULL)
+        elseif which == META_SET_OPERATION then
+            refused = strings.appendWord(h, builder, 0x706f74657300ULL, 6ULL)
         else
             refused = strings.appendWord(h, builder, 0x61746174656d5f5fULL, 8ULL)
                 | strings.appendWord(h, builder, 0x656c62ULL, 3ULL)

@@ -310,6 +310,9 @@ closures or suspension follows the compiler track.
     - [ ] `pe-compile-closures-errors` Compile closures, errors and cleanup through the evaluator
       - Closures, captures, `error`, `pcall`, `defer` and metamethod dispatch lower through the evaluator and agree with `functiongraph` and interpretation, including error order.
       - Functions using them route through the evaluator in the real build whenever their other constructs are supported, and `functiongraph`'s handling of a construct is deleted once no function using it still falls back.
+    - [ ] `pe-compile-casts` Compile casts and parameter modes through the evaluator
+      - Casts, parameter modes, implicit method receivers and records declared in other modules lower through the evaluator and agree with `functiongraph` and interpretation.
+      - Functions using them route through the evaluator in the real build whenever their other constructs are supported, and `functiongraph`'s handling of a construct is deleted once no function using it still falls back.
     - [ ] `pe-compile-suspension` Compile suspension and coroutines through the evaluator
       - Parks, resumes and coroutines lower through the evaluator, and a park inside inlined code materializes every logical frame first.
       - Functions using them route through the evaluator in the real build whenever their other constructs are supported, and `functiongraph`'s handling of a construct is deleted once no function using it still falls back.
@@ -334,7 +337,7 @@ closures or suspension follows the compiler track.
           - Every dispatched handler comes from the step function, issued through the native frame and service contracts, and `__core-c` emits it under the shipped name.
           - Derived handlers replace the shipped ones in the generated runtime, the full suite passes, and the derived handlers compile to no more instructions in total than the shipped ones, with none more than one instruction over its shipped handler.
         - [ ] `residual-shipped-handlers` Delete the shipped handlers
-          - Derived handlers are no slower than the shipped ones on the native comparison suite that `benchmark-suite` publishes, and the shipped handler bodies are deleted.
+          - Derived handlers are no slower than the shipped ones on `bench/vm/workloads.bench.nupp`, run with the paired `--against` protocol (`--forks 12 --margin 2`) on the reference Mac with the target, host and settings recorded, and the shipped handler bodies are deleted.
       - [ ] `pe-baseline-track` Build the baseline JIT
         - [ ] `baseline-stitch` Stitch per-opcode templates into compiled functions
           - Per-opcode templates are lowered through the owned backend at build time into ARM64 code with holes for slot offsets, branch targets and exit pcs, and a stitcher copies and patches them into one handler-ABI function per hot function.

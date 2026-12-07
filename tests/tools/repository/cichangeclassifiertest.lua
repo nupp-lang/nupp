@@ -443,6 +443,40 @@ function M.workerChannelDeliveryRunsInDedicatedLegsOnEveryPlatform()
     end
 end
 
+function M.balancedShellCasesExcludeTheSameSuitesFromTheShellLane()
+    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    local expected = {
+        linux = {shards = 6, cases = {"lsptest"}},
+        windows = {shards = 7, cases = {"lsptest", "parallelchecktest", "hotreloadtest", "builtinpackagetest"}},
+    }
+    for _, platform in ipairs(composer.platforms) do
+        local plan = expected[platform.key]
+        if plan then
+            local caseJobs = 0
+            for _, entry in ipairs(composer.compose(platform, true, true)) do
+                test(entry.kind ~= "check", "the Windows checker runs with the native gates")
+                local cases = entry.select:match("^%-%-case%-shards=(.+)$")
+                if cases then
+                    local names = "," .. cases .. ","
+                    if names:find(",lsptest,", 1, true) then
+                        caseJobs = caseJobs + 1
+                        test.eq(entry.jobs, 1)
+                        for _, name in ipairs(plan.cases) do
+                            test(names:find("," .. name .. ",", 1, true), platform.key .. " should shard " .. name)
+                        end
+                    end
+                elseif entry.select:match("^%-%-lane=shell ") then
+                    local excluded = "," .. (entry.select:match("%-%-exclude=([^ ]+)") or "") .. ","
+                    for _, name in ipairs(plan.cases) do
+                        test(excluded:find("," .. name .. ",", 1, true), platform.key .. " should exclude " .. name)
+                    end
+                end
+            end
+            test.eq(caseJobs, plan.shards)
+        end
+    end
+end
+
 function M.packagingChangeSelectsEveryPlatform()
     selects("templates/library/nupp.lua", {"linux-integration", "macos-integration", "windows-integration"})
 end

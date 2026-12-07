@@ -9,6 +9,7 @@
         "required-ci"
       ],
       "reviews": 0,
+      "tasksPerPull": 4,
       "landing": "human",
       "method": "rebase"
     },
@@ -34,7 +35,10 @@
     }
   },
   "projects": {
-    "board": "https://github.com/orgs/nupp-lang/projects/2",
+    "board": "https://github.com/orgs/nupp-lang/projects/6",
+    "epics": {
+      "partial-evaluation-compiler": "https://github.com/orgs/nupp-lang/projects/7"
+    },
     "epicBoards": true
   }
 }

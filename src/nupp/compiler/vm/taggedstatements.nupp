@@ -25,6 +25,11 @@ local graphimage = require("nupp.compiler.vm.graphimage")
 local recipe = require("nupp.runtime.core.integerrecipe")
 local scalarType = taggedvalues.scalarType
 local typeKind = taggedvalues.typeKind
+local setoperations = require("nupp.runtime.setoperations")
+
+local setBits: {
+    [string]: uint64
+} = {["|"] = setoperations.UNION, ["&"] = setoperations.INTERSECTION, ["~"] = setoperations.SYMMETRIC_DIFFERENCE,}
 
 const DIRECTION: integer = 4
 
@@ -420,6 +425,23 @@ local function ordinaryBinary(ctx: any, node: any, expected: string?, version: i
     local operation = node.op.kind or node.op.text
     need(expected == nil or expected == "tagged", "tagged result required")
     if version >= 8 then
+        if node.setBitwise and setBits[operation] ~= nil then
+            local operands = ctx.operands({node.lhs, node.rhs}, {"tagged", "tagged"})
+            if operands == nil then
+                return nil
+            end
+            if operation == "|" then
+                ctx.hasSetUnion = true
+            end
+            local action = ctx.emit(node, "K", {pool(ctx, "int64", tostring(setBits[operation] as integer))}, "tagged")
+
+            return ctx.emit(
+                node,
+                "LibCall",
+                {corelibrary.id("SET_BITWISE"), action, operands[1], operands[2]},
+                "tagged"
+            )
+        end
         if node.fixedArithmetic then
             return scalar(ctx, node, node.fixedArithmetic, {node.lhs, node.rhs})
         end

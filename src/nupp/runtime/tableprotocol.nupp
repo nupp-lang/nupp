@@ -1,0 +1,68 @@
+@!internal
+module nupp.runtime.tableprotocol
+
+local hostcalls = require("nupp.runtime.hostcalls")
+
+export type PairIterator = @nosuspend function(): ((any, any) | (nil))
+local type PairStep = @nosuspend function(any, any): (any, any)
+local type PairFactory = function(borrows source: table): (PairStep, any, any)
+
+export function counted(value: any): boolean
+    return hostcalls.snapshotinspectstorage(value) == true
+end
+
+-- Library protocols consult the actual metatable even when it is protected.
+export function protocolMember(borrows value: table, name: string): any
+    local mt: any = hostcalls.snapshotmetatable(value)
+    if mt ~= nil then
+        return rawget(mt, name)
+    end
+
+    return nil
+end
+
+export function pairs(borrows t: table, native: boolean?): PairIterator borrows (t)
+    local factory: PairFactory? = not native and (protocolMember(t, "__pairs") as PairFactory?) or nil
+    local step: PairStep? = nil
+    local state: any, key: any = nil, nil
+    if factory ~= nil then
+        step, state, key = factory(t)
+    end
+    -- The builtin traverses synchronously and retains no table beyond the call.
+    local nextPair = next as @nosuspend function(borrows source: table, key: any?): (any, any)
+    local finished = false
+    local iterate: @nosuspend function(): (
+        (any, any) | (nil)
+    ) borrows (t) = function(): ((any, any) | (nil)) borrows (t)
+        if finished then
+            return nil
+        end
+        local found: any, value: any = nil, nil
+        if step ~= nil then
+            found, value = step(state, key)
+        else
+            found, value = nextPair(t, key)
+        end
+        key = found
+        if found == nil then
+            finished = true
+            return nil
+        end
+
+        return found, value
+    end
+
+    return iterate
+end
+
+export function contains(t: table, element: any): boolean
+    if type(t) ~= "table" then
+        error("bad argument #1 to 'contains' (table expected)", 2)
+    end
+    local contains: any = protocolMember(t, "__contains")
+    if contains ~= nil and not counted(t) then
+        return contains(t, element)
+    end
+
+    return rawget(t, element) == true
+end

@@ -16,6 +16,7 @@ local scalartypeof = require("nupp.compiler.vm.scalartypeof")
 local ownedclosures = require("nupp.compiler.vm.ownedclosures")
 local construction = require("nupp.compiler.vm.construction")
 local constructionreuse = require("nupp.compiler.vm.constructionreuse")
+local setownership = require("nupp.compiler.vm.setownership")
 local taggedstructs = require("nupp.compiler.vm.taggedstructs")
 local exportforwarders = require("nupp.compiler.vm.exportforwarders")
 local derivedmembers = require("nupp.compiler.vm.derivedmembers")
@@ -3067,6 +3068,9 @@ export function forVersion(version: integer, eliminateRecords: boolean?): any
             -- The frontend verified the original graph. Remove only unused
             -- transport, then compact hints before the core's bounded copy.
             compactTagged(g)
+            if ctx.hasSetUnion then
+                setownership.apply(g)
+            end
             graph.verify(g)
             if ctx.hasRecordConstruction then
                 localrecord.analyze(g, catalog(ctx), eliminateRecords ~= false)

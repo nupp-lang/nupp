@@ -172,6 +172,9 @@ The checker dispatches these contracts:
 | `__concat` | .. | left, right |
 | `__len` | # | operand |
 | `__lt`, `__le` | ordered comparison | left, right |
+| `__contains` | `table.contains(set, element)` | set, element |
+| `__pairs` | `pairs(set)` | set |
+| `__bor`, `__band`, `__bxor` | set union, intersection, symmetric difference | left, right |
 
 `__eq` and `__tostring` may also be declared as protocol surface. Equality is
 always a valid Lua operation and always returns `boolean`, so the checker does
@@ -179,6 +182,11 @@ not need a contract to type the expression. Lua additionally requires both
 operands to share the same `__eq` handler identity, which a function type
 cannot express. `__tostring` participates in interface conformance but does not
 change the static result of `tostring`, which is always `string`.
+
+The `Set<T>` contract adds set membership and iteration and supplies default
+operators, including equality by membership. See
+[sets.md](types/sets.md#overriding-default-operators) for record overrides
+and mixed operands.
 
 Primitive operators are checked when no contract applies, so `#true`,
 arithmetic on unrelated values, and ordered comparison between plain records
