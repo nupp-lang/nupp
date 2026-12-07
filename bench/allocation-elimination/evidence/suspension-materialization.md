@@ -24,7 +24,7 @@ scalar code and needs no record. Recovering a record at such a pause for a
 different body is the recovery-recipe work.
 
 The native core's debugger interface, `debug.getinfo`, reads no local
-values. A call to it while a record is live keeps the record allocated,
-because only inert operations may fall inside the scalar range
-(`coregraphexecutabletest`'s
-`localRecordScalarsKeepRecordsLiveAcrossDebuggerInspection`).
+values. A call to it is not inert, so it never falls inside the scalar
+range: the record is concrete before it, as in the stepped fixture's
+yielding path. The checkpoint description is the interface that reads a
+frame's values, and the fixture inspects it at the yield.
