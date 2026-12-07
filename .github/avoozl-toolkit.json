@@ -5,13 +5,39 @@
     "nupp": {
       "repository": "nupp-lang/nupp",
       "base": "core-dev",
-      "checks": ["required-ci"],
+      "checks": [
+        "required-ci"
+      ],
+      "reviews": 0,
+      "landing": "human",
+      "method": "rebase"
+    },
+    "nupp-pe": {
+      "repository": "nupp-lang/nupp",
+      "base": "pe-integration",
+      "checks": [
+        "required-ci"
+      ],
       "reviews": 0,
       "landing": "human",
       "method": "rebase"
     }
   },
   "progress": "pull",
-  "approvers": ["mtdowling"],
-  "unattended": false
+  "approvers": [
+    "mtdowling"
+  ],
+  "unattended": false,
+  "integrations": {
+    "nupp-pe": {
+      "base": "core-dev"
+    }
+  },
+  "projects": {
+    "board": "https://github.com/orgs/nupp-lang/projects/6",
+    "epics": {
+      "partial-evaluation-compiler": "https://github.com/orgs/nupp-lang/projects/7"
+    },
+    "epicBoards": true
+  }
 }
