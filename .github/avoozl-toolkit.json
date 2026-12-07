@@ -35,6 +35,9 @@
   },
   "projects": {
     "board": "https://github.com/orgs/nupp-lang/projects/6",
+    "epics": {
+      "partial-evaluation-compiler": "https://github.com/orgs/nupp-lang/projects/7"
+    },
     "epicBoards": true
   }
 }
