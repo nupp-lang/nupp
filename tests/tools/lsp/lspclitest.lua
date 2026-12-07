@@ -3,7 +3,7 @@ local json = require("testjson")
 local test = require("assert")
 
 local HERE = require("helpers.paths").absoluteTests
-local NUPP = HERE .. "/../bin/nupp"
+local incli = require("helpers.incli")
 
 local function tempProject(files)
     local dir = os.tmpname()
@@ -18,11 +18,17 @@ local function tempProject(files)
     return dir
 end
 
+-- `command` may end the way a shell line here did: `2>&1` (both streams are
+-- captured anyway) and `; echo LABEL$?`, which appends the label and status.
 local function capture(dir, command)
-    local pipe = assert(io.popen(("cd '%s' && '%s' %s 2>&1"):format(dir, NUPP, command)))
-    local output = pipe:read("*a")
-    pipe:close()
-    return output
+    local label = command:match(';%s*echo%s+"?([^"$]*)%$%?"?%s*$')
+    command = command:gsub(';%s*echo%s+.*$', ""):gsub("%s*2>&1%s*$", "")
+    local code, _, _, both = incli.run(incli.words(command), {cwd = dir})
+    if label then
+        both = both .. label .. code .. "\n"
+    end
+
+    return both
 end
 
 -- `--json` promises a clean stdout, so a JSON capture must not fold stderr into
@@ -30,9 +36,7 @@ end
 -- which never happens in a warm single-suite run and lands in front of the
 -- payload under a full parallel one.
 local function captureJson(dir, command)
-    local pipe = assert(io.popen(("cd '%s' && '%s' %s"):format(dir, NUPP, command)))
-    local output = pipe:read("*a")
-    pipe:close()
+    local _, output = incli.run(incli.words(command), {cwd = dir})
     return output
 end
 

@@ -11,6 +11,25 @@ local currentDir = assert(cwdPipe:read("*l"))
 cwdPipe:close()
 local ROOT = HERE:sub(1, 1) == "/" and (HERE .. "/..") or (currentDir .. "/" .. HERE .. "/..")
 
+-- `cd 'DIR' && 'ROOT/bin/nupp' ARGS > 'OUT' 2> 'ERR'`, run in this process:
+-- the command's streams go to the files it named, and the answer is its status.
+local function nuppExecute(command)
+    local dir, argv, out, err = command:match("^cd '([^']+)' && '[^']+/bin/nupp' (.-) > '?([^' ]+)'? 2> '([^']+)'$")
+    assert(dir, "not a nupp command line: " .. command)
+    local incli = require("helpers.incli")
+    local status, stdout, stderr = incli.run(incli.words(argv), {cwd = dir, descriptors = true})
+    if out ~= "/dev/null" then
+        local file = assert(io.open(out, "wb"))
+        file:write(stdout)
+        file:close()
+    end
+    local file = assert(io.open(err, "wb"))
+    file:write(stderr)
+    file:close()
+
+    return status
+end
+
 local function readFile(path)
     local file = assert(io.open(path, "rb"))
     local text = file:read("*a")
@@ -570,7 +589,7 @@ end
             local command = (
                 "cd '%s' && '%s/bin/nupp' run main.nupp " .. "> '%s' 2> '%s'"
             ):format(dir, ROOT, output, errors)
-            local status = os.execute(command)
+            local status = nuppExecute(command)
             testAssert.eq(status, 0, "required project run: " .. readFile(errors))
             testAssert.eq(readFile(output), "42\t7.0\t5.0\t3.0\t6.0\n", "required project output")
         end
@@ -621,7 +640,7 @@ return shapes
             local command = (
                 "cd '%s' && '%s/bin/nupp' run main.nupp " .. "> '%s' 2> '%s'"
             ):format(dir, ROOT, output, errors)
-            testAssert.eq(os.execute(command), 0, "cross-module record run: " .. readFile(errors))
+            testAssert.eq(nuppExecute(command), 0, "cross-module record run: " .. readFile(errors))
             testAssert.eq(readFile(output), "7\torigin\t0\ttrue\n", "cross-module record output")
         end
     )
@@ -671,14 +690,14 @@ return res
             local checkCommand = (
                 "cd '%s' && '%s/bin/nupp' check main.nupp " .. "> /dev/null 2> '%s'"
             ):format(dir, ROOT, checkErrors)
-            testAssert.eq(os.execute(checkCommand), 0, "the initial check: " .. readFile(checkErrors))
+            testAssert.eq(nuppExecute(checkCommand), 0, "the initial check: " .. readFile(checkErrors))
 
             local output = dir .. "/output.txt"
             local runErrors = dir .. "/run-errors.txt"
             local runCommand = (
                 "cd '%s' && '%s/bin/nupp' run main.nupp " .. "> '%s' 2> '%s'"
             ):format(dir, ROOT, output, runErrors)
-            testAssert.eq(os.execute(runCommand), 0, "the cross-module drop operation run: " .. readFile(runErrors))
+            testAssert.eq(nuppExecute(runCommand), 0, "the cross-module drop operation run: " .. readFile(runErrors))
             testAssert.eq(readFile(output), "false\n", "the resource is usable")
         end
     )
@@ -756,7 +775,7 @@ return use
             local command = (
                 "cd '%s' && '%s/bin/nupp' run main.nupp " .. "> '%s' 2> '%s'"
             ):format(dir, ROOT, output, errors)
-            testAssert.eq(os.execute(command), 0, "cross-module cleanup: " .. readFile(errors))
+            testAssert.eq(nuppExecute(command), 0, "cross-module cleanup: " .. readFile(errors))
             testAssert.eq(
                 readFile(output),
                 "hello\n\t1\n2\n",

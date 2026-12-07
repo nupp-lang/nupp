@@ -5,11 +5,12 @@ local HERE = require("helpers.paths").tests
 local NUPP = HERE .. "/../bin/nupp"
 local FIXTURE = HERE .. "/fixtures/cliparser.nupp"
 local ROOT = HERE .. "/.."
+local incli = require("helpers.incli")
 
 local M = {}
 
 function M.runsThePublicOptionStream()
-    local status, output = process.capture({NUPP, "run", FIXTURE})
+    local status, _, _, output = incli.run({"run", FIXTURE}, {descriptors = true, merge = true})
     assert(status == 0, output)
     output = output:gsub("^nupp: sources changed, building the compiler\n", "")
     assert(output == "cli parser ok\n", output)
@@ -20,6 +21,8 @@ function M.runsAProgramRequiringTheProcessModuleFromTheRepositoryRoot()
     -- io.internal.process itself, so the runner compiles that copy on demand. A
     -- compile path that required the same module mid-load reported "loop or
     -- previous error loading module".
+    -- A process: the subject is loading the process module into a fresh
+    -- program, which this one, holding the compiler, is not.
     local status, output = process.capture({NUPP, "run", HERE .. "/fixtures/processrequire.nupp"}, {cwd = ROOT})
     assert(status == 0, output)
     output = output:gsub("^nupp: sources changed, building the compiler\n", "")
@@ -33,11 +36,11 @@ function M.rejectsInvalidDerivedSchemasDuringChecking()
         cliconstantinvalid = "a CLI constant does not inhabit the field type",
         clicompleterinvalid = "is not a Completer",
     }
-    local argv = {NUPP, "check", "--json"}
+    local argv = {"check", "--json"}
     for name in pairs(cases) do
         argv[#argv + 1] = HERE .. "/fixtures/" .. name .. ".nupp"
     end
-    local status, output = process.capture(argv)
+    local status, output = incli.run(argv)
     assert(status ~= 0, "invalid CLI derives were accepted")
     local decoded = json.decode(output)
     local found = {}

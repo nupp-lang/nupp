@@ -258,16 +258,23 @@ one before it, and A0 picks the candidates every pass starts from.
           - Nested cycles, weak or finalizable objects and identity-sensitive uses are refused.
           - The nonescaping path allocates zero objects and the escaping path allocates each object exactly once, under GC stress.
         - [ ] `escape-materialization-extensions` Add recovery and suspension materialization (**PARALLEL**)
-          - [ ] `escape-recovery-recipes` Add recovery recipes for virtual objects and unboxed values
-            - Each recipe is checked against the current body, resume point and live-value map, every exit is forced in tests, and an allocating recovery does not recursively deoptimize.
+          - [ ] `escape-recovery-at-exits` Recover virtual objects at guarded native exits
+            - [ ] `escape-guarded-exit-ready` Confirm a guarded native exit runs in a real workload (**MANUAL**)
+              - `typed-hot-code` in the [partial-evaluation plan](../compiler/partial-evaluation-compiler.md) is checked on core-dev, and a guarded exit in native Core returns to the interpreter's current body, resume point and live values in a workload that executes it.
+            - [ ] `escape-recovery-recipes` Add recovery recipes for virtual objects and unboxed values
+              - Each recipe is checked against the current body, resume point and live-value map, every exit is forced in tests, and an allocating recovery does not recursively deoptimize.
           - [ ] `escape-suspension-materialization` Materialize before suspension/checkpoint/debugger inspection whenever those interfaces require concrete objects
             - Suspension, checkpoint and debugger inspection see concrete objects, and a guard failure keeps pre-operation state so fallback replays no side effect.
       - [ ] `escape-scoped-storage` Implement scoped storage and validate placement
         - [ ] `scoped-storage-kinds` Add scoped storage kinds (**PARALLEL**)
-          - [ ] `scoped-storage-task-stacks` Task data stacks
-            - Each task owns a small fixed number of data stacks beside its frame stack: reserved address space committed on touch, a bump pointer and a guard gap.
-            - Stacks pop at scope exit, survive suspension, are captured by snapshots with their task, and pop to the scope's mark on cancellation and raises.
-            - Managed references in them are traced through the stack's root range, and differential runs with scoped storage on and off match under GC stress, suspension, cancellation and snapshot restore.
+          - [ ] `scoped-storage-task-track` Capture scheduled tasks, then give them data stacks
+            - [ ] `native-scheduled-task-capture` Capture and restore scheduled tasks in native Core snapshots
+              - A task parked at a checkpoint inside a scheduler scope is captured with its scheduler state and restored in the same process and in a fresh one, and it resumes to the same result. Today the checkpoint operations reject `FLAG_TASK` at capture.
+              - Capture follows the snapshot plan's [whole-game capture requirement](../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#requirements), and a task that cannot be captured is refused with a reason rather than dropped.
+            - [ ] `scoped-storage-task-stacks` Task data stacks
+              - Each task owns a small fixed number of data stacks beside its frame stack: reserved address space committed on touch, a bump pointer and a guard gap.
+              - Stacks pop at scope exit, survive suspension, are captured by snapshots with their task, and pop to the scope's mark on cancellation and raises.
+              - Managed references in them are traced through the stack's root range, and differential runs with scoped storage on and off match under GC stress, suspension, cancellation and snapshot restore.
           - [ ] `scoped-storage-frame-objects` Frame-resident objects
             - An object proven not to outlive its function lives in its frame's object area, is freed by the return and is traced with the frame's root range.
             - No heap object points to it, frame stores need no barrier because the collector rescans frames before marking ends, and differential runs match with the feature on and off.
@@ -276,6 +283,7 @@ one before it, and A0 picks the candidates every pass starts from.
             - Checkpoint, cancellation, raises, foreign borrows and cross-worker transfer have tested behavior for regions, and no object still registered with the collector is freed individually.
           - [ ] `scoped-storage-nested-inline` Nested data inline for typed data
             - A record may end in one growable tail, and a typed container stores an array of strings as one block of bytes plus offsets; dynamic tables keep pointers.
+            - The work is that layout. Packing the compiler's catalog output into one buffer is not it: a one-worker cold self-build measured no time or memory gain from it (nupp-lang/nupp#224).
         - [ ] `scoped-storage-placement` Place values in scoped storage (**PARALLEL**)
           - [ ] `scoped-storage-stack-assignment` Stack assignment like register allocation
             - Within a function and its inlined callees, values live at the same time get distinct data stacks and values live one after another share one, using the backend's linear scan; values go to the heap when stacks run out.

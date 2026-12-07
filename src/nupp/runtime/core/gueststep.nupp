@@ -254,31 +254,28 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         -- Arithmetic on a non-number calls a table operand's metamethod, or is
         -- a guest error, as Lua raises one.
         if result == values.TRUE then
-            -- Set difference: answered in place, or by the operands' set
-            -- handler, which takes the operation first.
-            local route = values.NIL
-            if opcode == SUB then
-                route = guestsetops.route(ctx, setoperations.DIFFERENCE, left, right)
-                if route == values.TRUE then
-                    slots.writeValue(frame, regs, dst, guestsetops.operate(ctx, setoperations.DIFFERENCE, left, right))
-                    return native.dispatch(following(pc), regs, ints, floats, ctx, frame)
-                end
-            end
             local meta = guestmeta.META_SUB
+            -- A Set minus a Set is their difference, or its metatable's route.
+            local route = values.NIL
             if opcode == ADD then
                 meta = guestmeta.META_ADD
+            else
+                route = guestsetops.route(ctx, setoperations.DIFFERENCE, left, right)
+            end
+            if route == values.TRUE then
+                slots.writeValue(frame, regs, dst, guestsetops.operate(ctx, setoperations.DIFFERENCE, left, right))
+                return native.dispatch(following(pc), regs, ints, floats, ctx, frame)
             end
             local callee = route
             if callee == values.NIL then
                 callee = guestmeta.binaryMeta(ctx, meta, left, right)
             end
             if callee ~= 0ULL then
-                if opcode == SUB and count < 5ULL then
+                if count < 5ULL then
                     ops.fail(ctx, frame, pc, ops.INVALID)
                     return native.fail()
                 end
                 local top = native.index(count - 4ULL)
-                -- A set handler takes the operation before the operands.
                 local nargs: uint64 = 2ULL
                 slots.writeValue(frame, regs, top, callee)
                 if route ~= values.NIL then
@@ -328,16 +325,16 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         end
         if result > 1ULL then
             -- A table operand's __lt or __le decides, as a boolean.
-            -- Sets order by inclusion: proper subset for `<`, subset for `<=`.
-            local operation = setoperations.PROPER_SUBSET
             local meta = guestmeta.META_LT
+            local setOperation = setoperations.PROPER_SUBSET
             if orEqual then
-                operation = setoperations.SUBSET
                 meta = guestmeta.META_LE
+                setOperation = setoperations.SUBSET
             end
-            local route = guestsetops.route(ctx, operation, left, right)
+            -- Sets order by inclusion, or by their metatable's route.
+            local route = guestsetops.route(ctx, setOperation, left, right)
             if route == values.TRUE then
-                slots.writeValue(frame, regs, dst, guestsetops.operate(ctx, operation, left, right))
+                slots.writeValue(frame, regs, dst, guestsetops.operate(ctx, setOperation, left, right))
                 return native.dispatch(following(pc), regs, ints, floats, ctx, frame)
             end
             local callee = route
@@ -353,7 +350,7 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                 local nargs: uint64 = 2ULL
                 slots.writeValue(frame, regs, top, callee)
                 if route ~= values.NIL then
-                    slots.writeValue(frame, regs, top + 1, values.TAG_INTEGER | operation)
+                    slots.writeValue(frame, regs, top + 1, values.TAG_INTEGER | setOperation)
                     slots.writeValue(frame, regs, top + 2, left)
                     slots.writeValue(frame, regs, top + 3, right)
                     nargs = 3ULL
@@ -681,7 +678,8 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         local result = guestarith.equal(left, right)
         -- Two distinct tables are equal when an __eq of theirs says so.
         if result ~= 1ULL and tableHeader(left) ~= 0ULL and tableHeader(right) ~= 0ULL then
-            -- Two Sets are equal when they hold the same members.
+            -- Two Sets are equal when they hold the same members, or as their
+            -- metatable's route says.
             local route = guestsetops.route(ctx, setoperations.EQUAL, left, right)
             if route == values.TRUE then
                 slots.writeValue(frame, regs, dst, guestsetops.operate(ctx, setoperations.EQUAL, left, right))
@@ -1233,19 +1231,13 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         if count >= 4ULL then
             d = slots.readValue(frame, regs, base + 4)
         end
-        -- The Set operations: a bitwise call on two Sets is their algebra, the
-        -- in-place forms update a counted left Set, and tostring displays one.
+        -- Set algebra, the in-place updates and a Set's display answer here or
+        -- through their metatable's route; a bitwise operator on non-Sets is
+        -- the bit library's.
         local setOperation: uint64 = 0ULL
-        local ownedUnion = false
         if libraryId == tablelibrary.SET_BITWISE then
             setOperation = a & values.PAYLOAD
-            ownedUnion = setOperation == setoperations.OWNED_UNION
-            if ownedUnion then
-                setOperation = setoperations.UNION
-            end
-            -- The operation word goes; the Sets are the operands.
-            a = b
-            b = c
+            a, b = b, c
             if setOperation == setoperations.UNION then
                 libraryId = bitlibrary.BOR
             elseif setOperation == setoperations.INTERSECTION then
@@ -1275,9 +1267,6 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                 end
             end
             if setRoute == values.TRUE then
-                if ownedUnion and not tables.frozen(tableHeader(a)) then
-                    setOperation = setoperations.UNION_IN_PLACE
-                end
                 slots.writeValue(frame, regs, dst, guestsetops.operate(ctx, setOperation, a, b))
                 return native.dispatch(following(pc), regs, ints, floats, ctx, frame)
             end
@@ -2798,8 +2787,8 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             frame
         )
     else
-        -- No derived handler: the shipped one runs, and this opcode is not
-        -- one the step function dispatches on.
+        -- A byte no arm takes: Invalid's handler, which records the
+        -- invalid instruction.
         ops.fail(ctx, frame, pc, ops.INVALID)
         return native.fail()
     end

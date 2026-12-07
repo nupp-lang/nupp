@@ -44,6 +44,18 @@ end
 -- written to is the whole question here: a build's report goes to stderr so that
 -- `--json` on stdout stays a document a program can read.
 local function run(dir, arguments, env)
+    if not os.getenv("NUPP_TEST_BIN") then
+        -- In this process, with the descriptors themselves captured: a report is
+        -- written to stderr below Lua's output functions.
+        local incli = require("helpers.incli")
+        local variables = {}
+        for name, value in (env or ""):gmatch("([%w_]+)=(%S*)") do
+            variables[name] = value
+        end
+        local _, out, err = incli.run(incli.words(arguments), {cwd = dir, env = variables, descriptors = true})
+
+        return out, err
+    end
     local errPath = os.tmpname()
     local command = ("cd '%s' && %s'%s' %s 2>'%s'"):format(dir, env or "", NUPP, arguments, errPath)
     local pipe = assert(io.popen(command))

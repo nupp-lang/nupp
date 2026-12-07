@@ -57,10 +57,26 @@ local LAUNCHER_NOTICES = {
 -- about the toolchain rather than about the program, and a case that failed on
 -- it was reporting a race in the test runner as a fault in the bundle.
 local function run(dir, argv)
-    local outfile = os.tmpname()
-    local status = os.execute(("cd '%s' && %s > '%s' 2>&1"):format(dir, argv, outfile))
-    local out = readFile(outfile) or ""
-    os.remove(outfile)
+    local out, status
+    local command = argv:sub(1, #NUPP + 3) == "'" .. NUPP .. "' " and argv:sub(#NUPP + 4) or nil
+    -- `nupp run` stays a process: what it runs saves and restores snapshots
+    -- across separate runs (a cold separate-process state).
+    if command and command:match("^run ") then
+        argv = require("helpers.nuppcommand").command .. " " .. command
+        command = nil
+    end
+    if command then
+        -- `nupp ...` runs in this process; only the binary it builds runs as one.
+        local incli = require("helpers.incli")
+        local code
+        code, _, _, out = incli.run(incli.words(command), {cwd = dir, descriptors = true, merge = true})
+        status = code == 0 and 0 or 1
+    else
+        local outfile = os.tmpname()
+        status = os.execute(("cd '%s' && %s > '%s' 2>&1"):format(dir, argv, outfile))
+        out = readFile(outfile) or ""
+        os.remove(outfile)
+    end
     -- A program that prints a newline on Windows writes a return with it, which
     -- is the C runtime doing what it is for rather than anything about the
     -- program. These cases compare what was printed, so they compare the line

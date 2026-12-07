@@ -3041,6 +3041,18 @@ export function install(
                 end
                 checkInheritedDefaults(stat, n, localMembers)
                 checkInheritedRefinements(stat, n)
+                local globals = c.env and c.env.globalTypes
+                local set = globals and globals.Set
+                if stat.declKind == "record" and set and set.tag == "nominal" and inheritsDeclaration(n, set) then
+                    -- The pinned compiler can build an inline operator body. Only
+                    -- the current compiler can read its explicit Set contract.
+                    for _, name in ipairs(setOverrides) do
+                        local signatures = inlineSignatures[name]
+                        if n.metamethods[name] == nil and signatures and #signatures == 1 then
+                            n.metamethods[name] = signatures[1]
+                        end
+                    end
+                end
                 -- The declaration's surface is complete. Its applications made while
                 -- it was being filled are completed as one made now would be, and
                 -- anything the relation decided about it then was decided about a
@@ -3048,7 +3060,6 @@ export function install(
                 -- permanent.
                 generics.completeDeclaration(n)
                 relations.invalidate()
-                local globals = c.env and c.env.globalTypes
                 local setSelf: Type? = nil
                 if n.metamethods.__contains then
                     local self = generics.ownInstance(n)
