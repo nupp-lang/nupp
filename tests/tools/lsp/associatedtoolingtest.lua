@@ -16,10 +16,11 @@ local function write(path, text)
     handle:close()
 end
 
-local function run(command)
-    local pipe = assert(io.popen(command .. " 2>&1"))
-    local out = pipe:read("*a")
-    pipe:close()
+local incli = require("helpers.incli")
+
+-- `nupp ARGV...` from `dir`, in this process: both streams.
+local function run(dir, argv)
+    local _, _, _, out = incli.run(argv, {cwd = dir})
     return out
 end
 
@@ -48,15 +49,15 @@ local function remove(dir)
 end
 
 local function definition(dir, line, column)
-    return run(("cd '%s' && '%s/bin/nupp' lsp definition --json sample.nupp %d %d"):format(dir, ROOT, line, column))
+    return run(dir, {"lsp", "definition", "--json", "sample.nupp", tostring(line), tostring(column)})
 end
 
 local function rename(dir, line, column, to)
-    return run(("cd '%s' && '%s/bin/nupp' lsp rename sample.nupp %d %d %s"):format(dir, ROOT, line, column, to))
+    return run(dir, {"lsp", "rename", "sample.nupp", tostring(line), tostring(column), to})
 end
 
 local function inspect(dir, line, column)
-    return run(("cd '%s' && '%s/bin/nupp' lsp inspect --json sample.nupp %d %d"):format(dir, ROOT, line, column))
+    return run(dir, {"lsp", "inspect", "--json", "sample.nupp", tostring(line), tostring(column)})
 end
 
 local SOURCE = table.concat(
