@@ -15,7 +15,7 @@ local service = require("nupp.compiler.vm.nativeservice")
 local guestbuild = require("nupp.core.guestbuild")
 local transport = require("nupp.core.transportbundle")
 local targetlayout = require("nupp.compiler.targetlayout")
-local opcodes = require("nupp.compiler.vm.opcodes")
+local corebytecode = require("nupp.compiler.vm.corebytecode")
 local arm = require("nupp.compiler.s0.arm64")
 local coreform = require("nupp.compiler.pe.coreform")
 local handlers = require("nupp.compiler.pe.handlers")
@@ -67,12 +67,7 @@ local function modulePath(name)
 end
 
 local function opcode(name)
-    for index, candidate in ipairs(opcodes.names()) do
-        if candidate == name then
-            return index - 1
-        end
-    end
-    error("no opcode " .. name)
+    return corebytecode.describe(name).id
 end
 
 local state

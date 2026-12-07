@@ -20,7 +20,6 @@ local programgraph = require("nupp.compiler.vm.programgraph")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
-local opcodes = require("nupp.compiler.vm.opcodes")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local route = require("nupp.compiler.pe.route")
 
@@ -225,10 +224,7 @@ end
 -- (`corebytecode.functionOperands`).
 local function relocatedOperands(): {[string]: integer}
     local names: {[integer]: string} = {}
-    for index, name in ipairs(opcodes.names()) do
-        names[index - 1] = name
-    end
-    for name, id in pairs(bytecode.coreOnly()) do
+    for name, id in pairs(bytecode.opcodeIds()) do
         names[id] = name
     end
     local result: {[string]: integer} = {}
