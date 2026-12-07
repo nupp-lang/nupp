@@ -275,6 +275,122 @@ local function refuses(action, message)
     assert(tostring(problem):find(message, 1, true), tostring(problem))
 end
 
+local function deepCopy(value, seen)
+    if type(value) ~= "table" then
+        return value
+    end
+    seen = seen or {}
+    if seen[value] then
+        return seen[value]
+    end
+    local copy = {}
+    seen[value] = copy
+    for key, item in pairs(value) do
+        copy[deepCopy(key, seen)] = deepCopy(item, seen)
+    end
+
+    return copy
+end
+
+-- The first instruction of `fn` with opcode `name`: its byte offset, from zero.
+local function findOp(fn, name)
+    local id = require("nupp.compiler.vm.corebytecode").describe(name).id
+    for pc = 1, fn.instructionCount do
+        if fn.code:byte((pc - 1) * 16 + 1) == id then
+            return (pc - 1) * 16
+        end
+    end
+end
+
+local function patch(code, at, bytes)
+    return code:sub(1, at) .. bytes .. code:sub(at + #bytes + 1)
+end
+
+function M.keptPiecesRevalidateTheirContractsOnLoad()
+    local piececontracts = require("nupp.compiler.vm.piececontracts")
+    local built = pieces()
+    for _, piece in ipairs(built) do
+        test.eq(piececontracts.check(piece), nil, piece.module.name)
+    end
+    -- Beta's adder makes a closure of a function capturing `n`, and calls
+    -- alpha's functions.
+    local beta = built[2]
+    local maker, closed
+    for at, fn in ipairs(beta.functions) do
+        if findOp(fn, "NewClosure") then
+            maker = at
+        end
+    end
+    assert(maker, "beta makes a closure")
+    for at, owner in ipairs(beta.owners) do
+        if owner.parent == maker - 1 then
+            closed = at
+        end
+    end
+    assert(closed and beta.owners[closed].captures == 1, "the closed function records its capture")
+    local caller = beta.contracts[1].owner + 1
+
+    local function refused(message, change)
+        local piece = deepCopy(beta)
+        change(piece)
+        local problem = piececontracts.check(piece)
+        assert(problem and problem:find(message, 1, true), tostring(problem) .. " for " .. message)
+    end
+
+    refused("unknown piece format", function(piece)
+        piece.format = "core-piece/3"
+    end)
+    -- Captures.
+    refused("a closure differs from its function's captures", function(piece)
+        piece.owners[closed].captures = 2
+    end)
+    refused("an upvalue read is past its owner's captures", function(piece)
+        local fn = piece.functions[closed]
+        fn.code = patch(fn.code, assert(findOp(fn, "GetUpval")) + 4, "\200\0\0\0")
+    end)
+    refused("a closure is of a function not nested in its owner", function(piece)
+        piece.owners[closed].parent = 0
+    end)
+    -- Physical ownership.
+    refused("a function is not nested in an owner before it", function(piece)
+        piece.owners[closed].parent = closed - 1
+    end)
+    refused("the first owner is not the initializer", function(piece)
+        piece.owners[1].kind = "function"
+    end)
+    refused("relocations differ from code", function(piece)
+        table.remove(piece.relocations[maker])
+    end)
+    -- Refined types.
+    refused("unknown parameter kind", function(piece)
+        piece.signatures[piece.owners[closed].signature + 1].params[1] = "integer"
+    end)
+    refused("unknown result kind", function(piece)
+        piece.signatures[piece.owners[closed].signature + 1].result = "string"
+    end)
+    refused("a call is not by its callee's signature", function(piece)
+        local contract = piece.contracts[1]
+        contract.signature = piece.owners[1].signature
+        piece.functions[caller].calls[1].signature = contract.signature
+    end)
+    refused("a call differs from its contract", function(piece)
+        piece.functions[caller].calls[1].signature = piece.owners[1].signature
+    end)
+    -- Checked effects.
+    refused("a call is pure", function(piece)
+        piece.contracts[1].effect = 0
+    end)
+    refused("a pure owner makes a call", function(piece)
+        piece.owners[caller].effect = 0
+    end)
+    refused("a contract names no target", function(piece)
+        piece.contracts[1].target = #piece.owners + #piece.symbols
+    end)
+    refused("a function has no code", function(piece)
+        piece.functions[maker].code = 7
+    end)
+end
+
 function M.projectPiecesTravelAcrossRootsAndFollowTheCurrentProgram()
     local projects = require("nupp.core.projectpieces")
     local codec = require("nupp.core.piecestore")
