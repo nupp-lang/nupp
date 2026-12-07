@@ -1,0 +1,63 @@
+module nupp.core.catalogloadentry
+
+-- What a binary chunk publishes, from the chunk the runner compiled beside
+-- this program (catalog-load-entry-chunk): only bytes of exactly the size
+-- its header gives install, the entry install answers runs the chunk's
+-- module, and nothing else the chunk holds starts as one. The initializer
+-- of a module it carries, which only the entry's requires start, ends the
+-- program as invalid (STATUS).
+const hostcalls = require("nupp.runtime.hostcalls")
+const path = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-load-entry-chunk.chunk"
+
+-- The chunk's header of three words, then its artifact's descriptor words
+-- (guestcatalog): its entry, and its module count and list.
+const HEADER = 24
+const WORD = 8
+const DESCRIPTOR: {
+    owners: integer,
+    entry: integer,
+    moduleCount: integer,
+    modules: integer
+} = {owners = 2, entry = 3, moduleCount = 14, modules = 15}
+
+local file = assert(io.open(path, "rb"))
+local chunk: string = file:read("a") or ""
+file:close()
+
+-- The little-endian word at byte `at` (from zero) of `chunk`.
+local function word(at: integer): integer
+    local value: integer = 0
+    for index = WORD, 1, -1 do
+        value = (value << 8) | chunk:byte(at + index)
+    end
+
+    return value
+end
+
+local function descriptor(index: integer): integer
+    return word(HEADER + index * WORD)
+end
+
+-- Exactly the size the header gives: a byte or a word more, or a byte
+-- less, is not a chunk.
+assert(hostcalls.install(chunk .. "\0") == nil)
+assert(hostcalls.install(chunk .. string.rep("\0", WORD)) == nil)
+assert(hostcalls.install(chunk:sub(1, #chunk - 1)) == nil)
+
+-- The entry install answers is the chunk's own, at the ids it joined at,
+-- and runs the chunk's module; a second copy joins after the first.
+const first = assert(hostcalls.install(chunk))
+const second = assert(hostcalls.install(chunk))
+const owners = descriptor(DESCRIPTOR.owners)
+const joined = first - descriptor(DESCRIPTOR.entry)
+assert(second == first + owners)
+-- Started, the entry answers the chunk's result.
+assert(hostcalls.start(first) == 42)
+
+-- A module the chunk carries, before its entry in its module list.
+assert(descriptor(DESCRIPTOR.moduleCount) >= 2)
+const helper = joined + word(HEADER + descriptor(DESCRIPTOR.modules))
+assert(helper ~= first)
+hostcalls.start(helper)
+
+export const result = 0

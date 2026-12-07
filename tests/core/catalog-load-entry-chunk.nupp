@@ -1,0 +1,10 @@
+module nupp.core.catalogloadentrychunk
+
+-- The binary chunk catalog-load-entry loads, compiled as a program of its
+-- own: its entry beside the runtime modules its tostring and tonumber carry,
+-- whose initializers only the entry's requires start.
+local function double(n: integer): integer
+    return n * 2
+end
+
+export const result = tonumber(tostring(double(21)))

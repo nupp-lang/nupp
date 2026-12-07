@@ -476,6 +476,8 @@ local CASES: {[string]: {
     loadbinary = {fixture = "catalog-load-binary", version = 8, chunks = {"catalog-load-chunk"}},
     -- Hostile binary chunks, each refused, while a loaded one waits suspended.
     loadhostile = {fixture = "catalog-load-hostile", version = 8, chunks = {"catalog-load-chunk"}},
+    -- A chunk published only at its exact size and started only by its entry.
+    loadentry = {fixture = "catalog-load-entry", version = 8, chunks = {"catalog-load-entry-chunk"}},
     recordsarray = {fixture = "catalog-records-array", version = 8},
     forwardfunctions = {fixture = "catalog-forward-functions", version = 8},
     closurecaptures = {fixture = "catalog-closure-captures", version = 8},
