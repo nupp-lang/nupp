@@ -184,6 +184,9 @@ local CASES = {
     -- Coroutines, built both ways (pesuspensiontest).
     {"peSuspension", 0x7FFF000000000752},
     {"peSuspensionLowered", 0x7FFF000000000752},
+    -- Numeric and generic loops, built both ways (peloopstest).
+    {"peLoops", 0x7FFF0000000019F9},
+    {"peLoopsLowered", 0x7FFF0000000019F9},
     {"callsProtected", 0x7FFF00001E76EFC7},
     {"protectedpacks", 0x7FFF000000000001},
     {"compoundfloat", 0x402F000000000000},

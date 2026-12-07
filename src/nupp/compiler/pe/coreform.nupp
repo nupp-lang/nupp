@@ -666,9 +666,14 @@ local function isNil(n: integer, t: any): any
     return {kind = "binop", op = "==", lhs = var(n, t), rhs = const(nil)}
 end
 
--- `for v = a, b, c do B end`: `fornumprep` answers the first value and the
+-- `for v = a, b, c do B end`: its three controls, evaluated in order into
+-- temporaries, then the loop. `fornumprep` answers the first value and the
 -- limit Lua's rules convert `b` to, or nil when the loop runs no iteration and
--- an error for a zero step; `fornumnext` answers the next value or nil.
+-- an error for a zero step; `fornumnext` answers the next value or nil. The
+-- `fornum` statement carries both that desugared loop, which interpretation
+-- and a loop of known controls run, and the checked statement, whose numeric
+-- meaning the tagged profile owns for controls not known. The loop's body
+-- statements from `from` on are the source's.
 local function numericFor(st: any, out: {any}, stat: any): nil
     local t = stat.var.inferredType
     if t and t.tag == "uint64" then
@@ -677,41 +682,79 @@ local function numericFor(st: any, out: {any}, stat: any): nil
     local start = expression(st, stat.start)
     local stop = expression(st, stat.stop)
     local step = stat.step and expression(st, stat.step) or const(1)
-    local i, limit, by = temp(st, t), temp(st, stop.type), temp(st, step.type)
-    push(out, {kind = "bind", vars = {by}, values = {step}})
-    local prep = position(stat, {kind = "prim", op = "fornumprep", args = {start, stop, var(by, step.type)}})
-    push(out, position(stat, {kind = "bind", vars = {i, limit}, values = {prep}}))
-    local body = {exitWhen(isNil(i, t), true), {kind = "bind", vars = {declare(st, stat.var)}, values = {var(i, t)}}}
+    local from, to, by = temp(st, start.type), temp(st, stop.type), temp(st, step.type)
+    push(out, position(stat, {kind = "bind", vars = {from, to, by}, values = {start, stop, step}}))
+    local i, limit = temp(st, t), temp(st, stop.type)
+    local controls = {var(from, start.type), var(to, stop.type), var(by, step.type)}
+    local prep = position(stat, {kind = "prim", op = "fornumprep", args = controls})
+    local counter = declare(st, stat.var)
+    local loopBody = {exitWhen(isNil(i, t), true), {kind = "bind", vars = {counter}, values = {var(i, t)}}}
     for _, s in ipairs(block(st, stat.body)) do
-        body[#body + 1] = s
+        loopBody[#loopBody + 1] = s
     end
     local next = {kind = "prim", op = "fornumnext", args = {var(i, t), var(limit, stop.type), var(by, step.type)}}
-    push(out, position(stat, {kind = "loop", body = body, step = {{kind = "set", var = i, value = next}}}))
+    local desugared = {
+        position(stat, {
+            kind = "bind",
+            vars = {i, limit},
+            values = {prep}
+        }),
+        position(stat, {
+            kind = "loop",
+            body = loopBody,
+            step = {{kind = "set", var = i, value = next}}
+        })
+    }
+    push(
+        out,
+        position(stat, {
+            kind = "fornum",
+            node = stat,
+            controls = {from, to, by},
+            names = {counter},
+            from = 3,
+            desugared = desugared
+        })
+    )
 end
 
 -- `for a, b in f, s, c do B end`: call `f(s, c)` each step, stop at nil, and
--- carry the first result into the next call.
+-- carry the first result into the next call. The `forin` statement carries
+-- that desugared loop, which interpretation runs, and the checked statement,
+-- whose iteration the tagged profile owns: `pairs` and `ipairs` as the
+-- runtime steps them, any other iterator called each step.
 local function genericFor(st: any, out: {any}, stat: any): nil
     local values: {any} = {}
     for i, node in ipairs(stat.exprs) do
         values[i] = expression(st, node)
     end
     local f, s, c = temp(st, nil), temp(st, nil), temp(st, nil)
-    push(out, position(stat, {kind = "bind", vars = {f, s, c}, values = values}))
     local names: {integer} = {}
     for i, token in ipairs(stat.names) do
         names[i] = declare(st, token)
     end
     local first = st.vars[names[1]]
-    local body = {
+    local loopBody = {
         {kind = "bind", vars = names, values = {{kind = "call", callee = var(f), args = {var(s), var(c)}}}},
         exitWhen(isNil(names[1], first.type), true),
         {kind = "set", var = c, value = var(names[1], first.type)}
     }
     for _, s2 in ipairs(block(st, stat.body)) do
-        body[#body + 1] = s2
+        loopBody[#loopBody + 1] = s2
     end
-    push(out, position(stat, {kind = "loop", body = body, step = {}}))
+    local desugared = {
+        position(stat, {
+            kind = "bind",
+            vars = {f, s, c},
+            values = values
+        }),
+        position(stat, {
+            kind = "loop",
+            body = loopBody,
+            step = {}
+        })
+    }
+    push(out, position(stat, {kind = "forin", node = stat, names = names, from = 4, desugared = desugared}))
 end
 
 local function statement(st: any, out: {any}, stat: any): nil

@@ -181,7 +181,16 @@ export function context(ev: any, p: any, owner: any, operand: any): any
 
         return target
     end
-    for _, name in ipairs({"takeArgument", "varargPack", "when", "write", "trackTemporary", "afterCall", "loop"}) do
+    for _, name in ipairs({
+        "takeArgument",
+        "varargPack",
+        "when",
+        "select",
+        "write",
+        "trackTemporary",
+        "afterCall",
+        "loop"
+    }) do
         ctx[name] = function(...: any): any
             return refuse("tagged lowering through " .. name)
         end

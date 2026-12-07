@@ -28,7 +28,9 @@ local evalList: any
 local exec: any
 
 -- One frame: the module being run, the variables of the running function, and
--- the values a `return` left.
+-- the values a `return` left. Each variable is a box its declaration makes, so
+-- a closure keeps the binding it saw, and a loop's next iteration declares a
+-- fresh one.
 local function frame(state: any): any
     return {state = state, values = {}, results = nil}
 end
@@ -55,7 +57,14 @@ local function read(f: any, n: integer): any
         return f.state.globals[n]
     end
 
-    return holder(f, n).values[n]
+    local box = holder(f, n).values[n]
+
+    return box and box[1]
+end
+
+-- Declares variable `n` of the running function, a fresh binding of `value`.
+local function declare(f: any, n: integer, value: any): nil
+    f.values[n] = {value}
 end
 
 local invoke: any
@@ -136,9 +145,14 @@ end
 local function closure(f: any, index: integer): any
     local state = f.state
     local fn = state.module.functions[index]
+    -- The bindings in scope now, which later declarations do not replace.
+    local seen: any = {state = state, fn = f.fn, outer = f.outer, values = {}, results = nil}
+    for n, box in pairs(f.values) do
+        seen.values[n] = box
+    end
 
     return function(...: any): ...any
-        local results = invoke(state, fn, pack(...), f)
+        local results = invoke(state, fn, pack(...), seen)
         return table.unpack(results, 1, results.n)
     end
 end
@@ -161,7 +175,7 @@ eval = function(f: any, e: any): any
         end
         return eval(f, e.no)
     elseif kind == "let" then
-        f.values[e.var] = eval(f, e.value)
+        declare(f, e.var, eval(f, e.value))
         return eval(f, e.body)
     elseif kind == "call" then
         return call(f, e)[1]
@@ -209,7 +223,13 @@ local function write(f: any, n: integer, value: any): nil
         end
         f.state.globals[n] = value
     else
-        holder(f, n).values[n] = value
+        local at = holder(f, n)
+        local box = at.values[n]
+        if box == nil then
+            at.values[n] = {value}
+        else
+            box[1] = value
+        end
     end
 end
 
@@ -236,7 +256,12 @@ exec = function(f: any, stats: {any}): integer
         if kind == "bind" then
             local values = evalList(f, s.values)
             for i, n in ipairs(s.vars) do
-                write(f, n, values[i])
+                local v = f.state.module.vars[n]
+                if v.owner == nil then
+                    write(f, n, values[i])
+                else
+                    declare(f, n, values[i])
+                end
             end
         elseif kind == "set" then
             write(f, s.var, eval(f, s.value))
@@ -247,6 +272,8 @@ exec = function(f: any, stats: {any}): integer
         elseif kind == "eval" then
             evalList(f, {s.value})
         elseif kind == "function" then
+            -- Declared first, so the closure sees itself.
+            declare(f, s.var, nil)
             write(f, s.var, closure(f, s.fn))
         elseif kind == "if" then
             local signal = exec(f, numeric.truthy(eval(f, s.test)) and s.yes or s.no)
@@ -255,6 +282,10 @@ exec = function(f: any, stats: {any}): integer
             end
         elseif kind == "loop" then
             if loop(f, s) == RETURN then
+                return RETURN
+            end
+        elseif kind == "fornum" or kind == "forin" then
+            if exec(f, s.desugared) == RETURN then
                 return RETURN
             end
         elseif kind == "break" then
@@ -276,7 +307,7 @@ invoke = function(state: any, fn: any, args: any, outer: any?): any
     local f = frame(state)
     f.fn, f.outer = fn, outer
     for i, n in ipairs(fn.params) do
-        f.values[n] = args[i]
+        declare(f, n, args[i])
     end
     local stack = state.stack
     stack[#stack + 1] = f

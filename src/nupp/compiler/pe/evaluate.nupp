@@ -232,6 +232,8 @@ local function survey(m: Module): any
             elseif kind == "loop" then
                 visit(s.body)
                 visit(s.step)
+            elseif kind == "fornum" or kind == "forin" then
+                visit(s.desugared)
             end
         end
     end
@@ -861,7 +863,7 @@ local function branches(fn: any): boolean
     end
     statements = function(stats: {any}): nil
         for _, st in ipairs(stats) do
-            if st.kind == "if" or st.kind == "loop" then
+            if st.kind == "if" or st.kind == "loop" or st.kind == "fornum" or st.kind == "forin" then
                 found = true
                 return
             end
@@ -945,6 +947,8 @@ local function resultCount(fn: any): integer
             elseif s.kind == "loop" then
                 visit(s.body)
                 visit(s.step)
+            elseif s.kind == "fornum" or s.kind == "forin" then
+                visit(s.desugared)
             end
         end
     end
@@ -1013,10 +1017,11 @@ local function interpretedFrames(stack: {any}): {any}
     local out: {any} = {}
     for i, f in ipairs(stack) do
         local vars: any = {}
-        for n, v in pairs(f.values) do
+        for n, box in pairs(f.values) do
             -- A function or table the frame holds is not visible state a
-            -- scalar graph keeps.
-            if numeric.kind(v) ~= "host" then
+            -- scalar graph keeps, and nor is a binding not yet given a value.
+            local v = box[1]
+            if v ~= nil and numeric.kind(v) ~= "host" then
                 vars[n] = {known = true, v = v}
             end
         end
@@ -1889,6 +1894,8 @@ local function loopFacts(ev: any, s: any): any
             elseif kind == "loop" then
                 statements(st.body)
                 statements(st.step)
+            elseif kind == "fornum" or kind == "forin" then
+                statements(st.desugared)
             elseif kind == "return" then
                 for _, v in ipairs(st.values) do
                     expression(v)
@@ -2183,6 +2190,166 @@ local function loop(ev: any, s: any): nil
     builder.place(b, exit)
 end
 
+-- Leaves loop `lp` where `cond` is `leaving`, and continues where it is not.
+local function leaveWhen(ev: any, lp: any, cond: integer, leaving: boolean): nil
+    local b = ev.b
+    local sel = builder.select(b, cond)
+    builder.arm(b, sel, leaving and 1 or 2)
+    builder.breakLoop(b, lp)
+    builder.join(b, sel)
+end
+
+-- Builder variables holding graph values `values` from here on, since a
+-- graph value lives in its block.
+local function carried(ev: any, values: {integer}): {integer}
+    local b = ev.b
+    local out: {integer} = {}
+    for i, value in ipairs(values) do
+        out[i] = builder.temp(b)
+        builder.write(b, out[i], value)
+    end
+
+    return out
+end
+
+local function readAll(ev: any, vars: {integer}): {integer}
+    local out: {integer} = {}
+    for i, n in ipairs(vars) do
+        out[i] = builder.read(ev.b, n)
+    end
+
+    return out
+end
+
+-- The writes of loop statement `s`'s desugared loop, and `extra`'s.
+local function plannedWrites(ev: any, s: any, extra: {integer}): any
+    local writes = loopWrites(ev, s.desugared[2])
+    for _, n in ipairs(extra) do
+        writes[n] = true
+    end
+
+    return writes
+end
+
+-- Binds loop names `names` to `values` for one iteration, in scope until
+-- the loop ends.
+local function bindNames(ev: any, s: any, names: {integer}, values: {integer}): nil
+    for i, n in ipairs(names) do
+        write(ev, s, varSlot(ev, n), values[i] or K(nil), true)
+        bindScope(ev, n)
+    end
+end
+
+-- The body of loop statement `s`, then where it continues, `latch`, then
+-- the back edge.
+local function plannedBody(ev: any, s: any, lp: any, latch: any): nil
+    local b = ev.b
+    local loops = frame(ev).loops
+    loops[#loops + 1] = {lp = lp}
+    local scope = frame(ev).scope
+    local mark, undo = #scope, #ev.undo
+    exec(ev, s.desugared[2].body, s.from)
+    if lp.continuing ~= 0 or builder.reachable(b) then
+        builder.continuing(b, lp)
+        latch()
+    end
+    safepoint(ev, "backedge", false)
+    forget(ev, undo)
+    builder.endLoop(b, lp)
+    loops[#loops] = nil
+    for i = #scope, mark + 1, -1 do
+        scope[i] = nil
+    end
+end
+
+-- A loop the tagged profile plans with a counter, as `functiongraph` builds
+-- one: a guard before the first iteration, the names bound from the
+-- controls, and each advance tested before the next, either test possibly
+-- negated. The first control is the counter; the rest stay as they are.
+local function countedLoop(ev: any, s: any, plan: any, bind: any): nil
+    local b = ev.b
+    local stat = s.node
+    local controls = carried(ev, plan.values)
+    local guard, skip = plan.first(ev.ctx, stat, readAll(ev, controls))
+    local entered = builder.select(b, guard)
+    builder.arm(b, entered, skip and 2 or 1)
+    local lp = builder.loop(b, plannedWrites(ev, s, {controls[1]}))
+    bindNames(ev, s, s.names, bind(readAll(ev, controls)))
+    plannedBody(ev, s, lp, function(): nil
+        local advanced, wrapped = plan.advance(ev.ctx, stat, readAll(ev, controls))
+        builder.write(b, controls[1], advanced)
+        if wrapped ~= nil then
+            leaveWhen(ev, lp, wrapped, true)
+        end
+        local stay, negated = plan.test(ev.ctx, stat, readAll(ev, controls))
+        leaveWhen(ev, lp, stay, negated == true)
+    end)
+    builder.join(b, entered)
+end
+
+-- A loop over an iterator the tagged profile calls each step, `f(s, c)`,
+-- leaving at a nil first result, which is the next call's control.
+local function iteratedLoop(ev: any, s: any, plan: any): nil
+    local b = ev.b
+    local stat = s.node
+    local controls = carried(ev, plan.values)
+    local lp = builder.loop(b, plannedWrites(ev, s, {controls[3]}))
+    local results = plan.iterate(ev.ctx, stat, readAll(ev, controls))
+    if results == nil or not builder.reachable(b) then
+        builder.endLoop(b, lp)
+        return
+    end
+    local named = carried(ev, results)
+    builder.write(b, controls[3], results[1])
+    leaveWhen(ev, lp, plan.ended(ev.ctx, stat, results[1]), true)
+    bindNames(ev, s, s.names, readAll(ev, named))
+    plannedBody(ev, s, lp, function(): nil
+    end)
+end
+
+-- A numeric or generic `for`. Its desugared loop runs where the graph is
+-- native or every numeric control is known; a guest loop otherwise takes its
+-- numeric meaning or its iteration from the tagged profile.
+local function plannedLoop(ev: any, s: any): nil
+    local b = ev.b
+    local stat = s.node
+    local prepared: any = nil
+    if s.kind == "fornum" then
+        local controls: {any} = {}
+        local known = true
+        for i, n in ipairs(s.controls) do
+            controls[i] = read(ev, varSlot(ev, n))
+            known = known and isKnown(controls[i])
+        end
+        if not ev.tagged or known then
+            exec(ev, s.desugared)
+            return
+        end
+        -- The controls are evaluated, in order, before the loop.
+        prepared = {[stat.start] = lift(ev, s, controls[1]), [stat.stop] = lift(ev, s, controls[2])}
+        if stat.step ~= nil then
+            prepared[stat.step] = lift(ev, s, controls[3])
+        end
+    elseif not ev.tagged then
+        exec(ev, s.desugared)
+        return
+    end
+    local plan = guest.lower(ev, s.kind == "fornum" and "numericFor" or "genericFor", stat, prepared)
+    if plan == nil or not builder.reachable(b) then
+        return
+    elseif plan.iterate ~= nil then
+        iteratedLoop(ev, s, plan)
+    elseif s.kind == "fornum" then
+        countedLoop(ev, s, plan, function(controls: {integer}): {integer}
+            return {controls[1]}
+        end)
+    else
+        countedLoop(ev, s, plan, function(controls: {integer}): {integer}
+            return plan.bind(ev.ctx, stat, controls)
+        end)
+    end
+end
+
 local function returnFrom(ev: any, s: any): nil
     local b = ev.b
     local f = frame(ev)
@@ -2431,6 +2598,8 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             conditional(ev, s)
         elseif kind == "loop" then
             loop(ev, s)
+        elseif kind == "fornum" or kind == "forin" then
+            plannedLoop(ev, s)
         elseif kind == "break" then
             leave(ev, s, BREAK)
         elseif kind == "continue" then
