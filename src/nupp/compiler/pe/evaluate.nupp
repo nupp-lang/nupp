@@ -1372,6 +1372,17 @@ local function operand(ev: any, node: any): integer
         local n = ev.varOf[inner.token.definition]
         if n ~= nil then
             e = {kind = "var", var = n, node = inner}
+        elseif ev.tagged then
+            -- A name the core form does not number, such as the class of a
+            -- record another module declares: a binding the entry captured,
+            -- or else read as the profile reads a constant, as
+            -- `functiongraph` resolves it.
+            local key = inner.token.definition
+            local value = ev.ctx.captures[key]
+            if value ~= nil then
+                return guest.lower(ev, "readBinding", inner, nil, key, value)
+            end
+            return guest.lower(ev, "constant", inner, nil, nil)
         end
     end
     if e == nil then
