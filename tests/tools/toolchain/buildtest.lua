@@ -30,15 +30,6 @@ local function capture(cmd)
     return out
 end
 
--- See lspclitest: a JSON capture reads stdout alone, because the launcher's
--- cold-cache progress line goes to stderr and would arrive in front of it.
-local function captureJson(cmd)
-    local p = assert(io.popen(cmd))
-    local out = p:read("*a")
-    p:close()
-    return out
-end
-
 -- `nupp ARGS` from `dir`, in this process: both streams, as `2>&1` gave them.
 local function nupp(dir, argv)
     local _, _, _, both = incli.run(incli.words(argv), {cwd = dir})

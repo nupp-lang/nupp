@@ -3,7 +3,6 @@ local json = require("testjson")
 local test = require("assert")
 
 local HERE = require("helpers.paths").tests
-local ROOT = HERE .. "/.."
 local NUPP = require("helpers.nuppcommand").command
 local incli = require("helpers.incli")
 local inlsp = require("helpers.inlsp")
