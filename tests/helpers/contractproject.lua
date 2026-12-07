@@ -46,10 +46,16 @@ function M.open(root)
             compiler.useEnvironment(environment())
             local path = absolute(file)
             -- From the project's directory, as the process ran.
+            -- Not in a shared-lane worker: the working directory is the process's,
+            -- and other suites' threads run in it.
             local fs = require("nupp.compiler.fs")
-            local before = assert(require("io.internal.path").cwd()):tostring()
-            assert(calls.chdir(root) == 0, "cannot enter " .. root)
-            fs.forgetWorkingDirectory()
+            local before = rawget(_G, "__NUPP_TEST_CAPTURE") == nil
+                and assert(require("io.internal.path").cwd()):tostring()
+                or nil
+            if before then
+                assert(calls.chdir(root) == 0, "cannot enter " .. root)
+                fs.forgetWorkingDirectory()
+            end
             local ok, problem = pcall(function()
                 local chunk
                 if file:match("%.nupp$") then
@@ -70,8 +76,10 @@ function M.open(root)
                 end
                 chunk()
             end)
-            calls.chdir(before)
-            fs.forgetWorkingDirectory()
+            if before then
+                calls.chdir(before)
+                fs.forgetWorkingDirectory()
+            end
             for name in pairs(package.loaded) do
                 if name:match("^contract%.") or name:match("^example%.") or name == "main" then
                     package.loaded[name] = nil
