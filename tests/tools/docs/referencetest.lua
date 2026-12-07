@@ -15,19 +15,24 @@ local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
 
 local HERE = require("helpers.paths").absoluteTests
-local NUPP = HERE .. "/../bin/nupp"
+local incli = require("helpers.incli")
 
 local M = {}
 
+-- `nupp reference ARGUMENTS` from `directory`, in this process: what it
+-- printed on both streams and whether it succeeded.
 local function runCommand(directory, arguments)
-    local output = os.tmpname()
-    local status = os.execute(("cd %q && %q reference %s > %q 2>&1"):format(directory, NUPP, arguments, output))
-    local file = assert(io.open(output, "rb"))
-    local text = file:read("*a")
-    file:close()
-    os.remove(output)
+    local argv = incli.words("reference " .. arguments)
+    local code, _, _, text = incli.run(argv, {cwd = directory})
 
-    return text, status == 0
+    return text, code == 0
+end
+
+-- `nupp ARGV...`'s stdout and status, in this process.
+local function stdout(argv)
+    local code, out = incli.run(argv)
+
+    return out, code
 end
 
 --- Where a section's example belongs inside its project.
@@ -174,9 +179,7 @@ function M.chaptersAreDiscoverableAndFocused()
 end
 
 function M.allJsonListsEverySectionItsMarkdownContains()
-    local pipe = assert(io.popen(('%q reference all --json'):format(NUPP)))
-    local payload = json.decode(pipe:read("*a"))
-    pipe:close()
+    local payload = json.decode((stdout({"reference", "all", "--json"})))
     local expected = 0
     for _, chapter in ipairs(reference.chapters) do
         expected = expected + #chapter.sections
@@ -225,12 +228,8 @@ end
 --- load the chapter it lives in. The size is the whole point of the feature, so
 --- it is what the test asserts.
 function M.oneSectionIsSelectableAndFarSmallerThanItsChapter()
-    local chapterPipe = assert(io.popen(('%q reference language'):format(NUPP)))
-    local chapter = chapterPipe:read("*a")
-    chapterPipe:close()
-    local sectionPipe = assert(io.popen(('%q reference --section types'):format(NUPP)))
-    local section = sectionPipe:read("*a")
-    sectionPipe:close()
+    local chapter = stdout({"reference", "language"})
+    local section = stdout({"reference", "--section", "types"})
     assert(section:find("# Types", 1, true), "the section prints under its heading")
     assert(not section:find("\n## Types\n", 1, true), "the focused section does not repeat its own heading")
     assert(
@@ -240,9 +239,8 @@ function M.oneSectionIsSelectableAndFarSmallerThanItsChapter()
 end
 
 function M.anAnnotationPointerNamesItsGeneratedDeclaration()
-    local pipe = assert(io.popen(('%q reference --section "docs/api.md#annotation-aot"'):format(NUPP)))
-    local out = pipe:read("*a")
-    assert(pipe:close())
+    local out, code = stdout({"reference", "--section", "docs/api.md#annotation-aot"})
+    assert(code == 0, out)
     assert(out:find("# @aot", 1, true), out)
     assert(out:find("required whole-function ahead-of-time compilation contract", 1, true), out)
     assert(out:find("target", 1, true) and out:find('"gpu"', 1, true), out)
@@ -275,9 +273,7 @@ end
 --- Guessing is what the catalogue is meant to stop, so it has to name the slices.
 function M.theCatalogueNamesEverySection()
     local reference = require("nupp.tools.reference")
-    local pipe = assert(io.popen(('%q reference'):format(NUPP)))
-    local catalogue = pipe:read("*a")
-    pipe:close()
+    local catalogue = stdout({"reference"})
     assert(catalogue:find("Nupp reference chapters", 1, true), "bare command lists chapters")
     for _, chapter in ipairs(reference.chapters) do
         for _, section in ipairs(chapter.sections) do
@@ -290,19 +286,15 @@ end
 --- Two examples in this command's own help named sections that do not exist, and
 --- nothing noticed until they were tried by hand. An example is a promise.
 function M.everySectionExampleInTheHelpResolves()
-    local pipe = assert(io.popen(('%q reference --help'):format(NUPP)))
-    local help = pipe:read("*a")
-    pipe:close()
+    local help = stdout({"reference", "--help"})
     local checked = 0
     for name in help:gmatch("nupp reference %-%-section ([^%s]+)") do
         -- The usage line spells the argument `NAME`, which is the placeholder and
         -- not a section. Anything in capitals is one of those.
         if not name:match("^%u+$") then
             checked = checked + 1
-            local run = assert(io.popen(('%q reference --section %q >/dev/null 2>&1; echo $?'):format(NUPP, name)))
-            local status = run:read("*a")
-            run:close()
-            assert(status:match("^0"), "the help offers --section " .. name .. ", which does not resolve")
+            local _, status = stdout({"reference", "--section", name})
+            assert(status == 0, "the help offers --section " .. name .. ", which does not resolve")
         end
     end
     assert(checked > 0, "the help shows how to name a section")

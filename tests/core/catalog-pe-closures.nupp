@@ -1,0 +1,190 @@
+module nupp.core.catalogpeclosures
+
+-- Closures, captures, errors and metamethods built by the partial evaluator
+-- (peclosurestest): every function here, nested ones included, is evaluated
+-- into its guest graph, and this module's initializer, lowered as any other,
+-- checks what they made. Case peClosuresLowered builds the same program
+-- through functiongraph alone, and both answer the same result.
+
+-- How many closures `tally` made, which every one of them adds to.
+local made: integer = 0
+
+-- A closure over a parameter it only reads.
+local function adder(n: integer): function(integer): integer
+    return function(x: integer): integer
+        return x + n
+    end
+end
+
+-- A counter whose captured variable each call writes, through its cell.
+local function counter(start: integer): function(): integer
+    local count = start
+    return function(): integer
+        count = count + 1
+        return count
+    end
+end
+
+-- A recursive nested function, which captures itself.
+local function factorial(n: integer): integer
+    local function go(k: integer): integer
+        if k <= 1 then
+            return 1
+        end
+        return k * go(k - 1)
+    end
+
+    return go(n)
+end
+
+-- Closures made in a loop each keep their own iteration's value, and count
+-- themselves in module state.
+local function tally(n: integer): integer
+    local fs: {function(): integer} = {}
+    local i: integer = 1
+    while i <= n do
+        local at = i
+        fs[at] = function(): integer
+            made = made + 1
+            return at * 10
+        end
+        i = i + 1
+    end
+    local total: integer = 0
+    local j: integer = 1
+    while j <= n do
+        total = total + fs[j]()
+        j = j + 1
+    end
+
+    return total
+end
+
+-- The steps a protected call took before its raise stopped it, and what it
+-- raised, in order.
+local function guarded(fail: boolean): string
+    local log: {string} = {}
+    local ok, err = pcall(function(): nil
+        log[#log + 1] = "a"
+        if fail then
+            error("stop", 0)
+        end
+        log[#log + 1] = "b"
+    end)
+    log[#log + 1] = ok and "ok" or tostring(err)
+
+    return table.concat(log, ",")
+end
+
+-- A call's arguments are evaluated, left to right, before the callee runs:
+-- the first raise stops the rest.
+local function ordered(): string
+    local log: {string} = {}
+
+    local function step(name: string, fail: boolean): string
+        log[#log + 1] = name
+        if fail then
+            error(name .. " failed", 0)
+        end
+
+        return name
+    end
+
+    local ok, err = pcall(function(): nil
+        step("call", false)
+        local _ = step("first", false) .. step("second", true) .. step("third", false)
+    end)
+    log[#log + 1] = tostring(err)
+
+    return table.concat(log, ",") .. (ok and "!" or "")
+end
+
+-- An error inside a protected call inside another reaches the inner one,
+-- and a table raised arrives as itself.
+local function inner(): integer
+    local raised: {code: integer} = {code = 7}
+    local code: integer = 0
+    local okOuter = pcall(function(): nil
+        local okInner, caught = pcall(function(): nil
+            error(raised)
+        end)
+        assert(not okInner and caught == raised)
+        code = raised.code * 6
+    end)
+
+    return okOuter and code or -1
+end
+
+-- Arithmetic and indexing dispatched through metamethods at run time.
+local function metered(a: integer, b: integer): any
+    local mt: any = {}
+    mt.__add = function(x: any, y: any): any
+        return setmetatable({value = x.value + y.value}, mt)
+    end
+    mt.__index = function(_: any, key: string): integer
+        return #key
+    end
+    local left: any = setmetatable({value = a}, mt)
+    local right: any = setmetatable({value = b}, mt)
+    local sum: any = left + right
+
+    return sum.value + sum.missing
+end
+
+-- Values chosen by `and` and `or` around calls, as a compiler finds the
+-- files it carries: a call's value, a test of it, and the next choice.
+local function chosen(make: any, named: any, fallback: any): any
+    local made = make and make() or false
+    local found = named ~= nil and named ~= "" and named or fallback():match("^(.*)/src$")
+    if made then
+        return found
+    end
+
+    return "none:" .. tostring(found)
+end
+
+-- Each way through `chosen`, with the closures it calls made here.
+local function choices(): boolean
+    assert(
+        chosen(
+            function(): any
+                return {}
+            end,
+            nil,
+            function(): string
+                return "/a/src"
+            end
+        ) == "/a"
+    )
+    assert(
+        chosen(nil, "x", function(): string
+            return "/b/src"
+        end) == "none:x"
+    )
+    assert(
+        chosen(
+            function(): any
+                return nil
+            end,
+            "",
+            function(): string
+                return "q"
+            end
+        ) == "none:nil"
+    )
+
+    return true
+end
+
+assert(choices())
+
+local add5 = adder(5)
+local next = counter(10)
+assert(next() == 11 and next() == 12)
+assert(guarded(false) == "a,b,ok", guarded(false))
+assert(guarded(true) == "a,stop", guarded(true))
+assert(ordered() == "call,first,second,second failed", ordered())
+local total = tally(4)
+assert(made == 4)
+
+export const result = add5(1) + next() + factorial(5) + total + inner() + metered(3, 4)

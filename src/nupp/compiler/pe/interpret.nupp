@@ -33,13 +33,32 @@ local function frame(state: any): any
     return {state = state, values = {}, results = nil}
 end
 
+-- The frame holding variable `n`: this one, or for a variable of a function
+-- around a nested one, the frame of the call that made the closure.
+local function holder(f: any, n: integer): any
+    local owner = f.state.module.vars[n].owner
+    local at = f
+    while at.fn ~= nil and at.fn.index ~= owner and at.outer ~= nil do
+        at = at.outer
+    end
+
+    return at
+end
+
 local function read(f: any, n: integer): any
-    if f.state.module.vars[n].owner == nil then
+    local v = f.state.module.vars[n]
+    if v.owner == nil then
+        -- Module state is the initializer's, which never runs at build time.
+        if v.state then
+            error("interpret: read of module state " .. v.name)
+        end
         return f.state.globals[n]
     end
 
-    return f.values[n]
+    return holder(f, n).values[n]
 end
+
+local invoke: any
 
 local function pack(...: any): any
     return {n = select("#", ...), ...}
@@ -90,6 +109,18 @@ local function prim(f: any, e: any): any
     return pack(numeric.fornumnext(args[1], args[2], args[3]))
 end
 
+-- A closure of nested function `index` over frame `f`: its captures read and
+-- write the variables `f` and the frames around it hold.
+local function closure(f: any, index: integer): any
+    local state = f.state
+    local fn = state.module.functions[index]
+
+    return function(...: any): ...any
+        local results = invoke(state, fn, pack(...), f)
+        return table.unpack(results, 1, results.n)
+    end
+end
+
 eval = function(f: any, e: any): any
     local kind = e.kind
     if kind == "const" then
@@ -120,6 +151,8 @@ eval = function(f: any, e: any): any
         return construct(f, e)
     elseif kind == "table" then
         return tableOf(f, e)
+    elseif kind == "closure" then
+        return closure(f, e.fn)
     end
 
     error("interpret: unknown expression " .. tostring(kind))
@@ -145,10 +178,14 @@ evalList = function(f: any, exprs: {any}): any
 end
 
 local function write(f: any, n: integer, value: any): nil
-    if f.state.module.vars[n].owner == nil then
+    local v = f.state.module.vars[n]
+    if v.owner == nil then
+        if v.state then
+            error("interpret: write of module state " .. v.name)
+        end
         f.state.globals[n] = value
     else
-        f.values[n] = value
+        holder(f, n).values[n] = value
     end
 end
 
@@ -185,6 +222,8 @@ exec = function(f: any, stats: {any}): integer
             object[key] = eval(f, s.value)
         elseif kind == "eval" then
             evalList(f, {s.value})
+        elseif kind == "function" then
+            write(f, s.var, closure(f, s.fn))
         elseif kind == "if" then
             local signal = exec(f, numeric.truthy(eval(f, s.test)) and s.yes or s.no)
             if signal ~= NORMAL then
@@ -209,9 +248,9 @@ exec = function(f: any, stats: {any}): integer
     return NORMAL
 end
 
-local function invoke(state: any, fn: any, args: any): any
+invoke = function(state: any, fn: any, args: any, outer: any?): any
     local f = frame(state)
-    f.fn = fn
+    f.fn, f.outer = fn, outer
     for i, n in ipairs(fn.params) do
         f.values[n] = args[i]
     end
@@ -235,9 +274,11 @@ end
 local function instantiate(m: Module): any
     local state: any = {module = m, globals = {}, metatables = {}, stack = {}, charge = nil}
     for _, fn in ipairs(m.functions) do
-        state.globals[fn.var] = function(...: any): ...any
-            local results = invoke(state, fn, pack(...))
-            return table.unpack(results, 1, results.n)
+        if fn.var ~= nil and not fn.nested then
+            state.globals[fn.var] = function(...: any): ...any
+                local results = invoke(state, fn, pack(...))
+                return table.unpack(results, 1, results.n)
+            end
         end
     end
     for n, record in pairs(m.records) do
