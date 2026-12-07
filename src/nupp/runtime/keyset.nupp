@@ -1,0 +1,45 @@
+@!internal
+module nupp.runtime.keyset
+
+local function keyStep(source: any, previous: any): ((any, true) | (nil))
+    local key = next(source, previous)
+    if key == nil then
+        return nil
+    end
+
+    return key, true
+end
+
+local record KeyView<K> is Set<K>
+    @private source: table
+
+    function __contains(self, key: K): boolean
+        return rawget(self.source, key) ~= nil
+    end
+
+    function __len(self): integer
+        local size: integer = 0
+        local key = next(self.source)
+        while key ~= nil do
+            size = (size + 1) as integer
+            key = next(self.source, key)
+        end
+
+        return size
+    end
+
+    function __pairs(self): (function(any, any): ((K, true) | (nil)), table, nil)
+        return keyStep, self.source, nil
+    end
+end
+
+local setoperators = require("nupp.runtime.setoperators")
+setoperators.install(KeyView as any, "nupp.runtime.keyset.KeyView")
+
+export function view<K, V>(source: {@readonly [K]: V}): Set<K>
+    if type(source) ~= "table" then
+        error("bad argument #1 to 'keyset' (table expected)", 2)
+    end
+
+    return KeyView<K>(source = source)
+end

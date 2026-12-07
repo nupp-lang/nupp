@@ -42,6 +42,19 @@ export type Pool<T> = pool.Pool<T>
 
 export const Pool = pool.Pool
 
+--- Returns a live set of keys stored in `source`.
+---
+--- Additions and deletions in `source` appear through the view.
+--- @typearg K the key type
+--- @typearg V the value type
+--- @param source the table whose keys the view follows
+--- @return a live view of the keys
+export function keyset<K, V>(source: {@readonly [K]: V}): Set<K>
+    local keyviews = require("nupp.runtime.keyset")
+
+    return keyviews.view(source)
+end
+
 local function index(value: any, position: integer): integer
     local number: any = value
     if type(number) ~= "number" then
@@ -123,6 +136,7 @@ end
 export function install(host: table): table
     rawset(host, "Pool", Pool)
     rawset(host, "Array", Array)
+    rawset(host, "keyset", keyset)
     if rawget(host, "move") == nil then
         rawset(host, "move", move)
     end

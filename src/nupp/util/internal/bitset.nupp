@@ -106,6 +106,15 @@ local function isPosition(index: number): boolean
     return index % 1 == 0 and index >= 0 and index <= MAX_INDEX
 end
 
+local function pairStep(state: any, previous: any): ((integer, true) | (nil))
+    local position = state:nextsetbit(previous == nil and 0 or previous + 1) as integer
+    if position < 0 then
+        return nil
+    end
+
+    return position, true
+end
+
 --- A growable set of bit positions counting from 0 through 2^31 - 1.
 ---
 --- Reading, clearing and testing a position past the end are defined and cheap,
@@ -113,7 +122,7 @@ end
 --- Setting one grows, which reallocates private storage; nothing observable
 --- survives that, because the storage is never handed out.
 --- @export
-export record Bitset
+export record Bitset is Set<integer>
     --- Zero-based words, lowest bit first. Every word from `used` up to
     --- `capacity` is zero, which is the invariant every word loop relies on.
     @private words: uint32[?]
@@ -725,4 +734,67 @@ export record Bitset
         end
         self.stale = true
     end
+
+    function __contains(self, index: integer): boolean
+        return self:get(index)
+    end
+
+    function __len(self): integer
+        return self:count()
+    end
+
+    function __pairs(self): (function(any, any): ((integer, true) | (nil)), Bitset, nil)
+        return pairStep, self, nil
+    end
+
+    function __bor(self, right: Bitset): Bitset
+        local result = Bitset((math.max(self.used, right.used) * BITS_PER_WORD) as integer)
+        result:copyfrom(self)
+        result:orwith(right)
+
+        return result
+    end
+
+    function __band(self, right: Bitset): Bitset
+        local smaller, larger = self, right
+        if self.used > right.used then
+            smaller, larger = right, self
+        end
+        local result = Bitset((smaller.used * BITS_PER_WORD) as integer)
+        result:copyfrom(smaller)
+        result:andwith(larger)
+
+        return result
+    end
+
+    function __sub(self, right: Bitset): Bitset
+        local result = Bitset((self.used * BITS_PER_WORD) as integer)
+        result:copyfrom(self)
+        result:andnotwith(right)
+
+        return result
+    end
+
+    function __bxor(self, right: Bitset): Bitset
+        local result = Bitset((math.max(self.used, right.used) * BITS_PER_WORD) as integer)
+        result:copyfrom(self)
+        result:xorwith(right)
+
+        return result
+    end
+
+    function __eq(self, right: Bitset): boolean
+        return self:count() == right:count() and self:containsall(right)
+    end
+
+    function __le(self, right: Bitset): boolean
+        return right:containsall(self)
+    end
+
+    function __lt(self, right: Bitset): boolean
+        return self:count() < right:count() and right:containsall(self)
+    end
 end
+
+local setoperators = require("nupp.runtime.setoperators")
+setoperators.install(Bitset as any, "nupp.util.internal.bitset.Bitset")

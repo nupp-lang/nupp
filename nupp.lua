@@ -468,6 +468,7 @@ local RESOURCES = {
     {source = "src/nupp/runtime/clocks.nupp", output = "nupp/compiler/nupp/runtime/clocks.nupp"},
     {source = "src/nupp/runtime/standardos.nupp", output = "nupp/compiler/nupp/runtime/standardos.nupp"},
     {source = "src/nupp/runtime/standardtable.nupp", output = "nupp/compiler/nupp/runtime/standardtable.nupp"},
+    {source = "src/nupp/runtime/keyset.nupp", output = "nupp/compiler/nupp/runtime/keyset.nupp"},
     {source = "src/nupp/runtime/standardmath.nupp", output = "nupp/compiler/nupp/runtime/standardmath.nupp"},
     {source = "src/nupp/io/net/init.nupp", output = "nupp/compiler/nupp/io/net/init.nupp"},
     {source = "src/io/net/internal/tls.nupp", output = "nupp/compiler/io/net/internal/tls.nupp"},
