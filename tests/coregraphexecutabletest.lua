@@ -516,6 +516,34 @@ return compute(true, nil)
     test.eq(afterCode, beforeCode)
 end
 
+-- A debugger call while the record is live keeps the concrete record; one
+-- after its last use does not.
+function M.localRecordScalarsKeepRecordsLiveAcrossDebuggerInspection()
+    local function compile(body)
+        local source = plainPair
+            .. "local function compute(): integer\n"
+            .. body
+            .. "\nend\nreturn compute()\n"
+        local before, beforeCode = emittedRecords(recordBody(source, false))
+        local after, afterCode = emittedRecords(recordBody(source))
+        test.eq(before, 1)
+
+        return after, afterCode == beforeCode
+    end
+
+    local live, unchanged = compile([[
+    local p = Pair(left = 2, right = 3)
+    local line = debug.getinfo(1, "l").currentline as integer
+    return p.left + line]])
+    test.eq(live, 1)
+    test.eq(unchanged, true)
+    local dead = compile([[
+    local p = Pair(left = 2, right = 3)
+    local left = p.left
+    return left + debug.getinfo(1, "l").currentline as integer]])
+    test.eq(dead, 0)
+end
+
 function M.localRecordAdmissionTracksAliasesAndEndsAtTheLastUse()
     local plans = recordDecisions(
         plainPair
