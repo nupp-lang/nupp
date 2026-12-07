@@ -101,6 +101,22 @@ local function move(source: any, first: any, last: any, target: any, destination
     return destination
 end
 
+--- Creates a set from its arguments using `hash` to choose each member's bucket.
+---
+--- Equal table keys must produce the same hash. A member's hash must stay fixed
+--- while it is in the set. Iteration yields the original members.
+---
+--- @typearg T the element type
+--- @param hash the function that returns an integer hash for a member
+--- @param ... the elements to add
+--- @return the new set
+--- @raises string when an element is `nil` or NaN, or the hash is not an integer
+export function newhashset<T>(hash: function(T): integer, ...: T): Set<T>
+    local hashset = require("nupp.runtime.hashset")
+
+    return hashset.new(hash, ...)
+end
+
 -- Keep a host implementation and its identity whenever one already exists.
 
 --- @internal
@@ -110,6 +126,7 @@ export function install(host: table): table
     if rawget(host, "move") == nil then
         rawset(host, "move", move)
     end
+    rawset(host, "newhashset", newhashset)
 
     return host
 end
