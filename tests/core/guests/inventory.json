@@ -367,6 +367,8 @@
     {"id": "guest:scalartypeof:spill", "status": "pass", "source": "ce81b0837d5df7605e57c37c96edf978edec5f50ea50013278805df352bc74ff"},
     {"id": "guest:serdejson:normal", "status": "pass", "source": "63036a2874184bfd75e95cc7f1ac21a2b640934c3ab8aa656837cd7d0ae14dbe"},
     {"id": "guest:serdejson:spill", "status": "pass", "source": "63036a2874184bfd75e95cc7f1ac21a2b640934c3ab8aa656837cd7d0ae14dbe"},
+    {"id": "guest:setoperators:normal", "status": "pass", "source": "dfe195877bad741009e1fc97446f2bffdfbaa1ed2cd2bbbe30ea145b49a9d458"},
+    {"id": "guest:setoperators:spill", "status": "pass", "source": "dfe195877bad741009e1fc97446f2bffdfbaa1ed2cd2bbbe30ea145b49a9d458"},
     {"id": "guest:settransfer:normal", "status": "pass", "source": "0d3365dc998979e7efb5dd0686191f4fecceec51f548e9a63abdd3f63a6b5429"},
     {"id": "guest:settransfer:spill", "status": "pass", "source": "0d3365dc998979e7efb5dd0686191f4fecceec51f548e9a63abdd3f63a6b5429"},
     {"id": "guest:sharedbytes:normal", "status": "pass", "source": "c1def973e35f5f80e9a100877fadbab754f0c21f39e06773df60e79ff259b403"},

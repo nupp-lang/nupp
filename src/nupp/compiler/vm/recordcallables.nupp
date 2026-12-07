@@ -502,6 +502,7 @@ local function spec(plan: any): any
     local node = plan.node
     local nominal = node.resolvedType
     local made: any = {fields = {}, positions = {}, defaulted = {}, defaults = {}, constructors = {}}
+    made.setProtocol = node.setProtocol
     if node.workerModule ~= nil then
         made.workerModule, made.workerPath = node.workerModule, node.workerPath
     end

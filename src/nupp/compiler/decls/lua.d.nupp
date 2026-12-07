@@ -917,6 +917,15 @@ const table: {
     --- @raises string when an element is `nil` or NaN
     @readonly createset: @nosuspend function<T = any>(...: T): table.Set<T>,
 
+    --- Adds the members of `source` to `destination` and returns `destination`.
+    @readonly setunion: function<T>(destination: table.Set<T>, source: nupp.__SetContract<T>): table.Set<T>,
+
+    --- Keeps the members common to both sets in `destination` and returns it.
+    @readonly setintersect: function<T>(destination: table.Set<T>, source: nupp.__SetContract<T>): table.Set<T>,
+
+    --- Removes the members of `source` from `destination` and returns `destination`.
+    @readonly setsubtract: function<T>(destination: table.Set<T>, source: nupp.__SetContract<T>): table.Set<T>,
+
     --- Removes every key from `t` while keeping the space it has already allocated, so
     --- it can be refilled without reallocating.
     ---

@@ -214,7 +214,11 @@ local subjectrows: {Subject} = {
             {name = "SNAPSHOT_TARGET_GUARD", id = 235, call = "hostcalls.snapshotguard", min = 2, max = 2},
             {name = "SNAPSHOT_METATABLE", id = 237, call = "hostcalls.snapshotmetatable", min = 1, max = 1},
             {name = "TABLE_CREATESET", id = 208},
-            {name = "TABLE_NEWSET", id = 210}
+            {name = "TABLE_NEWSET", id = 210},
+            {name = "SET_BITWISE", id = 212, meta = true},
+            {name = "TABLE_SETUNION", id = 213, call = "table.setunion", min = 2, max = 2, meta = true},
+            {name = "TABLE_SETINTERSECT", id = 214, call = "table.setintersect", min = 2, max = 2, meta = true},
+            {name = "TABLE_SETSUBTRACT", id = 215, call = "table.setsubtract", min = 2, max = 2, meta = true}
         }
     },
     {

@@ -1,0 +1,218 @@
+module nupp.core.catalogsetoperators
+
+local function plain(left: {[string]: true}, right: {[string]: true}, operation: string): {[string]: true}
+    local result: {[string]: true} = {}
+    for key in pairs(left) do
+        local present = right[key] == true
+        if operation == "union"
+            or operation == "intersection" and present
+            or (operation == "difference" or operation == "symmetric") and not present
+        then
+            result[key] = true
+        end
+    end
+    if operation == "union" or operation == "symmetric" then
+        for key in pairs(right) do
+            if not left[key] then
+                result[key] = true
+            end
+        end
+    end
+
+    return result
+end
+
+local function matches(result: Set<string>, expected: {[string]: true}): nil
+    local size = 0
+    for key in pairs(expected) do
+        assert(table.contains(result, key))
+        size += 1
+    end
+    assert(#result == size)
+end
+
+local record View is Set<string>
+    count: boolean
+    member: string
+end
+
+function View:__contains(key: string): boolean
+    return key == self.member
+end
+
+function View:__len(): integer
+    return 1
+end
+
+local function memberStep(name: any, previous: any): ((string, true) | (nil))
+    if previous ~= nil then
+        return nil
+    end
+
+    return name as string, true
+end
+
+function View:__pairs(): (function(any, any): ((string, true) | (nil)), string, nil)
+    return memberStep, self.member, nil
+end
+
+local record Specialized is Set<string>
+    member: string
+    metamethod __bor: function(self, right: Specialized): Specialized
+end
+
+function Specialized:__contains(key: string): boolean
+    return key == self.member
+end
+
+function Specialized:__len(): integer
+    return 1
+end
+
+function Specialized:__pairs(): (function(any, any): ((string, true) | (nil)), string, nil)
+    return memberStep, self.member, nil
+end
+
+function Specialized:__bor(right: Specialized): Specialized
+    assert(self.member == right.member)
+
+    return Specialized(member = self.member)
+end
+
+local record RefusingView is Set<string>
+    destination: table.Set<string>
+end
+
+function RefusingView:__contains(key: string): boolean
+    return key == "new"
+end
+
+function RefusingView:__len(): integer
+    return 1
+end
+
+function RefusingView:__pairs(): (function(any, any): ((string, true) | (nil)), table.Set<string>, nil)
+    local function step(destination: any, previous: any): ((string, true) | (nil))
+        if previous == nil then
+            return "new", true
+        end
+        assert(destination.new == nil, "union changed its left while iterating the right")
+        error("view stopped")
+
+        return nil
+    end
+
+    return step, self.destination, nil
+end
+
+local a = table.createset("x", "y", "z")
+local b = table.createset("y", "z", "w")
+local empty: table.Set<string> = table.createset()
+matches(a | b, plain(a, b, "union"))
+matches(a & b, plain(a, b, "intersection"))
+matches(a - b, plain(a, b, "difference"))
+matches(a ~ b, plain(a, b, "symmetric"))
+assert(empty < a and empty <= a and a >= empty and a > empty)
+assert(a <= a and not (a < a) and a == a and a ~= b)
+assert(a | empty == a and a | a == a and #(a - a) == 0 and #(a ~ a) == 0)
+assert(tostring(a | b) == 'Set{"x", "y", "z", "w"}')
+assert(tostring(a ~ b) == 'Set{"x", "w"}')
+assert(tostring(table.createset('a"b', "c\nd")) == 'Set{"a\\"b", ' .. string.format("%q", "c\nd") .. "}")
+
+local different = table.createset("z", "y", "x")
+assert(a == different and not rawequal(a, different))
+for _ = 1, 20000 do
+    assert(a == different and rawequal(table.setunion(a, a), a))
+end
+local byIdentity: {[table]: string} = {}
+byIdentity[a], byIdentity[different] = "left", "other"
+assert(byIdentity[a] == "left" and byIdentity[different] == "other")
+assert(#table.createset(a, different) == 2)
+assert(tostring(table.createset(a, different)) == "Set{<object>, <object>}")
+
+local view = View(count = true, member = "y")
+local special = Specialized(member = "y")
+local ownKind: Specialized = special | Specialized(member = "y")
+assert(ownKind.member == "y")
+local same: table.Set<string> = view | View(count = true, member = "z")
+local mixed: table.Set<string> = special | view
+assert(#same == 2 and #mixed == 1 and not table.contains(view, "count"))
+assert(tostring(view) == 'Set{"y"}')
+assert(tostring(view | a) == 'Set{"y", "x", "z"}')
+assert(tostring(a | view) == 'Set{"x", "y", "z"}')
+assert(view < a and a > view and #(a & view) == 1 and #(a - view) == 2)
+
+local dynamicLeft: any, dynamicRight: any = view, a
+assert(tostring(dynamicLeft | dynamicRight) == 'Set{"y", "x", "z"}')
+local dynamicDifference: any = dynamicRight - dynamicLeft
+assert(dynamicLeft < dynamicRight and dynamicLeft ~= dynamicRight and #dynamicDifference == 2)
+local numbers: any = 6
+assert((numbers | numbers) == 6 and (numbers & numbers) == 6 and (numbers ~ numbers) == 0)
+
+local marked: any = table.createset("y")
+setmetatable(marked, {
+    __contains = function(_: any, _: any): boolean
+        return false
+    end,
+    __len = function(_: any): integer
+        return 0
+    end,
+    __pairs = function(_: any): (function(any, any): ((string, true) | (nil)), string, nil)
+        return memberStep, "missing", nil
+    end,
+})
+local savedContains: any = table.contains
+assert(table.contains(marked, "y") and savedContains(marked, "y") and #marked == 1)
+assert(tostring(view | marked) == 'Set{"y"}')
+
+local out = table.createset("starting")
+assert(rawequal(table.setunion(out, view), out) and #out == 2)
+local intersect = table.setintersect
+assert(rawequal(intersect(out, a), out) and out.y and #out == 1)
+assert(rawequal(table.setsubtract(out, out), out) and #out == 0)
+local freeze, isfrozen = table.freeze, table.isfrozen
+local ordinary = {one = true}
+assert(not isfrozen(ordinary) and not table.isfrozen(ordinary))
+assert(rawequal(freeze(ordinary), ordinary) and isfrozen(ordinary) and table.isfrozen(ordinary))
+local frozen = table.freeze(table.createset("frozen"))
+assert(isfrozen(frozen))
+assert(
+    not pcall(function(): nil
+        table.setunion(frozen, empty)
+    end)
+)
+assert(
+    not pcall(function(): nil
+        table.setintersect(frozen, view)
+    end)
+)
+assert(
+    not pcall(function(): nil
+        table.setsubtract(frozen, frozen)
+    end)
+)
+local untouched = table.createset("existing")
+local ok, reason = pcall(function(): nil
+    table.setunion(untouched, RefusingView(destination = untouched))
+end)
+assert(not ok and tostring(reason):find("view stopped", 1, true) and #untouched == 1 and untouched.new == nil)
+
+local calls = 0
+local slots = {a}
+
+local function at(): integer
+    calls += 1
+
+    return 1
+end
+
+local function rhs(): table.Set<string>
+    calls += 10
+
+    return b
+end
+
+slots[at()] |= rhs()
+assert(calls == 11 and #slots[1] == 4 and #a == 3)
+
+export const result = 1

@@ -66,7 +66,7 @@ end
 -- Appends %q's form of string s: quoted, with `"`, `\` and newline escaped
 -- and other control bytes as decimal escapes, padded to three digits when a
 -- digit follows. Answers 1 when backing is refused.
-local function appendQuoted(h: heap.Heap*, borrows b: strings.Builder*, s: uint64): uint64
+export function appendQuoted(h: heap.Heap*, borrows b: strings.Builder*, s: uint64): uint64
     local refused = strings.appendWord(h, b, 34ULL, 1ULL)
     local n = strings.length(s)
     local at = strings.bytes(s)
