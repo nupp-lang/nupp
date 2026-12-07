@@ -94,9 +94,7 @@ local function derivedHandlers(state: any, units: any, names: {string}): {any}
     local prefix = state.prefixes[handlers.STEP_MODULE]
     local derived: {any} = {}
     for _, name in ipairs(names) do
-        derived[
-            #derived + 1
-        ] = {name = name, cname = prefix .. "_" .. name, graph = handlers.dispatched(runtime, name)}
+        derived[#derived + 1] = {name = name, cname = prefix .. "_" .. name, graph = handlers.dispatched(runtime, name)}
     end
     table.sort(derived, function(a: any, b: any): boolean
         return a.name < b.name

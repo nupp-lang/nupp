@@ -228,8 +228,9 @@ export function select(
             keys[
                 name
             ] = digestOf(
-                "derived\0" .. mode .. "\0" .. compiler .. "\0" .. (modules[stepHandlers.STEP_MODULE] or "") .. "\0" .. name
-                    .. (ids[stepName] and "\0owner " .. tostring(ids[stepName]) or "")
+                "derived\0" .. mode .. "\0" .. compiler .. "\0" .. (
+                    modules[stepHandlers.STEP_MODULE] or ""
+                ) .. "\0" .. name .. (ids[stepName] and "\0owner " .. tostring(ids[stepName]) or "")
             )
             local cached = cacheDirectory and sharedcache.get(cacheDirectory, keys[name] .. ".json")
             if cached then

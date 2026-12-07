@@ -294,7 +294,9 @@ export function header(state: any, m: any): {string}
         for _, handler in ipairs(state.derived) do
             body[
                 #body + 1
-            ] = "NUPP_HANDLER uint64_t " .. handler.cname .. "(void *pc, void *regs, void *ints, void *floats, void *ctx, void *frame);"
+            ] = "NUPP_HANDLER uint64_t "
+                .. handler.cname
+                .. "(void *pc, void *regs, void *ints, void *floats, void *ctx, void *frame);"
         end
     end
     local lines = moduleComment(m)
