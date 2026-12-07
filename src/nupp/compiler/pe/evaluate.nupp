@@ -174,6 +174,8 @@ local function survey(m: Module): any
             return mayBeNil(e.yes) or mayBeNil(e.no)
         elseif kind == "let" then
             return mayBeNil(e.body)
+        elseif kind == "cast" then
+            return mayBeNil(e.operand)
         elseif kind == "call" and e.callee.kind == "member" then
             -- A primitive's result is what its checked declaration says.
             return e.type == nil or nullableType(e.type)
@@ -1287,6 +1289,20 @@ end
 
 -- `cond(test, yes, no)`. An arm that is only a variable or a constant is
 -- written before the branch, so it needs no block of its own.
+-- `e as T`. A tagged cast is static, the operand's value, as the profile's
+-- `cast` lowers it; a native one only where both sides share a kind.
+local function cast(ev: any, e: any): any
+    if ev.tagged then
+        return guestTyped(ev, eval(ev, e.operand), e.type)
+    end
+    local from, to = typeKind(e.operand.type), typeKind(e.type)
+    if from == nil or from ~= to then
+        return refuse(ev, e, "cast from " .. tostring(from) .. " to " .. tostring(to))
+    end
+
+    return eval(ev, e.operand)
+end
+
 local function cond(ev: any, e: any): any
     local test = truth(ev, e, eval(ev, e.test))
     if isKnown(test) then
@@ -1586,10 +1602,18 @@ local function guestCall(ev: any, e: any, statement: boolean): any
         return pack(guestTyped(ev, guest.lower(ev, "methodCall", node, nil, nil), e.type))
     end
     node = checkedNode(ev, e, "call")
-    if graph.spreadsLast(node) then
-        return refuse(ev, e, "call spreading its last argument")
-    end
     local fn = e.callee.kind == "var" and ev.facts.functionOf[e.callee.var]
+    if graph.spreadsLast(node) then
+        -- A last argument giving every result it has, or a pack, is the
+        -- profile's to spread: it evaluates the callee and the arguments, in
+        -- order, as it lowers the call. Like a method call, it records no
+        -- safepoint of its own.
+        if statement then
+            guest.lower(ev, "statementCall", node)
+            return pack()
+        end
+        return pack(guestTyped(ev, guest.lower(ev, "call", node, nil, nil), e.type))
+    end
     local args = evalList(ev, e.args)
     if fn and allKnown(args) and unobservable(fn) and policy.working(ev.spend) then
         local charges: {any} = {}
@@ -1637,6 +1661,13 @@ local function guestEval(ev: any, e: any): any
         return guestBinding(ev, e)
     elseif kind == "unop" then
         return guestUnary(ev, e)
+    elseif kind == "binop" and e.nilTest then
+        -- `a ?? b`'s test of `a`, made as the profile makes it.
+        local value = eval(ev, e.lhs)
+        if isKnown(value) then
+            return K(value.value == nil)
+        end
+        return guest.lower(ev, "isNil", e.node, nil, lift(ev, e, value))
     elseif kind == "binop" then
         return guestBinary(ev, e, checkedNode(ev, e, "binop"), e.op, e.lhs, e.rhs)
     elseif kind == "call" or kind == "let" then
@@ -1644,6 +1675,10 @@ local function guestEval(ev: any, e: any): any
         return results.n > 0 and results[1] or K(nil)
     elseif kind == "index" then
         return guestIndex(ev, e)
+    elseif kind == "member" then
+        -- A member of a module a constant requires, read as the profile
+        -- reads a qualified path: the require, then the member in it.
+        return guestTyped(ev, guest.lower(ev, "fieldRead", checkedNode(ev, e, "dotIndex"), nil, nil), e.type)
     elseif kind == "new" then
         -- The profile lowers a construction from its `newExpr` wrapper.
         local made = construction.of(checkedNode(ev, e, "call"))
@@ -1726,6 +1761,8 @@ eval = function(ev: any, e: any): any
     elseif kind == "binop" then
         local a = eval(ev, e.lhs)
         return binary(ev, e, e.op, a, eval(ev, e.rhs))
+    elseif kind == "cast" then
+        return cast(ev, e)
     elseif kind == "cond" then
         return cond(ev, e)
     elseif kind == "let" then
@@ -1793,7 +1830,7 @@ local function loopFacts(ev: any, s: any): any
         local kind = e.kind
         if kind == "var" then
             reads[e.var] = true
-        elseif kind == "unop" then
+        elseif kind == "unop" or kind == "cast" then
             expression(e.operand)
         elseif kind == "binop" then
             expression(e.lhs)
@@ -2028,7 +2065,7 @@ local function decidedNow(ev: any, e: any): boolean
         return ev.m.vars[e.var].owner ~= nil
             and not (ev.tagged and captured(ev, e.var))
             and isKnown(read(ev, varSlot(ev, e.var)))
-    elseif kind == "unop" then
+    elseif kind == "unop" or kind == "cast" then
         return decidedNow(ev, e.operand)
     elseif kind == "binop" then
         return decidedNow(ev, e.lhs) and decidedNow(ev, e.rhs)
@@ -2463,6 +2500,16 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
     -- Past the budget with every argument known, the residual graph still
     -- takes them all, since a leaf has at least one parameter; it folds
     -- them in and reads none.
+    -- A native graph's parameters are passed as borrowed, and its types
+    -- fixed.
+    if fn.generic then
+        refuse(ev, fn, "generic function in a native graph")
+    end
+    for _, mode in pairs(fn.modes or {}) do
+        if mode ~= "borrows" then
+            refuse(ev, fn, "parameter mode " .. mode .. " in a native graph")
+        end
+    end
     local kinds, result = signatureKinds(ev, fn, fn, not everything and known or nil)
     local dynamic: {string} = {}
     for i, kind in ipairs(kinds) do

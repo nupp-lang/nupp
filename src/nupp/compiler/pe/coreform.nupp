@@ -64,6 +64,8 @@ export type Function = {
     name: string,
     var: integer?,
     params: {integer},
+    modes: {[integer]: string},
+    generic: boolean,
     body: {any},
     signature: any,
     effects: any,
@@ -279,10 +281,30 @@ local function logical(st: any, node: any, op: string): any
     return out
 end
 
+-- `a ?? b` is `let t = a in cond(t == nil, b, t)`, `b` evaluated only when
+-- `a` is nil. The test is marked as the coalescing one, which a guest graph
+-- makes as the tagged profile's `isNil`.
+local function coalesce(st: any, node: any): any
+    local lhs = expression(st, node.lhs)
+    local t = temp(st, lhs.type)
+    local test = position(node, {kind = "binop", op = "==", lhs = var(t, lhs.type), rhs = const(nil)})
+    test.nilTest, test.node = true, node
+    local out = expressionNode(node, {
+        kind = "cond",
+        test = test,
+        yes = expression(st, node.rhs),
+        no = var(t, lhs.type)
+    })
+
+    return expressionNode(node, {kind = "let", var = t, value = lhs, body = out})
+end
+
 local function binary(st: any, node: any): any
     local op = node.op.text
     if op == "and" or op == "or" then
         return logical(st, node, op)
+    elseif op == "??" then
+        return coalesce(st, node)
     end
     if op == "~=" then
         local equal = expressionNode(node, {
@@ -324,11 +346,33 @@ local function call(st: any, node: any, callee: any, args: {any}): any
     return out
 end
 
+-- A construction of a record this module does not shape, such as one
+-- another module declares: its fields in the order the checker bound them,
+-- each value supplied or the field's constant default.
+local function foreignConstruction(st: any, node: any): any
+    local bindings = node.recordFields
+    if type(bindings) ~= "table" or node.constructorEntry then
+        refuse(node, "construction the checker did not bind field by field")
+    end
+    -- The record's table, which the profile reads before the fields.
+    local class = expression(st, node.obj)
+    local fields: {any} = {}
+    for i, binding in ipairs(bindings) do
+        if binding.node then
+            fields[i] = {name = binding.name, value = expression(st, binding.node), default = nil}
+        else
+            fields[i] = {name = binding.name, value = nil, default = binding.defaultValue}
+        end
+    end
+
+    return expressionNode(node, {kind = "new", record = nil, foreign = true, class = class, fields = fields})
+end
+
 local function construction(st: any, node: any): any
     local record = node.obj.kind == "name" and node.obj.token.definition and st.byDefinition[node.obj.token.definition]
     local shape = record and st.records[record]
     if not shape then
-        refuse(node, "construction of a record declared elsewhere")
+        return foreignConstruction(st, node)
     end
     local fields: {any} = {}
     for i, arg in ipairs(node.args.exprs or {}) do
@@ -474,6 +518,17 @@ expression = function(st: any, node: any): any
         })
     elseif kind == "tableExpr" then
         return tableConstructor(st, node)
+    elseif kind == "ternary" then
+        -- `c ? a : b`: the truth of `c` picks the one arm that runs.
+        return expressionNode(node, {
+            kind = "cond",
+            test = expression(st, node.cond),
+            yes = expression(st, node.ifTrue),
+            no = expression(st, node.ifFalse)
+        })
+    elseif kind == "castExpr" then
+        -- `e as T` is the operand's value, read as type `T`.
+        return expressionNode(node, {kind = "cast", operand = expression(st, node.expr)})
     end
 
     return refuse(node, "expression " .. tostring(kind))
@@ -758,17 +813,25 @@ end
 
 local function defineFunction(st: any, fn: any): any
     local body = fn.node
-    if body.generics or body.varargParam then
-        refuse(body, "generic or variadic function")
+    if body.varargParam then
+        refuse(body, "variadic function")
     end
     st.owner = fn.index
     local params: {integer} = {}
+    -- Each parameter's ownership mode, `takes`, `borrows` or `exclusive`: a
+    -- fact the checker settled, which a tagged graph passes the value for.
+    local modes: {[integer]: string} = {}
     -- A method's implicit `self` comes first, as the owner's graph takes it.
     for i, param in ipairs(graph.parameters(body)) do
-        if param.vararg or param.modeTok or param.constTok then
-            refuse(param, "parameter mode")
+        if param.vararg then
+            refuse(param, "variadic parameter")
+        elseif param.constTok then
+            refuse(param, "const parameter")
         else
             params[i] = declare(st, param.name)
+            if param.modeTok then
+                modes[i] = param.modeTok.text
+            end
         end
     end
 
@@ -777,6 +840,9 @@ local function defineFunction(st: any, fn: any): any
         name = fn.name,
         var = fn.var,
         params = params,
+        modes = modes,
+        -- Type parameters, which a tagged graph erases.
+        generic = body.generics ~= nil,
         body = block(st, body.body),
         signature = body.signatureType,
         effects = body.effectSummary,

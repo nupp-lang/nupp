@@ -177,6 +177,10 @@ local CASES = {
     -- built, and the same program through functiongraph (peclosurestest).
     {"peClosures", 0x7FFF000000000127},
     {"peClosuresLowered", 0x7FFF000000000127},
+    -- Casts, `?:` and `??`, parameter modes and other modules' records,
+    -- built both ways (pecaststest).
+    {"peCasts", 0x7FFF000000031F64},
+    {"peCastsLowered", 0x7FFF000000031F64},
     {"callsProtected", 0x7FFF00001E76EFC7},
     {"protectedpacks", 0x7FFF000000000001},
     {"compoundfloat", 0x402F000000000000},

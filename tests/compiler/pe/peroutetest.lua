@@ -64,9 +64,10 @@ local function bump(): integer
     return counter
 end
 
--- A cast, and a second construct the core form lacks, both reported.
+-- A variadic parameter and a type test, two constructs the core form
+-- lacks, both reported.
 local function widen(value: any, ...: any): integer
-    return value as integer
+    return value is integer and 1 or 0
 end
 
 export const result = answer() + sum(1, 2) + bump() + widen(1)
@@ -150,8 +151,8 @@ function M.theRestFallBackWithTheirReason()
     test.eq(type(reasons), "table")
     local all = table.concat(reasons, "; ")
     assert(#reasons >= 2, all)
-    assert(all:find("parameter mode", 1, true), all)
-    assert(all:find("castExpr", 1, true), all)
+    assert(all:find("variadic parameter", 1, true), all)
+    assert(all:find("isExpr", 1, true), all)
 end
 
 function M.onlyCallsWithoutEffectsRunAtBuildTime()

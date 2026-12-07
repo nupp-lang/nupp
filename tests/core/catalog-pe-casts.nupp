@@ -1,0 +1,99 @@
+module nupp.core.catalogpecasts
+
+-- Casts, conditional and coalescing expressions, parameter modes, generic
+-- functions and records declared in another module, built by the partial
+-- evaluator (pecaststest): every function here is evaluated into its guest
+-- graph, and this module's initializer checks what they made. Case
+-- peCastsLowered builds the same program through functiongraph alone, and
+-- both answer the same result.
+const shapes = require("nupp.core.catalogpecastsshapes")
+
+-- A static cast is the operand's value, whatever type it reads it as; a
+-- conditional expression runs only the arm its test picks.
+local function widened(v: any): integer
+    local n = v as integer
+    return n >= 0 ? (n + 1) as integer : error("negative")
+end
+
+-- A cast of a known value folds with it, and so does a `??` of one.
+local function folded(): integer
+    local k: any = 20
+    local none: integer? = nil
+    return (k as integer) * 2 + (none ?? 0)
+end
+
+-- `a ?? b` is `a` unless it is nil, `b` evaluated only then.
+local function either(a: integer?, b: integer): integer
+    local calls: integer = 0
+
+    local function fallback(): integer
+        calls = calls + 1
+        return b
+    end
+
+    return (a ?? fallback()) * 10 + calls
+end
+
+-- A generic function, whose type parameter a tagged graph erases.
+local function first<T>(items: {T}): T
+    return items[1]
+end
+
+-- A record whose methods take their receiver exclusively and borrowed.
+local record Account
+    balance: integer
+
+    function deposit(exclusive self, amount: integer): integer
+        self.balance = self.balance + amount
+        return self.balance
+    end
+
+    function peek(borrows self): integer
+        return self.balance
+    end
+
+end
+
+-- Parameter modes on an ordinary function's parameters.
+local function transfer(exclusive from: Account, borrows to: Account, amount: integer): integer
+    from.balance = from.balance - amount
+    return to:peek() + amount
+end
+
+local function banked(): integer
+    local a = Account(100)
+    local b = Account(5)
+    a:deposit(20)
+    local moved = transfer(a, b, 30)
+
+    return a:peek() * 1000 + moved * 10 + b:peek()
+end
+
+-- Records another module declares, by position and by name, with the
+-- defaults the checker binds for the fields left out.
+local function made(): integer
+    local p = shapes.Point(3)
+    local q = shapes.Point(x = 1, y = 2, tags = {"a", "b"})
+    p.tags[#p.tags + 1] = "c"
+    local r = shapes.Point(4)
+
+    return p:sum() * 10000 + q:sum() * 100 + #r.tags * 10 + r.y
+end
+
+-- The fields alone of records another module declares, which interpretation
+-- answers without that module's methods.
+local function built(): integer
+    local p = shapes.Point(3)
+    local q = shapes.Point(y = 2, x = 1)
+    return p.x * 1000 + p.y * 100 + q.x * 10 + q.y + #p.tags + #q.tags
+end
+
+assert(widened(41) == 42)
+assert(folded() == 40)
+assert(either(3, 9) == 30 and either(nil, 9) == 91)
+assert(first({"z", "y"}) == "z")
+assert(banked() == 90355, tostring(banked()))
+assert(made() == 110507, tostring(made()))
+assert(built() == 3712, tostring(built()))
+
+export const result = widened(1) + folded() + first({7, 8}) + banked() + made() + built() + either(nil, 2)

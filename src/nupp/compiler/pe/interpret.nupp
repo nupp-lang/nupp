@@ -71,10 +71,32 @@ local function call(f: any, e: any): any
     return pack(callee(table.unpack(args, 1, args.n)))
 end
 
+-- A fresh copy of a field's constant default, as each construction makes one.
+local function defaultOf(value: any): any
+    if type(value) ~= "table" then
+        return value
+    end
+    local out: any = {}
+    for key, item in pairs(value) do
+        out[key] = defaultOf(item)
+    end
+
+    return out
+end
+
 local function construct(f: any, e: any): any
     local instance: any = {}
     for _, field in ipairs(e.fields) do
-        instance[field.name] = eval(f, field.value)
+        if field.value ~= nil then
+            instance[field.name] = eval(f, field.value)
+        else
+            instance[field.name] = defaultOf(field.default)
+        end
+    end
+    -- A record another module declares has its methods there, so here its
+    -- instance is the fields alone.
+    if e.foreign then
+        return instance
     end
 
     return setmetatable(instance, f.state.metatables[e.record])
@@ -153,6 +175,8 @@ eval = function(f: any, e: any): any
         return tableOf(f, e)
     elseif kind == "closure" then
         return closure(f, e.fn)
+    elseif kind == "cast" then
+        return eval(f, e.operand)
     end
 
     error("interpret: unknown expression " .. tostring(kind))

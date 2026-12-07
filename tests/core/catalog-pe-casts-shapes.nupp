@@ -1,0 +1,13 @@
+module nupp.core.catalogpecastsshapes
+
+-- A record another module constructs (catalog-pe-casts): its fields are
+-- bound by the checker at each construction, one of them by its default.
+export record Point
+    x: integer
+    y: integer = 7
+    tags: {string} = {}
+
+    function sum(self): integer
+        return self.x + self.y + #self.tags
+    end
+end
