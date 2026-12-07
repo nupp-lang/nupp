@@ -350,6 +350,12 @@ export function derive(m: Module, opcode: integer, runtime: Runtime): any
                 end
             end,
             finish = function(done: any): nil
+                -- A terminator's inlined frame is the evaluator's metadata.
+                -- An issued failure exit carries nothing but its own fields,
+                -- which the native backends check before selecting it.
+                for _, block in ipairs(done.blocks) do
+                    block.term.frame = nil
+                end
                 nativegraph.finish({g = done, fn = stepOwner})
             end
         })

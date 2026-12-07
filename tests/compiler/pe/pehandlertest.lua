@@ -357,7 +357,16 @@ end
 function M.everyDispatchedHandlerIsDerivedByName()
     for _, name in ipairs(dispatched()) do
         local byte = name == "Invalid" and unnamed() or opcode(name)
-        test.eq(canonical(handlers.dispatched(runtime(), name), true), canonical(derive(byte), true), name)
+        local g = handlers.dispatched(runtime(), name)
+        test.eq(canonical(g, true), canonical(derive(byte), true), name)
+        -- The native backends select a failure exit only as the service
+        -- issued it, with no evaluator metadata on it.
+        for _, block in ipairs(g.blocks) do
+            if block.term.kind == "nativeFail" then
+                local ok, problem = pcall(service.isFailure, g, block.term)
+                test(ok, name .. ": " .. tostring(problem))
+            end
+        end
     end
     local ok, problem = pcall(handlers.dispatched, runtime(), "NoSuchHandler")
     test(not ok and tostring(problem):find("no arm for NoSuchHandler", 1, true), tostring(problem))
