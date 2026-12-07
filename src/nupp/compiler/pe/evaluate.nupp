@@ -2258,7 +2258,9 @@ local function plannedBody(ev: any, s: any, lp: any, latch: any): nil
     local loops = frame(ev).loops
     loops[#loops + 1] = {lp = lp}
     local scope = frame(ev).scope
-    local mark, undo = #scope, #ev.undo
+    -- The loop's names, bound just before, leave scope with the loop: a
+    -- later safepoint must not read a counter the loop may never have set.
+    local mark, undo = #scope - #s.names, #ev.undo
     exec(ev, s.desugared[2].body, s.from)
     if lp.continuing ~= 0 or builder.reachable(b) then
         builder.continuing(b, lp)
