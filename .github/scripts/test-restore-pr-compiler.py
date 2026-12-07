@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -126,7 +127,8 @@ class PrCompiler(unittest.TestCase):
             with self.subTest(pull=pull["head"], tree=tree):
                 self.pull = pull
                 self.commit["tree"]["sha"] = tree
-                self.restore()
+                with self.assertRaisesRegex(RESTORE.HandoffMiss, "differs from the merge candidate"):
+                    self.restore()
                 self.assertFalse(self.destination.exists())
         self.assertTrue(all("/actions/" not in path for path, _ in self.calls))
 
@@ -137,7 +139,8 @@ class PrCompiler(unittest.TestCase):
                           {"head_repository": {"full_name": "some-fork/nupp"}}):
             with self.subTest(overrides=overrides):
                 self.runs = [{**RUN, **overrides}]
-                self.restore()
+                with self.assertRaisesRegex(RESTORE.HandoffMiss, "archive is missing"):
+                    self.restore()
         self.assertTrue(all("/artifacts" not in path for path, _ in self.calls))
 
     def test_wrong_receipt_and_unproven_generations_do_not_publish(self):
@@ -160,7 +163,8 @@ class PrCompiler(unittest.TestCase):
         with self.assertRaises(ValueError):
             RESTORE.copy_bounded(io.BytesIO(b"a" * 20), bounded, 10)
         self.assertLessEqual(bounded.stat().st_size, 10)
-        with patch.object(RESTORE, "MAX_DOWNLOAD", 10):
+        with (patch.object(RESTORE, "MAX_DOWNLOAD", 10),
+              self.assertRaisesRegex(RESTORE.HandoffMiss, "metadata exceeds the download limit")):
             self.restore()
         self.assertFalse(self.destination.exists())
         bundle(self.artifact)
@@ -182,7 +186,22 @@ class PrCompiler(unittest.TestCase):
             env={**os.environ, **ENV}, text=True, capture_output=True, check=True,
         )
         self.assertIn("Preparing the compiler normally", result.stdout)
+        self.assertIn("checkout differs from the current merge candidate", result.stdout)
         self.assertFalse(self.destination.exists())
+
+    def test_download_deadline_interrupts_stalled_streams(self):
+        launch = subprocess.Popen
+        for child in ("import time; time.sleep(10)", "import os, time; os.close(1); time.sleep(10)"):
+            with self.subTest(child=child):
+                def stalled_download(command, **options):
+                    return launch([sys.executable, "-c", child], **options)
+
+                started = time.monotonic()
+                with (patch.object(RESTORE, "DOWNLOAD_SECONDS", 0.15),
+                      patch.object(RESTORE.subprocess, "Popen", side_effect=stalled_download),
+                      self.assertRaisesRegex(RESTORE.HandoffMiss, "transfer exceeded 0.15 seconds")):
+                    RESTORE.download("repos/example/nupp", {"id": 11}, self.artifact)
+                self.assertLess(time.monotonic() - started, 4)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from threading import Event, Timer
 import time
 import zipfile
 import zlib
@@ -16,11 +17,16 @@ import zlib
 
 COMPILER_WORKFLOW = ".github/workflows/compiler.yml"
 MAX_DOWNLOAD = 64 * 1024 * 1024
+DOWNLOAD_SECONDS = 45
 MAX_TAR = 256 * 1024 * 1024
 CHUNK = 1024 * 1024
 OBJECT_ID = re.compile(r"[0-9a-f]{40}")
 GENERATION = re.compile(r"[0-9a-f]{64}")
 QUEUE_REF = re.compile(r"refs/heads/gh-readonly-queue/(.+)/pr-([1-9][0-9]*)-[0-9a-f]{40}")
+
+
+class HandoffMiss(ValueError):
+    """A safe explanation of why this candidate needs the normal build."""
 
 
 def api(path, *fields):
@@ -34,7 +40,7 @@ def current_tree(revision):
         ["git", "rev-parse", "HEAD", "HEAD^{tree}"], text=True, timeout=15,
     ).splitlines()
     if head != revision or not OBJECT_ID.fullmatch(tree):
-        raise ValueError("checkout does not match the current merge candidate")
+        raise HandoffMiss("checkout differs from the current merge candidate")
     return tree
 
 
@@ -45,13 +51,13 @@ def pr_runs(repo, base, number, tree):
     if (pull["number"] != int(number) or pull["state"] != "open"
             or pull["base"]["ref"] != base or pull["base"]["repo"]["full_name"] != name
             or not head["repo"] or head["repo"]["full_name"] != name):
-        return
+        raise HandoffMiss("PR repository, state or base differs from the merge candidate")
     revision, branch = head["sha"], head["ref"]
     if not OBJECT_ID.fullmatch(revision) or not branch or branch.startswith("gh-readonly-queue/"):
-        return
+        raise HandoffMiss("expected a same-repository PR branch head")
     commit = api(f"{repo}/git/commits/{revision}")
     if commit["sha"] != revision or commit["tree"]["sha"] != tree:
-        return
+        raise HandoffMiss("PR tree differs from the merge candidate")
     result = api(
         f"{repo}/actions/workflows/compiler.yml/runs", "-f", f"head_sha={revision}",
         "-f", f"branch={branch}", "-f", "event=push", "-f", "status=success", "-F", "per_page=3",
@@ -71,7 +77,7 @@ def copy_bounded(source, target, limit):
         while chunk := source.read(CHUNK):
             copied += len(chunk)
             if copied > limit:
-                raise ValueError("compiler archive exceeds its size limit")
+                raise HandoffMiss("compiler archive exceeds its size limit")
             output.write(chunk)
     return copied
 
@@ -80,13 +86,28 @@ def download(repo, artifact, path):
     with subprocess.Popen(
         ["gh", "api", f"{repo}/actions/artifacts/{artifact['id']}/zip"], stdout=subprocess.PIPE,
     ) as process:
+        expired = Event()
+
+        def deadline():
+            # Interrupt a blocked pipe read as well as a process that stalls after EOF.
+            expired.set()
+            process.kill()
+
+        timer = Timer(DOWNLOAD_SECONDS, deadline)
+        timer.start()
         try:
             copy_bounded(process.stdout, path, MAX_DOWNLOAD)
-        except (ValueError, OSError):
+            status = process.wait()
+        except (HandoffMiss, OSError):
             process.kill()
             raise
-        if process.wait() != 0:
-            raise ValueError("compiler artifact download failed")
+        finally:
+            timer.cancel()
+            timer.join()
+            if expired.is_set():
+                raise HandoffMiss(f"compiler artifact transfer exceeded {DOWNLOAD_SECONDS} seconds")
+        if status != 0:
+            raise HandoffMiss("compiler artifact download failed")
 
 
 def safe_members(archive):
@@ -99,13 +120,13 @@ def safe_members(archive):
                 or path.as_posix() != entry.name or any(part.rstrip(" .") != part for part in path.parts)
                 or "\\" in entry.name or ":" in entry.name or identity in names
                 or entry.issparse() or entry.size > MAX_TAR or len(members) >= 1024):
-            raise ValueError("unexpected compiler archive member")
+            raise HandoffMiss("unexpected compiler archive member")
         if entry.issym():
             # Native libraries use local aliases such as libz.so -> libz.so.1.
             if not re.fullmatch(r"[A-Za-z0-9_.+-]+", entry.linkname) or entry.linkname in {".", ".."}:
-                raise ValueError("compiler archive link leaves its directory")
+                raise HandoffMiss("compiler archive link leaves its directory")
         elif not (entry.isfile() or entry.isdir()):
-            raise ValueError("unexpected compiler archive entry type")
+            raise HandoffMiss("unexpected compiler archive entry type")
         names.add(identity)
         members[entry.name] = entry
     return members
@@ -118,7 +139,7 @@ def require_self_hosted(path, suffix):
         def member(name, limit=MAX_TAR):
             entry = members[f"core-cli/{name}"]
             if not entry.isfile() or not 0 < entry.size <= limit:
-                raise ValueError("missing or oversized compiler archive record")
+                raise HandoffMiss("missing or oversized compiler archive record")
             return archive.extractfile(entry)
 
         def record(name):
@@ -128,13 +149,13 @@ def require_self_hosted(path, suffix):
         selected = record("current")
         pin, anchor = record("builder").split()
         if not all(GENERATION.fullmatch(value) for value in (selected, pin, anchor)) or selected == anchor:
-            raise ValueError("missing distinct compiler builder")
+            raise HandoffMiss("missing distinct compiler builder")
         for identity in ("source", "lowering"):
             value = record(f"{selected}/{identity}")
             if not GENERATION.fullmatch(value) or value != record(f"{anchor}/{identity}"):
-                raise ValueError("compiler builder came from different sources")
+                raise HandoffMiss("compiler builder came from different sources")
         if any(record(f"{key}/format") != "nupp-core-cli-1" for key in (selected, anchor)):
-            raise ValueError("unknown compiler generation format")
+            raise HandoffMiss("unknown compiler generation format")
         digest = hashlib.sha256()
         for binary in (f"runtime{suffix}", "compiler.bundle"):
             with member(f"{anchor}/{binary}") as builder:
@@ -143,7 +164,7 @@ def require_self_hosted(path, suffix):
             with member(f"{selected}/{binary}"):
                 pass
         if record(f"{selected}/builder") != f"core {digest.hexdigest()}":
-            raise ValueError("compiler was not produced by its current-source builder")
+            raise HandoffMiss("compiler builder digest differs from its current-source builder")
 
 
 def restore_artifact(repo, artifact, destination, receipt, suffix):
@@ -154,14 +175,15 @@ def restore_artifact(repo, artifact, destination, receipt, suffix):
         download(repo, artifact, transport)
         with zipfile.ZipFile(transport) as archive:
             if sorted(archive.namelist()) != ["compiler-key", "core-cli.tar"]:
-                raise ValueError("unexpected compiler handoff archive")
+                raise HandoffMiss("unexpected compiler handoff archive")
             key, tar = (archive.getinfo(name) for name in ("compiler-key", "core-cli.tar"))
-            if (key.file_size > 1024 or archive.read(key).decode("ascii").strip() != receipt
-                    or not 0 < tar.file_size <= MAX_TAR):
-                raise ValueError("compiler handoff does not match this build")
+            if key.file_size > 1024 or archive.read(key).decode("ascii").strip() != receipt:
+                raise HandoffMiss("compiler receipt differs from this build")
+            if not 0 < tar.file_size <= MAX_TAR:
+                raise HandoffMiss("compiler TAR is empty or exceeds its size limit")
             with archive.open(tar) as bundle:
                 if copy_bounded(bundle, raw, MAX_TAR) != tar.file_size:
-                    raise ValueError("compiler archive size does not match its record")
+                    raise HandoffMiss("compiler archive size differs from its record")
         require_self_hosted(raw, suffix)
         destination.mkdir(parents=True, exist_ok=True)
         raw.replace(destination / raw.name)
@@ -180,19 +202,23 @@ def restore(name, destination, receipt):
     for run in pr_runs(repo, *ref.groups(), tree):
         artifacts = api(f"{repo}/actions/runs/{run}/artifacts", "-f", f"name={name}")
         for artifact in artifacts["artifacts"]:
-            if (artifact["name"] == name and artifact["expired"] is False
-                    and isinstance(artifact["id"], int) and 0 < artifact["size_in_bytes"] <= MAX_DOWNLOAD):
-                started = time.monotonic()
-                zip_bytes, tar_bytes = restore_artifact(repo, artifact, destination, receipt, suffix)
-                print(f"Restored self-hosted compiler from PR #{ref[2]} run {run} for tree {tree} "
-                      f"in {time.monotonic() - started:.2f}s ({zip_bytes} ZIP bytes, {tar_bytes} TAR bytes).")
-                return
+            if artifact["name"] != name or artifact["expired"] is not False:
+                continue
+            if not isinstance(artifact["id"], int) or not 0 < artifact["size_in_bytes"] <= MAX_DOWNLOAD:
+                raise HandoffMiss("compiler artifact metadata exceeds the download limit or is invalid")
+            started = time.monotonic()
+            zip_bytes, tar_bytes = restore_artifact(repo, artifact, destination, receipt, suffix)
+            print(f"Restored self-hosted compiler from PR #{ref[2]} run {run} for tree {tree} "
+                  f"in {time.monotonic() - started:.2f}s ({zip_bytes} ZIP bytes, {tar_bytes} TAR bytes).")
+            return
+    raise HandoffMiss("matching completed PR compiler archive is missing")
 
 
 if __name__ == "__main__":
     try:
         restore(sys.argv[1], Path(sys.argv[2]), sys.argv[3])
     except (KeyError, TypeError, ValueError, OSError, EOFError, subprocess.SubprocessError,
-            tarfile.TarError, zipfile.BadZipFile, zlib.error):
+            tarfile.TarError, zipfile.BadZipFile, zlib.error) as error:
         # Reuse is optional. The preparation step must still run its usual build.
-        print("Exact PR compiler unavailable. Preparing the compiler normally.")
+        reason = str(error) if isinstance(error, HandoffMiss) else type(error).__name__
+        print(f"Exact PR compiler unavailable ({reason}). Preparing the compiler normally.")
