@@ -1,0 +1,32 @@
+# PR and review events run a PR's own copy of a workflow, and GitHub blocks
+# pull_request_target in public repositories by default. So this workflow
+# holds no secret and no permission; its completion fires `workflow_run` in
+# avoozl.yml, which runs from the default branch and evaluates open PRs.
+# A merge_group run also uses the queued commit's copy, so it hops the same
+# way, and the gate evaluates each queued commit.
+name: Avoozl hop
+on:
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - closed
+      - edited
+      - ready_for_review
+      - converted_to_draft
+      - labeled
+      - unlabeled
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+  merge_group:
+    types: [checks_requested]
+permissions: {}
+jobs:
+  hop:
+    # Only the run's completion matters, and a skipped job completes the
+    # run without waiting for a runner.
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: "true"
