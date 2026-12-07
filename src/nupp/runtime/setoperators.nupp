@@ -156,6 +156,11 @@ export function operate(action: integer, left: any, right: any): any
     return functional(operation, left, right)
 end
 
+export function install(prototype: table, identity: string): nil
+    rawset(prototype, "\0setop", operate)
+    rawset(prototype, "\0setkind", identity)
+end
+
 export function unionInPlace(left: any, right: any): table
     return update(operations.UNION_IN_PLACE, left, right)
 end

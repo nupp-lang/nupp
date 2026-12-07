@@ -7,6 +7,7 @@ local json = require("testjson")
 
 local HERE = require("helpers.paths").absoluteTests
 local NUPP = HERE .. "/../bin/nupp"
+local incli = require("helpers.incli")
 
 local M = {}
 
@@ -44,11 +45,11 @@ local function completeAt(dir, cursor, words)
     for index, word in ipairs(words) do
         quoted[index] = "'" .. word .. "'"
     end
-    local pipe = assert(
-        io.popen(("cd '%s' && '%s' __complete bash %d %s"):format(dir, NUPP, cursor, table.concat(quoted, " ")))
-    )
-    local out = pipe:read("*a")
-    pipe:close()
+    local argv = {"__complete", "bash", tostring(cursor)}
+    for _, word in ipairs(words) do
+        argv[#argv + 1] = word
+    end
+    local _, out = incli.run(argv, {cwd = dir})
     local lines = {}
     for line in out:gmatch("[^\n]+") do
         lines[#lines + 1] = line
@@ -86,6 +87,8 @@ function M.bashCompletesAProgramPathFromTheFilesystem()
         },
         "; "
     )
+    -- A process: the subject is the completion script under Bash, which calls
+    -- the launcher it finds on PATH.
     local pipe = assert(io.popen(("cd '%s' && PATH='%s':\"$PATH\" bash -c '%s' 2>&1"):format(dir, bin, script)))
     local out = pipe:read("*a")
     pipe:close()
@@ -416,13 +419,17 @@ function M.tableBuilderReusesCellStorageAfterWarmup()
     output:clear()
 end
 
+-- This test defines automatic colour as a plain pipe, whatever the shell
+-- that launched the suite put in its environment.
+local PLAIN = {NO_COLOR = "", CLICOLOR_FORCE = ""}
+
+local function run(directory, argv)
+    return incli.run(incli.words(argv), {cwd = directory, env = PLAIN})
+end
+
 local function capture(argv)
-    -- This test defines automatic colour as a plain pipe, whatever the shell
-    -- that launched the suite put in its environment.
-    local pipe = assert(io.popen(("NO_COLOR= CLICOLOR_FORCE= '%s' %s 2>&1"):format(NUPP, argv)))
-    local out = pipe:read("*a")
-    pipe:close()
-    return out
+    local _, _, _, both = run(nil, argv)
+    return both
 end
 
 -- `--json` promises a clean stdout, so a JSON capture must not fold stderr into
@@ -430,37 +437,23 @@ end
 -- which is invisible in a warm single-suite run and lands in front of the
 -- payload under a full parallel one.
 local function captureJson(argv)
-    local pipe = assert(io.popen(("NO_COLOR= CLICOLOR_FORCE= '%s' %s"):format(NUPP, argv)))
-    local out = pipe:read("*a")
-    pipe:close()
+    local _, out = run(nil, argv)
     return out
 end
 
 local function captureAt(directory, argv)
-    local pipe = assert(io.popen(("cd '%s' && NO_COLOR= CLICOLOR_FORCE= '%s' %s 2>&1"):format(directory, NUPP, argv)))
-    local out = pipe:read("*a")
-    local ok = pipe:close()
-    return out, ok
+    local code, _, _, both = run(directory, argv)
+    return both, code == 0
 end
 
 local function captureJsonAt(directory, argv)
-    local pipe = assert(io.popen(("cd '%s' && NO_COLOR= CLICOLOR_FORCE= '%s' %s"):format(directory, NUPP, argv)))
-    local out = pipe:read("*a")
-    local ok = pipe:close()
-    return out, ok
+    local code, out = run(directory, argv)
+    return out, code == 0
 end
 
 local function captureStatusAt(directory, argv)
-    local pipe = assert(
-        io.popen(
-            ("cd '%s' && NO_COLOR= CLICOLOR_FORCE= '%s' %s 2>&1; echo '__exit__:'$?"):format(directory, NUPP, argv)
-        )
-    )
-    local out = pipe:read("*a")
-    pipe:close()
-    local code = assert(tonumber(out:match("__exit__:(%d+)%s*$")), "no exit status in:\n" .. out)
-
-    return (out:gsub("__exit__:%d+%s*$", "")), code
+    local code, _, _, both = run(directory, argv)
+    return both, code
 end
 
 function M.everyPublicCommandHelpHasExamples()

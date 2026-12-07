@@ -12,6 +12,9 @@ if not ROOT then
     p:close()
 end
 
+-- Started as processes: `nupp test` runs the runner and its workers.
+local NUPP = require("helpers.nuppcommand").command
+
 local function read(path)
     local f = assert(io.open(path, "rb"))
     local text = f:read("*a")
@@ -29,9 +32,7 @@ local function coverageReportRunsAndWritesBrowsableArtifacts()
     -- seconds of the forty-seven this case cost, for coverage percentages
     -- nothing here asserts. (`pathtest` served until the VM runner began
     -- leaving it to LuaJIT, which made the run report coverage of nothing.)
-    local command = (
-        "cd %q && %q test --coverage --coverage-out %q coveragereporttest 2>&1"
-    ):format(ROOT, ROOT .. "/bin/nupp", out)
+    local command = ("cd %q && %s test --coverage --coverage-out %q coveragereporttest 2>&1"):format(ROOT, NUPP, out)
     local pipe = assert(io.popen(command))
     local output = pipe:read("*a")
     local closed, reason, status = pipe:close()
@@ -91,7 +92,7 @@ local function coverageReportRunsAndWritesBrowsableArtifacts()
         "directory summaries link to file pages"
     )
     local query = assert(
-        io.popen(("cd %q && %q test --coverage --report-json --coverage-out %q"):format(ROOT, ROOT .. "/bin/nupp", out))
+        io.popen(("cd %q && %s test --coverage --report-json --coverage-out %q"):format(ROOT, NUPP, out))
     )
     local queried = query:read("*a")
     local queryClosed, queryReason, queryStatus = query:close()
