@@ -2136,13 +2136,17 @@ end
 function M.keysetViewsFollowRawTableKeys()
     runClean(
         [[
-        local source: {[string]: boolean} = {old = false, keep = true}
+        local source: {[string]: boolean?} = {old = false, keep = true}
         local view: Set<string> = table.keyset(source)
         assert(#view == 2 and table.contains(view, "old"))
         source.old = nil
         source.new = false
         assert(not table.contains(view, "old") and table.contains(view, "new"))
         assert(view == table.createset("keep", "new"))
+
+        local prototype: any = getmetatable(view)
+        local _, state = prototype.__pairs(view)
+        assert(rawequal(state, view))
 
         local actual: {[string]: true} = {}
         for key, present in pairs(view) do

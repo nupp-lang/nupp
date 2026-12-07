@@ -1,8 +1,8 @@
 @!internal
 module nupp.runtime.keyset
 
-local function keyStep(source: any, previous: any): ((any, true) | (nil))
-    local key = next(source, previous)
+local function keyStep(view: any, previous: any): ((any, true) | (nil))
+    local key = next(view.source, previous)
     if key == nil then
         return nil
     end
@@ -28,8 +28,8 @@ local record KeyView<K> is Set<K>
         return size
     end
 
-    function __pairs(self): (function(any, any): ((K, true) | (nil)), table, nil)
-        return keyStep, self.source, nil
+    function __pairs(self): (function(any, any): ((K, true) | (nil)), KeyView<K>, nil)
+        return keyStep, self, nil
     end
 end
 
