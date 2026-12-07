@@ -59,8 +59,8 @@ function M.everyFunctionOwnerIsBuiltByTheEvaluator()
             test.eq(evaluated[owner.id], true, owner.name .. ": " .. tostring(evaluated[owner.id]))
         end
     end
-    assert(functions >= 19, "the fixture's functions: " .. functions)
-    assert(nested >= 11, "the closures the fixture's functions make: " .. nested)
+    assert(functions >= 25, "the fixture's functions: " .. functions)
+    assert(nested >= 17, "the closures the fixture's functions make: " .. nested)
 end
 
 function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()

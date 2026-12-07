@@ -2594,6 +2594,14 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     for _, block in ipairs(g.blocks) do
         block.frame, block.term.frame, block.region = nil, nil, nil
     end
+    -- Every place names the chunk it is in, as `functiongraph`'s do: what a
+    -- running function reports of its source (`debug.getinfo`) reads it.
+    local scope = owner.scope
+    for _, pos in ipairs(g.positions) do
+        if pos.source == nil then
+            pos.source = {moduleName = scope.name, path = scope.path, chunkname = scope.chunkname}
+        end
+    end
     graph.verify(g)
     guest.profile(options.keepRecords).finish(ev.ctx)
 
