@@ -401,6 +401,7 @@ jobs:
         run: |
           python3 .github/scripts/test-required-ci.py
           python3 .github/scripts/test-merge-suite-timings.py
+          python3 .github/scripts/test-restore-pr-compiler.py
 
       - name: Validate the workflow against the classifier
         run: luajit .github/scripts/validate-ci-coverage.lua
@@ -1181,6 +1182,7 @@ jobs:
               {
                 git ls-tree HEAD -- .gitattributes .github/actions/prepare .github/actions/c-assembler \
                   .github/scripts/restore-trunk-artifact.sh .github/scripts/restore-queue-artifact.sh \
+                  .github/scripts/restore-pr-compiler.py \
                   bin evals/lib native notices nupp.lua runtime scripts \
                   src templates tests/run.lua tests/cache.lua tests/groups.lua tests/core tests/fixtures/nativeheap \
                   tests/tools/test/runner

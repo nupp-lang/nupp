@@ -140,6 +140,27 @@ runs:
         bash .github/scripts/restore-queue-artifact.sh "$COMPILER_ARTIFACT" \
           "$RUNNER_TEMP/nupp-compiler-handoff" compiler-key "$COMPILER_RECEIPT" core-cli.tar
 
+    - name: Recover the PR compiler for the identical merge candidate
+      if: >-
+        env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true'
+        && steps.keys.outputs.mode == 'exact' && steps.corecli.outputs.cache-hit != 'true'
+        && env.NUPP_CORE_SECOND_STAGE != '0' && github.event_name == 'merge_group'
+      shell: bash
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ github.token }}
+        COMPILER_ARTIFACT: ${{ steps.keys.outputs.artifact }}
+        COMPILER_CACHE_KEY: ${{ steps.keys.outputs.corecli }}
+      run: |
+        interpreter=python3
+        temp="$RUNNER_TEMP"
+        if [ "$RUNNER_OS" = Windows ]; then
+          interpreter=python
+          temp=$(cygpath -u "$temp")
+        fi
+        "$interpreter" .github/scripts/restore-pr-compiler.py "$COMPILER_ARTIFACT" \
+          "$temp/nupp-compiler-handoff" "$COMPILER_CACHE_KEY-stage-0"
+
     - name: Recover a compiler after cache eviction
       if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true' && steps.keys.outputs.mode == 'full' && steps.corecli.outputs.cache-matched-key == ''
       shell: bash
