@@ -874,6 +874,9 @@ local coreLibrary: {[string]: boolean} = {
     ["table.clone"] = true,
     ["table.contains"] = true,
     ["table.createset"] = true,
+    ["table.setunion"] = true,
+    ["table.setintersect"] = true,
+    ["table.setsubtract"] = true,
     ["string.reverse"] = true,
     print = true,
     ["string.format"] = true,
@@ -945,8 +948,13 @@ local libraryValues: {[string]: boolean} = {
     ["table.insert"] = true,
     ["table.unpack"] = true,
     ["table.pack"] = true,
+    ["table.freeze"] = true,
+    ["table.isfrozen"] = true,
     ["table.contains"] = true,
     ["table.createset"] = true,
+    ["table.setunion"] = true,
+    ["table.setintersect"] = true,
+    ["table.setsubtract"] = true,
     -- The prelude's `unpack` is `table.unpack`, as a call of it is.
     unpack = true,
     -- LuaJIT's `jit` library, which the core does not have: as a value it
