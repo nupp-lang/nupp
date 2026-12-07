@@ -402,6 +402,7 @@ jobs:
           python3 .github/scripts/test-required-ci.py
           python3 .github/scripts/test-merge-suite-timings.py
           python3 .github/scripts/test-restore-pr-compiler.py
+          python3 .github/scripts/test-restore-queue-artifact.py
 
       - name: Validate the workflow against the classifier
         run: luajit .github/scripts/validate-ci-coverage.lua
@@ -1174,30 +1175,8 @@ jobs:
         id: fixpoint-inputs
         shell: bash
         run: |
-          # Changes to unrelated jobs leave the self-hosting inputs alone.
-          # The checkout, compiler preparation, and proof recipe are hashed
-          # with the source trees and the runner image.
-          if [[ -n "${ImageVersion:-}" ]]; then
-            digest=$(
-              {
-                git ls-tree HEAD -- .gitattributes .github/actions/prepare .github/actions/c-assembler \
-                  .github/scripts/restore-trunk-artifact.sh .github/scripts/restore-queue-artifact.sh \
-                  .github/scripts/restore-pr-compiler.py \
-                  bin evals/lib native notices nupp.lua runtime scripts \
-                  src templates tests/run.lua tests/cache.lua tests/groups.lua tests/core tests/fixtures/nativeheap \
-                  tests/tools/test/runner
-                git show HEAD:.github/workflows/compiler.yml | awk '
-                  /^env:$/ { section = "environment" }
-                  /^  (build-linux|fixpoint):$/ { section = "job" }
-                  section == "environment" && /^[^ #]/ && !/^env:$/ { section = "" }
-                  section == "job" && /^  [[:alnum:]_-]+:$/ && !/^  (build-linux|fixpoint):$/ { section = "" }
-                  section != "" { print }
-                '
-                printf '%s\n' "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" "$NUPP_VM_AUTO_LINK"
-              } | sha256sum | cut -d' ' -f1
-            )
-            echo "key=nupp-fixpoint-v1-$digest" >> "$GITHUB_OUTPUT"
-          fi
+          key=$(bash .github/scripts/fixpoint-key.sh)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
 
       - name: Restore the exact fixpoint receipt
         id: fixpoint-receipt
@@ -1217,7 +1196,7 @@ jobs:
         run: |
           if [[ -n "$KEY" && "${{ github.event_name }}" != schedule && "${{ github.event_name }}" != workflow_dispatch ]]; then
             if [[ "${{ steps.fixpoint-receipt.outputs.cache-hit }}" != true ]]; then
-              bash .github/scripts/restore-queue-artifact.sh "$KEY" build ci-fixpoint-receipt "$KEY"
+              timeout 45s bash .github/scripts/restore-queue-artifact.sh "$KEY" build ci-fixpoint-receipt "$KEY" || true
               if [[ "$(cat build/ci-fixpoint-receipt 2>/dev/null)" != "$KEY" ]]; then
                 bash .github/scripts/restore-trunk-artifact.sh "$KEY" build
               fi
