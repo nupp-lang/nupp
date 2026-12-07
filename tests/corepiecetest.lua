@@ -529,9 +529,9 @@ function M.linkingHoldsWhatAPieceReadOfAnotherInitializer()
 end
 
 -- A module that reads one later in the program reads its initializer result
--- as the whole program does: a function branching on a required number,
--- which the evaluator decides from its checked type, builds either way.
-function M.piecesReadLaterInitializersAsTheWholeProgramDoes()
+-- as the whole program does: a function branching on a required number is
+-- refused either way.
+function M.piecesRefuseWhatTheWholeProgramRefuses()
     local sources = {
         {name = "pieces.flag", text = "return 1"},
         {
@@ -541,9 +541,16 @@ function M.piecesReadLaterInitializersAsTheWholeProgramDoes()
         {name = "pieces.main", text = "local truth = require(\"pieces.reader\")\nreturn truth()"}
     }
     local order = {2, 1, 3}
-    same(
-        corelink.link(corepiece.compile(checkedProgram(sources, order), routed()), "pieces.main"),
-        executable.fromChecked(program.compile(checkedProgram(sources, order), routed()), 8)
+    local ok, problem = pcall(function()
+        return executable.fromChecked(program.compile(checkedProgram(sources, order), routed()), 8)
+    end)
+    test.eq(ok, false)
+    assert(tostring(problem):find("unsupported branch value", 1, true), tostring(problem))
+    refuses(
+        function()
+            return corelink.link(corepiece.compile(checkedProgram(sources, order), routed()), "pieces.main")
+        end,
+        "unsupported branch value"
     )
 end
 
