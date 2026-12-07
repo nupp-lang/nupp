@@ -179,33 +179,6 @@ local function floorBits(bits: uint64): uint64
     return native.bits(floored)
 end
 
--- Writes a metamethod call from window slot `top`: the callee, then the
--- operands, after the set operation when `route` is the operands' set handler
--- (guestsetops.route). Answers how many arguments it wrote.
-local function metaArguments(
-    frame: voidptr,
-    regs: voidptr,
-    top: int64,
-    callee: uint64,
-    route: uint64,
-    operation: uint64,
-    left: uint64,
-    right: uint64
-): uint64
-    slots.writeValue(frame, regs, top, callee)
-    if route ~= values.NIL then
-        slots.writeValue(frame, regs, top + 1, values.TAG_INTEGER | operation)
-        slots.writeValue(frame, regs, top + 2, left)
-        slots.writeValue(frame, regs, top + 3, right)
-
-        return 3ULL
-    end
-    slots.writeValue(frame, regs, top + 1, left)
-    slots.writeValue(frame, regs, top + 2, right)
-
-    return 2ULL
-end
-
 -- A handler for every opcode below, dispatching on the instruction's opcode
 -- byte. Each derived handler is this function with that byte known.
 export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
@@ -305,7 +278,18 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                     return native.fail()
                 end
                 local top = native.index(count - 4ULL)
-                local nargs = metaArguments(frame, regs, top, callee, route, setoperations.DIFFERENCE, left, right)
+                -- A set handler takes the operation before the operands.
+                local nargs: uint64 = 2ULL
+                slots.writeValue(frame, regs, top, callee)
+                if route ~= values.NIL then
+                    slots.writeValue(frame, regs, top + 1, values.TAG_INTEGER | setoperations.DIFFERENCE)
+                    slots.writeValue(frame, regs, top + 2, left)
+                    slots.writeValue(frame, regs, top + 3, right)
+                    nargs = 3ULL
+                else
+                    slots.writeValue(frame, regs, top + 1, left)
+                    slots.writeValue(frame, regs, top + 2, right)
+                end
                 if ops.metaCall(ctx, frame, pc, nargs, native.word(dst), 0ULL) ~= 1ULL then
                     return native.fail()
                 end
@@ -366,7 +350,17 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                     return native.fail()
                 end
                 local top = native.index(count - 4ULL)
-                local nargs = metaArguments(frame, regs, top, callee, route, operation, left, right)
+                local nargs: uint64 = 2ULL
+                slots.writeValue(frame, regs, top, callee)
+                if route ~= values.NIL then
+                    slots.writeValue(frame, regs, top + 1, values.TAG_INTEGER | operation)
+                    slots.writeValue(frame, regs, top + 2, left)
+                    slots.writeValue(frame, regs, top + 3, right)
+                    nargs = 3ULL
+                else
+                    slots.writeValue(frame, regs, top + 1, left)
+                    slots.writeValue(frame, regs, top + 2, right)
+                end
                 if ops.metaCall(ctx, frame, pc, nargs, native.word(dst), 1ULL) ~= 1ULL then
                     return native.fail()
                 end
@@ -703,7 +697,17 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                     return native.fail()
                 end
                 local top = native.index(count - 4ULL)
-                local nargs = metaArguments(frame, regs, top, callee, route, setoperations.EQUAL, left, right)
+                local nargs: uint64 = 2ULL
+                slots.writeValue(frame, regs, top, callee)
+                if route ~= values.NIL then
+                    slots.writeValue(frame, regs, top + 1, values.TAG_INTEGER | setoperations.EQUAL)
+                    slots.writeValue(frame, regs, top + 2, left)
+                    slots.writeValue(frame, regs, top + 3, right)
+                    nargs = 3ULL
+                else
+                    slots.writeValue(frame, regs, top + 1, left)
+                    slots.writeValue(frame, regs, top + 2, right)
+                end
                 if ops.metaCall(ctx, frame, pc, nargs, native.word(dst), 1ULL) ~= 1ULL then
                     return native.fail()
                 end
@@ -1322,10 +1326,15 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                 end
                 local top = native.index(valueCount - 4ULL)
                 local nargs: uint64 = 2ULL
+                slots.writeValue(frame, regs, top, callee)
                 if setRoute ~= values.NIL then
-                    nargs = metaArguments(frame, regs, top, callee, setRoute, setOperation, a, b)
+                    slots.writeValue(frame, regs, top + 1, values.TAG_INTEGER | setOperation)
+                    slots.writeValue(frame, regs, top + 2, a)
+                    slots.writeValue(frame, regs, top + 3, b)
+                    nargs = 3ULL
                 else
-                    nargs = metaArguments(frame, regs, top, callee, setRoute, setOperation, a, second)
+                    slots.writeValue(frame, regs, top + 1, a)
+                    slots.writeValue(frame, regs, top + 2, second)
                 end
                 if ops.metaCall(ctx, frame, pc, nargs, native.word(dst), 0ULL) ~= 1ULL then
                     return native.fail()
