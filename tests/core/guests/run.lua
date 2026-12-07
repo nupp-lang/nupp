@@ -364,10 +364,12 @@ local CASES = {
     {"chunkvalues", 0x7FFF000000000FFF},
     -- Binary chunks a program altered: truncated, corrupted, with operands,
     -- branches, call sites, closures, relocations and entries out of place,
-    -- each refused as a bad format, and every byte inverted in turn; a copy
-    -- suspended in a coroutine meanwhile, while later loads move the
-    -- catalog into larger mappings, then finished.
-    {"loadhostile", 0x7FFF00001FFFFFFF},
+    -- each refused as a bad format, as are calls whose bytes widen their
+    -- rows' windows, beside the register capacity's edges that load; every
+    -- byte inverted in turn; a copy suspended in a coroutine meanwhile,
+    -- while later loads move the catalog into larger mappings, then
+    -- finished.
+    {"loadhostile", 0x7FFF0001FFFFFFFF},
     -- Array parts beside named fields: records with an array part and
     -- without, and table constructors mixing named and positional items.
     {"recordsarray", 0x7FFF00000001FFFF},

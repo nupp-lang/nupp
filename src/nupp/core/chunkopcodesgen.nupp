@@ -106,6 +106,16 @@ export function source(): string
         "export const BRANCH_OPERAND: uint64 = " .. BRANCH_OPERAND .. "ULL",
         "export const FALLS: uint64 = " .. FALLS .. "ULL",
         "export const KNOWN: uint64 = " .. KNOWN .. "ULL",
+        "",
+        "-- The encoded capacities a raw chunk is admitted against: the slots a",
+        "-- register operand may name, the arguments a call stages after its",
+        "-- callee, the slots a spread call's pack takes from its base, and the",
+        "-- results a call or return moves.",
+        "export const REGISTER_CAPACITY: uint64 = " .. bytecode.REGISTER_CAPACITY .. "ULL",
+        "export const CALL_ARGUMENTS: uint64 = " .. bytecode.CALL_ARGUMENTS .. "ULL",
+        "export const CALL_WINDOW: uint64 = " .. bytecode.CALL_WINDOW .. "ULL",
+        "export const CALL_RESULTS: uint64 = " .. bytecode.CALL_RESULTS .. "ULL",
+        "export const CLOSURE_CAPTURES: uint64 = " .. bytecode.CLOSURE_CAPTURES .. "ULL",
         ""
     }
     local rows = described()
