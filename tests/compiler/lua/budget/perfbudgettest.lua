@@ -38,10 +38,13 @@ if HERE:sub(1, 1) ~= "/" and not HERE:match("^%a:[/\\]") then
     pipe:close()
 end
 local ROOT = HERE .. "/.."
-local NUPP = ROOT .. "/bin/nupp"
+local NUPP = require("helpers.nuppcommand").command
 
+-- A process: what these counts measure is the store a separate command reads
+-- back (a cold separate-process cache), which a run in this process would
+-- answer from its own memory.
 local function run(dir, argv)
-    local pipe = assert(io.popen(("cd '%s' && '%s' %s 2>/dev/null"):format(dir, NUPP, argv)))
+    local pipe = assert(io.popen(("cd '%s' && %s %s 2>/dev/null"):format(dir, NUPP, argv)))
     local out = pipe:read("*a")
     pipe:close()
 
@@ -50,9 +53,8 @@ end
 
 -- A build whose output is only evidence: what it said on either stream.
 local function buildOutput(dir, argv)
-    local pipe = assert(io.popen(("cd '%s' && '%s' %s 2>&1"):format(dir, NUPP, argv)))
-    local out = pipe:read("*a")
-    pipe:close()
+    local incli = require("helpers.incli")
+    local _, _, _, out = incli.run(incli.words(argv), {cwd = dir})
 
     return out
 end
@@ -189,7 +191,7 @@ function M.theBenchmarkProgramsStayWithinTheirBytecodeBudgets()
     for _, name in ipairs(names) do
         local budget = BYTECODE[name]
         local file = "bench/" .. name .. ".bench.nupp"
-        local out = run(ROOT, "bc --json " .. file)
+        local _, out = require("helpers.incli").run({"bc", "--json", file}, {cwd = ROOT})
         local ok, report = pcall(json.decode, out)
         assert(ok and type(report) == "table" and report.functions, file .. " did not report bytecode: " .. out)
         -- A benchmark that no longer compiles lists no functions, which is a

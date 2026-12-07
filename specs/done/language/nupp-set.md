@@ -225,20 +225,20 @@ native lookup and update paths.
 
 ## Tasks
 
-- [ ] `set-representation-and-contract` Establish independent set foundations (**PARALLEL**)
-  - [ ] `set-table-kind` Implement the counted table-set kind
+- [x] `set-representation-and-contract` Establish independent set foundations (**PARALLEL**)
+  - [x] `set-table-kind` Implement the counted table-set kind
     - Maintain count across insertion and deletion. Verify fallback to an ordinary table on a non-true value and add table.createset.
-  - [ ] `set-contract` Define the Set contract and membership behavior
+  - [x] `set-contract` Define the Set contract and membership behavior
     - Check membership, length and iteration, including record implementations with colliding field names.
-- [ ] `set-operators` Implement set operators and in-place operations
+- [x] `set-operators` Implement set operators and in-place operations
   - Compare operators and default implementations against plain-table controls. Verify result kinds, deterministic display and self-operations.
-- [ ] `set-adoption-and-coverage` Extend set adoption, reuse and documentation (**PARALLEL**)
-  - [ ] `set-bitset-keyset-views` Add bitset conformance and keyset views
+- [x] `set-adoption-and-coverage` Extend set adoption, reuse and documentation (**PARALLEL**)
+  - [x] `set-bitset-keyset-views` Add bitset conformance and keyset views
     - Compare word-wide bitset overrides with generic operations and verify that keyset views retain the source table's keys.
-  - [ ] `set-custom-hash` Add caller-supplied hashing to library sets
+  - [x] `set-custom-hash` Add caller-supplied hashing to library sets
     - Verify collision handling, table-key equality, and the native fast path
       for sets constructed with `table.createset`.
-  - [ ] `set-storage-reuse` Measure storage reuse for a uniquely owned set
+  - [x] `set-storage-reuse` Measure storage reuse for a uniquely owned set
     - Compare repeated union with and without storage reuse and verify equivalent results and allocation counts.
-  - [ ] `set-docs` Document the Set contract and built-in kind
+  - [x] `set-docs` Document the Set contract and built-in kind
     - Cover implementation, default overrides, equality and the diagnostics for refused operations.

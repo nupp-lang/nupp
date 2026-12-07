@@ -33,14 +33,18 @@ Expressions are `const`, `var`, `global`, `unop`, `binop`, `cond`, `let`,
 `call`, `prim`, `index`, `new`, `table`, `module` and `member`. A module
 `const` bound to a number reads as that `const`, and one bound to a `require`
 as a `module`; a member of a `module` is a `member`, carrying the checked
-declaration it names, which the evaluator asks the ABI it is bound to about. Statements are `bind`, `set`,
-`store`, `eval`, `if`, `loop`, `break`, `continue` and `return`. A `call` or
+declaration it names, which the evaluator asks the ABI it is bound to about.
+A `closure` makes nested function `fn`, whose reads of variables another
+function holds are its captures. Statements are `bind`, `set`, `store`,
+`eval`, `if`, `loop`, `break`, `continue`, `return` and `function`, which
+binds `var` to a closure of `fn`. A `call` or
 `prim` that ends an expression list supplies all its results, as in Lua,
 unless it is `single`, as a parenthesized call is.
 ]]
 module nupp.compiler.pe.coreform
 
 local cst = require("nupp.compiler.syntax.cst")
+local graph = require("nupp.compiler.vm.graph")
 local lexer = require("nupp.compiler.syntax.lexer")
 
 --- A numbered variable. `owner` is the function whose frame holds it, or nil
@@ -49,7 +53,8 @@ export type Var = {
     name: string,
     definition: any,
     type: any,
-    owner: integer?
+    owner: integer?,
+    state: boolean?
 }
 
 --- A desugared function. `params` are variable numbers; `effects` is the
@@ -57,13 +62,16 @@ export type Var = {
 export type Function = {
     index: integer,
     name: string,
-    var: integer,
+    var: integer?,
     params: {integer},
     body: {any},
     signature: any,
     effects: any,
     line: integer?,
-    col: integer?
+    col: integer?,
+    node: any,
+    nested: boolean?,
+    parent: integer?
 }
 
 --- A record: its stored fields in declaration order and its methods' variables.
@@ -108,12 +116,25 @@ local BINARY: {
 
 local UNARY: {[string]: boolean} = {["-"] = true, ["not"] = true, ["#"] = true, ["~"] = true}
 
+-- Where a desugaring that tolerates refusals collects them for the function
+-- it is reading, or nil when a refusal raises.
+local collected: {string}? = nil
+
 -- A refusal names the construct and where it is, so an unsupported program
--- says what the core form lacks rather than producing a wrong one.
+-- says what the core form lacks rather than producing a wrong one. While a
+-- function's refusals are collected it is recorded and the construct stands
+-- as a `refused` node, so the rest of the function is read for more.
 local function refuse(node: any, what: string): any
     local token = node and (cst.isToken(node) and node or cst.firstToken(node))
     local at = token and string.format(" at %d:%d", token.line, token.col) or ""
-    error("core form: unsupported " .. what .. at, 0)
+    local why = "core form: unsupported " .. what .. at
+    if collected == nil then
+        error(why, 0)
+    end
+    local list = collected as {string}
+    list[#list + 1] = why
+
+    return {kind = "refused", reason = why}
 end
 
 local function position(node: any, out: any): any
@@ -164,7 +185,7 @@ end
 
 local function newVar(st: any, name: string, definition: any, t: any, owner: integer?): integer
     local n = #st.vars + 1
-    st.vars[n] = {name = name, definition = definition, type = t, owner = owner}
+    st.vars[n] = {name = name, definition = definition, type = t, owner = owner, state = false}
     if definition ~= nil then
         st.byDefinition[definition] = n
     end
@@ -295,11 +316,10 @@ end
 local function call(st: any, node: any, callee: any, args: {any}): any
     local out = expressionNode(node, {kind = "call", callee = callee, args = args})
     out.effects = calleeEffects(st, callee)
-    if callee.kind == "member" then
-        -- The checked call itself, for a primitive whose meaning the checker
-        -- fixed at it, such as a field offset's layout.
-        out.node = node
-    end
+    -- The checked call itself, for a primitive whose meaning the checker
+    -- fixed at it, such as a field offset's layout, and for a call an ABI
+    -- the evaluation is bound to lowers itself.
+    out.node = node
 
     return out
 end
@@ -376,8 +396,24 @@ local function tableConstructor(st: any, node: any): any
     return expressionNode(node, {kind = "table", items = items})
 end
 
+-- A function the body being read makes, `body` its checked body: numbered
+-- now and read after the functions before it, as a function of its own whose
+-- reads of the variables around it are its captures. `n` is the variable a
+-- `local function` declares, nil for a function expression.
+local function nested(st: any, body: any, name: string, n: integer?): integer
+    local fn = {index = #st.functions + 1, name = name, var = n, node = body, nested = true, parent = st.owner}
+    st.functions[fn.index] = fn
+
+    return fn.index
+end
+
 expression = function(st: any, node: any): any
     local kind = node.kind
+    if kind == "funcExpr" then
+        -- A closure over the variables it reads, made by the tagged profile.
+        local index = nested(st, node.body, "<function>", nil)
+        return expressionNode(node, {kind = "closure", fn = index})
+    end
     if kind == "number" then
         return expressionNode(node, {kind = "const", value = number(node)})
     elseif kind == "string" then
@@ -641,7 +677,7 @@ local function statement(st: any, out: {any}, stat: any): nil
         for i, node in ipairs(stat.exprs) do
             values[i] = expression(st, node)
         end
-        push(out, position(stat, {kind = "return", values = values}))
+        push(out, position(stat, {kind = "return", values = values, node = stat}))
     elseif kind == "ifStmt" then
         conditional(st, out, stat)
     elseif kind == "whileStmt" then
@@ -661,6 +697,11 @@ local function statement(st: any, out: {any}, stat: any): nil
         for _, s in ipairs(block(st, stat.body)) do
             push(out, s)
         end
+    elseif kind == "localFuncStmt" then
+        -- Declared before its body is read, so the body may call itself.
+        local n = declare(st, stat.name)
+        local index = nested(st, stat.body, stat.name.text, n)
+        push(out, position(stat, {kind = "function", var = n, fn = index, node = stat}))
     elseif kind == "breakStmt" then
         push(out, position(stat, {kind = "break"}))
     elseif kind == "continueStmt" then
@@ -684,7 +725,7 @@ end
 local function declareFunction(st: any, token: any, body: any, name: string): nil
     local n = declare(st, token)
     st.bodies[token.definition] = body
-    local fn = {index = #st.functions + 1, name = name, var = n, node = body}
+    local fn = {index = #st.functions + 1, name = name, var = n, node = body, nested = false, parent = nil}
     st.functions[fn.index] = fn
     st.byName[name] = fn
 end
@@ -722,11 +763,13 @@ local function defineFunction(st: any, fn: any): any
     end
     st.owner = fn.index
     local params: {integer} = {}
-    for i, param in ipairs(body.params) do
+    -- A method's implicit `self` comes first, as the owner's graph takes it.
+    for i, param in ipairs(graph.parameters(body)) do
         if param.vararg or param.modeTok or param.constTok then
             refuse(param, "parameter mode")
+        else
+            params[i] = declare(st, param.name)
         end
-        params[i] = declare(st, param.name)
     end
 
     return position(body, {
@@ -736,7 +779,11 @@ local function defineFunction(st: any, fn: any): any
         params = params,
         body = block(st, body.body),
         signature = body.signatureType,
-        effects = body.effectSummary
+        effects = body.effectSummary,
+        -- The checked body, which names the function's owner.
+        node = body,
+        nested = fn.nested,
+        parent = fn.parent
     })
 end
 
@@ -768,9 +815,22 @@ local function declareConstant(st: any, stat: any): nil
     end
 end
 
+-- The module locals `stat` declares that are not constants read as what
+-- they are: module state, which a function reads and writes as a capture of
+-- the module's binding, and which nothing reads at build time.
+local function declareState(st: any, stat: any): nil
+    for _, token in ipairs(stat.names or {}) do
+        local definition = token.definition
+        if definition ~= nil and st.modules[definition] == nil and st.byDefinition[definition] == nil then
+            local n = newVar(st, token.text, definition, token.inferredType or definition.type, nil)
+            st.vars[n].state = true
+        end
+    end
+end
+
 -- Declares record `stat`, or where refusals are tolerated (`refused`) leaves
 -- one it cannot declare undeclared, as module state its readers refuse.
-local function declareRecordOrNot(st: any, stat: any, refused: {[any]: string}?): nil
+local function declareRecordOrNot(st: any, stat: any, refused: {[any]: {string}}?): nil
     if refused == nil then
         declareRecord(st, stat)
         return
@@ -792,13 +852,22 @@ local function declareRecordOrNot(st: any, stat: any, refused: {[any]: string}?)
         st.byName[st.functions[i].name] = nil
         st.functions[i] = nil
     end
+    -- Its methods are functions still, which nothing here calls by name.
+    for _, entry in ipairs(stat.entries or {}) do
+        if entry.kind == "inlineMethod" and not entry.inlineStatic and entry.name ~= nil then
+            nested(st, entry.body, stat.name.text .. ":" .. entry.name.text, nil)
+            st.functions[#st.functions].nested = false
+        end
+    end
 end
 
---- The core form of a checked chunk's declarations, as above. A construct
---- the core form lacks raises, unless `refused` is given: then a function
---- whose body holds one keeps a body that refuses to be evaluated or
---- interpreted, and `refused` maps its checked definition to why.
-export function desugar(root: any, filename: string, refused: {[any]: string}?): Module
+--- The core form of a checked chunk's declarations, as above, and of every
+--- function their bodies make, nested ones `nested` with their `parent`. A
+--- construct the core form lacks raises, unless `refused` is given: then a
+--- function whose body holds one keeps a body that refuses to be evaluated
+--- or interpreted, and `refused` maps its checked body to every refusal in
+--- it, in source order.
+export function desugar(root: any, filename: string, refused: {[any]: {string}}?): Module
     local st = newState()
     st.filename = filename
     for _, part in ipairs(root.blocks) do
@@ -807,6 +876,7 @@ export function desugar(root: any, filename: string, refused: {[any]: string}?):
             local stat = item.kind == "exportStmt" and item.stat or item
             if stat and stat.kind == "localStmt" then
                 declareConstant(st, stat)
+                declareState(st, stat)
             end
         end
     end
@@ -828,12 +898,18 @@ export function desugar(root: any, filename: string, refused: {[any]: string}?):
         if refused == nil then
             functions[i] = defineFunction(st, fn)
         else
+            local reasons: {string} = {}
+            collected = reasons
             local ok, defined = pcall(defineFunction, st, fn)
-            if ok then
+            collected = nil
+            if not ok then
+                reasons[#reasons + 1] = tostring(defined)
+            end
+            if #reasons == 0 then
                 functions[i] = defined
             else
-                local why = tostring(defined)
-                refused[st.vars[fn.var].definition] = why
+                local why = reasons[1]
+                refused[fn.node] = reasons
                 functions[
                     i
                 ] = {
@@ -843,14 +919,19 @@ export function desugar(root: any, filename: string, refused: {[any]: string}?):
                     params = {},
                     body = {{kind = "refused", reason = why}},
                     signature = fn.node.signatureType,
-                    effects = fn.node.effectSummary
+                    effects = fn.node.effectSummary,
+                    node = fn.node,
+                    nested = fn.nested,
+                    parent = fn.parent
                 }
             end
         end
     end
     local byName: {[string]: any} = {}
     for _, fn in ipairs(functions) do
-        byName[fn.name] = fn
+        if not fn.nested then
+            byName[fn.name] = fn
+        end
     end
 
     local requires: {string} = {}

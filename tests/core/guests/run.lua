@@ -173,6 +173,10 @@ local CASES = {
     {"recordsMethods", 0x7FFF000AFDC52FB5},
     -- Records and tables the partial evaluator built (perecordstest).
     {"peRecords", 0x7FFF0000000FEF2D},
+    -- Closures, captures, errors and metamethods the partial evaluator
+    -- built, and the same program through functiongraph (peclosurestest).
+    {"peClosures", 0x7FFF000000000127},
+    {"peClosuresLowered", 0x7FFF000000000127},
     {"callsProtected", 0x7FFF00001E76EFC7},
     {"protectedpacks", 0x7FFF000000000001},
     {"compoundfloat", 0x402F000000000000},
@@ -211,6 +215,7 @@ local CASES = {
     {"threadsbasic", 0x7FFF000000000FFF},
     {"coroutineinheritance", 0x7FFF00000000007F},
     {"recordsuspension", 0x7FFF000000000002},
+    {"recordsteps", 0x7FFF000000000003},
     {"framearrays", 0x7FFF000000000190},
     {"qualifiedrecordcapture", 0x7FFF000000000008},
     {"assertvalue", 0x7FFF000000000001},
@@ -371,6 +376,9 @@ local CASES = {
     {"forwardfunctions", 0x7FFF000000000003},
     -- A closure capturing seventy values.
     {"closurecaptures", 0x7FFF0000000009B5},
+    -- Closures and their captures across collection, failure and
+    -- suspension: shared cells, moved captures and closure-held roots.
+    {"closuretransport", 0x7FFF0000000003FF},
     -- The os namespace's module first, before anything reads Lua's os.
     {"standardosfirst", 0x7FFF000000000003},
     -- Main's os filesystem and system functions; main answers the same word.
@@ -539,7 +547,9 @@ end
 local STRESS = {
     weakwrappers = true,
     peRecords = true,
+    peClosures = true,
     ownedcallables = true,
+    closuretransport = true,
     scalartypeof = true,
     optionalmethodcleanups = true,
     numericsteps = true,
@@ -567,6 +577,7 @@ local STRESS = {
     threadsbasic = true,
     coroutineinheritance = true,
     recordsuspension = true,
+    recordsteps = true,
     framearrays = true,
     threadscalls = true,
     threadsclose = true,

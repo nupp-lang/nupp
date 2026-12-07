@@ -9,20 +9,24 @@ name: Supersede queued runs
 # still produces finished runs. The cost is that a run whose remaining jobs
 # wait on a scarce runner (five macOS runners, shared with every other branch)
 # holds the newer run behind it for as long as they wait. This is the narrow
-# rule that pays that cost back: it never cancels a job that has started, the
-# newest run on a branch, a scheduled run or a manual one. A newer run that is
-# itself pending behind the concurrency group cannot do this from its own jobs,
-# which is why it is a workflow of its own; the schedule catches the backlog
+# rule that pays that cost back for trunk pushes: it keeps executing jobs and
+# the newest push run. A newer run pending behind the concurrency group cannot
+# cancel the older run from its own jobs. The schedule catches the backlog
 # that forms after the last push, once an older run's last executing job ends.
 #
 # A second rule covers task branches cut before branch pushes stopped asking
 # for macOS: a branch run (not the trunk's) whose only unfinished jobs are
 # macOS jobs that have waited more than MACOS_WAIT_MINUTES for a runner is
 # cancelled too. Branches test macOS locally; that wait is the trunk's.
+# A deleted merge-queue ref can leave builds running even though the queue
+# replaced their candidate. Check those on branch deletion and in the sweep.
+# Ordinary branch pushes already cancel their own older runs in Compiler matrix.
 on:
   push:
     branches:
-      - "**"
+      - main
+      - core-dev
+  delete:
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
@@ -31,17 +35,31 @@ permissions:
   actions: write
   contents: read
 
-concurrency:
-  group: ci-supersede
-  cancel-in-progress: false
-
 jobs:
   supersede:
-    name: Cancel superseded runs that only wait
+    name: Cancel superseded runs
+    if: >-
+      github.event_name != 'delete'
+      || (github.event.ref_type == 'branch' && startsWith(github.event.ref, 'gh-readonly-queue/'))
+    concurrency:
+      group: ${{ github.event_name == 'delete' && format('ci-supersede-delete-{0}', github.event.ref) || 'ci-supersede' }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Cancel superseded merge-queue runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # The delete payload's ref is a branch name. GITHUB_REF names the default branch.
+          DELETED_BRANCH: ${{ github.event_name == 'delete' && github.event.ref || '' }}
+        run: python3 .github/scripts/prune-merge-queue-runs.py --branch "$DELETED_BRANCH" --cancel
+
       - name: Cancel superseded runs
+        if: ${{ !cancelled() && github.event_name != 'delete' }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

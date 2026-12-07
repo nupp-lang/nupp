@@ -18,7 +18,9 @@ reads back per owner (`taken`) and summarizes per program (`summary`).
 module nupp.compiler.pe.route
 
 local coreform = require("nupp.compiler.pe.coreform")
+local cst = require("nupp.compiler.syntax.cst")
 local evaluate = require("nupp.compiler.pe.evaluate")
+local programgraph = require("nupp.compiler.vm.programgraph")
 
 --- The path an owner the evaluator built took.
 export const EVALUATOR = "evaluator"
@@ -27,10 +29,29 @@ export const EVALUATOR = "evaluator"
 export const FUNCTIONGRAPH = "functiongraph"
 
 --- Bumped when the summary's shape or meaning changes.
-export const FORMAT = "nupp-evaluator-routes/1"
+export const FORMAT = "nupp-evaluator-routes/2"
 
 -- Why a function with cleanups is not the evaluator's.
 const CLEANUPS = "evaluate: unsupported function that acquires cleanups"
+
+-- A refusal as it is; any other error, which is the evaluator's own fault,
+-- with the evaluator's frames that raised it, innermost first, so the
+-- report says where to look.
+local function crashed(problem: any): string
+    local text = tostring(problem)
+    if text:find("^evaluate: ") or text:find("^core form: ") then
+        return text
+    end
+    local frames: {string} = {}
+    for line in debug.traceback("", 2):gmatch("[^\n]+") do
+        local at = line:match("(pe/[%w]+%.nupp:%d+)")
+        if at ~= nil and #frames < 4 then
+            frames[#frames + 1] = at
+        end
+    end
+
+    return text .. " [" .. table.concat(frames, " < ") .. "]"
+end
 
 --- `base`, the tagged profile of the evaluator's graph version (`guest.VERSION`),
 --- with each function owner built by the evaluator where it can be. A profile
@@ -39,15 +60,16 @@ export function profile(base: any): any
     if base.routes ~= nil then
         return base
     end
-    -- By owner, true for the evaluator's or why `functiongraph` built it.
+    -- By owner, true for the evaluator's or every reason `functiongraph`
+    -- built it, in the order they were found.
     local routes: {[any]: any} = setmetatable({}, {__mode = "k"})
     -- The core form of the module last asked about, for one catalog.
     local held: any = {}
-    local out: any = setmetatable({routes = routes}, {__index = base})
+    local out: any = setmetatable({routes = routes, unrouted = base}, {__index = base})
 
-    -- Module `name` of catalog `p` as the core form, the functions it
-    -- refused by definition, or why it refused the module.
-    local function coreOf(p: any, name: string): (any, {[any]: string}, string?)
+    -- Module `name` of catalog `p` as the core form, every refusal of each
+    -- function it refused by checked body, or why it refused the module.
+    local function coreOf(p: any, name: string): (any, {[any]: {string}}, string?)
         if held.catalog == p and held.name == name then
             return held.core, held.refused, held.problem
         end
@@ -57,7 +79,7 @@ export function profile(base: any): any
                 module = candidate
             end
         end
-        local refused: {[any]: string} = {}
+        local refused: {[any]: {string}} = {}
         local core: any, problem: string? = nil, nil
         if module == nil or module.parsed == nil then
             problem = "core form: the module was not parsed"
@@ -79,14 +101,14 @@ export function profile(base: any): any
             return nil
         end
         local core, refused, problem = coreOf(p, owner.scope.name)
-        local why = problem or refused[owner.definition]
+        local why: {string}? = problem ~= nil and {problem as string} or refused[owner.body]
         if why == nil then
-            local ok, g = pcall(evaluate.ownerGraph, core, p, owner, nil)
+            local ok, g = xpcall(evaluate.ownerGraph, crashed, core, p, owner, nil)
             if ok then
                 routes[owner] = true
                 return g
             end
-            why = tostring(g)
+            why = {tostring(g)}
         end
         routes[owner] = why
 
@@ -98,7 +120,13 @@ export function profile(base: any): any
             return out
         end
         if owner.kind == "function" then
-            routes[owner] = CLEANUPS
+            -- What else the core form refused in it counts too.
+            local reasons: {string} = {CLEANUPS}
+            local _, refused, problem = coreOf(p, owner.scope.name)
+            for _, why in ipairs(problem ~= nil and {problem as string} or refused[owner.body] or {}) do
+                reasons[#reasons + 1] = why
+            end
+            routes[owner] = reasons
         end
 
         return chosen
@@ -108,8 +136,8 @@ export function profile(base: any): any
 end
 
 --- What routed profile `chosen` did with `owner` once its graph is built:
---- true for the evaluator, why it was not for any other function owner, nil
---- for a module initializer or a profile that does not route.
+--- true for the evaluator, every reason it was not for any other function
+--- owner, nil for a module initializer or a profile that does not route.
 export function taken(chosen: any, owner: any): any
     local routes = chosen.routes
     if routes == nil or owner.kind ~= "function" then
@@ -118,24 +146,77 @@ export function taken(chosen: any, owner: any): any
     local route = routes[owner]
     routes[owner] = nil
 
-    return route == nil and "evaluate: no route was recorded" or route
+    if route == nil then
+        return {"evaluate: no route was recorded"}
+    end
+
+    return route
+end
+
+--- Why the evaluator's graph `g` of `owner` fails the gates every owner's
+--- graph passes before its piece is contracted: the owner's own checks, and
+--- a Require for each of its checked require `sites`, in order, at each
+--- site's place. Nil when it passes; the build then lowers the owner through
+--- `functiongraph` instead and records why (`corepiece`).
+export function refusal(p: any, owner: any, g: any, sites: {any}): string?
+    local ok, problem = pcall(programgraph.verifyOwner, p, owner, g)
+    if not ok then
+        return "evaluate: graph refused: " .. tostring(problem)
+    end
+    local found: integer = 0
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "Require" then
+                found += 1
+                local site = sites[found]
+                local constant = g.constants[block.args[at][1] + 1]
+                local position = g.positions[block.pos[at]]
+                local token = site and cst.firstToken(site.node)
+                if site == nil
+                    or constant == nil
+                    or constant.value ~= site.module
+                    or position == nil
+                    or token == nil
+                    or position.line ~= token.line
+                    or position.column ~= token.col
+                then
+                    return "evaluate: graph refused: a require differs from its checked site"
+                end
+            end
+        end
+    end
+    if found ~= #sites then
+        return "evaluate: graph refused: " .. tostring(#sites - found) .. " checked require sites have no Require"
+    end
+
+    return nil
+end
+
+--- The profile `chosen` routes, which lowers every owner through
+--- `functiongraph`.
+export function unrouted(chosen: any): any
+    return chosen.unrouted or chosen
 end
 
 -- A refusal without what varies between functions: where the host raised it
 -- and where in the source it points, so refusals of one kind count together.
 local function kindOf(reason: string): string
     local plain = reason:gsub("^[^%s:]+:%d+: ", "")
+    -- The evaluator names the function it refused in.
+    plain = plain:gsub(" in [^%s%[]+$", ""):gsub(" in [^%s%[]+ %[", " [")
 
     return (plain:gsub(" at %d+:%d+", ""))
 end
 
 --- The paths program `pieces` record (`corepiece`), for case `name`: how
---- many functions each lowering built, every refusal kind by how many
---- functions it sent to `functiongraph`, most first, and each function's
---- path by module and definition key.
+--- many functions each lowering built; every refusal kind with how many
+--- functions it refused (`count`) and how many it alone refused (`sole`),
+--- most first; and each function's path and refusals by module and
+--- definition key.
 export function summary(name: string, pieces: {any}): any
     local evaluated, fallen = 0, 0
     local counts: {[string]: integer} = {}
+    local sole: {[string]: integer} = {}
     local modules: {any} = {}
     for _, piece in ipairs(pieces) do
         local functions: {any} = {}
@@ -144,11 +225,24 @@ export function summary(name: string, pieces: {any}): any
             if route == true then
                 evaluated += 1
                 functions[#functions + 1] = {key = key, path = EVALUATOR}
-            elseif type(route) == "string" then
+            elseif type(route) == "string" or type(route) == "table" then
                 fallen += 1
-                local kind = kindOf(route)
-                counts[kind] = (counts[kind] or 0) + 1
-                functions[#functions + 1] = {key = key, path = FUNCTIONGRAPH, reason = route}
+                local list: {string} = type(route) == "string" and {route as string} or route as {string}
+                -- A function counts once for each kind that refused it.
+                local kinds: {string} = {}
+                local seen: {[string]: boolean} = {}
+                for _, why in ipairs(list) do
+                    local kind = kindOf(why)
+                    if not seen[kind] then
+                        seen[kind] = true
+                        kinds[#kinds + 1] = kind
+                        counts[kind] = (counts[kind] or 0) + 1
+                    end
+                end
+                if #kinds == 1 then
+                    sole[kinds[1]] = (sole[kinds[1]] or 0) + 1
+                end
+                functions[#functions + 1] = {key = key, path = FUNCTIONGRAPH, reason = list[1], reasons = list}
             end
         end
         if #functions > 0 then
@@ -157,7 +251,7 @@ export function summary(name: string, pieces: {any}): any
     end
     local reasons: {any} = {}
     for kind, count in pairs(counts) do
-        reasons[#reasons + 1] = {reason = kind, count = count}
+        reasons[#reasons + 1] = {reason = kind, count = count, sole = sole[kind] or 0}
     end
     table.sort(reasons, function(a: any, b: any): boolean
         if a.count ~= b.count then

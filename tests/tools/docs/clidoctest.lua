@@ -10,6 +10,7 @@ local cli = require("nupp.tools.cli")
 
 local HERE = require("helpers.paths").absoluteTests
 local NUPP = HERE .. "/../bin/nupp"
+local incli = require("helpers.incli")
 local PAGE = HERE .. "/../docs/reference/cli.md"
 
 local M = {}
@@ -49,9 +50,7 @@ local function isHelp(command)
 end
 
 local function capture(command)
-    local pipe = assert(io.popen(("%q%s 2>&1"):format(NUPP, command:gsub("^nupp", "", 1))))
-    local out = pipe:read("*a")
-    pipe:close()
+    local _, _, _, out = incli.run(incli.words((command:gsub("^nupp", "", 1))))
     return (out:gsub("\n$", ""))
 end
 
@@ -202,15 +201,32 @@ function M.everyCommandBlockIsWhatTheCommandPrintsInTheExampleProject()
                 write(path, text)
                 added[#added + 1] = path
             end
-            local pipe = assert(
-                io.popen(
-                    (
-                        "cd '%s' && PATH='%s':\"$PATH\" NO_COLOR= CLICOLOR_FORCE= %q%s 2>&1"
-                    ):format(dir, bin, NUPP, (command:gsub("^nupp", "", 1)))
+            local printed
+            if command:match("^nupp task ") then
+                -- A process: the task starts `nupp` by name, and that child
+                -- writes to the stdout it inherits, which only a process captures.
+                local pipe = assert(
+                    io.popen(
+                        (
+                            "cd '%s' && PATH='%s':\"$PATH\" NO_COLOR= CLICOLOR_FORCE= %q%s 2>&1"
+                        ):format(dir, bin, NUPP, (command:gsub("^nupp", "", 1)))
+                    )
                 )
-            )
-            local printed = pipe:read("*a"):gsub("\n$", "")
-            pipe:close()
+                printed = pipe:read("*a")
+                pipe:close()
+            else
+                printed = select(
+                    4,
+                    incli.run(incli.words((command:gsub("^nupp", "", 1))), {
+                        cwd = dir,
+                        -- No PATH: only `nupp task` starts `nupp` by name, and it
+                        -- runs as a process above. Spliced here, a POSIX separator
+                        -- broke the Windows PATH of the process fallback.
+                        env = {NO_COLOR = "", CLICOLOR_FORCE = ""}
+                    })
+                )
+            end
+            printed = printed:gsub("\n$", "")
             for _, path in ipairs(added) do
                 os.remove(dir .. "/" .. path)
             end

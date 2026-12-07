@@ -19,6 +19,8 @@ finish, as on `functiongraph`'s output (allocation elimination, Decision 3).
 module nupp.compiler.pe.guest
 
 local builder = require("nupp.compiler.pe.builder")
+local cst = require("nupp.compiler.syntax.cst")
+local graph = require("nupp.compiler.vm.graph")
 local taggedcalls = require("nupp.compiler.vm.taggedcalls")
 local taggedprofile = require("nupp.compiler.vm.taggedprofile")
 
@@ -50,11 +52,41 @@ end
 export function context(ev: any, p: any, owner: any, operand: any): any
     local b = ev.b
     local ctx: any = {g = ev.g, fn = owner, options = {program = p}, captures = {}, hasRecordConstruction = false}
+
+    -- Where checked node `node` starts, as `functiongraph` places what it
+    -- emits for it: a require's site is matched to its call by that place.
+    local function token(node: any): any
+        return type(node) == "table" and node.kind ~= nil and cst.firstToken(node) or nil
+    end
+
+    -- Runs `f` with the builder at `node`'s place, when it has one.
+    local function at(node: any, f: any): any
+        local first = token(node)
+        if first == nil then
+            return f()
+        end
+        local line, col = b.line, b.col
+        builder.position(b, first.line, first.col)
+        local result = f()
+        if line ~= nil then
+            builder.position(b, line, col)
+        end
+
+        return result
+    end
+
     ctx.position = function(node: any): integer
-        return b.pos
+        local first = token(node)
+        if first == nil then
+            return b.pos
+        end
+
+        return graph.position(ev.g, first.line, first.col)
     end
     ctx.emit = function(node: any, op: string, args: any, kind: string?): integer?
-        return builder.emit(b, op, args)
+        return at(node, function(): integer?
+            return builder.emit(b, op, args)
+        end)
     end
     ctx.hold = function(value: integer): any
         return {value}
@@ -78,6 +110,14 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     ctx.bind = function(key: any, value: integer): nil
         ctx.captures[key] = value
     end
+    -- What a closure made here captures of binding `key`, and that read as
+    -- the profile reads it.
+    ctx.storage = function(key: any): integer
+        return ev.storage(key)
+    end
+    ctx.readname = function(node: any, key: any): integer?
+        return profile(ev.options.keepRecords).readBinding(ctx, node, key, ev.storage(key), nil)
+    end
     ctx.bound = function(key: any): boolean
         return ctx.captures[key] ~= nil
     end
@@ -98,7 +138,9 @@ export function context(ev: any, p: any, owner: any, operand: any): any
             spread = spread,
             open = open == true or nil
         }
-        local results = builder.invoke(b, term, keepResult and 1 or 0, "v")
+        local results = at(node, function(): any
+            return builder.invoke(b, term, keepResult and 1 or 0, "v")
+        end)
 
         return results[1]
     end
@@ -112,7 +154,9 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     ): {integer}
         local term = {kind = "invoke", callee = callee, args = args, contract = contract, spread = spread}
 
-        return builder.invoke(b, term, count, "v")
+        return at(node, function(): any
+            return builder.invoke(b, term, count, "v")
+        end)
     end
     -- A call's composition target, as `functiongraph` resolves it.
     ctx.callee = function(call: any): any
@@ -137,7 +181,7 @@ export function context(ev: any, p: any, owner: any, operand: any): any
 
         return target
     end
-    for _, name in ipairs({"takeArgument", "varargPack", "when", "write", "trackTemporary", "afterCall"}) do
+    for _, name in ipairs({"takeArgument", "varargPack", "when", "write", "trackTemporary", "afterCall", "loop"}) do
         ctx[name] = function(...: any): any
             return refuse("tagged lowering through " .. name)
         end
@@ -154,7 +198,17 @@ export function context(ev: any, p: any, owner: any, operand: any): any
         end,
         __newindex = function(_: any, key: any, value: any): nil
             if key == "block" then
-                refuse("a lowering that ends the block itself")
+                -- A lowering ends the block by giving it a terminator without
+                -- edges, a return, which the builder then closes.
+                local at = builder.block(b)
+                local block = at and ev.g.blocks[at]
+                local term = block and block.term
+                if value ~= nil or term == nil or term.edges ~= nil and #term.edges > 0 then
+                    refuse("a lowering that ends the block itself")
+                end
+                block.term = nil
+                builder.finishBlock(b, term)
+                return
             end
             rawset(ctx, key, value)
         end

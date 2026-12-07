@@ -1,0 +1,386 @@
+module nupp.core.catalogclosuretransport
+
+-- Closures carried across collection, failure and suspension: shared and
+-- nested captures, captures moved into the invocation frame of a single-shot
+-- closure, and closures and their captures rooted only by a suspended
+-- coroutine or by another closure. Each part sets one bit of the result.
+-- Objects are built in functions of their own and dropped through table
+-- fields, so no register of the function that collects still holds one.
+local own = require("own")
+
+local score: integer = 0
+local closed: {integer} = {}
+
+local record Resource is own.Closeable
+    value: integer
+
+    function close(takes self): nil
+        local value = self.value
+        @unsafe own.release(self)
+        closed[#closed + 1] = value
+    end
+end
+
+-- Times `value` was released.
+local function releases(value: integer): integer
+    local count: integer = 0
+    for _, seen in ipairs(closed) do
+        if seen == value then
+            count = count + 1
+        end
+    end
+
+    return count
+end
+
+local function full(): nil
+    collectgarbage("collect")
+end
+
+-- Shared captures: two closures over one cell, a closure made by a closure
+-- reaching its maker's capture, each written and read across collections.
+local function counterPair(start: integer): (function(): integer, function(): function(): integer)
+    local count = start
+    local increment = function(): integer
+        count = count + 1
+        return count
+    end
+    local nested = function(): function(): integer
+        return function(): integer
+            count = count * 2
+            return count
+        end
+    end
+
+    return increment, nested
+end
+
+local function shared(): boolean
+    local increment, nested = counterPair(10)
+    increment()
+    full()
+    local doubler = nested()
+    full()
+    increment()
+    full()
+
+    return doubler() == 24 and increment() == 25
+end
+
+if shared() then
+    score = score + 1
+end
+
+-- A captured object only a closure reaches lives as long as the closure: it
+-- survives collections, and goes once nothing holds the closure.
+local probe: any = setmetatable({}, {__mode = "v"})
+local kept: any = {}
+
+local function install(): nil
+    local box: {value: integer} = {value = 41}
+    probe[1] = box
+    kept.step = function(): integer
+        box.value = box.value + 1
+        return box.value
+    end
+end
+
+local function stepKept(): integer
+    local step: any = kept.step
+
+    return step() as integer
+end
+
+local function release(): nil
+    kept.step = nil
+end
+
+install()
+full()
+local alive = probe[1] ~= nil and stepKept() == 42
+full()
+alive = alive and stepKept() == 43
+release()
+full()
+if alive and probe[1] == nil then
+    score = score + 2
+end
+
+-- Each iteration's binding is a capture of its own, made between collections.
+local function perIteration(): integer
+    local made: {function(): integer} = {}
+    for i = 1, 50 do
+        made[i] = function(): integer
+            return i * 2
+        end
+        if i % 10 == 0 then
+            full()
+        end
+    end
+    full()
+    local total: integer = 0
+    for _, f in ipairs(made) do
+        total = total + f()
+    end
+
+    return total
+end
+
+if perIteration() == 2550 then
+    score = score + 4
+end
+
+-- A single-shot closure moved into a callee, called after a collection:
+-- calling it moves its captures into the invocation frame, which releases
+-- them once.
+local function runAfterCollect(takes body: function(): integer): integer
+    full()
+
+    return body()
+end
+
+local function moved(): integer
+    local first = Resource(value = 1)
+    local second = Resource(value = 2)
+    local body = function(): integer takes (first, second)
+        full()
+        return first.value * 10 + second.value
+    end
+
+    return runAfterCollect(body)
+end
+
+if moved() == 12 and releases(1) == 1 and releases(2) == 1 then
+    score = score + 8
+end
+
+-- Dropping one after a collection releases its captures, the last first,
+-- without running its body.
+local ran: boolean = false
+
+local function dropped(): nil
+    local third = Resource(value = 3)
+    local fourth = Resource(value = 4)
+    local body = function(): integer takes (third, fourth)
+        ran = true
+        return third.value + fourth.value
+    end
+    full()
+    own.drop(body)
+end
+
+local before = #closed
+dropped()
+if not ran and #closed == before + 2 and closed[before + 1] == 4 and closed[before + 2] == 3 then
+    score = score + 16
+end
+
+-- Failure: a raising body keeps the identity of the value it raises and the
+-- writes it made to its captures, and a single-shot body that raises after a
+-- collection releases its capture once.
+local marker = {}
+
+local function failingShared(): (boolean, any, integer)
+    local state = {writes = 0}
+    local raise = function(): nil
+        state.writes = state.writes + 1
+        full()
+        error(marker, 0)
+    end
+    local okay, problem = pcall(raise)
+    full()
+
+    return okay, problem, state.writes
+end
+
+local function failingMoved(): integer
+    local resource = Resource(value = 5)
+    local body = function(): integer takes (resource)
+        full()
+        if resource.value == 5 then
+            error(marker, 0)
+        end
+
+        return resource.value
+    end
+
+    return body()
+end
+
+local sharedOkay, sharedProblem, writes = failingShared()
+local movedOkay, movedProblem = pcall(failingMoved)
+full()
+if not sharedOkay
+    and sharedProblem == marker
+    and writes == 1
+    and not movedOkay
+    and movedProblem == marker
+    and releases(5) == 1
+then
+    score = score + 32
+end
+
+-- Suspension: closures made in a coroutine share its frame's cells. One is
+-- yielded out and called while the coroutine is suspended and collected; the
+-- coroutine reads what it wrote when resumed.
+local function suspendedCells(): boolean
+    local outer: integer = 100
+    local co = coroutine.create(function(): integer
+        local inner: integer = 1
+        local bump = function(by: integer): integer
+            inner = inner + by
+            outer = outer + by
+            return inner
+        end
+        coroutine.yield(bump)
+        full()
+
+        return inner * 1000 + outer
+    end)
+    local ok, yielded = coroutine.resume(co)
+    if not ok then
+        return false
+    end
+    full()
+    local bump = yielded as function(integer): integer
+    local seen = bump(4)
+    full()
+    local resumed, answer = coroutine.resume(co)
+
+    return seen == 5 and resumed and answer == 5104 and outer == 104
+end
+
+if suspendedCells() then
+    score = score + 64
+end
+
+-- A suspended coroutine only a closure's capture holds, resumed through it
+-- between collections, as is one coroutine.wrap makes.
+local function generator(limit: integer): function(): integer?
+    local co = coroutine.create(function(): nil
+        local captured = {total = 0}
+        for i = 1, limit do
+            captured.total = captured.total + i
+            coroutine.yield(captured.total)
+        end
+    end)
+
+    return function(): integer?
+        local ok, value = coroutine.resume(co)
+        if ok and value ~= nil then
+            return value as integer
+        end
+
+        return nil
+    end
+end
+
+local function wrapped(limit: integer): function(): any
+    return coroutine.wrap(function(): nil
+        for i = 1, limit do
+            coroutine.yield(i * i)
+        end
+    end)
+end
+
+local function suspendedRoots(): boolean
+    kept.next = generator(5)
+    kept.squares = wrapped(4)
+    local last: integer = 0
+    local squares: integer = 0
+    for _ = 1, 4 do
+        full()
+        local nextValue: any = kept.next
+        last = nextValue() as integer
+        local square: any = kept.squares
+        squares = squares + square() as integer
+    end
+    full()
+    local nextValue: any = kept.next
+    local fifth = nextValue()
+    local after = nextValue()
+    kept.next = nil
+    kept.squares = nil
+
+    return last == 10 and fifth == 15 and after == nil and squares == 30
+end
+
+if suspendedRoots() then
+    score = score + 128
+end
+
+-- Suspension with ownership: a single-shot closure its coroutine owns while
+-- suspended and collected, called once resumed; and one a closed coroutine
+-- owns, released by the close without running.
+local function suspendedOwned(): boolean
+    local finishes = coroutine.create(function(): integer
+        local resource = Resource(value = 6)
+        local body = function(): integer takes (resource)
+            return resource.value * 7
+        end
+        @unsafe coroutine.yield()
+        full()
+
+        return body()
+    end)
+    coroutine.resume(finishes)
+    full()
+    local heldWhileSuspended = releases(6) == 0
+    local ok, answer = coroutine.resume(finishes)
+    local finished = ok and answer == 42 and releases(6) == 1
+
+    local closing = coroutine.create(function(): integer
+        local resource = Resource(value = 7)
+        local body = function(): integer takes (resource)
+            ran = true
+            return resource.value
+        end
+        @unsafe coroutine.yield()
+
+        return body()
+    end)
+    ran = false
+    coroutine.resume(closing)
+    full()
+    local closedOkay = coroutine.close(closing)
+    full()
+
+    return heldWhileSuspended and finished and closedOkay and not ran and releases(7) == 1
+end
+
+if suspendedOwned() then
+    score = score + 256
+end
+
+-- Failure after suspension: a coroutine raising from a closure once resumed
+-- after a collection ends with the raised value, keeps the closure's writes,
+-- and releases the capture a single-shot closure in its frame held.
+local function suspendedFailure(): boolean
+    local state = {writes = 0}
+    local co = coroutine.create(function(): nil
+        local resource = Resource(value = 8)
+        local body = function(): integer takes (resource)
+            return resource.value
+        end
+        local raise = function(): nil
+            state.writes = state.writes + 1
+            error(marker, 0)
+        end
+        @unsafe coroutine.yield()
+        full()
+        raise()
+        body()
+    end)
+    coroutine.resume(co)
+    full()
+    local ok, problem = coroutine.resume(co)
+    full()
+
+    return not ok and problem == marker and state.writes == 1 and coroutine.status(co) == "dead" and releases(8) == 1
+end
+
+if suspendedFailure() then
+    score = score + 512
+end
+
+export const result = score
