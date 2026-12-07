@@ -24,6 +24,9 @@ local function capture(): (string, any, any)
     local alias = value
     if pause then
         coroutine.yield(7)
+        -- The debugger reads the frame while the record is live.
+        local here = debug.getinfo(1, "l")
+        assert(here.currentline as integer > 0)
         alias.state = "resumed"
         return value.first, value, alias
     end
