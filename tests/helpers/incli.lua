@@ -32,6 +32,65 @@ end
 
 local EXIT = {}
 
+-- `open` flags for a file written from its start: write-only, create, truncate.
+local writeFlags = nil
+
+local function truncating()
+    if writeFlags == nil then
+        local darwin = io.open("/System/Library/CoreServices/SystemVersion.plist", "rb")
+        if darwin then
+            darwin:close()
+        end
+        writeFlags = 1 + (darwin and 0x200 or 0x40) + (darwin and 0x400 or 0x200)
+    end
+
+    return writeFlags
+end
+
+local function slurp(path)
+    local file = io.open(path, "rb")
+    local text = file and file:read("*a") or ""
+    if file then
+        file:close()
+    end
+    os.remove(path)
+
+    return text
+end
+
+-- Points descriptors 1 and 2 at files until the returned function is called,
+-- which puts them back and answers what was written to each. `merge` sends
+-- both to one file, as `2>&1` does, and answers it for both.
+local function redirect(calls, merge)
+    local function flush()
+        io.stdout:flush()
+        io.stderr:flush()
+        calls.fflush(nil)
+    end
+
+    local outPath, errPath = os.tmpname(), not merge and os.tmpname() or nil
+    flush()
+    local savedOut, savedErr = calls.dup(1), calls.dup(2)
+    local out = calls.open(outPath, truncating(), 384)
+    local err = errPath and calls.open(errPath, truncating(), 384) or out
+    assert(savedOut >= 0 and savedErr >= 0 and out >= 0 and err >= 0, "cannot capture command output")
+    assert(calls.dup2(out, 1) >= 0 and calls.dup2(err, 2) >= 0, "cannot redirect command output")
+    calls.close(out)
+    if err ~= out then
+        calls.close(err)
+    end
+
+    return function()
+        flush()
+        assert(calls.dup2(savedOut, 1) >= 0 and calls.dup2(savedErr, 2) >= 0, "cannot restore command output")
+        calls.close(savedOut)
+        calls.close(savedErr)
+        local outText = slurp(outPath)
+
+        return outText, errPath and slurp(errPath) or outText
+    end
+end
+
 local function inProcess(argv, options)
     local calls = host()
     local chunks, out, err = {}, {}, {}
@@ -90,22 +149,27 @@ local function inProcess(argv, options)
         fs.forgetWorkingDirectory()
     end
 
-    io.write = function(...)
-        return stdout:write(...)
-    end
-    print = function(...)
-        local parts = {}
-        for index = 1, select("#", ...) do
-            parts[index] = tostring((select(index, ...)))
+    local restore = nil
+    if options.descriptors then
+        restore = redirect(calls, options.merge)
+    else
+        io.write = function(...)
+            return stdout:write(...)
         end
-        stdout:write(table.concat(parts, "\t"), "\n")
-    end
-    io.stdout, io.stderr = stdout, stderr
-    io.output = function(file)
-        if file == nil then
-            return stdout
+        print = function(...)
+            local parts = {}
+            for index = 1, select("#", ...) do
+                parts[index] = tostring((select(index, ...)))
+            end
+            stdout:write(table.concat(parts, "\t"), "\n")
         end
-        return saved.output(file)
+        io.stdout, io.stderr = stdout, stderr
+        io.output = function(file)
+            if file == nil then
+                return stdout
+            end
+            return saved.output(file)
+        end
     end
     os.exit = function(code)
         error({[EXIT] = code == true and 0 or code == false and 1 or tonumber(code) or 0}, 0)
@@ -115,6 +179,11 @@ local function inProcess(argv, options)
 
     io.write, print, io.stdout, io.stderr = saved.write, saved.print, saved.stdout, saved.stderr
     io.output, os.exit = saved.output, saved.exit
+    if restore then
+        local outText, errText = restore()
+        out[#out + 1], err[#err + 1] = outText, errText
+        chunks[#chunks + 1] = options.merge and outText or (outText .. errText)
+    end
     if cwd then
         calls.chdir(before)
         fs.forgetWorkingDirectory()
@@ -156,25 +225,17 @@ local function asProcess(argv, options)
     end
     local base = os.tmpname()
     local command = table.concat(parts, " ")
-    local pipe = assert(
-        io.popen(("%s > %s 2> %s; echo $?"):format(command, quote(base .. ".out"), quote(base .. ".err")))
-    )
+    local errTarget = options.merge and "&1" or (" " .. quote(base .. ".err"))
+    local pipe = assert(io.popen(("%s > %s 2>%s; echo $?"):format(command, quote(base .. ".out"), errTarget)))
     local code = tonumber(pipe:read("*a"):match("(%d+)%s*$"))
     pipe:close()
 
-    local function slurp(path)
-        local file = io.open(path, "rb")
-        local text = file and file:read("*a") or ""
-        if file then
-            file:close()
-        end
-        os.remove(path)
-
-        return text
-    end
-
-    local out, err = slurp(base .. ".out"), slurp(base .. ".err")
+    local out = slurp(base .. ".out")
+    local err = options.merge and out or slurp(base .. ".err")
     os.remove(base)
+    if options.merge then
+        return code, out, err, out
+    end
     -- shortcut: a process's two streams arrive separately, so `combined` is
     -- stdout then stderr rather than interleaved.
 
@@ -184,6 +245,12 @@ end
 --- Runs `nupp ARGV...` and returns status, stdout, stderr, and both streams.
 --- `options.cwd` is the directory it runs from, `options.env` maps names to
 --- values (`false` unsets one) for the duration of the call.
+---
+--- `options.descriptors` captures descriptors 1 and 2 rather than Lua's output
+--- functions, for a command whose output does not pass through them: a program
+--- `run` executes, which writes through the runtime, or a child it starts, which
+--- inherits the descriptors. `options.merge` then writes both to one file, as
+--- `2>&1` does, so the combined text keeps its order.
 function M.run(argv, options)
     options = options or {}
     local calls = host()
