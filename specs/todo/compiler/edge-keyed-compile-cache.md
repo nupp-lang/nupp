@@ -155,9 +155,13 @@ difference raises an error naming the module, the record's edges and the
 first difference, and the run fails. A missed edge shows up as a red run,
 never as stale code.
 
-CI sets the variable for its test and build jobs. `nupp fixpoint` sets it
-for each stage it runs after the stage-zero image. Verify mode costs a full
-compile on every hit, so local runs leave it off.
+Verify mode costs a full compile on every hit, which would undo the cache's
+saving wherever it ran. So pull requests, pushes, per-push fixpoint runs and
+local runs use the cache with verify mode off. A scheduled workflow runs
+twice a day on `core-dev`: it builds the compiler and runs the suites that
+load cached chunks with `NUPP_COMPILE_CACHE_VERIFY=1`, starting from the
+cache the previous run left, and goes red on any mismatch. A missed edge
+reaches `core-dev` at most half a day before that run names it.
 
 ### Layout and lifetime
 
@@ -223,9 +227,11 @@ comes last and only on measured evidence.
     - Chunk entries carry an HMAC-SHA-256 under a per-user key in the cache home. A test plants an entry without one and expects a compile.
     - `modulecachetest` passes. An edit to an unrelated file under `src/` still hits; an edit to an imported constant misses.
     - `NUPP_COMPILE_CACHE_VERIFY=1` compiles each hit fresh and fails on different bytes. A test plants a chunk with wrong bytes under a valid record and expects the failure.
-- [ ] `edge-cache-lifetime` Prune entries and turn verify mode on in CI and fixpoint
+- [ ] `edge-cache-lifetime` Prune entries
   - A persisting session removes entries of modules its index no longer has. A test removes a module and sees its entry go.
-  - CI's test and build jobs set `NUPP_COMPILE_CACHE_VERIFY=1`, and `nupp fixpoint` sets it for every stage after stage zero.
+- [ ] `edge-cache-verify-schedule` Run verify mode in a scheduled workflow
+  - A workflow on a twice-daily schedule (and on dispatch) checks out `core-dev`, restores the previous run's chunk cache, and runs the suites that load cached chunks with `NUPP_COMPILE_CACHE_VERIFY=1`. Any mismatch fails the run.
+  - No pull request, push or fixpoint job sets the variable. The CI change classifier and `.github/ci-coverage.json` account for the new workflow, and `cichangeclassifiertest` passes.
 - [ ] `edge-cache-emitcache` Move the VM emit cache onto the shared records
   - The VM emit cache reads records from `nupp.compiler.project.edges` instead of wrapping `check.check` and `env.loaded`. Its replay counts on the existing emit tests are unchanged.
 - [ ] `edge-cache-measure` Measure the chunk cache on the test suites
