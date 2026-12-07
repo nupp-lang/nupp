@@ -407,4 +407,177 @@ end
     os.execute("rm -rf '" .. dir .. "'")
 end
 
+-- A game stepped as the supervised core steps one, with tasks parked at
+-- checkpoints inside its scope. Every pause is captured with the scheduler
+-- and restored, here and in the next process, and each copy finishes with
+-- the uninterrupted result. A task parked inside a wrapped coroutine cannot
+-- be rebuilt, nor can a timer a sleeping task waits on travel, and each
+-- capture says so.
+function M.parkedTasksResumeFromCoreCheckpoints()
+    local dir = tempProject({
+        [
+            "nupp.lua"
+        ] = [[
+return {include = {"src"}, build = {default = "app", targets = {app = {
+    kind = "binary", stub = "nupp", entries = {"nupp.internal.taskcheckpoints"}, outDir = "build",
+}}}}
+]],
+        [
+            "src/nupp/internal/taskcheckpoints.nupp"
+        ] = [[
+module nupp.internal.taskcheckpoints
+local snapshot = require("nupp.vm.snapshot")
+
+local progress = {count = 0}
+
+local function game(): integer
+    local total: integer = 0
+    local answer: integer = 0
+    do
+        local scope = coroutine.scope()
+        const first = scope:spawn(function(): integer
+            for _ = 1, 4 do
+                total += 1
+                progress.count += 1
+                coroutine.checkpoint()
+            end
+
+            return 17
+        end)
+        const second = scope:spawn(5, function(step: integer): integer
+            for _ = 1, 4 do
+                total += step
+                progress.count += 1
+                coroutine.checkpoint()
+            end
+
+            return 31
+        end)
+        answer = first:await() + second:await()
+    end
+
+    return answer + total
+end
+
+local function wrapped(): integer
+    local answer: integer = 0
+    do
+        local scope = coroutine.scope()
+        const task = scope:spawn(function(): integer
+            local generator = coroutine.wrap(function(): integer
+                for _ = 1, 4 do
+                    progress.count += 1
+                    coroutine.checkpoint()
+                end
+
+                return 9
+            end)
+
+            return generator() as integer
+        end)
+        answer = task:await()
+    end
+
+    return answer
+end
+
+local function sleeper(): integer
+    local answer: integer = 0
+    do
+        local scope = coroutine.scope()
+        const task = scope:spawn(function(): integer
+            for _ = 1, 3 do
+                coroutine.sleep(1)
+            end
+
+            return 4
+        end)
+        answer = task:await()
+    end
+
+    return answer
+end
+
+local function refusals(body: function(): integer, expected: integer, reasons: {string}): integer
+    local thread = coroutine.create(body)
+    local refused: integer = 0
+    while true do
+        local status = snapshot.stepThread(thread, 50)
+        if status[1] == 1 then
+            assert(status[2] == expected)
+            break
+        end
+        local saved, problem = pcall(snapshot.saveThread, thread)
+        if not saved then
+            local known = false
+            for _, reason in ipairs(reasons) do
+                known = known or tostring(problem):find(reason, 1, true) ~= nil
+            end
+            assert(known, tostring(problem))
+            refused += 1
+        end
+    end
+
+    return refused
+end
+
+local function drive(thread: thread): integer
+    for _ = 1, 100000 do
+        local status = snapshot.stepThread(thread, 50)
+        if status[1] == 1 then
+            return status[2] as integer
+        end
+        assert(status[1] == 5, tostring(status[2]))
+    end
+    error("the game did not finish")
+end
+
+local input = io.open("tasks.bin", "rb")
+if input == nil then
+    assert(refusals(wrapped, 9, {
+        "a paused chain must use coroutine.resume",
+        "a coroutine frame waits on a call a checkpoint cannot resume",
+    }) > 0)
+    assert(refusals(sleeper, 4, {"a task or scope waits on a timer"}) > 0)
+    const expected = drive(coroutine.create(game))
+    progress.count = 0
+    local original = coroutine.create(game)
+    local captures: {string} = {}
+    local parked: string? = nil
+    while true do
+        local status = snapshot.stepThread(original, 50)
+        if status[1] == 1 then
+            assert(status[2] == expected)
+            break
+        end
+        captures[#captures + 1] = snapshot.saveThread(original)
+        if parked == nil and progress.count > 2 and progress.count < 6 then
+            parked = captures[#captures]
+        end
+    end
+    assert(#captures > 4 and parked ~= nil)
+    for _, bytes in ipairs(captures) do
+        assert(drive(snapshot.loadThread(bytes)) == expected)
+    end
+    local file = assert(io.open("tasks.bin", "wb"))
+    file:write(assert(parked))
+    file:close()
+
+    print("captured " .. tostring(expected))
+else
+    local bytes = input:read("*a") as string
+    input:close()
+    print("restored " .. tostring(drive(snapshot.loadThread(bytes))))
+end
+]],
+    })
+    local built, builtOk = run(dir, "'" .. NUPP .. "' build")
+    assert(builtOk, "the task checkpoint binary builds: " .. built)
+    local saved, savedOk = run(dir, EXECUTABLE)
+    assert(savedOk and saved == "captured 72\n", "every pause captures and restores here: " .. saved)
+    local restored, restoredOk = run(dir, EXECUTABLE)
+    assert(restoredOk and restored == "restored 72\n", "a parked capture resumes in the next process: " .. restored)
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
 return M

@@ -683,9 +683,13 @@ const SAVED_CLOSURE: uint64 = 3ULL
 const SAVED_RESULT_SLOT: uint64 = 4ULL
 const SAVED_RESULT_COUNT: uint64 = 5ULL
 const SAVED_VALUE_COUNT: uint64 = 6ULL
+-- How the frame's caller takes its results, below the value window.
+const SAVED_RESULT_KIND: uint64 = 0ULL
 const INSTRUCTION: uint64 = 16ULL
 
-local function yieldAt(code: uint64, resume: uint64, slot: uint64, count: uint64): boolean
+-- Whether a frame resumes at `resume` after the library call `call` whose
+-- results land in `slot`.
+local function libraryAt(code: uint64, resume: uint64, slot: uint64, count: uint64, call: uint64): boolean
     if resume == 0ULL or resume >= count then
         return false
     end
@@ -693,7 +697,19 @@ local function yieldAt(code: uint64, resume: uint64, slot: uint64, count: uint64
 
     return native.word(native.load8(prev, 0)) == opcodes.LIB_CALL
         and native.word(native.load8(prev, 1)) == slot
-        and native.word(native.load32(prev, 4)) == librarycalls.COROUTINE_YIELD
+        and native.word(native.load32(prev, 4)) == call
+end
+
+-- A frame a checkpoint rebuilds above its caller: an ordinary call's, or a
+-- pcall's, which the scheduler wraps each task body and drive in.
+local function resumableResult(kind: uint64): boolean
+    return kind == frames.CALLER_DESTINATION
+        or kind == frames.PROTECTED_DESTINATION
+        or kind == frames.PROTECTED_PACK_DESTINATION
+end
+
+local function yieldAt(code: uint64, resume: uint64, slot: uint64, count: uint64): boolean
+    return libraryAt(code, resume, slot, count, librarycalls.COROUTINE_YIELD)
 end
 
 local function valueAt(pack: uint64, key: uint64): uint64
@@ -728,10 +744,66 @@ local function putWord(h: heap.Heap*, pack: uint64, key: uint64, value: uint64):
     put(h, pack, key, values.TAG_INTEGER | value)
 end
 
--- The waiting thread retains the ordinary coroutine.resume library
--- instruction and its checked destination. Rebuild the destination from
--- admitted code instead of letting a graph choose a register.
-local function resumeSlot(parent: voidptr): uint64
+-- A frame's integer and float registers, as integers of their bits from
+-- `key` on: integers first, then floats. They hold no references.
+local function saveWords(h: heap.Heap*, image: uint64, key: uint64, frame: voidptr): nil
+    local integers = native.load64(frame, native.fieldOffset<frames.Frame>("integerCount"))
+    local count = integers + native.load64(frame, native.fieldOffset<frames.Frame>("floatCount"))
+    local slot: uint64 = 0ULL
+    while slot < count do
+        local bits: uint64 = 0ULL
+        if slot < integers then
+            bits = native.load64(
+                native.loadPointer(frame, native.fieldOffset<frames.Frame>("integers")),
+                native.index(slot * 8ULL)
+            )
+        else
+            bits = native.load64(
+                native.loadPointer(frame, native.fieldOffset<frames.Frame>("floats")),
+                native.index((slot - integers) * 8ULL)
+            )
+        end
+        local word = ints.make(h, bits)
+        local mark = collector.scopeOpen(h)
+        collector.scopePush(h, word)
+        put(h, image, key + slot, word)
+        collector.scopeClose(h, mark)
+        slot = slot + 1ULL
+    end
+end
+
+-- The registers saveWords wrote, back into `frame`.
+local function restoreWords(image: uint64, key: uint64, frame: voidptr): nil
+    local integers = native.load64(frame, native.fieldOffset<frames.Frame>("integerCount"))
+    local count = integers + native.load64(frame, native.fieldOffset<frames.Frame>("floatCount"))
+    local slot: uint64 = 0ULL
+    while slot < count do
+        local word = valueAt(image, key + slot)
+        if not ints.isInteger(word) then
+            error("snapshot: invalid coroutine register")
+        end
+        if slot < integers then
+            native.store64(
+                native.loadPointer(frame, native.fieldOffset<frames.Frame>("integers")),
+                native.index(slot * 8ULL),
+                ints.bitsOf(word)
+            )
+        else
+            native.store64(
+                native.loadPointer(frame, native.fieldOffset<frames.Frame>("floats")),
+                native.index((slot - integers) * 8ULL),
+                ints.bitsOf(word)
+            )
+        end
+        slot = slot + 1ULL
+    end
+end
+
+-- The waiting thread retains the library instruction that resumed the child,
+-- coroutine.resume or a scheduler's TASKS run, and its checked destination.
+-- Rebuild the destination from admitted code instead of letting a graph choose
+-- a register.
+local function resumeSlot(parent: voidptr, call: uint64): uint64
     local state = native.offset(parent, native.fieldOffset<Thread>("state"))
     local frame = native.loadPointer(state, native.fieldOffset<frames.State>("active"))
     if native.address(frame) == 0ULL then
@@ -745,13 +817,37 @@ local function resumeSlot(parent: voidptr): uint64
     local previous = native.pointer(code + (pc - 1ULL) * INSTRUCTION)
     local slot = native.word(native.load8(previous, 1))
     if native.word(native.load8(previous, 0)) ~= opcodes.LIB_CALL
-        or native.word(native.load32(previous, 4)) ~= librarycalls.COROUTINE_RESUME
+        or native.word(native.load32(previous, 4)) ~= call
         or slot >= native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
     then
+        if call == librarycalls.TASKS then
+            error("snapshot: a running task must be driven by its scheduler")
+        end
         error("snapshot: a paused chain must use coroutine.resume")
     end
 
     return slot
+end
+
+-- The root of a stopped chain: a driver a quantum paused, or a task parked
+-- on its scheduler. Either records the innermost thread it runs again.
+local function chainRoot(stopped: uint64, flags: uint64): boolean
+    return stopped == QUANTUM_PAUSED or (stopped == PARKED and flags & FLAG_TASK ~= 0ULL)
+end
+
+-- A thread its root's chain resumed, waiting on its resumer.
+local function chainChild(stopped: uint64, flags: uint64): boolean
+    return stopped == QUANTUM_CHILD or (stopped == PARKED and flags & FLAG_TASK == 0ULL)
+end
+
+-- What a stopped child's resumer resumed it with: a task's scheduler runs it,
+-- any other thread is resumed with coroutine.resume.
+local function childCall(flags: uint64): uint64
+    return native.chooseWord(flags & FLAG_TASK ~= 0ULL, librarycalls.TASKS, librarycalls.COROUTINE_RESUME)
+end
+
+local function childMode(flags: uint64): uint64
+    return native.chooseWord(flags & FLAG_TASK ~= 0ULL, MODE_DRIVE, MODE_PACK)
 end
 
 local function checkpointParent(thread: uint64): uint64
@@ -761,11 +857,12 @@ local function checkpointParent(thread: uint64): uint64
     end
     local body = native.pointer(at)
     local checkpointStatus = native.load64(body, native.fieldOffset<Thread>("status"))
-    if checkpointStatus == QUANTUM_PAUSED then
+    local flags = native.load64(body, native.fieldOffset<Thread>("flags"))
+    if chainRoot(checkpointStatus, flags) then
         return values.NIL
     end
     local parent = native.load64(body, native.fieldOffset<Thread>("resumer"))
-    if checkpointStatus ~= QUANTUM_CHILD or bodyof(parent) == 0ULL then
+    if not chainChild(checkpointStatus, flags) or bodyof(parent) == 0ULL then
         error("snapshot: invalid paused coroutine resumer")
     end
 
@@ -806,11 +903,17 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
         return values.NIL
     end
     local flags = native.load64(t, native.fieldOffset<Thread>("flags"))
-    local child = savedStatus == QUANTUM_CHILD
-    local paused = savedStatus == QUANTUM_PAUSED or child
+    local task = flags & FLAG_TASK ~= 0ULL
+    local root = chainRoot(savedStatus, flags)
+    local child = chainChild(savedStatus, flags)
+    local paused = root or child
     local resumer = native.load64(t, native.fieldOffset<Thread>("resumer"))
+    if task and (savedStatus == RUNNING or savedStatus == NORMAL) then
+        -- A whole-game capture stops every task first: at a park, a yield
+        -- or the quantum that paused its driver.
+        error("snapshot: a running task cannot be captured outside a safe point")
+    end
     if (savedStatus ~= FRESH and savedStatus ~= SUSPENDED and savedStatus ~= DEAD and not paused)
-        or flags & FLAG_TASK ~= 0ULL
         or child ~= (resumer ~= values.NIL)
         or (child and bodyof(resumer) == 0ULL)
     then
@@ -818,14 +921,17 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
     end
     if child
         and (
-            native.load64(t, native.fieldOffset<Thread>("mode")) ~= MODE_PACK
+            native.load64(t, native.fieldOffset<Thread>("mode")) ~= childMode(flags)
             or native.load64(t, native.fieldOffset<Thread>("resumerlibrary")) ~= 0ULL
             or native.load64(
                 t,
                 native.fieldOffset<Thread>("resumerslot")
-            ) ~= resumeSlot(native.pointer(bodyof(resumer)))
+            ) ~= resumeSlot(native.pointer(bodyof(resumer)), childCall(flags))
         )
     then
+        if task then
+            error("snapshot: a running task must be driven by its scheduler")
+        end
         error("snapshot: a paused chain must use coroutine.resume")
     end
     local state = native.offset(t, native.fieldOffset<Thread>("state"))
@@ -834,7 +940,7 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
     local activeFrame = native.load64(state, native.fieldOffset<frames.State>("active"))
     local inner = native.load64(t, native.fieldOffset<Thread>("inner"))
     if paused then
-        if activeFrame == 0ULL or (not child and checkpointRoot(inner) ~= value) then
+        if activeFrame == 0ULL or (root and checkpointRoot(inner) ~= value) then
             error("snapshot: the checkpoint needs a paused coroutine stack")
         end
     elseif savedStatus == SUSPENDED then
@@ -862,15 +968,16 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
         local frame = native.pointer(at)
         local result = native.load64(frame, native.fieldOffset<frames.Frame>("resultKind"))
         if (remaining == 1ULL and result ~= frames.THREAD_DESTINATION)
-            or (remaining ~= 1ULL and result ~= frames.CALLER_DESTINATION)
-            or native.load64(frame, native.fieldOffset<frames.Frame>("integerCount")) ~= 0ULL
-            or native.load64(frame, native.fieldOffset<frames.Frame>("floatCount")) ~= 0ULL
-            or native.load64(frame, native.fieldOffset<frames.Frame>("vectorCount")) ~= 0ULL
+            or (remaining ~= 1ULL and not resumableResult(result))
+        then
+            error("snapshot: a coroutine frame waits on a call a checkpoint cannot resume")
+        end
+        if native.load64(frame, native.fieldOffset<frames.Frame>("vectorCount")) ~= 0ULL
             or native.load64(frame, native.fieldOffset<frames.Frame>("objectBytes")) ~= 0ULL
             or native.load64(frame, native.fieldOffset<frames.Frame>("spillBytes")) ~= 0ULL
             or native.load64(frame, native.fieldOffset<frames.Frame>("cleanupCursor")) ~= 0ULL
         then
-            error("snapshot: unsupported coroutine frame checkpoint")
+            error("snapshot: a coroutine frame holds vector, object or spill storage")
         end
         at = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
         remaining = remaining - 1ULL
@@ -887,9 +994,10 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
         put(h, pack, SAVED_DATA, native.load64(t, native.fieldOffset<Thread>("data")))
         putWord(h, pack, SAVED_FLAGS, flags)
         putWord(h, pack, SAVED_STATUS, savedStatus)
-        putWord(h, pack, SAVED_YIELD, native.chooseWord(paused, 0ULL, yielding))
+        -- A park answers its driver's value in the slot it waits on.
+        putWord(h, pack, SAVED_YIELD, native.chooseWord(paused and savedStatus ~= PARKED, 0ULL, yielding))
         putWord(h, pack, SAVED_DEPTH, depth)
-        if savedStatus == QUANTUM_PAUSED then
+        if root then
             put(h, pack, SAVED_INNER, inner)
         elseif child then
             put(h, pack, SAVED_RESUMER, resumer)
@@ -907,6 +1015,7 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
             put(h, image, SAVED_CLOSURE, native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot")))
             putWord(h, image, SAVED_RESULT_SLOT, native.load64(frame, native.fieldOffset<frames.Frame>("resultSlot")))
             putWord(h, image, SAVED_RESULT_COUNT, native.load64(frame, native.fieldOffset<frames.Frame>("resultCount")))
+            putWord(h, image, SAVED_RESULT_KIND, native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")))
             local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
             local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
             putWord(h, image, SAVED_VALUE_COUNT, count)
@@ -915,6 +1024,7 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
                 put(h, image, SAVED_VALUE_COUNT + 1ULL + slot, native.load64(window, native.index(slot * 8ULL)))
                 slot = slot + 1ULL
             end
+            saveWords(h, image, SAVED_VALUE_COUNT + 1ULL + count, frame)
             activeFrame = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
             index = index - 1ULL
         end
@@ -933,9 +1043,7 @@ local function checkpointInfo(c: voidptr, id: uint64): uint64
         native.loadPointer(c, native.fieldOffset<catalog.Catalog>("infos")),
         native.index(id * native.sizeOf<frames.FunctionInfo>())
     )
-    if native.load64(info, native.fieldOffset<frames.FunctionInfo>("integerCount")) ~= 0ULL
-        or native.load64(info, native.fieldOffset<frames.FunctionInfo>("floatCount")) ~= 0ULL
-        or native.load64(info, native.fieldOffset<frames.FunctionInfo>("vectorCount")) ~= 0ULL
+    if native.load64(info, native.fieldOffset<frames.FunctionInfo>("vectorCount")) ~= 0ULL
         or native.load64(info, native.fieldOffset<frames.FunctionInfo>("objectBytes")) ~= 0ULL
         or native.load64(info, native.fieldOffset<frames.FunctionInfo>("spillBytes")) ~= 0ULL
     then
@@ -949,7 +1057,10 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
     local parent = native.pointer(0ULL)
     local parentResume: uint64 = 0ULL
     local checkpointStatus = wordAt(pack, SAVED_STATUS)
+    -- A quantum stops a frame before any instruction, its first included; a
+    -- park stops it after the call that parked.
     local paused = checkpointStatus == QUANTUM_PAUSED or checkpointStatus == QUANTUM_CHILD
+    local parked = checkpointStatus == PARKED
     local index: uint64 = 1ULL
     while index <= depth do
         local image = tableAt(pack, SAVED_RESUMER + index)
@@ -971,9 +1082,40 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
         then
             error("snapshot: invalid coroutine frame identity or window")
         end
+        local registers = native.load64(
+            info,
+            native.fieldOffset<frames.FunctionInfo>("integerCount")
+        ) + native.load64(info, native.fieldOffset<frames.FunctionInfo>("floatCount"))
+        local first = SAVED_VALUE_COUNT + 1ULL + wordAt(image, SAVED_VALUE_COUNT)
+        local register: uint64 = 0ULL
+        while register < registers do
+            if not ints.isInteger(valueAt(image, first + register)) then
+                error("snapshot: invalid coroutine register")
+            end
+            register = register + 1ULL
+        end
+        local kind = wordAt(image, SAVED_RESULT_KIND)
         if index == 1ULL then
-            if slot ~= 0ULL or wanted ~= 1ULL then
+            if slot ~= 0ULL or wanted ~= 1ULL or kind ~= frames.THREAD_DESTINATION then
                 error("snapshot: invalid coroutine root result")
+            end
+        elseif kind ~= frames.CALLER_DESTINATION then
+            -- A pcall: the parent waits after its PCall, whose admitted
+            -- instruction names the base; the results land past its status.
+            local site = native.pointer(
+                native.load64(
+                    parent,
+                    native.fieldOffset<frames.FunctionInfo>("code")
+                ) + (parentResume - 1ULL) * INSTRUCTION
+            )
+            local requested = native.word(native.load8(site, 4))
+            if not resumableResult(kind)
+                or native.word(native.load8(site, 0)) ~= opcodes.P_CALL
+                or native.word(native.load8(site, 2)) + 1ULL ~= slot
+                or (kind == frames.PROTECTED_PACK_DESTINATION) ~= (requested == 0ULL)
+                or wanted ~= native.chooseWord(requested == 0ULL, 1ULL, requested)
+            then
+                error("snapshot: coroutine return destination changed")
             end
         else
             local owner = native.loadPointer(parent, native.fieldOffset<frames.FunctionInfo>("bodyOwner"))
@@ -993,6 +1135,7 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
         end
         if index == depth
             and not paused
+            and not parked
             and not yieldAt(native.load64(info, native.fieldOffset<frames.FunctionInfo>("code")), pc, yielding, n)
         then
             error("snapshot: coroutine checkpoint does not resume from a yield")
@@ -1039,9 +1182,13 @@ local function restoreStack(ctx: voidptr, c: voidptr, pack: uint64, thread: uint
             native.store64(window, native.index(slot * 8ULL), valueAt(image, SAVED_VALUE_COUNT + 1ULL + slot))
             slot = slot + 1ULL
         end
+        restoreWords(image, SAVED_VALUE_COUNT + 1ULL + count, child)
+        local kind = wordAt(image, SAVED_RESULT_KIND)
         if index > 1ULL
             and (
                 frames.wantResults(state, child, wordAt(image, SAVED_RESULT_COUNT)) ~= 1ULL
+                or (kind == frames.PROTECTED_DESTINATION and frames.protect(state, child) ~= 1ULL)
+                or (kind == frames.PROTECTED_PACK_DESTINATION and frames.protectpack(state, child) ~= 1ULL)
                 or frames.publish(state, parent, child, parentResume) ~= 1ULL
             )
         then
@@ -1083,21 +1230,22 @@ export function restoreCheckpoint(ctx: voidptr, restored: uint64, value: uint64)
     local depth = wordAt(pack, SAVED_DEPTH)
     local state = native.loadPointer(ctx, context.STATE)
     local c = native.loadPointer(ctx, context.CATALOG)
-    local child = savedStatus == QUANTUM_CHILD
-    local paused = savedStatus == QUANTUM_PAUSED or child
+    local root = chainRoot(savedStatus, flags)
+    local child = chainChild(savedStatus, flags)
+    local paused = root or child
     local inner = valueAt(pack, SAVED_INNER)
     local resumer = valueAt(pack, SAVED_RESUMER)
     if target(body) == 0ULL
-        or flags & ~FLAG_BOUND ~= 0ULL
+        or flags & ~(FLAG_BOUND | FLAG_TASK) ~= 0ULL
         or (savedStatus ~= FRESH and savedStatus ~= SUSPENDED and savedStatus ~= DEAD and not paused)
         or (depth > 0ULL) ~= (savedStatus == SUSPENDED or paused)
-        or (paused and yielding ~= 0ULL)
-        or (savedStatus == QUANTUM_PAUSED and bodyof(inner) == 0ULL)
+        or (paused and savedStatus ~= PARKED and yielding ~= 0ULL)
+        or (root and bodyof(inner) == 0ULL)
         or (child and bodyof(resumer) == 0ULL)
-        or (savedStatus ~= QUANTUM_PAUSED and inner ~= values.NIL)
+        or (not root and inner ~= values.NIL)
         or (not child and resumer ~= values.NIL)
         or depth > native.load64(state, native.fieldOffset<frames.State>("limit"))
-        or (flags ~= 0ULL and (savedStatus ~= FRESH or guestvalues.objkind(transfer) ~= heap.KIND_TABLE))
+        or (flags & FLAG_BOUND ~= 0ULL and (savedStatus ~= FRESH or guestvalues.objkind(transfer) ~= heap.KIND_TABLE))
     then
         error("snapshot: invalid coroutine checkpoint state")
     end
@@ -1114,7 +1262,7 @@ export function restoreCheckpoint(ctx: voidptr, restored: uint64, value: uint64)
         native.store64(t, native.fieldOffset<Thread>("status"), savedStatus)
         native.store64(t, native.fieldOffset<Thread>("flags"), flags)
         native.store64(t, native.fieldOffset<Thread>("yieldslot"), yielding)
-        if savedStatus == QUANTUM_PAUSED then
+        if root then
             native.store64(t, native.fieldOffset<Thread>("inner"), inner)
         elseif child then
             native.store64(t, native.fieldOffset<Thread>("resumer"), resumer)
@@ -1137,7 +1285,8 @@ export function activateCheckpoint(value: uint64): uint64
     end
     local t = native.pointer(body)
     local checkpointStatus = native.load64(t, native.fieldOffset<Thread>("status"))
-    if checkpointStatus ~= QUANTUM_PAUSED and checkpointStatus ~= QUANTUM_CHILD then
+    local flags = native.load64(t, native.fieldOffset<Thread>("flags"))
+    if not chainRoot(checkpointStatus, flags) and not chainChild(checkpointStatus, flags) then
         return values.NIL
     end
     local root = checkpointRoot(value)
@@ -1145,7 +1294,25 @@ export function activateCheckpoint(value: uint64): uint64
     if checkpointRoot(inner) ~= root then
         error("snapshot: the paused chain has a different root")
     end
-    if checkpointStatus == QUANTUM_CHILD then
+    if checkpointStatus == PARKED and value == root then
+        -- The innermost thread waits on the scheduler's park, whose answer
+        -- lands in the slot it records.
+        local innerBody = native.pointer(bodyof(inner))
+        local state = native.offset(innerBody, native.fieldOffset<Thread>("state"))
+        local frame = native.pointer(native.load64(state, native.fieldOffset<frames.State>("active")))
+        if native.address(frame) == 0ULL
+            or not libraryAt(
+                native.load64(frame, native.fieldOffset<frames.Frame>("code")),
+                native.load64(frame, native.fieldOffset<frames.Frame>("resumePC")),
+                native.load64(innerBody, native.fieldOffset<Thread>("yieldslot")),
+                native.load64(frame, native.fieldOffset<frames.Frame>("instructionCount")),
+                librarycalls.TASKS
+            )
+        then
+            error("snapshot: a parked task does not resume from its scheduler's park")
+        end
+    end
+    if chainChild(checkpointStatus, flags) then
         local at = inner
         while at ~= value and at ~= root do
             at = checkpointParent(at)
@@ -1156,10 +1323,10 @@ export function activateCheckpoint(value: uint64): uint64
         local parent = native.pointer(bodyof(checkpointParent(value)))
         local state = native.offset(parent, native.fieldOffset<Thread>("state"))
         local frame = native.load64(state, native.fieldOffset<frames.State>("active"))
-        native.store64(t, native.fieldOffset<Thread>("mode"), MODE_PACK)
+        native.store64(t, native.fieldOffset<Thread>("mode"), childMode(flags))
         native.store64(t, native.fieldOffset<Thread>("resumerstate"), native.address(state))
         native.store64(t, native.fieldOffset<Thread>("resumerframe"), frame)
-        native.store64(t, native.fieldOffset<Thread>("resumerslot"), resumeSlot(parent))
+        native.store64(t, native.fieldOffset<Thread>("resumerslot"), resumeSlot(parent, childCall(flags)))
         native.store64(t, native.fieldOffset<Thread>("resumerwanted"), 1ULL)
     end
 
