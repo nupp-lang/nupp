@@ -321,7 +321,9 @@ local ENTRIES: {any} = {
         .. "name or dotted field path: each name it fills reads one field of that "
         .. "path, and confining it to a path is what lets those reads be unordered "
         .. "and the path be evaluated once. Bind a call or a computed index to a "
-        .. "local and pluck from the local.",
+        .. "local and pluck from the local.\n\n"
+        .. "In a call to `table.contains`, the element must fit the element type "
+        .. "of the `Set<T>` being searched.",
         wrong = "local record Vec3\n    x: number\n    y: number\n    z: number\nend\n\n"
         .. "local function draw(x: number, y: number): nil\n    print(x, y)\nend\n\n"
         .. "local function make(): Vec3\n    return Vec3(x = 1, y = 2, z = 3)\nend\n\n"
@@ -516,7 +518,10 @@ local ENTRIES: {any} = {
         .. "static and instance members, unknown metamethods, and incompatible "
         .. "interface overrides cannot describe one coherent contract. A method "
         .. "overriding a child interface's inherited slot must say @override; a "
-        .. "concrete implementor needs it when replacing inherited default behavior.",
+        .. "concrete implementor needs it when replacing inherited default behavior.\n\n"
+        .. "A record that implements `Set<T>` takes a `T` in `__contains`. "
+        .. "Its `__pairs` iterator returns a `T` with the literal `true`, or "
+        .. "`nil` when iteration ends.",
         wrong = "local record Pair\n    first: string\n    first: integer\nend\n\n" .. "return Pair\n",
         right = "local record Pair\n    first: string\n    second: integer\nend\n\n" .. "return Pair\n",
         related = {"NUPP2004", "NUPP2123"},
@@ -1760,9 +1765,13 @@ ENTRIES[
 ] = {
     code = "NUPP2003",
     summary = "An operator's operand types cannot support what it does",
-    rule = "Arithmetic, comparison, concatenation, and length each accept a fixed set of operand shapes or a metamethod contract that stands in for one. An operand outside what the operator accepts is reported rather than run to see what happens.",
-    wrong = "local count = \"two\" * 2\nreturn count\n",
-    right = "local count = 2 * 2\nreturn count\n",
+    rule = "Each operator accepts specific operand types or an applicable "
+    .. "metamethod contract. A set operator requires two sets with the same "
+    .. "element type.",
+    wrong = "local left = table.createset(\"red\")\nlocal right = table.createset(1)\n"
+    .. "local result: table.Set<string> = left | right\nreturn result\n",
+    right = "local left = table.createset(\"red\")\nlocal right = table.createset(\"blue\")\n"
+    .. "local result: table.Set<string> = left | right\nreturn result\n",
     related = {"NUPP2005", "NUPP2006"},
     docs = "docs/reference/diagnostics.md#nupp2003",
 }
@@ -1772,9 +1781,12 @@ ENTRIES[
 ] = {
     code = "NUPP2005",
     summary = "A call's callee has no callable type or `__call` contract",
-    rule = "A call needs a function type, an intersection with at least one function member, or a receiver whose type contracts for `__call`. `any` is exempt, since it opts the value out of checking; anything else that is called is reported once, and its argument expressions are still checked so one mistake does not hide another.",
-    wrong = "local count: integer = 5\nreturn count()\n",
-    right = "local function callable(): integer\n    return 5\nend\nreturn callable()\n",
+    rule = "A call needs a function type, an intersection with a function member, "
+    .. "or a type with a `__call` contract. A callee of type `any` skips the "
+    .. "check. Field access on a counted set returns membership, so use "
+    .. "indexed writes or functions in `table` to update it.",
+    wrong = "local members = table.createset(\"add\")\nmembers:add(\"blue\")\nreturn members\n",
+    right = "local members = table.createset(\"add\")\nmembers.blue = true\nreturn members\n",
     related = {"NUPP2003", "NUPP2006"},
     docs = "docs/reference/diagnostics.md#nupp2005",
 }
