@@ -53,6 +53,16 @@
         }
       ]
     },
+    "mini-linux": {
+      "platforms": ["linux"],
+      "selectedBy": "always",
+      "steps": []
+    },
+    "mini-macos": {
+      "platforms": ["macos"],
+      "selectedBy": "always",
+      "steps": []
+    },
     "build-linux": {
       "platforms": ["linux"],
       "selectedBy": "fast-checks, linux-integration, docs-site, fixpoint",

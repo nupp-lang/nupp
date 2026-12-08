@@ -155,6 +155,8 @@ jobs:
       build-macos: ${{ steps.matrix.outputs.build-macos }}
       build-windows: ${{ steps.matrix.outputs.build-windows }}
       selection: ${{ steps.classify.outputs.selection }}
+      mini-linux: ${{ steps.mini-route.outputs.linux }}
+      mini-macos: ${{ steps.mini-route.outputs.macos }}
     steps:
 
       - name: Check out the repository
@@ -427,6 +429,25 @@ jobs:
             || steps.classify.outputs.fixpoint == 'true' }}
         run: luajit .github/scripts/compose-integration-matrix.lua
 
+      - name: Keep exact hosted compiler cache hits on the fast path
+        id: mini-route
+        if: >-
+          github.event_name == 'pull_request' && github.event.pull_request.user.id == 190930 &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          vars.NUPP_MINI_COMPILER == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          USE_MINI: ${{ contains(github.event.pull_request.labels.*.name, 'ci:mini') }}
+          LINUX: ${{ steps.matrix.outputs.build-linux }}
+          MACOS: ${{ steps.matrix.outputs.build-macos }}
+          PINS: ${{ hashFiles('scripts/toolchain.pins') }}
+          # Match the compiler inputs in .github/actions/prepare.
+          INPUTS: >-
+            ${{ hashFiles('src/**', 'templates/**', 'native/**', 'runtime/**', 'scripts/**', 'bin/**',
+            'nupp.lua', 'notices/**', 'tests/run.lua') }}
+        run: bash .github/scripts/route-mini-compiler.sh
+
       - name: Restore merged suite history
         id: timing-history
         if: steps.matrix.outputs.linux-legs != '[]' || steps.matrix.outputs.windows-legs != '[]' || steps.matrix.outputs.macos-legs != '[]'
@@ -471,10 +492,40 @@ jobs:
   # than a new runner and a new runtime at once. Linux x64 users stay on the
   # last release before the flip until an x86 encoder exists. The classifier
   # and `required-ci`, which run no compiler, stay where they were.
+  mini-linux:
+    name: mini/ci (linux)
+    needs: classify
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.user.id == 190930 &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.classify.outputs.mini-linux == 'true'
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/request-mini-compiler.yml
+    with:
+      platform: linux
+
+  mini-macos:
+    name: mini/ci (macos)
+    needs: classify
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.user.id == 190930 &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.classify.outputs.mini-macos == 'true' && (needs.classify.outputs.macos-integration == 'true' || contains(needs.classify.outputs.selection, '"bootstrap"') || contains(needs.classify.outputs.selection, '"packaging"'))
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/request-mini-compiler.yml
+    with:
+      platform: macos
+
   build-linux:
     name: Build the compiler / Linux arm64
-    needs: classify
-    if: needs.classify.outputs.build-linux == 'true'
+    needs: [classify, mini-linux]
+    if: >-
+      !cancelled() && needs.classify.result == 'success' && needs.classify.outputs.build-linux == 'true'
+      && needs.mini-linux.outputs.ready != 'true'
     runs-on: ubuntu-24.04-arm
     # A cold start lowers the compiler twice from the pinned stage zero.
     # An empty native-core cache builds the compiler twice from the seed.
@@ -501,8 +552,8 @@ jobs:
 
   build-macos:
     name: Build the compiler / macOS arm64
-    needs: classify
-    if: needs.classify.outputs.build-macos == 'true'
+    needs: [classify, mini-macos]
+    if: "!cancelled() && needs.classify.result == 'success' && needs.classify.outputs.build-macos == 'true'"
     runs-on: macos-15
     env:
       NUPP_CI_MACOS_PACKAGE_SMOKE: >-
@@ -515,10 +566,18 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v5
 
+      - name: Restore the macOS compiler supplied by the mini
+        if: needs.mini-macos.outputs.ready == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: mini-compiler-macos
+          path: ${{ runner.temp }}/nupp-compiler-handoff
+
       - name: Build the compiler
         if: needs.classify.outputs.macos-integration == 'true' || env.NUPP_CI_MACOS_PACKAGE_SMOKE == 'true'
         uses: ./.github/actions/prepare
         env:
+          NUPP_CI_HANDOFF_NAME: ${{ needs.mini-macos.outputs.ready == 'true' && 'mini-compiler-macos' || '' }}
           NUPP_CORE_SECOND_STAGE: ${{ needs.classify.outputs.macos-smoke == 'true' && '0' || env.NUPP_CORE_SECOND_STAGE }}
         with:
           save: "true"
@@ -610,8 +669,12 @@ jobs:
   # now, beside this job rather than behind it.
   fast-checks:
     name: Fast checks
-    needs: [classify, build-linux]
-    if: needs.classify.outputs.fast-checks == 'true'
+    needs: [classify, mini-linux, build-linux]
+    env:
+      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
+    if: >-
+      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
+      && needs.classify.outputs.fast-checks == 'true'
     runs-on: ubuntu-24.04-arm
     # Formatting the tree takes twenty minutes when a formatter or parser change
     # has emptied the format cache, and the check four.
@@ -672,8 +735,12 @@ jobs:
   # one list of steps.
   integration-linux:
     name: ${{ matrix.name }}
-    needs: [classify, build-linux]
-    if: needs.classify.outputs.linux-integration == 'true'
+    needs: [classify, mini-linux, build-linux]
+    env:
+      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
+    if: >-
+      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
+      && needs.classify.outputs.linux-integration == 'true'
     runs-on: ubuntu-24.04-arm
     # A timeout is here to end a hang, so it has to sit above the work rather
     # than across it. A killed job also skips its post steps.
@@ -1144,8 +1211,12 @@ jobs:
   # says the compiler reproduces itself was the one most often not reached.
   fixpoint:
     name: Self-hosting fixpoint
-    needs: [classify, build-linux]
-    if: needs.classify.outputs.fixpoint == 'true'
+    needs: [classify, mini-linux, build-linux]
+    env:
+      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
+    if: >-
+      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
+      && needs.classify.outputs.fixpoint == 'true'
     runs-on: ubuntu-24.04-arm
     # The core can need three full source builds even with the CLI restored.
     timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 26 || 330 }}
@@ -1231,8 +1302,12 @@ jobs:
   # provisions no platform matrix, no native toolchain and no GPU adapter.
   docs-site:
     name: Documentation and site
-    needs: [classify, build-linux]
-    if: needs.classify.outputs.docs-site == 'true'
+    needs: [classify, mini-linux, build-linux]
+    env:
+      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
+    if: >-
+      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
+      && needs.classify.outputs.docs-site == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 25 || 60 }}
     steps:
@@ -1260,8 +1335,12 @@ jobs:
 
   gpu-conformance:
     name: GPU conformance / CI Lavapipe Vulkan
-    needs: [classify, build-linux]
-    if: needs.classify.outputs.gpu-linux == 'true'
+    needs: [classify, mini-linux, build-linux]
+    env:
+      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
+    if: >-
+      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
+      && needs.classify.outputs.gpu-linux == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 25 || 30 }}
     steps:
@@ -1351,8 +1430,12 @@ jobs:
 
   proofs:
     name: C proofs
-    needs: [classify, build-linux]
-    if: needs.classify.outputs.proofs == 'true'
+    needs: [classify, mini-linux, build-linux]
+    env:
+      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
+    if: >-
+      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
+      && needs.classify.outputs.proofs == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
@@ -1427,6 +1510,7 @@ jobs:
       && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     needs:
       - classify
+      - mini-linux
       - build-linux
       - build-macos
       - build-windows
