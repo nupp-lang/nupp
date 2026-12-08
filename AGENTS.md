@@ -321,7 +321,7 @@ from the sections above.
 
 - Read the skills from a checkout of
   [mtdowling/avoozl](https://github.com/mtdowling/avoozl), under `skill/`,
-  pinned to tag `v0.4.3` (commit `6cf3c00de`). Don't copy them into
+  pinned to tag `v0.4.4` (commit `87291bae1`). Don't copy them into
   `.agents/skills/`.
 - Task PRs land squashed through the merge queue: queue each with
   `gh pr merge N --repo nupp-lang/nupp --auto`. To take a moved `core-dev`,
