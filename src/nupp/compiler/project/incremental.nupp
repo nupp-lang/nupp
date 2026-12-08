@@ -201,6 +201,17 @@ export record Inc
     --- recorded it: absent and present-but-empty are different results.
     externalInputFingerprint: function(path: string): string
 
+    --- Checks `parsed`, text standing in for the file at `path`, through the query
+    --- graph as a module of the project: what the check found, and the queries it
+    --- read. `overrides` may name the module, strictness and lints. Nothing is
+    --- memoized; the file's own check is untouched.
+    checkParsed: function(path: string, parsed: any, overrides: any): (CheckResult, {any})
+
+    --- What dependency `name`/`key` (one of the queries a check reads) answers now,
+    --- as a digest under `digest`, or nil for a module's interface or exports and
+    --- for a query this cannot fingerprint.
+    dependencyFingerprint: function(name: string, key: any, digest: function(string): string): string?
+
     --- Writes back what this run worked out that the next one can reuse.
     ---
     --- Nothing depends on it being called: skipping it costs the next command the work
@@ -747,15 +758,11 @@ export function new(rootDir: string, opts: table?): Inc
         return plan, (q.stats.materializeDerives or 0) == executions
     end
 
-    local checkModule = function(self: any, path: any): CheckResult
-        checkpoint()
-        local result = self:get("parse", path)
-        if not result then
-            return {diags = {}, moduleType = nil, missing = true}
-        end
-        if #result.errors > 0 then
-            return {diags = result.errors, moduleType = nil, syntax = true, result = result}
-        end
+    -- Checks parse `result` of the module at `path` through the query graph, so every
+    -- read it makes is a dependency of the computation running it. `overrides`
+    -- replaces the module name, strictness and lints a file of its own is checked
+    -- with, for a caller checking text that is not the file's (`checkParsed`).
+    local function checkParsedModule(self: any, path: any, result: any, overrides: any): CheckResult
         local seeded = {types = {}, typeDefs = {}, values = {}, valueDefs = {}, comptimeFunctions = {}}
         for _, entry in ipairs(self:get("projectPathEntries", path) or {}) do
             if entry.visibility == "module" and entry.type then
@@ -860,9 +867,13 @@ export function new(rootDir: string, opts: table?): Inc
         if envMod.isDependencyTypePath(env, path) or envMod.isRuntimeSourcePath(env, path) then
             fileStrict = false
         end
+        if overrides and overrides.strict ~= nil then
+            fileStrict = overrides.strict
+        end
         local checked, diags, moduleType, exports = pcall(check.check, result, path, qenv, {
-            moduleName = checkedModuleName(path),
+            moduleName = overrides and overrides.moduleName or checkedModuleName(path),
             strict = fileStrict,
+            lints = overrides and overrides.lints or nil,
             functionInspection = functionInspection,
             generatedSource = self:get("generatedSource", path),
             initialExports = seeded,
@@ -895,6 +906,19 @@ export function new(rootDir: string, opts: table?): Inc
         end
 
         return {diags = diags, moduleType = moduleType, exports = exports, result = result, partial = frame.partial,}
+    end
+
+    local checkModule = function(self: any, path: any): CheckResult
+        checkpoint()
+        local result = self:get("parse", path)
+        if not result then
+            return {diags = {}, moduleType = nil, missing = true}
+        end
+        if #result.errors > 0 then
+            return {diags = result.errors, moduleType = nil, syntax = true, result = result}
+        end
+
+        return checkParsedModule(self, path, result, nil)
     end
 
     -- The announcement wraps the definition rather than living inside it, so every way
@@ -1635,6 +1659,63 @@ export function new(rootDir: string, opts: table?): Inc
         return inputs
     end
 
+    local function apiCheckParsed(path: string, parsed: any, overrides: any): (CheckResult, {any})
+        local deps, result = q:observe(function(): any
+            return checkParsedModule(q, path, parsed, overrides)
+        end)
+
+        return result, deps
+    end
+
+    -- Where a definition is, which a nominal's identity is keyed by.
+    local function definitionSite(definition: any): any
+        if type(definition) ~= "table" then
+            return definition
+        end
+        local token = definition.token or {}
+
+        return {definition.filename, definition.name, definition.kind, token.line, token.col, token.offset}
+    end
+
+    local function apiDependencyFingerprint(name: string, key: any, digest: function(string): string): string?
+        if PROJECT_QUERY[name] then
+            return projectFingerprint(name, key)
+        elseif name == "externalFile" then
+            return externalFingerprint(key)
+        elseif name == "fileText" or name == "parse" then
+            local text = q:get("fileText", key)
+
+            return text and "file:" .. digest(text) or "absent"
+        elseif name == "generatedSource" then
+            return tostring(q:get(name, key))
+        elseif name == "bundledModule" then
+            -- What a carried declaration says is the compiler's, which a cache
+            -- that records this stamps itself with; only whether it answers is not.
+            return q:get(name, key) and "bundled" or "absent"
+        elseif name == "projectModuleDeclaration" then
+            local value = q:get(name, key)
+
+            return digest(
+                stable({
+                    value.declared,
+                    value.internal,
+                    value.internalTree,
+                    definitionSite(value.definition)
+                })
+            )
+        elseif name == "projectRegistrations" then
+            local surface = {}
+            for _, diagnostic in ipairs(q:get(name, key)) do
+                local token = diagnostic.token or {}
+                surface[#surface + 1] = {diagnostic.msg, token.line, token.col}
+            end
+
+            return digest(stable(surface))
+        end
+
+        return nil
+    end
+
     local function apiPersist()
         envMod.persist(env)
         if not env.cacheReadOnly then
@@ -1685,6 +1766,8 @@ export function new(rootDir: string, opts: table?): Inc
         externalInputs = apiExternalInputs,
         externalInputFingerprint = externalFingerprint,
         persist = apiPersist,
+        checkParsed = apiCheckParsed,
+        dependencyFingerprint = apiDependencyFingerprint,
         deriveStats = apiDeriveStats
     )
 end
