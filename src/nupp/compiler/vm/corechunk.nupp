@@ -641,7 +641,7 @@ local function compiled(
     local ok, result, problem = pcall(function(): (any, string?)
         return described(describer, text, display, source, function(catalog: any): any
             local compiled = program.compile(catalog, tagged.forVersion(VERSION))
-            local code = executable.fromChecked(compiled, VERSION)
+            local code = executable.fromChecked(compiled, VERSION, true)
             local bytes = writer.chunk(code)
             if watched then
                 return {code = bytes, manifest = watchmanifest.describe(catalog, code, compiled.graphs)}

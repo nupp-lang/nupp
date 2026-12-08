@@ -1316,7 +1316,10 @@ end
 
 -- The retained checker objects are immutable borrows within this build process.
 -- This issuer is not a native loader or production frame/effect authority.
-export function fromChecked(compiled: any, version: integer?): any
+-- A `chunk` is installed into a program whose library may raise argument
+-- errors or read call names at the chunk's own calls, so it always carries
+-- its calls' rows.
+export function fromChecked(compiled: any, version: integer?, chunk: boolean?): any
     local normalized, diagnostics = contracts.normalize(compiled, version)
     need(
         #normalized.modules <= 3 or normalized.schema.version >= 8,
@@ -1327,7 +1330,7 @@ export function fromChecked(compiled: any, version: integer?): any
     described(result, compiled.catalog)
     -- Argument errors name the call they are positioned at, and
     -- debug.getinfo the names calls give the functions they call.
-    if diagnosed(diagnostics, normalized.graphs) then
+    if chunk == true or diagnosed(diagnostics, normalized.graphs) then
         need(normalized.schema.version == 8, "argument diagnostics require checked source profile 8")
         result.diagnostics = diagnostics
     end

@@ -1,6 +1,7 @@
 ---
 repo: nupp-pe
 category: Compiler
+projected: true
 ---
 
 # Partial-evaluation compiler
@@ -295,8 +296,8 @@ leaves both halves working.
 ### Tiers
 
 The compiler, the first JIT tiers and the derived interpreter need only the
-evaluator foundation, so they run side by side. JIT work that needs records,
-closures or suspension follows the compiler track.
+evaluator foundation, so they run side by side. The Specialized JIT tasks,
+which need records, closures or suspension, follow all of `pe-tiers`.
 
 - [ ] `pe-tiers` Build the compiler, the baseline JIT and the interpreter (**PARALLEL**)
   - [ ] `pe-compiler-track` Compile Nupp through the evaluator
@@ -307,7 +308,7 @@ closures or suspension follows the compiler track.
       - Every function whose constructs the evaluator supports compiles through it in the real build; the rest fall back to `functiongraph`, and the build records which path each function took.
       - `nupp fixpoint` is byte-identical, the full suite passes, and self-build time is within 5% of the generated-C baseline.
       - The narrow `pe` CI rule and `pewiringtest` are removed, so evaluator changes select the compiler's checks.
-    - [ ] `pe-compile-closures-errors` Compile closures, errors and cleanup through the evaluator
+    - [x] `pe-compile-closures-errors` Compile closures, errors and cleanup through the evaluator
       - Closures, captures, `error`, `pcall`, `defer` and metamethod dispatch lower through the evaluator and agree with `functiongraph` and interpretation, including error order.
       - Functions using them route through the evaluator in the real build whenever their other constructs are supported, and `functiongraph`'s handling of a construct is deleted once no function using it still falls back.
     - [ ] `pe-compile-casts` Compile casts and parameter modes through the evaluator
@@ -319,9 +320,12 @@ closures or suspension follows the compiler track.
     - [ ] `numeric-loop-specialization` Specialize statically known numeric loops
       - Eliminate unreachable arms using checked facts and preserve overflow, zero-step diagnoses and exact numeric behavior.
     - [ ] `derived-aot` Self-build the compiler through the evaluator
-      - Every function lowers through the evaluator, `functiongraph` is deleted, and the loader derives authoritative bytecode with the same evaluator and policy.
-      - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
-      - A cold load with source and checker state absent derives bytecode, slot maps and PC maps from the persisted graph and catalog that match the compiler's byte for byte.
+      - [ ] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph`
+        - Every function lowers through the evaluator, and `functiongraph` is deleted.
+        - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
+      - [ ] `derived-aot-cold-load` Derive authoritative bytecode in the loader
+        - The loader derives authoritative bytecode with the same evaluator and policy.
+        - A cold load with source and checker state absent derives bytecode, slot maps and PC maps from the persisted graph and catalog that match the compiler's byte for byte.
     - [ ] `pe-comptime` Replace compile-time evaluation with all-known evaluation
       - `comptime/` evaluation runs through the evaluator with the current refusals and diagnostics unchanged, including `NUPP2412` for an endless loop and for exceeded helper call depth, and module initializers never run at build time.
       - The same `pairs` loop iterates in sorted order inside a `comptime` block and in insertion order when ordinary runtime code is folded.
@@ -333,20 +337,23 @@ closures or suspension follows the compiler track.
       - The handlers for `Move`, `Nil`, `Not`, `JmpIf`, `JmpIfNot` and `GetCell` come from evaluating the step function with the opcode known and every operand unknown, run through generated C, and leave the same frame windows, results and dispatch as the shipped handlers.
     - [ ] `pe-handlers-and-baseline` Replace the handlers and build the baseline JIT (**PARALLEL**)
       - [ ] `pe-handlers-track` Replace the interpreter handlers
-        - [ ] `residual-graphs` Replace the shipped handlers with derived ones
+        - [x] `residual-graphs` Replace the shipped handlers with derived ones
           - Every dispatched handler comes from the step function, issued through the native frame and service contracts, and `__core-c` emits it under the shipped name.
           - Derived handlers replace the shipped ones in the generated runtime, the full suite passes, and the derived handlers compile to no more instructions in total than the shipped ones, with none more than one instruction over its shipped handler.
+        - [ ] `pe-core-seed` Publish a core seed that builds without the shipped handlers (**MANUAL**)
+          - Door: one-way: publishes the core seed release that `scripts/toolchain.pins` names.
+          - The `STAGE0_CORE_URL_*` lines in `scripts/toolchain.pins` name a core seed whose first stage builds without `src/nupp/runtime/core/guesthandlers.nupp`.
         - [ ] `residual-shipped-handlers` Delete the shipped handlers
           - Derived handlers are no slower than the shipped ones on `bench/vm/workloads.bench.nupp`, run with the paired `--against` protocol (`--forks 12 --margin 2`) on the reference Mac with the target, host and settings recorded, and the shipped handler bodies are deleted.
       - [ ] `pe-baseline-track` Build the baseline JIT
         - [ ] `baseline-stitch` Stitch per-opcode templates into compiled functions
           - Per-opcode templates are lowered through the owned backend at build time into ARM64 code with holes for slot offsets, branch targets and exit pcs, and a stitcher copies and patches them into one handler-ABI function per hot function.
           - Stitched functions read operands from the frame windows, exit by writing live slots and returning the exit pc to the handler, run through the bridge's bundle loader, and agree with the shipped interpreter on generated programs.
-        - [ ] `baseline-safepoints` Charge, poll and service finalizers in compiled code
+        - [x] `baseline-safepoints` Charge, poll and service finalizers in compiled code
           - Stitched code charges the budget and polls where the interpreter's handlers do, and resumes at any instruction through per-instruction entries. A multi-slice test shows a task parks at the same pc with the same window and remaining budget as the interpreter at every slice.
-        - [ ] `baseline-measure` Measure the baseline JIT
+        - [x] `baseline-measure` Measure the baseline JIT
           - Report compile latency per instruction, split by pass, and run time against the interpreter and generated C.
-        - [ ] `baseline-publish` Publish compiled code at run time
+        - [x] `baseline-publish` Publish compiled code at run time
           - A bridge export maps, write-protects, flushes and frees compiled code, the JIT is opt-in with the no-JIT gate as the default, and compiled code has an arena owner the collector traces.
           - A test installs, runs and frees stitched code inside a running program.
         - [ ] `baseline-tier` Tier up hot functions in the running runtime
@@ -354,6 +361,8 @@ closures or suspension follows the compiler track.
           - Back-edge counters in the interpreter request compilation and the frame driver enters stitched code, as contracts 5.3 describes, without the compiler process.
         - [ ] `typed-hot-code` Compile typed hot code with guards and exits
           - Measure guards and uncommon exits using representative shapes and fallback paths.
+          - Typed hot functions compile with guards whose failure exits to the interpreter at the same pc, and agree with interpretation on the shape and fallback corpus.
+          - `bench/jit/results.md` records guard and uncommon-exit counts and run time on that corpus.
     - [ ] `baseline-scalar-corpus` Run the scalar corpus through stitched code
       - Templates cover the opcodes whose handlers can resume another frame, issued through the native frame contract, and the scalar corpus runs through stitched code linked against the real runtime functions and agrees with interpretation.
       - Stitched back edges service pending finalizers as the interpreter's `Jmp` does.
@@ -369,4 +378,10 @@ closures or suspension follows the compiler track.
 - [ ] `generator-fusion` Fuse generators through inlining and escape analysis
   - Compare yielded values, cleanup and suspension under fused and unfused execution.
 - [ ] `osr-background-jit` Evaluate guarded inlining and background JIT
-  - Validate on-stack entry, publication, invalidation and recovery. Measure scheduling cost and generated code separately.
+  - [ ] `osr-entry` Enter compiled code on the stack
+    - Validate on-stack entry, invalidation and recovery.
+    - A test enters compiled code at a loop back edge of a running interpreter frame, invalidates it, and recovers to the interpreter at the same pc with the same frame values.
+  - [ ] `background-jit` Compile hot functions in the background
+    - Validate publication. Measure scheduling cost and generated code separately.
+    - A test compiles hot functions off the running task, publishes them while the program runs, and the program's results match the no-JIT run.
+    - `bench/jit/results.md` records scheduling cost and generated code size as separate tables.
