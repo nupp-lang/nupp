@@ -295,6 +295,34 @@ local function removeTree(path: string): nil
     process.run({"rm", "-rf", path})
 end
 
+-- A run split across jobs that each stop short of a host's time limit
+-- (NUPP_FIXPOINT_RESUME=1): a stage whose marker stands beside it is kept
+-- rather than built again, and NUPP_FIXPOINT_STAGES caps how many stages
+-- one process builds before it stops for the next job to go on.
+const PAUSED = "paused for the next job"
+local resuming = os.getenv("NUPP_FIXPOINT_RESUME") == "1"
+local stageBudget = math.tointeger(tonumber(os.getenv("NUPP_FIXPOINT_STAGES") or ""))
+local stagesBuilt = 0
+
+local function marker(directory: string): string
+    return directory .. ".done"
+end
+
+local function kept(directory: string): boolean
+    return resuming and fs.exists(marker(directory))
+end
+
+local function spent(): boolean
+    return stageBudget ~= nil and stagesBuilt >= stageBudget
+end
+
+local function finished(directory: string): nil
+    stagesBuilt = stagesBuilt + 1
+    if resuming then
+        fs.writeFile(marker(directory), "")
+    end
+end
+
 --- Whether `path` is the core's C bridge: run with nothing to run, it says so
 --- in its own words, which no VM runtime does.
 export function coreRuntime(path: string): boolean
@@ -473,20 +501,31 @@ export function runCore(root: string, outDir: string, say: function(line: string
     -- and the only stage that may be; a core seed is held to the core like the
     -- stages after it.
     local first = fs.join(outDir, "stage1")
-    removeTree(first)
-    fs.mkdir(first)
-    say(("stage 1: the pinned %s seed builds %s"):format(recipe.seedRuntime, root))
-    local problem = recipe.seed(first, recipe.seedRuntime == "core" and env or {NUPP_COMPILER_ROOT = root})
-    if problem ~= nil then
-        return coreFailed(problem as string, stages)
-    end
-    local vm = ranOnVm(log)
-    if vm ~= nil then
-        return coreFailed("stage 1 ran on the Rust VM: " .. tostring(vm), stages)
+    local vm: string? = nil
+    if kept(first) then
+        say("stage 1: kept from an earlier job")
+    else
+        if spent() then
+            return coreFailed(PAUSED .. " before stage 1", stages)
+        end
+        removeTree(first)
+        fs.mkdir(first)
+        say(("stage 1: the pinned %s seed builds %s"):format(recipe.seedRuntime, root))
+        local problem = recipe.seed(first, recipe.seedRuntime == "core" and env or {NUPP_COMPILER_ROOT = root})
+        if problem ~= nil then
+            return coreFailed(problem as string, stages)
+        end
+        vm = ranOnVm(log)
+        if vm ~= nil then
+            return coreFailed("stage 1 ran on the Rust VM: " .. tostring(vm), stages)
+        end
     end
     local previous = fs.join(first, recipe.compiler)
     if not coreBundle(previous) then
         return coreFailed("stage 1 emitted no core compiler at " .. recipe.compiler, stages)
+    end
+    if not kept(first) then
+        finished(first)
     end
     stages[1] = stageRecord(1, recipe.seedRuntime, nil, first, recipe.compiler)
     for index = 2, 3 do
@@ -507,21 +546,31 @@ export function runCore(root: string, outDir: string, say: function(line: string
             }
         end
         local directory = fs.join(outDir, "stage" .. index)
-        removeTree(directory)
-        fs.mkdir(directory)
         local executor = stageRuntime(fs.dirname(previous), recipe.runtime)
-        say(("stage %d: stage %d's compiler builds %s on the core"):format(index, index - 1, root))
-        local status = process.run(recipe.command(executor, previous, directory), {cwd = root, env = env})
-        vm = ranOnVm(log)
-        if vm ~= nil then
-            return coreFailed(("stage %d ran on the Rust VM: %s"):format(index, tostring(vm)), stages)
-        end
-        if status ~= 0 then
-            return coreFailed(("stage %d did not build (status %d)"):format(index, status), stages)
+        if kept(directory) then
+            say(("stage %d: kept from an earlier job"):format(index))
+        else
+            if spent() then
+                return coreFailed(("%s before stage %d"):format(PAUSED, index), stages)
+            end
+            removeTree(directory)
+            fs.mkdir(directory)
+            say(("stage %d: stage %d's compiler builds %s on the core"):format(index, index - 1, root))
+            local status = process.run(recipe.command(executor, previous, directory), {cwd = root, env = env})
+            vm = ranOnVm(log)
+            if vm ~= nil then
+                return coreFailed(("stage %d ran on the Rust VM: %s"):format(index, tostring(vm)), stages)
+            end
+            if status ~= 0 then
+                return coreFailed(("stage %d did not build (status %d)"):format(index, status), stages)
+            end
         end
         local compiler = fs.join(directory, recipe.compiler)
         if not coreBundle(compiler) then
             return coreFailed(("stage %d emitted no core compiler at %s"):format(index, recipe.compiler), stages)
+        end
+        if not kept(directory) then
+            finished(directory)
         end
         stages[index] = stageRecord(index, "core", executor, directory, recipe.compiler)
         previous = compiler
@@ -610,7 +659,9 @@ export function coldBootstrap(
     recipeFor: function(pair: string): CoreRecipe,
     reference: string
 ): CoreResult
-    removeTree(outDir)
+    if not resuming then
+        removeTree(outDir)
+    end
     fs.mkdir(outDir)
     local cache = fs.join(outDir, "toolchain")
     local status, output = process.capture(
