@@ -1,6 +1,7 @@
 ---
 repo: nupp
 category: Performance
+projected: true
 ---
 
 # Allocation elimination in the Nupp runtime
