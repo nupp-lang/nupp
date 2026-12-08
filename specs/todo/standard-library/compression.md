@@ -33,9 +33,9 @@ candidate. The current native provider supplies the comparison.
 ## Tasks
 
 - [ ] `codec-baseline` Prepare codec correctness and performance controls (**PARALLEL**)
-  - [ ] `codec-differential-coverage` Extend differential codec coverage
+  - [x] `codec-differential-coverage` Extend differential codec coverage
     - Run independent vectors against the facade, native provider and any candidate at partial chunk sizes, including finish, abort, limits, trailers and errors.
-  - [ ] `codec-throughput` Measure codec throughput, copies and footprint
+  - [x] `codec-throughput` Measure codec throughput, copies and footprint
     - Measure both directions on small and large values, compressible and incompressible data, and real stream chunking. Record package closure, the offline build and notices.
 - [ ] `codec-delivery-options` Evaluate codec alternatives
   - [ ] `codec-portable-and-browser` Evaluate a portable provider and browser delivery

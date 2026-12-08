@@ -20,6 +20,15 @@ import sys
 
 
 def selected_failures(needs, selection, jobs):
+    # Either the hosted build or a published mini handoff satisfies the
+    # same Linux compiler job. A successful request without an artifact
+    # still requires the hosted build to succeed.
+    needs = needs.copy()
+    mini = needs.pop("mini-linux", {})
+    if (needs.get("build-linux", {}).get("result") == "skipped"
+            and mini.get("result") == "success"
+            and mini.get("outputs", {}).get("ready") == "true"):
+        needs["build-linux"] = {"result": "success"}
     failed = {
         name: job.get("result")
         for name, job in needs.items()

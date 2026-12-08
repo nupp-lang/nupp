@@ -1,78 +1,12 @@
-# Gives each new head of a PR into the default branch, read from the
-# event, a status for every context the ruleset requires that this PR
-# doesn't need, so one ruleset fits spec PRs and code PRs. Lenses and the
-# spec-to-issues skill post the statuses a PR does need. Also closes each
-# task issue that a merged PR's `<!-- task-issue: N -->` body marker names,
-# except one whose body has a `<!-- writes-spec: PATH -->` marker.
+# Closes each task issue that a merged PR's `<!-- task-issue: N -->` body
+# marker names, except one whose body has a `<!-- writes-spec: PATH -->`
+# marker. Every PR gets its one `review` status from a review session.
 name: Minimal
 on:
   pull_request:
-    types: [opened, synchronize, reopened, closed]
+    types: [closed]
 permissions: {}
 jobs:
-  defaults:
-    name: Mark the statuses this PR doesn't need
-    if: >-
-      github.event.pull_request.base.ref == github.event.repository.default_branch &&
-      github.event.action != 'closed'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      pull-requests: read
-      statuses: write
-    steps:
-      - name: Post "Not needed" or "Waiting" on the head
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          # A spec file is a .md file under specs/. Any other changed file
-          # is code. Only a spec file that stays outside specs/done/ needs
-          # an issue graph.
-          spec=false graph=false code=false
-          while IFS=$'\t' read -r status f; do
-            [ -n "$f" ] || continue
-            if [[ "$f" =~ ^specs/.+\.md$ ]]; then
-              spec=true
-              if [ "$status" != removed ] && [[ "$f" != specs/done/* ]]; then
-                graph=true
-              fi
-            else
-              code=true
-            fi
-          done < <(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[] | "\(.status)\t\(.filename)"')
-          # Never replace a status a lens already posted on this head.
-          # shortcut: a lens status posted between this read and the post
-          # below is replaced by pending; rerun that lens to fix it.
-          # Use a conditional write if this race shows up in the logs.
-          posted=$(gh api "repos/$REPO/commits/$HEAD/status?per_page=100" --jq '[.statuses[].context]')
-          post() {
-            if jq -e --arg c "$1" 'index($c)' <<< "$posted" >/dev/null; then return; fi
-            gh api "repos/$REPO/statuses/$HEAD" -f state="$2" -f context="$1" \
-              -f description="$3" >/dev/null
-            echo "$1: $2 ($3)" | tee -a "$GITHUB_STEP_SUMMARY"
-          }
-          if [ "$spec" = true ]; then
-            post lens/design pending "Waiting for the design lens"
-          else
-            post lens/design success "Not needed: no spec files"
-          fi
-          if [ "$graph" = true ]; then
-            post spec/graph pending "Waiting for the issue graph comment"
-          elif [ "$spec" = true ]; then
-            post spec/graph success "Not needed: only done or removed specs"
-          else
-            post spec/graph success "Not needed: no spec files"
-          fi
-          if [ "$code" = true ]; then
-            post lens/code pending "Waiting for the code lens"
-          else
-            post lens/code success "Not needed: spec files only"
-          fi
-          post lens/doors pending "Waiting for the doors lens"
   close-issue:
     name: Close the task issue
     if: >-

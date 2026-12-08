@@ -279,9 +279,10 @@ on `PATH` or uses the executable named by `CBMC`. See
 - Land finished work through a pull request into `core-dev`. A ruleset holds
   `core-dev` to a merge queue, so a direct push to it is refused. Push your
   branch by name, open its PR, and queue it at once with
-  `gh pr merge N --repo nupp-lang/nupp --auto`; no review is needed. The queue
-  runs CI on the PR merged with everything ahead of it and merges it when
-  `required-ci` passes. A red `core-dev` is fixed forward, by whoever is
+  `gh pr merge N --repo nupp-lang/nupp --auto`. No person reviews it, but a
+  review session posts its `review` status (see "Work-loop sessions"). The
+  queue runs CI on the PR merged with everything ahead of it and merges it
+  when `required-ci` and `review` pass. A red `core-dev` is fixed forward, by whoever is
   holding the thread. The run you did here still comes first, which is why
   "run the suites that cover what changed" above is the part worth being
   strict about -- a queued run that fails drops the PR and delays the ones
@@ -356,10 +357,28 @@ from the sections above.
 - CI runs on ready PRs only, not on bare branches or drafts. Work on a draft
   PR runs the focused suites locally with `scripts/test-changed
   origin/core-dev`; CI runs once it is marked ready.
+- Check a spec before you build from it. Before claiming its first task
+  (none of its tasks landed or claimed yet), read the whole spec against
+  current `core-dev` and every spec landed since it was written: is each
+  task still needed, does it still fit the designs that landed, can its
+  acceptance still be met, and does it clash with another open spec? Before
+  claiming any later task, check that the task and its acceptance still hold
+  after what landed since the spec's last task.
+  - A fix that keeps the spec's goal, such as new wording or a changed task:
+    edit the spec in a spec PR, re-sync its issues with `spec-to-issues`,
+    then go on.
+  - A spec that should be deleted or split, or whose goal or design should
+    change: don't edit it. Add `hold` to the spec's parent issue with a stop
+    comment that says what is wrong and the fix you propose, and tell the
+    person who started the loop.
 - Write `Closes #N` for the task issue in the PR body.
-- `core-dev` requires every review thread to be resolved. Lenses post
-  body-only reviews; when one leaves a line comment anyway, resolve its thread
-  once the push that fixes it is up.
+- Every PR into `core-dev` needs a passing `review` status, which a
+  lens-review session in a fresh context posts on its head; a new push
+  needs a new review. `core-dev` also requires every review thread to be
+  resolved. A review is body-only; when one leaves a line comment anyway,
+  resolve its thread once the push that fixes it is up.
+- `hold` is the one label that keeps sessions off an issue or PR: push
+  nothing for it until a person removes it.
 - A task that touches macOS-specific paths, or whose issue or PR has
   `ci:macos`, runs on this repository's Mac lane, since CI runs no macOS for
   a branch. Other lanes take the rest.
@@ -377,15 +396,16 @@ push it.
 - `LENS_CHECKS`: ci
 - `SMALL_PR_LINES`: 200
 - `SPEC_PR`: auto
+- `BOARD`: off
 
 A key or a section that is missing takes the default shown in the Avoozl
 skills. A value from a session's seed wins over this file.
 
 `STALE_HOURS` is long because a Nupp CI run takes about an hour.
 `CHUNK_MAX` keeps a chunk PR to the three or four changes "Making changes"
-batches behind one validation. `LENS_CHECKS: ci` makes a lens read the PR's
-CI results instead of building: only the code lens runs focused
-`./bin/nupp test SUITE` calls, and only when it needs evidence for a finding.
+batches behind one validation. `LENS_CHECKS: ci` makes the review read the
+PR's CI results instead of building: it runs focused `./bin/nupp test SUITE`
+calls only when it needs evidence for a finding.
 
 ## Speed
 

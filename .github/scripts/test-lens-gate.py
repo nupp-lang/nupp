@@ -1,8 +1,8 @@
 """Hold the lens gate to the merge queue.
 
-`.github/workflows/lens-gate.yml` names its jobs for the lens and graph
-contexts the ruleset can require. On any event but `merge_group` those check
-runs would satisfy the contexts on a PR head that no lens reviewed, so its
+`.github/workflows/lens-gate.yml` names its job for the `review` context
+the ruleset can require. On any event but `merge_group` that check run
+would satisfy the context on a PR head no review session reviewed, so its
 `on:` block must stay exactly the one below. The file is the Avoozl
 repo-setup skill's `lens-gate.yml`, copied byte for byte.
 """

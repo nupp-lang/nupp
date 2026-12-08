@@ -376,7 +376,7 @@ repo/
 
 ## Tasks
 
-- [ ] `workspaces-design` Record the workspace design decisions
+- [x] `workspaces-design` Record the workspace design decisions
   - A `design.md` beside this spec resolves D1 to D6, including the D3
     interface artifact and its cache key, the D2 visibility rule, and the
     exact error codes and messages for each D1 failure.

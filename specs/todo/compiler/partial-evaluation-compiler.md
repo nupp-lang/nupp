@@ -274,23 +274,23 @@ leaves both halves working.
 
 ### Evaluator foundation
 
-- [ ] `pe-core-form` Desugar checked syntax into the typed core form
+- [x] `pe-core-form` Desugar checked syntax into the typed core form
   - The core form covers the spike subset plus `for` loops and method calls, with variables numbered by checker definitions and type and effect facts attached.
   - A test interprets the core form of each corpus function with every input known and matches the shipped interpreter's results.
-- [ ] `pe-builder` Build graphs with on-demand SSA construction
+- [x] `pe-builder` Build graphs with on-demand SSA construction
   - Block parameters exist only for values read in or after the block, every graph passes `graph.verify`, and the structured region identities `cfg-structured-regions` names are emitted.
   - Builder time grows linearly with emitted instructions on generated functions of increasing size.
-- [ ] `pe-scalar-semantics` Evaluate scalar core constructs
+- [x] `pe-scalar-semantics` Evaluate scalar core constructs
   - Integers, floats and booleans fold with the runtime contracts' exact numeric rules, including wrapping, signed zero and mixed comparisons.
   - Locals, branches, loops, calls and recursion produce graphs no larger than `functiongraph`'s on the scalar corpus, and agree with interpretation and with `functiongraph`.
   - The corpus includes the spike's fixtures, run through its differential harness. On ops, blocks and instructions run, every function is at or under `functiongraph`, and at or under the spike's recorded numbers except where the spike traded one measure for another by unrolling, inlining or branch-free logic.
-- [ ] `bounded-specialization` Add the policy layer and specialization cache
+- [x] `bounded-specialization` Add the policy layer and specialization cache
   - Unrolling, inlining and specialization stay within deterministic code and work budgets. Build-time compilation and the JIT fall back to residual code when a budget is exhausted; the all-known profile for explicit `comptime` reports `NUPP2412` instead.
   - Cache keys include body and dependency identity and compare known values by kind and exact bits. A warm-cache test specializing `1.0 / x` on `+0.0` and `-0.0` in both orders gets both infinities right.
   - Retained cache entries and bytes stay under a deterministic bound. A stream of fresh keys past it evicts or falls back, and retained size stays bounded.
   - Two builds of the same input are byte-identical, and inlined calls still charge the per-call budget.
   - Unrolled loops, loops run at evaluation time and inlined calls record a safepoint with a stack map at every point the interpreter would charge, so a running tier can charge, poll and service finalizers per original iteration. A short-slice test on a model budget parks at the same charge with the same frames and values as the interpreter.
-- [ ] `pe-program-generator` Generate random programs for differential runs
+- [x] `pe-program-generator` Generate random programs for differential runs
   - Generated core programs run through interpretation, the evaluator and reference Lua 5.5 where they are in the Lua subset, and a failure shrinks to a minimal committed case.
 
 ### Tiers
@@ -301,10 +301,10 @@ which need records, closures or suspension, follow all of `pe-tiers`.
 
 - [ ] `pe-tiers` Build the compiler, the baseline JIT and the interpreter (**PARALLEL**)
   - [ ] `pe-compiler-track` Compile Nupp through the evaluator
-    - [ ] `pe-compile-records` Compile records and tables through the evaluator
+    - [x] `pe-compile-records` Compile records and tables through the evaluator
       - Record and table construction, field access and method calls lower through the evaluator, and the allocation-elimination graph pass removes non-escaping objects from its output.
       - Identity, aliasing, insertion order and barriers match the runtime contracts under collect-at-every-allocation stress.
-    - [ ] `pe-route-functions` Route supported functions through the evaluator in the real build
+    - [x] `pe-route-functions` Route supported functions through the evaluator in the real build
       - Every function whose constructs the evaluator supports compiles through it in the real build; the rest fall back to `functiongraph`, and the build records which path each function took.
       - `nupp fixpoint` is byte-identical, the full suite passes, and self-build time is within 5% of the generated-C baseline.
       - The narrow `pe` CI rule and `pewiringtest` are removed, so evaluator changes select the compiler's checks.
@@ -330,9 +330,9 @@ which need records, closures or suspension, follow all of `pe-tiers`.
       - `comptime/` evaluation runs through the evaluator with the current refusals and diagnostics unchanged, including `NUPP2412` for an endless loop and for exceeded helper call depth, and module initializers never run at build time.
       - The same `pairs` loop iterates in sorted order inside a `comptime` block and in insertion order when ordinary runtime code is folded.
   - [ ] `pe-runtime-track` Derive the handlers and the baseline JIT
-    - [ ] `residual-loader` Validate residual template loading
+    - [x] `residual-loader` Validate residual template loading
       - Check template operands, provenance, layouts and recovery descriptors before publishing executable code.
-    - [ ] `residual-step` Derive the first handlers from the bytecode step function
+    - [x] `residual-step` Derive the first handlers from the bytecode step function
       - The bytecode step function binds the handler ABI to the runtime's guest-value operations, which the evaluator evaluates rather than reimplements. `Move` derived with unknown operands decodes its registers, updates the frame window, advances the pc and dispatches, and matches the shipped handler.
       - The handlers for `Move`, `Nil`, `Not`, `JmpIf`, `JmpIfNot` and `GetCell` come from evaluating the step function with the opcode known and every operand unknown, run through generated C, and leave the same frame windows, results and dispatch as the shipped handlers.
     - [ ] `pe-handlers-and-baseline` Replace the handlers and build the baseline JIT (**PARALLEL**)
@@ -346,7 +346,7 @@ which need records, closures or suspension, follow all of `pe-tiers`.
         - [ ] `residual-shipped-handlers` Delete the shipped handlers
           - Derived handlers are no slower than the shipped ones on `bench/vm/workloads.bench.nupp`, run with the paired `--against` protocol (`--forks 12 --margin 2`) on the reference Mac with the target, host and settings recorded, and the shipped handler bodies are deleted.
       - [ ] `pe-baseline-track` Build the baseline JIT
-        - [ ] `baseline-stitch` Stitch per-opcode templates into compiled functions
+        - [x] `baseline-stitch` Stitch per-opcode templates into compiled functions
           - Per-opcode templates are lowered through the owned backend at build time into ARM64 code with holes for slot offsets, branch targets and exit pcs, and a stitcher copies and patches them into one handler-ABI function per hot function.
           - Stitched functions read operands from the frame windows, exit by writing live slots and returning the exit pc to the handler, run through the bridge's bundle loader, and agree with the shipped interpreter on generated programs.
         - [x] `baseline-safepoints` Charge, poll and service finalizers in compiled code
@@ -366,7 +366,7 @@ which need records, closures or suspension, follow all of `pe-tiers`.
     - [ ] `baseline-scalar-corpus` Run the scalar corpus through stitched code
       - Templates cover the opcodes whose handlers can resume another frame, issued through the native frame contract, and the scalar corpus runs through stitched code linked against the real runtime functions and agrees with interpretation.
       - Stitched back edges service pending finalizers as the interpreter's `Jmp` does.
-  - [ ] `pe-region-merges` Accept selections whose arms all leave in the region tree
+  - [x] `pe-region-merges` Accept selections whose arms all leave in the region tree
     - `graph.regions` and the GPU region walk accept a selection with no merge block because every arm returns or jumps out, and the builder test walks the region tree for that shape instead of asserting the missing merge.
 
 ### Specialized JIT

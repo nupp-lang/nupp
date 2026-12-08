@@ -53,17 +53,17 @@ and feedback times.
 - [ ] `ci-independent-followups` Advance independent CI reliability work (**PARALLEL**)
   - [ ] `ci-platform-cost-and-deadlines` Measure platform costs and tune healthy deadlines
     - [ ] `ci-independent-measurements` Measure platform baselines, cache, latency and resource costs (**PARALLEL**)
-      - [ ] `ci-native-baselines` Measure native CI baselines by platform
+      - [x] `ci-native-baselines` Measure native CI baselines by platform
         - Record the required workflow and the expensive supplemental jobs on representative revisions with source, cache state, queue time and suite timing.
-      - [ ] `ci-cache-costs` Measure cache transfer and reuse costs
+      - [x] `ci-cache-costs` Measure cache transfer and reuse costs
         - Compare restored cache cost with the exact work skipped, and bound disk and memory growth.
       - [ ] `ci-ordinary-feedback` Measure ordinary CI feedback against the 20-minute p95 target
         - Use at least 30 representative ordinary changes, with queue and execution time recorded separately.
       - [ ] `ci-broad-feedback` Measure broad CI against the 45-minute p95 target
         - Use at least 15 broad compiler/runtime changes and include all required platform jobs in the critical path.
-      - [ ] `ci-broad-runner-time` Reduce broad CI runner time
+      - [x] `ci-broad-runner-time` Reduce broad CI runner time
         - Compare the required workflow with the 175-runner-minute target, excluding independently scheduled measurements.
-      - [ ] `ci-queue-delay` Keep normal queue delay below five minutes at p95
+      - [x] `ci-queue-delay` Keep normal queue delay below five minutes at p95
         - Report superseded runs separately and preserve results for revisions that still require validation.
     - [ ] `ci-measured-limits` Set workflow deadlines and regression thresholds (**PARALLEL**)
       - [ ] `ci-job-deadlines` Set and verify job deadlines from healthy runs

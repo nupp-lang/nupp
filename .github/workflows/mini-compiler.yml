@@ -1,0 +1,58 @@
+name: Relay a mini compiler build
+on:
+  workflow_dispatch:
+    inputs:
+      pr: {required: true, type: string}
+      run: {required: true, type: string}
+      attempt: {required: true, type: string}
+      merge: {required: true, type: string}
+      platform: {required: true, type: choice, options: [linux, macos]}
+permissions: {}
+jobs:
+  relay:
+    if: github.repository == 'nupp-lang/nupp' && github.ref == 'refs/heads/core-dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 42
+    environment: nupp-mini-results
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Request the compiler for the verified PR merge commit
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MINI_COMPILER_DISPATCH: ${{ secrets.MINI_COMPILER_DISPATCH }}
+          PR: ${{ inputs.pr }}
+          RUN: ${{ inputs.run }}
+          ATTEMPT: ${{ inputs.attempt }}
+          MERGE: ${{ inputs.merge }}
+          PLATFORM: ${{ inputs.platform }}
+        run: bash .github/scripts/relay-mini-compiler.sh
+      - name: Forward the compiler archive without executing it
+        if: steps.build.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mini-compiler-${{ inputs.platform }}-${{ inputs.merge }}
+          path: ${{ runner.temp }}/mini-handoff/
+          retention-days: 2
+          if-no-files-found: error
+      - name: Link the worker that supplied this compiler
+        if: steps.build.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD: ${{ steps.build.outputs.head }}
+          PLATFORM: ${{ inputs.platform }}
+          PRIVATE_RUN: ${{ steps.build.outputs.private_run }}
+        run: |
+          context=mini/ci
+          if [ "$PLATFORM" = macos ]; then context='mini/ci (macOS)'; fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$PR_HEAD" -f state=success -f context="$context" \
+            -f target_url="https://github.com/mtdowling/nupp-runners/actions/runs/$PRIVATE_RUN" \
+            -f description="Built the $PLATFORM ARM64 compiler for this PR's CI matrix" --silent
