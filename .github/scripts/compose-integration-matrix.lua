@@ -79,7 +79,10 @@ composer.platforms = {
             -- minutes by the runner's shutdown signal (19 November). A `core`
             -- leg here, as on macOS below, is all it takes once the core runs.
             {kind = "lane", title = "worker channels", select = "--group=awaits-core", shards = 2, jobs = 1},
-            lane("shared", GROUPED, 4, 32, 0, false, SHARED_CASES),
+            -- Sixteen suites per set of workers: at thirty-two, the shared and
+            -- shell shards' four workers grew until the runner shut down six
+            -- minutes in, in about half the runs of 8 December.
+            lane("shared", GROUPED, 4, 16, 0, false, SHARED_CASES),
             caseLeg("shared cases", SHARED_CASES, 7),
             -- The delivery suite builds native bundles inside each worker.
             -- A runner shut down when four builds from that suite ran together.
@@ -91,7 +94,7 @@ composer.platforms = {
                 jobs = 2
             },
             {kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 6, jobs = 2},
-            lane("shell", GROUPED, 3, 0, 0, false, SHELL_CASES),
+            lane("shell", GROUPED, 3, 16, 0, false, SHELL_CASES),
             caseLeg("shell cases", SHELL_CASES, 6),
         },
     },
