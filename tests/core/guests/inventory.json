@@ -329,6 +329,8 @@
     {"id": "guest:qualifiedrecordcapture:spill", "status": "pass", "source": "d95ebf8906df115e6eb47be09d6c37213e5c07eb20cbc2e3861dd202a447a351"},
     {"id": "guest:randomvalues:normal", "status": "pass", "source": "93081266aadcb8c34d07b09d952e5224d2b808f1b921cc12304d2338f1491645"},
     {"id": "guest:randomvalues:spill", "status": "pass", "source": "93081266aadcb8c34d07b09d952e5224d2b808f1b921cc12304d2338f1491645"},
+    {"id": "guest:rawadmission:normal", "status": "pass", "source": "31cf8176c72072aeed5a2c3f2c5046fa38c4aa7f017b7dc5b99018aad5c849fc"},
+    {"id": "guest:rawadmission:spill", "status": "pass", "source": "31cf8176c72072aeed5a2c3f2c5046fa38c4aa7f017b7dc5b99018aad5c849fc"},
     {"id": "guest:reactorfiles:normal", "status": "pass", "source": "20d3c96ba9756836d0550acdad94bc680db3f6014b94003ae6f1f64ec09027bf"},
     {"id": "guest:reactorfiles:spill", "status": "pass", "source": "20d3c96ba9756836d0550acdad94bc680db3f6014b94003ae6f1f64ec09027bf"},
     {"id": "guest:reactorpipes:normal", "status": "pass", "source": "7d2eded1d7bc60e1fcffd3e6e030cb1c53ae5b06c477399d07237c4ebc24c2e6"},

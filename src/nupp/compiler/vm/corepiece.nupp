@@ -23,8 +23,10 @@ local executable = require("nupp.compiler.vm.coregraphexecutable")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local route = require("nupp.compiler.pe.route")
 
--- Bumped when a piece's shape or meaning changes.
-export const FORMAT = "core-piece/3"
+-- Bumped when a piece's shape or meaning changes. From 4 each owner records
+-- how many values its closures capture, which loading a kept piece checks
+-- (nupp.compiler.vm.piececontracts).
+export const FORMAT = "core-piece/4"
 -- The profile pieces are compiled at: the one whose modules load lazily.
 export const VERSION = 8
 -- What an anonymous function's key is spelled from: its owner's name holds a
@@ -301,7 +303,7 @@ export function prepare(state: any, index: integer): nil
     local definitions: {any} = {}
     for at, owner in ipairs(owners) do
         local lines, source = executable.definition(owner)
-        definitions[at] = {lines = lines, source = source, key = state.keys[owner]}
+        definitions[at] = {lines = lines, source = source, key = state.keys[owner], captures = #owner.captures}
     end
     state.started[
         index
@@ -402,7 +404,8 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
             parent = record.parent,
             signature = record.signature,
             effect = record.effect,
-            key = definitions[at].key
+            key = definitions[at].key,
+            captures = definitions[at].captures
         }
     end
 
