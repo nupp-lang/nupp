@@ -562,6 +562,7 @@ jobs:
         if: needs.classify.outputs.macos-integration == 'true' || env.NUPP_CI_MACOS_PACKAGE_SMOKE == 'true'
         uses: ./.github/actions/prepare
         env:
+          NUPP_CI_HANDOFF_NAME: ${{ needs.mini-macos.outputs.ready == 'true' && 'mini-compiler-macos' || '' }}
           NUPP_CORE_SECOND_STAGE: ${{ needs.classify.outputs.macos-smoke == 'true' && '0' || env.NUPP_CORE_SECOND_STAGE }}
         with:
           save: "true"

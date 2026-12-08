@@ -53,6 +53,7 @@ runs:
           mode=ancestor
         fi
         echo "mode=$mode" >> "$GITHUB_OUTPUT"
+        echo "inputs=$CORE_INPUTS" >> "$GITHUB_OUTPUT"
         echo "corecli=$key" >> "$GITHUB_OUTPUT"
         # Names the commit a trunk build was made from, beside its key, so a
         # branch can find the build of one of its own ancestors.
@@ -140,6 +141,7 @@ runs:
         fi
 
     - id: corecli
+      if: env.NUPP_CI_HANDOFF_NAME == ''
       uses: actions/cache/restore@v4
       with:
         path: .nupp/core-cli
@@ -153,7 +155,7 @@ runs:
     - name: Download the compiler built by this run
       if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save != 'true' && steps.corecli.outputs.cache-hit != 'true'
       uses: actions/download-artifact@v4
-      continue-on-error: true
+      continue-on-error: ${{ env.NUPP_CI_HANDOFF_NAME == '' }}
       with:
         name: ${{ env.NUPP_CI_HANDOFF_NAME || steps.keys.outputs.artifact }}
         path: ${{ runner.temp }}/nupp-compiler-handoff
@@ -234,10 +236,20 @@ runs:
     - name: Unpack the compiler handoff
       if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && steps.corecli.outputs.cache-hit != 'true'
       shell: bash
+      env:
+        INPUTS_HASH: ${{ steps.keys.outputs.inputs }}
       run: |
         temp="$RUNNER_TEMP"
         if [ "$RUNNER_OS" = Windows ]; then temp=$(cygpath -u "$temp"); fi
         archive="$temp/nupp-compiler-handoff/core-cli.tar"
+        if [ -n "${NUPP_CI_HANDOFF_NAME:-}" ]; then
+          receipt=$(cat "$temp/nupp-compiler-handoff/compiler-key")
+          case "$receipt" in
+            nupp-corecli-v3-"$RUNNER_OS"-"$RUNNER_ARCH"-*-"$INPUTS_HASH"-stage-"${NUPP_CORE_SECOND_STAGE:-self}") ;;
+            *) echo "Mini compiler receipt does not match this platform, source or stage" >&2; exit 1 ;;
+          esac
+          test -s "$archive"
+        fi
         if [ -f "$archive" ]; then
           staged=$(mktemp -d)
           if tar -xf "$archive" -C "$staged" && [ -s "$staged/core-cli/current" ]; then
@@ -246,7 +258,10 @@ runs:
               mv .nupp/core-cli "$staged/previous"
             fi
             mv "$staged/core-cli" .nupp/core-cli
-            echo "Restored the compiler from a build artifact."
+            echo "Restored the compiler from ${NUPP_CI_HANDOFF_NAME:-a build artifact}."
+          elif [ -n "${NUPP_CI_HANDOFF_NAME:-}" ]; then
+            echo "The mini compiler archive is incomplete" >&2
+            exit 1
           fi
           rm -rf "$staged"
         fi
