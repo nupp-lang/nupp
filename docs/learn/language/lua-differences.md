@@ -166,6 +166,26 @@ Point.norm = function() end     -- raises here; Lua adds the method
 
 Fill a metatable before the first `setmetatable` that uses it.
 
+## Process handles
+
+`io.popen` returns a full userdata that `io.type` names `"file"` while the
+process runs and `"closed file"` once `close` has waited for it, as Lua's
+does. Its `tostring` names the child instead of an address: `file (process
+PID)` while it runs, where Lua prints `file (0x...)`, and `file (closed)`
+after, as Lua does:
+
+```lua
+local p = io.popen("true")
+print(type(p), io.type(p))      -- userdata  file
+print(tostring(p))              -- file (process 4242); Lua: file (0x...)
+p:close()
+print(io.type(p), tostring(p))  -- closed file  file (closed)
+```
+
+The name says which child the handle runs, which an address doesn't. Outside the native runtime, the `io` library's
+process handle is a full userdata only on a host that has `newproxy`; on
+any other host it is a table, which `io.type` still names a file.
+
 ## Structs
 
 A struct is a value in C layout: an instance is its bytes, which is what a C
