@@ -1,7 +1,6 @@
 module nupp.core.chunkopcodesgen
 
 local bytecode = require("nupp.compiler.vm.corebytecode")
-local opcodes = require("nupp.compiler.vm.opcodes")
 
 -- The bits of a shape (see the generated module's header).
 const FUNCTION_OPERAND = 256
@@ -17,10 +16,6 @@ const SIGNED_FIELD = 4
 const SIGNED_BYTES = 4
 -- The bytes below the first wide field, any of which may name a register.
 const REGISTER_LIMIT = 8
--- The core-only opcodes that end a function, which the frozen VM's table
--- does not describe: every other core-only opcode continues at the next
--- instruction (corebytecode's policies).
-const CORE_STOPS: {[string]: boolean} = {RetN = true, RetV = true}
 
 -- `NewClosure` as `NEW_CLOSURE`, `XPHandle` as `XP_HANDLE`.
 local function constantName(name: string): string
@@ -29,15 +24,7 @@ local function constantName(name: string): string
     return spaced:upper()
 end
 
-local function flow(name: string, core: boolean): string
-    if core then
-        return CORE_STOPS[name] and "stop" or "next"
-    end
-
-    return assert(opcodes.describe(name), "chunk opcode without a canonical row").flow
-end
-
-local function shape(description: any, core: boolean): integer
+local function shape(description: any): integer
     local bits: integer = KNOWN
     for _, field in ipairs(description.fields) do
         if field.class == "v" then
@@ -54,8 +41,7 @@ local function shape(description: any, core: boolean): integer
             bits = bits | BRANCH_OPERAND
         end
     end
-    local next = flow(description.name, core)
-    if next == "next" or next == "branch" then
+    if description.flow == "next" or description.flow == "branch" then
         bits = bits | FALLS
     end
 
@@ -64,19 +50,10 @@ end
 
 -- Every opcode the core's handlers run, with its recipe, by id.
 local function described(): {any}
-    local core = bytecode.coreOnly()
-    local candidates: {string} = opcodes.names()
-    for name in pairs(core) do
-        table.insert(candidates, name)
-    end
     local rows: {any} = {}
-    local seen: {[string]: boolean} = {}
-    for _, name in ipairs(candidates) do
-        local ok, description = pcall(bytecode.describe, name)
-        if ok and not seen[name] then
-            seen[name] = true
-            rows[#rows + 1] = {description = description, bits = shape(description, core[name] ~= nil)}
-        end
+    for name in pairs(bytecode.opcodeIds()) do
+        local description = bytecode.describe(name)
+        rows[#rows + 1] = {description = description, bits = shape(description)}
     end
     table.sort(rows, function(a: any, b: any): boolean
         return a.description.id < b.description.id
