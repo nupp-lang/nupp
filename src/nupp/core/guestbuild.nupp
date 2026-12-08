@@ -1796,10 +1796,19 @@ local function discoverModules(
 end
 
 -- The piece store of cold catalog `plan` and each module's key in it, keyed
--- as a serial build keys them: by what each module's check read. Nil when
--- nothing may be kept, or a module's check read other bytes than it has.
-local function coldStore(root: string, names: {string}, project: any, plan: any): any
-    local observed = piecestore.observe(root, project, plan.modules, true)
+-- as a serial build keys them: by what each module's check read, as the
+-- workers' `records` say. Nil when nothing may be kept, or a module's check
+-- read other bytes than it has.
+local function coldStore(root: string, names: {string}, project: any, plan: any, records: {[string]: any}): any
+    local checked: {[string]: any} = {}
+    for name, record in pairs(records) do
+        local facts = record.keyFacts
+        if facts ~= nil then
+            facts.source = record.source
+            checked[name] = facts
+        end
+    end
+    local observed = piecestore.observe(root, project, plan.modules, true, checked)
     if observed == nil then
         return nil
     end
@@ -1920,7 +1929,10 @@ local function discoverCold(
         return fs.normalize(modulePath(root, request))
     end
 
+    local discovered: {[string]: any} = {}
+
     local function assemble(records: {[string]: any}): any
+        discovered = records
         local byPath: {[string]: any} = {}
         for _, record in pairs(records) do
             byPath[record.path] = record
@@ -1949,7 +1961,7 @@ local function discoverCold(
 
     local function keptPieces(plan: any): {[string]: string}
         local keying = os.monotonic()
-        local made, problem = pcall(coldStore, root, names, project, plan)
+        local made, problem = pcall(coldStore, root, names, project, plan, discovered)
         keyed = os.monotonic() - keying
         if not made then
             progress("guest cold catalog: could not key pieces: ", tostring(problem), "\n")
@@ -1983,6 +1995,7 @@ local function discoverCold(
             packagedLibraries = packagedLibraries,
             follow = follow,
             staging = staging,
+            keyFacts = emit == true,
         },
     })
     if result == nil then

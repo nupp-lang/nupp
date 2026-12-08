@@ -337,6 +337,13 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
         end
         local programgraph = require("nupp.compiler.vm.programgraph")
         record.witnesses = programgraph.prepareWitnesses(module)
+        -- A build that keeps pieces keys them by what this check read.
+        if program.keyFacts then
+            if context.checkedFacts == nil then
+                context.checkedFacts = require("nupp.core.piecestore").checkedFacts(inc)
+            end
+            record.keyFacts = context.checkedFacts(name, module.path)
+        end
 
         return record, nil
     end
