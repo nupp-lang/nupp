@@ -294,30 +294,7 @@ on `PATH` or uses the executable named by `CBMC`. See
   sit unmerged for a day (17 November) while their runs queued and were
   cancelled.
 
-## Work Avoozl runs
-
-An Avoozl assignment names a task in an approved spec, its branch and its
-start commit. It comes from the old Avoozl driver, and only its PRs still open
-use these rules; new work follows "Work-loop sessions" below. Its worker follows these rules where they differ from "Making
-changes" and "Verification" above.
-
-- Work in the task's worktree on the assigned branch. Implement and test the
-  task's acceptance criteria, and nothing past them.
-- Run `./bin/nupp fmt --write` on changed code and `scripts/test-changed
-  origin/BASE` before each push, where `BASE` is the assignment's
-  `destination.base`.
-- Before pushing, check that the claim ref
-  `refs/avoozl/claims/<spec>/<task>/<generation>` in the tracker still
-  exists and that its commit's message names your attempt. Stop on a
-  missing or changed claim or a material spec change.
-- Push to the assigned branch by name, without force, and open or update its
-  PR to the assignment's `destination.base`: `core-dev` for most tasks,
-  `pe-integration` for `nupp-pe` ones. Write `Part of nupp-lang/nupp#N` for
-  the spec issue in the body, never `Closes`.
-- Leave the boxes in `specs/` alone; Avoozl ticks them. Don't merge the PR;
-  the driver or a person lands it. Never start a PR or issue comment with `/avoozl`.
-- On a stop request, stop and keep the branch and PR. Return the attempt ID,
-  PR URL and head commit, or the blocker, to whoever dispatched you.
+## Landing an epic
 
 The final check before an epic lands is a duplication pass. Run `./bin/nupp
 duplicates` over the files the epic added or changed, together with the code
@@ -344,7 +321,8 @@ from the sections above.
 
 - Read the skills from a checkout of
   [mtdowling/avoozl](https://github.com/mtdowling/avoozl), under `skill/`,
-  pinned to a commit on its `main`. Don't copy them into `.agents/skills/`.
+  pinned to tag `v0.4.3` (commit `6cf3c00de`). Don't copy them into
+  `.agents/skills/`.
 - Task PRs land squashed through the merge queue: queue each with
   `gh pr merge N --repo nupp-lang/nupp --auto`. To take a moved `core-dev`,
   merge it into the branch. Never rebase or force push a pushed branch.
