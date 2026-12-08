@@ -147,6 +147,46 @@ static void codereadonly (void) {
   assert(!munmap(code, page));
 }
 
+/* Code published at run time: refused under the default no-JIT gate; with
+ * NUPP_CORE_JIT=1 mapped writable, then executable, not writable and run,
+ * then freed. */
+static void codepublication (void) {
+  assert(!unsetenv("NUPP_CORE_JIT"));
+  assert(!nupp_core_code(CODE_MAP, NULL, sizeof(samplecode)));
+  assert(!setenv("NUPP_CORE_JIT", "0", 1));
+  assert(!nupp_core_code(CODE_MAP, NULL, sizeof(samplecode)));
+  assert(!setenv("NUPP_CORE_JIT", "1", 1));
+  assert(!nupp_core_code(CODE_MAP, NULL, 0));
+  assert(!nupp_core_code(CODE_MAP, NULL, REGION + 1));
+  unsigned char *code = (unsigned char *)(uintptr_t)nupp_core_code(
+      CODE_MAP, NULL, sizeof(samplecode));
+  assert(code);
+  assert(!nupp_core_code(CODE_PROTECT, code + 1, sizeof(samplecode)));
+  assert(!nupp_core_code(CODE_PROTECT, NULL, sizeof(samplecode)));
+  assert(!nupp_core_code(CODE_MAP + 4, code, sizeof(samplecode)));
+  memcpy(code, samplecode, sizeof(samplecode));
+  assert(nupp_core_code(CODE_PROTECT, code, sizeof(samplecode)) == 1);
+  assert(nupp_core_code(CODE_FLUSH, code, sizeof(samplecode)) == 1);
+  Entry entry;
+  memcpy((void *)&entry, (const void *)&code, sizeof(entry));
+  assert(entry(NULL, NULL) == ENTRY_STATUS);
+  pid_t child = fork();
+  assert(child >= 0);
+
+  if (!child) {
+    code[0] = 1;
+    _exit(0);
+  }
+
+  int status;
+  assert(waitpid(child, &status, 0) == child);
+  assert(WIFSIGNALED(status) &&
+         (WTERMSIG(status) == SIGSEGV || WTERMSIG(status) == SIGBUS));
+  assert(nupp_core_code(CODE_FREE, code, sizeof(samplecode)) == 1);
+  assert(!unsetenv("NUPP_CORE_JIT"));
+  assert(!nupp_core_code(CODE_FREE, code, sizeof(samplecode)));
+}
+
 static void abiprobe (void) {
   uint64_t report[2] = {0, 0};
   nuppabiprobe(nuppabiclobber, NULL, NULL, report);
@@ -215,6 +255,7 @@ int main (void) {
   abiprobe();
   bundleheaders();
   codereadonly();
+  codepublication();
   bytesink();
   nupp_test_uv();
   nupp_process_contracts();
