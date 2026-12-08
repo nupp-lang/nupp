@@ -91,20 +91,28 @@ local function keptFixture(body)
     assert(fs.mkdir(directory))
     local home = directory .. "/home"
     assert(fs.mkdir(home))
+    -- A shared-lane process that ran a Nupp suite checks module instances in that
+    -- suite's project (`useEnvironment`), which keeps nothing; this checks them
+    -- as a fresh process does, and puts the project back after.
+    local previous = corechunk.environmentInUse()
+    corechunk.useEnvironment(nil)
     withVariables({NUPP_CACHE_HOME = home}, function()
         local path = root .. "/" .. MODULE
         local text = assert(fs.readFile(path))
         local key = assert(entry(text, MODULE))
         local chunk = assert(corechunk.compileModule(text, MODULE, "@" .. MODULE))
         corechunk.keepModule(directory, path, key, text, chunk)
-        body(corechunk, directory, path, key, text, chunk)
+        local ran, problem = pcall(body, corechunk, directory, path, key, text, chunk)
+        corechunk.useEnvironment(previous)
+        assert(ran, problem)
     end)
     os.execute("rm -rf '" .. directory .. "'")
 end
 
 function M.aKeptChunkAnswersWhileItsRecordHolds()
     keptFixture(function(corechunk, directory, path, key, text, chunk)
-        test.eq(corechunk.keptModule(directory, path, key, text), chunk, "the kept chunk is answered")
+        local answered = corechunk.keptModule(directory, path, key, text)
+        test.eq(answered, chunk, "the kept chunk is answered: " .. tostring(answered == nil and corechunk.lastMiss()))
         local edited = text .. "\n-- edited\n"
         test.eq(corechunk.keptModule(directory, path, key, edited), nil, "other text than the record's misses")
     end)

@@ -34,11 +34,27 @@ local managedruntime = require("nupp.runtime.provider.coremanaged")
 local callableruntime = require("nupp.runtime.provider.corecallable")
 local fs = require("nupp.compiler.fs")
 local builtinextensions = require("nupp.compiler.builtinextensions")
-local incremental: any = require("nupp.compiler.project.incremental")
-local edges = require("nupp.compiler.project.edges")
-local storeMod = require("nupp.compiler.project.store")
-local fingerprint = require("nupp.compiler.project.fingerprint")
-local stable = require("nupp.compiler.stable")
+
+-- The module cache's parts, required on first use rather than with this module.
+-- The store reads plain data through a codec a core compiles from Lua source,
+-- and a chunk compiled that way joins the running program's code, which a
+-- snapshot's code identity covers: a process that keeps no module chunk must
+-- not load it, or its first run and the next would differ.
+local cacheParts: any = nil
+
+local function cache(): any
+    if cacheParts == nil then
+        cacheParts = {
+            incremental = require("nupp.compiler.project.incremental"),
+            edges = require("nupp.compiler.project.edges"),
+            store = require("nupp.compiler.project.store"),
+            fingerprint = require("nupp.compiler.project.fingerprint"),
+            stable = require("nupp.compiler.stable"),
+        }
+    end
+
+    return cacheParts
+end
 
 -- The graph profile and executable version the core runs.
 const VERSION = 8
@@ -157,7 +173,7 @@ local function checkingEnvironment(moduleInstance: boolean?): any
             -- and a later process can keep its chunk (`keptModule`).
             options.cache = true
             options.settleCycles = true
-            held.session = incremental.new(root, options)
+            held.session = cache().incremental.new(root, options)
             found = held.session.env
             held.source = found
         else
@@ -737,16 +753,16 @@ local stampMemo: string | boolean | nil = nil
 
 local function cacheStamp(): string?
     if stampMemo == nil then
-        local core = fingerprint.coreCompilerIdentity()
+        local core = cache().fingerprint.coreCompilerIdentity()
         stampMemo = core ~= nil
-            and edges.contentDigest(
+            and cache().edges.contentDigest(
                 table.concat(
                     {
                         CHUNK_FORMAT,
-                        edges.FORMAT,
+                        cache().edges.FORMAT,
                         core as string,
-                        fingerprint.runtimeidentity(),
-                        fingerprint.declarationFingerprint(),
+                        cache().fingerprint.runtimeidentity(),
+                        cache().fingerprint.declarationFingerprint(),
                         table.concat(extraRoots, "\1"),
                     },
                     "\0"
@@ -814,11 +830,11 @@ local function mac(key: string, message: string): string
 end
 
 local function sealed(key: string, entry: string, record: any, chunk: string): string
-    return mac(key, table.concat({entry, edges.contentDigest(stable(record)), chunk}, "\0"))
+    return mac(key, table.concat({entry, cache().edges.contentDigest(cache().stable(record)), chunk}, "\0"))
 end
 
 local function chunkFile(directory: string, entry: string): string
-    return directory .. "/chunks/" .. edges.contentDigest(entry) .. ".buf"
+    return directory .. "/chunks/" .. cache().edges.contentDigest(entry) .. ".buf"
 end
 
 -- Records already written by this process, by directory and then path.
@@ -827,7 +843,11 @@ local written: {[string]: {[string]: boolean}} = {}
 -- NUPP_COMPILE_CACHE_TRACE=1 says why a module's chunk is compiled again.
 local tracing = os.getenv("NUPP_COMPILE_CACHE_TRACE") == "1"
 
+-- Why the last module chunk was compiled rather than reused (`lastMiss`).
+local lastReason: string? = nil
+
 local function trace(path: string, why: string): nil
+    lastReason = path .. ": " .. why
     if tracing then
         io.stderr:write("compile cache: ", path, ": ", why, "\n")
     end
@@ -839,12 +859,18 @@ end
 --- while what its check read holds (`nupp.compiler.project.edges`) and its seal
 --- is this user's.
 export function keptModule(directory: string, path: string, entry: string, text: string): string?
-    local stamp, key = cacheStamp(), userKey()
-    if stamp == nil or key == nil or held.source ~= nil and held.session == nil then
-        trace(path, "nothing is kept: no compiler identity, no key, or a project's environment")
+    -- A project's environment (`useEnvironment`) records nothing, so nothing is
+    -- asked of the cache and none of it is loaded.
+    if held.source ~= nil and held.session == nil then
+        trace(path, "nothing is kept: a project's environment checks it")
         return nil
     end
-    local value = storeMod.openValue(chunkFile(directory, entry), stamp as string).value
+    local stamp, key = cacheStamp(), userKey()
+    if stamp == nil or key == nil then
+        trace(path, "nothing is kept: no compiler identity or no key")
+        return nil
+    end
+    local value = cache().store.openValue(chunkFile(directory, entry), stamp as string).value
     if type(value) ~= "table"
         or value.entry ~= entry
         or type(value.chunk) ~= "string"
@@ -863,7 +889,7 @@ export function keptModule(directory: string, path: string, entry: string, text:
     local records = {directory = directory, stamp = stamp as string}
     local holding, why = false, "no session"
     if session ~= nil then
-        holding, why = edges.holds(records, session, value.record, text)
+        holding, why = cache().edges.holds(records, session, value.record, text)
         -- Deciding read the project's headers; keep them for the next process.
         session.persist()
     end
@@ -880,13 +906,18 @@ end
 --- every module the session checked on the way. Nothing is kept when the
 --- check did not go through the session or read something no record can say.
 export function keepModule(directory: string, path: string, entry: string, text: string, chunk: string): nil
-    local stamp, key, session, check = cacheStamp(), userKey(), held.session, lastCheck
+    local session, check = held.session, lastCheck
     lastCheck = nil
-    if stamp == nil or key == nil or session == nil or check == nil then
+    if session == nil or check == nil then
         trace(path, "not kept: the check did not go through the session")
         return
     end
-    local record, why = edges.recordOf(session, path, edges.contentDigest(text), check.deps)
+    local stamp, key = cacheStamp(), userKey()
+    if stamp == nil or key == nil then
+        trace(path, "not kept: no compiler identity or no key")
+        return
+    end
+    local record, why = cache().edges.recordOf(session, path, cache().edges.contentDigest(text), check.deps)
     if record == nil then
         trace(path, "not kept: " .. tostring(why))
         return
@@ -894,9 +925,15 @@ export function keepModule(directory: string, path: string, entry: string, text:
     local records = {directory = directory, stamp = stamp as string}
     local done = written[directory] or {}
     written[directory] = done
-    edges.keepChecked(records, session, done)
-    local kept = storeMod.openValue(chunkFile(directory, entry), stamp as string)
+    cache().edges.keepChecked(records, session, done)
+    local kept = cache().store.openValue(chunkFile(directory, entry), stamp as string)
     kept.set({entry = entry, record = record, chunk = chunk, mac = sealed(key as string, entry, record, chunk)})
     kept.save()
     session.persist()
+end
+
+--- Why the last module chunk asked for was compiled rather than reused, or nil
+--- before any was missed. For tests, which otherwise see only a nil.
+export function lastMiss(): string?
+    return lastReason
 end
