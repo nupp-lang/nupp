@@ -7,7 +7,7 @@ local explain = require("nupp.tools.explain")
 local json = require("testjson")
 
 local HERE = require("helpers.paths").absoluteTests
-local NUPP = HERE .. "/../bin/nupp"
+local incli = require("helpers.incli")
 
 local M = {}
 
@@ -75,8 +75,7 @@ local function reportedFor(aot)
     -- An inline module path is one only when it names a declared module.
     local declared = assert(io.open(dir .. "/textutil.nupp", "wb"))
     declared:write(
-        "module textutil\n\n"
-        .. "export function shout(text: string): string\n    return text .. \"!\"\nend\n"
+        "module textutil\n\n" .. "export function shout(text: string): string\n    return text .. \"!\"\nend\n"
     )
     declared:close()
 
@@ -100,11 +99,11 @@ local function reportedFor(aot)
         return codes
     end
 
-    local pipe = assert(
-        io.popen(("cd '%s' && '%s' %s --json %s 2>/dev/null"):format(dir, NUPP, "check", table.concat(names, " ")))
-    )
-    local out = pipe:read("*a")
-    pipe:close()
+    local argv = {"check", "--json"}
+    for _, name in ipairs(names) do
+        argv[#argv + 1] = name
+    end
+    local _, out = incli.run(argv, {cwd = dir})
     local ok, decoded = pcall(json.decode, out)
     assert(ok, "check --json did not produce JSON: " .. out)
     for _, diagnostic in ipairs(decoded.diagnostics or {}) do
@@ -160,9 +159,7 @@ function M.everyAotRefusalACheckReportsHasAWorkedExample()
         local none = assert(explain.lookup(code), code)
         assert(none.wrong == nil and none.aot == false, code .. " has no program a check reports")
     end
-    local pipe = assert(io.popen(("'%s' explain NUPP2910 --json 2>/dev/null"):format(NUPP)))
-    local decoded = json.decode(pipe:read("*a"))
-    pipe:close()
+    local decoded = json.decode((select(2, incli.run({"explain", "NUPP2910", "--json"}))))
     assert(decoded.aot == true, "the command says which targets report it")
 end
 
@@ -198,7 +195,8 @@ end
 function M.everyCodeTheCompilerCanEmitHasAReference()
     -- Scraped from the source, so a new code added without a family shows up here
     -- rather than as a diagnostic that cannot be looked up.
-    local pipe = assert(io.popen(("grep -rhoE '\"NUPP[0-9]{4}\"' '%s/../src' | sort -u"):format(HERE)))
+    -- `-I`: a build writes binary caches under src/.nupp, which are not source.
+    local pipe = assert(io.popen(("grep -rIhoE '\"NUPP[0-9]{4}\"' '%s/../src' | sort -u"):format(HERE)))
     local seen = 0
     for line in pipe:lines() do
         local code = line:gsub('"', "")
@@ -254,19 +252,16 @@ function M.everyDocsPointerLeadsToASection()
     end
     assert(#unresolved == 0, "pointers that lead nowhere:\n  " .. table.concat(unresolved, "\n  "))
 
-    local pipe = assert(
-        io.popen(
-            (
-                "'%s' reference --section %s 2>&1"
-            ):format(NUPP, "docs/learn/runtime/ownership/borrowing.md#dynamic-boundaries-and-managed-cells")
-        )
+    local out = select(
+        4,
+        incli.run({
+            "reference",
+            "--section",
+            "docs/learn/runtime/ownership/borrowing.md#dynamic-boundaries-and-managed-cells"
+        })
     )
-    local out = pipe:read("*a")
-    pipe:close()
     assert(out:find("# Dynamic boundaries and managed cells", 1, true), "the command follows a page pointer: " .. out)
-    pipe = assert(io.popen(("'%s' reference --section docs/reference/diagnostics.md#nupp2004 2>&1"):format(NUPP)))
-    out = pipe:read("*a")
-    pipe:close()
+    out = select(4, incli.run({"reference", "--section", "docs/reference/diagnostics.md#nupp2004"}))
     assert(out:find("From the diagnostic index.", 1, true), "and a code's index entry: " .. out)
 end
 
@@ -329,9 +324,7 @@ function M.everyLintHasAnEntryOfItsOwn()
 end
 
 function M.lookupIsCaseInsensitiveThroughTheCommand()
-    local pipe = assert(io.popen(("'%s' explain nupp2119 --json 2>/dev/null"):format(NUPP)))
-    local out = pipe:read("*a")
-    pipe:close()
+    local _, out = incli.run({"explain", "nupp2119", "--json"})
     local decoded = json.decode(out)
     assert(decoded.code == "NUPP2119", "a lower case code resolves: " .. out)
     assert(decoded.family == false, "and has an entry of its own")
@@ -339,24 +332,14 @@ function M.lookupIsCaseInsensitiveThroughTheCommand()
 end
 
 function M.listRefusesACodeItWouldIgnore()
-    local pipe = assert(io.popen(("'%s' explain --list NUPP2004 2>&1; echo \"__exit__:$?\""):format(NUPP)))
-    local out = pipe:read("*a")
-    pipe:close()
+    local code, _, _, both = incli.run({"explain", "--list", "NUPP2004"})
+    local out = both .. "__exit__:" .. code
     assert(out:find("__exit__:2", 1, true), "a code beside --list is a usage error: " .. out)
     assert(out:find("does not take one", 1, true), "and says why: " .. out)
 end
 
 function M.malformedCodeIsAUsageErrorOnStderr()
-    local stdout, stderr = os.tmpname(), os.tmpname()
-    local status = os.execute(("'%s' explain NUPP2wat >'%s' 2>'%s'"):format(NUPP, stdout, stderr))
-    local outFile = assert(io.open(stdout, "rb"))
-    local out = outFile:read("*a")
-    outFile:close()
-    local errFile = assert(io.open(stderr, "rb"))
-    local err = errFile:read("*a")
-    errFile:close()
-    os.remove(stdout)
-    os.remove(stderr)
+    local status, out, err = incli.run({"explain", "NUPP2wat"})
 
     assert(status ~= 0, "a malformed code fails")
     assert(out == "", "a usage error writes no stdout: " .. out)
@@ -365,9 +348,7 @@ end
 
 function M.jsonAndSchemaOutputAreByteStable()
     local function output(arguments)
-        local pipe = assert(io.popen(("'%s' explain %s 2>/dev/null"):format(NUPP, arguments)))
-        local out = pipe:read("*a")
-        pipe:close()
+        local _, out = incli.run(incli.words("explain " .. arguments))
         return out
     end
 

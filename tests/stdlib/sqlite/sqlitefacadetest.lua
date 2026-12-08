@@ -5,7 +5,7 @@
 local json = require("testjson")
 
 local HERE = require("helpers.paths").absoluteTests
-local NUPP = HERE .. "/../bin/nupp"
+local incli = require("helpers.incli")
 
 local M = {}
 
@@ -42,13 +42,8 @@ function M.anErrorCarriesItsCodeAndNames()
 end
 
 function M.aStatementCannotOutliveItsConnection()
-    local output = os.tmpname()
     local fixture = HERE .. "/stdlib/sqlite/fixtures/statementescape.nupp"
-    os.execute(("cd %q && %q check --json %q > %q 2>/dev/null"):format(HERE .. "/..", NUPP, fixture, output))
-    local file = assert(io.open(output, "rb"))
-    local text = file:read("*a")
-    file:close()
-    os.remove(output)
+    local _, text = incli.run({"check", "--json", fixture}, {cwd = HERE .. "/.."})
     local checked = json.decode(text)
     local codes = {}
     for _, diagnostic in ipairs(checked.diagnostics or {}) do

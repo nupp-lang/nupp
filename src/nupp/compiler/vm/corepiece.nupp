@@ -280,6 +280,14 @@ export function prepare(state: any, index: integer): nil
         local taken = route.taken(state.profile, owner)
         if taken == nil then
             taken = false
+        elseif taken == true then
+            -- The evaluator's graph meets the gates `functiongraph`'s does,
+            -- or the owner is lowered through `functiongraph` after all.
+            local problem = route.refusal(p, owner, graphs[at], state.admission.sitesByOwner[owner.id] or {})
+            if problem ~= nil then
+                graphs[at] = programgraph.ownerGraph(p, owner, route.unrouted(state.profile))
+                taken = {problem}
+            end
         end
         routes[at] = taken
         contracts.enter(unit, owner, graphs[at])

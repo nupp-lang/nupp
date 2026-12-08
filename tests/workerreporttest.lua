@@ -10,7 +10,8 @@ if not ROOT then
     p:close()
 end
 ROOT = ROOT:gsub("\\", "/")
-local NUPP = os.getenv("NUPP_TEST_BIN") or ROOT .. "/bin/nupp"
+-- Started as processes: the subject is the runner and its workers.
+local NUPP = require("helpers.nuppcommand").unless(os.getenv("NUPP_TEST_BIN"))
 
 local function read(path)
     local f = assert(io.open(path, "rb"))
@@ -73,7 +74,7 @@ local function shellWord(text)
     return "'" .. text:gsub("'", "'\\''") .. "'"
 end
 
-local RUNNER = shellWord(NUPP) .. " test --internal-runner"
+local RUNNER = NUPP .. " test --internal-runner"
 
 -- Top-level suite output runs outside the per-case capture. Keep the parent
 -- quiet when planning; only a real process child writes this framing noise.
@@ -405,7 +406,7 @@ function M.internalCliWorkersUseTheCarriedReportTransport()
         local output, invocation = capturedRun(
             (
                 "cd %s && %s NUPP_TEST_BUILD=%s %s test --internal-runner --json --worker-report=%s %s 2>/dev/null"
-            ):format(shellWord(dir), env, shellWord(dir .. "/build"), shellWord(NUPP), shellWord(reportPath), arguments)
+            ):format(shellWord(dir), env, shellWord(dir .. "/build"), NUPP, shellWord(reportPath), arguments)
         )
         test.eq(invocation.status, 1, "only the intentional failures fail" .. evidence(invocation))
         test.eq(output:find('"schemaVersion"', 1, true), nil, "the private report was not written on stdout")

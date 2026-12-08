@@ -250,6 +250,8 @@ local CASES: {[string]: {
     callsGeneric = {fixture = "catalog-calls-generic", version = 8},
     recordsMethods = {fixture = "catalog-records-methods", version = 8},
     peRecords = {fixture = "catalog-pe-records", version = 8, compiler = "tests/core/guests/evaluated.lua"},
+    peClosures = {fixture = "catalog-pe-closures", version = 8, compiler = "tests/core/guests/evaluated.lua"},
+    peClosuresLowered = {fixture = "catalog-pe-closures", version = 8, compiler = "tests/core/guests/lowered.lua"},
     callsProtected = {fixture = "catalog-calls-protected", version = 8},
     protectedpacks = {fixture = "catalog-protected-packs", version = 8},
     compoundfloat = {fixture = "catalog-compound-float", version = 8},
@@ -294,6 +296,7 @@ local CASES: {[string]: {
     threadsbasic = {fixture = "catalog-threads-basic", version = 8},
     coroutineinheritance = {fixture = "catalog-coroutine-inheritance", version = 8, follow = true},
     recordsuspension = {fixture = "catalog-record-suspension", version = 8, follow = true},
+    recordsteps = {fixture = "catalog-record-steps", version = 8, follow = true},
     framearrays = {fixture = "catalog-frame-arrays", version = 8, follow = true},
     qualifiedrecordcapture = {fixture = "catalog-qualified-record-capture", version = 8},
     assertvalue = {fixture = "catalog-assert-value", version = 8, follow = true},
@@ -478,6 +481,7 @@ local CASES: {[string]: {
     recordsarray = {fixture = "catalog-records-array", version = 8},
     forwardfunctions = {fixture = "catalog-forward-functions", version = 8},
     closurecaptures = {fixture = "catalog-closure-captures", version = 8},
+    closuretransport = {fixture = "catalog-closure-transport", version = 8, follow = true},
     standardosfirst = {fixture = "catalog-standard-os-first", version = 8, follow = true},
     debuggetinfo = {fixture = "catalog-debug-getinfo", version = 8},
     moduleinstances = {fixture = "catalog-module-instances", version = 8, instances = {"catalog-instance-module"}},
@@ -568,6 +572,9 @@ local CASES: {[string]: {
 }
 
 -- The handlers a profile version dispatches, in table order.
+-- The module of the bytecode step function the derived handlers come from.
+export const STEP_MODULE = "nupp.runtime.core.gueststep"
+
 local function handlerNames(caseName: string, version: integer): {string}
     local names = {"K", "Nil", "Move", "NewClosure", "CallK", "Ret", "Jmp", "JmpIf", "Invalid"}
     if caseName == "modulePair" or version >= 8 then
@@ -660,6 +667,7 @@ local RUNTIME = {
     "guestentry",
     "guestops",
     "guesthandlers",
+    "gueststep",
     "integerrecipe",
     "guestscope",
     "coretables",
@@ -694,6 +702,10 @@ export function runtimeUnits(root: string, audited: boolean): (any, any, any)
         roots[#roots + 1] = {"nupp.runtime.core.guesthandlers", name}
         handlers["nupp.runtime.core.guesthandlers." .. name] = true
     end
+    -- The step function the derived handlers are issued as graphs of
+    -- (nupp.compiler.pe.handlers): a handler, so its calls are in the closure.
+    roots[#roots + 1] = {STEP_MODULE, "step"}
+    handlers[STEP_MODULE .. ".step"] = true
     roots[#roots + 1] = {"nupp.runtime.core.guestentry", "start"}
     roots[#roots + 1] = {"nupp.runtime.core.guestentry", "complete"}
     for _, name in ipairs({"prepareOwned", "open", "close", "finish"}) do

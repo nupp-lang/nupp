@@ -32,6 +32,13 @@ local function currentDirectory(): string
     return workingDirectory as string
 end
 
+--- Forgets the remembered working directory, so the next relative path is
+--- rooted in the process's directory as it is now. For a test that runs a
+--- command in its own process from another directory, which no command does.
+export function forgetWorkingDirectory(): nil
+    workingDirectory = nil
+end
+
 export function normalize(path: string): string
     path = path:gsub("\\", "/"):gsub("/+", "/")
     path = path:gsub("^%./", ""):gsub("/%./", "/")

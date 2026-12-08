@@ -18,7 +18,7 @@ local function sourceDirectory(source, currentDirectory)
 end
 
 local HERE = require("helpers.paths").absoluteTests
-local NUPP = HERE .. "/../bin/nupp"
+local incli = require("helpers.incli")
 
 local function assertContains(text, needle, label)
     if not text:find(needle, 1, true) then
@@ -43,10 +43,7 @@ local function readFile(path)
 end
 
 local function runCli(dir, arguments)
-    local output = os.tmpname()
-    local status = os.execute(("cd %q && %q import-c %s > %q 2>&1"):format(dir, NUPP, arguments, output))
-    local text = readFile(output)
-    os.remove(output)
+    local status, _, _, text = incli.run(incli.words("import-c " .. arguments), {cwd = dir})
 
     return text, status == 0
 end
@@ -467,7 +464,7 @@ function M.theOutputPathNamesAFormattedModule()
     for line in text:gmatch("[^\n]+") do
         assert(#line <= 120, "a line runs past fmt's width: " .. line:sub(1, 80))
     end
-    local status = os.execute(("cd %q && %q fmt --check src/mini.nupp > /dev/null 2>&1"):format(dir, NUPP))
+    local status = incli.run({"fmt", "--check", "src/mini.nupp"}, {cwd = dir})
     assert(status == 0, "fmt --check accepts what import-c wrote:\n" .. text)
     os.execute("rm -rf '" .. dir .. "'")
 end
@@ -476,13 +473,10 @@ end
 -- module that no build accepts.
 function M.anOutputPathThatIsNotLuacaseIsRefused()
     local dir = scratchProject()
-    local status = os.execute(
-        (
-            "cd %q && %q import-c -o src/My_Header.nupp %q > %q 2>&1"
-        ):format(dir, NUPP, HERE .. "/fixtures/mini.h", dir .. "/out.txt")
-    )
-    local output = readFile(dir .. "/out.txt")
-    assert(status ~= 0 and status ~= true, "the path is refused")
+    local status, _, _, output = incli.run({"import-c", "-o", "src/My_Header.nupp", HERE .. "/fixtures/mini.h"}, {
+        cwd = dir
+    })
+    assert(status ~= 0, "the path is refused")
     assertContains(output, "lowercase luacase, such as src/myheader.nupp")
     assertContains(output, "Try 'nupp help import-c'")
     assert(not io.open(dir .. "/src/My_Header.nupp", "rb"), "and nothing is written")
