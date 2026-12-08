@@ -555,6 +555,8 @@
     {"id": "unit:releasequeueunits:spill", "status": "pass", "source": "91a4ffa10eb6fa9af6f3c98999f38f707799815a5eeb836c23062659db9ad33d"},
     {"id": "unit:replay:normal", "status": "pass", "source": "fa53c95ee61254b39bd0e649680ec8eb926f665b369d885ba8a6fa54d9abe226"},
     {"id": "unit:replay:spill", "status": "pass", "source": "fa53c95ee61254b39bd0e649680ec8eb926f665b369d885ba8a6fa54d9abe226"},
+    {"id": "unit:rootretirementunits:normal", "status": "pass", "source": "3e1e60c99541e9f5a60918a991141e9d3449a1ab808f3d6dde122b1e3a7cec00"},
+    {"id": "unit:rootretirementunits:spill", "status": "pass", "source": "3e1e60c99541e9f5a60918a991141e9d3449a1ab808f3d6dde122b1e3a7cec00"},
     {"id": "unit:scalarunits:normal", "status": "pass", "source": "2f3d41a2f1ed6def852ed738396af32fa4aa220ecf77e8769459c22f06356fe8"},
     {"id": "unit:scalarunits:spill", "status": "pass", "source": "2f3d41a2f1ed6def852ed738396af32fa4aa220ecf77e8769459c22f06356fe8"},
     {"id": "unit:sharedbackingfault:normal", "status": "pass", "source": "fd996c58cce8b35996fb77f2a1e35faea1111c7418ea9d0b7bf8d3ad03040fbd"},

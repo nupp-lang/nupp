@@ -400,6 +400,45 @@ local UNITS = {
 }
 
 UNITS[#UNITS + 1] = {
+    name = "rootretirementunits",
+    modules = {"rootretirementunits", "unitentry"},
+    entries = {
+        {"rootretirementunits", "rootKinds", 1},
+        {"rootretirementunits", "pressure", 3},
+        {"rootretirementunits", "independentProgress", 2},
+        {"rootretirementunits", "retirement", 3}
+    },
+    cases = function()
+        local cases = {}
+        -- Five root kinds hold one node each; dropping a kind retires its node.
+        for drop = 0, 7 do
+            local live = 5
+            for bit = 0, 2 do
+                if math.floor(drop / 2 ^ bit) % 2 == 1 then
+                    live = live - 1
+                end
+            end
+            cases[#cases + 1] = {"rootKinds", {drop}, live}
+        end
+        for stress = 0, 1 do
+            for _, shape in ipairs({{1, 1}, {500, 1}, {3000, 7}, {20000, 50}}) do
+                cases[#cases + 1] = {"pressure", {shape[1], shape[2], stress}, 0}
+            end
+        end
+        for _, shape in ipairs({{10, 4096}, {1000, 65536}, {5000, 262144}}) do
+            cases[#cases + 1] = {"independentProgress", shape, 7}
+        end
+        for stress = 0, 1 do
+            for _, shape in ipairs({{1, 1}, {500, 3}, {2000, 12}, {40, 5000}}) do
+                cases[#cases + 1] = {"retirement", {shape[1], shape[2], stress}, 0}
+            end
+        end
+
+        return cases
+    end
+}
+
+UNITS[#UNITS + 1] = {
     name = "gcoptionunits",
     modules = {"gcoptionunits", "unitentry"},
     entries = {{"gcoptionunits", "smallsteps", 2}, {"gcoptionunits", "textmatches", 0}},
