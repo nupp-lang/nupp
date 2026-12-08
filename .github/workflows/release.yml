@@ -15,10 +15,17 @@ on:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
   workflow_dispatch:
+    inputs:
+      resume_run:
+        description: A run whose state artifact the chain starts from, instead of preparing
+        default: ""
+      resume_state:
+        description: The state artifact of that run to start from, such as winarm-state-3
+        default: ""
 
 permissions:
-  contents: read
   actions: read
+  contents: read
 
 jobs:
 
@@ -46,11 +53,26 @@ jobs:
           if ($LASTEXITCODE) { throw 'clangarm64 provisioning failed' }
           Add-Content $env:GITHUB_PATH 'C:\msys64\clangarm64\bin'
       - name: Require a native core seed
+        if: inputs.resume_run == ''
         shell: bash
         run: test "$(sh scripts/stage0-runtime)" = core
-      - uses: ./.github/actions/prepare
+      - if: inputs.resume_run == ''
+        uses: ./.github/actions/prepare
+      # Resuming: the state an earlier run's job left is this job's state.
+      - name: Download the state to resume from
+        if: inputs.resume_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.resume_state }}
+          run-id: ${{ inputs.resume_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/resume
+      - name: Pass the resumed state on
+        if: inputs.resume_run != ''
+        shell: bash
+        run: mv "$RUNNER_TEMP/resume/winarm-state.tar" "$RUNNER_TEMP/winarm-state.tar"
       - name: Archive the state for the next job
-        if: steps.fixpoint.outputs.done != 'true'
+        if: inputs.resume_run == ''
         shell: bash
         run: |
           mkdir -p build release
