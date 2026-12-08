@@ -15,707 +15,245 @@ on:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
   workflow_dispatch:
-    inputs:
-      resume_run:
-        description: A run whose state artifact the chain starts from, instead of preparing
-        default: ""
-      resume_state:
-        description: The state artifact of that run to start from, such as winarm-state-3
-        default: ""
 
 permissions:
-  actions: read
   contents: read
+  actions: read
 
 jobs:
-
-  # The Windows ARM64 core seed, split into chained jobs so each stays under
-  # a hosted runner's six-hour limit: one prepares the compiler, and each
-  # after it builds one fixpoint stage (NUPP_FIXPOINT_STAGES=1), keeping the
-  # stages before it (NUPP_FIXPOINT_RESUME=1) from the state the job before
-  # uploaded. The job that finishes the fixpoint and its cold bootstrap
-  # uploads the seed; the jobs after it are skipped.
-  prepare:
-    name: Windows arm64 seed / prepare
-    runs-on: windows-11-arm
-    timeout-minutes: 350
-    env:
-      NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/compiler-build
+  # Build the compiler with the pinned core seed and archive its runtime and
+  # sidecars together on the host where they run.
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86-64
+            os: ubuntu-24.04
+            artifact: nupp-linux-x86_64
+            platform: x86_64-unknown-linux-gnu
+          - name: macOS arm64
+            os: macos-15
+            artifact: nupp-macos-arm64
+            platform: aarch64-apple-darwin
+          - name: Windows x86-64
+            os: windows-2022
+            artifact: nupp-windows-x86_64
+            platform: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
-      - name: Provision MSYS2's clangarm64 toolchain
-        shell: pwsh
-        run: |
-          $bash = 'C:/msys64/usr/bin/bash.exe'
-          if (!(Test-Path $bash)) { throw 'MSYS2 is required at C:/msys64' }
-          & $bash -lc 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
-          if ($LASTEXITCODE) { throw 'clangarm64 provisioning failed' }
-          Add-Content $env:GITHUB_PATH 'C:\msys64\clangarm64\bin'
+
       - name: Require a native core seed
-        if: inputs.resume_run == ''
         shell: bash
         run: test "$(sh scripts/stage0-runtime)" = core
-      - if: inputs.resume_run == ''
-        uses: ./.github/actions/prepare
-      # Resuming: the state an earlier run's job left is this job's state.
-      - name: Download the state to resume from
-        if: inputs.resume_run != ''
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ inputs.resume_state }}
-          run-id: ${{ inputs.resume_run }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/resume
-      - name: Pass the resumed state on
-        if: inputs.resume_run != ''
+
+      - uses: ./.github/actions/prepare
+
+      - name: Verify the native fixpoint and package the seed
         shell: bash
-        run: mv "$RUNNER_TEMP/resume/winarm-state.tar" "$RUNNER_TEMP/winarm-state.tar"
-      - name: Archive the state for the next job
-        if: inputs.resume_run == ''
+        run: ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds"
+
+      - name: Select macOS release signing
+        id: macos-signing
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/')
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        shell: bash
+        run: .github/scripts/select-macos-release-signing.sh
+
+      - name: Import the macOS Developer ID certificate
+        if: steps.macos-signing.outputs.enabled == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         shell: bash
         run: |
-          mkdir -p build release
-          paths=".nupp .nupp-cache"
-          for path in build/core-fixpoint build/core-fixpoint-cold release/seeds; do
-            [ ! -e "$path" ] || paths="$paths $path"
-          done
-          tar --force-local --exclude=.nupp/core-cli/chunks -cf "$RUNNER_TEMP/winarm-state.tar" $paths
-          ls -la "$RUNNER_TEMP/winarm-state.tar"
-      - name: Upload the state for the next job
-        if: steps.fixpoint.outputs.done != 'true'
+          set -euo pipefail
+          certificate="$RUNNER_TEMP/nupp-signing.p12"
+          keychain="$RUNNER_TEMP/nupp-signing.keychain-db"
+          keychain_password="$(uuidgen)"
+          printf '%s' "$APPLE_CERTIFICATE" | base64 -D > "$certificate"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -s \
+            -k "$keychain_password" "$keychain"
+          security list-keychain -d user -s "$keychain" login.keychain-db
+
+      - name: Build Nupp
+        env:
+          ARTIFACT_NAME: ${{ matrix.artifact }}
+          PLATFORM: ${{ matrix.platform }}
+          MACOS_RELEASE_SIGNING: ${{ steps.macos-signing.outputs.enabled }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./bin/nupp build --target dist
+          executable=nupp
+          [ "$RUNNER_OS" = Windows ] && executable=nupp.exe
+          package="release/package-$PLATFORM"
+          mkdir -p "$package/notices"
+          cp -RP "build/dist/$executable" "build/dist/$executable.core" "$package/"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            for dll in build/dist/*.dll; do
+              [ ! -f "$dll" ] || cp "$dll" "$package/"
+            done
+          fi
+
+          if [[ "$RUNNER_OS" == macOS && "$MACOS_RELEASE_SIGNING" == true ]]; then
+            for object in "$package/$executable.core"/*/lib/*.dylib "$package/$executable.core"/*/runtime; do
+              [ -f "$object" ] || continue
+              codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$object"
+            done
+          fi
+
+          cp NOTICE.md "$package/NOTICE.md"
+          cp notices/* "$package/notices/"
+          case "$RUNNER_OS" in
+            macOS)
+              if [[ "$MACOS_RELEASE_SIGNING" == true ]]; then
+                echo 'This archive is Developer ID signed and notarized by release CI.' > "$package/SIGNING.txt"
+              else
+                printf '%s\n' \
+                  'This archive is not Developer ID signed or notarized.' \
+                  'macOS may require explicit approval before the executable can run.' \
+                  > "$package/SIGNING.txt"
+              fi
+              ;;
+            Windows)
+              echo 'Windows release executables are unsigned by policy; Authenticode is not required to run them.' \
+                > "$package/SIGNING.txt"
+              ;;
+            *)
+              echo 'Linux executables do not use a platform code signature.' > "$package/SIGNING.txt"
+              ;;
+          esac
+          (
+            cd "$package"
+            find . -type f ! -name SHA256SUMS | LC_ALL=C sort | while IFS= read -r file; do
+              if command -v shasum >/dev/null; then shasum -a 256 "$file"; else sha256sum "$file"; fi
+            done > SHA256SUMS
+          )
+          # Names, contents and modes only: bsdtar and GNU tar otherwise write the
+          # clock, the runner's user, macOS extended attributes and AppleDouble
+          # `._` files, so no rebuild of a tag could reproduce its digest.
+          ./scripts/toolchain archive "$package" "release/$ARTIFACT_NAME.tar.gz" > /dev/null
+          mkdir "release/verify-$PLATFORM"
+          tar -xzf "release/$ARTIFACT_NAME.tar.gz" -C "release/verify-$PLATFORM"
+          (cd "release/verify-$PLATFORM" && { shasum -a 256 -c SHA256SUMS 2>/dev/null || sha256sum -c SHA256SUMS; })
+          test -f "release/verify-$PLATFORM/NOTICE.md"
+          (
+            cd "release/verify-$PLATFORM"
+            unset NUPP_COMPILER_ROOT NUPP_CORE_RUNTIME NUPP_CORE_COMPILER NUPP_CORE_CHUNK_CACHE NUPP_ZLIB_LIBRARY
+            export NUPP_HOST_OFFLINE=1
+            "./$executable" --help
+            mkdir -p smoke/src
+            cd smoke
+            cat > src/main.nupp <<'PROGRAM'
+          module main
+          local snapshot = require("nupp.snapshot")
+          print(snapshot.loadData(snapshot.saveData({answer = 42})).answer)
+          PROGRAM
+            cat > nupp.lua <<'MANIFEST'
+          return {include = {"src"}, build = {kind = "binary", stub = "nupp", entries = {"main"}, output = "build/smoke"}}
+          MANIFEST
+            "../$executable" check src/main.nupp
+            test "$("../$executable" run src/main.nupp)" = 42
+            "../$executable" build
+            suffix=
+            [ "$RUNNER_OS" != Windows ] || suffix=.exe
+            test "$("./build/smoke$suffix")" = 42
+          )
+          # A tag is what a user installs and `nupp --version` is what they are told
+          # they installed, and nothing but this makes the two agree: the number is a
+          # string in the source, set by the commit the tag names. Checked against the
+          # archived binary rather than against the source, so what is verified is the
+          # artifact that ships.
+          if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
+            printed="$("release/verify-$PLATFORM/$executable" --version)"
+            expected="nupp ${GITHUB_REF_NAME#v}"
+            if [ "$printed" != "$expected" ]; then
+              echo "tag $GITHUB_REF_NAME ships $printed; bump nupp.tools.version" >&2
+              exit 1
+            fi
+          fi
+
+      - name: Upload the native compiler package
         uses: actions/upload-artifact@v4
         with:
-          name: winarm-state-0
-          path: ${{ runner.temp }}/winarm-state.tar
-          retention-days: 3
+          name: ${{ matrix.artifact }}
+          path: release/${{ matrix.artifact }}.tar.gz
           if-no-files-found: error
 
-  stage1:
-    name: Windows arm64 seed / stage job 1
-    needs: prepare
-    runs-on: windows-11-arm
-    timeout-minutes: 350
-    env:
-      NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/compiler-build
-    outputs:
-      done: ${{ steps.fixpoint.outputs.done }}
+      - name: Upload the verified core seed
+        uses: actions/upload-artifact@v4
+        with:
+          name: nupp-core-seed-${{ matrix.platform }}
+          path: release/seeds/nupp-core-seed-*.tar.gz
+          if-no-files-found: error
+
+      - name: Notarize the macOS distribution
+        if: steps.macos-signing.outputs.enabled == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for runtime in release/package-${{ matrix.platform }}/nupp.core/*/runtime; do
+            codesign --verify --strict --verbose=2 "$runtime"
+          done
+          ditto -c -k --keepParent release/package-${{ matrix.platform }} \
+            "$RUNNER_TEMP/nupp-macos-notarization.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/nupp-macos-notarization.zip" \
+            --apple-id "$APPLE_ID" \
+            --password "$APPLE_APP_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" \
+            --wait
+          for runtime in release/package-${{ matrix.platform }}/nupp.core/*/runtime; do
+            spctl --assess --type execute --verbose=2 "$runtime"
+          done
+
+  release:
+    name: Add binaries to the release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
-      - name: Provision MSYS2's clangarm64 toolchain
-        shell: pwsh
-        run: |
-          $bash = 'C:/msys64/usr/bin/bash.exe'
-          if (!(Test-Path $bash)) { throw 'MSYS2 is required at C:/msys64' }
-          & $bash -lc 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
-          if ($LASTEXITCODE) { throw 'clangarm64 provisioning failed' }
-          Add-Content $env:GITHUB_PATH 'C:\msys64\clangarm64\bin'
-      - uses: ./.github/actions/c-assembler
-      - name: Download the state the job before left
-        uses: actions/download-artifact@v4
-        with:
-          name: winarm-state-0
-          path: ${{ runner.temp }}/state
-      - name: Restore the state
-        shell: bash
-        run: |
-          tar --force-local -xf "$RUNNER_TEMP/state/winarm-state.tar"
-          # A previous runner's timestamps cannot establish that its sources match.
-          rm -f .nupp/core-cli/stamp .nupp/core-cli/failed
-          NUPP_CORE_AUTO_REBUILD=0 ./bin/nupp version
-      - name: Build the next fixpoint stage
-        id: fixpoint
-        shell: bash
-        env:
-          NUPP_FIXPOINT_RESUME: "1"
-          NUPP_FIXPOINT_STAGES: "1"
-        run: |
-          set +e
-          ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds" 2>&1 | tee "$RUNNER_TEMP/fixpoint.log"
-          status=${PIPESTATUS[0]}
-          set -e
-          if [ "$status" = 0 ]; then
-            echo "done=true" >> "$GITHUB_OUTPUT"
-          elif grep -q 'paused for the next job' "$RUNNER_TEMP/fixpoint.log"; then
-            echo "done=false" >> "$GITHUB_OUTPUT"
-          else
-            exit "$status"
-          fi
-      - name: Upload the stages a failed comparison names
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: winarm-stage-runtimes-${{ github.job }}
-          path: |
-            build/core-fixpoint/stage*/runtime.exe
-            build/core-fixpoint/stage*/.runtime-source
-            build/core-fixpoint-cold/stages/stage*/runtime.exe
-          retention-days: 7
-          if-no-files-found: ignore
-      - name: Upload the verified core seed
-        if: steps.fixpoint.outputs.done == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: nupp-core-seed-aarch64-pc-windows-gnullvm
-          path: release/seeds/nupp-core-seed-*.tar.gz
-          if-no-files-found: error
-      - name: Archive the state for the next job
-        if: steps.fixpoint.outputs.done != 'true'
-        shell: bash
-        run: |
-          mkdir -p build release
-          paths=".nupp .nupp-cache"
-          for path in build/core-fixpoint build/core-fixpoint-cold release/seeds; do
-            [ ! -e "$path" ] || paths="$paths $path"
-          done
-          tar --force-local --exclude=.nupp/core-cli/chunks -cf "$RUNNER_TEMP/winarm-state.tar" $paths
-          ls -la "$RUNNER_TEMP/winarm-state.tar"
-      - name: Upload the state for the next job
-        if: steps.fixpoint.outputs.done != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: winarm-state-1
-          path: ${{ runner.temp }}/winarm-state.tar
-          retention-days: 3
-          if-no-files-found: error
 
-  stage2:
-    name: Windows arm64 seed / stage job 2
-    needs: stage1
-    if: needs.stage1.outputs.done != 'true'
-    runs-on: windows-11-arm
-    timeout-minutes: 350
-    env:
-      NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/compiler-build
-    outputs:
-      done: ${{ steps.fixpoint.outputs.done }}
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v4
-      - name: Provision MSYS2's clangarm64 toolchain
-        shell: pwsh
-        run: |
-          $bash = 'C:/msys64/usr/bin/bash.exe'
-          if (!(Test-Path $bash)) { throw 'MSYS2 is required at C:/msys64' }
-          & $bash -lc 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
-          if ($LASTEXITCODE) { throw 'clangarm64 provisioning failed' }
-          Add-Content $env:GITHUB_PATH 'C:\msys64\clangarm64\bin'
-      - uses: ./.github/actions/c-assembler
-      - name: Download the state the job before left
+      - name: Download the compiler packages and core seeds
         uses: actions/download-artifact@v4
         with:
-          name: winarm-state-1
-          path: ${{ runner.temp }}/state
-      - name: Restore the state
-        shell: bash
-        run: |
-          tar --force-local -xf "$RUNNER_TEMP/state/winarm-state.tar"
-          # A previous runner's timestamps cannot establish that its sources match.
-          rm -f .nupp/core-cli/stamp .nupp/core-cli/failed
-          NUPP_CORE_AUTO_REBUILD=0 ./bin/nupp version
-      - name: Build the next fixpoint stage
-        id: fixpoint
-        shell: bash
-        env:
-          NUPP_FIXPOINT_RESUME: "1"
-          NUPP_FIXPOINT_STAGES: "1"
-        run: |
-          set +e
-          ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds" 2>&1 | tee "$RUNNER_TEMP/fixpoint.log"
-          status=${PIPESTATUS[0]}
-          set -e
-          if [ "$status" = 0 ]; then
-            echo "done=true" >> "$GITHUB_OUTPUT"
-          elif grep -q 'paused for the next job' "$RUNNER_TEMP/fixpoint.log"; then
-            echo "done=false" >> "$GITHUB_OUTPUT"
-          else
-            exit "$status"
-          fi
-      - name: Upload the stages a failed comparison names
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: winarm-stage-runtimes-${{ github.job }}
-          path: |
-            build/core-fixpoint/stage*/runtime.exe
-            build/core-fixpoint/stage*/.runtime-source
-            build/core-fixpoint-cold/stages/stage*/runtime.exe
-          retention-days: 7
-          if-no-files-found: ignore
-      - name: Upload the verified core seed
-        if: steps.fixpoint.outputs.done == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: nupp-core-seed-aarch64-pc-windows-gnullvm
-          path: release/seeds/nupp-core-seed-*.tar.gz
-          if-no-files-found: error
-      - name: Archive the state for the next job
-        if: steps.fixpoint.outputs.done != 'true'
-        shell: bash
-        run: |
-          mkdir -p build release
-          paths=".nupp .nupp-cache"
-          for path in build/core-fixpoint build/core-fixpoint-cold release/seeds; do
-            [ ! -e "$path" ] || paths="$paths $path"
-          done
-          tar --force-local --exclude=.nupp/core-cli/chunks -cf "$RUNNER_TEMP/winarm-state.tar" $paths
-          ls -la "$RUNNER_TEMP/winarm-state.tar"
-      - name: Upload the state for the next job
-        if: steps.fixpoint.outputs.done != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: winarm-state-2
-          path: ${{ runner.temp }}/winarm-state.tar
-          retention-days: 3
-          if-no-files-found: error
+          path: release
+          pattern: nupp-*
+          merge-multiple: true
 
-  stage3:
-    name: Windows arm64 seed / stage job 3
-    needs: stage2
-    if: needs.stage2.outputs.done != 'true'
-    runs-on: windows-11-arm
-    timeout-minutes: 350
-    env:
-      NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/compiler-build
-    outputs:
-      done: ${{ steps.fixpoint.outputs.done }}
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v4
-      - name: Provision MSYS2's clangarm64 toolchain
-        shell: pwsh
-        run: |
-          $bash = 'C:/msys64/usr/bin/bash.exe'
-          if (!(Test-Path $bash)) { throw 'MSYS2 is required at C:/msys64' }
-          & $bash -lc 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
-          if ($LASTEXITCODE) { throw 'clangarm64 provisioning failed' }
-          Add-Content $env:GITHUB_PATH 'C:\msys64\clangarm64\bin'
-      - uses: ./.github/actions/c-assembler
-      - name: Download the state the job before left
-        uses: actions/download-artifact@v4
-        with:
-          name: winarm-state-2
-          path: ${{ runner.temp }}/state
-      - name: Restore the state
-        shell: bash
-        run: |
-          tar --force-local -xf "$RUNNER_TEMP/state/winarm-state.tar"
-          # A previous runner's timestamps cannot establish that its sources match.
-          rm -f .nupp/core-cli/stamp .nupp/core-cli/failed
-          NUPP_CORE_AUTO_REBUILD=0 ./bin/nupp version
-      - name: Build the next fixpoint stage
-        id: fixpoint
-        shell: bash
+      - name: Create or update the tagged release
         env:
-          NUPP_FIXPOINT_RESUME: "1"
-          NUPP_FIXPOINT_STAGES: "1"
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          set +e
-          ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds" 2>&1 | tee "$RUNNER_TEMP/fixpoint.log"
-          status=${PIPESTATUS[0]}
-          set -e
-          if [ "$status" = 0 ]; then
-            echo "done=true" >> "$GITHUB_OUTPUT"
-          elif grep -q 'paused for the next job' "$RUNNER_TEMP/fixpoint.log"; then
-            echo "done=false" >> "$GITHUB_OUTPUT"
-          else
-            exit "$status"
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME already exists; immutable assets are not replaced" >&2
+            exit 1
           fi
-      - name: Upload the stages a failed comparison names
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: winarm-stage-runtimes-${{ github.job }}
-          path: |
-            build/core-fixpoint/stage*/runtime.exe
-            build/core-fixpoint/stage*/.runtime-source
-            build/core-fixpoint-cold/stages/stage*/runtime.exe
-          retention-days: 7
-          if-no-files-found: ignore
-      - name: Upload the verified core seed
-        if: steps.fixpoint.outputs.done == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: nupp-core-seed-aarch64-pc-windows-gnullvm
-          path: release/seeds/nupp-core-seed-*.tar.gz
-          if-no-files-found: error
-      - name: Archive the state for the next job
-        if: steps.fixpoint.outputs.done != 'true'
-        shell: bash
-        run: |
-          mkdir -p build release
-          paths=".nupp .nupp-cache"
-          for path in build/core-fixpoint build/core-fixpoint-cold release/seeds; do
-            [ ! -e "$path" ] || paths="$paths $path"
-          done
-          tar --force-local --exclude=.nupp/core-cli/chunks -cf "$RUNNER_TEMP/winarm-state.tar" $paths
-          ls -la "$RUNNER_TEMP/winarm-state.tar"
-      - name: Upload the state for the next job
-        if: steps.fixpoint.outputs.done != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: winarm-state-3
-          path: ${{ runner.temp }}/winarm-state.tar
-          retention-days: 3
-          if-no-files-found: error
-
-  stage4:
-    name: Windows arm64 seed / stage job 4
-    needs: stage3
-    if: needs.stage3.outputs.done != 'true'
-    runs-on: windows-11-arm
-    timeout-minutes: 350
-    env:
-      NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/compiler-build
-    outputs:
-      done: ${{ steps.fixpoint.outputs.done }}
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v4
-      - name: Provision MSYS2's clangarm64 toolchain
-        shell: pwsh
-        run: |
-          $bash = 'C:/msys64/usr/bin/bash.exe'
-          if (!(Test-Path $bash)) { throw 'MSYS2 is required at C:/msys64' }
-          & $bash -lc 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
-          if ($LASTEXITCODE) { throw 'clangarm64 provisioning failed' }
-          Add-Content $env:GITHUB_PATH 'C:\msys64\clangarm64\bin'
-      - uses: ./.github/actions/c-assembler
-      - name: Download the state the job before left
-        uses: actions/download-artifact@v4
-        with:
-          name: winarm-state-3
-          path: ${{ runner.temp }}/state
-      - name: Restore the state
-        shell: bash
-        run: |
-          tar --force-local -xf "$RUNNER_TEMP/state/winarm-state.tar"
-          # A previous runner's timestamps cannot establish that its sources match.
-          rm -f .nupp/core-cli/stamp .nupp/core-cli/failed
-          NUPP_CORE_AUTO_REBUILD=0 ./bin/nupp version
-      - name: Build the next fixpoint stage
-        id: fixpoint
-        shell: bash
-        env:
-          NUPP_FIXPOINT_RESUME: "1"
-          NUPP_FIXPOINT_STAGES: "1"
-        run: |
-          set +e
-          ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds" 2>&1 | tee "$RUNNER_TEMP/fixpoint.log"
-          status=${PIPESTATUS[0]}
-          set -e
-          if [ "$status" = 0 ]; then
-            echo "done=true" >> "$GITHUB_OUTPUT"
-          elif grep -q 'paused for the next job' "$RUNNER_TEMP/fixpoint.log"; then
-            echo "done=false" >> "$GITHUB_OUTPUT"
-          else
-            exit "$status"
-          fi
-      - name: Upload the stages a failed comparison names
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: winarm-stage-runtimes-${{ github.job }}
-          path: |
-            build/core-fixpoint/stage*/runtime.exe
-            build/core-fixpoint/stage*/.runtime-source
-            build/core-fixpoint-cold/stages/stage*/runtime.exe
-          retention-days: 7
-          if-no-files-found: ignore
-      - name: Upload the verified core seed
-        if: steps.fixpoint.outputs.done == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: nupp-core-seed-aarch64-pc-windows-gnullvm
-          path: release/seeds/nupp-core-seed-*.tar.gz
-          if-no-files-found: error
-      - name: Archive the state for the next job
-        if: steps.fixpoint.outputs.done != 'true'
-        shell: bash
-        run: |
-          mkdir -p build release
-          paths=".nupp .nupp-cache"
-          for path in build/core-fixpoint build/core-fixpoint-cold release/seeds; do
-            [ ! -e "$path" ] || paths="$paths $path"
-          done
-          tar --force-local --exclude=.nupp/core-cli/chunks -cf "$RUNNER_TEMP/winarm-state.tar" $paths
-          ls -la "$RUNNER_TEMP/winarm-state.tar"
-      - name: Upload the state for the next job
-        if: steps.fixpoint.outputs.done != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: winarm-state-4
-          path: ${{ runner.temp }}/winarm-state.tar
-          retention-days: 3
-          if-no-files-found: error
-
-  stage5:
-    name: Windows arm64 seed / stage job 5
-    needs: stage4
-    if: needs.stage4.outputs.done != 'true'
-    runs-on: windows-11-arm
-    timeout-minutes: 350
-    env:
-      NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/compiler-build
-    outputs:
-      done: ${{ steps.fixpoint.outputs.done }}
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v4
-      - name: Provision MSYS2's clangarm64 toolchain
-        shell: pwsh
-        run: |
-          $bash = 'C:/msys64/usr/bin/bash.exe'
-          if (!(Test-Path $bash)) { throw 'MSYS2 is required at C:/msys64' }
-          & $bash -lc 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
-          if ($LASTEXITCODE) { throw 'clangarm64 provisioning failed' }
-          Add-Content $env:GITHUB_PATH 'C:\msys64\clangarm64\bin'
-      - uses: ./.github/actions/c-assembler
-      - name: Download the state the job before left
-        uses: actions/download-artifact@v4
-        with:
-          name: winarm-state-4
-          path: ${{ runner.temp }}/state
-      - name: Restore the state
-        shell: bash
-        run: |
-          tar --force-local -xf "$RUNNER_TEMP/state/winarm-state.tar"
-          # A previous runner's timestamps cannot establish that its sources match.
-          rm -f .nupp/core-cli/stamp .nupp/core-cli/failed
-          NUPP_CORE_AUTO_REBUILD=0 ./bin/nupp version
-      - name: Build the next fixpoint stage
-        id: fixpoint
-        shell: bash
-        env:
-          NUPP_FIXPOINT_RESUME: "1"
-          NUPP_FIXPOINT_STAGES: "1"
-        run: |
-          set +e
-          ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds" 2>&1 | tee "$RUNNER_TEMP/fixpoint.log"
-          status=${PIPESTATUS[0]}
-          set -e
-          if [ "$status" = 0 ]; then
-            echo "done=true" >> "$GITHUB_OUTPUT"
-          elif grep -q 'paused for the next job' "$RUNNER_TEMP/fixpoint.log"; then
-            echo "done=false" >> "$GITHUB_OUTPUT"
-          else
-            exit "$status"
-          fi
-      - name: Upload the stages a failed comparison names
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: winarm-stage-runtimes-${{ github.job }}
-          path: |
-            build/core-fixpoint/stage*/runtime.exe
-            build/core-fixpoint/stage*/.runtime-source
-            build/core-fixpoint-cold/stages/stage*/runtime.exe
-          retention-days: 7
-          if-no-files-found: ignore
-      - name: Upload the verified core seed
-        if: steps.fixpoint.outputs.done == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: nupp-core-seed-aarch64-pc-windows-gnullvm
-          path: release/seeds/nupp-core-seed-*.tar.gz
-          if-no-files-found: error
-      - name: Archive the state for the next job
-        if: steps.fixpoint.outputs.done != 'true'
-        shell: bash
-        run: |
-          mkdir -p build release
-          paths=".nupp .nupp-cache"
-          for path in build/core-fixpoint build/core-fixpoint-cold release/seeds; do
-            [ ! -e "$path" ] || paths="$paths $path"
-          done
-          tar --force-local --exclude=.nupp/core-cli/chunks -cf "$RUNNER_TEMP/winarm-state.tar" $paths
-          ls -la "$RUNNER_TEMP/winarm-state.tar"
-      - name: Upload the state for the next job
-        if: steps.fixpoint.outputs.done != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: winarm-state-5
-          path: ${{ runner.temp }}/winarm-state.tar
-          retention-days: 3
-          if-no-files-found: error
-
-  stage6:
-    name: Windows arm64 seed / stage job 6
-    needs: stage5
-    if: needs.stage5.outputs.done != 'true'
-    runs-on: windows-11-arm
-    timeout-minutes: 350
-    env:
-      NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/compiler-build
-    outputs:
-      done: ${{ steps.fixpoint.outputs.done }}
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v4
-      - name: Provision MSYS2's clangarm64 toolchain
-        shell: pwsh
-        run: |
-          $bash = 'C:/msys64/usr/bin/bash.exe'
-          if (!(Test-Path $bash)) { throw 'MSYS2 is required at C:/msys64' }
-          & $bash -lc 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
-          if ($LASTEXITCODE) { throw 'clangarm64 provisioning failed' }
-          Add-Content $env:GITHUB_PATH 'C:\msys64\clangarm64\bin'
-      - uses: ./.github/actions/c-assembler
-      - name: Download the state the job before left
-        uses: actions/download-artifact@v4
-        with:
-          name: winarm-state-5
-          path: ${{ runner.temp }}/state
-      - name: Restore the state
-        shell: bash
-        run: |
-          tar --force-local -xf "$RUNNER_TEMP/state/winarm-state.tar"
-          # A previous runner's timestamps cannot establish that its sources match.
-          rm -f .nupp/core-cli/stamp .nupp/core-cli/failed
-          NUPP_CORE_AUTO_REBUILD=0 ./bin/nupp version
-      - name: Build the next fixpoint stage
-        id: fixpoint
-        shell: bash
-        env:
-          NUPP_FIXPOINT_RESUME: "1"
-          NUPP_FIXPOINT_STAGES: "1"
-        run: |
-          set +e
-          ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds" 2>&1 | tee "$RUNNER_TEMP/fixpoint.log"
-          status=${PIPESTATUS[0]}
-          set -e
-          if [ "$status" = 0 ]; then
-            echo "done=true" >> "$GITHUB_OUTPUT"
-          elif grep -q 'paused for the next job' "$RUNNER_TEMP/fixpoint.log"; then
-            echo "done=false" >> "$GITHUB_OUTPUT"
-          else
-            exit "$status"
-          fi
-      - name: Upload the stages a failed comparison names
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: winarm-stage-runtimes-${{ github.job }}
-          path: |
-            build/core-fixpoint/stage*/runtime.exe
-            build/core-fixpoint/stage*/.runtime-source
-            build/core-fixpoint-cold/stages/stage*/runtime.exe
-          retention-days: 7
-          if-no-files-found: ignore
-      - name: Upload the verified core seed
-        if: steps.fixpoint.outputs.done == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: nupp-core-seed-aarch64-pc-windows-gnullvm
-          path: release/seeds/nupp-core-seed-*.tar.gz
-          if-no-files-found: error
-      - name: Archive the state for the next job
-        if: steps.fixpoint.outputs.done != 'true'
-        shell: bash
-        run: |
-          mkdir -p build release
-          paths=".nupp .nupp-cache"
-          for path in build/core-fixpoint build/core-fixpoint-cold release/seeds; do
-            [ ! -e "$path" ] || paths="$paths $path"
-          done
-          tar --force-local --exclude=.nupp/core-cli/chunks -cf "$RUNNER_TEMP/winarm-state.tar" $paths
-          ls -la "$RUNNER_TEMP/winarm-state.tar"
-      - name: Upload the state for the next job
-        if: steps.fixpoint.outputs.done != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: winarm-state-6
-          path: ${{ runner.temp }}/winarm-state.tar
-          retention-days: 3
-          if-no-files-found: error
-
-  stage7:
-    name: Windows arm64 seed / stage job 7
-    needs: stage6
-    if: needs.stage6.outputs.done != 'true'
-    runs-on: windows-11-arm
-    timeout-minutes: 350
-    env:
-      NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/compiler-build
-    outputs:
-      done: ${{ steps.fixpoint.outputs.done }}
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v4
-      - name: Provision MSYS2's clangarm64 toolchain
-        shell: pwsh
-        run: |
-          $bash = 'C:/msys64/usr/bin/bash.exe'
-          if (!(Test-Path $bash)) { throw 'MSYS2 is required at C:/msys64' }
-          & $bash -lc 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
-          if ($LASTEXITCODE) { throw 'clangarm64 provisioning failed' }
-          Add-Content $env:GITHUB_PATH 'C:\msys64\clangarm64\bin'
-      - uses: ./.github/actions/c-assembler
-      - name: Download the state the job before left
-        uses: actions/download-artifact@v4
-        with:
-          name: winarm-state-6
-          path: ${{ runner.temp }}/state
-      - name: Restore the state
-        shell: bash
-        run: |
-          tar --force-local -xf "$RUNNER_TEMP/state/winarm-state.tar"
-          # A previous runner's timestamps cannot establish that its sources match.
-          rm -f .nupp/core-cli/stamp .nupp/core-cli/failed
-          NUPP_CORE_AUTO_REBUILD=0 ./bin/nupp version
-      - name: Build the next fixpoint stage
-        id: fixpoint
-        shell: bash
-        env:
-          NUPP_FIXPOINT_RESUME: "1"
-          NUPP_FIXPOINT_STAGES: "1"
-        run: |
-          set +e
-          ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds" 2>&1 | tee "$RUNNER_TEMP/fixpoint.log"
-          status=${PIPESTATUS[0]}
-          set -e
-          if [ "$status" = 0 ]; then
-            echo "done=true" >> "$GITHUB_OUTPUT"
-          elif grep -q 'paused for the next job' "$RUNNER_TEMP/fixpoint.log"; then
-            echo "done=false" >> "$GITHUB_OUTPUT"
-          else
-            exit "$status"
-          fi
-      - name: Upload the stages a failed comparison names
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: winarm-stage-runtimes-${{ github.job }}
-          path: |
-            build/core-fixpoint/stage*/runtime.exe
-            build/core-fixpoint/stage*/.runtime-source
-            build/core-fixpoint-cold/stages/stage*/runtime.exe
-          retention-days: 7
-          if-no-files-found: ignore
-      - name: Upload the verified core seed
-        if: steps.fixpoint.outputs.done == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: nupp-core-seed-aarch64-pc-windows-gnullvm
-          path: release/seeds/nupp-core-seed-*.tar.gz
-          if-no-files-found: error
-      - name: Archive the state for the next job
-        if: steps.fixpoint.outputs.done != 'true'
-        shell: bash
-        run: |
-          mkdir -p build release
-          paths=".nupp .nupp-cache"
-          for path in build/core-fixpoint build/core-fixpoint-cold release/seeds; do
-            [ ! -e "$path" ] || paths="$paths $path"
-          done
-          tar --force-local --exclude=.nupp/core-cli/chunks -cf "$RUNNER_TEMP/winarm-state.tar" $paths
-          ls -la "$RUNNER_TEMP/winarm-state.tar"
-      - name: Upload the state for the next job
-        if: steps.fixpoint.outputs.done != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: winarm-state-7
-          path: ${{ runner.temp }}/winarm-state.tar
-          retention-days: 3
-          if-no-files-found: error
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --generate-notes --verify-tag
