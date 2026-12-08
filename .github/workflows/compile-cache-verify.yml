@@ -8,10 +8,12 @@ name: Compile cache verify
 # hit again and compare. That costs what the cache saves, so pull requests, pushes
 # and fixpoint runs never do it; this job does, twice a day, on the trunk.
 #
-# The suites run twice: the first run keeps the chunks, the second runs with
-# NUPP_COMPILE_CACHE_VERIFY=1, which fails a test whose kept chunk differs from a
-# fresh one. A second run that compared nothing fails too, since a verifier that
-# checks nothing passes.
+# The chunks the previous run kept are restored first, with the key that seals
+# them, so the first pass's hits were kept on an earlier commit: a read a record
+# left out shows up as soon as that input changes between runs. The stamp is the
+# core compiler's identity, so only runs with the same compiler build share hits.
+# The second pass hits on every chunk the first one kept, which checks the cache
+# within one commit and keeps the run from passing having compared nothing.
 
 on:
   workflow_dispatch:
@@ -43,16 +45,30 @@ jobs:
       - name: Build the compiler
         uses: ./.github/actions/prepare
 
-      - name: Keep the chunks
-        shell: bash
-        env:
-          NUPP_CORE_MODULE_CACHE: ${{ runner.temp }}/module-cache
-        run: ./bin/nupp test --jobs=2 $SUITES
+      - name: Restore the chunks the previous run kept
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/compile-cache-verify/modules
+            ~/.cache/nupp/compile-cache.key
+          key: compile-cache-verify-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}
+          restore-keys: compile-cache-verify-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Compare every kept chunk with a fresh compile
+      - name: Compare chunks kept on earlier commits with a fresh compile
         shell: bash
         env:
-          NUPP_CORE_MODULE_CACHE: ${{ runner.temp }}/module-cache
+          NUPP_CORE_MODULE_CACHE: ${{ github.workspace }}/build/compile-cache-verify/modules
+          NUPP_COMPILE_CACHE_VERIFY: "1"
+          NUPP_COMPILE_CACHE_VERIFY_LOG: ${{ runner.temp }}/verified-restored.log
+        run: |
+          mkdir -p "$NUPP_CORE_MODULE_CACHE"
+          ./bin/nupp test --jobs=2 $SUITES
+          echo "compared $(wc -l < "$NUPP_COMPILE_CACHE_VERIFY_LOG" 2>/dev/null || echo 0) chunk loads kept by an earlier run"
+
+      - name: Compare every chunk this run kept with a fresh compile
+        shell: bash
+        env:
+          NUPP_CORE_MODULE_CACHE: ${{ github.workspace }}/build/compile-cache-verify/modules
           NUPP_COMPILE_CACHE_VERIFY: "1"
           NUPP_COMPILE_CACHE_VERIFY_LOG: ${{ runner.temp }}/verified.log
         run: |
@@ -62,3 +78,12 @@ jobs:
               exit 1
           fi
           echo "compared $(wc -l < "$NUPP_COMPILE_CACHE_VERIFY_LOG") kept chunk loads"
+
+      - name: Save the chunks for the next run
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/compile-cache-verify/modules
+            ~/.cache/nupp/compile-cache.key
+          key: compile-cache-verify-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}
