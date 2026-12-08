@@ -42,6 +42,7 @@ runs:
         prefix="$family${ImageVersion:-$RUNNER_NAME}-"
         echo "core-family=$family" >> "$GITHUB_OUTPUT"
         echo "artifact=nupp-compiler-v1-$family" >> "$GITHUB_OUTPUT"
+        echo "pieces-artifact=nupp-compiler-pieces-v1-$family" >> "$GITHUB_OUTPUT"
         echo "core-prefix=$prefix" >> "$GITHUB_OUTPUT"
         mode=full
         key="$prefix$CORE_INPUTS"
@@ -175,6 +176,27 @@ runs:
         bash .github/scripts/restore-queue-artifact.sh "$COMPILER_ARTIFACT" \
           "$RUNNER_TEMP/nupp-compiler-handoff" compiler-key "$COMPILER_RECEIPT" core-cli.tar
 
+    # The pieces the queue's build made, under the same receipt as its
+    # compiler. Queue caches are scoped to the queue ref, so without these a
+    # trunk push saves a compiler and no pieces, and every build that starts
+    # from that compiler re-emits the whole catalog.
+    - name: Recover the pieces verified by the merge queue
+      if: >-
+        env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true'
+        && steps.corecli.outputs.cache-hit != 'true'
+        && github.event_name == 'push'
+        && (github.ref_name == 'main' || github.ref_name == 'core-dev'
+          || github.ref_name == github.event.repository.default_branch)
+      shell: bash
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PIECES_ARTIFACT: ${{ steps.keys.outputs.pieces-artifact }}
+        COMPILER_RECEIPT: ${{ steps.keys.outputs.receipt }}
+      run: |
+        bash .github/scripts/restore-queue-artifact.sh "$PIECES_ARTIFACT" \
+          "$RUNNER_TEMP/nupp-pieces-handoff" compiler-key "$COMPILER_RECEIPT" pieces.tar
+
     - name: Recover the PR compiler for the identical merge candidate
       if: >-
         env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true'
@@ -229,9 +251,26 @@ runs:
           rm -rf "$staged"
         fi
 
+    - id: handoff-pieces
+      name: Unpack the pieces handoff
+      if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && steps.corecli.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        temp="$RUNNER_TEMP"
+        if [ "$RUNNER_OS" = Windows ]; then temp=$(cygpath -u "$temp"); fi
+        archive="$temp/nupp-pieces-handoff/pieces.tar"
+        if [ -f "$archive" ]; then
+          mkdir -p .nupp-cache/compiler-build
+          if tar -xf "$archive" -C .nupp-cache/compiler-build \
+              && compgen -G '.nupp-cache/compiler-build/pieces/*.record' > /dev/null; then
+            echo "restored=true" >> "$GITHUB_OUTPUT"
+            echo "Restored the compiler's pieces from a build artifact."
+          fi
+        fi
+
     # An exact generation needs no linker inputs. Only a build restores them.
     - id: pieces
-      if: steps.corecli.outputs.cache-hit != 'true'
+      if: steps.corecli.outputs.cache-hit != 'true' && steps.handoff-pieces.outputs.restored != 'true'
       uses: actions/cache/restore@v4
       with:
         path: .nupp-cache/compiler-build/pieces
@@ -288,6 +327,35 @@ runs:
           ${{ runner.temp }}/compiler-key
         overwrite: true
         retention-days: 7
+        if-no-files-found: error
+
+    # A merge candidate's pieces go beside its compiler, so the trunk push
+    # that lands it can save them where every branch can read them.
+    - name: Archive the compiler's pieces
+      id: archive-pieces
+      if: >-
+        env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true'
+        && steps.keys.outputs.runtime == 'core' && github.event_name == 'merge_group'
+        && hashFiles('.nupp-cache/compiler-build/pieces/*.record') != ''
+      shell: bash
+      env:
+        COMPILER_RECEIPT: ${{ steps.keys.outputs.receipt }}
+      run: |
+        temp="$RUNNER_TEMP"
+        if [ "$RUNNER_OS" = Windows ]; then temp=$(cygpath -u "$temp"); fi
+        mkdir -p "$temp/nupp-pieces-out"
+        tar -C .nupp-cache/compiler-build -cf "$temp/nupp-pieces-out/pieces.tar" pieces
+        printf '%s\n' "$COMPILER_RECEIPT" > "$temp/nupp-pieces-out/compiler-key"
+
+    - name: Publish the compiler's pieces
+      continue-on-error: true
+      if: steps.archive-pieces.outcome == 'success'
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.keys.outputs.pieces-artifact }}
+        path: ${{ runner.temp }}/nupp-pieces-out
+        overwrite: true
+        retention-days: 2
         if-no-files-found: error
 
     - name: Upload the failed core bootstrap log

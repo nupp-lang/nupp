@@ -1010,7 +1010,13 @@ jobs:
       - name: Save new project module pieces
         continue-on-error: true
         # A failed assertion still leaves complete, content-validated pieces.
-        if: ${{ !cancelled() && steps.suite.outputs.pieces-changed == 'true' && steps.project-pieces.outputs.cache-hit != 'true' }}
+        # Only the default branch saves: a queue or task ref's cache is
+        # readable by that ref alone, and its copies evicted the trunk's.
+        if: >-
+          ${{ !cancelled() && steps.suite.outputs.pieces-changed == 'true'
+          && steps.project-pieces.outputs.cache-hit != 'true'
+          && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+          && (github.event_name == 'push' || github.event_name == 'schedule') }}
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/nupp/project-pieces
