@@ -720,17 +720,24 @@ local function describeColdCore(context: any, request: any): (any, any)
     }, {catalog = catalog, assigned = assigned, version = context.coreProgram.version}
 end
 
-local function prepareColdCore(preparation: any, dynamic: boolean): (any, any)
+-- Prepares the lane's modules in `lowered`. The coordinator kept pieces for
+-- the lane's other modules, so none of those is lowered here.
+local function prepareColdCore(preparation: any, dynamic: boolean, lowered: {string}): (any, any)
     local corepiece = require("nupp.compiler.vm.corepiece")
     local tagged = require("nupp.compiler.vm.taggedprofile")
     local catalog = preparation.catalog
     catalog.dynamicRequires = dynamic
     local state = corepiece.program(catalog, tagged.forVersion(preparation.version))
+    local lowering: {[string]: boolean} = {}
+    for _, name in ipairs(lowered) do
+        assert(preparation.assigned[name], "cold lane was not assigned " .. name)
+        lowering[name] = true
+    end
     local assigned: {[string]: integer} = {}
     local dependencies: {[string]: {string}} = {}
     local remaining: integer = 0
     for index, module in ipairs(catalog.modules) do
-        if preparation.assigned[module.name] then
+        if lowering[module.name] then
             corepiece.prepare(state, index)
             assigned[module.name] = index
             dependencies[module.name] = corepiece.initializerDependencies(state, index)
@@ -806,7 +813,7 @@ local function serve(request: any): any
 
         return answer
     elseif request.kind == "prepare-core" then
-        local answer, emission = prepareColdCore(assert(workerContext), request.dynamic)
+        local answer, emission = prepareColdCore(assert(workerContext), request.dynamic, request.lowered)
         workerContext = emission
         answer.emissionHeap = coldHeap()
 

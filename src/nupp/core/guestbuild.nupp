@@ -1580,7 +1580,7 @@ local function compileRetained(
     jobs: number,
     follow: boolean,
     staging: boolean
-): any
+): (any, boolean?)
     local record = kept.record
     local cyclic: {[string]: boolean} = {}
     for _, name in ipairs(record.cyclic) do
@@ -1696,7 +1696,7 @@ local function compileRetained(
     if result == nil then
         progress("guest module workers: ", tostring(why), "\n")
 
-        return nil
+        return nil, true
     end
     for index, module in ipairs(modules) do
         if previous[module.name] ~= nil then
@@ -1707,7 +1707,7 @@ local function compileRetained(
     if not ok then
         progress("guest module workers: ", tostring(linked), "\n")
 
-        return nil
+        return nil, true
     end
     keptcatalog.replace(root, caseName, version, kept, store, pieces, result.coreBodies, result.coreRecords)
     progress(
@@ -1795,21 +1795,13 @@ local function discoverModules(
     return modules, requests
 end
 
--- Keep the same checked inputs and locally numbered pieces as a serial build.
--- The workers supplied the trees' summaries and the exact bytes they linked.
-local function keepCold(
-    root: string,
-    caseName: string,
-    names: {string},
-    version: integer,
-    project: any,
-    plan: any,
-    result: any,
-    pieces: {any}
-): nil
+-- The piece store of cold catalog `plan` and each module's key in it, keyed
+-- as a serial build keys them: by what each module's check read. Nil when
+-- nothing may be kept, or a module's check read other bytes than it has.
+local function coldStore(root: string, names: {string}, project: any, plan: any): any
     local observed = piecestore.observe(root, project, plan.modules, true)
     if observed == nil then
-        return
+        return nil
     end
     local catalog: any = {
         modules = plan.modules,
@@ -1824,24 +1816,64 @@ local function keepCold(
     }
     local store = piecestore.open(root, catalog, observed)
     if store == nil then
-        return
+        return nil
     end
-    local keys: {string?} = {}
+    local keys: {string} = {}
     for index, module in ipairs(plan.modules) do
         local facts = store.observed(index)
         local key = store.key(index)
-        if key == nil
-            or facts.source ~= module.source
-            or not store.keep(key, pieces[index], result.coreBodies[module.name])
+        if key == nil or facts.source ~= module.source then
+            store.close()
+
+            return nil
+        end
+        keys[index] = key
+    end
+
+    return {catalog = catalog, store = store, keys = keys, reused = {}}
+end
+
+-- The kept piece of each module of cold catalog `plan` whose key `kept`
+-- holds one, in `kept.reused` by module index, and its initializer's kind by
+-- module name: those modules are not lowered again.
+local function reuseCold(kept: any, plan: any): {[string]: string}
+    local kinds: {[string]: string} = {}
+    for index, module in ipairs(plan.modules) do
+        local key = kept.keys[index]
+        local piece = kept.store.present(key) and kept.store.lookup(key) or nil
+        if piece ~= nil and piece.module.name == module.name and piece.module.path == module.path then
+            kept.reused[index] = piece
+            kinds[module.name] = corepiece.initializerResult(piece)
+        end
+    end
+
+    return kinds
+end
+
+-- Keep the same checked inputs and locally numbered pieces as a serial build.
+-- The workers supplied the trees' summaries and the exact bytes they linked.
+local function keepCold(
+    root: string,
+    caseName: string,
+    version: integer,
+    kept: any,
+    plan: any,
+    result: any,
+    pieces: {any}
+): nil
+    local catalog, store = kept.catalog, kept.store
+    catalog.dynamicModules = plan.dynamicModules
+    for index, module in ipairs(plan.modules) do
+        if kept.reused[index] == nil
+            and not store.keep(kept.keys[index], pieces[index], result.coreBodies[module.name])
         then
             store.close()
 
             return
         end
-        keys[index] = key
         catalog.moduleWitnesses[module.name] = module.witnesses
     end
-    keptcatalog.remember(root, caseName, version, catalog, store, keys, pieces)
+    keptcatalog.remember(root, caseName, version, catalog, store, kept.keys, pieces)
     store.close()
 end
 
@@ -1856,7 +1888,8 @@ local function discoverCold(
     jobs: number,
     follow: boolean,
     staging: boolean,
-    emit: boolean?
+    emit: boolean?,
+    lowerAll: boolean?
 ): ({any}?, {[string]: any}?, any?, string?)
     local fs = require("nupp.compiler.fs")
     local parallelcheck = require("nupp.tools.build.parallelcheck")
@@ -1909,6 +1942,26 @@ local function discoverCold(
         roots[#roots + 1] = request
     end
     roots[#roots + 1] = "src/" .. forwardedexports.MODULE:gsub("%.", "/")
+    -- Each module whose piece is kept under what its check read is not
+    -- lowered again, so an edit lowers the modules whose checks it reaches.
+    local kept: any = nil
+    local keyed = 0.0
+
+    local function keptPieces(plan: any): {[string]: string}
+        local keying = os.monotonic()
+        local made, problem = pcall(coldStore, root, names, project, plan)
+        keyed = os.monotonic() - keying
+        if not made then
+            progress("guest cold catalog: could not key pieces: ", tostring(problem), "\n")
+        end
+        kept = made and problem or nil
+        if kept == nil or lowerAll then
+            return {}
+        end
+
+        return reuseCold(kept, plan)
+    end
+
     local started = os.monotonic()
     local result, why = parallelcheck.run({
         root = root,
@@ -1921,6 +1974,7 @@ local function discoverCold(
         jobs = jobs,
         coreSourcePath = sourcePath,
         assembleCoreProgram = emit and assemble or nil,
+        keptCorePieces = emit and keptPieces or nil,
         coreProgram = {
             discovery = true,
             roots = roots,
@@ -1936,21 +1990,43 @@ local function discoverCold(
     end
     local plan = result.coldProgram or assemble(result.coreRecords)
     local linked = nil
+    local reused = 0
     if emit then
         local pieces: {any} = {}
         for index, module in ipairs(plan.modules) do
-            pieces[index] = assert(result.corePieces[module.name])
+            pieces[index] = kept and kept.reused[index] or assert(result.corePieces[module.name])
+            reused += kept and kept.reused[index] and 1 or 0
         end
-        linked = link(caseName, pieces, plan.entry)
-        local kept, problem = pcall(keepCold, root, caseName, names, version, project, plan, result, pieces)
-        if not kept then
-            progress("guest cold catalog: could not keep pieces: ", tostring(problem), "\n")
+        local ok, problem = pcall(link, caseName, pieces, plan.entry)
+        if not ok and reused > 0 then
+            -- A kept piece no longer links: what it read of another module,
+            -- an initializer's result or a callee's signature, has changed.
+            -- Every module is lowered again, as a serial build does.
+            progress("guest cold catalog: lowering every module again: ", tostring(problem), "\n")
+
+            return discoverCold(root, caseName, names, fixture, project, version, jobs, follow, staging, emit, true)
+        elseif not ok then
+            error(problem, 0)
+        end
+        linked = problem
+        if kept ~= nil then
+            local stored, why = pcall(keepCold, root, caseName, version, kept, plan, result, pieces)
+            if not stored then
+                progress("guest cold catalog: could not keep pieces: ", tostring(why), "\n")
+            end
         end
     end
     progress(
         (
-            "guest cold catalog: %s %d modules with %d workers in %.0fms\n"
-        ):format(emit and "emitted" or "discovered", #plan.modules, result.workers, os.monotonic() - started)
+            "guest cold catalog: %s %d modules with %d workers in %.0fms, reusing %d kept pieces keyed in %.0fms\n"
+        ):format(
+            emit and "emitted" or "discovered",
+            #plan.modules,
+            result.workers,
+            os.monotonic() - started,
+            reused,
+            keyed
+        )
     )
 
     return plan.modules, plan.requests, linked, nil
@@ -2175,16 +2251,23 @@ local function programCatalog(
     local catalog: any = nil
     if projectEntry == nil and project ~= nil and version >= 8 and not fresh then
         local kept = keptcatalog.plan(root, caseName, version, project, names)
+        -- Workers that refused the kept catalog found what a serial reuse
+        -- would refuse too. The cold catalog checks on every worker instead,
+        -- and still reuses each piece kept under what its check read.
+        local declined: boolean? = false
         if kept ~= nil then
             if compileJobs ~= nil and version == corepiece.VERSION and os.getenv("NUPP_GUEST_PIECES") ~= "compare" then
-                local linked = compileRetained(root, caseName, version, project, kept, compileJobs, follow, staging)
+                local linked
+                linked, declined = compileRetained(root, caseName, version, project, kept, compileJobs, follow, staging)
                 if linked ~= nil then
                     project.persist()
 
                     return nil, linked
                 end
             end
-            catalog = keptcatalog.reuse(kept, project, step, observePieces and observe or nil)
+            if not declined then
+                catalog = keptcatalog.reuse(kept, project, step, observePieces and observe or nil)
+            end
         end
     end
     if catalog == nil then

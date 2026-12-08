@@ -75,13 +75,17 @@ end
 
 -- The backend uses the checked trees on their own lanes. It shares only
 -- the ordered module summaries and the kinds their initializers answer.
+-- A module with a kept piece (`kept`, by name) is neither prepared nor
+-- emitted: its piece answers its initializer's kind.
 local function lowerColdProgram(
     program: any,
     owners: {[string]: integer},
     request: function(requests: {[integer]: any}): {[integer]: any},
-    emit: function(assigned: {[integer]: {string}}, kinds: {[string]: string}): nil
+    emit: function(assigned: {[integer]: {string}}, kinds: {[string]: string}): nil,
+    kept: {[string]: string}
 ): nil
     local assigned: {[integer]: {string}} = {}
+    local lowered: {[integer]: {string}} = {}
     local order: {[string]: integer} = {}
     for index, module in ipairs(program.modules) do
         local name = module.name as string
@@ -89,6 +93,11 @@ local function lowerColdProgram(
         local names = assigned[lane] or {}
         names[#names + 1] = name
         assigned[lane], order[name] = names, index
+        if kept[name] == nil then
+            local emitted = lowered[lane] or {}
+            emitted[#emitted + 1] = name
+            lowered[lane] = emitted
+        end
     end
     local started = os.monotonic()
     local describe: {[integer]: any} = {}
@@ -120,7 +129,7 @@ local function lowerColdProgram(
     local described = os.monotonic()
     local prepare: {[integer]: any} = {}
     for lane in pairs(assigned) do
-        prepare[lane] = {kind = "prepare-core", dynamic = dynamic}
+        prepare[lane] = {kind = "prepare-core", dynamic = dynamic, lowered = lowered[lane] or {}}
     end
     local dependencies: {[string]: {string}} = {}
     for lane, answer in pairs(request(prepare)) do
@@ -139,7 +148,12 @@ local function lowerColdProgram(
     local settled: {[string]: string} = {}
     local waiting: {string} = {}
     for _, module in ipairs(program.modules) do
-        waiting[#waiting + 1] = module.name
+        local kind = kept[module.name]
+        if kind ~= nil then
+            settled[module.name] = kind
+        else
+            waiting[#waiting + 1] = module.name
+        end
     end
     while #waiting ~= 0 do
         local nextWave: {string} = {}
@@ -177,7 +191,7 @@ local function lowerColdProgram(
         waiting = nextWave
     end
     local initialized = os.monotonic()
-    emit(assigned, settled)
+    emit(lowered, settled)
     if tracing() then
         io.stderr:write(
             (
@@ -1302,7 +1316,8 @@ function parallelcheck.run(input: any): (any?, string?)
     if discovering and input.assembleCoreProgram ~= nil then
         local worked, program = pcall(function(): any
             local ordered = input.assembleCoreProgram(coreRecords)
-            lowerColdProgram(ordered, coreOwners, requestLanes, emitColdPieces)
+            local kept = input.keptCorePieces and input.keptCorePieces(ordered) or {}
+            lowerColdProgram(ordered, coreOwners, requestLanes, emitColdPieces, kept)
 
             return ordered
         end)
