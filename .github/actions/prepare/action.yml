@@ -56,6 +56,7 @@ runs:
         # Names the commit a trunk build was made from, beside its key, so a
         # branch can find the build of one of its own ancestors.
         echo "commit-marker=nupp-corecli-at-v1-$family$GITHUB_SHA-${key#"$family"}" >> "$GITHUB_OUTPUT"
+        echo "receipt=$key-stage-${NUPP_CORE_SECOND_STAGE:-self}" >> "$GITHUB_OUTPUT"
         echo "runtime=$(sh scripts/stage0-runtime)" >> "$GITHUB_OUTPUT"
 
     - name: Install the Linux core SDK
@@ -156,6 +157,24 @@ runs:
         name: ${{ steps.keys.outputs.artifact }}
         path: ${{ runner.temp }}/nupp-compiler-handoff
 
+    # GitHub scopes caches to their queue ref. A trunk push or a rebuilt
+    # queue candidate can use the successful run of this exact commit instead.
+    - name: Recover the compiler verified by the merge queue
+      if: >-
+        env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true'
+        && steps.corecli.outputs.cache-hit != 'true'
+        && (github.event_name == 'merge_group' || (github.event_name == 'push'
+          && (github.ref_name == 'main' || github.ref_name == 'core-dev'
+            || github.ref_name == github.event.repository.default_branch)))
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        COMPILER_ARTIFACT: ${{ steps.keys.outputs.artifact }}
+        COMPILER_RECEIPT: ${{ steps.keys.outputs.receipt }}
+      run: |
+        bash .github/scripts/restore-queue-artifact.sh "$COMPILER_ARTIFACT" \
+          "$RUNNER_TEMP/nupp-compiler-handoff" compiler-key "$COMPILER_RECEIPT" core-cli.tar
+
     - name: Recover a compiler after cache eviction
       if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true' && steps.keys.outputs.mode == 'full' && steps.corecli.outputs.cache-matched-key == ''
       shell: bash
@@ -163,7 +182,11 @@ runs:
         GH_TOKEN: ${{ github.token }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         COMPILER_ARTIFACT: ${{ steps.keys.outputs.artifact }}
-      run: bash .github/scripts/restore-trunk-artifact.sh "$COMPILER_ARTIFACT" "$RUNNER_TEMP/nupp-compiler-handoff"
+      run: |
+        handoff="$RUNNER_TEMP/nupp-compiler-handoff"
+        if [ ! -s "$handoff/core-cli.tar" ]; then
+          bash .github/scripts/restore-trunk-artifact.sh "$COMPILER_ARTIFACT" "$handoff"
+        fi
 
     - name: Unpack the compiler handoff
       if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && steps.corecli.outputs.cache-hit != 'true'
@@ -225,10 +248,13 @@ runs:
     - name: Archive the prepared compiler
       if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true' && steps.keys.outputs.runtime == 'core'
       shell: bash
+      env:
+        COMPILER_RECEIPT: ${{ steps.keys.outputs.receipt }}
       run: |
         temp="$RUNNER_TEMP"
         if [ "$RUNNER_OS" = Windows ]; then temp=$(cygpath -u "$temp"); fi
         tar -C .nupp --exclude=core-cli/chunks -cf "$temp/core-cli.tar" core-cli
+        printf '%s\n' "$COMPILER_RECEIPT" > "$temp/compiler-key"
 
     - name: Publish the prepared compiler
       continue-on-error: true
@@ -236,7 +262,9 @@ runs:
       uses: actions/upload-artifact@v4
       with:
         name: ${{ steps.keys.outputs.artifact }}
-        path: ${{ runner.temp }}/core-cli.tar
+        path: |
+          ${{ runner.temp }}/core-cli.tar
+          ${{ runner.temp }}/compiler-key
         overwrite: true
         retention-days: 7
         if-no-files-found: error

@@ -1166,7 +1166,8 @@ jobs:
             digest=$(
               {
                 git ls-tree HEAD -- .gitattributes .github/actions/prepare .github/actions/c-assembler \
-                  .github/scripts/restore-trunk-artifact.sh bin evals/lib native notices nupp.lua runtime scripts \
+                  .github/scripts/restore-trunk-artifact.sh .github/scripts/restore-queue-artifact.sh \
+                  bin evals/lib native notices nupp.lua runtime scripts \
                   src templates tests/run.lua tests/cache.lua tests/groups.lua tests/core tests/fixtures/nativeheap \
                   tests/tools/test/runner
                 git show HEAD:.github/workflows/compiler.yml | awk '
@@ -1200,7 +1201,10 @@ jobs:
         run: |
           if [[ -n "$KEY" && "${{ github.event_name }}" != schedule && "${{ github.event_name }}" != workflow_dispatch ]]; then
             if [[ "${{ steps.fixpoint-receipt.outputs.cache-hit }}" != true ]]; then
-              bash .github/scripts/restore-trunk-artifact.sh "$KEY" build
+              bash .github/scripts/restore-queue-artifact.sh "$KEY" build ci-fixpoint-receipt "$KEY"
+              if [[ "$(cat build/ci-fixpoint-receipt 2>/dev/null)" != "$KEY" ]]; then
+                bash .github/scripts/restore-trunk-artifact.sh "$KEY" build
+              fi
             fi
           fi
           if [[ -n "$KEY" && "${{ github.event_name }}" != schedule && "${{ github.event_name }}" != workflow_dispatch &&
@@ -1224,7 +1228,7 @@ jobs:
         run: printf '%s\n' "$KEY" > build/ci-fixpoint-receipt
 
       - name: Save the verified fixpoint
-        if: steps.check-fixpoint-receipt.outputs.hit != 'true' && steps.fixpoint-inputs.outputs.key != ''
+        if: steps.fixpoint-receipt.outputs.cache-hit != 'true' && steps.fixpoint-inputs.outputs.key != ''
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
@@ -1232,7 +1236,11 @@ jobs:
           key: ${{ steps.fixpoint-inputs.outputs.key }}
 
       - name: Publish the verified fixpoint across trunks
-        if: steps.check-fixpoint-receipt.outputs.hit != 'true' && steps.fixpoint-inputs.outputs.key != '' && github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'core-dev' || github.ref_name == github.event.repository.default_branch)
+        if: >-
+          steps.fixpoint-inputs.outputs.key != ''
+          && (github.event_name == 'merge_group' || (github.event_name == 'push'
+            && (github.ref_name == 'main' || github.ref_name == 'core-dev'
+              || github.ref_name == github.event.repository.default_branch)))
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:

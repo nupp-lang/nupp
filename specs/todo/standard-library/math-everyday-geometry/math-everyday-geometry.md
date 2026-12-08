@@ -56,6 +56,50 @@ Relevant implementation and documentation:
   camera matrices, and a `[0, 1]` clip-depth convention. It already performs
   geometry; the missing piece is a reusable general surface with native lowering.
 
+### What current Nupp expresses, materializes and refuses
+
+Measured at `1f3c50e55` on the VM with fixed-layout `float64` structs
+(`Vec3`, `Quat`, `Mat4` holding `m: float64[16]`, `Transform3` holding
+`Vec3`/`Quat`/`Vec3`, `Aabb3` holding two `Vec3`). "Materializes" is the managed
+heap growth per call or row, from `collectgarbage("count")` around 10,000 calls
+or 1,000 rows with the collector stopped. A CPU `@aot` body is lowered with the
+rest of the program, so each `@aot` form measured the same as its ordinary
+twin; `nupp check` is where `@aot` refuses.
+
+| Area | Ordinary Nupp expresses | Materializes | `@aot` refuses |
+| --- | --- | --- | --- |
+| Vectors | Every operation in the table, as named functions over struct fields. `add`, `cross` and `copy` return a fresh struct; `addInto` writes a destination; `dot` and `length` return a number. Assignment shares the struct, so `copy` is the only independent value. | A returned `Vec3` is 32 B per call. `addInto`, `dot`, `length` and scalar multi-return chains are 0 B. | A constructor call, so every returned-result form (`return Vec3(...)`) and every local temporary (`local t = Vec3()`): `NUPP2903`. Destination forms, `dot`, `length`, `math.sqrt` and an in-place `crossInto(out, out, c)` that loads before it stores are admitted. |
+| Matrices | Identity, multiply, transpose and inverse over a `float64[16]` field, written as loops or unrolled. | Each `a.m[i]` read or write of the inline array is 80 B, so a loop `mulInto` is 11,520 B per call (144 accesses). Binding `const am = a.m` once leaves one 80 B view per matrix. | A returned or temporary `Mat4`: `NUPP2903`. A destination `mulInto` over fixed-array fields is admitted. |
+| Quaternions | Multiply, conjugate, normalize, axis-angle and slerp, with `math.sin`, `math.cos` and `math.acos`. | A returned `Quat` is 32 B per call; `quatMulInto` is 0 B. | A returned `Quat`: `NUPP2903`. `math.sin`, `math.cos`, `math.tan` and `error(...)` are admitted. |
+| Transforms | Composition and point/direction transform over nested `Transform3` fields; the projection needs `math.tan`. | Each nested field read (`t.scale.x`) is 80 B, so a point transform is 480 B per call (6 reads). | A returned or temporary result: `NUPP2903`. Nested field reads and destination writes are admitted. |
+| Bounds | Empty/expand/merge/overlap over nested `min`/`max` `Vec3` fields. | Each nested field access is 80 B, so a one-axis `expand` is 320 B per call (4 accesses). | A returned `Aabb3`: `NUPP2903`. Destination forms are admitted. |
+| Batches | Points over `table.Array` AoS rows and `"columnar"` SoA fields, through `span.Span`/`span.WriteSpan`. A struct element passed to a helper needs `exclusive` on that parameter: `NUPP2603`, in ordinary code and in `@aot` alike. | SoA field reads are 0 B per row, plus about 300 B per batch for the view. An AoS element access (`rows[i].x`) is 80 B, so a three-field translate is 480 B per row. Reading a `Mat4` field inside the loop adds 80 B per entry read (960 B per row for 12). | Admitted: columnar and packed spans, a span passed to another `@aot` function, and a span element passed to an `exclusive` destination helper. |
+| Precision | `math.f32` binary32 operations, which round each step; a `float32` field read widens and plain operators compute binary64. | Nothing beyond the struct costs above. | Admitted: `math.f32.add`/`mul`/`sub` on `float32` struct fields. |
+
+Structural refusals apply to every area in the same way: a nested function, varargs,
+`goto`, an interpolated string, an optional call or index, or an `@unsafe`
+construct is `NUPP2903`; `@aot` on anything but a replaceable top-level local
+function is `NUPP2902`. A native-only entry reached from Lua is `NUPP2910`, and
+a write to a native-only aggregate's field is `NUPP2911`. A record parameter,
+which a GC-managed geometry type would be, is not refused by `nupp check`.
+
+On the native core an aliased `math.tan` (`local tan = math.tan`) and a trig call
+whose argument is itself a call are nil at run time, in ordinary code and in
+`@aot` (nupp-lang/nupp#296). The Tecs camera's aliasing form hits it.
+
+The missing representations are therefore a fresh or temporary fixed-layout
+value inside `@aot`, and an access to a nested struct, inline array or AoS
+element that does not materialize a view. Both block allocation-free
+returned-result and composed forms; the destination forms already express the
+operation table.
+
+Operator convenience is a separate question. A struct cannot declare an
+operator: `metamethod __add` inside a struct is `NUPP2118`, an inline
+`function __add` is an ordinary method, and `a + b` on two structs is
+`NUPP2003`. A record with an installed `__add` contract works in ordinary code
+and costs 176 B per `+`. None of this blocks an operation, because every
+operator has a named form.
+
 ### Odin comparison
 
 [Odin's language](https://odin-lang.org/docs/overview/) has fixed-array arithmetic,
