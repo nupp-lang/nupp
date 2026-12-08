@@ -1,6 +1,13 @@
 name: Pinned C libraries
 on:
   workflow_dispatch:
+  # Only core-dev saves the built libraries, and a ref reads only its own
+  # caches and core-dev's. GitHub evicts an entry nobody has read for a week,
+  # or sooner when the repository's caches are over quota, and only a change
+  # to the inputs pushes core-dev. This run keeps core-dev's entries read, and
+  # rebuilds them once a day at most when they were evicted anyway.
+  schedule:
+    - cron: '23 9 * * *'
   # The trunks and ready PRs only; a draft or a bare branch runs nothing.
   push:
     branches: [main, core-dev]
@@ -36,9 +43,14 @@ on:
     paths: *inputs
 permissions:
   contents: read
+env:
+  # Every other ref restores core-dev's entries and saves none of its own.
+  SAVE_CACHE: ${{ github.ref == 'refs/heads/core-dev' }}
 concurrency:
   group: c-libraries-${{ github.ref }}
-  cancel-in-progress: true
+  # A cancelled core-dev run saves nothing, so a busy day left core-dev with
+  # no entry at all. Its next run waits instead.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/core-dev' }}
 jobs:
   conformance:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -70,7 +82,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./.github/scripts/select-msvc-x64.ps1
-      - uses: actions/cache@v4
+      - id: cache
+        uses: actions/cache/restore@v4
         with:
           path: .nupp-c-library-cache
           key: c-libraries-${{ matrix.target }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/native-libraries', 'scripts/c-libraries/**', 'native/markdown/**', 'native/sqlite/**', 'notices/cmark-gfm-LICENSE.txt', 'notices/sqlite-PUBLIC-DOMAIN.txt') }}
@@ -82,7 +95,9 @@ jobs:
         env:
           NUPP_NATIVE_TARGET: ${{ matrix.target }}
           NUPP_TOOLCHAIN_DIR: ${{ github.workspace }}/.nupp-c-library-cache
-          NUPP_NATIVE_JOBS: '2'
+          # The Linux and Windows runners have four cores. The MSVC OpenSSL
+          # build runs nmake, which builds one file at a time whatever this says.
+          NUPP_NATIVE_JOBS: '4'
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
             # Git also ships link.exe; OpenSSL must call the MSVC linker.
@@ -100,6 +115,11 @@ jobs:
           fi
           sh .github/scripts/test-libuv.sh
           sh .github/scripts/test-markdown.sh
+      - if: env.SAVE_CACHE == 'true' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .nupp-c-library-cache
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         with:
           name: c-library-abi-${{ matrix.target }}
@@ -138,7 +158,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/cache@v4
+      - id: cache
+        uses: actions/cache/restore@v4
         with:
           path: .nupp-c-library-cache
           key: libffi-${{ matrix.target }}-${{ hashFiles('scripts/toolchain.pins', 'scripts/native-libraries', 'scripts/c-libraries/libffi.sh', 'scripts/c-libraries/libffiprobe.c') }}
@@ -157,6 +178,11 @@ jobs:
           done
           export PATH="$PWD/build/no-rust-tools:$PATH"
           sh scripts/test-libffi
+      - if: env.SAVE_CACHE == 'true' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .nupp-c-library-cache
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         with:
           name: libffi-abi-${{ matrix.target }}
@@ -179,10 +205,16 @@ jobs:
         run: |
           $bash = 'C:/msys64/usr/bin/bash.exe'
           if (!(Test-Path $bash)) { throw 'MSYS2 is required at C:/msys64' }
-          & $bash -lc 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
+          # The compiler, linker and LLVM tools only. The whole toolchain group
+          # also brings lldb, clang-tools-extra and the analyzer, and with them
+          # Python, Tcl/Tk and ncurses, which took most of this step's minutes
+          # to unpack and which nothing here runs. The download itself is
+          # seconds, so caching the packages would save nothing.
+          & $bash -lc 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-clang mingw-w64-clang-aarch64-lld mingw-w64-clang-aarch64-llvm mingw-w64-clang-aarch64-llvm-tools mingw-w64-clang-aarch64-compiler-rt mingw-w64-clang-aarch64-crt mingw-w64-clang-aarch64-headers mingw-w64-clang-aarch64-libc++ mingw-w64-clang-aarch64-libunwind mingw-w64-clang-aarch64-winpthreads mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
           if ($LASTEXITCODE) { throw 'clangarm64 provisioning failed' }
           Add-Content $env:GITHUB_PATH 'C:\msys64\clangarm64\bin'
-      - uses: actions/cache@v4
+      - id: cache
+        uses: actions/cache/restore@v4
         with:
           path: .nupp-c-library-cache
           key: c-libraries-aarch64-pc-windows-gnullvm-${{ hashFiles('scripts/toolchain.pins', 'scripts/native-libraries', 'scripts/host-machine', 'scripts/c-libraries/**', 'native/crc/**', 'native/markdown/**', 'native/yaml/**', 'native/sqlite/**', 'notices/*LICENSE*', 'notices/sqlite-PUBLIC-DOMAIN.txt') }}
@@ -211,3 +243,8 @@ jobs:
           cmake -S tests/fixtures/c-libraries/sqlite -B build/sqlite-probe -G Ninja -DCMAKE_BUILD_TYPE=Release -DNUPP_SQLITE="$sqlite"
           cmake --build build/sqlite-probe
           PATH="$sqlite/bin:$PATH" build/sqlite-probe/sqlite-probe.exe
+      - if: env.SAVE_CACHE == 'true' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .nupp-c-library-cache
+          key: ${{ steps.cache.outputs.cache-primary-key }}
