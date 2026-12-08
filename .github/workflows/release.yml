@@ -120,6 +120,17 @@ jobs:
           else
             exit "$status"
           fi
+      - name: Upload the stages a failed comparison names
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: winarm-stage-runtimes-${{ github.job }}
+          path: |
+            build/core-fixpoint/stage*/runtime.exe
+            build/core-fixpoint/stage*/.runtime-source
+            build/core-fixpoint-cold/stages/stage*/runtime.exe
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Upload the verified core seed
         if: steps.fixpoint.outputs.done == 'true'
         uses: actions/upload-artifact@v4
@@ -199,6 +210,17 @@ jobs:
           else
             exit "$status"
           fi
+      - name: Upload the stages a failed comparison names
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: winarm-stage-runtimes-${{ github.job }}
+          path: |
+            build/core-fixpoint/stage*/runtime.exe
+            build/core-fixpoint/stage*/.runtime-source
+            build/core-fixpoint-cold/stages/stage*/runtime.exe
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Upload the verified core seed
         if: steps.fixpoint.outputs.done == 'true'
         uses: actions/upload-artifact@v4
@@ -278,6 +300,17 @@ jobs:
           else
             exit "$status"
           fi
+      - name: Upload the stages a failed comparison names
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: winarm-stage-runtimes-${{ github.job }}
+          path: |
+            build/core-fixpoint/stage*/runtime.exe
+            build/core-fixpoint/stage*/.runtime-source
+            build/core-fixpoint-cold/stages/stage*/runtime.exe
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Upload the verified core seed
         if: steps.fixpoint.outputs.done == 'true'
         uses: actions/upload-artifact@v4
@@ -357,6 +390,17 @@ jobs:
           else
             exit "$status"
           fi
+      - name: Upload the stages a failed comparison names
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: winarm-stage-runtimes-${{ github.job }}
+          path: |
+            build/core-fixpoint/stage*/runtime.exe
+            build/core-fixpoint/stage*/.runtime-source
+            build/core-fixpoint-cold/stages/stage*/runtime.exe
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Upload the verified core seed
         if: steps.fixpoint.outputs.done == 'true'
         uses: actions/upload-artifact@v4
@@ -436,6 +480,17 @@ jobs:
           else
             exit "$status"
           fi
+      - name: Upload the stages a failed comparison names
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: winarm-stage-runtimes-${{ github.job }}
+          path: |
+            build/core-fixpoint/stage*/runtime.exe
+            build/core-fixpoint/stage*/.runtime-source
+            build/core-fixpoint-cold/stages/stage*/runtime.exe
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Upload the verified core seed
         if: steps.fixpoint.outputs.done == 'true'
         uses: actions/upload-artifact@v4
@@ -515,6 +570,17 @@ jobs:
           else
             exit "$status"
           fi
+      - name: Upload the stages a failed comparison names
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: winarm-stage-runtimes-${{ github.job }}
+          path: |
+            build/core-fixpoint/stage*/runtime.exe
+            build/core-fixpoint/stage*/.runtime-source
+            build/core-fixpoint-cold/stages/stage*/runtime.exe
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Upload the verified core seed
         if: steps.fixpoint.outputs.done == 'true'
         uses: actions/upload-artifact@v4
@@ -594,6 +660,17 @@ jobs:
           else
             exit "$status"
           fi
+      - name: Upload the stages a failed comparison names
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: winarm-stage-runtimes-${{ github.job }}
+          path: |
+            build/core-fixpoint/stage*/runtime.exe
+            build/core-fixpoint/stage*/.runtime-source
+            build/core-fixpoint-cold/stages/stage*/runtime.exe
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Upload the verified core seed
         if: steps.fixpoint.outputs.done == 'true'
         uses: actions/upload-artifact@v4
