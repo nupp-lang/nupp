@@ -1,0 +1,86 @@
+module nupp.core.catalogpebranches
+
+-- Branches on booleans the caller passes, built by the partial evaluator, as
+-- `simd`'s lane extrema test them. A nested `if` that leaves inside the arm
+-- of an `and` test tells that arm only what the flag is: past the outer `if`
+-- the flag is unknown again (tests/core/guests/run.lua, peBranches).
+local function isNaN(value: any): boolean
+    return value ~= value
+end
+
+local function extremum(a: any, b: any, minimum: boolean, propagating: boolean): any
+    if isNaN(a) or isNaN(b) then
+        if propagating then
+            return 0 / 0
+        elseif isNaN(a) and isNaN(b) then
+            return 0 / 0
+        end
+        return isNaN(a) and b or a
+    end
+    if a == b and (a as number) == 0 then
+        local negativeA = 1 / (a as number) < 0
+        if minimum then
+            return negativeA and a or b
+        end
+        return negativeA and b or a
+    end
+    if minimum then
+        return (a as number) < (b as number) and a or b
+    end
+
+    return (a as number) > (b as number) and a or b
+end
+
+local function chosen(a: any, b: any, minimum: boolean): any
+    if minimum then
+        return (a as number) < (b as number) and a or b
+    end
+
+    return (a as number) > (b as number) and a or b
+end
+
+local function flagged(minimum: boolean): integer
+    if minimum then
+        return 1
+    end
+
+    return 2
+end
+
+local function smaller(a: any, b: any): any
+    return (a as number) < (b as number) and a or b
+end
+
+local function zeroBranch(a: any, b: any, minimum: boolean): any
+    if a == b and a == 0 then
+        local negativeA = 1 / a < 0
+        if minimum then
+            return negativeA and a or b
+        end
+        return negativeA and b or a
+    end
+    if minimum then
+        return a < b and a or b
+    end
+
+    return a > b and a or b
+end
+
+local failed: {string} = {}
+
+local function expect(ok: boolean, name: string): nil
+    if not ok then
+        failed[#failed + 1] = name
+    end
+end
+
+expect(flagged(true) == 1 and flagged(false) == 2, "flagged")
+expect(smaller(3, 2) == 2 and smaller(2, 3) == 2, "smaller")
+expect(chosen(3, 2, true) == 2 and chosen(3, 2, false) == 3, "chosen")
+expect(zeroBranch(3, 2, true) == 2, "zeroBranch")
+expect(extremum(3, 2, true, false) == 2, "extremum min")
+expect(extremum(3, 2, false, false) == 3, "extremum max")
+expect(extremum(1.5, 4.5, true, true) == 1.5, "extremum float min")
+assert(#failed == 0, table.concat(failed, ","))
+
+export const result = flagged(true) + flagged(false) + smaller(3, 2) + extremum(3, 2, true, false)

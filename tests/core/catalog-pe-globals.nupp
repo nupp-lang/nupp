@@ -1,0 +1,61 @@
+module nupp.core.catalogpeglobals
+
+-- A raising function that first tests a global the caller set, as the test
+-- library's `notexecuted` tests the runner's case context. Interpreting the
+-- test at build time would answer what the compiler's own global table
+-- holds, so the call is made when the program runs.
+local suite = {}
+
+local function fail(message: string, level: integer?): never
+    error(message, (level or 1) + 1)
+end
+
+local function context(): any
+    return rawget(_G, "__NUPP_PE_GLOBALS_CONTEXT")
+end
+
+function suite.refuse(reason: string): never
+    if context() == nil then
+        fail("outside", 2)
+    elseif type(reason) ~= "string" or reason == "" then
+        fail("empty", 2)
+    end
+    error({refused = true, reason = reason}, 0)
+end
+
+local function plain(): string
+    if context() == nil then
+        return "outside"
+    end
+    return "inside"
+end
+
+local function refuseWhy(): nil
+    suite.refuse("why")
+end
+
+local function refuseEmpty(): nil
+    suite.refuse("")
+end
+
+local function raised(f: any): string
+    local ok, problem = pcall(f)
+    if ok then
+        return "returned"
+    end
+    if type(problem) == "table" then
+        return (problem as any).reason
+    end
+
+    return tostring(problem):match("([%a]+)$") ?? "?"
+end
+
+assert(plain() == "outside", "plain outside")
+assert(raised(refuseWhy) == "outside", "refuse outside")
+rawset(_G, "__NUPP_PE_GLOBALS_CONTEXT", {})
+assert(plain() == "inside", "plain inside")
+assert(raised(refuseWhy) == "why", "refuse inside")
+assert(raised(refuseEmpty) == "empty", "refuse empty")
+rawset(_G, "__NUPP_PE_GLOBALS_CONTEXT", nil)
+
+export const result = 7

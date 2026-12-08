@@ -437,6 +437,10 @@ export function build(
             elseif sharedhandoff then
                 -- [32,56) is disjoint retained bridge scratch.
                 offset(at - 1, 19, HANDOFF_STATE)
+            elseif entry[4] == "input" and at == 1 then
+                -- An entry that reads its input itself is lent the words
+                -- after the index.
+                offset(0, 20, 8)
             else
                 emit(arm.ldr(8, at - 1, 20, at * 8))
             end

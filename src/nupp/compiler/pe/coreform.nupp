@@ -30,7 +30,8 @@ checked type, an expression the type the checker inferred for it, and a
 function and a call the effect summary of the body they run.
 
 Expressions are `const`, `var`, `global`, `unop`, `binop`, `cond`, `let`,
-`call`, `prim`, `index`, `new`, `table`, `module` and `member`. A module
+`call`, `prim`, `index`, `new`, `table`, `cast`, `test`, `module` and
+`member`. A module
 `const` bound to a number reads as that `const`, and one bound to a `require`
 as a `module`; a member of a `module` is a `member`, carrying the checked
 declaration it names, which the evaluator asks the ABI it is bound to about.
@@ -46,6 +47,7 @@ module nupp.compiler.pe.coreform
 local cst = require("nupp.compiler.syntax.cst")
 local graph = require("nupp.compiler.vm.graph")
 local lexer = require("nupp.compiler.syntax.lexer")
+local programgraph = require("nupp.compiler.vm.programgraph")
 
 --- A numbered variable. `owner` is the function whose frame holds it, or nil
 --- for a module binding: a function, a record or a record method.
@@ -64,6 +66,8 @@ export type Function = {
     name: string,
     var: integer?,
     params: {integer},
+    modes: {[integer]: string},
+    generic: boolean,
     body: {any},
     signature: any,
     effects: any,
@@ -279,10 +283,30 @@ local function logical(st: any, node: any, op: string): any
     return out
 end
 
+-- `a ?? b` is `let t = a in cond(t == nil, b, t)`, `b` evaluated only when
+-- `a` is nil. The test is marked as the coalescing one, which a guest graph
+-- makes as the tagged profile's `isNil`.
+local function coalesce(st: any, node: any): any
+    local lhs = expression(st, node.lhs)
+    local t = temp(st, lhs.type)
+    local test = position(node, {kind = "binop", op = "==", lhs = var(t, lhs.type), rhs = const(nil)})
+    test.nilTest, test.node = true, node
+    local out = expressionNode(node, {
+        kind = "cond",
+        test = test,
+        yes = expression(st, node.rhs),
+        no = var(t, lhs.type)
+    })
+
+    return expressionNode(node, {kind = "let", var = t, value = lhs, body = out})
+end
+
 local function binary(st: any, node: any): any
     local op = node.op.text
     if op == "and" or op == "or" then
         return logical(st, node, op)
+    elseif op == "??" then
+        return coalesce(st, node)
     end
     if op == "~=" then
         local equal = expressionNode(node, {
@@ -324,11 +348,33 @@ local function call(st: any, node: any, callee: any, args: {any}): any
     return out
 end
 
+-- A construction of a record this module does not shape, such as one
+-- another module declares: its fields in the order the checker bound them,
+-- each value supplied or the field's constant default.
+local function foreignConstruction(st: any, node: any): any
+    local bindings = node.recordFields
+    if type(bindings) ~= "table" or node.constructorEntry then
+        refuse(node, "construction the checker did not bind field by field")
+    end
+    -- The record's table, which the profile reads before the fields.
+    local class = expression(st, node.obj)
+    local fields: {any} = {}
+    for i, binding in ipairs(bindings) do
+        if binding.node then
+            fields[i] = {name = binding.name, value = expression(st, binding.node), default = nil}
+        else
+            fields[i] = {name = binding.name, value = nil, default = binding.defaultValue}
+        end
+    end
+
+    return expressionNode(node, {kind = "new", record = nil, foreign = true, class = class, fields = fields})
+end
+
 local function construction(st: any, node: any): any
     local record = node.obj.kind == "name" and node.obj.token.definition and st.byDefinition[node.obj.token.definition]
     local shape = record and st.records[record]
     if not shape then
-        refuse(node, "construction of a record declared elsewhere")
+        return foreignConstruction(st, node)
     end
     local fields: {any} = {}
     for i, arg in ipairs(node.args.exprs or {}) do
@@ -474,6 +520,21 @@ expression = function(st: any, node: any): any
         })
     elseif kind == "tableExpr" then
         return tableConstructor(st, node)
+    elseif kind == "ternary" then
+        -- `c ? a : b`: the truth of `c` picks the one arm that runs.
+        return expressionNode(node, {
+            kind = "cond",
+            test = expression(st, node.cond),
+            yes = expression(st, node.ifTrue),
+            no = expression(st, node.ifFalse)
+        })
+    elseif kind == "castExpr" then
+        -- `e as T` is the operand's value, read as type `T`.
+        return expressionNode(node, {kind = "cast", operand = expression(st, node.expr)})
+    elseif kind == "isExpr" then
+        -- `e is T`: the checked test of the operand's value against `T`,
+        -- a record another module declares included.
+        return expressionNode(node, {kind = "test", operand = expression(st, node.expr)})
     end
 
     return refuse(node, "expression " .. tostring(kind))
@@ -560,7 +621,15 @@ local function compound(st: any, out: {any}, stat: any): nil
     end
     local target = place(st, out, stat.target, true)
     local value = expression(st, stat.value)
-    write(out, target, expressionNode(stat, {kind = "binop", op = op, lhs = target, rhs = value}))
+    -- The operation the checker inferred for the statement is the checked
+    -- binop a tier lowers.
+    local operation = expressionNode(stat.compoundOperation or stat, {
+        kind = "binop",
+        op = op,
+        lhs = target,
+        rhs = value
+    })
+    write(out, target, operation)
 end
 
 local function locals(st: any, out: {any}, stat: any): nil
@@ -611,9 +680,14 @@ local function isNil(n: integer, t: any): any
     return {kind = "binop", op = "==", lhs = var(n, t), rhs = const(nil)}
 end
 
--- `for v = a, b, c do B end`: `fornumprep` answers the first value and the
+-- `for v = a, b, c do B end`: its three controls, evaluated in order into
+-- temporaries, then the loop. `fornumprep` answers the first value and the
 -- limit Lua's rules convert `b` to, or nil when the loop runs no iteration and
--- an error for a zero step; `fornumnext` answers the next value or nil.
+-- an error for a zero step; `fornumnext` answers the next value or nil. The
+-- `fornum` statement carries both that desugared loop, which interpretation
+-- and a loop of known controls run, and the checked statement, whose numeric
+-- meaning the tagged profile owns for controls not known. The loop's body
+-- statements from `from` on are the source's.
 local function numericFor(st: any, out: {any}, stat: any): nil
     local t = stat.var.inferredType
     if t and t.tag == "uint64" then
@@ -622,41 +696,120 @@ local function numericFor(st: any, out: {any}, stat: any): nil
     local start = expression(st, stat.start)
     local stop = expression(st, stat.stop)
     local step = stat.step and expression(st, stat.step) or const(1)
-    local i, limit, by = temp(st, t), temp(st, stop.type), temp(st, step.type)
-    push(out, {kind = "bind", vars = {by}, values = {step}})
-    local prep = position(stat, {kind = "prim", op = "fornumprep", args = {start, stop, var(by, step.type)}})
-    push(out, position(stat, {kind = "bind", vars = {i, limit}, values = {prep}}))
-    local body = {exitWhen(isNil(i, t), true), {kind = "bind", vars = {declare(st, stat.var)}, values = {var(i, t)}}}
+    local from, to, by = temp(st, start.type), temp(st, stop.type), temp(st, step.type)
+    push(out, position(stat, {kind = "bind", vars = {from, to, by}, values = {start, stop, step}}))
+    local i, limit = temp(st, t), temp(st, stop.type)
+    local controls = {var(from, start.type), var(to, stop.type), var(by, step.type)}
+    local prep = position(stat, {kind = "prim", op = "fornumprep", args = controls})
+    local counter = declare(st, stat.var)
+    local loopBody = {exitWhen(isNil(i, t), true), {kind = "bind", vars = {counter}, values = {var(i, t)}}}
     for _, s in ipairs(block(st, stat.body)) do
-        body[#body + 1] = s
+        loopBody[#loopBody + 1] = s
     end
     local next = {kind = "prim", op = "fornumnext", args = {var(i, t), var(limit, stop.type), var(by, step.type)}}
-    push(out, position(stat, {kind = "loop", body = body, step = {{kind = "set", var = i, value = next}}}))
+    local desugared = {
+        position(stat, {
+            kind = "bind",
+            vars = {i, limit},
+            values = {prep}
+        }),
+        position(stat, {
+            kind = "loop",
+            body = loopBody,
+            step = {{kind = "set", var = i, value = next}}
+        })
+    }
+    push(
+        out,
+        position(stat, {
+            kind = "fornum",
+            node = stat,
+            controls = {from, to, by},
+            names = {counter},
+            from = 3,
+            desugared = desugared
+        })
+    )
 end
 
 -- `for a, b in f, s, c do B end`: call `f(s, c)` each step, stop at nil, and
--- carry the first result into the next call.
+-- carry the first result into the next call. The `forin` statement carries
+-- that desugared loop, which interpretation runs, and the checked statement,
+-- whose iteration the tagged profile owns: `pairs` and `ipairs` as the
+-- runtime steps them, any other iterator called each step.
 local function genericFor(st: any, out: {any}, stat: any): nil
     local values: {any} = {}
     for i, node in ipairs(stat.exprs) do
         values[i] = expression(st, node)
     end
     local f, s, c = temp(st, nil), temp(st, nil), temp(st, nil)
-    push(out, position(stat, {kind = "bind", vars = {f, s, c}, values = values}))
     local names: {integer} = {}
     for i, token in ipairs(stat.names) do
         names[i] = declare(st, token)
     end
     local first = st.vars[names[1]]
-    local body = {
+    local loopBody = {
         {kind = "bind", vars = names, values = {{kind = "call", callee = var(f), args = {var(s), var(c)}}}},
         exitWhen(isNil(names[1], first.type), true),
         {kind = "set", var = c, value = var(names[1], first.type)}
     }
     for _, s2 in ipairs(block(st, stat.body)) do
-        body[#body + 1] = s2
+        loopBody[#loopBody + 1] = s2
     end
-    push(out, position(stat, {kind = "loop", body = body, step = {}}))
+    local desugared = {
+        position(stat, {
+            kind = "bind",
+            vars = {f, s, c},
+            values = values
+        }),
+        position(stat, {
+            kind = "loop",
+            body = loopBody,
+            step = {}
+        })
+    }
+    push(out, position(stat, {kind = "forin", node = stat, names = names, from = 4, desugared = desugared}))
+end
+
+-- The name `function a.b:c` gives its function: every token of the path.
+local function memberName(stat: any): string
+    local name = ""
+    for _, token in ipairs(stat.name) do
+        name = name .. token.text
+    end
+
+    return name
+end
+
+-- `function a.b:c()` in a body: a closure stored in field `c` of the table
+-- `a.b` names, which the tagged profile makes and stores as `functiongraph`
+-- does. A method's receiver is its implicit first parameter.
+local function memberFunction(st: any, out: {any}, stat: any): nil
+    local path = stat.name
+    local base = path.base
+    local object = name(st, {kind = "name", token = base, inferredType = base.inferredType, base})
+    local fields: {string} = {}
+    for _, part in ipairs(path) do
+        if part ~= base and part.kind == "name" then
+            fields[#fields + 1] = part.text
+        end
+    end
+    for index = 1, #fields - 1 do
+        object = {kind = "index", object = object, key = {kind = "const", value = fields[index]}}
+    end
+    programgraph.implicitSelf(stat, stat.body)
+    local index = nested(st, stat.body, memberName(stat), nil)
+    push(
+        out,
+        position(stat, {
+            kind = "store",
+            object = object,
+            key = {kind = "const", value = fields[#fields]},
+            value = {kind = "closure", fn = index},
+            node = stat,
+            member = true
+        })
+    )
 end
 
 local function statement(st: any, out: {any}, stat: any): nil
@@ -702,6 +855,8 @@ local function statement(st: any, out: {any}, stat: any): nil
         local n = declare(st, stat.name)
         local index = nested(st, stat.body, stat.name.text, n)
         push(out, position(stat, {kind = "function", var = n, fn = index, node = stat}))
+    elseif kind == "funcStmt" and stat.name.base and #stat.name > 1 then
+        memberFunction(st, out, stat)
     elseif kind == "breakStmt" then
         push(out, position(stat, {kind = "break"}))
     elseif kind == "continueStmt" then
@@ -728,6 +883,23 @@ local function declareFunction(st: any, token: any, body: any, name: string): ni
     local fn = {index = #st.functions + 1, name = name, var = n, node = body, nested = false, parent = nil}
     st.functions[fn.index] = fn
     st.byName[name] = fn
+end
+
+-- `function t.f` or `function t:m`: a function the module stores in a table
+-- rather than binds to a local, a method's receiver its implicit `self`.
+local function declareMember(st: any, stat: any): nil
+    local name = memberName(stat)
+    programgraph.implicitSelf(stat, stat.body)
+    local fn = {index = #st.functions + 1, name = name, var = nil, node = stat.body, nested = false, parent = nil}
+    st.functions[fn.index] = fn
+    st.byName[name] = fn
+    -- `function R:m` on a record this module declares is one of its methods.
+    local base = stat.name.base
+    local record = base.definition and st.records[st.byDefinition[base.definition]]
+    if record ~= nil and stat.name.method and #stat.name == 3 then
+        fn.var = temp(st, nil)
+        record.methods[stat.name.method.text] = fn.var
+    end
 end
 
 local function declareRecord(st: any, decl: any): nil
@@ -758,17 +930,25 @@ end
 
 local function defineFunction(st: any, fn: any): any
     local body = fn.node
-    if body.generics or body.varargParam then
-        refuse(body, "generic or variadic function")
+    if body.varargParam then
+        refuse(body, "variadic function")
     end
     st.owner = fn.index
     local params: {integer} = {}
+    -- Each parameter's ownership mode, `takes`, `borrows` or `exclusive`: a
+    -- fact the checker settled, which a tagged graph passes the value for.
+    local modes: {[integer]: string} = {}
     -- A method's implicit `self` comes first, as the owner's graph takes it.
     for i, param in ipairs(graph.parameters(body)) do
-        if param.vararg or param.modeTok or param.constTok then
-            refuse(param, "parameter mode")
+        if param.vararg then
+            refuse(param, "variadic parameter")
+        elseif param.constTok then
+            refuse(param, "const parameter")
         else
             params[i] = declare(st, param.name)
+            if param.modeTok then
+                modes[i] = param.modeTok.text
+            end
         end
     end
 
@@ -777,6 +957,9 @@ local function defineFunction(st: any, fn: any): any
         name = fn.name,
         var = fn.var,
         params = params,
+        modes = modes,
+        -- Type parameters, which a tagged graph erases.
+        generic = body.generics ~= nil,
         body = block(st, body.body),
         signature = body.signatureType,
         effects = body.effectSummary,
@@ -886,6 +1069,8 @@ export function desugar(root: any, filename: string, refused: {[any]: {string}}?
             if stat and stat.kind == "funcStmt" and #stat.name == 1 and stat.name.base then
                 -- `function f`: one name, not a member or a method.
                 declareFunction(st, stat.name.base, stat.body, stat.name.base.text)
+            elseif stat and stat.kind == "funcStmt" then
+                declareMember(st, stat)
             elseif stat and stat.kind == "localFuncStmt" then
                 declareFunction(st, stat.name, stat.body, stat.name.text)
             elseif stat and stat.kind == "recordDecl" then

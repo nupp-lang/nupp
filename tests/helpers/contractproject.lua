@@ -43,6 +43,10 @@ function M.open(root)
             -- core's own `require` compiles in the same environment. One
             -- environment for every fixture keeps the library checked once.
             local compiler = require("nupp.compiler.vm.corechunk")
+            -- Put back afterwards: the environment also names the roots this
+            -- process's `require` finds module sources under, and a suite that
+            -- runs after this one in the same worker needs the runner's.
+            local previous = compiler.environmentInUse()
             compiler.useEnvironment(environment())
             local path = absolute(file)
             -- From the project's directory, as the process ran.
@@ -76,6 +80,7 @@ function M.open(root)
                 end
                 chunk()
             end)
+            compiler.useEnvironment(previous)
             if before then
                 calls.chdir(before)
                 fs.forgetWorkingDirectory()

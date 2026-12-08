@@ -774,13 +774,12 @@ static int pagesize (size_t *page) {
   return 0;
 }
 
-/** Makes loaded code executable, and so no longer writable. */
-static int sealcode (unsigned char *code, size_t bytes) {
+/** Makes written code executable, and so no longer writable. */
+static int protectcode (unsigned char *code, size_t bytes) {
 #ifdef _WIN32
   DWORD prior;
 
-  if (!VirtualProtect(code, bytes, PAGE_EXECUTE_READ, &prior) ||
-      !FlushInstructionCache(GetCurrentProcess(), code, bytes)) {
+  if (!VirtualProtect(code, bytes, PAGE_EXECUTE_READ, &prior)) {
     return error("seal failed");
   }
 
@@ -790,14 +789,93 @@ static int sealcode (unsigned char *code, size_t bytes) {
     return error("seal failed");
   }
 
-#ifdef __APPLE__
+#endif
+
+  return 0;
+}
+
+/** Makes the instruction cache see code written through the data cache. */
+static int flushcode (unsigned char *code, size_t bytes) {
+#ifdef _WIN32
+
+  if (!FlushInstructionCache(GetCurrentProcess(), code, bytes)) {
+    return error("seal failed");
+  }
+
+#elif defined(__APPLE__)
   sys_icache_invalidate(code, bytes);
 #else
   __builtin___clear_cache((char *)code, (char *)code + bytes);
 #endif
-#endif
 
   return 0;
+}
+
+/** Makes loaded code executable, and so no longer writable. */
+static int sealcode (unsigned char *code, size_t bytes) {
+  if (protectcode(code, bytes)) {
+    return 1;
+  }
+
+  return flushcode(code, bytes);
+}
+
+/* What nupp_core_code does. */
+enum codeoperation { CODE_MAP, CODE_PROTECT, CODE_FLUSH, CODE_FREE };
+
+/* Code is published only in a process started with NUPP_CORE_JIT=1: the
+ * no-JIT gate, under which nothing past the bundle becomes executable, is
+ * the default. */
+static int jitallowed (void) {
+  const char *setting = getenv("NUPP_CORE_JIT");
+
+  return setting && !strcmp(setting, "1");
+}
+
+/** Publishes code compiled at run time (partial-evaluation compiler,
+ * Decision 12): CODE_MAP maps `bytes` of zeroed writable pages and answers
+ * their address; CODE_PROTECT makes the pages at `code` executable and no
+ * longer writable, CODE_FLUSH synchronizes the instruction cache over them
+ * and CODE_FREE unmaps them, each answering 1. Every operation answers 0
+ * when refused: under the no-JIT gate, for no bytes or more than a region,
+ * or for code that is not at a page boundary. The extent is rounded up to
+ * whole pages the same way for every operation on one mapping. Nupp owns
+ * what goes in the pages and who holds them (nupp.runtime.core.compiledcode).
+ */
+#ifdef _WIN32
+__declspec(dllexport)
+#endif
+uint64_t nupp_core_code (uint64_t operation, void *code, uint64_t bytes) {
+  size_t page;
+
+  if (!jitallowed() || !bytes || bytes > REGION || pagesize(&page)) {
+    return 0;
+  }
+
+  size_t mapped = ((size_t)bytes + page - 1) & ~(page - 1);
+
+  if (operation == CODE_MAP) {
+    return (uint64_t)(uintptr_t)mapregion(mapped);
+  }
+
+  unsigned char *pages = code;
+
+  if (!pages || ((uintptr_t)pages & (page - 1))) {
+    return 0;
+  }
+
+  switch (operation) {
+    case CODE_PROTECT:
+      return !protectcode(pages, mapped);
+    case CODE_FLUSH:
+      return !flushcode(pages, mapped);
+    case CODE_FREE:
+      unmap_region(pages, mapped);
+
+      return 1;
+    default:
+      return 0;
+  }
 }
 
 #ifdef NUPP_CORE_GUARD
