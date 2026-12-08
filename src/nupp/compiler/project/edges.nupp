@@ -177,8 +177,8 @@ export function keepChecked(records: Records, inc: any, written: {[string]: bool
     end
 end
 
---- Removes the records of modules whose file is gone. A record under another
---- stamp is left alone: it is another compiler's, and the store keeps two.
+--- Removes the records of modules whose file is gone. Only this stamp's slot
+--- goes: a record another compiler wrote in the same file is that compiler's.
 export function prune(records: Records): nil
     local directory = records.directory .. "/records"
     if not fs.exists(directory) then
@@ -193,7 +193,7 @@ export function prune(records: Records): nil
         end
     end
     for _, file in ipairs(gone) do
-        os.remove(file)
+        storeMod.drop(file, records.stamp)
     end
 end
 
