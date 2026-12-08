@@ -1,6 +1,7 @@
 ---
 repo: nupp
 category: Standard library
+projected: true
 ---
 
 # Nupp patterns
@@ -59,8 +60,8 @@ capture and backtracking limits. The compiler has literal capture
 checking and the catalog covers ordinary matching and gsub callbacks.
 The shared Pattern parser, public immutable AST and generated matcher
 remain proposed. Use the native matcher as a behavior control. The old
-Rust regex host and CLIF tiers are migration history. Inventory any
-remaining legacy main callers when promoting the core.
+Rust regex host and CLIF tiers are migration history. PAT08 inventories
+any remaining legacy main callers.
 
 ### Decisions
 
@@ -240,7 +241,7 @@ exhaustion.
 
 ### Delivery order
 
-PAT00; PAT01 and PAT02; PAT03 and PAT04; PAT05; PAT06 and PAT07; PAT08. The
+The order is the task list's. The
 optional-capture policy closes in PAT00. Each gate is one task in
 [Tasks](#tasks), with acceptance under each item.
 
@@ -253,7 +254,7 @@ optional-capture policy closes in PAT00. Each gate is one task in
 - **PAT01 Checked eval.** An explicitly selected checked eval path for generated
   Nupp, using the normal checker, imports and graph lowering, with eval
   admission, accounting and containment. Compiled-tier publication of
-  evaluated code is added when the derived tiers exist.
+  evaluated code is later work, outside these tasks.
 - **PAT02 Shared parser and AST.** One Nupp parser for extended and exact Lua
   modes, with canonical immutable nodes, source maps, capture metadata,
   capability class and conservative analysis facts. It replaces the capture
@@ -271,12 +272,12 @@ optional-capture policy closes in PAT00. Each gate is one task in
 - **PAT05 Unicode.** Explicit UTF-8 mode with versioned tables generated from
   Unicode data and implemented in Nupp. Grapheme matching and normalization are
   not implied.
-- **PAT06 Scalar and SIMD optimization.** After the flip, on the derived tiers:
+- **PAT06 Scalar and SIMD optimization.** On the derived tiers:
   literal comparisons, class tests, first-byte filters, capture-free paths and
   SIMD scans through ordinary Nupp SIMD, each kept only with a measured benefit.
 - **PAT07 Tests and measurements.** Semantic, AST, generator and eval suites;
-  static and dynamic equivalence fuzzing; the resource gates above; and, after
-  the flip, paired timing against `corepattern.nupp` and Rust regex.
+  static and dynamic equivalence fuzzing; the resource gates above; and
+  paired timing against `corepattern.nupp` and Rust regex.
 - **PAT08 Adoption.** Audit callers' pattern constructs and migrate them to
   `string.pattern` and the standard string functions. Update declarations
   and documentation and publish the resource profiles.
@@ -284,6 +285,7 @@ optional-capture policy closes in PAT00. Each gate is one task in
 ## Tasks
 
 - [ ] `patterns-syntax` PAT00 Freeze pattern syntax, results and compatibility
+  - Door: one-way: plain-string `%{` changes meaning for every existing caller of `string.find`, `match`, `gmatch` and `gsub`, and the frozen pattern language is what user code is written in.
   - Every language and result decision has a fixture.
   - Unknown syntax is read the same way by the checker, the static compiler and the runtime parser.
   - The optional-capture policy is decided and tested for strings and Patterns.
@@ -292,27 +294,41 @@ optional-capture policy closes in PAT00. Each gate is one task in
     - Generated typed source evaluates through the normal checker and runs on the core.
     - Eval compile admission, memory, work and cancellation limits are enforced and tested.
   - [ ] `patterns-parser-ast` PAT02 Build the shared pattern parser and immutable AST
+    - Door: one-way: `Pattern.ast` is a public, versioned data contract user code reads.
     - The same text and settings give equivalent ASTs and diagnostics through literal calls, constructor calls and dynamic strings.
     - Pattern.ast is deeply immutable and unchanged by compilation.
 - [ ] `patterns-bounded-matching` PAT03 Generate bounded pattern matchers in Nupp
-  - Results agree with corepattern.nupp on Lua-syntax fixtures.
-  - Deterministic work counters show the stated bound on hostile ambiguous inputs.
-  - Every generated path charges the shared work account and uses fallible scratch.
+  - [ ] `patterns-regular-automaton` Generate the regular-class tagged automaton
+    - Results agree with corepattern.nupp on Lua-syntax fixtures in the regular class.
+    - Deterministic work counters show the stated bound on hostile ambiguous inputs.
+  - [ ] `patterns-legacy-class` Generate legacy-class balanced and backreference matching
+    - Results agree with corepattern.nupp on Lua-syntax fixtures that use balanced matching or backreferences, and each run stays within the legacy class's budgets.
+  - [ ] `patterns-work-account` Charge the shared work account and use fallible scratch
+    - Every generated path charges the shared work account and uses fallible scratch.
 - [ ] `patterns-string-and-unicode` Wire string APIs and implement UTF-8 mode (**PARALLEL**)
   - [ ] `patterns-string-api` PAT04 Route the string functions and static patterns through Pattern
+    - Door: one-way: adds `string.pattern`, the `Pattern` type and the Pattern overloads of the string functions, which user code calls.
     - find, match, gmatch and gsub agree across static and dynamic strings and Patterns, including exact Lua mode and nested callbacks.
     - A static-only matcher needs no runtime pattern compilation.
   - [ ] `patterns-unicode` PAT05 Add explicit UTF-8 pattern mode
+    - Door: one-way: adds the public `unicode=true` mode of `string.pattern`, which user code selects.
     - Static and dynamic results agree for the specified Unicode feature set.
-    - Table and package costs are published.
+    - `docs/reference/patterns.md` lists the Unicode table bytes and the package size delta.
 - [ ] `nupp-text-patterns-group-3` Run independent work (**PARALLEL**)
   - [ ] `patterns-optimization` PAT06 Optimize generated matchers on the derived tiers
+    - Depends on spec: `partial-evaluation-compiler`
     - Outputs and bounded-work properties are unchanged by optimization.
     - Each kept optimization has a paired measured benefit on its intended workload.
   - [ ] `nupp-text-patterns-group-2` Adopt patterns after testing
     - [ ] `patterns-tests` PAT07 Test and measure patterns, including the resource gates
-      - Every resource gate in the design passes in both matching classes on every available tier.
-      - Semantics, complexity and timing each have separate evidence.
+      - [ ] `patterns-semantic-suites` Add the semantic, AST, generator and eval suites and equivalence fuzzing
+        - The semantic, AST, generator and eval suites and the static and dynamic equivalence fuzzing run in CI and pass.
+      - [ ] `patterns-resource-gates` Test every resource gate in both matching classes
+        - Every resource gate in the design passes in both matching classes on every available tier.
+      - [ ] `patterns-timing` Measure paired timing against `corepattern.nupp` and Rust regex
+        - Depends on spec: `partial-evaluation-compiler`
+        - `docs/learn/performance/patterns.md` records the paired timing against `corepattern.nupp` and Rust regex, in a section separate from the work-counter complexity results.
     - [ ] `patterns-adoption` PAT08 Complete Pattern adoption and migrate remaining legacy callers
       - Migrated callers use `string.pattern` and the standard string functions. Verify the package closure stays free of the retired regex provider.
-      - Numeric resource profiles and the regular versus legacy guarantees are published.
+      - Door: one-way: the published numeric resource profiles are limits user code is written against.
+      - `docs/reference/patterns.md` lists the numeric resource profiles and the regular versus legacy guarantees.

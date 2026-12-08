@@ -1,6 +1,7 @@
 ---
 repo: nupp
 category: Language
+projected: true
 ---
 
 # Associated types: adopt them where the implementor chooses
@@ -132,8 +133,7 @@ it cannot claim to be both a `Source<Frame>` and a `Source<string>`.
 - [ ] **AT2: `Iterable`.** The contract, its answers for arrays, sets,
       typed generators and readers, and the first algorithms (`take`, `map`,
       `filter`, `zip`, `collect`), with inference tests that check result types
-      at call sites with no annotations. Coordinate with the typed
-      `coroutine.wrap` work in the [native runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#tasks).
+      at call sites with no annotations.
 - [ ] **AT3: library conversions.** `simd.Reducer`, then `serde`'s contracts,
       then the `events` review, each landing with before and after call sites
       in its receipt.
@@ -162,15 +162,29 @@ it cannot claim to be both a `Source<Frame>` and a `Source<string>`.
 ## Tasks
 
 - [ ] `associated-equality-constraints` Support associated-type equality constraints
+  - Door: one-way: `where` clause equality constraints are new grammar that library signatures such as `zip` and user code will rely on.
   - Test checked projection equalities, mismatched call refusals, interface serialization, editor feedback and formatting.
+- [ ] `associated-pin-move` Move the stage-zero pin to a release with where clauses (**MANUAL**)
+  - `STAGE0_IMAGE_TAG` names a release whose compiler parses `where` clauses.
 - [ ] `associated-adoption-experiments` Evaluate independent uses of associated types (**PARALLEL**)
   - [ ] `associated-iterable-contract` Add the Iterable contract and adapters
+    - Door: one-way: the exported `Iterable` contract and its `take`, `map`, `filter`, `zip` and `collect` algorithms are new library surface that user code will call.
     - Use arrays, sets, typed generators and readers. Verify inference for take, map, filter, zip and collect.
   - [ ] `associated-result-types` Convert result types chosen by library implementors
-    - Compare the SIMD reducer and serde contracts before and after. Keep only conversions that improve call sites or inference.
+    - [ ] `associated-simd-reducer` Convert `simd.Reducer` to an associated result type
+      - Door: one-way: it changes the exported `simd.Reducer` contract shape that implementors in user code write against.
+      - The PR shows `simd.Reducer` call sites before and after, and the conversion lands only if call sites or inference improve.
+    - [ ] `associated-serde-contracts` Convert the serde contracts to associated result types
+      - Door: one-way: it changes the exported `serde` contract shapes, such as `Construction`, `FieldConsumer` and `Consumer`, that implementors in user code write against.
+      - The PR shows each converted `serde` contract's call sites before and after, and keeps only conversions that improve call sites or inference.
+    - [ ] `associated-events-review` Review the events contracts for associated result types
+      - Door: one-way: a conversion changes exported `events` contract shapes, such as `events.Allocator`, that implementors in user code write against.
+      - The PR shows each converted `events` contract's call sites before and after, or states in its body why no `events` contract is converted.
   - [ ] `associated-set-elements` Evaluate associated element types for Set
     - Write the same generic Set operations with both designs and compare call sites and constraints.
+    - The Set plan, `specs/done/language/nupp-set.md`, records the chosen contract and both versions of `overlap`, `intersect` and `union`.
 - [ ] `associated-projection-diagnostics` Explain resolved projections in diagnostics and docs
   - Show resolved types in hovers and errors when available. Keep the erasure lint and add a guide for deciding who chooses a type.
 - [ ] `associated-adoption-review` Review associated-type adoption
   - Count real uses outside the compiler and Tecs and compare the benefit with the implementation and maintenance costs.
+  - `docs/evidence/associated-types-adoption/README.md` gives the use counts, before and after call sites, and the keep or remove decision with its reason. A remove decision is carried out through a new spec, not this task.
