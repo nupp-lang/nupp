@@ -356,6 +356,20 @@ from the sections above.
 - CI runs on ready PRs only, not on bare branches or drafts. Work on a draft
   PR runs the focused suites locally with `scripts/test-changed
   origin/core-dev`; CI runs once it is marked ready.
+- Check a spec before you build from it. Before claiming its first task
+  (none of its tasks landed or claimed yet), read the whole spec against
+  current `core-dev` and every spec landed since it was written: is each
+  task still needed, does it still fit the designs that landed, can its
+  acceptance still be met, and does it clash with another open spec? Before
+  claiming any later task, check that the task and its acceptance still hold
+  after what landed since the spec's last task.
+  - A fix that keeps the spec's goal, such as new wording or a changed task:
+    edit the spec in a spec PR, re-sync its issues with `spec-to-issues`,
+    then go on.
+  - A spec that should be deleted or split, or whose goal or design should
+    change: don't edit it. Add `hold` to the spec's parent issue with a stop
+    comment that says what is wrong and the fix you propose, and tell the
+    person who started the loop.
 - Write `Closes #N` for the task issue in the PR body.
 - Every PR into `core-dev` needs a passing `review` status, which a
   lens-review session in a fresh context posts on its head; a new push
