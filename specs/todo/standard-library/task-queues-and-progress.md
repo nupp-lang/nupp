@@ -248,7 +248,7 @@ finished queue.
           - [ ] `task-progress-separate-state` Verify actual separate-state transport, not only a mocked callback path.
             - A test sends reports from a real separate worker state on the native and browser providers, with no mocked callback path.
   - [ ] `fair-queue-delivery` Implement fair admission and scheduling policy
-    - [ ] `task-queue-proposal-inputs` Prepare independent queue design inputs (**PARALLEL**)
+    - [ ] `task-queue-proposal-inputs` Prepare queue design inputs
       - [ ] `task-queue-baseline` Build measurements and set performance tolerances
         - [ ] `task-queue-workloads` Measure representative task queue workloads
           - A benchmark runs short jobs competing with long CPU jobs, uneven tenant backlogs, many request scopes, and cancellation while queued and running.
@@ -263,7 +263,7 @@ finished queue.
     - [ ] `fair-queue-fifo` Add shared FIFO and scheduling-key fairness with bounded admission.
       - [ ] `fair-queue-fifo-keys` Add the shared queue with FIFO and scheduling-key fairness
         - Door: one-way: adds `coroutine.queue` and the `queue` and `key` arguments of `coroutine.scope`, which the server example in "Shared queues" uses.
-        - `coroutine.queue` provides FIFO with fairness between scheduling keys and bounded admission: with 100 pending jobs for one key and one for another, the second key's job starts before the first key's backlog drains.
+        - `coroutine.queue` provides FIFO with fairness between scheduling keys: with 100 pending jobs for one key and one for another, the second key's job starts before the first key's backlog drains.
       - [ ] `fair-queue-bounded-admission` Bound queued jobs and bytes with waiting and rejecting admission
         - Door: one-way: adds the waiting and rejecting admission modes and the rejection result that servers turn into a response.
         - Waiting and rejecting admission bound queued jobs and bytes across scopes, waiting is cancellable and deadline-aware, and cancellation releases each reservation once.

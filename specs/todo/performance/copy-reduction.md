@@ -46,7 +46,7 @@ progress against independent correctness controls.
     - Exercise the current libcurl transport with readSpan, readInto and transferTo. Preserve retry ownership, redirect semantics and bounded buffering.
   - [ ] `byte-path-codec-output` Measure direct codec output
     - Compare the existing span-stepping provider with lease output on representative chunks. Preserve expansion limits, flush and trailer semantics.
-    - `docs/evidence/byte-paths/README.md` records span-stepping vs lease output for each chunk size, and lease output is used only where it wins.
+    - `docs/evidence/byte-paths/codec-output.md` records span-stepping vs lease output for each chunk size, and lease output is used only where it wins.
   - [ ] `byte-path-digest-copies` Remove measured copies in digest updates
     - Compare string and span inputs, preserve output width and avoid retaining caller storage.
 - [ ] `byte-path-retention-audit` Audit transfer and view retention across concrete endpoints

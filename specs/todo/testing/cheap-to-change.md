@@ -91,8 +91,8 @@ The packs cover independent obligations:
   - [ ] `test-package-timing` Measure focused packages and batch validation
     - [ ] `test-package-cpu-time` Measure per-package CPU time
       - Use ordinary authoritative suite runs to test the 60 CPU-second budget. Record package CPU and wall time separately.
-    - [ ] `test-suite-validation-time` Measure and reduce full-suite and batch validation times
-      - Measure the full suite with a warm compiler and a fresh test run. Preserve affected validation when reducing setup or invocation cost.
+    - [ ] `test-suite-validation-time` Measure full-suite and batch validation times
+      - Measure the full suite with a warm compiler and a fresh test run.
       - The full suite with a warm compiler and a fresh test run, and a batch validation with a warm compiler, each finish within 10 minutes on the recorded runner, or `docs/evidence/test-validation-time/README.md` names the revision, runner, cache mode and the remaining cost.
   - [ ] `test-stage-zero-pin` Measure the next stage-zero pin transition
     - Record real publication, verification and fixpoint times with the resulting source revision.
