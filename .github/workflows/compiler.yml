@@ -40,10 +40,6 @@ on:
         description: Run the full macOS suite and cold bootstrap
         type: boolean
         default: false
-      cold_pr:
-        description: Measure the Windows PR path with an empty compiler cache
-        type: boolean
-        default: false
   # The affected-surface classifier is deliberately conservative, but it is a
   # judgement all the same. Run the whole matrix nightly whatever changed, so a
   # gap in the classification is found by this backstop rather than by a user.
@@ -98,22 +94,27 @@ env:
   NUPP_VM_AUTO_LINK: "0"
   NUPP_CI_COMPILER_HANDOFF: "true"
   NUPP_TEST_NODE_VERSION: "26.14.0"
+  # A pull request or a push to a task branch runs the Linux checks: the
+  # classifier, formatting and the checker, the Linux compiler and the Linux
+  # legs the change reaches (`classifier.forPullRequest`). macOS, Windows and
+  # the fixpoint run in the merge queue on the commit it would land, and on
+  # trunk pushes, the nightly run and a dispatch.
   NUPP_CI_PR_PROFILE: >-
     ${{ (github.event_name == 'push'
       && github.ref_type == 'branch' && github.ref_name != 'main' && github.ref_name != 'core-dev'
       && github.ref_name != github.event.repository.default_branch)
-      || github.event_name == 'pull_request'
-      || (github.event_name == 'workflow_dispatch' && inputs.cold_pr) }}
-  NUPP_CI_COLD_WINDOWS: ${{ github.event_name == 'workflow_dispatch' && inputs.cold_pr }}
+      || github.event_name == 'pull_request' }}
   # Use one Mac runner for sensitive merge candidates. Full runs are nightly
   # or explicitly requested; task-branch runs leave Macs to the merge queue.
+  # A `[ci macos]` commit or a `ci:macos` label still asks for the full macOS
+  # suite on a task branch, and the pull request profile keeps it.
   NUPP_CI_MACOS_MODE: >-
     ${{ (github.event_name == 'schedule'
-      || (github.event_name == 'workflow_dispatch' && inputs.macos && !inputs.cold_pr)
+      || (github.event_name == 'workflow_dispatch' && inputs.macos)
       || (github.event_name == 'push' && contains(github.event.head_commit.message, '[ci macos]'))
       || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:macos')))
       && 'full'
-      || (github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && !inputs.cold_pr))
+      || (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch')
       && 'smoke' || 'off' }}
   # Pull requests and task branches test the compiler the trunk's builder
   # produced from their sources, without rebuilding it with its own lowering:
@@ -129,11 +130,6 @@ jobs:
   # Everything a run can decide before it provisions anything. This is the job
   # that must stay cheap: every other job waits on it, so a minute here is a
   # minute added to every path through the graph.
-  # A Windows PR that spends more than 28 minutes building the compiler
-  # runs the smoke matrix. Its worst-case execution budget is 4 minutes for
-  # classification, 52 split between compiler and tests, 1 for the handoff
-  # and 3 for the verdict. The full test matrix runs on trunk and on dispatch.
-  # GitHub controls the time spent waiting for a hosted runner.
   classify:
     name: Classify the change
     # A pull request from a branch of this repository repeats its push.
@@ -145,14 +141,14 @@ jobs:
       ${{ (github.event_name == 'pull_request'
       || (github.event_name == 'push' && github.ref_type == 'branch'
       && github.ref_name != 'main' && github.ref_name != 'core-dev'
-      && github.ref_name != github.event.repository.default_branch)
-      || (github.event_name == 'workflow_dispatch' && inputs.cold_pr)) && 4 || 10 }}
+      && github.ref_name != github.event.repository.default_branch)) && 4 || 10 }}
     # The trunk's last green run is only on the API.
     permissions:
       contents: read
       actions: read
     outputs:
       trunk-run: ${{ steps.changed.outputs.trunk-run }}
+      trunk-commits: ${{ steps.trunk-commits.outputs.commits }}
       pr-profile: ${{ env.NUPP_CI_PR_PROFILE }}
       timing-snapshot: ${{ steps.publish-timings.outcome == 'success' && github.run_attempt || '' }}
       docs-site: ${{ steps.classify.outputs.docs-site }}
@@ -170,7 +166,6 @@ jobs:
       linux-legs: ${{ steps.matrix.outputs.linux-legs }}
       macos-legs: ${{ steps.matrix.outputs.macos-legs }}
       windows-legs: ${{ steps.matrix.outputs.windows-legs }}
-      windows-smoke: ${{ steps.matrix.outputs.windows-smoke }}
       build-linux: ${{ steps.matrix.outputs.build-linux }}
       build-macos: ${{ steps.matrix.outputs.build-macos }}
       build-windows: ${{ steps.matrix.outputs.build-windows }}
@@ -327,6 +322,22 @@ jobs:
           echo "--- changed paths ---"
           cat changed-paths.txt
 
+      # Off the default branch a build job may start only from a compiler the
+      # default branch built from one of this commit's own ancestors
+      # (`.github/actions/prepare`). These are the nearest of them, newest
+      # first, along the default branch's first parents.
+      - name: Name the trunk commits this one contains
+        id: trunk-commits
+        if: steps.changed.outputs.trunk-run == '' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          base=$(git merge-base "origin/$DEFAULT_BRANCH" "$HEAD_SHA" 2>/dev/null || true)
+          if [ -n "$base" ]; then
+            echo "commits=$(git rev-list --first-parent --max-count=50 "$base" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+          fi
+
       # C is checked only when something that decides its formatting or its
       # lint changed: a C source or header, its CMake, the tools'
       # configuration, their pins or the scripts that run them. An empty list
@@ -383,15 +394,8 @@ jobs:
           NUPP_CI_LINUX_ONLY: >-
             ${{ vars.NUPP_LINUX_ONLY == 'true'
             && github.event_name != 'schedule' }}
-          # A pull request or a push to a task branch leaves the fixpoint out.
-          # A compiler change is run through it locally before it is pushed
-          # (AGENTS.md, Verification); trunk pushes, the nightly run and a
-          # dispatch keep it whenever the change selects it.
-          NUPP_CI_NO_FIXPOINT: >-
-            ${{ github.event_name == 'pull_request'
-            || (github.event_name == 'push' && github.ref_type == 'branch'
-            && github.ref_name != 'main' && github.ref_name != 'core-dev'
-            && github.ref_name != github.event.repository.default_branch) }}
+        # NUPP_CI_PR_PROFILE, from the workflow's environment, narrows a pull
+        # request or task branch to the Linux checks.
         run: luajit .github/scripts/classify-changes.lua < changed-paths.txt
 
       # The classifier and the workflow have to agree about which jobs exist.
@@ -401,6 +405,9 @@ jobs:
         run: |
           python3 .github/scripts/test-required-ci.py
           python3 .github/scripts/test-merge-suite-timings.py
+          python3 .github/scripts/test-trunk-compiler-keys.py
+          python3 .github/scripts/test-restore-pr-compiler.py
+          python3 .github/scripts/test-restore-queue-artifact.py
 
       - name: Validate the workflow against the classifier
         run: luajit .github/scripts/validate-ci-coverage.lua
@@ -494,6 +501,7 @@ jobs:
         uses: ./.github/actions/prepare
         with:
           save: "true"
+          trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
 
       - name: Prepare Node.js for this platform's test jobs
         if: needs.classify.outputs.linux-integration == 'true'
@@ -524,6 +532,7 @@ jobs:
           NUPP_CORE_SECOND_STAGE: ${{ needs.classify.outputs.macos-smoke == 'true' && '0' || env.NUPP_CORE_SECOND_STAGE }}
         with:
           save: "true"
+          trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
 
       # Bridge-only checks share the toolchain the nightly compiler build saved.
       - name: Restore the macOS bridge toolchain
@@ -587,14 +596,10 @@ jobs:
     needs: classify
     if: needs.classify.outputs.build-windows == 'true'
     runs-on: windows-2022
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 45 || 90 }}
-    outputs:
-      smoke-timeout: ${{ steps.windows-budget.outputs.smoke-timeout }}
+    # A pull request leaves Windows to the merge queue, so this always has the
+    # trunk's budget.
+    timeout-minutes: 90
     steps:
-      - name: Start the Windows build clock
-        id: windows-clock
-        shell: bash
-        run: echo "since=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Check out the repository
         uses: actions/checkout@v5
 
@@ -602,29 +607,13 @@ jobs:
         uses: ./.github/actions/prepare
         with:
           save: "true"
+          trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
 
       - name: Prepare Node.js for this platform's test jobs
         if: needs.classify.outputs.windows-integration == 'true'
         uses: ./.github/actions/test-node
         with:
           save: "true"
-
-      - name: Select the Windows tests that fit the PR budget
-        id: windows-budget
-        if: needs.classify.outputs.pr-profile == 'true'
-        shell: bash
-        env:
-          START: ${{ steps.windows-clock.outputs.since }}
-        run: |
-          elapsed=$(($(date +%s) - START))
-          if [ "$elapsed" -gt 1680 ] || [ "$NUPP_CI_COLD_WINDOWS" = true ]; then
-            remaining=$((52 - (elapsed + 59) / 60))
-            if [ "$remaining" -gt 22 ]; then
-              remaining=22
-            fi
-            echo "smoke-timeout=$remaining" >> "$GITHUB_OUTPUT"
-            echo "Windows compiler setup took ${elapsed}s. This PR has ${remaining} minutes for Windows preflight, bridge, reload and packaging checks. The full matrix runs on the trunk." >> "$GITHUB_STEP_SUMMARY"
-          fi
 
   # Formatting and the checker: what a change can get wrong without running.
   # The suites that used to follow them here are legs of the Linux platform
@@ -714,7 +703,6 @@ jobs:
       # node 22 predates fixes the parser already has: a trailing `..` under a
       # non-special host, and a relative reference against an opaque path.
       - name: Prepare the Node.js test oracle
-        if: matrix.kind != 'bridge'
         uses: ./.github/actions/test-node
 
       # This is a parser/checker oracle, not a build dependency. Pinning the
@@ -802,7 +790,7 @@ jobs:
         run: ./bin/nupp check
 
       - name: Run the native platform bridge contracts
-        if: matrix.kind == 'gates' || matrix.kind == 'bridge'
+        if: matrix.kind == 'gates'
         shell: bash
         run: ./scripts/core-bridge --test
 
@@ -1144,14 +1132,14 @@ jobs:
     needs: [classify, build-windows]
     if: needs.classify.outputs.windows-integration == 'true'
     runs-on: windows-2022
-    timeout-minutes: ${{ needs.build-windows.outputs.smoke-timeout != '' && fromJSON(needs.build-windows.outputs.smoke-timeout) || (needs.classify.outputs.pr-profile == 'true' && 22 || matrix.timeout) }}
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       # A scheduled matrix can otherwise occupy the Windows runners a push
       # needs. Keep running every nightly shard at a lower concurrency.
       max-parallel: ${{ github.event_name == 'schedule' && 20 || 256 }}
       matrix:
-        include: ${{ fromJSON(needs.build-windows.outputs.smoke-timeout != '' && needs.classify.outputs.windows-smoke || needs.classify.outputs.windows-legs) }}
+        include: ${{ fromJSON(needs.classify.outputs.windows-legs) }}
     steps: *leg-steps
 
   # Byte-identical self-hosting, which is about the compiler's own sources and
@@ -1173,29 +1161,8 @@ jobs:
         id: fixpoint-inputs
         shell: bash
         run: |
-          # Changes to unrelated jobs leave the self-hosting inputs alone.
-          # The checkout, compiler preparation, and proof recipe are hashed
-          # with the source trees and the runner image.
-          if [[ -n "${ImageVersion:-}" ]]; then
-            digest=$(
-              {
-                git ls-tree HEAD -- .gitattributes .github/actions/prepare .github/actions/c-assembler \
-                  .github/scripts/restore-trunk-artifact.sh .github/scripts/restore-queue-artifact.sh \
-                  bin evals/lib native notices nupp.lua runtime scripts \
-                  src templates tests/run.lua tests/cache.lua tests/groups.lua tests/core tests/fixtures/nativeheap \
-                  tests/tools/test/runner
-                git show HEAD:.github/workflows/compiler.yml | awk '
-                  /^env:$/ { section = "environment" }
-                  /^  (build-linux|fixpoint):$/ { section = "job" }
-                  section == "environment" && /^[^ #]/ && !/^env:$/ { section = "" }
-                  section == "job" && /^  [[:alnum:]_-]+:$/ && !/^  (build-linux|fixpoint):$/ { section = "" }
-                  section != "" { print }
-                '
-                printf '%s\n' "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" "$NUPP_VM_AUTO_LINK"
-              } | sha256sum | cut -d' ' -f1
-            )
-            echo "key=nupp-fixpoint-v1-$digest" >> "$GITHUB_OUTPUT"
-          fi
+          key=$(bash .github/scripts/fixpoint-key.sh)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
 
       - name: Restore the exact fixpoint receipt
         id: fixpoint-receipt
@@ -1215,7 +1182,7 @@ jobs:
         run: |
           if [[ -n "$KEY" && "${{ github.event_name }}" != schedule && "${{ github.event_name }}" != workflow_dispatch ]]; then
             if [[ "${{ steps.fixpoint-receipt.outputs.cache-hit }}" != true ]]; then
-              bash .github/scripts/restore-queue-artifact.sh "$KEY" build ci-fixpoint-receipt "$KEY"
+              timeout 45s bash .github/scripts/restore-queue-artifact.sh "$KEY" build ci-fixpoint-receipt "$KEY" || true
               if [[ "$(cat build/ci-fixpoint-receipt 2>/dev/null)" != "$KEY" ]]; then
                 bash .github/scripts/restore-trunk-artifact.sh "$KEY" build
               fi
@@ -1348,7 +1315,7 @@ jobs:
     needs: [classify, build-windows]
     if: needs.classify.outputs.gpu-windows == 'true'
     runs-on: windows-2022
-    timeout-minutes: ${{ needs.build-windows.outputs.smoke-timeout != '' && fromJSON(needs.build-windows.outputs.smoke-timeout) || (needs.classify.outputs.pr-profile == 'true' && 23 || 240) }}
+    timeout-minutes: 240
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5

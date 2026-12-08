@@ -263,49 +263,6 @@ if invokedDirectly then
 
     local output = os.getenv("GITHUB_OUTPUT")
     local handle = output and assert(io.open(output, "a"))
-    if selected.windows then
-        local windows = composer.platforms[3]
-        local smoke = composer.compose(
-            {
-                key = windows.key,
-                name = windows.name,
-                target = windows.target,
-                timeout = windows.timeout,
-                legs = {
-                    {kind = "bridge", title = "bridge smoke"},
-                    {
-                        kind = "lane",
-                        title = "native preflight",
-                        select = "--group=windows-preflight --exclude=runnertest",
-                        shards = 2,
-                        jobs = 2
-                    },
-                    {kind = "lane", title = "runner smoke", select = "--case-shards=runnertest", shards = 4, jobs = 2},
-                    {
-                        kind = "lane",
-                        title = "reload smoke",
-                        select = "--case-shards=hotreloadtest",
-                        shards = 5,
-                        jobs = 2
-                    },
-                    {
-                        kind = "lane",
-                        title = "packaging smoke",
-                        select = "--case-shards=builtinpackagetest",
-                        shards = 3,
-                        jobs = 2
-                    },
-                }
-            },
-            false,
-            false
-        )
-        local line = "windows-smoke=" .. composer.encode(smoke) .. "\n"
-        io.stdout:write(line)
-        if handle then
-            handle:write(line)
-        end
-    end
     for _, platform in ipairs(composer.platforms) do
         local legs = selected[platform.key]
             and composer.compose(platform, os.getenv("MACOS_FULL") == "true", os.getenv("SELECTED_CORE") == "true")
