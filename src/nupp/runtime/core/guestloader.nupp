@@ -639,3 +639,19 @@ export function installed(ctx: voidptr, id: uint64): boolean
     return id < native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
         and id >= native.load64(program, native.fieldOffset<catalog.Descriptor>("ownerCount"))
 end
+
+-- Whether function `id` is the entry `install` answered for an admitted
+-- chunk: the initializer the chunk's validated descriptor names, at the id
+-- its recipe says the chunk joined the catalog from. The chunk's other
+-- functions and its own modules' initializers, which only its requires
+-- start, are not.
+export function entry(ctx: voidptr, id: uint64): boolean
+    if not installed(ctx, id) then
+        return false
+    end
+    local data = catalog.base(native.loadPointer(ctx, context.CATALOG), id)
+    local first = native.load64(native.pointer(data - native.sizeOf<Recipe>()), native.fieldOffset<Recipe>("functions"))
+
+    return first <= id
+        and id - first == native.load64(native.pointer(data), native.fieldOffset<catalog.Descriptor>("entry"))
+end

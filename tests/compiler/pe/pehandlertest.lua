@@ -15,7 +15,6 @@ local cleanup = require("nupp.compiler.vm.nativecleanup")
 local lower = require("nupp.compiler.vm.lower")
 local service = require("nupp.compiler.vm.nativeservice")
 local guestbuild = require("nupp.core.guestbuild")
-local opcodes = require("nupp.compiler.vm.opcodes")
 local corebytecode = require("nupp.compiler.vm.corebytecode")
 local coreform = require("nupp.compiler.pe.coreform")
 local handlers = require("nupp.compiler.pe.handlers")
@@ -74,17 +73,7 @@ local function step()
 end
 
 local function opcode(name)
-    -- The core's own id first: the one a core-only handler's arm takes.
-    local core = corebytecode.coreOnly()[name]
-    if core then
-        return core
-    end
-    for index, candidate in ipairs(opcodes.names()) do
-        if candidate == name then
-            return index - 1
-        end
-    end
-    error("no opcode " .. name)
+    return corebytecode.describe(name).id
 end
 
 -- A handler's derived graph, by its opcode's name or its opcode byte.
@@ -310,13 +299,7 @@ local function unnamed()
     for _, byte in ipairs(handlers.covered(step().parsed)) do
         covered[byte] = true
     end
-    local named = {}
-    for index in ipairs(opcodes.names()) do
-        named[index - 1] = true
-    end
-    for _, byte in pairs(corebytecode.coreOnly()) do
-        named[byte] = true
-    end
+    local named = corebytecode.dispatchNames()
     for byte = 0, 255 do
         if not named[byte] and not covered[byte] then
             return byte

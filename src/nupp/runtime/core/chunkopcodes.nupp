@@ -15,6 +15,16 @@ export const BRANCH_OPERAND: uint64 = 2048ULL
 export const FALLS: uint64 = 4096ULL
 export const KNOWN: uint64 = 8192ULL
 
+-- The encoded capacities a raw chunk is admitted against: the slots a
+-- register operand may name, the arguments a call stages after its
+-- callee, the slots a spread call's pack takes from its base, and the
+-- results a call or return moves.
+export const REGISTER_CAPACITY: uint64 = 250ULL
+export const CALL_ARGUMENTS: uint64 = 63ULL
+export const CALL_WINDOW: uint64 = 64ULL
+export const CALL_RESULTS: uint64 = 16ULL
+export const CLOSURE_CAPTURES: uint64 = 255ULL
+
 export const K: uint64 = 0ULL
 export const MOVE: uint64 = 1ULL
 export const NIL: uint64 = 2ULL

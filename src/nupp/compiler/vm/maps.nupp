@@ -31,6 +31,18 @@ export function verify(g: any): any
     if not (#continuing.op == 1) then
         error("map continue block must contain only the induction step", 0)
     end
+    -- A map's work ends only by falling through to its merge: the region
+    -- walk's breaks, continues, raises and other returns have no lane form.
+    for i = 1, events.count do
+        local kind = events.kinds[i]
+        if kind == "break"
+            or kind == "continue"
+            or kind == "raise"
+            or (kind == "return" and events.blocks[i] ~= merge)
+        then
+            error("map body must fall through", 0)
+        end
+    end
     local defs, incoming = {}, {}
     for at29 = 1, #g.blocks do
         local b = g.blocks[at29]

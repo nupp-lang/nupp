@@ -1,0 +1,259 @@
+module nupp.compiler.vm.piececontracts
+
+-- What a module piece (nupp.compiler.vm.corepiece) kept from an earlier build
+-- must still hold when it is loaded again: the store seals a piece's bytes,
+-- not its meaning, so a piece is revalidated before a link reads it. Each of
+-- its references names a row the piece has, and each contract agrees with
+-- what it names:
+--
+-- * physical ownership: the initializer comes first and owns no parent;
+--   every function is nested in an owner before it, so nesting is a tree;
+--   the relocations list exactly the instructions that name an owner, a
+--   symbol or a module, in order;
+-- * captures: a closure is of a function nested directly in the owner that
+--   makes it, with the captures that function records, and an upvalue read
+--   stays inside its owner's captures;
+-- * refined types: every signature is of the scalar kinds a refinement erases
+--   to, an initializer takes nothing, and a call is by the signature of what
+--   it calls;
+-- * checked effects: every call is effectful, and an owner recorded as pure
+--   makes no call, require or closure.
+--
+-- `check` answers nil, or why the piece is refused.
+local corepiece = require("nupp.compiler.vm.corepiece")
+local bytecode = require("nupp.compiler.vm.corebytecode")
+local schema = require("nupp.compiler.vm.coregraphschema")
+
+local absent = schema.describe(corepiece.VERSION).absent as integer
+-- An encoded instruction's bytes.
+const INSTRUCTION_BYTES = 16
+-- The most parameters a signature takes (guestcatalog).
+const PARAMETERS = 63
+-- The kinds a signature's parameters and result erase to.
+const KINDS: {[string]: boolean} = {boolean = true, ["nil"] = true, number = true, value = true}
+
+local function opcode(name: string): integer
+    return bytecode.describe(name).id as integer
+end
+
+local NEW_CLOSURE, GET_UPVAL, REQUIRE = opcode("NewClosure"), opcode("GetUpval"), opcode("Require")
+local relocated = bytecode.functionOperands()
+
+-- The refusal raised by `need`, told apart from a fault in the checks.
+local Refused = {}
+
+local function need(ok: any, message: string): nil
+    if not ok then
+        error({[Refused] = message}, 0)
+    end
+end
+
+local function index(value: any, count: integer): boolean
+    return math.type(value) == "integer" and value >= 0 and value < count
+end
+
+local function list(value: any): integer
+    need(type(value) == "table", "a list is missing")
+    local count = #value
+    for key in pairs(value) do
+        need(math.type(key) == "integer" and key >= 1 and key <= count, "a list is sparse")
+    end
+
+    return count
+end
+
+-- The little-endian word of `bytes` bytes at `at` (from zero) of `code`.
+local function word(code: string, at: integer, bytes: integer): integer
+    local value: integer = 0
+    for offset = bytes, 1, -1 do
+        value = (value << 8) | (code:byte(at + offset) as integer)
+    end
+
+    return value
+end
+
+local function signatures(piece: any): nil
+    for _, signature in ipairs(piece.signatures) do
+        need(type(signature) == "table", "a signature is missing")
+        need(signature.kind == "initializer" or signature.kind == "callable", "unknown signature kind")
+        need(list(signature.params) <= PARAMETERS, "a signature takes too many parameters")
+        for _, kind in ipairs(signature.params) do
+            need(KINDS[kind] == true, "unknown parameter kind " .. tostring(kind))
+        end
+        need(KINDS[signature.result] == true, "unknown result kind " .. tostring(signature.result))
+        need(signature.variadic == nil or signature.variadic == true, "unknown variadic mark")
+        need(
+            signature.kind == "callable" or #signature.params == 0 and signature.variadic == nil,
+            "an initializer takes parameters"
+        )
+    end
+end
+
+local function owners(piece: any): nil
+    local count, signatureCount = list(piece.owners), #piece.signatures
+    need(count > 0, "a piece has no initializer")
+    for at, owner in ipairs(piece.owners) do
+        need(type(owner) == "table", "an owner is missing")
+        need(index(owner.signature, signatureCount), "an owner names no signature")
+        local signature = piece.signatures[owner.signature + 1]
+        need(owner.effect == 0 or owner.effect == 1, "unknown effect")
+        need(math.type(owner.captures) == "integer", "an owner records no captures")
+        if at == 1 then
+            need(owner.kind == "module" and owner.parent == nil, "the first owner is not the initializer")
+            need(signature.kind == "initializer" and owner.captures == 0, "the initializer is callable")
+        else
+            need(owner.kind == "function" and type(owner.key) == "string", "an owner is not a function")
+            need(index(owner.parent, at - 1), "a function is not nested in an owner before it")
+            need(signature.kind == "callable", "a function is an initializer")
+            need(owner.captures >= 0 and owner.captures <= bytecode.CLOSURE_CAPTURES, "too many captures")
+        end
+    end
+end
+
+local function symbols(piece: any): nil
+    list(piece.symbols)
+    for _, symbol in ipairs(piece.symbols) do
+        need(type(symbol) == "table" and type(symbol.module) == "string", "a symbol names no module")
+        if symbol.kind == "function" then
+            need(type(symbol.key) == "string", "a function symbol has no key")
+            need(index(symbol.signature, #piece.signatures), "a function symbol names no signature")
+            need(piece.signatures[symbol.signature + 1].kind == "callable", "a function symbol is an initializer")
+        else
+            need(symbol.kind == "module", "unknown symbol kind")
+        end
+    end
+end
+
+-- The signature a call to `target` is by, or nil when it names no function.
+local function callee(piece: any, target: integer): integer?
+    local count = #piece.owners
+    if target < count then
+        return target > 0 and piece.owners[target + 1].signature or nil
+    end
+    local symbol = piece.symbols[target - count + 1]
+
+    return symbol.kind == "function" and symbol.signature or nil
+end
+
+local function contracts(piece: any): {integer}
+    local names = #piece.owners + #piece.symbols
+    local calls: {integer} = {}
+    for at = 1, #piece.owners do
+        calls[at] = 0
+    end
+    list(piece.contracts)
+    for _, contract in ipairs(piece.contracts) do
+        need(type(contract) == "table", "a contract is missing")
+        need(index(contract.owner, #piece.owners), "a contract names no owner")
+        need(index(contract.signature, #piece.signatures), "a contract names no signature")
+        need(contract.effect == 1, "a call is pure")
+        local target = contract.target
+        if target ~= absent then
+            need(index(target, names), "a contract names no target")
+            need(callee(piece, target) == contract.signature, "a call is not by its callee's signature")
+        end
+        need(piece.signatures[contract.signature + 1].kind == "callable", "a call is by an initializer's signature")
+        calls[(contract.owner as integer) + 1] += 1
+        need(piece.owners[contract.owner + 1].effect == 1, "a pure owner makes a call")
+    end
+
+    return calls
+end
+
+-- Owner `at`'s function: its calls are its contracts, its requires name
+-- modules, and its code names only what the piece has.
+local function code(piece: any, at: integer, calls: integer): nil
+    local fn, owner = piece.functions[at], piece.owners[at]
+    need(type(fn) == "table" and type(fn.code) == "string", "a function has no code")
+    local size = fn.instructionCount
+    need(
+        math.type(size) == "integer" and size > 0 and #fn.code == size * INSTRUCTION_BYTES,
+        "code differs from its size"
+    )
+    need(list(fn.calls) == calls, "calls differ from their contracts")
+    for _, call in ipairs(fn.calls) do
+        local contract = piece.contracts[(call.contract as integer) + 1]
+        need(
+            contract ~= nil
+            and contract.owner == at - 1
+            and call.target == contract.target
+            and call.signature == contract.signature,
+            "a call differs from its contract"
+        )
+    end
+    local count = #piece.owners
+    for _, target in ipairs(fn.requires or {}) do
+        need(
+            target == 0
+            or index(target, count + #piece.symbols)
+            and target >= count
+            and piece.symbols[target - count + 1].kind == "module",
+            "a require names no module"
+        )
+    end
+    need(
+        owner.effect == 1 or #fn.calls == 0 and #(fn.requires or {}) == 0 and not fn.anyModule,
+        "a pure owner has effects"
+    )
+    local places = piece.relocations[at]
+    list(places)
+    local next = 1
+    for pc = 1, size do
+        local base = (pc - 1) * INSTRUCTION_BYTES
+        local op = fn.code:byte(base + 1)
+        local operand = relocated[op]
+        if operand ~= nil then
+            local place = places[next]
+            need(type(place) == "table" and place[1] == pc, "relocations differ from code")
+            next += 1
+            local value = word(fn.code, base + (operand.offset as integer), 4)
+            if op == NEW_CLOSURE then
+                need(owner.effect == 1, "a pure owner makes a closure")
+                need(index(value, count) and value > 0, "a closure is of no function")
+                local closed = piece.owners[value + 1]
+                need(closed.parent == at - 1, "a closure is of a function not nested in its owner")
+                need(fn.code:byte(base + 4) == closed.captures, "a closure differs from its function's captures")
+            elseif op == REQUIRE then
+                need(value == 0 or value >= count and index(value, count + #piece.symbols), "a require names no module")
+            else
+                need(value == absent or index(value, count + #piece.symbols), "a call names no target")
+            end
+        elseif op == GET_UPVAL then
+            need(word(fn.code, base + 4, 4) < owner.captures, "an upvalue read is past its owner's captures")
+        end
+    end
+    need(next == #places + 1, "relocations differ from code")
+end
+
+local function holds(piece: any): nil
+    need(type(piece) == "table", "a piece is not a table")
+    need(piece.format == corepiece.FORMAT and piece.version == corepiece.VERSION, "unknown piece format")
+    need(type(piece.module) == "table" and type(piece.module.name) == "string", "a piece names no module")
+    list(piece.signatures)
+    signatures(piece)
+    owners(piece)
+    symbols(piece)
+    local calls = contracts(piece)
+    need(
+        list(piece.functions) == #piece.owners and list(piece.relocations) == #piece.owners,
+        "functions differ from owners"
+    )
+    for at = 1, #piece.owners do
+        code(piece, at, calls[at])
+    end
+end
+
+-- Nil when kept piece `piece` holds its references and contracts, else why not.
+export function check(piece: any): string?
+    local ok, problem = pcall(holds, piece)
+    if ok then
+        return nil
+    end
+    if type(problem) == "table" and problem[Refused] ~= nil then
+        return problem[Refused] as string
+    end
+
+    -- A malformed field the checks did not anticipate is refused too.
+
+    return tostring(problem)
+end

@@ -238,8 +238,10 @@ export function emit(g: any, symbol: string, verified: any?): (string, any)
         elseif event == "endif" then
             depth = depth - 1;
             line("}")
-        else
+        elseif event == "return" then
             line("return;")
+        else
+            error("unhandled map region event: " .. event, 0)
         end
     end
     depth = 0;

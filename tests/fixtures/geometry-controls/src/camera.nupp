@@ -1,0 +1,110 @@
+module camera
+
+-- Control: the Tecs perspective camera's matrix calculation, kept as written
+-- there (tecs-dev/tecs 479256d, src/tecs/gfx/camera3d.nupp). Right-handed
+-- coordinates, a local-to-world quaternion in (x, y, z, w) order, column-major
+-- matrices, and clip depth in [0, 1]. Each result is a caller-visible
+-- sixteen-number table indexed from zero that the camera rewrites on the next call.
+
+-- The Tecs source aliases `math.sqrt` and `math.tan` into locals. On the
+-- native core an aliased `math.tan` is nil today (nupp-lang/nupp#296), so
+-- this copy calls both by name. The arithmetic is unchanged.
+
+export type Camera = {
+    x: number,
+    y: number,
+    z: number,
+    rotationX: number,
+    rotationY: number,
+    rotationZ: number,
+    rotationW: number,
+    verticalFov: number,
+    near: number,
+    far: number,
+    matrix: {[integer]: number},
+    inverseMatrix: {[integer]: number}
+}
+
+export function newCamera(x: number, y: number, z: number, verticalFov: number, near: number, far: number): Camera
+    return {
+        x = x,
+        y = y,
+        z = z,
+        rotationX = 0.0,
+        rotationY = 0.0,
+        rotationZ = 0.0,
+        rotationW = 1.0,
+        verticalFov = verticalFov,
+        near = near,
+        far = far,
+        matrix = {},
+        inverseMatrix = {}
+    }
+end
+
+-- Writes the world-to-clip matrix and the matrix the Tecs code calls the
+-- clip-to-world inverse into the camera's own tables.
+export function writeMatrices(self: Camera, width: number, height: number): nil
+    local qx, qy, qz, qw = self.rotationX, self.rotationY, self.rotationZ, self.rotationW
+    const magnitude = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
+    const inverseMagnitude = 1.0 / magnitude
+    qx, qy, qz, qw = qx * inverseMagnitude, qy * inverseMagnitude, qz * inverseMagnitude, qw * inverseMagnitude
+
+    local xx, yy, zz = qx * qx, qy * qy, qz * qz
+    local xy, xz, yz = qx * qy, qx * qz, qy * qz
+    local wx, wy, wz = qw * qx, qw * qy, qw * qz
+    local r00, r01, r02 = 1.0 - 2.0 * (yy + zz), 2.0 * (xy - wz), 2.0 * (xz + wy)
+    local r10, r11, r12 = 2.0 * (xy + wz), 1.0 - 2.0 * (xx + zz), 2.0 * (yz - wx)
+    local r20, r21, r22 = 2.0 * (xz - wy), 2.0 * (yz + wx), 1.0 - 2.0 * (xx + yy)
+
+    const focal = 1.0 / math.tan(self.verticalFov * 0.5)
+    const horizontal = focal * height / width
+    const depth = self.far / (self.near - self.far)
+    const depthOffset = self.far * self.near / (self.near - self.far)
+
+    const tx = -(r00 * self.x + r10 * self.y + r20 * self.z)
+    const ty = -(r01 * self.x + r11 * self.y + r21 * self.z)
+    const tz = -(r02 * self.x + r12 * self.y + r22 * self.z)
+    const m = self.matrix
+    m[0], m[1], m[2], m[3] = horizontal * r00, focal * r01, depth * r02, -r02
+    m[4], m[5], m[6], m[7] = horizontal * r10, focal * r11, depth * r12, -r12
+    m[8], m[9], m[10], m[11] = horizontal * r20, focal * r21, depth * r22, -r22
+    m[12], m[13], m[14], m[15] = horizontal * tx, focal * ty, depth * tz + depthOffset, -tz
+
+    const inverseDepthOffset = 1.0 / depthOffset
+    const n = self.inverseMatrix
+    n[0], n[1], n[2], n[3] = r00 / horizontal, r10 / horizontal, r20 / horizontal, 0.0
+    n[4], n[5], n[6], n[7] = r01 / focal, r11 / focal, r21 / focal, 0.0
+    n[
+        8
+    ], n[
+        9
+    ], n[
+        10
+    ], n[11] = self.x * inverseDepthOffset, self.y * inverseDepthOffset, self.z * inverseDepthOffset, inverseDepthOffset
+    n[12] = -r02 + self.x * depth * inverseDepthOffset
+    n[13] = -r12 + self.y * depth * inverseDepthOffset
+    n[14] = -r22 + self.z * depth * inverseDepthOffset
+    n[15] = depth * inverseDepthOffset
+end
+
+-- Column-vector product of a column-major matrix and (x, y, z, w).
+-- Each read is cast because a `{[integer]: number}` read may be nil.
+export function transform4(
+    m: {[integer]: number},
+    x: number,
+    y: number,
+    z: number,
+    w: number
+): (number, number, number, number)
+    local out: {number} = {}
+    for row = 0, 3 do
+        out[
+            row + 1
+        ] = (
+            m[row] as number
+        ) * x + (m[4 + row] as number) * y + (m[8 + row] as number) * z + (m[12 + row] as number) * w
+    end
+
+    return out[1], out[2], out[3], out[4]
+end

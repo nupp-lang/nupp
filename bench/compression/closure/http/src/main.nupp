@@ -1,0 +1,8 @@
+local bytes = require("bytes")
+local http = require("io.http")
+
+local gzip = bytes.compress("gzip")
+print(gzip:decompress(gzip:compress("hello")))
+local client = http.Client.create()
+print(http.capabilities().streamingresponse)
+client:close()

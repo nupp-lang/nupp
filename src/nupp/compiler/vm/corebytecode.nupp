@@ -8,6 +8,15 @@ local owners = schema.limits().owners
 -- and Lua 5.5 allows a function as many upvalues.
 export const CLOSURE_CAPTURES = 255
 export const FRAME_ARRAY_LIMIT = 16
+-- The encoded register and call-window capacities: every register operand
+-- names one of REGISTER_CAPACITY slots; a call stages at most CALL_ARGUMENTS
+-- arguments after its callee, a spread call's pack takes CALL_WINDOW slots
+-- from its base, and a call or return moves at most CALL_RESULTS results.
+-- The native loader admits raw chunks against these (chunkopcodesgen).
+export const REGISTER_CAPACITY = 250
+export const CALL_ARGUMENTS = 63
+export const CALL_WINDOW = 64
+export const CALL_RESULTS = 16
 
 -- Final-core byte recipes. These are not the frozen VM's serialized image ABI.
 -- Each tuple binds one canonical operand to its byte offset and encoded width.
@@ -102,13 +111,42 @@ local policies: any = {
     JmpIf = {"branch", ""},
     JmpIfNot = {"branch", ""}
 }
-local ids = {}
-for index, name in ipairs(opcodes.names()) do
-    ids[name] = index - 1
-end
--- Core-only opcodes take ids above the frozen VM's table. Each is final-core
--- behavior with no frozen VM counterpart.
-local coreIds: any = {
+-- Each final-core opcode's id: the byte its encoding starts with, which
+-- admission and dispatch read. These are the shipped format, written out
+-- rather than taken from a table's order, so they never move. The opcodes
+-- the frozen VM also ran keep its ids; the core-only ones, with no frozen VM
+-- counterpart, take ids from CORE_ONLY_FIRST up. An id no row names stays
+-- reserved: a published image may carry it, so it is never reused.
+const CORE_ONLY_FIRST = 247
+local ids: {
+    [string]: integer
+} = {
+    K = 0,
+    Move = 1,
+    Nil = 2,
+    Add = 3,
+    Sub = 4,
+    Mul = 5,
+    Lt = 6,
+    Le = 7,
+    Eq = 8,
+    Jmp = 9,
+    JmpIf = 10,
+    JmpIfNot = 11,
+    Mod = 32,
+    Require = 36,
+    CallK = 50,
+    Ret = 56,
+    NewTable = 58,
+    GetIdx = 59,
+    SetIdx = 60,
+    Not = 86,
+    Len = 88,
+    NewClosure = 100,
+    NewCell = 101,
+    GetCell = 102,
+    SetCell = 103,
+    GetUpval = 104,
     FrameGet = 247,
     Destroy = 248,
     XPHandle = 249,
@@ -119,9 +157,25 @@ local coreIds: any = {
     RetV = 254,
     PCall = 255
 }
-for name, id in pairs(coreIds) do
-    assert(id > #opcodes.names() and id < 256, "core-only opcode id")
-    ids[name] = id
+-- The frozen VM's ids for RetN and PCall, which the guest also dispatches to
+-- their core handlers. Admission refuses both, so no chunk reaches them.
+local dispatchAliases: {[integer]: string} = {[35] = "RetN", [90] = "PCall"}
+
+local coreIds: any = {}
+local named: {[integer]: string} = {}
+for name, id in pairs(ids) do
+    assert(recipes[name] and policies[name], "opcode id without a recipe")
+    assert(id >= 0 and id < 256 and named[id] == nil, "opcode id outside byte dispatch or named twice")
+    named[id] = name
+    if id >= CORE_ONLY_FIRST then
+        coreIds[name] = id
+    end
+end
+for name in pairs(recipes) do
+    assert(ids[name] and policies[name], "recipe without an opcode id")
+end
+for id, name in pairs(dispatchAliases) do
+    assert(ids[name] and named[id] == nil, "dispatch alias collides")
 end
 
 -- Both instruction tables are fixed when their modules load. Check the
@@ -142,7 +196,6 @@ for name, fields in pairs(recipes) do
                 "canonical operand recipe differs"
             )
         end
-        assert(ids[name] < 256, "canonical opcode exceeds byte dispatch")
     end
 end
 
@@ -152,11 +205,35 @@ local function recipe(name: string): any
     return fields
 end
 
--- The core-only opcodes by name and id, for dispatch tables.
+-- The core-only opcodes by name and id.
 export function coreOnly(): {[string]: integer}
     local result = {}
     for name, id in pairs(coreIds) do
         result[name] = id
+    end
+
+    return result
+end
+
+-- Every final-core opcode's id, by name.
+export function opcodeIds(): {[string]: integer}
+    local result = {}
+    for name, id in pairs(ids) do
+        result[name] = id
+    end
+
+    return result
+end
+
+-- The handler each dispatched id runs, by id: every opcode's own id and the
+-- aliases beside them. An id absent here dispatches to the invalid handler.
+export function dispatchNames(): {[integer]: string}
+    local result: {[integer]: string} = {}
+    for name, id in pairs(ids) do
+        result[id] = name
+    end
+    for id, name in pairs(dispatchAliases) do
+        result[id] = name
     end
 
     return result
@@ -176,7 +253,7 @@ export function functionOperands(): {[integer]: {
     for name, fields in pairs(recipes) do
         for _, field in ipairs(fields) do
             if field[1] == "fn" or name == "Require" and field[1] == "k" then
-                result[ids[name]] = {offset = field[3], bytes = field[4]}
+                result[ids[name] as integer] = {offset = field[3], bytes = field[4]}
             end
         end
     end
@@ -190,7 +267,7 @@ export function describe(name: string): any
         fields[index] = {class = field[1], mode = field[2], offset = field[3], bytes = field[4]}
     end
 
-    return {name = name, id = ids[name], bytes = 16, fields = fields}
+    return {name = name, id = ids[name], flow = policies[name][1], bytes = 16, fields = fields}
 end
 
 export function encode(instruction: any): string
@@ -216,7 +293,7 @@ export function encode(instruction: any): string
                 value += 4294967296
             end
         elseif field[1] == "v" then
-            assert(value >= 0 and value < 250, "encoded register capacity")
+            assert(value >= 0 and value < REGISTER_CAPACITY, "encoded register capacity")
         elseif field[1] == "fn" then
             -- The absent index marks a dynamic call (v8).
             assert(value >= 0 and value < owners or value == 4294967295, "encoded catalog owner capacity")
@@ -235,38 +312,63 @@ export function encode(instruction: any): string
         case "CallK" -> do
             -- One to sixteen wanted results land after the callee slot; none
             -- wanted is every result as one pack.
-            assert(instruction[5] <= 63 and instruction[6] >= 0 and instruction[6] <= 16, "fixed CallK required")
-            assert(instruction[4] + math.max(instruction[5], instruction[6], 1) < 250, "encoded CallK window capacity")
+            assert(
+                instruction[5] <= CALL_ARGUMENTS and instruction[6] >= 0 and instruction[6] <= CALL_RESULTS,
+                "fixed CallK required"
+            )
+            assert(
+                instruction[4] + math.max(instruction[5], instruction[6], 1) < REGISTER_CAPACITY,
+                "encoded CallK window capacity"
+            )
             yield nil
         end
         case "NewClosure" -> do
             assert(
-                instruction[5] <= CLOSURE_CAPTURES and instruction[4] + instruction[5] < 250,
+                instruction[5] <= CLOSURE_CAPTURES and instruction[4] + instruction[5] < REGISTER_CAPACITY,
                 "encoded closure capture window"
             )
             yield nil
         end
         case "CallV" -> do
             -- The pack is staged after the fixed arguments, in 63 slots.
-            assert(instruction[5] <= 63 and instruction[6] >= 0 and instruction[6] <= 16, "fixed CallV required")
-            assert(instruction[4] + 64 < 250, "encoded CallV window capacity")
+            assert(
+                instruction[5] <= CALL_ARGUMENTS and instruction[6] >= 0 and instruction[6] <= CALL_RESULTS,
+                "fixed CallV required"
+            )
+            assert(instruction[4] + CALL_WINDOW < REGISTER_CAPACITY, "encoded CallV window capacity")
             yield nil
         end
         case "PCall" -> do
-            assert(instruction[5] <= 63 and instruction[6] >= 0 and instruction[6] <= 16, "fixed PCall required")
-            assert(instruction[4] + math.max(instruction[5], instruction[6], 1) < 250, "encoded PCall window capacity")
+            assert(
+                instruction[5] <= CALL_ARGUMENTS and instruction[6] >= 0 and instruction[6] <= CALL_RESULTS,
+                "fixed PCall required"
+            )
+            assert(
+                instruction[4] + math.max(instruction[5], instruction[6], 1) < REGISTER_CAPACITY,
+                "encoded PCall window capacity"
+            )
             local pack = instruction[7] or 0
-            assert(pack <= 250, "encoded protected pack register capacity")
-            assert(pack == 0 or instruction[4] + 64 < 250, "encoded protected spread window capacity")
+            assert(pack <= REGISTER_CAPACITY, "encoded protected pack register capacity")
+            assert(
+                pack == 0 or instruction[4] + CALL_WINDOW < REGISTER_CAPACITY,
+                "encoded protected spread window capacity"
+            )
             yield nil
         end
         case "RetV" -> do
-            assert(instruction[3] >= 0 and instruction[3] <= 16 and instruction[2] + 16 <= 250, "encoded RetV window")
+            assert(
+                instruction[3] >= 0
+                and instruction[3] <= CALL_RESULTS
+                and instruction[2] + CALL_RESULTS <= REGISTER_CAPACITY,
+                "encoded RetV window"
+            )
             yield nil
         end
         case "RetN" -> do
             assert(
-                instruction[3] >= 0 and instruction[3] <= 16 and instruction[2] + instruction[3] <= 250,
+                instruction[3] >= 0
+                and instruction[3] <= CALL_RESULTS
+                and instruction[2] + instruction[3] <= REGISTER_CAPACITY,
                 "encoded RetN window"
             )
             yield nil
