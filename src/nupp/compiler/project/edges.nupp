@@ -1,0 +1,294 @@
+--[[
+What a check read, kept so a later process can tell it would read the same.
+
+A check of a module through `nupp.compiler.project.incremental` records every
+query it reads: the modules whose interface or exports it used, the project
+index answers it looked up, the files outside the project it read. A record is
+that list with the value each answer had, and the module's own source digest.
+It is written beside whatever was kept from the check -- a compiled chunk, say
+-- so the next process can reuse that only while the record still holds.
+
+A record holds when the module's own inputs are what it recorded (it is
+fresh) and every module it read is clean too. Modules that read each other are
+grouped (strongly connected), and a group is clean when every member is fresh
+and every module outside the group that a member read is clean. Nothing is
+checked to answer this: the session is asked for its project index and its
+files, and every other record is read off disk.
+
+shortcut: a module whose record does not hold makes every reader's record fail
+too, even when its interface came out the same. A cutoff on interface digests
+needs the changed module checked, which needs its imports' interfaces, which
+without restoring interfaces from disk costs most of what a miss costs anyway.
+Add it with interface restore (the plan's `edge-cache-interfaces` task).
+
+Records are plain data in `nupp.compiler.project.store` files, so a damaged or
+foreign one is a miss. Never load-bearing: deleting them costs a compile.
+]]
+module nupp.compiler.project.edges
+
+local storeMod = require("nupp.compiler.project.store")
+local fingerprint = require("nupp.compiler.project.fingerprint")
+
+--- Bumped when a record's shape or meaning changes.
+export const FORMAT = "edges/1"
+
+--- Reads of another module: what it exports, and facts about its callables,
+--- which a module whose own record holds still answers as it did.
+const MODULE_READS: {[string]: boolean} = {moduleInterface = true, moduleExports = true}
+
+const MODULE_FACTS: {
+    [string]: boolean
+} = {moduleCallGuarantees = true, moduleCallGuarantee = true, moduleCallableFact = true,}
+
+--- What a record holds.
+export type Record = {
+    format: string,
+
+    --- The module's file and the digest of its text.
+    path: string,
+    source: string,
+
+    --- Every other query the check read, with the fingerprint of its answer.
+    reads: {{
+        name: string,
+        key: any,
+        value: string
+    }},
+
+    --- The modules it read, by name, with the file each resolved to (false for
+    --- one only a carried declaration answers).
+    modules: {[string]: string | boolean}
+}
+
+local digest = fingerprint.contentDigest(true)
+
+-- NUPP_COMPILE_CACHE_TRACE=1 says why a check is not recorded.
+local tracing = os.getenv("NUPP_COMPILE_CACHE_TRACE") == "1"
+
+--- The digest the records are kept under.
+export function contentDigest(text: string): string
+    return digest(text)
+end
+
+--- The record of a check of `path` whose text digests to `source`, which read
+--- `deps` (`Q:observe`'s list, or a check memo's) in session `inc`; or nil and why
+--- one cannot be made, which is never an error: the check is simply not kept.
+export function recordOf(inc: any, path: string, source: string, deps: {any}): (Record?, string?)
+    local reads: {{
+        name: string,
+        key: any,
+        value: string
+    }} = {}
+    local modules: {[string]: string | boolean} = {}
+
+    local function module(name: string): nil
+        modules[name] = inc.modulePath(name) or false
+    end
+
+    for _, dep in ipairs(deps) do
+        local name, key = dep.name, dep.key
+        if MODULE_READS[name] and type(key) == "string" then
+            module(key as string)
+        elseif MODULE_FACTS[name] and type(key) == "string" then
+            local named = (key as string):match("^([^%z]+)")
+            if named == nil then
+                return nil, "a callable fact names no module: " .. name
+            end
+            module(named as string)
+        elseif not (name == "parse" or name == "fileText") or key ~= path then
+            local value = inc.dependencyFingerprint(name, key, digest)
+            if value == nil then
+                return nil, "cannot fingerprint " .. tostring(name)
+            end
+            reads[#reads + 1] = {name = name, key = key, value = value as string}
+        end
+    end
+
+    return {format = FORMAT, path = path, source = source, reads = reads, modules = modules}, nil
+end
+
+--- The records kept in `directory` under `stamp`, the identity of the compiler
+--- and configuration the checks ran under.
+export type Records = {
+    directory: string,
+    stamp: string
+}
+
+local function recordFile(records: Records, path: string): string
+    return records.directory .. "/records/" .. digest(path) .. ".buf"
+end
+
+--- The record kept for the module at `path`, or nil.
+export function lookup(records: Records, path: string): Record?
+    local value = storeMod.openValue(recordFile(records, path), records.stamp).value
+    if type(value) ~= "table" or value.format ~= FORMAT or value.path ~= path then
+        return nil
+    end
+    if type(value.source) ~= "string" or type(value.reads) ~= "table" or type(value.modules) ~= "table" then
+        return nil
+    end
+
+    return value as Record
+end
+
+--- Keeps `record` for its module.
+export function keep(records: Records, record: Record): nil
+    local kept = storeMod.openValue(recordFile(records, record.path), records.stamp)
+    kept.set(record)
+    kept.save()
+end
+
+--- Keeps a record of every module session `inc` checked whole in this process,
+--- once each (`written` remembers which), from its check's own dependencies.
+---
+--- A module checked inside a require cycle entered elsewhere read an interface
+--- still growing, which is no record of what it reads; it is checked again
+--- against the finished one first, as a session that settles cycles does when
+--- the module is asked for itself.
+export function keepChecked(records: Records, inc: any, written: {[string]: boolean}): nil
+    local partial: {string} = {}
+    for path, memo in pairs(inc.q.memo.checkModule or {}) do
+        if type(path) == "string" and not written[path] and memo.value and memo.value.partial then
+            partial[#partial + 1] = path as string
+        end
+    end
+    table.sort(partial)
+    for _, path in ipairs(partial) do
+        pcall(inc.checkReadyFile, path)
+    end
+    for path, memo in pairs(inc.q.memo.checkModule or {}) do
+        local value = memo.value
+        if type(path) == "string" and not written[path] and value and value.moduleType ~= nil and not value.partial then
+            written[path] = true
+            local text = inc.fileText(path)
+            local record, why = nil, "its file cannot be read"
+            if text ~= nil then
+                record, why = recordOf(inc, path, digest(text), memo.deps or {})
+            end
+            if record ~= nil then
+                keep(records, record as Record)
+            elseif tracing then
+                io.stderr:write("compile cache: no record of ", path, ": ", tostring(why), "\n")
+            end
+        elseif tracing and type(path) == "string" and not written[path] then
+            io.stderr:write("compile cache: no record of ", path, ": its check was partial or failed\n")
+        end
+    end
+end
+
+--- Whether `record`'s own inputs are what session `inc` answers now, and if not,
+--- which one moved.
+local function fresh(inc: any, record: Record, own: string?): (boolean, string?)
+    local text = own or inc.fileText(record.path)
+    if text == nil or digest(text) ~= record.source then
+        return false, record.path .. " changed"
+    end
+    for _, read in ipairs(record.reads) do
+        if type(read) ~= "table" or inc.dependencyFingerprint(read.name, read.key, digest) ~= read.value then
+            return false, record.path .. " read " .. tostring(
+                read.name
+            ) .. " " .. tostring(read.key) .. ", which changed"
+        end
+    end
+    for name, path in pairs(record.modules) do
+        if (inc.modulePath(name) or false) ~= path then
+            return false, record.path .. " read " .. name .. ", which resolves elsewhere now"
+        end
+    end
+
+    return true, nil
+end
+
+--- Whether `record` holds in session `inc`: it is fresh, and so is the record of
+--- every module it read, transitively, by group. `own` is the text the record's
+--- module was checked from when that is not its file's. When it does not hold,
+--- the second answer says what moved first.
+export function holds(records: Records, inc: any, record: Record, own: string?): (boolean, string?)
+    -- Tarjan's algorithm over the records the modules' reads reach, so a group of
+    -- modules that read each other is decided as one.
+    local index: {[string]: integer} = {}
+    local low: {[string]: integer} = {}
+    local stack: {string} = {}
+    local onStack: {[string]: boolean} = {}
+    local clean: {[string]: boolean} = {}
+    local found: {[string]: Record | boolean} = {[record.path] = record}
+    local counter: integer = 0
+    local reason: string? = nil
+
+    local function recordAt(path: string): Record?
+        local known = found[path]
+        if known == nil then
+            known = lookup(records, path) or false
+            found[path] = known
+        end
+
+        return known ~= false and known as Record or nil
+    end
+
+    local function connect(path: string): nil
+        counter = counter + 1
+        index[path], low[path] = counter, counter
+        stack[#stack + 1] = path
+        onStack[path] = true
+        local entry = recordAt(path)
+        if entry ~= nil then
+            for _, resolved in pairs(entry.modules) do
+                if type(resolved) == "string" then
+                    local dep = resolved as string
+                    if index[dep] == nil then
+                        connect(dep)
+                        low[path] = math.min(low[path] as integer, low[dep] as integer)
+                    elseif onStack[dep] then
+                        low[path] = math.min(low[path] as integer, index[dep] as integer)
+                    end
+                end
+            end
+        end
+        if low[path] ~= index[path] then
+            return
+        end
+        local members: {string} = {}
+        local inGroup: {[string]: boolean} = {}
+        while true do
+            local top = table.remove(stack) as string
+            onStack[top] = nil
+            members[#members + 1] = top
+            inGroup[top] = true
+            if top == path then
+                break
+            end
+        end
+        local answer = true
+        for _, member in ipairs(members) do
+            local memberRecord = recordAt(member)
+            if memberRecord == nil then
+                reason = reason or member .. " has no record"
+                answer = false
+                break
+            end
+            local isFresh, why = fresh(inc, memberRecord, member == record.path and own or nil)
+            if not isFresh then
+                reason = reason or why
+                answer = false
+                break
+            end
+            for _, resolved in pairs(memberRecord.modules) do
+                local dep = type(resolved) == "string" and resolved as string or nil
+                if dep ~= nil and not inGroup[dep] and not clean[dep] then
+                    answer = false
+                    break
+                end
+            end
+            if not answer then
+                break
+            end
+        end
+        for _, member in ipairs(members) do
+            clean[member] = answer
+        end
+    end
+
+    connect(record.path)
+
+    return clean[record.path] == true, reason
+end
