@@ -1,0 +1,252 @@
+--[[
+Compression throughput, guest allocation and retained memory through the
+public `bytes.compress` API, in both directions.
+
+Each row is one workload: a direction, a value size, compressible or
+incompressible data, and either the whole-value API or a stream chunked as a
+socket or TLS record would chunk it. See README.md for how to run it and
+what each column means.
+
+    nupp run bench/compression/throughput.nupp [FORMAT] [TRIALS]
+]]
+const {type CompressionWriterOptions} = require("bytes")
+
+local byteapi = require("bytes")
+local io = require("io")
+
+const SMALL: integer = 256
+const LARGE: integer = 4 * 1048576
+-- A TCP segment's payload on a 1500-byte MTU, and a full TLS record.
+const CHUNKS: {integer} = {1460, 16384}
+-- Each trial runs a workload until it has moved this much uncompressed data.
+const TRIAL_BYTES: integer = 16 * 1048576
+const LEVEL: integer = 6
+
+local arguments = (rawget(_G, "arg") or {}) as {string}
+local formatName = arguments[1] or "gzip"
+local trials = assert(math.tointeger(tonumber(arguments[2] or "5")))
+assert(trials >= 1, "trials must be positive")
+local format = byteapi.compress(formatName)
+
+local function writerOptions(workspace: integer?): CompressionWriterOptions
+    if formatName == "gzip" then
+        return {workspacebytes = workspace, gzip = {level = LEVEL}}
+    elseif formatName == "zlib" then
+        return {workspacebytes = workspace, zlib = {level = LEVEL}}
+    end
+
+    return {workspacebytes = workspace, deflateraw = {level = LEVEL}}
+end
+
+-- The fixture corpus tiled to `count` bytes: mostly three-letter runs with
+-- scattered binary bytes, which DEFLATE shrinks about four to one.
+local function compressible(count: integer): string
+    local file = assert(io.open("tests/fixtures/compression-codec/input.bin", "rb"))
+    local corpus = assert(file:read("*a"))
+    file:close()
+
+    return corpus:rep(count // #corpus + 1):sub(1, count)
+end
+
+-- Xorshift bytes, which DEFLATE cannot shrink and stores.
+local function incompressible(count: integer): string
+    local parts: {string} = {}
+    local row: {integer} = {}
+    local state: integer = 0x9e3779b9
+    for _ = 1, count do
+        state = (state ~ (state << 13)) & 0xffffffff
+        state = state ~ (state >> 17)
+        state = (state ~ (state << 5)) & 0xffffffff
+        row[#row + 1] = state & 255
+        if #row == 256 then
+            parts[#parts + 1] = string.char(table.unpack(row))
+            row = {}
+        end
+    end
+    parts[#parts + 1] = string.char(table.unpack(row))
+
+    return table.concat(parts)
+end
+
+local function split(value: string, chunk: integer): {string}
+    local pieces: {string} = {}
+    for at = 1, #value, chunk do
+        pieces[#pieces + 1] = value:sub(at, at + chunk - 1)
+    end
+
+    return pieces
+end
+
+local record Workload
+    name: string
+    direction: string
+    size: integer
+    data: string
+    -- Stream piece size, or zero for the whole-value API.
+    chunk: integer
+    plain: string
+    compressed: string
+    pieces: {string}
+end
+
+local function compressWhole(work: Workload): integer
+    return #format:compress(work.plain, writerOptions(nil))
+end
+
+local function decompressWhole(work: Workload): integer
+    return #format:decompress(work.compressed)
+end
+
+-- Writes the value in socket-sized pieces through a writer whose workspace
+-- is one piece, into a growing buffer.
+local function compressStream(work: Workload): integer
+    local destination = byteapi.Buffer.create()
+    local sink = destination:writer()
+    local writer = format:writer(sink, writerOptions(work.chunk))
+    for _, piece in ipairs(work.pieces) do
+        assert(writer:write(piece))
+    end
+    assert(writer:finish())
+    local size = #destination
+    destination:close()
+
+    return size
+end
+
+-- Reads the compressed value a piece at a time: the reader refills one
+-- workspace, a piece, per source read, as a socket hands over segments.
+local function decompressStream(work: Workload): integer
+    local reader = format:reader(io.Reader.of(work.compressed), {workspacebytes = work.chunk})
+    local destination = byteapi.Buffer.create()
+    local sink = destination:writer()
+    local total = assert(reader:transferto(sink))
+    reader:close()
+    sink:close()
+    destination:close()
+
+    return total
+end
+
+local function operation(work: Workload): (function(Workload): integer)
+    if work.chunk == 0 then
+        return work.direction == "compress" and compressWhole or decompressWhole
+    end
+
+    return work.direction == "compress" and compressStream or decompressStream
+end
+
+local function median(samples: {number}): number
+    table.sort(samples)
+    local middle = #samples // 2 + 1
+    if #samples % 2 == 1 then
+        return samples[middle]
+    end
+
+    return (samples[middle - 1] + samples[middle]) / 2
+end
+
+-- Guest heap KiB one operation allocates with the collector stopped, and the
+-- KiB still held after a full collection once its result is dropped.
+local function memory(work: Workload): (number, number)
+    local run = operation(work)
+    collectgarbage("collect")
+    collectgarbage("collect")
+    local before = collectgarbage("count")
+    collectgarbage("stop")
+    local _ = run(work)
+    local during = collectgarbage("count")
+    collectgarbage("restart")
+    collectgarbage("collect")
+    collectgarbage("collect")
+    local after = collectgarbage("count")
+
+    return during - before, after - before
+end
+
+local function measure(work: Workload): {[string]: any}
+    local run = operation(work)
+    local repetitions = math.max(1, TRIAL_BYTES // work.size)
+    local produced: integer = run(work)
+    local samples: {number} = {}
+    for _ = 1, trials do
+        collectgarbage("collect")
+        local started = os.monotonic()
+        for _ = 1, repetitions do
+            produced = run(work)
+        end
+        samples[#samples + 1] = (os.monotonic() - started) / repetitions
+    end
+    local milliseconds = median(samples)
+    local allocated, retained = memory(work)
+
+    return {
+        workload = work.name,
+        format = formatName,
+        direction = work.direction,
+        size = work.size,
+        data = work.data,
+        chunk = work.chunk,
+        compressed = #work.compressed,
+        produced = produced,
+        microseconds = milliseconds * 1000,
+        mibps = work.size / 1048576 / (milliseconds / 1000),
+        allocatedkib = allocated,
+        retainedkib = retained,
+    }
+end
+
+local function workloads(): {Workload}
+    local result: {Workload} = {}
+    for _, size in ipairs({SMALL, LARGE}) do
+        for _, data in ipairs({"compressible", "incompressible"}) do
+            local plain = data == "compressible" and compressible(size) or incompressible(size)
+            local compressed = format:compress(plain, writerOptions(nil))
+            assert(format:decompress(compressed) == plain, "the value did not round-trip")
+            for _, direction in ipairs({"compress", "decompress"}) do
+                local chunks: {integer} = {0}
+                if size == LARGE then
+                    chunks = {0, CHUNKS[1], CHUNKS[2]}
+                end
+                for _, chunk in ipairs(chunks) do
+                    local mode = chunk == 0 and "whole" or "chunk" .. chunk
+                    result[
+                        #result + 1
+                    ] = Workload(
+                        name = ("%s-%s-%d-%s"):format(direction, data, size, mode),
+                        direction = direction,
+                        size = size,
+                        data = data,
+                        chunk = chunk,
+                        plain = plain,
+                        compressed = compressed,
+                        pieces = chunk ~= 0 and split(plain, chunk) or {}
+                    )
+                end
+            end
+        end
+    end
+
+    return result
+end
+
+print("workload\tformat\tdirection\tsize\tdata\tchunk\tcompressed\tus_per_op\tmib_per_s\tallocated_kib\tretained_kib")
+for _, work in ipairs(workloads()) do
+    local row = measure(work)
+    print(
+        (
+            "%s\t%s\t%s\t%d\t%s\t%d\t%d\t%.2f\t%.1f\t%.1f\t%.1f"
+        ):format(
+            row.workload,
+            row.format,
+            row.direction,
+            row.size,
+            row.data,
+            row.chunk,
+            row.compressed,
+            row.microseconds,
+            row.mibps,
+            row.allocatedkib,
+            row.retainedkib
+        )
+    )
+end

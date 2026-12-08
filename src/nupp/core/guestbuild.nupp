@@ -134,6 +134,17 @@ local function buildextras(): {string}
     return list
 end
 
+-- What the compiler the core runs carries beside what `nupp build` needs:
+-- the CLIF graph emitter, which nothing in the compiler requires but the
+-- native lowering suites do. Carried, no test process compiles it from
+-- source (about 70 s each on the core, nupp.runtime.luaload).
+local function compilerextras(): {string}
+    local list = buildextras()
+    list[#list + 1] = "src/nupp/compiler/clif/graph"
+
+    return list
+end
+
 -- NUPP_GUEST_MEMORY=1 says how much the heap holds after each phase of a
 -- build, collected first: what a phase leaves live is what the next one
 -- starts on.
@@ -477,10 +488,13 @@ local CASES: {[string]: {
     loadbinary = {fixture = "catalog-load-binary", version = 8, chunks = {"catalog-load-chunk"}},
     -- Hostile binary chunks, each refused, while a loaded one waits suspended.
     loadhostile = {fixture = "catalog-load-hostile", version = 8, chunks = {"catalog-load-chunk"}},
+    -- A chunk published only at its exact size and started only by its entry.
+    loadentry = {fixture = "catalog-load-entry", version = 8, chunks = {"catalog-load-entry-chunk"}},
     recordsarray = {fixture = "catalog-records-array", version = 8},
     forwardfunctions = {fixture = "catalog-forward-functions", version = 8},
     closurecaptures = {fixture = "catalog-closure-captures", version = 8},
     closuretransport = {fixture = "catalog-closure-transport", version = 8, follow = true},
+    rawadmission = {fixture = "catalog-raw-admission", version = 8},
     standardosfirst = {fixture = "catalog-standard-os-first", version = 8, follow = true},
     debuggetinfo = {fixture = "catalog-debug-getinfo", version = 8},
     moduleinstances = {fixture = "catalog-module-instances", version = 8, instances = {"catalog-instance-module"}},
@@ -548,7 +562,7 @@ local CASES: {[string]: {
         follow = true,
         rooted = true,
         module = "nupp.tools.vm.coreroot",
-        modules = buildextras()
+        modules = compilerextras()
     },
     -- The small compiler `nupp fixpoint --runtime core` is checked on before
     -- the real one can build itself there (tests/core/guests/fixpoint.lua).

@@ -661,6 +661,8 @@ export function emit(g: any, symbol: string, verified: any?): (string, any)
                 instruction(functions, OP.Branch, {entryMerge})
                 terminated = true
             end
+        else
+            error("unhandled map region event: " .. event, 0)
         end
     end
     if not terminated then

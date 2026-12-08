@@ -1,0 +1,35 @@
+module nupp.core.catalograwadmission
+
+-- The calls, windows and closures the runner alters to hold raw admission
+-- to its contract (tests/core/guests/run.lua): a static call staging three
+-- arguments, a function answering two results, and a closure of a nested
+-- function capturing a local. Each answers through the result, so none of
+-- them is folded away.
+local seen: {integer} = {}
+
+local function add3(a: integer, b: integer, c: integer): integer
+    seen[#seen + 1] = a
+    return a + b + c
+end
+
+local function pair(x: integer): (integer, integer)
+    seen[#seen + 1] = x
+    return x, x + 1
+end
+
+local function counter(start: integer): function(): integer
+    local n = start
+    return function(): integer
+        n = n + 1
+        return n
+    end
+end
+
+local total = add3(1, 2, 3)
+local low, high = pair(10)
+local next = counter(5)
+next()
+total = total + low + high + next()
+
+-- 6 + 10 + 11 + 7, and each call ran.
+export const result = #seen == 2 and total or -1
