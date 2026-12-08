@@ -46,6 +46,10 @@
         {
           "name": "Validate the workflow against the classifier",
           "guarantees": ["the classifier, this map and the workflow name the same jobs"]
+        },
+        {
+          "name": "Check the lens gate runs only in the merge queue",
+          "guarantees": ["no lens or graph check run passes on anything but a merge queue commit"]
         }
       ]
     },

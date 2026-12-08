@@ -350,24 +350,28 @@ local function contents(path: string): (string?, string?)
     return table.concat(pieces), nil
 end
 
--- The kept-module entry (chunkfiles.moduleEntry) for module source `text`
--- read at `path`, when `path` is the checkout's own file: below its root, or
--- relative to where this process runs and the same text as the checkout's.
-local function moduleEntry(path: string, chunkname: string, requiredName: string?, text: string): string?
-    -- Off unless a test run named the store: no file is read and nothing digested.
-    if os.getenv(chunkfiles.MODULE_VARIABLE) == nil then
-        return nil
-    end
+-- Where a module chunk compiled from source `text` read at `path` is kept
+-- (chunkfiles.moduleDirectory), its entry there (chunkfiles.moduleEntry) and
+-- the checkout's file it is, when `path` is that file: below the checkout's
+-- root, or relative to where this process runs and the same text.
+local function moduleEntry(
+    path: string,
+    chunkname: string,
+    requiredName: string?,
+    text: string
+): (string?, string?, string?)
     local root = checkout()
-    if root == nil then
-        return nil
+    local directory = root and chunkfiles.moduleDirectory(root as string)
+    if root == nil or directory == nil then
+        return nil, nil, nil
     end
     local relative = keptname(path)
     if relative == path and (path:sub(1, 1) == "/" or contents(root .. "/" .. path) ~= text) then
-        return nil
+        return nil, nil, nil
     end
+    local entry = chunkfiles.moduleEntry(root as string, relative, chunkname, requiredName, text)
 
-    return chunkfiles.moduleEntry(root, relative, chunkname, requiredName, text)
+    return directory, entry, entry and root .. "/" .. relative or nil
 end
 
 -- The binary chunk of source `text` named `chunkname`, the file at `path` when there is
@@ -406,13 +410,16 @@ local function compiled(
         return nil, chunkid(chunkname) .. ": text chunks need the compiler, which did not load: " .. missing
     end
     if module then
-        -- Kept across a test run's processes only where the runner vouches for
-        -- what the compile reads (chunkfiles.moduleEntry); nil everywhere else.
-        local entry = not sandboxed and path ~= nil and moduleEntry(path as string, chunkname, requiredName, text)
-            or nil
+        -- Kept across processes beside the record of what its check read, and
+        -- answered while that still holds (corechunk.keptModule).
+        local directory, entry, file = nil, nil, nil
+        if not sandboxed and path ~= nil then
+            directory, entry, file = moduleEntry(path as string, chunkname, requiredName, text)
+        end
+        local held: string? = nil
         if entry ~= nil then
-            local held = chunkfiles.keptModule(entry as string)
-            if held ~= nil then
+            held = compile.keptModule(directory as string, file as string, entry as string, text)
+            if held ~= nil and os.getenv(chunkfiles.VERIFY_VARIABLE) ~= "1" then
                 return held, nil
             end
         end
@@ -422,8 +429,22 @@ local function compiled(
         else
             bytes, problem = compile.compileModule(text, chunkid(chunkname), chunkname)
         end
-        if bytes ~= nil and entry ~= nil then
-            chunkfiles.keepModule(entry as string, bytes as string)
+        if held ~= nil then
+            -- Verify mode: a kept chunk the compile does not reproduce is a missed
+            -- edge, and the run says so rather than running either.
+            if bytes ~= held then
+                error(
+                    chunkid(
+                        chunkname
+                    )
+                    .. ": the kept chunk differs from a fresh compile ("
+                    .. chunkfiles.VERIFY_VARIABLE
+                    .. "); a read its record left out changed",
+                    0
+                )
+            end
+        elseif bytes ~= nil and entry ~= nil then
+            compile.keepModule(directory as string, file as string, entry as string, text, bytes as string)
         end
 
         return bytes, problem

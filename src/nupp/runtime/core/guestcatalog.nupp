@@ -455,7 +455,7 @@ local function valid(data: voidptr, bytes: uint64): uint64
             or size > 1048576ULL
             or total > instructionbound - size
             or nv == 0ULL
-            or nv > 250ULL
+            or nv > opcodes.REGISTER_CAPACITY
             or constants > 65536ULL
             or nextCall > nc
             or callCount > nc - nextCall
@@ -566,7 +566,7 @@ local function valid(data: voidptr, bytes: uint64): uint64
             local wanted = native.load64(site, native.fieldOffset<Callsite>("wanted"))
             local results: uint64 = 1ULL
             if version >= 8ULL then
-                results = 16ULL
+                results = opcodes.CALL_RESULTS
             end
             if native.load64(site, native.fieldOffset<Callsite>("id")) ~= index
                 or native.load64(site, native.fieldOffset<Callsite>("owner")) ~= i
@@ -574,7 +574,7 @@ local function valid(data: voidptr, bytes: uint64): uint64
                 or (call ~= 0ULL and pc <= previousPC)
                 or native.load64(site, native.fieldOffset<Callsite>("resumePC")) ~= pc + 1ULL
                 or target >= count and not dynamic
-                or nargs > 63ULL
+                or nargs > opcodes.CALL_ARGUMENTS
                 or base >= nv - 1ULL
                 or nargs > nv - base - 1ULL
                 or wanted == 0ULL
@@ -582,7 +582,7 @@ local function valid(data: voidptr, bytes: uint64): uint64
                 or wanted > nv - base - 1ULL
                 or native.load64(site, native.fieldOffset<Callsite>("spread")) > 1ULL
                 or native.load64(site, native.fieldOffset<Callsite>("spread")) == 1ULL
-                and (version < 8ULL or base + 64ULL > nv)
+                and (version < 8ULL or base + opcodes.CALL_WINDOW > nv)
                 or native.load64(site, native.fieldOffset<Callsite>("resultSlot")) ~= base + 1ULL
             then
                 return 0ULL

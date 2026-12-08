@@ -8,12 +8,9 @@ on:
   # rebuilds them once a day at most when they were evicted anyway.
   schedule:
     - cron: '23 9 * * *'
+  # The trunks and ready PRs only; a draft or a bare branch runs nothing.
   push:
-    # A merge queue branch is the commit core-dev is about to be, and core-dev's
-    # own push tests it a moment later. Nothing waits on this workflow in the
-    # queue, and a queue branch's caches are read by nobody.
-    branches-ignore:
-      - 'gh-readonly-queue/**'
+    branches: [main, core-dev]
     paths: &inputs
       - '.github/workflows/c-libraries.yml'
       - '.github/actions/c-assembler/**'
@@ -42,6 +39,7 @@ on:
       - 'native/corebridge/**'
       - 'native/httpcurl/**'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: *inputs
 permissions:
   contents: read
@@ -55,7 +53,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/core-dev' }}
 jobs:
   conformance:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
@@ -141,7 +139,7 @@ jobs:
             build/cmark-probe/markdown-files.sha256
           if-no-files-found: error
   libffi:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
@@ -197,7 +195,7 @@ jobs:
   # library is built for aarch64-pc-windows-gnullvm, and the native core's
   # bridge, guard and Windows contracts are built and run on them.
   windows-arm64:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: windows-11-arm
     timeout-minutes: 60
     steps:

@@ -32,6 +32,7 @@ local fs = require("nupp.compiler.fs")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 local checkinputs = require("nupp.compiler.project.checkinputs")
 local corepiece = require("nupp.compiler.vm.corepiece")
+local piececontracts = require("nupp.compiler.vm.piececontracts")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local imagemodules = require("nupp.compiler.imagemodules")
 local producermodules = require("nupp.core.producermodules")
@@ -348,7 +349,9 @@ local function storeOf(root: string, made: string, p: any, observed: any?): any
     -- The piece kept under `key`, or nil.
     function store.lookup(key: string): any
         local piece = unsealed(key, sharedcache.get(sharedcache.directory(kind), key))
-        if type(piece) ~= "table" or piece.format ~= corepiece.FORMAT then
+        -- A piece of another format, or one whose references and contracts
+        -- no longer hold, is built again.
+        if type(piece) ~= "table" or piece.format ~= corepiece.FORMAT or piececontracts.check(piece) ~= nil then
             return nil
         end
         used[#used + 1] = key

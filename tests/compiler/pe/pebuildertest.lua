@@ -31,6 +31,9 @@ local NATIVE = {
 }
 
 local ARITHMETIC = {["+"] = "IAdd", ["-"] = "ISub", ["*"] = "NativeIMul"}
+-- A guest graph is never run, only encoded, so its stand-in for a product
+-- need only be an integer operation.
+local GUEST = {["+"] = "IAdd", ["-"] = "ISub", ["*"] = "IAnd", ["<"] = "ICmpLt"}
 local FOLD = {
     ["+"] = function(a, b)
         return a + b
@@ -71,8 +74,14 @@ local function compile(program, nparams, options)
     for i = 1, nparams do
         kinds[i] = "int64"
     end
-    local g = graph.newNative(kinds, options.result or "int64", "leaf")
-    local b = builder.new(g, NATIVE)
+    -- A guest graph, for the graph image: every value is an integer register
+    -- and nothing is known, so a constant or parameter is an instruction.
+    local guest = options.guest
+    local g = guest and graph.new(0) or graph.newNative(kinds, options.result or "int64", "leaf")
+    if guest then
+        g.name = "guest"
+    end
+    local b = guest and builder.new(g) or builder.new(g, NATIVE)
     local loops = {}
 
     local function lift(v)
@@ -85,7 +94,9 @@ local function compile(program, nparams, options)
     local eval
     eval = function(e)
         local tag = e[1]
-        if tag == "k" then
+        if guest and (tag == "k" or tag == "p") then
+            return builder.emit(b, "IK", {tag == "k" and e[2] or 7 * e[2]})
+        elseif tag == "k" then
             return K(e[2])
         elseif tag == "p" then
             return e[2]
@@ -108,7 +119,9 @@ local function compile(program, nparams, options)
         if type(x) == "table" and type(y) == "table" then
             return K(FOLD[tag](x.k, y.k))
         end
-        if ARITHMETIC[tag] then
+        if guest then
+            return builder.emit(b, GUEST[tag], {x, y})
+        elseif ARITHMETIC[tag] then
             return builder.emit(b, ARITHMETIC[tag], {lift(x), lift(y)}, "int64")
         end
 
@@ -175,6 +188,8 @@ local function compile(program, nparams, options)
     if builder.reachable(b) then
         if options.result == "nil" then
             builder.ret(b, nil)
+        elseif guest then
+            builder.ret(b, builder.emit(b, "IK", {0}))
         else
             builder.ret(b, lift(K(0)))
         end
@@ -467,8 +482,100 @@ function M.nestedLoopsAndLoopsThatNeverGoRound()
     agrees(program, 2, {{0, 0}, {3, 0}, {4, 50}, {6, 1000}})
 end
 
+-- The loop region enclosing region `i` of tree `r`, or nil.
+local function enclosingLoop(r, i)
+    local at = r.parents[i]
+    while at ~= 0 and r.kinds[at] ~= "loop" do
+        at = r.parents[at]
+    end
+
+    return at ~= 0 and at or nil
+end
+
+-- The graph image's region tree and the GPU walk over the same graph: both
+-- take it and name the same loops, arms, joins and exits. Returns the tree,
+-- the events and a count of each kind of arm and event.
+local function consumers(g)
+    local r = graph.regions(g)
+    local walked = regions.events(g)
+    local seen = {}
+    for i = 1, walked.count do
+        seen[walked.kinds[i]] = (seen[walked.kinds[i]] or 0) + 1
+    end
+    -- Every block is in one region and walked once.
+    local visited = {}
+    for i = 1, walked.count do
+        if walked.kinds[i] == "block" then
+            local id = walked.blocks[i].id
+            test(not visited[id], "a block the GPU walk visits twice")
+            visited[id] = true
+        end
+    end
+    for _, b in ipairs(g.blocks) do
+        test(r.blockRegion[b.id] ~= nil and visited[b.id], "a block a consumer does not reach")
+    end
+    -- A loop is its header's test: the entry is the true edge, the merge the
+    -- false edge, and the continue block the one back edge.
+    local loops, nloops, arms = {}, 0, 0
+    for i = 1, r.count do
+        if r.kinds[i] == "loop" then
+            local header = g.blocks[r.heads[i]]
+            loops[header.id], nloops = i, nloops + 1
+            test.eq(header.region.kind, "loop")
+            test.eq(header.term.kind, "branch", "the header is the test")
+            test.eq(r.entries[i], header.term.edges[1].target, "the entry is the test's true edge")
+            test.eq(r.merges[i], header.term.edges[2].target, "the merge is the test's false edge")
+            test.eq(r.merges[i], header.region.merge)
+            test.eq(r.continues[i], header.region.continuing)
+            local continuing = g.blocks[r.continues[i]]
+            test.eq(continuing.term.kind, "jump")
+            test.eq(continuing.term.edges[1].target, header.id, "the continue block is the back edge")
+            test.eq(r.blockRegion[header.id], i)
+            test.eq(r.blockRegion[continuing.id], i)
+        elseif r.kinds[i] == "then" or r.kinds[i] == "else" then
+            arms = arms + 1
+            local head = g.blocks[r.heads[i]]
+            local edge = head.term.edges[r.kinds[i] == "then" and 1 or 2]
+            test.eq(r.merges[i], head.region.merge)
+            if r.entries[i] == 0 then
+                -- An empty arm's edge goes straight to the merge, or breaks or
+                -- continues the innermost loop.
+                local lp = enclosingLoop(r, i)
+                local leaves = edge.target == head.region.merge
+                    or lp ~= nil and (edge.target == r.merges[lp] or edge.target == r.continues[lp])
+                test(leaves, "an empty arm that does not leave")
+                seen.emptyArm = (seen.emptyArm or 0) + 1
+            else
+                test.eq(r.entries[i], edge.target, "an arm's entry is its edge's target")
+                test.eq(r.blockRegion[edge.target], i)
+            end
+        end
+    end
+    test.eq(seen.loop or 0, nloops, "the walks name the same loops")
+    test.eq(2 * (seen["if"] or 0), arms, "two arms for every if")
+    test.eq(seen["if"] or 0, seen.endif or 0)
+    for i = 1, walked.count do
+        local kind, b = walked.kinds[i], walked.blocks[i]
+        if kind == "loop" then
+            test(loops[b.id] ~= nil, "a GPU loop the region tree does not name")
+        elseif kind == "if" then
+            test.eq(b.region.kind, "selection")
+        elseif kind == "break" or kind == "continue" then
+            -- The edge before leaves for the loop's exit or continue block.
+            local lp = loops[b.id]
+            test(lp ~= nil and walked.kinds[i - 1] == "edge", kind .. " names its loop after the edge")
+            local target = walked.edges[i - 1].target
+            test.eq(target, kind == "break" and r.merges[lp] or r.continues[lp])
+        elseif kind == "return" or kind == "raise" then
+            test(b.term.kind == kind or kind == "return" and b.term.kind == "returns")
+        end
+    end
+
+    return r, walked, seen
+end
+
 local function tree(g)
-    return graph.regions(g)
+    return (consumers(g))
 end
 
 function M.regionsNameEveryJoinTerminalArmAndLoopIdentity()
@@ -778,6 +885,84 @@ function M.generatedProgramsAgreeWithInterpretation()
     for seed = 1, 40 do
         local program = generate(3, 6, seed)
         agrees(program, 2, {{0, 0}, {3, -2}, {-5, 7}})
+    end
+end
+
+-- Encodes the guest graph of `program` through the graph image, whose region
+-- tree is the one `consumers` checks, and returns what `consumers` found.
+local function encodes(program, nparams)
+    local g = compile(program, nparams, {guest = true})
+    local _, _, seen = consumers(g)
+    local encoder = graphimage.encoder()
+    encoder.add(g)
+    test(#encoder.finish({}) > 0)
+
+    return seen
+end
+
+function M.armsThatBreakOrContinueEndAtTheirLoop()
+    local program = {
+        {"set", 1, k(0)},
+        {"set", 2, k(0)},
+        {
+            "while",
+            {"<", v(1), p(1)},
+            {
+                {"set", 1, {"+", v(1), k(1)}},
+                -- An arm that only continues, and one that only breaks: each
+                -- edge goes straight to the loop's continue or exit block.
+                {"if", {"<", v(1), k(2)}, {{"continue"}}},
+                {"if", {"<", p(2), v(1)}, {{"break"}}},
+                -- Arms that both leave, one breaking and one continuing.
+                {
+                    "if",
+                    {"and", {"<", v(2), k(20)}, {"<", k(3), v(1)}},
+                    {{"set", 2, {"+", v(2), v(1)}}, {"continue"}},
+                    {{"set", 2, {"-", v(2), k(1)}}, {"if", {"<", v(2), k(0)}, {{"break"}}, {{"continue"}}}}
+                },
+                {"set", 2, k(99)}
+            }
+        },
+        {
+            "while",
+            {"<", v(2), k(40)},
+            {{"set", 2, {"+", v(2), k(7)}}, {"if", {"<", p(1), v(2)}, {{"return", {"*", v(2), k(3)}}}}}
+        },
+        {"return", {"+", {"*", v(2), k(1000)}, v(1)}}
+    }
+    local g = agrees(program, 2, {{0, 0}, {5, 100}, {10, 6}, {20, 100}, {2, 0}, {9, 3}})
+    local _, _, seen = consumers(g)
+    test(seen["break"] >= 2, "arms that break")
+    -- Only the first continue is one: the others end arms of selections
+    -- whose arms all leave, which stop where the loop body does.
+    test.eq(seen.continue, 1, "an arm that continues")
+    test(seen["return"] >= 2, "a returning arm inside a loop and the function's return")
+    test(seen.emptyArm >= 3, "arms whose edge leaves straight away")
+    test.eq(seen.loop, 2)
+    local guest = encodes(program, 2)
+    test.eq(guest["break"], seen["break"])
+    test.eq(guest.continue, seen.continue)
+end
+
+function M.generatedProgramsReachEveryConsumer()
+    -- Seeded programs nest selections, short-circuits, loops, and arms that
+    -- break, continue and return; every graph's regions reach the graph image
+    -- and the GPU walk alike.
+    local total = {}
+    for seed = 1, 40 do
+        local program = generate(3, 6, seed)
+        local _, _, seen = consumers(compile(program, 2))
+        -- The guest graph folds nothing, so its shape may differ.
+        encodes(program, 2)
+        for kind, count in pairs(seen) do
+            total[kind] = (total[kind] or 0) + count
+        end
+    end
+    -- A generated continue usually meets the selection's merge, the loop's
+    -- continue block, so the walks see an empty arm rather than a continue;
+    -- armsThatBreakOrContinueEndAtTheirLoop has one that is.
+    for _, kind in ipairs({"loop", "if", "break", "return", "emptyArm"}) do
+        test((total[kind] or 0) > 0, "no generated program has a " .. kind)
     end
 end
 
