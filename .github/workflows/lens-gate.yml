@@ -41,7 +41,8 @@ jobs:
           fi
           head=$(gh api "repos/$REPO/pulls/$pr" --jq .head.sha)
           # The combined status holds the newest status of each context.
-          state=$(gh api "repos/$REPO/commits/$head/status" \
+          # It pages at 30 contexts unless asked for its maximum of 100.
+          state=$(gh api "repos/$REPO/commits/$head/status?per_page=100" \
             --jq "[.statuses[] | select(.context == \"$CONTEXT\") | .state][0] // \"missing\"")
           echo "$CONTEXT on #$pr head $head: $state"
           [ "$state" = success ]
