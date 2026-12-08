@@ -3,6 +3,15 @@ description: ISA-L's upstream x86 implementations require NASM
 runs:
   using: composite
   steps:
+    # www.nasm.us is the only host for the pinned Windows archive, and it has
+    # refused connections for whole queue rounds. Keep the verified archive in
+    # the Actions cache so a run downloads it only when no trunk run has yet.
+    - name: Keep the pinned NASM archive
+      if: runner.os == 'Windows' && runner.arch == 'X64'
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/nupp-nasm-archive
+        key: nupp-nasm-3.02-win64-161d0bfaff53c2f9
     - name: Install NASM when absent
       shell: bash
       run: |
@@ -13,12 +22,18 @@ runs:
           macOS) brew install nasm ;;
           Windows)
             version=3.02
+            sha=161d0bfaff53c2f9e9f3e69fd0672323ebabafd1268976a5cec11be92a19aee7
+            cache_dir="$(cygpath -u "$RUNNER_TEMP")/nupp-nasm-archive"
+            archive="$cache_dir/nasm-$version-win64.zip"
+            mkdir -p "$cache_dir"
+            if ! printf '%s  %s\n' "$sha" "$archive" | sha256sum -c - 2>/dev/null; then
+              rm -f "$archive"
+              curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
+                --retry-delay 10 --max-time 60 \
+                --output "$archive" "https://www.nasm.us/pub/nasm/releasebuilds/$version/win64/nasm-$version-win64.zip"
+              printf '%s  %s\n' "$sha" "$archive" | sha256sum -c -
+            fi
             nasm_root=$(mktemp -d "$(cygpath -u "$RUNNER_TEMP")/nupp-nasm.XXXXXX")
-            archive="$nasm_root/nasm.zip"
-            curl --fail --silent --show-error --location --retry 3 --max-time 40 \
-              --output "$archive" "https://www.nasm.us/pub/nasm/releasebuilds/$version/win64/nasm-$version-win64.zip"
-            printf '%s  %s\n' 161d0bfaff53c2f9e9f3e69fd0672323ebabafd1268976a5cec11be92a19aee7 "$archive" \
-              | sha256sum -c -
             unzip -q "$archive" -d "$nasm_root"
             nasm_dir="$nasm_root/nasm-$version"
             "$nasm_dir/nasm.exe" -v
