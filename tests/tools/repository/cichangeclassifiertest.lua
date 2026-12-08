@@ -645,6 +645,18 @@ function M.avoozlMetadataDoesNotBuildTheCompiler()
     test(jobsFor(metadata, ".github/workflows/compiler.yml").fixpoint)
 end
 
+function M.workLoopStatusWorkflowsDoNotBuildTheCompiler()
+    for _, path in ipairs({
+        ".github/workflows/minimal.yml",
+        ".github/workflows/lens-gate.yml",
+        ".github/scripts/test-lens-gate.py",
+    }) do
+        local selection = classifier().classify({path})
+        test(selection.surfaces.automation)
+        test(next(selection.jobs) == nil, path .. " selects no compiler job")
+    end
+end
+
 function M.documentationOnlyChangesProvisionNoPlatform()
     for _, path in ipairs({"docs/reference/language.md", "README.md", "docs/learn/projects/build.md"}) do
         selects(path, {"docs-site"})
