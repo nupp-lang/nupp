@@ -8,12 +8,16 @@ local tracing = os.getenv("NUPP_GUEST_PIECE_TRACE") == "1"
 
 -- What the modules checked in `project` read of each other: by path, the
 -- interfaces of every module in the closure of what checking it read, as
--- one text; and by module name, the digest of its interface.
+-- one text; and by module name, the digest of its interface. `known` holds
+-- what other sessions checking the modules found, so this one checks none
+-- of them again: `reads`, by path, the module names each check read, and
+-- `interfaces`, by module name, the digest of its interface.
 export function readers(
     project: any,
     strict: boolean?,
     observe: (function(string): nil)?,
-    capture: (function(string, any): nil)?
+    capture: (function(string, any): nil)?,
+    known: any?
 ): (function(string): string, function(string): string)
     local projectPaths: {string} = {}
     for _, path in pairs(project.projectIndex().modules or {}) do
@@ -24,6 +28,12 @@ export function readers(
     -- read.
     local interfaces: {[string]: string} = {}
     local reads: {[string]: {string}} = {}
+    for name, digest in pairs(known and known.interfaces or {}) do
+        interfaces[name] = digest
+    end
+    for path, names in pairs(known and known.reads or {}) do
+        reads[path] = names
+    end
 
     -- The digest of module `name`'s interface. One that does not encode names
     -- nothing a later build can match: its readers are compiled again.

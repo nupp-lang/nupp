@@ -5,9 +5,10 @@
 --
 -- The program is four modules staged under the guest project. It is built
 -- cold, then again unchanged, after an edit to one module's body, and after
--- an edit to another's exported interface. Each rebuild must reuse exactly
--- the pieces its edit leaves standing -- every one, all but the edited
--- module, and all but the edited module and the modules that read its
+-- an edit to another's exported interface, and after a second interface
+-- edit built by the parallel workers' cold catalog. Each rebuild must reuse
+-- exactly the pieces its edit leaves standing -- every one, all but the
+-- edited module, and all but the edited module and the modules that read its
 -- interface -- and its bundle must be byte for byte the bundle of a build
 -- that reuses no piece (NUPP_GUEST_PIECE_STORE=0) of the same sources.
 --
@@ -97,6 +98,22 @@ export function floor(rooms: integer): integer
 end
 ]]
 
+local SHAPES_WIDEST = [[
+module incrementalcase.shapes
+
+export function area(width: integer, height: integer): integer
+    return width * height
+end
+
+export function perimeter(width: integer, height: integer): integer
+    return 2 * (width + height)
+end
+
+export function diagonal(width: integer, height: integer): integer
+    return width * width + height * height
+end
+]]
+
 local MAIN = [[
 module incrementalcase.main
 
@@ -125,8 +142,8 @@ local function build(label, directory, env)
     assert(status == 0, label .. " did not build:\n" .. output:sub(-4000))
     local reused, count = output:match("guest pieces: [^\n]* reused (%d+) of (%d+)")
     if env and env.NUPP_CORE_DISCOVERY_PROBE == "emit" then
-        count = assert(output:match("guest cold catalog: emitted (%d+) modules with"), output)
-        reused = 0
+        count, reused = output:match("guest cold catalog: emitted (%d+) modules with [^\n]* reusing (%d+) kept pieces")
+        assert(count, output)
     end
     say(("%s: reused %s of %s in %ds"):format(label, tostring(reused), tostring(count), os.time() - started))
 
@@ -175,6 +192,15 @@ local interface
 interface, reused = build("interface edit", OUT .. "/interface")
 check(reused == modules - 3, "an interface edit recompiles the module and the two that read it, one through the other")
 check(interface == cold("interface"), "the interface-edit rebuild emits what a cold build of it emits")
+
+stage("shapes", SHAPES_WIDEST)
+local parallel
+parallel, reused = build("parallel interface edit", OUT .. "/parallel-interface", {
+    NUPP_CORE_BUILD_JOBS = "2",
+    NUPP_CORE_DISCOVERY_PROBE = "emit"
+})
+check(reused == modules - 3, "a cold catalog lowers only the edited module and the two that read it")
+check(parallel == cold("parallel"), "the cold catalog's rebuild emits what a cold build of it emits")
 
 process.run({"rm", "-rf", STAGE})
 print(("%d failed"):format(failures))
