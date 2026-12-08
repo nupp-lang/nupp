@@ -126,6 +126,8 @@ export type Definition = {
     mutatesSelfPaths: {[string]: boolean}?,
     cdef: boolean?,
     cdefIdentity: string?,
+    -- The narrow C result a cdef function's checked result widens.
+    cdefResult: any,
     nativeLibraryName: string?,
     nativeLibraryProblem: string?,
     comptimeFunction: boolean?,

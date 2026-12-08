@@ -454,6 +454,7 @@ local CASES: {[string]: {
     -- A plain Lua chunk the host compiles, as the runner's suites are.
     runnerchunks = {fixture = "catalog-runner-chunks", version = 8, modules = {"catalog-runner-helper"}},
     ffiaggregates = {fixture = "catalog-ffi-aggregates", version = 8},
+    ffiabi = {fixture = "catalog-ffi-abi", version = 8},
     -- C declarations through libclang (nupp.compiler.corecdecl).
     corecdecl = {fixture = "catalog-core-cdecl", version = 8},
     runnerresiduals = {fixture = "catalog-runner-residuals", version = 8},

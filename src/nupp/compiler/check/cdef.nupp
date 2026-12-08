@@ -436,8 +436,13 @@ export function install(
             true
         )
         stat.physicalSignatureType = cdefType
+        local narrowResult: Type? = nil
         if rets[1] and fixedWidth.isPhysical(rets[1]) then
-            rets[1] = fixedWidth.loaded(rets[1])
+            local loaded = fixedWidth.loaded(rets[1])
+            if loaded ~= T.unwrapOwnership(rets[1]) then
+                narrowResult = rets[1]
+            end
+            rets[1] = loaded
             cdefType = T.withFirstResult(cdefType, rets[1])
         end
         local byPhysicalName = {}
@@ -605,6 +610,7 @@ export function install(
         c.bindVar(cdefName.text, cdefType, true, cdefName, "function")
         if cdefName.definition then
             cdefName.definition.cdef = true
+            cdefName.definition.cdefResult = narrowResult
             cdefName.definition.nativeLibraryName = stat.nativeLibraryName
             cdefName.definition.nativeLibraryProblem = stat.nativeLibraryProblem
             local library = stat.resolvedLibrary or "<default>"

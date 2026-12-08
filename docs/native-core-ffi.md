@@ -68,6 +68,16 @@ paths. Callback cases include both active signatures, repeated registration,
 capacity stop, wrong-thread/shape refusal, recovery and entry teardown. Normal,
 spill and collection-stress runs are distinct from the upstream C probe.
 
+`tests/core/guests/run.lua ffiabi` calls an optimized C fixture with scalar
+signatures: `int8`, `uint8`, `int16`, `uint16` and Boolean arguments and
+results, which libffi extends as their C types; integer, narrow and float
+arguments past the argument registers, which Apple's ARM64 ABI packs at their
+own size on the stack; variadic integers, doubles, strings and promoted
+Booleans, past the registers too; an opaque handle C allocates, keeps across a
+collection and frees, with NULL as `nil` both ways; and a missing symbol and a
+refused argument, after which the library is still loaded once and calls
+still work. Like the other core guests it runs on macOS ARM64 in CI.
+
 The frozen VM/compiler bootstrap still consumes the Rust `libffi` and
 `libffi-sys` bindings. This change does not extend that VM or claim the default
 compiler has become Rust-free. Its final removal belongs to the runtime

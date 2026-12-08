@@ -1,0 +1,138 @@
+module nupp.core.catalogffiabi
+
+-- Scalar `cdef function` calls on the core, through libffi, into ffiabi.c,
+-- which the guest runner builds optimized: narrow integer arguments and
+-- results extended as their C types; integer, narrow and float arguments
+-- past the argument registers, which Apple's ABI packs on the stack and
+-- the others pass a word each; variadic arguments, which Apple passes on
+-- the stack and the others in registers while they last, with Booleans and
+-- floats promoted; an opaque handle C allocates, keeps across calls and a
+-- collection, and frees; a library opened once however often it is called;
+-- and errors a call raises before reaching C, after which calls still work.
+-- Each check is a bit of the score.
+local score = 0
+local bit = 1
+
+local function check(ok: boolean): nil
+    if ok then
+        score = score | bit
+    end
+    bit = bit << 1
+end
+
+cdef function i8of(x: int32): int8 from"libnuppffiabi.dylib"
+cdef function u8of(x: int32): uint8 from"libnuppffiabi.dylib"
+cdef function i16of(x: int32): int16 from"libnuppffiabi.dylib"
+cdef function u16of(x: int32): uint16 from"libnuppffiabi.dylib"
+cdef function isodd(x: int32): boolean from"libnuppffiabi.dylib"
+cdef function negate(b: boolean): boolean from"libnuppffiabi.dylib"
+cdef function i8widen(v: int8): int64 from"libnuppffiabi.dylib"
+cdef function u8widen(v: uint8): int64 from"libnuppffiabi.dylib"
+cdef function i16widen(v: int16): int64 from"libnuppffiabi.dylib"
+cdef function u16widen(v: uint16): int64 from"libnuppffiabi.dylib"
+cdef function narrowspill(
+    x1: int64,
+    x2: int64,
+    x3: int64,
+    x4: int64,
+    x5: int64,
+    x6: int64,
+    x7: int64,
+    x8: int64,
+    a: int8,
+    b: int16,
+    c: uint8,
+    d: int32,
+    e: int64
+): int64 from"libnuppffiabi.dylib"
+cdef function int32spill(
+    a1: int32,
+    a2: int32,
+    a3: int32,
+    a4: int32,
+    a5: int32,
+    a6: int32,
+    a7: int32,
+    a8: int32,
+    a9: int32,
+    a10: int32
+): int64 from"libnuppffiabi.dylib"
+cdef function floatspill(
+    d1: float64,
+    d2: float64,
+    d3: float64,
+    d4: float64,
+    d5: float64,
+    d6: float64,
+    d7: float64,
+    d8: float64,
+    f: float32,
+    g: float64,
+    n: int32
+): float64 from"libnuppffiabi.dylib"
+cdef function vsum(kinds: string, ...): float64 from"libnuppffiabi.dylib"
+cdef function loads(): int64 from"libnuppffiabi.dylib"
+cdef function counterlive(): int64 from"libnuppffiabi.dylib"
+cdef function counternew(start: int64): voidptr? from"libnuppffiabi.dylib"
+cdef function counterbump(borrows c: voidptr?): int64 from"libnuppffiabi.dylib"
+cdef function countername(borrows c: voidptr): cstring from"libnuppffiabi.dylib"
+cdef function counterfree(c: voidptr) from"libnuppffiabi.dylib"
+cdef function nupp_ffi_abi_absent(): int32 from"libnuppffiabi.dylib"
+
+do
+    -- Narrow results, whose high bits C leaves to the ABI.
+    check(i8of(0x1FF) == -1 and i8of(0x80) == -128 and i8of(0x17F) == 127)
+    check(u8of(-1) == 255 and u8of(0x100) == 0 and u8of(0x2AB) == 0xAB)
+    check(i16of(0x18000) == -32768 and i16of(-1) == -1 and u16of(-1) == 65535 and u16of(0x12345) == 0x2345)
+    check(isodd(3) == true and isodd(4) == false and negate(true) == false and negate(false) == true)
+
+    -- Narrow arguments, as C received them.
+    check(i8widen(-5) == -5 and i8widen(127) == 127 and i8widen(-128) == -128)
+    check(u8widen(250) == 250 and u8widen(0) == 0)
+    check(i16widen(-30000) == -30000 and u16widen(65000) == 65000)
+
+    -- Past the argument registers.
+    check(narrowspill(1, 2, 3, 4, 5, 6, 7, 8, -1, -2, 200, -3, 4) == 39899979936)
+    check(int32spill(1, 2, 3, 4, 5, 6, 7, 8, -9, 10) == 99136)
+    check(floatspill(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 1.5, 2.25, -7) == -67564.0)
+
+    -- Variadic arguments: a few, then more than the registers hold.
+    check(vsum("ld", 3, 0.5) == 4.0)
+    check(vsum("ldlsdlil", 1, 2.5, -3, "four", 0.25, 6, true, 8) == 121.25)
+    check(vsum("lllllllllld", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.5) == 60.5)
+
+    -- An opaque handle C owns, held across calls and a collection.
+    local before = counterlive()
+    local handle = counternew(10)
+    check(handle ~= nil and counterlive() == before + 1)
+    if handle ~= nil then
+        check(counterbump(handle) == 11)
+        collectgarbage()
+        local kept = {handle}
+        check(counterbump(kept[1]) == 12)
+        -- The name C answers is copied, so it outlives the handle.
+        local name = countername(handle)
+        @unsafe do
+            counterfree(handle)
+        end
+        check(name == "counter-12" and counterlive() == before)
+    end
+    -- NULL both ways.
+    check(counternew(-1) == nil and counterbump(nil) == -1)
+
+    -- Refused before C: a missing symbol, a wrong argument.
+    local ok, message = pcall(function(): any
+        return nupp_ffi_abi_absent()
+    end)
+    check(not ok and string.find(tostring(message), "symbol", 1, true) ~= nil)
+    local wrong: any = "not a Boolean"
+    ok, message = pcall(function(): any
+        return negate(wrong)
+    end)
+    check(not ok and string.find(tostring(message), "Boolean", 1, true) ~= nil)
+    -- Neither closed the library or poisoned a later call, and the library
+    -- was opened once for all of them.
+    check(i8widen(-1) == -1 and loads() == 1)
+end
+
+export const result = score

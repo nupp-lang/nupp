@@ -986,6 +986,9 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             local callMetadata = node as any
             callMetadata.nativeLibraryProblem = node.cdefCall and definition and definition.nativeLibraryProblem or nil
             callMetadata.nativeLibraryName = node.cdefCall and definition and definition.nativeLibraryName or nil
+            -- shortcut: only a cdef declared in this module keeps its narrow
+            -- result; carry it in interface images once an import needs it.
+            callMetadata.cdefResult = node.cdefCall and definition and definition.cdefResult or nil
             node.cdefIdentity = node.cdefCall
                 and calleeEntry
                 and calleeEntry.definition

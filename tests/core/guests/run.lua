@@ -37,6 +37,8 @@ local OUT = ROOT .. "/build/core-guests"
 local TESTS = ROOT .. "/tests/core"
 -- The C fixtures build with the warnings the bridge builds with.
 local FIXTURE_CFLAGS = "-std=c11 -Wall -Wextra -Werror"
+-- How cc links a fixture library on this host.
+local SHARED_LIBRARY = os.info().platform == "macos" and "-dynamiclib" or "-shared -fPIC"
 -- Guest scratch: the guest runtime is built through the service catalog and
 -- the unit code cache, and its guests call into the collector, whose call
 -- chain needs this much spill room.
@@ -321,6 +323,8 @@ local CASES = {
     -- served chunks compiled here (SOURCES).
     {"testrunner", 0},
     {"ffiaggregates", 0x7FFF00001FFFFFFF},
+    -- Scalar C calls: narrow integers, stack and variadic arguments, handles.
+    {"ffiabi", 0x7FFF0000001FFFFF},
     {"runnerresiduals", 0x7FFF00000000007F},
     -- Library calls given every result of a call last, or spreading `...`,
     -- through the library function's value.
@@ -663,6 +667,7 @@ local STRESS = {
     yamlcodec = true,
     markdown = true,
     ffiaggregates = true,
+    ffiabi = true,
     runnerresiduals = true,
     libraryresults = true,
     processlines = true,
@@ -736,9 +741,14 @@ local SETUP = {
         .. "&& export DYLD_INSERT_LIBRARIES=\"$d/libnuppentropyfailure.dylib\"; "
     ):format(OUT, FIXTURE_CFLAGS, TESTS .. "/entropyfailure.c"),
     ffiaggregates = (
-        "d=$(mktemp -d '%s/ffi.XXXXXX') && cc %s -dynamiclib -o \"$d/libnuppffiaggregates.dylib\" '%s' "
-        .. "&& export DYLD_LIBRARY_PATH=\"$d\"; "
-    ):format(OUT, FIXTURE_CFLAGS, TESTS .. "/ffiaggregates.c"),
+        "d=$(mktemp -d '%s/ffi.XXXXXX') && cc %s %s -o \"$d/libnuppffiaggregates.dylib\" '%s' "
+        .. "&& export DYLD_LIBRARY_PATH=\"$d\" LD_LIBRARY_PATH=\"$d\"; "
+    ):format(OUT, FIXTURE_CFLAGS, SHARED_LIBRARY, TESTS .. "/ffiaggregates.c"),
+    -- Optimized, so C relies on the ABI's extension of narrow integers.
+    ffiabi = (
+        "d=$(mktemp -d '%s/ffiabi.XXXXXX') && cc %s -O2 %s -o \"$d/libnuppffiabi.dylib\" '%s' "
+        .. "&& export DYLD_LIBRARY_PATH=\"$d\" LD_LIBRARY_PATH=\"$d\"; "
+    ):format(OUT, FIXTURE_CFLAGS, SHARED_LIBRARY, TESTS .. "/ffiabi.c"),
     compressioncodec = ("export NUPP_CODEC_FIXTURES='%s/tests/fixtures/compression-codec'; "):format(ROOT),
     -- The runner-chunks case's chunk is kept by its path under the
     -- checkout, as the runner's are.
