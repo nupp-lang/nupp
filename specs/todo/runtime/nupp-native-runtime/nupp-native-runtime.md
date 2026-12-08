@@ -87,15 +87,14 @@ implementation against the shipped client.
     - [ ] `zero-python` Replace obsolete Python orchestration
       - Inventory the Python drivers still invoked by the native workflows. Move needed checks to existing Nupp test commands and retire unreachable drivers after preserving the covered assertions.
     - [ ] `docs-tools` Close remaining native tool and rock-provider gaps
-      - Verify the supported documentation and development tools on the native launcher. Review the pinned LuaRocks path and retain required dependency behavior.
+      - A test runs each documentation and development tool the native launcher supports, and each passes.
+      - A test installs the rocks the repository requires through the pinned LuaRocks path.
     - [ ] `value-layouts` Verify remaining value and packed-table layout contracts
       - Exercise exact numeric subtype and equality, reference identity, and packed array switches on the core. Leave the built-in Set work with its owning spec.
     - [ ] `tls` Review the remaining TLS provider contract
-      - Validate certificate verification, asynchronous I/O and cancellation on each supported host. Keep libcurl's bundled TLS behavior with the HTTP transport.
+      - Tests on each supported host show that certificate verification refuses an untrusted certificate, and that asynchronous I/O and cancellation finish with no handle left open. Keep libcurl's bundled TLS behavior with the HTTP transport.
     - [ ] `image-identity` Verify image identity and loader coverage
       - Cover code and shape identity, source maps, plugin loading and the preceding pinned image decoder at the actual load and admission boundaries.
-    - [ ] `lua-library` Close documented Lua-subset library gaps
-      - Add independent reference Lua 5.5 comparisons for intended compatibility and document Nupp-specific behavior.
     - [ ] `memory-stress` Verify collector retention under stress
       - Use collect-at-every-allocation and controlled retention tests, with explicit roots and reproducible workload bounds.
     - [ ] `task-runtime` Close remaining scheduling and supervision contracts
@@ -106,8 +105,6 @@ implementation against the shipped client.
       - Cover cancellation of parked file and process operations, handle teardown and resource bounds on macOS, Linux and Windows.
     - [ ] `io-os-library` Park buffered `io` and `os` operations only when needed
       - Buffered reads and writes complete without parking when the buffer can satisfy them, and park only when the host must wait. Tests cover both paths in a task scope.
-    - [ ] `io-os-results` Match Lua results and errors at the `io` and `os` API
-      - Tests compare the results and error values of the public `io` and `os` functions with reference Lua 5.5 and document each intended difference.
     - [ ] `process-handle-representation` Document process handle identity across the two branches
       - Exercise type, tostring and io.type for open and closed processes on the actual core. Record intended differences in the public reference.
     - [ ] `byte-types` Verify remaining native byte storage cases
@@ -131,9 +128,16 @@ implementation against the shipped client.
     - [ ] `records-structs-layout` Enforce checked record and struct layout and storage
       - Follow the [struct-reference](struct-references.md) and [table](core-design-tables-and-objects.md) designs. Tests cover field layout and storage for records and structs on the core.
     - [ ] `records-structs-writes` Enforce record and struct write rules
+      - Door: one-way: the checker refuses writes it accepts today, so existing programs can stop checking.
       - Tests show the checker and the core refuse the writes the struct-reference design forbids, and allow the others.
-    - [ ] `lua-differences` Keep Differences from Lua aligned with the shipped core
-      - Document verified language and library differences, including metatable freezing and coroutine behavior.
+    - [ ] `lua-differences-docs` Compare with Lua and record the differences, one task at a time
+      - [ ] `lua-library` Close documented Lua-subset library gaps
+        - Add independent reference Lua 5.5 comparisons for intended compatibility and document Nupp-specific behavior.
+      - [ ] `io-os-results` Match Lua results and errors at the `io` and `os` API
+        - Door: one-way: changes the results and errors that public `io` and `os` functions return.
+        - Tests compare the results and error values of the public `io` and `os` functions with reference Lua 5.5 and document each intended difference.
+      - [ ] `lua-differences` Keep Differences from Lua aligned with the shipped core
+        - Document verified language and library differences, including metatable freezing and coroutine behavior.
     - [ ] `process-gc-retention-flake` Recheck process stream lifetime under collection
       - Use the existing native process fixtures to reproduce any remaining stream retention failure. Keep the sentinel for a stream that drops its child early.
     ### Snapshots, replacement and resource lifetime
@@ -146,7 +150,10 @@ implementation against the shipped client.
     - [ ] `hot-reload` Extend safe-point hot reload
       - Verify invalidation of inlined bodies, layout refusal or migration, and pending task/schema behavior. Retain published safe-point replacement coverage.
     - [ ] `snapshot-history` Build bounded snapshot history and rewind
-      - Use the Tecs snapshot plan for independent branches, bounded retention, deterministic replay and suppression of repeated external effects.
+      - [ ] `snapshot-history-branches` Keep a bounded history of independent branches
+        - Following the Tecs snapshot plan, tests rewind to any retained snapshot on each of two independent branches, and the oldest snapshot past the retention bound is dropped.
+      - [ ] `snapshot-history-replay` Replay from a snapshot without repeating external effects
+        - Following the Tecs snapshot plan, a replay from a retained snapshot reaches the same state as the first run, and a test shows each external effect happens once.
     - [ ] `cancellation-stale` Reject stale completions across teardown and restore
       - Exercise cancellation at checkpoints and stale native completions across worker teardown, restore and replacement.
     ### Latency and performance measurement
@@ -157,19 +164,29 @@ implementation against the shipped client.
       - Pin representative runtimes, workload inputs and reference controls. Report time and memory with the target, host, and settings.
     ### Runtime and compilation experiments
   - [ ] `runtime-tier-experiments` Advance runtime and compilation experiments (**PARALLEL**)
-    - [ ] `generational-gc` Measure and verify generational collection
-      - Use the shipped minor and incremental modes. Keep full collection and collect-at-every-allocation as controls. Measure minor collection latency, promotion, remembered sets, and retained memory.
-    - [ ] `gc-tuning` Tune the collector after allocation measurements
-      - Compare pause, throughput and resident memory before adopting tuning or compressed references.
+    - [ ] `gc-measure-then-tune` Measure collection and allocation, then tune the collector
+      - [ ] `gc-measurements` Measure collection and allocation (**PARALLEL**)
+        - [ ] `generational-gc` Measure and verify generational collection
+          - Use the shipped minor and incremental modes. Keep full collection and collect-at-every-allocation as controls. Measure minor collection latency, promotion, remembered sets, and retained memory.
+          - The numbers, controls, host and settings are recorded under `docs/evidence/generational-gc/`, and differential tests pass in the minor and incremental modes under collect-at-every-allocation.
+        - [ ] `allocation-fast-path` Measure inline allocation fast paths
+          - Preserve collection accounting, safepoints and slow-path behavior while measuring representative cases.
+          - The numbers, cases, host and settings are recorded under `docs/evidence/allocation-fast-path/`, and the collection accounting, safepoint and slow-path tests pass with the fast path on.
+      - [ ] `gc-tuning` Tune the collector after allocation measurements
+        - Compare pause, throughput and resident memory before adopting tuning or compressed references.
+        - The before and after numbers are recorded under `docs/evidence/gc-tuning/`. A change is adopted only when no measured workload gets worse on pause, throughput or resident memory; otherwise the record says why it was not.
     - [ ] `frame-layouts` Validate frame and task layout changes
       - Document root tracing and call/return behavior for any scoped or frame-resident storage introduced by the allocation plan.
     - [ ] `backend-quality` Measure the owned machine backend
       - Measure target-specific compile time and code quality against generated C for equivalent supported functions.
+      - The numbers, functions, targets, host and settings are recorded under `docs/evidence/backend-quality/`.
     - [ ] `graph-optimizations` Measure shared graph optimizations
       - Use paired measurements for frame write-back, typed calls and grouped exits. Preserve recovery at the interpreter boundary.
+      - The paired numbers, host and settings are recorded under `docs/evidence/graph-optimizations/`, and the recovery tests at the interpreter boundary pass with each optimization on.
     - [ ] `result-destinations` Support caller-owned result destinations across tiers
       - Verify rooting, aliasing and rollback of partly constructed results.
-    - [ ] `allocation-fast-path` Measure inline allocation fast paths
-      - Preserve collection accounting, safepoints and slow-path behavior while measuring representative cases.
-    - [ ] `http` Evaluate a Nupp HTTP/1.1 client and server
-      - Preserve the public HTTP surface and compare against the shipped libcurl client using protocol, readiness, cancellation and resource tests.
+    - [ ] `http` Evaluate a Nupp HTTP/1.1 client and server (**PARALLEL**)
+      - [ ] `http-client` Evaluate a Nupp HTTP/1.1 client
+        - Protocol, readiness, cancellation and resource tests pass against both the Nupp client and the shipped libcurl client, with the public HTTP surface unchanged, and the comparison is recorded under `docs/evidence/http-client/`.
+      - [ ] `http-server` Evaluate a Nupp HTTP/1.1 server
+        - Protocol, readiness, cancellation and resource tests pass against the Nupp server, with the public HTTP surface unchanged, and the results are recorded under `docs/evidence/http-server/`.
