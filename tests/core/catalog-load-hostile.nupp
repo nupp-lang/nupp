@@ -48,8 +48,9 @@ const RECORD: {
 const SITE: {
     words: integer,
     pc: integer,
-    target: integer
-} = {words = 11, pc = 2, target = 4}
+    target: integer,
+    spread: integer
+} = {words = 11, pc = 2, target = 4, spread = 10}
 -- The opcodes the alterations look for (corebytecode), and one the core
 -- does not run.
 const OPCODE: {
@@ -309,5 +310,39 @@ check(26, resumed and finished.wide == 0x123456789ABCD and finished.bump() == 3)
 check(27, early.bump() == 4)
 local failed, message = pcall(early.fail)
 check(28, not failed and cites(message, "catalog-load-chunk.nupp:31: chunk failure"))
+
+-- The capacities admission derives from a call's own bytes: an argument
+-- count or wanted results its row does not describe, and a row that says
+-- the call spreads when its opcode does not, are each refused.
+if caller ~= nil then
+    local site = field(caller, RECORD.firstCall)
+    while word(chunk, siteAt(site, SITE.pc)) ~= callPC do
+        site = site + 1
+    end
+    local nargs = chunk:byte(callAt + 4)
+    -- Wanting none is wanting one pack: the row says one either way.
+    local wanted = math.max(chunk:byte(callAt + 5), 1)
+    check(
+        29,
+        refused(put(chunk, callAt + 3, bytes(nargs + 1, 1))) and refused(put(chunk, callAt + 4, bytes(wanted + 1, 1)))
+    )
+    check(30, refused(put(chunk, siteAt(site, SITE.spread), bytes(1, WORD))))
+end
+
+-- The register capacity's edges: the last register of a window and the
+-- widest window a record admits are admitted, where one past each was
+-- refused. Loading starts the chunk, so an admitted alteration may raise as
+-- its entry starts; only a refusal answers nil.
+local function loads(text: string): boolean
+    local ok, made = pcall(load, text, "=edge", "b")
+
+    return not ok or made ~= nil
+end
+
+if kFunction ~= nil then
+    local last = field(kFunction, RECORD.values) - 1
+    check(31, loads(put(chunk, kAt + 1, bytes(last, 1))) and refused(put(chunk, kAt + 1, bytes(last + 1, 1))))
+end
+check(32, loads(put(chunk, recordAt(entry, RECORD.values), bytes(250, WORD))))
 
 export const result = score

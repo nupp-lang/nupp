@@ -209,7 +209,9 @@ local function workloads(): {Workload}
                 end
                 for _, chunk in ipairs(chunks) do
                     local mode = chunk == 0 and "whole" or "chunk" .. chunk
-                    result[#result + 1] = Workload(
+                    result[
+                        #result + 1
+                    ] = Workload(
                         name = ("%s-%s-%d-%s"):format(direction, data, size, mode),
                         direction = direction,
                         size = size,
@@ -227,9 +229,7 @@ local function workloads(): {Workload}
     return result
 end
 
-print(
-    "workload\tformat\tdirection\tsize\tdata\tchunk\tcompressed\tus_per_op\tmib_per_s\tallocated_kib\tretained_kib"
-)
+print("workload\tformat\tdirection\tsize\tdata\tchunk\tcompressed\tus_per_op\tmib_per_s\tallocated_kib\tretained_kib")
 for _, work in ipairs(workloads()) do
     local row = measure(work)
     print(

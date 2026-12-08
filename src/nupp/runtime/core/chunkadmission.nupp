@@ -17,7 +17,6 @@ module nupp.runtime.core.chunkadmission
 -- or apply.
 const native = require("nupp.runtime.vm.intrinsics")
 const catalog = require("nupp.runtime.core.guestcatalog")
-const frames = require("nupp.runtime.core.frames")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
 const framearrays = require("nupp.runtime.core.framearrayaccess")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
@@ -53,10 +52,6 @@ const BYTE_D: uint64 = 4ULL
 const BYTE_E: uint64 = 5ULL
 -- The register bytes a shape may mark.
 const REGISTER_BYTES: uint64 = 8ULL
--- The most arguments a call stages itself (guestops.CALL_ARGUMENTS), and
--- the slots a spreading call's window takes: the callee and 63 arguments.
-const CALL_ARGUMENTS: uint64 = 63ULL
-const CALL_WINDOW: uint64 = 64ULL
 -- The fewest values a frame running XPHandle or Destroy holds: they call
 -- through its last slots.
 const META_VALUES: uint64 = 5ULL
@@ -114,16 +109,25 @@ local function closure(d: voidptr, owner: uint64, at: uint64, nv: uint64, captur
 end
 
 -- A CallK, CallV or PCall at `at`, the `pc`th instruction: its window is
--- the frame's and its call-site row, `site`, is the call it makes.
+-- the frame's and its call-site row, `site`, is the call it makes. The
+-- window is derived from the instruction's own bytes, the ones its handler
+-- runs: its arguments and the results it wants (none is one pack) fit
+-- after the callee, and a spread takes CALL_WINDOW slots from its base. The
+-- row must describe that same window, so no row claim widens it.
 local function call(d: voidptr, op: uint64, at: uint64, pc: uint64, nv: uint64, site: voidptr): boolean
     local base = byteAt(d, at, BYTE_B)
     local nargs = byteAt(d, at, BYTE_C)
+    local wanted = byteAt(d, at, BYTE_D)
     local hint = native.load64(d, native.index(at + FUNCTION_FIELD))
+    if wanted == 0ULL then
+        wanted = 1ULL
+    end
     if byteAt(d, at, BYTE_A) ~= base
-        or nargs > CALL_ARGUMENTS
-        or byteAt(d, at, BYTE_D) > frames.MAX_RESULTS
+        or nargs > opcodes.CALL_ARGUMENTS
+        or wanted > opcodes.CALL_RESULTS
         or base + 1ULL >= nv
         or nargs > nv - base - 1ULL
+        or wanted > nv - base - 1ULL
         or hint ~= ABSENT and hint >= native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount"))
     then
         return false
@@ -136,13 +140,20 @@ local function call(d: voidptr, op: uint64, at: uint64, pc: uint64, nv: uint64, 
             return false
         end
     end
-    if spreads and base + CALL_WINDOW > nv then
+    if spreads and base + opcodes.CALL_WINDOW > nv then
         return false
+    end
+    local spread: uint64 = 0ULL
+    if spreads then
+        spread = 1ULL
     end
 
     return native.load64(site, native.fieldOffset<catalog.Callsite>("pc")) == pc
         and native.load64(site, native.fieldOffset<catalog.Callsite>("target")) == hint
         and native.load64(site, native.fieldOffset<catalog.Callsite>("argumentBase")) == base
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("argumentCount")) == nargs
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("wanted")) == wanted
+        and native.load64(site, native.fieldOffset<catalog.Callsite>("spread")) == spread
 end
 
 -- The checks of the instructions whose counts size a window of their own.
@@ -154,9 +165,9 @@ local function windows(d: voidptr, op: uint64, at: uint64, nv: uint64): boolean
     elseif op == opcodes.RET_N then
         local count = byteAt(d, at, BYTE_B)
 
-        return count <= frames.MAX_RESULTS and byteAt(d, at, BYTE_A) + count <= nv
+        return count <= opcodes.CALL_RESULTS and byteAt(d, at, BYTE_A) + count <= nv
     elseif op == opcodes.RET_V then
-        return byteAt(d, at, BYTE_B) <= frames.MAX_RESULTS and byteAt(d, at, BYTE_A) + frames.MAX_RESULTS <= nv
+        return byteAt(d, at, BYTE_B) <= opcodes.CALL_RESULTS and byteAt(d, at, BYTE_A) + opcodes.CALL_RESULTS <= nv
     elseif op == opcodes.XP_HANDLE then
         return nv >= META_VALUES and byteAt(d, at, BYTE_A) + 1ULL < nv
     elseif op == opcodes.DESTROY then
