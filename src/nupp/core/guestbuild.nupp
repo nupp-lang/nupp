@@ -268,6 +268,8 @@ local CASES: {[string]: {
         modules = {"catalog-pe-casts-shapes"},
         compiler = "tests/core/guests/lowered.lua"
     },
+    peGlobals = {fixture = "catalog-pe-globals", version = 8, compiler = "tests/core/guests/evaluated.lua"},
+    peGlobalsLowered = {fixture = "catalog-pe-globals", version = 8, compiler = "tests/core/guests/lowered.lua"},
     callsProtected = {fixture = "catalog-calls-protected", version = 8},
     protectedpacks = {fixture = "catalog-protected-packs", version = 8},
     compoundfloat = {fixture = "catalog-compound-float", version = 8},

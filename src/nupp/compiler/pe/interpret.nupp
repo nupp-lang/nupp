@@ -23,6 +23,30 @@ const BREAK = 1
 const CONTINUE = 2
 const RETURN = 3
 
+-- The globals a build-time interpretation may read: libraries and builtins
+-- whose answers depend only on their arguments.
+const BUILD_TIME_GLOBALS: {
+    [string]: boolean
+} = {
+    assert = true,
+    error = true,
+    ipairs = true,
+    math = true,
+    next = true,
+    pairs = true,
+    pcall = true,
+    rawequal = true,
+    rawget = true,
+    rawlen = true,
+    select = true,
+    string = true,
+    tonumber = true,
+    tostring = true,
+    type = true,
+    utf8 = true,
+    xpcall = true,
+}
+
 local eval: any
 local evalList: any
 local exec: any
@@ -164,6 +188,15 @@ eval = function(f: any, e: any): any
     elseif kind == "var" then
         return read(f, e.var)
     elseif kind == "global" then
+        -- At build time (the evaluator charges each step) only a global
+        -- whose answer cannot depend on the run is read. The global table,
+        -- the environment, files and anything a program sets are the run's
+        -- own state, which the compiler's copies do not stand for:
+        -- `rawget(_G, k)` here would answer what the compiler set. A call
+        -- reading one is made, not folded.
+        if f.state.charge ~= nil and not BUILD_TIME_GLOBALS[e.name] then
+            error("interpret: global " .. tostring(e.name) .. " is run-time state", 0)
+        end
         return _G[e.name]
     elseif kind == "unop" then
         return numeric.unary(e.op, eval(f, e.operand))

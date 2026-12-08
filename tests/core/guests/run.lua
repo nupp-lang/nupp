@@ -187,6 +187,10 @@ local CASES = {
     -- Numeric and generic loops, built both ways (peloopstest).
     {"peLoops", 0x7FFF0000000019F9},
     {"peLoopsLowered", 0x7FFF0000000019F9},
+    -- A raising function that tests a global its caller set, built both
+    -- ways, as the test library's case context is read.
+    {"peGlobals", 0x7FFF000000000007},
+    {"peGlobalsLowered", 0x7FFF000000000007},
     {"callsProtected", 0x7FFF00001E76EFC7},
     {"protectedpacks", 0x7FFF000000000001},
     {"compoundfloat", 0x402F000000000000},
