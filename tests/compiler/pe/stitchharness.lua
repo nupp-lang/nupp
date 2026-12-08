@@ -271,11 +271,13 @@ local function constant(words, rd, value)
     end
 end
 
--- A bundle running `stitched` once over `program`'s instructions: a C-boundary
--- entry that lays out the frame, context, dispatch table and service scope,
--- the stitched function, an exit handler every opcode dispatches to, the
--- runtime operations the templates call, and the instructions.
-local function bundle(s, stitched, code)
+-- The code running `stitched` once over `program`'s instructions: a C-boundary
+-- entry (x0 a bundle packet, x1 the output) that lays out the frame, context,
+-- dispatch table and service scope in the packet's scratch, the stitched
+-- function, an exit handler every opcode dispatches to, the runtime
+-- operations the templates call, and the instructions. It reaches all of it
+-- relative to itself, so it runs wherever it is put.
+local function image(s, stitched, code)
     local w = {}
 
     local function emit(word)
@@ -463,14 +465,12 @@ local function bundle(s, stitched, code)
         bytes[i] = string.char(word & 255, (word >> 8) & 255, (word >> 16) & 255, (word >> 24) & 255)
     end
 
-    return transport.encode(
-        "aarch64",
-        0,
-        table.concat(bytes) .. code .. table.concat(entries),
-        string.rep("\0", 8),
-        SCRATCH,
-        #FIELDS + 2
-    )
+    return table.concat(bytes) .. code .. table.concat(entries)
+end
+
+-- That code as a bundle the bridge's loader runs.
+local function bundle(s, stitched, code)
+    return transport.encode("aarch64", 0, image(s, stitched, code), string.rep("\0", 8), SCRATCH, #FIELDS + 2)
 end
 
 local function words(values)
@@ -859,5 +859,7 @@ end
 H.DERIVED, H.CALLEES, H.FIELDS, H.HALT, H.QUANTUM_STATUS = DERIVED, CALLEES, FIELDS, HALT, QUANTUM_STATUS
 H.built, H.opcode, H.encode, H.generate, H.quote = built, opcode, encode, generate, quote
 H.runStitched, H.runInterpreted, H.arm64 = runStitched, runInterpreted, arm64
+H.image, H.inputOf, H.words, H.unwords, H.bridge = image, inputOf, words, unwords, bridge
+H.shellRun, H.write, H.source, H.SCRATCH = shellRun, write, source, SCRATCH
 
 return H
