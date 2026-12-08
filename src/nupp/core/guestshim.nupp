@@ -5,6 +5,7 @@ local selector = require("nupp.compiler.s0.select")
 local linker = require("nupp.core.link")
 local nativeos = require("nupp.compiler.vm.nativeos")
 local guestlayout = require("nupp.core.guestlayout")
+local handlers = require("nupp.compiler.pe.handlers")
 local context = require("nupp.runtime.core.context")
 
 -- PACKET_WORKER in native/corebridge/main.c.
@@ -65,7 +66,7 @@ export function build(source: any, selected: {[string]: any}, capacity: integer?
     end
     local roots, functions, rootNames = {}, {}, {}
     for _, name in ipairs(source.handlers) do
-        rootNames[#rootNames + 1] = "nupp.runtime.core.guesthandlers." .. name
+        rootNames[#rootNames + 1] = handlers.qualified(name)
     end
     local startIndex, completeIndex = #rootNames + 1, #rootNames + 2
     rootNames[

@@ -187,8 +187,16 @@ local function inProcess(argv, options)
         end
     end
 
+    -- `run` names the environment the core's chunk compiler checks in, which
+    -- is also where this process's `require` finds module sources; put back.
+    local carried, corechunk = pcall(require, "nupp.compiler.vm.corechunk")
+    local chunkEnvironment = carried and corechunk.environmentInUse() or nil
+
     local cliMain = require("nupp.tools.cli").main
     local ok, result = pcall(cliMain, argv)
+    if carried then
+        corechunk.useEnvironment(chunkEnvironment)
+    end
     if loadedBefore then
         for name in pairs(package.loaded) do
             if not loadedBefore[name] and not name:match("^nupp%.") then

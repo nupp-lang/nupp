@@ -65,7 +65,8 @@ These are source observations, not daemon performance results:
   implementation but construct a session for each invocation.
 - [Build caches](https://github.com/nupp-lang/nupp/blob/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6/src/nupp/tools/build/cache.nupp) and the compiler's
   project store already persist reusable results. The comparison starts with
-  those caches warm and valid.
+  those caches warm and valid. The [edge-keyed compile cache](edge-keyed-compile-cache.md#design)
+  adds per-module check records and core module chunks to them.
 - [Hot sessions](https://github.com/nupp-lang/nupp/blob/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6/src/nupp/tools/hotsession.nupp) own an incremental
   graph, prepare changes against a running generation, and advance their
   baseline only after the runtime acknowledges a commit.
