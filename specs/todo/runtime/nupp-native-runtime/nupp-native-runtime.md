@@ -72,7 +72,7 @@ implementation against the shipped client.
 
 - [ ] `runtime-post-landing` Advance independent runtime work (**PARALLEL**)
   - [ ] `runtime-contract-gaps` Close runtime and platform contract gaps (**PARALLEL**)
-    - [ ] `general-ffi` Finish native FFI coverage
+    - [x] `general-ffi` Finish native FFI coverage
       - Verify current native calls for stack arguments, narrow integer extension, small aggregates, callbacks, and Apple variadics.
       - Verify foreign handle lifetime and error propagation on the supported platforms with the current C bridge and libffi.
     - [ ] `target-parity` Verify browser, Wasm, GPU and target-specific delivery (**MANUAL**)
@@ -82,7 +82,7 @@ implementation against the shipped client.
       - Exercise root enumeration, accounting and storage retirement under allocation pressure. Collector metadata can make progress independently of collected allocations.
     - [x] `collector-units` Cover collector edge cases deterministically
       - Use the existing collector fixtures to pin root retirement, weak references, finalizers and allocation during collection.
-    - [ ] `io-diagnostics` Finish file-method error coverage
+    - [x] `io-diagnostics` Finish file-method error coverage
       - Exercise receiver and argument positions for both method and explicit receiver calls. Preserve the published error and resource behavior on each affected platform.
     - [ ] `zero-python` Replace obsolete Python orchestration
       - Inventory the Python drivers still invoked by the native workflows. Move needed checks to existing Nupp test commands and retire unreachable drivers after preserving the covered assertions.
@@ -105,7 +105,7 @@ implementation against the shipped client.
       - Cover cancellation of parked file and process operations, handle teardown and resource bounds on macOS, Linux and Windows.
     - [ ] `io-os-library` Park buffered `io` and `os` operations only when needed
       - Buffered reads and writes complete without parking when the buffer can satisfy them, and park only when the host must wait. Tests cover both paths in a task scope.
-    - [ ] `process-handle-representation` Document process handle identity across the two branches
+    - [x] `process-handle-representation` Document process handle identity across the two branches
       - Exercise type, tostring and io.type for open and closed processes on the actual core. Record intended differences in the public reference.
     - [ ] `byte-types` Verify remaining native byte storage cases
       - Cover shared backing, moves, retained views and resource ownership using the current byte-type API and the native worker transport.
