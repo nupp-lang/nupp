@@ -182,9 +182,17 @@ p:close()
 print(io.type(p), tostring(p))  -- closed file  file (closed)
 ```
 
-The name says which child the handle runs, which an address doesn't. Outside the native runtime, the `io` library's
-process handle is a full userdata only on a host that has `newproxy`; on
-any other host it is a table, which `io.type` still names a file.
+The name says which child the handle runs, which an address doesn't.
+
+`communicate`, which Lua's handles don't have, closes the handle's
+streams without waiting for the process. After it, the native runtime's
+`io.type` already says `"closed file"`, while `tostring` still names the
+process and `close` still waits for it and returns how it ended.
+
+Outside the native runtime, the `io` library's process handle is a full
+userdata only on a host that has `newproxy`; on any other host it is a
+table. There `io.type` names it `"file"` until `close` has waited for the
+process, `communicate` included.
 
 ## Structs
 
