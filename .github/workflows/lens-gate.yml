@@ -1,19 +1,15 @@
-# Gives each merge group commit one check run per lens context, so a
-# merge queue can require the lens statuses that sit on the queued PR's
-# head. Each job passes only when that head has its context as success.
+# Gives each merge group commit a `review` check run, so a merge queue
+# can require the review status that sits on the queued PR's head. The
+# job passes only when that head has `review` as success.
 name: Lens gate
 on:
   merge_group:
 permissions: {}
 jobs:
   gate:
-    # One job per context. Each job's name is its context, so the check
-    # run on the group commit carries the name the ruleset requires.
-    name: ${{ matrix.context }}
-    strategy:
-      fail-fast: false
-      matrix:
-        context: [lens/design, lens/code, lens/doors, spec/graph]
+    # The job's name is the context, so the check run on the group commit
+    # carries the name the ruleset requires.
+    name: review
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -26,7 +22,7 @@ jobs:
           REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
           HEAD_REF: ${{ github.event.merge_group.head_ref }}
-          CONTEXT: ${{ matrix.context }}
+          CONTEXT: review
         run: |
           set -euo pipefail
           if [ "$EVENT" != merge_group ]; then

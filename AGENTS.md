@@ -357,9 +357,13 @@ from the sections above.
   PR runs the focused suites locally with `scripts/test-changed
   origin/core-dev`; CI runs once it is marked ready.
 - Write `Closes #N` for the task issue in the PR body.
-- `core-dev` requires every review thread to be resolved. Lenses post
-  body-only reviews; when one leaves a line comment anyway, resolve its thread
-  once the push that fixes it is up.
+- Every PR into `core-dev` needs a passing `review` status, which a
+  lens-review session in a fresh context posts on its head; a new push
+  needs a new review. `core-dev` also requires every review thread to be
+  resolved. A review is body-only; when one leaves a line comment anyway,
+  resolve its thread once the push that fixes it is up.
+- `hold` is the one label that keeps sessions off an issue or PR: push
+  nothing for it until a person removes it.
 - A task that touches macOS-specific paths, or whose issue or PR has
   `ci:macos`, runs on this repository's Mac lane, since CI runs no macOS for
   a branch. Other lanes take the rest.
@@ -377,15 +381,16 @@ push it.
 - `LENS_CHECKS`: ci
 - `SMALL_PR_LINES`: 200
 - `SPEC_PR`: auto
+- `BOARD`: off
 
 A key or a section that is missing takes the default shown in the Avoozl
 skills. A value from a session's seed wins over this file.
 
 `STALE_HOURS` is long because a Nupp CI run takes about an hour.
 `CHUNK_MAX` keeps a chunk PR to the three or four changes "Making changes"
-batches behind one validation. `LENS_CHECKS: ci` makes a lens read the PR's
-CI results instead of building: only the code lens runs focused
-`./bin/nupp test SUITE` calls, and only when it needs evidence for a finding.
+batches behind one validation. `LENS_CHECKS: ci` makes the review read the
+PR's CI results instead of building: it runs focused `./bin/nupp test SUITE`
+calls only when it needs evidence for a finding.
 
 ## Speed
 
