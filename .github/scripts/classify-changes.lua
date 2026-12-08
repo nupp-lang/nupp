@@ -238,6 +238,11 @@ local rules = {
     -- Avoozl reads this for task coordination. The compiler matrix only
     -- consumes the source and CI files reached by the tasks it queues.
     {"^%.github/avoozl%-toolkit%.json$", {"automation"}},
+    -- The work loop's status workflows read PR and status data and build
+    -- nothing; the classify job checks the lens gate's triggers on every run.
+    {"^%.github/workflows/minimal%.yml$", {"automation"}},
+    {"^%.github/workflows/lens%-gate%.yml$", {"automation"}},
+    {"^%.github/scripts/test%-lens%-gate%.py$", {"automation"}},
 
     -- A scheduled job of its own (compile cache verify mode), which no pull
     -- request runs and nothing in the compiler matrix reads.
@@ -251,6 +256,9 @@ local rules = {
         {
             [".github/avoozl-toolkit.json"] = true,
             [".github/workflows/compile-cache-verify.yml"] = true,
+            [".github/workflows/minimal.yml"] = true,
+            [".github/workflows/lens-gate.yml"] = true,
+            [".github/scripts/test-lens-gate.py"] = true,
             [".github/scripts/wgpu-conformance.lua"] = true,
             [".github/scripts/test-wgpu-conformance.py"] = true
         }

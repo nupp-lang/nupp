@@ -1642,7 +1642,7 @@ export function LibCall(
     if libraryId == librarycalls.MODULE_REQUIRE or libraryId == loadlibrary.MODULE_START then
         local target: uint64 = 0ULL
         if libraryId == loadlibrary.MODULE_START then
-            if not wide.isInteger(a) or not loader.installed(ctx, wide.bitsOf(a)) then
+            if not wide.isInteger(a) or not loader.entry(ctx, wide.bitsOf(a)) then
                 ops.fail(ctx, frame, pc, ops.INVALID)
                 return native.fail()
             end

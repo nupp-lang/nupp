@@ -1,0 +1,314 @@
+module nupp.core.rootretirementunits
+
+-- Root enumeration, accounting and storage retirement under allocation
+-- pressure, on the owned backend. Each case answers 0 when every check holds,
+-- else the sum of the weights of the checks that failed, plus a billion for
+-- every disagreement the collector's own reachability oracle reports.
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const heap = require("nupp.runtime.vm.heap")
+const collector = require("nupp.runtime.vm.collector")
+const values = require("nupp.runtime.vm.values")
+
+const ORACLE: uint64 = 1000000000ULL
+
+-- A closure-kind object with `slots` value slots, all nil.
+local function node(h: heap.Heap*, slots: uint64): uint64
+    @unsafe do
+        local o = collector.allocate(h, heap.KIND_CLOSURE, slots * 8ULL)
+        o.auxLen = slots
+        local i: uint64 = 0ULL
+        while i < slots do
+            native.store64(native.pointer(o.auxPtr), native.index(i * 8ULL), values.NIL)
+            i = i + 1ULL
+        end
+        collector.initialized(h, o)
+
+        return heap.objectValue(o)
+    end
+end
+
+-- A store into a node's slot, through the barrier.
+local function link(h: heap.Heap*, parent: uint64, slot: uint64, child: uint64): nil
+    @unsafe do
+        local o = heap.objectHeader(parent)
+        collector.barrier(h, o, child)
+        native.store64(native.pointer(o.auxPtr), native.index(slot * 8ULL), child)
+    end
+end
+
+-- `words` root slots in the arena, all nil, at a raw address.
+local function rootsIn(borrows a: arena.Arena*, words: uint64): uint64
+    @unsafe do
+        local raw = arena.alloc(a, words * 8ULL + 8ULL, 8ULL)
+        if raw == nil then
+            error("root retirement: no room for the roots")
+        end
+        local base = native.address(raw)
+        local i: uint64 = 0ULL
+        while i < words do
+            native.store64(native.pointer(base + i * 8ULL), 0, values.NIL)
+            i = i + 1ULL
+        end
+
+        return base
+    end
+end
+
+local function setRoot(base: uint64, i: uint64, value: uint64): nil
+    native.store64(native.pointer(base + i * 8ULL), 0, value)
+end
+
+local function getRoot(base: uint64, i: uint64): uint64
+    return native.load64(native.pointer(base + i * 8ULL), 0)
+end
+
+-- `weight` when the check failed.
+local function miss(ok: boolean, weight: uint64): uint64
+    if ok then
+        return 0ULL
+    end
+
+    return weight
+end
+
+local function oracle(h: heap.Heap*): uint64
+    @unsafe do
+        return (h.oracleFailures + collector.checkOracle(h, true)) * ORACLE
+    end
+end
+
+-- One live node per root kind the walk enumerates: two nested registered
+-- ranges, a handle, a handle scope and a constant pool, plus garbage. Bits of
+-- `drop` retire a root before the collection: 1 the inner range (the last
+-- registered, so the one `unregister` ends), 2 the handle, 4 the scope.
+-- Answers the live objects, and a billion per oracle disagreement.
+export function rootKinds(drop: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local outer = rootsIn(a, 1ULL)
+            local inner = rootsIn(a, 1ULL)
+            local pool = rootsIn(a, 1ULL)
+            collector.register(h, outer, 1ULL)
+            collector.register(h, inner, 1ULL)
+            collector.addConstants(h, pool, 1ULL)
+            setRoot(outer, 0ULL, node(h, 1ULL))
+            setRoot(inner, 0ULL, node(h, 1ULL))
+            setRoot(pool, 0ULL, node(h, 1ULL))
+            local handle = collector.handleRegister(h, node(h, 1ULL))
+            local mark = collector.scopeOpen(h)
+            collector.scopePush(h, node(h, 1ULL))
+            node(h, 2ULL)
+            node(h, 3ULL)
+            if drop & 1ULL ~= 0ULL then
+                -- `unregister`, which takes the heap its owner held.
+                heap.wordsPop(h.ranges)
+                heap.wordsPop(h.ranges)
+            end
+            if drop & 2ULL ~= 0ULL then
+                collector.handleRelease(h, handle)
+            end
+            if drop & 4ULL ~= 0ULL then
+                collector.scopeClose(h, mark)
+            end
+            collector.fullCycle(h)
+            answer = h.liveCount + oracle(h)
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- A rooted list of every `every`-th node of `count`, the rest garbage, built
+-- with automatic collection paced by a small threshold so cycles run between
+-- allocations. After a final cycle the counters must agree with the heap:
+-- 1 live objects are the kept ones, 2 allocated minus freed is the live count,
+-- 4 live bytes equal a heap holding only the kept nodes, 8 the pacing really
+-- ran cycles during the build. Dropping the root and collecting again leaves
+-- 16 no live objects, 32 the starting live bytes, 64 every allocation freed.
+export function pressure(count: uint64, every: uint64, stress: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(67108864ULL)
+        @unsafe do
+            local h = heap.create(a)
+            h.stress = stress == 1ULL
+            h.threshold = 4096ULL
+            h.genbase = 4096ULL
+            local roots = rootsIn(a, 1ULL)
+            collector.register(h, roots, 1ULL)
+            local baseBytes = h.liveBytes
+            local baseCount = h.liveCount
+            local baseAllocated = h.stats.allocated
+            local kept: uint64 = 0ULL
+            local i: uint64 = 0ULL
+            while i < count do
+                local n = node(h, 2ULL)
+                if i % every == 0ULL then
+                    link(h, n, 0ULL, getRoot(roots, 0ULL))
+                    setRoot(roots, 0ULL, n)
+                    kept = kept + 1ULL
+                end
+                i = i + 1ULL
+            end
+            local cycles = h.stats.cycles
+            collector.fullCycle(h)
+            local failed: uint64 = 0ULL
+            failed = failed + miss(h.liveCount - baseCount == kept, 1ULL)
+            failed = failed + miss(h.stats.allocated - h.stats.freed == h.liveCount - baseCount, 2ULL)
+            failed = failed + miss(cycles > 0ULL or h.stats.minors > 0ULL or count < 64ULL, 8ULL)
+            local keptBytes = h.liveBytes - baseBytes
+            local oracleFailed = oracle(h)
+            setRoot(roots, 0ULL, values.NIL)
+            collector.fullCycle(h)
+            failed = failed + miss(h.liveBytes == baseBytes, 32ULL)
+            failed = failed + miss(h.liveCount == baseCount, 16ULL)
+            failed = failed + miss(h.stats.allocated - baseAllocated == h.stats.freed, 64ULL)
+            failed = failed + miss(keptBytes == kept * (heap.HEADER_BYTES + 16ULL), 4ULL)
+            answer = failed + oracleFailed + oracle(h)
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- Collector metadata advancing with nothing collected: `count` nodes all stay
+-- rooted and nothing is allocated, while external growth (a table's parts)
+-- adds debt and each safepoint steps the collector. Bits: 1 cycles or steps
+-- advanced, 2 the root walk ran, 4 the collector scanned the live nodes, 8
+-- an object was freed, 16 an object was allocated, 32 the live count moved.
+-- Releasing the external bytes returns the live bytes to where they began
+-- (64). Expected 1 + 2 + 4: the progress bits only, with 8 to 64 clear.
+export function independentProgress(count: uint64, growth: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(33554432ULL)
+        @unsafe do
+            local h = heap.create(a)
+            h.threshold = 4096ULL
+            local roots = rootsIn(a, 1ULL)
+            collector.register(h, roots, 1ULL)
+            local i: uint64 = 0ULL
+            while i < count do
+                local n = node(h, 1ULL)
+                link(h, n, 0ULL, getRoot(roots, 0ULL))
+                setRoot(roots, 0ULL, n)
+                i = i + 1ULL
+            end
+            collector.fullCycle(h)
+            local bytes = h.liveBytes
+            local live = h.liveCount
+            local allocated = h.stats.allocated
+            local freed = h.stats.freed
+            local cycles = h.stats.cycles
+            local steps = h.stats.steps
+            local walks = h.stats.rootWalks
+            local scanned = h.stats.scanned
+            -- Bounded by external bytes, not rounds: a finished cycle sets the
+            -- threshold back to at least a megabyte, so small growth needs
+            -- many safepoints before the next cycle starts.
+            local held: uint64 = 0ULL
+            while held < 16777216ULL and h.stats.cycles < cycles + 2ULL do
+                heap.accountResize(h, 0ULL, growth)
+                held = held + growth
+                collector.safepoint(h)
+            end
+            local result: uint64 = 0ULL
+            if h.stats.cycles > cycles or h.stats.steps > steps then
+                result = result + 1ULL
+            end
+            if h.stats.rootWalks > walks then
+                result = result + 2ULL
+            end
+            if h.stats.scanned >= scanned + count then
+                result = result + 4ULL
+            end
+            if h.stats.freed ~= freed then
+                result = result + 8ULL
+            end
+            if h.stats.allocated ~= allocated then
+                result = result + 16ULL
+            end
+            if h.liveCount ~= live then
+                result = result + 32ULL
+            end
+            heap.accountResize(h, held, 0ULL)
+            if h.liveBytes ~= bytes then
+                result = result + 64ULL
+            end
+            answer = result + oracle(h)
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- Storage retirement. `count` garbage nodes of `slots` slots are collected,
+-- the same number are allocated again. With the allocator's metrics on, bits
+-- of the answer are the checks that failed: 1 the first batch was not all
+-- retired, 2 the metrics' retired count disagrees with the freed counter,
+-- 4 retired bytes were not recycled, 8 the second batch mapped new storage
+-- where a free list or unmapping should have served it (or, under
+-- stress, a tombstone was not left), 16 a large batch's mappings were not
+-- unmapped, 32 live objects remain after the second batch is collected.
+export function retirement(count: uint64, slots: uint64, stress: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(268435456ULL)
+        @unsafe do
+            local h = heap.create(a)
+            -- `heap.enableAllocationMetrics`, from a borrow of the arena.
+            local block = arena.alloc(
+                a,
+                native.sizeOf<heap.AllocationMetrics>() + heap.OBJECT_KIND_COUNT * native.sizeOf<heap.AllocationKind>(),
+                native.alignmentOf<heap.AllocationMetrics>()
+            )
+            if block == nil then
+                error("root retirement: no metrics")
+            end
+            local metrics = block as heap.AllocationMetrics*
+            h.allocationMetrics = metrics
+            h.stress = stress == 1ULL
+            local large = (slots * 8ULL + heap.HEADER_BYTES) > 16384ULL
+            local failed: uint64 = 0ULL
+            local i: uint64 = 0ULL
+            while i < count do
+                node(h, slots)
+                i = i + 1ULL
+            end
+            collector.fullCycle(h)
+            local row = heap.allocationKind(metrics, heap.KIND_CLOSURE)
+            failed = failed + miss(h.liveCount == 0ULL and row.retiredObjects == count, 1ULL)
+            failed = failed + miss(h.stats.freed == count, 2ULL)
+            if stress == 1ULL then
+                failed = failed + miss(h.stats.tombstones == count, 4ULL)
+            else
+                failed = failed + miss(row.recycledBytes > 0ULL, 4ULL)
+            end
+            if large and stress == 0ULL then
+                failed = failed + miss(metrics.unmappedLarge >= count * slots * 8ULL, 16ULL)
+            end
+            local mapped = h.stats.chunkBytesMapped
+            i = 0ULL
+            while i < count do
+                node(h, slots)
+                i = i + 1ULL
+            end
+            if stress == 0ULL and not large then
+                failed = failed + miss(h.stats.chunkBytesMapped == mapped, 8ULL)
+            end
+            collector.fullCycle(h)
+            failed = failed + miss(h.liveCount == 0ULL and h.liveBytes == 0ULL, 32ULL)
+            answer = failed + oracle(h)
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
