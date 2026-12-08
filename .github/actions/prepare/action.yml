@@ -9,6 +9,11 @@ inputs:
   save:
     description: Save the toolchain and the compiler this run built.
     default: "false"
+  trunk-commits:
+    description: >-
+      Off the default branch, the default branch's commits this one contains,
+      nearest first. A build may start from a compiler built from one of them.
+    default: ""
 outputs:
   runtime:
     description: The runtime selected by the host's stage-zero pin.
@@ -40,16 +45,18 @@ runs:
         echo "core-prefix=$prefix" >> "$GITHUB_OUTPUT"
         mode=full
         key="$prefix$CORE_INPUTS"
-        if [ "$RUNNER_OS" = Windows ] && [ "${NUPP_CI_COLD_WINDOWS:-}" = true ]; then
-          mode=cold
-          key="$key-cold-$GITHUB_RUN_ID"
-        elif [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+        if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
           # Off the trunk a newer compiler or its pieces may expect library
-          # calls these sources lack, so only these sources' own build is reused.
-          mode=exact
+          # calls these sources lack, so a build starts only from these
+          # sources' own build or from one of an ancestor's.
+          mode=ancestor
         fi
         echo "mode=$mode" >> "$GITHUB_OUTPUT"
         echo "corecli=$key" >> "$GITHUB_OUTPUT"
+        # Names the commit a trunk build was made from, beside its key, so a
+        # branch can find the build of one of its own ancestors.
+        echo "commit-marker=nupp-corecli-at-v1-$family$GITHUB_SHA-${key#"$family"}" >> "$GITHUB_OUTPUT"
+        echo "receipt=$key-stage-${NUPP_CORE_SECOND_STAGE:-self}" >> "$GITHUB_OUTPUT"
         echo "runtime=$(sh scripts/stage0-runtime)" >> "$GITHUB_OUTPUT"
 
     - name: Install the Linux core SDK
@@ -103,6 +110,34 @@ runs:
           echo "Newest restorable compiler: $newest"
         fi
 
+    # Off the trunk the build job starts from the compiler the trunk built
+    # from the nearest ancestor of this commit, and from that build's pieces.
+    # An older compiler building newer sources is what every trunk build does.
+    - id: ancestor
+      if: inputs.save == 'true' && steps.keys.outputs.mode == 'ancestor' && inputs.trunk-commits != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        CORE_FAMILY: ${{ steps.keys.outputs.core-family }}
+        TRUNK_COMMITS: ${{ inputs.trunk-commits }}
+      run: |
+        keys=$(bash .github/scripts/trunk-compiler-keys.sh "$CORE_FAMILY" || true)
+        {
+          echo "corecli<<EOF"
+          printf '%s\n' "$keys"
+          echo "EOF"
+          echo "pieces<<EOF"
+          printf '%s\n' "$keys" | sed '/./s/^/pieces-/'
+          echo "EOF"
+        } >> "$GITHUB_OUTPUT"
+        if [ -n "$keys" ]; then
+          echo "Ancestor compilers on $DEFAULT_BRANCH:"
+          printf '  %s\n' $keys
+        else
+          echo "No compiler built from an ancestor is cached on $DEFAULT_BRANCH."
+        fi
+
     - id: corecli
       uses: actions/cache/restore@v4
       with:
@@ -110,6 +145,7 @@ runs:
         key: ${{ steps.keys.outputs.corecli }}
         restore-keys: |
           ${{ steps.newest.outputs.corecli }}
+          ${{ steps.ancestor.outputs.corecli }}
           ${{ steps.keys.outputs.mode == 'full' && steps.keys.outputs.core-prefix || '' }}
           ${{ steps.keys.outputs.mode == 'full' && steps.keys.outputs.core-family || '' }}
 
@@ -121,6 +157,45 @@ runs:
         name: ${{ steps.keys.outputs.artifact }}
         path: ${{ runner.temp }}/nupp-compiler-handoff
 
+    # GitHub scopes caches to their queue ref. A trunk push or a rebuilt
+    # queue candidate can use the successful run of this exact commit instead.
+    - name: Recover the compiler verified by the merge queue
+      if: >-
+        env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true'
+        && steps.corecli.outputs.cache-hit != 'true'
+        && (github.event_name == 'merge_group' || (github.event_name == 'push'
+          && (github.ref_name == 'main' || github.ref_name == 'core-dev'
+            || github.ref_name == github.event.repository.default_branch)))
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        COMPILER_ARTIFACT: ${{ steps.keys.outputs.artifact }}
+        COMPILER_RECEIPT: ${{ steps.keys.outputs.receipt }}
+      run: |
+        bash .github/scripts/restore-queue-artifact.sh "$COMPILER_ARTIFACT" \
+          "$RUNNER_TEMP/nupp-compiler-handoff" compiler-key "$COMPILER_RECEIPT" core-cli.tar
+
+    - name: Recover the PR compiler for the identical merge candidate
+      if: >-
+        env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true'
+        && steps.keys.outputs.mode != 'cold' && steps.corecli.outputs.cache-hit != 'true'
+        && env.NUPP_CORE_SECOND_STAGE != '0' && github.event_name == 'merge_group'
+      shell: bash
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ github.token }}
+        COMPILER_ARTIFACT: ${{ steps.keys.outputs.artifact }}
+        COMPILER_CACHE_KEY: ${{ steps.keys.outputs.corecli }}
+      run: |
+        interpreter=python3
+        temp="$RUNNER_TEMP"
+        if [ "$RUNNER_OS" = Windows ]; then
+          interpreter=python
+          temp=$(cygpath -u "$temp")
+        fi
+        "$interpreter" .github/scripts/restore-pr-compiler.py "$COMPILER_ARTIFACT" \
+          "$temp/nupp-compiler-handoff" "$COMPILER_CACHE_KEY-stage-0"
+
     - name: Recover a compiler after cache eviction
       if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true' && steps.keys.outputs.mode == 'full' && steps.corecli.outputs.cache-matched-key == ''
       shell: bash
@@ -128,7 +203,11 @@ runs:
         GH_TOKEN: ${{ github.token }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         COMPILER_ARTIFACT: ${{ steps.keys.outputs.artifact }}
-      run: bash .github/scripts/restore-trunk-artifact.sh "$COMPILER_ARTIFACT" "$RUNNER_TEMP/nupp-compiler-handoff"
+      run: |
+        handoff="$RUNNER_TEMP/nupp-compiler-handoff"
+        if [ ! -s "$handoff/core-cli.tar" ]; then
+          bash .github/scripts/restore-trunk-artifact.sh "$COMPILER_ARTIFACT" "$handoff"
+        fi
 
     - name: Unpack the compiler handoff
       if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && steps.corecli.outputs.cache-hit != 'true'
@@ -152,13 +231,14 @@ runs:
 
     # An exact generation needs no linker inputs. Only a build restores them.
     - id: pieces
-      if: steps.corecli.outputs.cache-hit != 'true' && steps.keys.outputs.mode != 'cold'
+      if: steps.corecli.outputs.cache-hit != 'true'
       uses: actions/cache/restore@v4
       with:
         path: .nupp-cache/compiler-build/pieces
         key: pieces-${{ steps.keys.outputs.corecli }}
         restore-keys: |
-          ${{ steps.keys.outputs.mode == 'full' && steps.corecli.outputs.cache-matched-key && format('pieces-{0}', steps.corecli.outputs.cache-matched-key) || '' }}
+          ${{ steps.corecli.outputs.cache-matched-key && format('pieces-{0}', steps.corecli.outputs.cache-matched-key) || '' }}
+          ${{ steps.ancestor.outputs.pieces }}
           ${{ steps.keys.outputs.mode == 'full' && format('pieces-{0}', steps.keys.outputs.core-prefix) || '' }}
           ${{ steps.keys.outputs.mode == 'full' && format('pieces-{0}', steps.keys.outputs.core-family) || '' }}
 
@@ -189,10 +269,13 @@ runs:
     - name: Archive the prepared compiler
       if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true' && steps.keys.outputs.runtime == 'core'
       shell: bash
+      env:
+        COMPILER_RECEIPT: ${{ steps.keys.outputs.receipt }}
       run: |
         temp="$RUNNER_TEMP"
         if [ "$RUNNER_OS" = Windows ]; then temp=$(cygpath -u "$temp"); fi
         tar -C .nupp --exclude=core-cli/chunks -cf "$temp/core-cli.tar" core-cli
+        printf '%s\n' "$COMPILER_RECEIPT" > "$temp/compiler-key"
 
     - name: Publish the prepared compiler
       continue-on-error: true
@@ -200,7 +283,9 @@ runs:
       uses: actions/upload-artifact@v4
       with:
         name: ${{ steps.keys.outputs.artifact }}
-        path: ${{ runner.temp }}/core-cli.tar
+        path: |
+          ${{ runner.temp }}/core-cli.tar
+          ${{ runner.temp }}/compiler-key
         overwrite: true
         retention-days: 7
         if-no-files-found: error
@@ -215,14 +300,30 @@ runs:
         include-hidden-files: true
         if-no-files-found: ignore
 
-    - if: inputs.save == 'true' && steps.corecli.outputs.cache-hit != 'true'
+    - id: save-corecli
+      if: inputs.save == 'true' && steps.corecli.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       continue-on-error: true
       with:
         path: .nupp/core-cli
         key: ${{ steps.keys.outputs.corecli }}
 
-    - if: inputs.save == 'true' && steps.corecli.outputs.cache-hit != 'true' && steps.pieces.outputs.cache-hit != 'true' && steps.keys.outputs.mode != 'cold' && hashFiles('.nupp-cache/compiler-build/pieces/*.record') != ''
+    # The marker's key is its answer; the file only gives the cache something
+    # to hold. A trunk commit whose compiler is in the cache gets one, whether
+    # this run built that compiler or found it.
+    - name: Mark the commit this compiler was built from
+      if: inputs.save == 'true' && steps.keys.outputs.mode == 'full' && (github.event_name == 'push' || github.event_name == 'schedule') && (steps.corecli.outputs.cache-hit == 'true' || steps.save-corecli.outcome == 'success')
+      shell: bash
+      run: mkdir -p .nupp-cache/compiler-marker && echo "${{ steps.keys.outputs.corecli }}" > .nupp-cache/compiler-marker/key
+
+    - if: inputs.save == 'true' && steps.keys.outputs.mode == 'full' && (github.event_name == 'push' || github.event_name == 'schedule') && (steps.corecli.outputs.cache-hit == 'true' || steps.save-corecli.outcome == 'success')
+      uses: actions/cache/save@v4
+      continue-on-error: true
+      with:
+        path: .nupp-cache/compiler-marker
+        key: ${{ steps.keys.outputs.commit-marker }}
+
+    - if: inputs.save == 'true' && steps.corecli.outputs.cache-hit != 'true' && steps.pieces.outputs.cache-hit != 'true' && hashFiles('.nupp-cache/compiler-build/pieces/*.record') != ''
       uses: actions/cache/save@v4
       continue-on-error: true
       with:

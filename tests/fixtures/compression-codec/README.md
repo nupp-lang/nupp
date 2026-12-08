@@ -17,3 +17,27 @@ To regenerate, run from the repository root:
 ```sh
 node tests/fixtures/compression-codec.mjs tests/fixtures/compression-codec
 ```
+
+## Stream vectors
+
+`../compression-codec-vectors.mjs` adds stream-shaped vectors, generated with
+Node 24.23.0 and its zlib 1.3.2.1. It writes only these files, so the
+block-kind corpus above stays as its own generator made it.
+
+- `FORMAT-empty.bin`: an empty stream for each wrapper.
+- `FORMAT-flushed.bin`: `input.bin` with a sync flush after 1,000 bytes and a
+  full flush after 3,000.
+- `FORMAT-zeros.bin`: 1 MiB of zero bytes at level 9, about 1 KiB compressed,
+  for output and expansion limits.
+- `gzip-members.bin`: three members, the middle one empty, that decode to
+  `input.bin`.
+- `gzip-header-fields.bin`: one member with every optional header field
+  (FEXTRA, FNAME, FCOMMENT and FHCRC) around Node's raw DEFLATE body.
+
+`tests/stdlib/bytes/compressiondifferentialtest.lua` runs every vector, and
+damaged copies of them, against the facade, the native provider and every
+candidate provider at partial input and output chunk sizes.
+
+```sh
+node tests/fixtures/compression-codec-vectors.mjs tests/fixtures/compression-codec
+```

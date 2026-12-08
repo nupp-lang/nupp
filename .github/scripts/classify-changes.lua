@@ -473,14 +473,31 @@ function classifier.withMacosSmoke(selection, undiffed)
     return selection
 end
 
---- A pull request or a push to a task branch leaves the fixpoint out: it is
---- the longest Linux job, and a change to the compiler's sources is held to it
---- locally before it is pushed (AGENTS.md). Trunk pushes, the nightly run and
---- a dispatch keep it whenever the change selects it.
-function classifier.withoutFixpoint(selection)
-    if selection.jobs.fixpoint then
-        selection.jobs.fixpoint = nil
-        selection.reasons.fixpoint = "the fixpoint runs on trunk pushes, nightly and dispatch"
+-- The jobs a pull request or a push to a task branch keeps: the Linux checks
+-- that catch most mistakes within the first hour. The merge queue runs the
+-- whole selection on the commit it would land, so nothing dropped here goes
+-- unrun before the trunk has it.
+classifier.pullRequestJobs = {"docs-site", "fast-checks", "linux-integration", "gpu-linux", "proofs"}
+
+--- Narrow a selection to the pull request profile, in place.
+---
+--- macOS, Windows and the fixpoint are left to the merge queue, the trunk and
+--- the nightly run. The fixpoint is also held locally before a compiler change
+--- is pushed (AGENTS.md). `macos` keeps the full macOS suite a `[ci macos]`
+--- commit or a `ci:macos` label asked for.
+function classifier.forPullRequest(selection, macos)
+    local kept = {}
+    for _, name in ipairs(classifier.pullRequestJobs) do
+        kept[name] = true
+    end
+    if macos then
+        kept["macos-integration"], kept["no-rust"] = true, true
+    end
+    for _, name in ipairs(classifier.jobs) do
+        if selection.jobs[name] and not kept[name] then
+            selection.jobs[name] = nil
+            selection.reasons[name] = "a pull request runs the Linux checks; the merge queue runs this"
+        end
     end
 
     return selection
@@ -535,8 +552,8 @@ if invokedDirectly then
     if os.getenv("NUPP_CI_LINUX_ONLY") == "true" then
         classifier.linuxOnly(selection)
     end
-    if os.getenv("NUPP_CI_NO_FIXPOINT") == "true" then
-        classifier.withoutFixpoint(selection)
+    if os.getenv("NUPP_CI_PR_PROFILE") == "true" then
+        classifier.forPullRequest(selection, macos == "full")
     end
     io.stdout:write(classifier.encode(selection), "\n")
     for _, name in ipairs(classifier.jobs) do
