@@ -10,15 +10,14 @@ and its pinned formatter.
 
 ## Making changes
 
-Do changes in a worktree. When finished, rebase onto the trunk, `core-dev`,
-resolve conflicts, push your branch and land it through the merge queue (see
-"Verification" below).
+Do changes in a worktree. When finished, merge the trunk, `core-dev`, into
+your branch, resolve conflicts, push your branch and land it through the
+merge queue (see "Verification" below). Never rebase or force push a pushed
+branch: the queue squashes each PR into one commit.
 When complete, delete the worktree unless the session removes it (see
 "Worktree setup"). Leave no attribution in commits,
 do not use conventional commits, use imperative language, and keep commit
 lines under 72 characters.
-Work-loop sessions are the exception: they merge `core-dev` into their branch
-and never rebase or force push (see "Work-loop sessions" below).
 
 Before every commit, run `./bin/nupp fmt --write` on all changed code files.
 
@@ -28,12 +27,12 @@ formatted commit for each change. Run the union of their affected checks once on
 the finished batch before pushing; that run validates its tip, not every earlier
 commit. Bisect a failing batch by commit. Ordinary changes still land individually.
 
-The trunk moving underneath you while you integrate, and the rebase that follows,
+The trunk moving underneath you while you integrate, and the merge that follows,
 is the expected, natural consequence of other agents working in parallel out
 of their own worktrees. Do not report this or call it out as needing
 attention: it is not an incident. Only report when integrating surfaces an
 actual incident — one that changes the design or implementation in a way
-the original work did not anticipate. Adjusting code to resolve a rebase
+the original work did not anticipate. Adjusting code to resolve a merge
 conflict does not on its own meet that bar.
 
 ### The stage-zero compiler
@@ -352,8 +351,8 @@ from the sections above.
   from one spec group into one PR, up to `CHUNK_MAX` tasks, parallel
   siblings included. `(**PARALLEL**)` means the tasks may run side by side,
   not that each needs its own PR. Split a group only when two sessions
-  really build its tasks at once. A PR under about 200 changed lines whose
-  group has another ready task takes that task in before it goes to CI.
+  really build its tasks at once. A PR under `SMALL_PR_LINES` changed lines
+  whose group has another ready task takes that task in before it goes to CI.
 - CI runs on ready PRs only, not on bare branches or drafts. Work on a draft
   PR runs the focused suites locally with `scripts/test-changed
   origin/core-dev`; CI runs once it is marked ready.
@@ -376,6 +375,11 @@ push it.
 - `STALE_HOURS`: 12
 - `CHUNK_MAX`: 4
 - `LENS_CHECKS`: ci
+- `SMALL_PR_LINES`: 200
+- `SPEC_PR`: auto
+
+A key or a section that is missing takes the default shown in the Avoozl
+skills. A value from a session's seed wins over this file.
 
 `STALE_HOURS` is long because a Nupp CI run takes about an hour.
 `CHUNK_MAX` keeps a chunk PR to the three or four changes "Making changes"
