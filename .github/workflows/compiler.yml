@@ -1,36 +1,23 @@
 name: Compiler matrix
 
 on:
-  # Every branch, and the trunk above all.
-  #
-  # This was briefly `branches-ignore: main`, which was right only while a
-  # ruleset stood in front of the trunk: a check run belongs to a commit rather
-  # than to a branch, so the branch run was the one the trunk push presented,
-  # and running the same matrix again over the same commit object bought
-  # nothing. There is no ruleset now. Nothing else asks a question about a
-  # commit pushed straight to `main`, so if this does not, nothing does.
-  #
-  # Worktree branches are here too, so a task can find out before it lands
-  # rather than after.
+  # The trunks only. A task branch is tested through its pull request, once
+  # the PR is ready: a bare branch or a draft PR runs nothing, so a spec built
+  # on one draft PR pays for one run when it is marked ready, not one per push.
+  # Work on a draft runs the focused suites locally (AGENTS.md).
   push:
     branches:
-      - "**"
-      # A merge queue branch gets its full run from `merge_group`. A push run
-      # there is the reduced PR profile, and its `required-ci` would gate the
-      # queue first.
-      - "!gh-readonly-queue/**"
+      - main
+      - core-dev
     # A pre-release tag (`v0.0.15-vm.1`) names a commit its branch push already
     # tested; running the matrix again over the same commit buys nothing.
     tags:
       - "*"
       - "!v*-*"
-  # Retained for a contribution from a fork, where no push to this repository
-  # happens and this is the only event there is. A pull request from a branch of
-  # this repository is the same commit its push already started a run for, so
-  # `classify` declines that event and every job behind it is skipped: running
-  # both doubled the queue for one answer, and the two runs could not even
-  # share a cache, since a pull request's merge ref is a cache scope of its own.
+  # Every ready pull request, from this repository or a fork. `classify` and
+  # `required-ci` decline a draft, so marking one ready starts its first run.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   # A merge queue waits for `required-ci` on the commit it would land.
   merge_group:
     types: [checks_requested]
@@ -136,10 +123,8 @@ jobs:
   # GitHub controls the time spent waiting for a hosted runner.
   classify:
     name: Classify the change
-    # A pull request from a branch of this repository repeats its push.
-    if: >-
-      github.event_name != 'pull_request'
-      || github.event.pull_request.head.repo.full_name != github.repository
+    # A draft runs nothing; marking it ready starts the run.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: >-
       ${{ (github.event_name == 'pull_request'
@@ -404,6 +389,11 @@ jobs:
 
       - name: Validate the workflow against the classifier
         run: luajit .github/scripts/validate-ci-coverage.lua
+
+      # Its check runs stand in for lens statuses, so on a PR head they would
+      # pass lenses that never ran.
+      - name: Check the lens gate runs only in the merge queue
+        run: python3 .github/scripts/test-lens-gate.py
 
       # Each platform's legs as data, and which platforms need a compiler built.
       - name: Compose the integration matrices
@@ -1461,8 +1451,7 @@ jobs:
     # that tested nothing has no status to give.
     if: >-
       always() && (needs.classify.result != 'success' || needs.classify.outputs.trunk-run == '')
-      && (github.event_name != 'pull_request'
-      || github.event.pull_request.head.repo.full_name != github.repository)
+      && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     needs:
       - classify
       - build-linux
