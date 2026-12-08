@@ -236,6 +236,7 @@ comes last and only on measured evidence.
 - [ ] `edge-cache-emitcache` Move the VM emit cache onto the shared records
   - The VM emit cache reads records from `nupp.compiler.project.edges` instead of wrapping `check.check` and `env.loaded`. Its replay counts on the existing emit tests are unchanged.
 - [ ] `edge-cache-measure` Measure the chunk cache on the test suites
-  - Publish before and after suite times for the suites that load modules the compiler bundle does not carry, cold and warm, with verify mode on and off.
+  - `bench/compile-cache/results.md` records before and after suite times for the suites that load modules the compiler bundle does not carry, cold and warm, with verify mode on and off.
 - [ ] `edge-cache-interfaces` Decide whether to restore checked interfaces from records
   - Measure what a fresh process spends checking modules whose records hold, across `buildtest`, the bundle and builtin suites and `nupp check` of the compiler. If restoring would save more than a second a process, keep interface images in records and install clean ones through `importedModule`, with verify mode comparing interface digests; otherwise record the numbers and close the task.
+  - The `## Interfaces` section of `bench/compile-cache/results.md` records the measured check time per process and the restore or close decision.

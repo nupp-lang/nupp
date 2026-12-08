@@ -55,10 +55,12 @@ promotion decision. SIMD operations stay explicit in the source.
     - [ ] `core-main-readiness` Collect promotion evidence (**PARALLEL**)
       - [ ] `macos-hosted-catalog-followup` Complete the repaired hosted macOS catalog
         - Run every configured catalog and compiler-workload shard on one exact source revision, including normal and spill coverage. Resolve failures and timeouts and retain the expected-case inventory.
-        - Publish the workflow run, covered revision, shard durations and cache reuse. See the [CI measurements](../testing/ci-reliability-and-speed.md#native-core-ci-follow-up).
+        - The [Native core CI follow-up](../testing/ci-reliability-and-speed.md#native-core-ci-follow-up) section records the workflow run, covered revision, shard durations and cache reuse.
       - [ ] `core-main-candidate` Prepare and validate the native core promotion candidate
         - Reconcile current main and core-dev in a candidate revision. Record its SHA, required CI and native bootstrap evidence.
+        - `specs/done/runtime/native-core-landing.md` records the candidate SHA, its required CI run and its native bootstrap evidence.
     - [ ] `core-main-promotion` Promote the accepted native core to Nupp main (**MANUAL**)
+      - Door: one-way: advancing main replaces the Rust workspace that main's users build with the native core.
       - Review both results. If the candidate changes inputs covered by the catalog receipt, rerun the affected shards on the candidate before promotion.
       - Record the approved candidate and advance Nupp main to that revision.
   - [ ] `rewrite-nupp-runtime` Deliver the remaining [native runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md) work

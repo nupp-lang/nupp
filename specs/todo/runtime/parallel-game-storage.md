@@ -227,10 +227,12 @@ runtime, and the Tecs phase runs on that execution.
   - [ ] `partition-checked-borrows` Specify and check partition borrowing
     - [ ] `partition-operation-surface` Specify the synchronous partition operation and structured batch surface using current ownership syntax
       - Specify the synchronous partition operation and structured batch surface using current ownership syntax. Include valid and intentionally invalid examples.
+      - Door: one-way: adds the public partition operation and structured batch scope names and signatures; Tecs and other game code call them.
       - The examples compile or fail with the diagnostics the design's region, eligibility and cancellation rules call for.
     - [ ] `partition-dynamic-borrows` Implement trusted dynamic partitions and submission/join borrow retention.
       - Implement trusted dynamic partitions and submission/join borrow retention.
-    - [ ] `partition-positive-and-negative` Cover disjoint and overlapping accesses (**PARALLEL**)
+      - `nupp check` accepts sibling regions from the audited partition constructor, including empty and nonzero-offset partitions, refuses a partition whose byte size overflows, and keeps the owner loaned from submission until join.
+    - [ ] `partition-positive-and-negative` Cover disjoint and overlapping accesses
       - [ ] `partition-overlap-refusal` Refuse overlapping access and premature owner mutation
         - Reject overlapping writers, read/write overlap, owner reset/drop/resize, escaped handles, temporary-root escape, hidden captured aliases, and unsafe conversions that attempt to bypass an ordinary checked submission.
         - The checker rejects the Tecs-shaped race and lifetime counterexamples before execution.
@@ -240,18 +242,36 @@ runtime, and the Tecs phase runs on that execution.
   - [ ] `partition-runtime-foundations` Prepare the shared scheduler and descriptor checks
     - [ ] `partition-worker-lane-jobs` Run VM-free jobs on the core's worker lane thread pool
       - A job runs as a native entry on a worker lane thread and counts against the same `NUPP_WORKER_THREADS` budget as instance workers. No second pool is added.
-    - [ ] `partition-descriptor-validation` Add descriptor validation, root/code retention, memory visibility, bounded
-      - Add descriptor validation, root/code retention, memory visibility, bounded scratch, queue backpressure, nested-work policy, and joined shutdown.
-- [ ] `partition-execution` Implement synchronous partition execution first, then structured batches.
-  - Implement synchronous partition execution first, then structured batches.
-  - Jobs update the original storage concurrently with no payload copy and no worker VM entry.
+    - [ ] `partition-descriptor-validation` Validate job descriptors and retain what jobs use
+      - [ ] `partition-descriptor-checks` Validate job descriptors and join-time memory visibility
+        - Add descriptor validation and memory visibility.
+        - `tests/integration/runtime/partitiondescriptortest.nupp` refuses a descriptor with a bad version, layout fingerprint, region extent or entry before any job starts, and reads every job's writes from the owner after join.
+      - [ ] `partition-root-code-retention` Retain roots and native code until join
+        - Add root/code retention.
+        - `tests/integration/runtime/partitionretentiontest.nupp` shows each retained root and code artifact released exactly once on success, submission refusal, queue failure, cancellation and shutdown.
+      - [ ] `partition-backpressure-scratch` Bound job scratch and queue depth
+        - Add bounded scratch and queue backpressure.
+        - `tests/integration/runtime/partitionqueuetest.nupp` fills the job queue and shows submission waits or refuses at the stated bound, and shows no scratch allocation after warmup.
+      - [ ] `partition-nested-shutdown` Run nested work and shut down with joined jobs
+        - Add the nested-work policy and joined shutdown.
+        - `tests/integration/runtime/partitionshutdowntest.nupp` submits nested work with every lane busy and finishes without deadlock, and shuts the runtime down with jobs outstanding and returns only after every job has joined.
+- [ ] `partition-execution` Implement synchronous partition execution, then structured batches
+  - [ ] `partition-sync-execution` Implement the synchronous partition operation
+    - Implement synchronous partition execution.
+    - Jobs update the original storage concurrently with no payload copy and no worker VM entry.
+    - It adds no public name or signature beyond what `partition-operation-surface` settled.
+  - [ ] `partition-batch-execution` Implement the structured batch scope
+    - Implement structured batches.
+    - `tests/integration/runtime/partitionbatchtest.nupp` shows the batch scope joins every submitted job before it releases their loans on scope exit, early return, cancellation and error, and no handle or descriptor escapes the scope.
+    - It adds no public name or signature beyond what `partition-operation-surface` settled.
 - [ ] `partition-delivery-checks` Check failure, adopt in Tecs, measure and document (**PARALLEL**)
   - [ ] `partition-cancellation` Test cancellation and partially submitted jobs
     - Test cancellation before start and during work, partial submission failure, nested jobs, runtime shutdown, and result ordering under adversarial scheduling.
     - Every cleanup path ends with zero outstanding storage loans.
   - [ ] `partition-tecs-adoption` Port one Tecs phase and verify its ordering
-    - [ ] `partition-tecs-phase` Adapt one transform/culling or component-update phase to typed borrowed
+    - [ ] `partition-tecs-phase` Adapt one Tecs-shaped phase to typed borrowed columns
       - Adapt one transform/culling or component-update phase to typed borrowed columns without changing entity identity, query meaning, or storage layout.
+      - `tests/integration/runtime/partitiontecsphasetest.nupp` stands for the Tecs phase, modeled on `bench/events/reference/tecs/`, and its partitioned run matches its serial run on the same world.
     - [ ] `partition-tecs-verification` Check storage lifetime and deterministic merge (**PARALLEL**)
       - [ ] `partition-structural-mutation` Exercise structural mutation attempts while jobs run and publication after join
         - Exercise structural mutation attempts while jobs run and publication after join. Preserve the serial phase as a correctness oracle and small-work option.

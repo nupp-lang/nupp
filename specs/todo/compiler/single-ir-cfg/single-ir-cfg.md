@@ -46,14 +46,17 @@ image decoder and its recorded format guarantees.
     - [ ] `cfg-legacy-tooling-cutover` Migrate the remaining tooling consumers
       - Account for hot reload and relinking, VM project emission and packaging, the emission benchmark, and retained developer tools. Preserve supported behavior and move each qualifying benchmark or fixture to its supported successor.
       - Record the disposition of every remaining `lower.emit` reference and test the supported entry points before removing the emitter.
+      - The `## Caller migration and removal` section of `specs/todo/compiler/single-ir-cfg/opcode-retirement.md` lists each remaining `lower.emit` reference and its disposition.
     - [ ] `cfg-retire-legacy-lowering` Remove the legacy emitter and unused opcode handlers
+      - Door: one-way: removing legacy-only opcode handlers and admission entries makes the runtime reject images that use those instructions.
       - Use the [opcode retirement design](opcode-retirement.md) to remove unused definitions, handler cases, admission entries, and graph signatures across their consumers. Regenerate derived tables from their source.
       - Keep supported archived image decoding and dedicated rejection coverage. Exercise retained fixtures, prove cold self-build and core fixpoint, and verify that the shipped opcode IDs stay fixed.
   - [ ] `cfg-regions-and-consumers` Reconcile structured regions and consumers
     - [ ] `cfg-structured-regions` Finish structured regions shared by graph consumers
       - Verify short-circuit joins, terminal arms and loop entry, test and continue identities for graph image and GPU consumers.
     - [ ] `cfg-consumer-contracts` Reconcile remaining graph consumer contracts
-      - Identify differences in GPU, resume/recovery, hot reload and retained cache consumers. Preserve logical identities, roots and versioned image constraints.
+      - Identify differences in GPU, resume/recovery and retained cache consumers. Preserve logical identities, roots and versioned image constraints. Hot reload consumers belong to `cfg-legacy-tooling-cutover`.
+      - `docs/evidence/graph-consumer-contracts/` lists each GPU, resume/recovery and retained cache consumer difference and its resolution, and a test per consumer covers each resolved difference.
   - [ ] `cfg-retained-admission` Extend retained graph contracts and raw admission
     - [ ] `cfg-closure-transport` Extend closure transport coverage under collection
       - Exercise captures, ownership moves and roots across collection, failure and suspension using executable guests.

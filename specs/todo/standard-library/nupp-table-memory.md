@@ -225,14 +225,21 @@ claimed performance improvements have recorded evidence.
 
 - [ ] `table-capacity-inventory` Inventory table capacities across the supported runtimes
   - T0: Refresh the source inventory and settle backend capacity-unit mappings, existing API ownership, receiver admission, and main/rewrite task assignment.
-- [ ] `table-operation-implementations` Implement independent table operations (**PARALLEL**)
+  - This spec's `## Design` records the capacity units for each backend, the owner of each operation, the receiver admission rule and whether main or the rewrite implements each operation.
+- [ ] `table-operation-implementations` Implement independent table operations
   - [ ] `table-fill` T1: Add fill declarations, shared implementation, documentation, and focused behavior checks
+    - Door: one-way: adds `table.fill(t, value, first?, last?)`, a standard library function user code calls.
     - T1: Add fill declarations, shared implementation, documentation, and focused behavior checks. Cover default and explicit ranges, nil clearing, empty ranges, invalid bounds, sparse keys, shared reference values, and raw-entry behavior.
   - [ ] `table-reserve-capacity` T2: Implement reserve/capacity in supporting runtimes
+    - Door: one-way: adds `table.reserve(t, nseq?, nrec?)` and `table.capacity(t)`, standard library functions user code calls.
     - T2: Implement reserve/capacity in supporting runtimes. Cover independent region requests, rounded growth, already-satisfied requests, clear/refill cycles, overflow/refusal, unchanged entries, and allocation-failure ownership.
   - [ ] `table-move-clone` T3: Optimize move/clone only where measurements show useful improvements
     - T3: Optimize move/clone only where measurements show useful improvements. Cover both overlap directions, self-copy, distinct destinations, holes, metatables, weak entries, and collection stress where supported.
-- [ ] `table-workload-measurements` T4: Measure equivalent workloads before and after: repeated fill, range
+    - `bench/table-memory/README.md` records a before and after measurement of `table.move` and `table.clone` for each listed case, and each kept move or clone change shows a measured improvement there.
+    - Every listed move and clone case has a behavior test that passes.
+- [ ] `table-workload-measurements` T4: Measure table workloads before and after the new operations
   - T4: Measure equivalent workloads before and after: repeated fill, range clearing, clear/refill, growing versus reserved construction, overlapping move, copying into a reusable destination, and dense/hash/mixed clones.
+  - `bench/table-memory/README.md` records elapsed time, allocations and copied bytes for each listed workload, before and after, with LuaJIT and rewrite results separate.
 - [ ] `table-integration` Integrate the table operations with docs and tests
-  - Validate each supported runtime and document the arithmetic, capacity units and unsupported targets.
+  - The table tests pass on each supported runtime.
+  - `docs/learn/runtime/data/standard-library.md` documents `table.fill`, `table.reserve` and `table.capacity`, their range arithmetic, the capacity units and the unsupported targets.

@@ -319,26 +319,38 @@ needs doctest coverage.
   - [ ] `scalar-refinement-delivery` Extend checked scalar refinement
     - [ ] `ct-scalar-foundations` Finish the predicate surface and admission positions (**PARALLEL**)
       - [ ] `ct-predicate-handle` Add the predicate handle and its combinators
+        - Door: one-way: the exported `types` combinators and the `predicate` type-function domain are the core surface that generated, generic and library code builds constraints with, and the only form that composes under a const parameter.
         - `types.gte`, `gt`, `lte`, `lt`, `eq`, `len`, `allOf`, `anyOf`, `negate` and `refine` build predicates, and comptime builders such as `Between` accept deferred const arguments.
         - Combinator and sugar spellings of one constraint produce one normalized node and one fingerprint, including in generated and imported aliases.
         - Tests cover inclusive endpoints, contradictory declarations, unsupported bases, empty strings, embedded NULs, multibyte UTF-8, and `int32` admitted by a range without `wrap`.
       - [ ] `ct-constrained-stores` Admit constrained stores, decoders and untrusted reads
+        - Door: one-way: typed stores, decodes and untrusted reads that lack proof or admission become errors, so programs that compile today stop compiling.
         - Typed stores into constrained record fields and collection elements require proof or admission, and escaping containers invalidate stored evidence.
         - A JSON or Serde decode into a constrained field validates, attributed to the field declaration, and no other construct inserts a check.
-        - Higher-order calls and cross-module functions keep evidence or require admission; positions whose guarantee cannot be kept are refused.
-      - [ ] `ct-admission-tooling` Add the admission quick fix and artifact report
-        - Every admission position's refusal offers a quick fix wrapping the expression in `types.admit`, and the fixed source compiles.
-        - Artifact inspection lists each written admission as kept or discharged.
+        - Higher-order calls and cross-module functions keep evidence or require admission.
+        - Native struct layouts, C arrays, spans, pointers and raw FFI signatures refuse a constrained alias, and an unproved `as` to a constrained type is refused with help naming `types.admit`.
+    - [ ] `ct-admission-tooling` Add the admission quick fix and artifact report
+      - Every admission position's refusal offers a quick fix wrapping the expression in `types.admit`, and the fixed source compiles.
+      - Artifact inspection lists each written admission as kept or discharged.
     - [ ] `ct-shared-obligations` Share refinement obligations across backends
-      - AOT and other supported backends emit admissions from the shared obligation representation, and artifact tests show nothing emitted for proved operations and one guard per kept admission.
-      - `types.admit` in a GPU kernel body and in a `@simd` loop each give a construct-named build error; an unproved admission fails a `noraise do` region; a range or length admission compiles in `noalloc do`.
-      - Interval and length proofs discharge admissions, with tests for NaN, infinities, nonintegral input, signed zero, division and modulo by zero, and wrapping.
-      - Checking outcomes match at every optimization level.
+      - [ ] `ct-obligation-emission` Emit admissions from one shared obligation representation
+        - AOT and other supported backends emit admissions from the shared obligation representation, and artifact tests show nothing emitted for proved operations and one guard per kept admission.
+      - [ ] `ct-region-admissions` Apply region and target rules to admissions
+        - `types.admit` in a GPU kernel body and in a `@simd` loop each give a construct-named build error; an unproved admission fails a `noraise do` region; a range or length admission compiles in `noalloc do`.
+      - [ ] `ct-interval-prover` Discharge admissions with interval and length proofs
+        - Interval and length proofs discharge admissions, with tests for NaN, infinities, nonintegral input, signed zero, division and modulo by zero, and wrapping.
+        - Checking outcomes match at every optimization level.
     - [ ] `scalar-refinement-frontends` Add scalar syntax and const-domain support (**PARALLEL**)
       - [ ] `ct-alias-refinement-syntax` Parse the alias refinement clause and lambda arguments
+        - Door: one-way: the alias `satisfies` clause and expression arguments in type-position calls are new grammar; the clause is the readable form for a person writing one alias by hand, which the combinators kept for generated code and const parameters do not give.
         - `local type T = integer satisfies |self| -> ...` and `types.refine(integer, |i| -> ...)` produce the same normalized node and fingerprint as the equivalent combinators.
       - [ ] `ct-const-domains` Support constrained const domains and cross-tier validation
+        - Door: one-way: const parameters accept constrained alias domains such as `<const N: ShiftCount>`, which library signatures will rely on.
         - `<const N: ShiftCount>` accepts a proved constant and refuses an unknown or runtime-validated one.
         - Admission behavior matches across the native core, compiled tiers and browser lanes, and language and reference docs show constrained aliases with doctests.
   - [ ] `ct-peg-refinement` Specify whole-value PEG refinement
-    - A grammar-constrained string type matches the whole value, refuses captures and callbacks, reports invalid grammars at compile time, materializes its recognizer once, and checks known strings within a reported budget.
+    - [ ] `ct-peg-design` Pin down how a grammar-constrained type is written
+      - The "PEG constraints" section of this spec gives the grammar-constrained string type's spelling and one example alias with a value it admits and one it refuses.
+    - [ ] `ct-peg-recognizer` Build the grammar-constrained string type
+      - Door: one-way: the grammar-constrained string type is a new type construct, spelled as `ct-peg-design` records, that user and library aliases will rely on.
+      - A grammar-constrained string type matches the whole value, refuses captures and callbacks, reports invalid grammars at compile time, materializes its recognizer once, and checks known strings within a reported budget.

@@ -341,13 +341,23 @@ query/work counters, aggregate memory, and the threshold verdict together.
 - [ ] `compiler-build-followups` Improve current builds and test shared state (**PARALLEL**)
   - [ ] `frontend-build-speed` Reduce checking and lowering work
     - Use the cold check and lowering profile to target the longest dependency chain and repeated work. Reuse the existing checker, module pieces and linker. Compare clean and incremental workloads and preserve diagnostics, emitted semantics and bootstrap compatibility.
+    - `bench/compiler-reuse/frontend.md` records cold check plus lowering time on the self-build, clean and incremental, before and after the change. The after times are lower than `compiler-build-baseline`'s numbers, and `nupp fixpoint` stays byte-identical.
   - [ ] `cold-rebuild` Reduce cold generated-C self-build time
     - Use the phase profile to reduce repeated setup, C compilation or linking work. Measure against the same empty-cache workload and report progress toward 120 seconds.
     - Verify the resulting compiler and byte-identical fixpoint from the pinned seed.
   - [ ] `shared-compiler-pilots` Test whether retaining and sharing state pays off
     - [ ] `shared-compiler-baseline` Run the compiler retention pilot
       - Isolate any known baseline defects and use the same compiler algorithms in both routes. Measure direct calls against retained state and record whether the upper bound warrants testing transport.
+      - `bench/compiler-reuse/shared-state.md` records the direct-call and retained-state measurements and whether the upper bound warrants testing transport.
     - [ ] `shared-compiler-sharing-pilot` Run the sharing pilot and publish the go/stop verdict
-      - If the retention result warrants it, measure disposable transport with concurrent clients. Verify diagnostics, artifacts and invalidation against clean builds. Record a stop verdict when the retention result falls short.
+      - [ ] `sharing-transport` Serve the retained compiler to concurrent clients
+        - If the retention result warrants it, measure disposable transport with concurrent clients.
+        - A test runs CLI, LSP and MCP clients at once against the disposable local server, with connection, framing, dispatch, serialization and cancellation, and each gets the same replies as a one-shot run.
+      - [ ] `sharing-correctness` Pass the correctness gate on shared state
+        - Verify diagnostics, artifacts and invalidation against clean builds.
+        - Tests cover each case the design's correctness gate lists, from body and interface edits through client and server restart, and each shared-state result matches a fresh one-shot run.
+      - [ ] `sharing-verdict` Measure the sharing pilot and record the go/stop verdict
+        - Record a stop verdict when the retention result falls short.
+        - `bench/compiler-reuse/shared-state.md` records at least ten alternating session pairs over the design's workloads on Nupp's compiler project and a Tecs application, and the go or stop verdict against the design's thresholds.
     - [ ] `shared-compiler-production` Decide whether to proceed with a production daemon (**MANUAL**)
       - Use the performance and correctness gates in the design. Scope production work and reload adoption only after a passing sharing pilot.

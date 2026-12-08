@@ -217,17 +217,21 @@ baselines; projections stay separate from results.
 
 ## Tasks
 
-Progress reporting and shared queues run side by side. The queue track and
-the docs make a chain of seven, because each needs the one before: the
-tolerances come from the measurements, the shared queue is judged against
-them, the custom policies run through its extension boundary, and the docs
-describe the finished queue.
+Progress reporting ships first. The queue track runs after it, because both
+change `src/nupp/tasks.nupp` and the worker lanes in
+`src/nupp/runtime/provider/coreworkers.nupp`. The queue track and the docs
+make a chain, because each needs the one before: the tolerances come from
+the measurements, the shared queue is judged against them, the custom
+policies run through its extension boundary, and the docs describe the
+finished queue.
 
-- [ ] `task-queue-delivery` Advance progress reporting and queue scheduling (**PARALLEL**)
+- [ ] `task-queue-delivery` Advance progress reporting and queue scheduling
   - [ ] `task-progress-delivery` Expose progress and test separate-state transport
     - [ ] `task-progress-inspection` Expose inspectable task and scope state
+      - Door: one-way: adds public task and scope snapshot fields that applications showing progress read.
       - Task and scope snapshots report the fields in "Task inspection and progress" from existing names, wait descriptions and lifecycle events, and a completed task's final snapshot is kept only through its existing handle.
     - [ ] `task-progress-report-fields` Add report fields and checkpoint convenience without changing completion, failure, cancellation, or suspension semantics
+      - Door: one-way: adds `coroutine.report` and report fields on `coroutine.checkpoint`, which libraries that report progress call.
       - `coroutine.checkpoint` accepts report fields and `coroutine.report` updates the latest report. Existing completion, failure, cancellation and suspension tests pass unchanged, and reporting adds no suspension point inside `@nosuspend`.
     - [ ] `task-progress-checks` Verify local progress and provider transport (**PARALLEL**)
       - [ ] `task-progress-edge-cases` Exercise progress reporting edge cases
@@ -236,6 +240,7 @@ describe the finished queue.
         - A benchmark reports disabled inspection, plain checkpoints, frequent reports and snapshot reads on the native core, with a profile of any hot path that regresses.
       - [ ] `task-progress-transport` Implement and verify coalesced worker transport
         - [ ] `task-progress-coalesced-transport` Implement bounded, coalesced transport in native and browser providers.
+          - Door: one-way: adds the public observation-cadence option, which applications that poll progress set to trade freshness for transport volume.
           - Native and browser providers carry the latest report with bounded memory, a configurable cadence and sequence numbers that stop stale reports from overwriting later state.
         - [ ] `task-progress-transport-checks` Test worker report transport (**PARALLEL**)
           - [ ] `task-progress-transport-ordering` Test progress transport ordering and races
@@ -247,14 +252,23 @@ describe the finished queue.
       - [ ] `task-queue-baseline` Build measurements and set performance tolerances
         - [ ] `task-queue-workloads` Measure representative task queue workloads
           - A benchmark runs short jobs competing with long CPU jobs, uneven tenant backlogs, many request scopes, and cancellation while queued and running.
+          - The benchmark reports dispatch wakeups and lane idle gaps under the existing lane assignment when the parent polls, parks and computes without polling.
         - [ ] `task-queue-metrics` Record throughput, queue-delay percentiles, runnable-task delay, worker utilization, cancellation latency, retained memory and transport volume
           - The benchmark reports throughput, queue-delay percentiles, runnable-task delay, worker utilization, cancellation latency, retained memory and transport volume for each workload.
         - [ ] `task-queue-tolerances` Set acceptable performance regressions from measured baselines before implementing scheduler changes
           - The Design section's Delivery part states the allowed regression for each reported metric, derived from the measured baseline.
+          - The Worker dispatch part of the Shared queues section states where worker dispatch lives and its bounded prefetch window, citing the dispatch wakeup and lane idle gap measurements.
       - [ ] `task-queue-contract` Write the queue contract into the Design section
         - The Shared queues section states queue accounting, lifetime rules, nesting and slot lending, overflow behavior, policy failures and native/browser effect differences, with the `coroutine.queue` parameters.
     - [ ] `fair-queue-fifo` Add shared FIFO and scheduling-key fairness with bounded admission.
-      - `coroutine.queue` provides FIFO with fairness between scheduling keys and bounded admission: with 100 pending jobs for one key and one for another, the second key's job starts before the first key's backlog drains.
+      - [ ] `fair-queue-fifo-keys` Add the shared queue with FIFO and scheduling-key fairness
+        - Door: one-way: adds `coroutine.queue` and the `queue` and `key` arguments of `coroutine.scope`, which the server example in "Shared queues" uses.
+        - `coroutine.queue` provides FIFO with fairness between scheduling keys and bounded admission: with 100 pending jobs for one key and one for another, the second key's job starts before the first key's backlog drains.
+      - [ ] `fair-queue-bounded-admission` Bound queued jobs and bytes with waiting and rejecting admission
+        - Door: one-way: adds the waiting and rejecting admission modes and the rejection result that servers turn into a response.
+        - Waiting and rejecting admission bound queued jobs and bytes across scopes, waiting is cancellable and deadline-aware, and cancellation releases each reservation once.
+      - [ ] `fair-queue-dispatch` Keep pending jobs under dispatcher control
+        - Pending jobs stay under dispatcher control until a lane is ready, with the prefetch window the Shared queues section states.
     - [ ] `fair-queue-followups` Check the shared queue and add policies (**PARALLEL**)
       - [ ] `fair-queue-fifo-checks` Verify independent FIFO and admission properties (**PARALLEL**)
         - [ ] `fair-queue-order` Verify scheduling order and measure fairness
@@ -267,6 +281,7 @@ describe the finished queue.
           - The benchmark compares lane utilization with the existing scheduler when the parent polls frequently, parks, and computes without polling.
       - [ ] `fair-queue-policies` Add standard and custom policies
         - [ ] `fair-queue-aging-deadlines` Implement priority aging and deadline ordering through the extension boundary
+          - Door: one-way: publishes the policy extension boundary (enqueue, select, remove) and the standard policy names. It is public, not internal, because the server example's custom policy runs through it, and the standard policies here exercise it first, as "Standard and custom policies" says.
           - Priority aging and deadline ordering run through the policy extension boundary, and a server example uses a custom policy.
         - [ ] `fair-queue-policy-errors` Test invalid tokens, duplicate selection, throwing hooks and cancellation during policy operations
           - Tests cover invalid tokens, duplicate selection, throwing hooks, cancellation during policy operations and bounded starvation of the built-in policies.
