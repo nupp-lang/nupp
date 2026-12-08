@@ -1,0 +1,4 @@
+local bytes = require("bytes")
+
+local gzip = bytes.compress("gzip")
+print(gzip:decompress(gzip:compress("hello")))
