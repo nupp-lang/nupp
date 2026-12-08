@@ -279,9 +279,10 @@ on `PATH` or uses the executable named by `CBMC`. See
 - Land finished work through a pull request into `core-dev`. A ruleset holds
   `core-dev` to a merge queue, so a direct push to it is refused. Push your
   branch by name, open its PR, and queue it at once with
-  `gh pr merge N --repo nupp-lang/nupp --auto`; no review is needed. The queue
-  runs CI on the PR merged with everything ahead of it and merges it when
-  `required-ci` passes. A red `core-dev` is fixed forward, by whoever is
+  `gh pr merge N --repo nupp-lang/nupp --auto`. No person reviews it, but a
+  review session posts its `review` status (see "Work-loop sessions"). The
+  queue runs CI on the PR merged with everything ahead of it and merges it
+  when `required-ci` and `review` pass. A red `core-dev` is fixed forward, by whoever is
   holding the thread. The run you did here still comes first, which is why
   "run the suites that cover what changed" above is the part worth being
   strict about -- a queued run that fails drops the PR and delays the ones
