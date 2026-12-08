@@ -17,10 +17,11 @@ do, so an exit has no register to write back: the window is already the
 interpreter's. Calls stay relocations until `place` puts the code at an
 address. Stitching is linear in the instructions stitched.
 
-D11 makes run-time stitching typed runtime code. Until the bridge publishes
-code (D12), this runs in the compiler process and its output runs through
-the bridge's bundle loader; it is written as flat word arrays so it ports
-without a change of algorithm.
+D11 makes run-time stitching typed runtime code. The bridge publishes code
+(D12, nupp.runtime.core.compiledcode), but until the runtime tiers up by
+itself this runs in the compiler process, and a running program installs
+its output; it is written as flat word arrays so it ports without a change
+of algorithm.
 ]]
 module nupp.compiler.pe.stitch
 

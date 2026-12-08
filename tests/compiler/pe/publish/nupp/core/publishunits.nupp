@@ -1,0 +1,132 @@
+module nupp.core.publishunits
+
+-- A running program that installs stitched code, runs it and frees it, with
+-- the code's owner traced by the collector (nupp.runtime.core.compiledcode).
+-- pepublishtest.lua builds it as a runtime unit and lends it its input:
+--
+--   0          the bytes of stitched code to install
+--   1          the scratch bytes the code runs in
+--   2-14       the code's input words
+--   15-31      the words the interpreter left for the same program
+--   32 on      the code, padded to whole words
+--
+-- It answers how many of the code's output words differ from the
+-- interpreter's, plus OWNER for each time the owner was not live while the
+-- code was, or still live once it was freed, plus FREED for a free that did
+-- not behave as one; or REFUSED when the bridge would not publish the code.
+const native = require("nupp.runtime.vm.intrinsics")
+const os = require("nupp.runtime.vm.os")
+const arena = require("nupp.runtime.vm.arena")
+const heap = require("nupp.runtime.vm.heap")
+const collector = require("nupp.runtime.vm.collector")
+const values = require("nupp.runtime.vm.values")
+const compiled = require("nupp.runtime.core.compiledcode")
+
+const PROGRAM_WORDS: uint64 = 13ULL
+const EXPECTED_WORDS: uint64 = 17ULL
+const OUTPUT_WORDS: uint64 = 19ULL
+const HEAD_WORDS: uint64 = 32ULL
+-- The packet words the code reads: its scratch and its input.
+const PACKET_WORDS: uint64 = 16ULL
+const PACKET_SCRATCH: int64 = 40
+const PACKET_INPUT: int64 = 72
+-- A foreign call's block (os.foreignCall): the function, then x0 and x1,
+-- among 34 words.
+const BLOCK_WORDS: uint64 = 40ULL
+const BLOCK_FUNCTION: int64 = 0
+const BLOCK_X0: int64 = 8
+const BLOCK_X1: int64 = 16
+
+const OWNER: uint64 = 1000ULL
+const FREED: uint64 = 100000ULL
+const REFUSED: uint64 = 1000000ULL
+
+-- A closure-kind object with one nil slot.
+local function node(h: heap.Heap*): uint64
+    @unsafe do
+        local o = collector.allocate(h, heap.KIND_CLOSURE, 8ULL)
+        o.auxLen = 1ULL
+        native.store64(native.pointer(o.auxPtr), 0, values.NIL)
+        collector.initialized(h, o)
+
+        return heap.objectValue(o)
+    end
+end
+
+local function zeroed(borrows a: arena.Arena*, words: uint64): uint64
+    local base: uint64 = 0ULL
+    @unsafe do
+        local raw = arena.alloc(a, words * 8ULL, 16ULL)
+        if raw == nil then
+            error("publish units: no room")
+        end
+        base = native.address(raw)
+    end
+    local i: uint64 = 0ULL
+    while i < words do
+        native.store64(native.pointer(base), native.index(i * 8ULL), 0ULL)
+        i = i + 1ULL
+    end
+
+    return base
+end
+
+local function word(base: voidptr, index: uint64): uint64
+    return native.load64(base, native.index(index * 8ULL))
+end
+
+-- Installs the code in `input`, checks its owner is traced, runs it once,
+-- compares what it left with the interpreter's, and frees it.
+export function run(input: voidptr): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            h.automatic = false
+            local table = compiled.open(h, a, 2ULL)
+            if table == 0ULL then
+                error("publish units: no code table")
+            end
+            local bytes = word(input, 0ULL)
+            local image = native.offset(input, native.index(HEAD_WORDS * 8ULL))
+            local number = compiled.install(table, node(h), image, bytes)
+            if number == 0ULL then
+                answer = REFUSED
+            else
+                -- Only the code's record holds the owner.
+                collector.fullCycle(h)
+                answer = answer + OWNER * native.asWord(h.liveCount ~= 1ULL)
+                local scratchBytes = word(input, 1ULL)
+                local scratch = os.mapPages(scratchBytes)
+                if scratch == nil then
+                    error("publish units: scratch refused")
+                end
+                local packet = native.pointer(zeroed(a, PACKET_WORDS))
+                local output = native.pointer(zeroed(a, OUTPUT_WORDS))
+                local block = native.pointer(zeroed(a, BLOCK_WORDS))
+                native.store64(packet, PACKET_SCRATCH, native.address(scratch))
+                native.store64(packet, PACKET_INPUT, native.address(input) + 16ULL)
+                native.store64(block, BLOCK_FUNCTION, compiled.entry(table, number))
+                native.store64(block, BLOCK_X0, native.address(packet))
+                native.store64(block, BLOCK_X1, native.address(output))
+                local _ = os.foreignCall(block)
+                os.unmapPages(scratch, scratchBytes)
+                local i: uint64 = 0ULL
+                while i < EXPECTED_WORDS do
+                    answer = answer + native.asWord(word(output, i) ~= word(input, 2ULL + PROGRAM_WORDS + i))
+                    i = i + 1ULL
+                end
+                answer = answer + FREED * native.asWord(compiled.free(table, number) ~= 1ULL)
+                answer = answer + FREED * native.asWord(compiled.entry(table, number) ~= 0ULL)
+                answer = answer + FREED * native.asWord(compiled.free(table, number) ~= 0ULL)
+                collector.fullCycle(h)
+                answer = answer + OWNER * native.asWord(h.liveCount ~= 0ULL)
+            end
+            compiled.close(h, table)
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
