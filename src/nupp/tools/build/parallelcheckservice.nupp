@@ -349,12 +349,15 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
     end
     if context.coreInterface == nil then
         local checkinputs = require("nupp.compiler.project.checkinputs")
+        local piecestore = require("nupp.core.piecestore")
 
+        -- Keeps the image for a later build's workers to import, and says
+        -- whether it reads as the one the record kept.
         local function compareImage(_: string, image: any): nil
             local pending = context.compareInterface
             if pending ~= nil then
-                local piecestore = require("nupp.core.piecestore")
-                local old = piecestore.recallInterface(pending.key)
+                pending.key = piecestore.keepInterface(image)
+                local old = pending.previous and piecestore.recallInterface(pending.previous)
                 local interfacetext = require("nupp.compiler.project.interfacetext")
                 pending.same = old ~= nil
                     and interfacetext.text(old, pending.path, true) == interfacetext.text(image, pending.path, true)
@@ -364,11 +367,8 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
         local _, interface = checkinputs.readers(inc, nil, nil, compareImage)
         context.coreInterface = interface
     end
-    local comparison = previous ~= nil
-        and previous.source ~= source.hash
-        and previous.interfaceKey ~= nil
-        and {key = previous.interfaceKey, path = module.path, same = false}
-        or nil
+    local edited = previous ~= nil and previous.source ~= source.hash
+    local comparison = {previous = edited and previous.interfaceKey or nil, path = module.path, same = false}
     context.compareInterface = comparison
     local interface = context.coreInterface(name)
     context.compareInterface = nil
@@ -377,15 +377,40 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
         return nil, "source"
     end
     assert(previous, "retained source record required")
-    local problem = keptcatalog.replacementProblem(inc, previous, record, source.facts or {})
+    local problem = keptcatalog.replacementProblem(previous, record)
     if problem ~= nil then
         return nil, problem
     end
     record.dynamicRequires = previous.dynamicRequires
     record.witnesses = previous.witnesses
-    record.cacheCompatible = record.source == previous.source or comparison ~= nil and comparison.same
+    record.interfaceKey = comparison.key
+    -- Changed facts or a changed interface ask for the readers to be
+    -- checked again; the coordinator decides (`keptcatalog.readersOf`).
+    record.factsChanged = not keptcatalog.factsHold(inc, source.facts or {})
+    record.cacheCompatible = not record.factsChanged
+        and (not edited and interface == previous.interface or comparison.same)
 
     return record, nil
+end
+
+-- What a retained build's record holds of a module the program does not
+-- carry, checked again here: what its check read and observed, its interface
+-- digest and the key its image is kept under, and whether the retained
+-- images that read it may still be imported.
+local function outsideFacts(context: any, source: any, name: string, path: string): any
+    local keptcatalog = require("nupp.core.keptcatalog")
+    local inc = context.session.inc
+    if context.outsideFacts == nil then
+        context.outsideFacts = require("nupp.core.piecestore").checkedFacts(inc)
+    end
+    local facts = context.outsideFacts(name, path)
+    facts.source = source.hash
+    facts.factsChanged = not keptcatalog.factsHold(inc, source.facts or {})
+    facts.compatible = not facts.factsChanged
+        and source.previous ~= nil
+        and facts.interface == source.previous.interface
+
+    return facts
 end
 
 --- Checks a dependency-ready component in this worker's session.
@@ -490,6 +515,7 @@ local function checkBatch(request: any): any
     local records: {[string]: any} = {}
     local coreSources: {[string]: any} = {}
     local coreRecords: {[string]: any} = {}
+    local coreOutside: {[string]: any} = {}
     local codes: {[string]: string} = {}
     local diagnostics: {any} = {}
     local unchecked: {string} = {}
@@ -517,7 +543,9 @@ local function checkBatch(request: any): any
             for _, diagnostic in ipairs(result.diags or {}) do
                 diagnostics[#diagnostics + 1] = diagnostic
             end
-            if context.coreProgram ~= nil then
+            if context.coreProgram ~= nil and source.outside then
+                coreOutside[name] = outsideFacts(context, source, name, path)
+            elseif context.coreProgram ~= nil then
                 local module = catalogModule(name, path, result)
                 local record, why = coreRecord(context, source, module)
                 if record == nil then
@@ -642,8 +670,11 @@ local function checkBatch(request: any): any
             for name, record in pairs(coreRecords) do
                 compatible[name] = record.cacheCompatible == true
             end
+            for name, facts in pairs(coreOutside) do
+                compatible[name] = facts.compatible
+            end
             coreCompatibility = compatible
-        else
+        elseif next(coreSources) ~= nil then
             phase("lower")
             pieces = lowerCoreGroup(context, coreSources, coreRecords, request.coreDependencies)
         end
@@ -660,6 +691,7 @@ local function checkBatch(request: any): any
         ok = true,
         modules = records,
         coreRecords = not request.deferCoreLower and coreRecords or nil,
+        coreOutside = coreOutside,
         coreCompatibility = coreCompatibility,
         pieces = pieces,
         codes = codes,
@@ -691,7 +723,7 @@ local function lowerPendingCore(): any
     local pending = assert(context.pendingCore)
     context.pendingCore = nil
     local started = os.monotonic()
-    local pieces = lowerCoreGroup(context, pending.sources, pending.records, {})
+    local pieces = next(pending.sources) ~= nil and lowerCoreGroup(context, pending.sources, pending.records, {}) or {}
 
     return {ok = true, pieces = pieces, coreRecords = pending.records, lowerMs = os.monotonic() - started}
 end

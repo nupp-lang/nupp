@@ -221,6 +221,8 @@ function parallelcheck.run(input: any): (any?, string?)
     local discovering = coreProgram ~= nil and coreProgram.discovery == true
     local coldLowering = discovering and input.assembleCoreProgram ~= nil
     local keptcatalog: any = coreProgram and require("nupp.core.keptcatalog") or nil
+    -- Queued modules a retained build checks that the program does not carry.
+    local coreOutside: {[string]: boolean} = input.coreOutside or {}
 
     local function declined(reason: string): (any?, string?)
         report:parallelCounted(serialFacts(reason))
@@ -946,6 +948,7 @@ function parallelcheck.run(input: any): (any?, string?)
             if coreProgram ~= nil and not discovering then
                 assigned.previous = input.coreRecords[source.name]
                 assigned.facts = input.coreFacts[source.name]
+                assigned.outside = coreOutside[source.name] == true
                 keptcatalog.inputModules(assigned.previous, function(name: string): nil
                     if not considered[name] then
                         considered[name] = true
@@ -968,7 +971,9 @@ function parallelcheck.run(input: any): (any?, string?)
                     if dependency ~= component then
                         for _, path in ipairs(components[dependency]) do
                             local name = sources[path].name
-                            kinds[name] = assert(initializerKinds[name], "missing initializer for " .. name)
+                            if not coreOutside[name] then
+                                kinds[name] = assert(initializerKinds[name], "missing initializer for " .. name)
+                            end
                         end
                     end
                 end
@@ -1007,6 +1012,9 @@ function parallelcheck.run(input: any): (any?, string?)
     local coreBodies: {[string]: string} = {}
     local coreRecords: {[string]: any} = {}
     local coreOwners: {[string]: integer} = {}
+    -- What the workers found of the queued modules the program does not
+    -- carry (`input.coreOutside`), which are checked and never lowered.
+    local outsideFacts: {[string]: any} = {}
     local completedBundles: integer = 0
 
     local function admitAnswer(worker: integer, component: integer, answer: any): nil
@@ -1048,29 +1056,33 @@ function parallelcheck.run(input: any): (any?, string?)
         return piece
     end
 
+    -- Admits the piece and record of each module of `request` the program
+    -- carries. A module it does not carry answered its facts instead.
     local function acceptCorePieces(request: any, answer: any): nil
         local corepiece = require("nupp.compiler.vm.corepiece")
         for _, source in ipairs(request.sources) do
             local name = source.name
-            local piece = acceptCorePiece(name, source.path, answer.pieces and answer.pieces[name])
-            local record = assert(
-                answer.coreRecords and answer.coreRecords[name],
-                "the worker did not return its module record"
-            )
-            local compatible = record.cacheCompatible == true
-            assert(
-                not deferCoreLower or compatibleInterfaces[name] == compatible,
-                "interface compatibility changed while lowering core module " .. name
-            )
-            compatibleInterfaces[name] = compatible
-            record.cacheCompatible = nil
-            coreRecords[name] = record
-            local result = corepiece.initializerResult(piece)
-            assert(
-                not coreProgram.savedInitializers or coreProgram.ready[name] == result,
-                "initializer result changed for core module " .. name
-            )
-            initializerKinds[name] = result
+            if not coreOutside[name] then
+                local piece = acceptCorePiece(name, source.path, answer.pieces and answer.pieces[name])
+                local record = assert(
+                    answer.coreRecords and answer.coreRecords[name],
+                    "the worker did not return its module record"
+                )
+                local compatible = record.cacheCompatible == true
+                assert(
+                    not deferCoreLower or compatibleInterfaces[name] == compatible,
+                    "interface compatibility changed while lowering core module " .. name
+                )
+                compatibleInterfaces[name] = compatible
+                record.cacheCompatible = nil
+                coreRecords[name] = record
+                local result = corepiece.initializerResult(piece)
+                assert(
+                    not coreProgram.savedInitializers or coreProgram.ready[name] == result,
+                    "initializer result changed for core module " .. name
+                )
+                initializerKinds[name] = result
+            end
         end
     end
 
@@ -1098,6 +1110,11 @@ function parallelcheck.run(input: any): (any?, string?)
         end
         for name, code in pairs(answer.codes or {}) do
             codes[name] = code
+        end
+        for name, facts in pairs(answer.coreOutside or {}) do
+            assert(coreOutside[name], "the worker checked a module it was not asked to: " .. name)
+            outsideFacts[name] = facts
+            compatibleInterfaces[name] = facts.compatible == true
         end
         if discovering then
             for _, source in ipairs(request.sources) do
@@ -1306,6 +1323,7 @@ function parallelcheck.run(input: any): (any?, string?)
         local component = componentForPath[path]
         if not discovering or component ~= nil and neededComponents[component] then
             local produced = discovering and coreRecords[source.name]
+                or coreOutside[source.name] and outsideFacts[source.name]
                 or (coreProgram ~= nil and corePieces[source.name] or checked[source.name])
             if produced == nil then
                 return abandon("parallel check did not return " .. path)
@@ -1381,6 +1399,7 @@ function parallelcheck.run(input: any): (any?, string?)
         corePieces = corePieces,
         coreBodies = coreBodies,
         coreRecords = coreRecords,
+        coreOutside = outsideFacts,
         coldProgram = coldProgram,
         workers = jobCount
     }, nil

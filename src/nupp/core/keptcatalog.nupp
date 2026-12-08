@@ -11,15 +11,21 @@ module nupp.core.keptcatalog
 -- program's checks read, transitively, that it does not carry.
 --
 -- The next build of the case by the same producer reuses it when its opening
--- requests are the same and no module it does not carry changed. A module is
--- dirty when its bytes, an external input or a project answer it observed
--- changed. The dirty modules and the program modules their checks read,
--- transitively, are checked; every other module is a stub. A dirty module
--- must make the requests it made before, the program must find the same
--- require cycles, and its interface and every callable fact another module
--- observed of it must be unchanged (`unchanged`). Anything else falls back to
--- checking the whole program, as does any record that is missing, stale or
--- not whole.
+-- requests are the same. A module is dirty when its bytes, an external input
+-- or a project answer it observed changed. The dirty modules and the program
+-- modules their checks read, transitively, are checked; every other module is
+-- a stub. A dirty module must make the requests it made before, the program
+-- must find the same require cycles, and its interface and every callable
+-- fact another module observed of it must be unchanged (`unchanged`). Anything
+-- else falls back to checking the whole program, as does any record that is
+-- missing, stale or not whole, and one in which a module the program does not
+-- carry changed.
+--
+-- The parallel workers ask less (`recheck`). A dirty module the program does
+-- not carry is checked again too, for its interface and callable facts. Where
+-- a checked module's interface or callable facts changed, the modules that
+-- read it, transitively, are checked again with it: their pieces' keys hold
+-- its interface.
 local piecestore = require("nupp.core.piecestore")
 local kernelcompiler = require("nupp.core.kernelcompiler")
 local programgraph = require("nupp.compiler.vm.programgraph")
@@ -31,7 +37,7 @@ local corepiece = require("nupp.compiler.vm.corepiece")
 local checkinputs = require("nupp.compiler.project.checkinputs")
 
 -- Bumped when a record's shape or meaning changes.
-const FORMAT = "guest-catalog/9"
+const FORMAT = "guest-catalog/10"
 -- The project answers that are another module's callable facts: they hold
 -- while that module is clean, and are read again once it is checked.
 const FACTS: {[string]: boolean} = {moduleCallGuarantees = true, moduleCallGuarantee = true, moduleCallableFact = true}
@@ -130,6 +136,9 @@ export function plan(root: string, case: string, version: integer, project: any,
     -- modules read the same project lookup, so fingerprint it once here.
     local answers: {[string]: {[string]: string}} = {}
     local bundledInterface: (function(string): string)? = nil
+    -- A module the program does not carry whose bytes or observed answers
+    -- changed. Only the workers check one again (`recheck`).
+    local outsideDirty: {[string]: boolean} = {}
     for name, entry in pairs(record.outside) do
         local resolved = project.modulePath(name)
         if resolved ~= entry.path then
@@ -150,7 +159,7 @@ export function plan(root: string, case: string, version: integer, project: any,
                 end
             end
         elseif not clean(project, entry, answers) then
-            return refuse(name .. ", which the program does not carry, changed")
+            outsideDirty[name] = true
         end
     end
     local byName: {[string]: any} = {}
@@ -162,7 +171,7 @@ export function plan(root: string, case: string, version: integer, project: any,
         end
     end
 
-    return {record = record, dirty = dirty, byName = byName}
+    return {record = record, dirty = dirty, byName = byName, outsideDirty = outsideDirty}
 end
 
 -- An intact catalog can provide initializer kinds even when pieces are missing.
@@ -323,6 +332,10 @@ export function reuse(
     beforeDescribe: (function({any}): nil)?
 ): any
     local record, dirty, byName = kept.record, kept.dirty, kept.byName
+    local changedOutside = next(kept.outsideDirty)
+    if changedOutside ~= nil then
+        return refuse(tostring(changedOutside) .. ", which the program does not carry, changed")
+    end
     -- What is checked: the dirty modules and the program modules their checks
     -- read, closed under what those read, as recorded or as checked now.
     local checked: {[string]: any}, wanted: {[string]: boolean} = {}, {}
@@ -407,13 +420,14 @@ export function reuse(
 end
 
 -- The callable facts that users of dirty modules need to hold after checking.
+-- A user checked again with them, among `rebuilding`, observes them afresh.
 export function observedFacts(kept: any, rebuilding: {[string]: any}?): {[string]: {any}}
     local observed: {[string]: {any}} = {}
     local wanted = rebuilding or kept.dirty
 
     local function gather(entries: any): nil
         for _, entry in pairs(entries) do
-            for _, dependency in ipairs(entry.deps) do
+            for _, dependency in ipairs(rebuilding ~= nil and rebuilding[entry.name] ~= nil and {} or entry.deps) do
                 local module = FACTS[dependency.name] and factModule(dependency.key)
                 if module and wanted[module] then
                     local facts = observed[module] or {} as {any}
@@ -488,9 +502,11 @@ end
 
 -- A worker may replace a module while the retained parts of its catalog
 -- still stand. A change to program discovery or its semantic inputs goes
--- through the ordinary whole-program build.
-export function replacementProblem(project: any, before: any, after: any, observed: {any}): string?
-    for _, field in ipairs({"name", "path", "interface", "exported"}) do
+-- through the ordinary whole-program build. A changed interface, export
+-- list or callable fact another module observed only asks for that module's
+-- readers to be checked again (`changedFor`).
+export function replacementProblem(before: any, after: any): string?
+    for _, field in ipairs({"name", "path"}) do
         if after[field] ~= before[field] then
             return field
         end
@@ -500,16 +516,71 @@ export function replacementProblem(project: any, before: any, after: any, observ
             return field
         end
     end
-    if not sameFacts(project, observed) then
-        return "callable facts"
-    end
 
     return nil
+end
+
+-- Whether two checks read the same modules, in the same order.
+export function sameReads(left: {string}?, right: {string}?): boolean
+    return same(left or {}, right or {})
+end
+
+-- Whether the callable answers other modules observed of a module checked
+-- again in `project`, `facts`, still hold.
+export function factsHold(project: any, facts: {any}): boolean
+    return sameFacts(project, facts)
 end
 
 -- A piece in another module may publish a reflection descriptor for this request.
 export function keepsWitnesses(entry: any, actual: {string}): boolean
     return same(entry.witnesses, actual)
+end
+
+-- Interface closure `inputs` (`checkinputs.readers`) with the interface
+-- digest of each module in `changed` replaced by its digest there. The
+-- modules reached stay the same: a module checked again reads what it read.
+local function closureWith(inputs: string?, changed: {[string]: string}): string?
+    if inputs == nil or next(changed) == nil then
+        return inputs
+    end
+    local parts: {string} = {}
+    for part in ((inputs as string) .. "\0"):gmatch("([^%z]*)%z") do
+        local name = part:match("^([^\1]*)\1")
+        local digest = name and changed[name]
+        parts[#parts + 1] = digest and (name as string) .. "\1" .. digest or part
+    end
+
+    return table.concat(parts, "\0")
+end
+
+-- The modules of `kept`'s record, carried or not, whose checks read one of
+-- `seeds`, transitively: their pieces' keys hold its interface.
+export function readersOf(kept: any, seeds: {[string]: boolean}): {[string]: boolean}
+    local readers: {[string]: {string}} = {}
+    for _, records in ipairs({kept.record.modules, kept.record.outside}) do
+        for _, entry in pairs(records) do
+            if entry.path ~= nil then
+                inputModules(entry, function(read: string): nil
+                    local list = readers[read] or {} as {string}
+                    list[#list + 1] = entry.name
+                    readers[read] = list
+                end)
+            end
+        end
+    end
+    local found: {[string]: boolean} = {}
+    local pending: {string} = sorted(seeds)
+    while #pending > 0 do
+        local name = table.remove(pending) as string
+        for _, reader in ipairs(readers[name] or {}) do
+            if not found[reader] then
+                found[reader] = true
+                pending[#pending + 1] = reader
+            end
+        end
+    end
+
+    return found
 end
 
 -- Publishes the worker changes only after the pieces have linked and been kept.
@@ -521,14 +592,19 @@ export function replace(
     store: any,
     pieces: any,
     bodies: {[string]: string},
-    records: any
+    records: any,
+    changed: {[string]: string},
+    outside: {[string]: any}
 ): nil
     local record = kept.record
     local modules: {any} = {}
     for index, previous in ipairs(record.modules) do
         local updated = records[previous.name]
         if updated ~= nil then
-            updated.inputs = previous.inputs
+            updated.inputs = closureWith(previous.inputs, changed)
+            if updated.interfaceKey == nil and updated.interface == previous.interface then
+                updated.interfaceKey = previous.interfaceKey
+            end
             updated.key = store.keyFor(updated, updated.source, updated.inputs, updated.deps, updated.externals)
             updated.initializers = sorted(pieces[index].observed)
             updated.initializerResult = corepiece.initializerResult(pieces[index])
@@ -537,6 +613,21 @@ export function replace(
             end
         end
         modules[index] = updated or previous
+    end
+    for name, facts in pairs(outside) do
+        local previous = record.outside[name]
+        record.outside[
+            name
+        ] = {
+            name = name,
+            path = previous.path,
+            source = facts.source,
+            reads = facts.reads,
+            deps = facts.deps,
+            externals = facts.externals,
+            interface = facts.interface,
+            interfaceKey = facts.interfaceKey,
+        }
     end
     record.modules = modules
     piecestore.remember(root, recordName(case, version), record)
@@ -641,6 +732,7 @@ export function prepareRecord(p: any, store: any, keys: {string?}, pieces: {any}
                     reads = project.moduleReads(path),
                     deps = project.projectDependencies(path),
                     externals = project.externalInputs(path),
+                    interface = store.interface(read),
                     interfaceKey = store.interfaceKey(read),
                 }
                 outside[read] = entry
