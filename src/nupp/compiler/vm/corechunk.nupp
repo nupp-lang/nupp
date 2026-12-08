@@ -126,6 +126,10 @@ end
 -- The core has no FFI: the lexer keeps its trivia in tables.
 triviaarena.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
 
+-- Whether module instances are checked in a project's environment
+-- (`useEnvironment`), which keeps nothing.
+local projectEnvironment = false
+
 -- The checking environments, made once: their prelude is the costly part.
 local held: {
     lua: any?,
@@ -167,22 +171,49 @@ local function checkingEnvironment(moduleInstance: boolean?): any
             -- reading it would load Lua text from within `load`.
             config = {include = roots}
         }
+        found = environment.new(root, options)
         if moduleInstance then
-            -- A module instance is checked through a query graph with stores, so
-            -- every check records what it read (`nupp.compiler.project.edges`)
-            -- and a later process can keep its chunk (`keptModule`).
-            options.cache = true
-            options.settleCycles = true
-            held.session = cache().incremental.new(root, options)
-            found = held.session.env
             held.source = found
         else
-            found = environment.new(root, options)
             held.lua = found
         end
     end
 
     return found
+end
+
+-- Whether the next module instance check is of a module the cache may keep,
+-- and so goes through the recording session (`keptModule` sets it; the check
+-- takes it).
+local recording = false
+-- The variable turning on verify mode (`nupp.runtime.chunkfiles`).
+const chunkfilesVerify = "NUPP_COMPILE_CACHE_VERIFY"
+
+-- The query graph a module instance the cache may keep is checked through,
+-- so the check records what it read (`nupp.compiler.project.edges`), made the
+-- first time one is. Every other module instance is checked in the plain
+-- environment, which shares its checked modules with the process's other
+-- storeless environments: checking all of them here held a second copy of
+-- each, over a gigabyte more in a test worker running suite after suite.
+local function recordingSession(): any
+    if held.session == nil then
+        local named = os.getenv("NUPP_COMPILER_ROOT")
+        local root = named ~= nil and named ~= "" and named or environment.compilerRoot() or "."
+        bundled.checkout(root)
+        local roots: {string} = {root .. "/src"}
+        for _, extra in ipairs(extraRoots) do
+            roots[#roots + 1] = extra
+        end
+        held.session = cache().incremental.new(root, {
+            cache = false,
+            nativeCompilerServices = false,
+            settleCycles = true,
+            compilerServices = {cheader = require("nupp.compiler.cinterop.cheader")},
+            config = {include = roots}
+        })
+    end
+
+    return held.session
 end
 
 --- Checks module instance chunks in `env`, a project's environment, in place
@@ -191,6 +222,7 @@ end
 export function useEnvironment(env: any): nil
     held.source = env
     held.session = nil
+    projectEnvironment = env ~= nil
 end
 
 --- The environment module instance chunks are checked in, nil before
@@ -356,7 +388,11 @@ local lastCheck: {
 local function checked(tree: any, path: string, name: string, moduleInstance: boolean?): {any}
     local env = checkingEnvironment(moduleInstance)
     local options = {moduleName = name, strict = false, lints = {["unused-binding"] = "off"}}
-    local session = moduleInstance and held.session or nil
+    local session: any = nil
+    if moduleInstance and recording then
+        recording = false
+        session = recordingSession()
+    end
     if session ~= nil then
         local result, deps = session.checkParsed(path, tree, options)
         -- The record factory's source is spliced into the chunk, so the chunk
@@ -886,7 +922,8 @@ end
 export function keptModule(directory: string, path: string, entry: string, text: string): string?
     -- A project's environment (`useEnvironment`) records nothing, so nothing is
     -- asked of the cache and none of it is loaded.
-    if held.source ~= nil and held.session == nil then
+    recording = false
+    if projectEnvironment then
         trace(path, "nothing is kept: a project's environment checks it")
         return nil
     end
@@ -895,6 +932,9 @@ export function keptModule(directory: string, path: string, entry: string, text:
         trace(path, "nothing is kept: no compiler identity or no key")
         return nil
     end
+    -- Whatever this answers, the compile that may follow is of a module the
+    -- cache keeps, and records what it reads.
+    recording = true
     local value = cache().store.openValue(chunkFile(directory, path, entry), stamp as string).value
     if type(value) ~= "table"
         or value.entry ~= entry
@@ -909,19 +949,15 @@ export function keptModule(directory: string, path: string, entry: string, text:
         trace(path, "the kept chunk is not sealed with this user's key")
         return nil
     end
-    checkingEnvironment(true)
-    local session = held.session
+    local session = recordingSession()
     local records = {directory = directory, stamp = stamp as string}
-    local holding, why = false, "no session"
-    if session ~= nil then
-        holding, why = cache().edges.holds(records, session, value.record, text)
-        -- Deciding read the project's headers; keep them for the next process.
-        session.persist()
-    end
+    local holding, why = cache().edges.holds(records, session, value.record, text)
     if not holding then
         trace(path, tostring(why))
         return nil
     end
+    -- A hit compiles nothing, unless verify mode compiles it again to compare.
+    recording = os.getenv(chunkfilesVerify) == "1"
 
     return value.chunk
 end
