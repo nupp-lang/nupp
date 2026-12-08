@@ -159,7 +159,7 @@ export const DISABLE_VARIABLE = "NUPP_COMPILE_CACHE"
 export const VERIFY_VARIABLE = "NUPP_COMPILE_CACHE_VERIFY"
 -- Where verify mode writes the file of each chunk it compared, a line each, so
 -- a run can tell that it compared any.
-export const VERIFY_LOG_VARIABLE = "NUPP_COMPILE_CACHE_VERIFY_LOG"
+const VERIFY_LOG_VARIABLE = "NUPP_COMPILE_CACHE_VERIFY_LOG"
 const MODULE_MAGIC = "nupp-core-module/2"
 const DEFAULT_DIRECTORY = "/build/cache/modules"
 
