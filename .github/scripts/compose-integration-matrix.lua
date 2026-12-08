@@ -27,7 +27,11 @@ end
 
 -- These suites own each fixture within its case. Dealing their cases
 -- together prevents the largest suites from setting the runtime of a shard.
-local SHELL_CASES = "benchprojectstest,referencetest,buildtest,bundlethreadtest,builtinyamltest,sqliteclosuretest,lsptest"
+-- pesafepointtest, the heaviest shell suite, is dealt by case for the same
+-- reason as guestartifactcallstest below: in `shell 1/3` its compiles ran
+-- four at once until the Linux arm64 runner shut down.
+local SHELL_CASES = "benchprojectstest,referencetest,buildtest,bundlethreadtest,builtinyamltest,sqliteclosuretest,lsptest,"
+    .. "pesafepointtest"
 local WINDOWS_SHELL_CASES = SHELL_CASES .. ",parallelchecktest,hotreloadtest,builtinpackagetest"
 -- guestartifactcallstest is the heaviest shared suite, so the deal always
 -- gives it to the first shard, where four workers ran its guest builds
