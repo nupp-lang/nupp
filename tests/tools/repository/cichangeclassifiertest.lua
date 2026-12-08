@@ -125,32 +125,53 @@ function M.partialEvaluatorChangesSelectTheCompilersChecks()
     )
 end
 
--- The fixpoint is the longest Linux job, so a pull request or a push to a task
--- branch leaves it out; trunk pushes, the nightly run and a dispatch keep it.
-function M.branchRunsLeaveTheFixpointToTheTrunk()
-    local branch = classifier().withoutFixpoint(classifier().classify({"src/nupp/compiler/check/callexpr.nupp"}))
-    test(not branch.jobs.fixpoint, "a pull request or task branch leaves the fixpoint out")
-    test.eq(branch.reasons.fixpoint, "the fixpoint runs on trunk pushes, nightly and dispatch")
-    for _, name in ipairs({"fast-checks", "linux-integration", "windows-integration", "gpu-linux"}) do
+-- A pull request or a push to a task branch runs the Linux checks only. The
+-- merge queue, trunk pushes, the nightly run and a dispatch keep the rest.
+function M.branchRunsLeaveTheFullMatrixToTheQueue()
+    local paths = {"src/nupp/compiler/check/callexpr.nupp", "native/corebridge/tcp.c", "docs/index.md"}
+    local branch = classifier().forPullRequest(classifier().classify(paths))
+    local full = classifier().classify(paths)
+    local kept = {}
+    for _, name in ipairs(classifier().pullRequestJobs) do
+        kept[name] = true
         test(branch.jobs[name], name .. " should stay")
     end
-    test(not classifier().encode(branch):find('"fixpoint":true', 1, true), "required-ci reads the dropped fixpoint")
-
-    local trunk = classifier().classify({"src/nupp/compiler/check/callexpr.nupp"})
-    test(trunk.jobs.fixpoint, "a trunk push keeps the fixpoint")
+    for _, name in ipairs(classifier().jobs) do
+        if not kept[name] then
+            test(not branch.jobs[name], name .. " should be left to the merge queue")
+            if full.jobs[name] then
+                test.eq(branch.reasons[name], "a pull request runs the Linux checks; the merge queue runs this")
+            end
+        end
+    end
+    for _, name in ipairs({"fixpoint", "windows-integration", "gpu-windows", "macos-integration"}) do
+        test(full.jobs[name], "a full run keeps " .. name)
+        test(not classifier().encode(branch):find('"' .. name .. '":true', 1, true), "required-ci reads " .. name)
+    end
+    for _, name in ipairs(classifier().nonLinuxJobs) do
+        test(not kept[name], name .. " needs a macOS or Windows runner")
+    end
+    -- `[ci macos]` or a `ci:macos` label asks for the macOS suite anyway.
+    local asked = classifier().forPullRequest(classifier().classify(paths), true)
+    test(asked.jobs["macos-integration"], "a requested macOS suite stays")
+    test(not asked.jobs["windows-integration"], "Windows is still left to the queue")
 
     local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
     -- A Windows checkout translates the workflow to CRLF.
     local workflow = file:read("*a"):gsub("\r\n", "\n")
     file:close()
-    local expression = workflow:match("NUPP_CI_NO_FIXPOINT: >%-\n(.-)\n%s*run:")
-    test(expression, "the classify step sets NUPP_CI_NO_FIXPOINT")
-    test(expression:find("github.event_name == 'pull_request'", 1, true), "pull requests leave it out")
+    local expression = workflow:match("\n  NUPP_CI_PR_PROFILE: >%-\n(.-)\n  %S")
+    test(expression, "the workflow sets NUPP_CI_PR_PROFILE")
+    test(expression:find("github.event_name == 'pull_request'", 1, true), "pull requests use it")
     for _, trunkName in ipairs({"'main'", "'core-dev'", "github.event.repository.default_branch"}) do
-        test(expression:find("github.ref_name != " .. trunkName, 1, true), "a trunk push keeps it: " .. trunkName)
+        test(
+            expression:find("github.ref_name != " .. trunkName, 1, true),
+            "a trunk push keeps the matrix: " .. trunkName
+        )
     end
-    test(not expression:find("schedule", 1, true), "the nightly run keeps it")
-    test(not expression:find("workflow_dispatch", 1, true), "a dispatch keeps it")
+    for _, event in ipairs({"merge_group", "schedule", "workflow_dispatch"}) do
+        test(not expression:find(event, 1, true), event .. " keeps the matrix")
+    end
 end
 
 function M.linuxOnlyDropsEveryNonLinuxJob()
@@ -643,6 +664,18 @@ function M.avoozlMetadataDoesNotBuildTheCompiler()
     test(selection.surfaces.automation)
     test(next(selection.jobs) == nil, "task coordination does not select compiler jobs")
     test(jobsFor(metadata, ".github/workflows/compiler.yml").fixpoint)
+end
+
+function M.workLoopStatusWorkflowsDoNotBuildTheCompiler()
+    for _, path in ipairs({
+        ".github/workflows/minimal.yml",
+        ".github/workflows/lens-gate.yml",
+        ".github/scripts/test-lens-gate.py",
+    }) do
+        local selection = classifier().classify({path})
+        test(selection.surfaces.automation)
+        test(next(selection.jobs) == nil, path .. " selects no compiler job")
+    end
 end
 
 function M.documentationOnlyChangesProvisionNoPlatform()

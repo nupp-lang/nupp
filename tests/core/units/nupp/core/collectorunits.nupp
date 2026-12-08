@@ -1,0 +1,368 @@
+module nupp.core.collectorunits
+
+-- Collector edge cases on the owned backend, beside gcunits and weakunits:
+-- roots retired while idle and while marking, objects allocated while a
+-- cycle sweeps, finalizer marks made while marking and again after a
+-- finalizer ran, the exit pass over live marked tables, and weak entries
+-- stored and dropped while marking. Each check is one bit of the answer,
+-- plus a billion for every disagreement the reachability oracle reports.
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const heap = require("nupp.runtime.vm.heap")
+const collector = require("nupp.runtime.vm.collector")
+const values = require("nupp.runtime.vm.values")
+const weak = require("nupp.runtime.vm.gcweak")
+const final = require("nupp.runtime.vm.gcfinal")
+const tables = require("nupp.runtime.core.coretables")
+
+const WRONG: uint64 = 1000000000ULL
+const ARENA_BYTES: uint64 = 67108864ULL
+const UNBOUNDED: uint64 = 0x1fffffffffffffffULL
+
+-- A closure-kind object with `slots` value slots, all nil.
+local function node(h: heap.Heap*, slots: uint64): uint64
+    @unsafe do
+        local o = collector.allocate(h, heap.KIND_CLOSURE, slots * 8ULL)
+        o.auxLen = slots
+        local i: uint64 = 0ULL
+        while i < slots do
+            native.store64(native.pointer(o.auxPtr), native.index(i * 8ULL), values.NIL)
+            i = i + 1ULL
+        end
+        collector.initialized(h, o)
+
+        return heap.objectValue(o)
+    end
+end
+
+-- A store into a node's slot, through the barrier.
+local function link(h: heap.Heap*, parent: uint64, slot: uint64, child: uint64): nil
+    @unsafe do
+        local o = heap.objectHeader(parent)
+        collector.barrier(h, o, child)
+        native.store64(native.pointer(o.auxPtr), native.index(slot * 8ULL), child)
+    end
+end
+
+-- `words` root slots in the arena, all nil, registered with the heap.
+local function rootsIn(borrows a: arena.Arena*, h: heap.Heap*, words: uint64): uint64
+    @unsafe do
+        local raw = arena.alloc(a, words * 8ULL + 8ULL, 8ULL)
+        if raw == nil then
+            error("collector units: no room for the roots")
+        end
+        local base = native.address(raw)
+        local i: uint64 = 0ULL
+        while i < words do
+            native.store64(native.pointer(base + i * 8ULL), 0, values.NIL)
+            i = i + 1ULL
+        end
+        collector.register(h, base, words)
+
+        return base
+    end
+end
+
+-- Ends the last registration, as `collector.unregister` does; that takes
+-- the heap its owner held, which the core's ownership review admits only
+-- through `collector.rooted`.
+local function retire(h: heap.Heap*): nil
+    @unsafe do
+        heap.wordsPop(h.ranges)
+        heap.wordsPop(h.ranges)
+    end
+end
+
+local function setRoot(base: uint64, i: uint64, value: uint64): nil
+    native.store64(native.pointer(base + i * 8ULL), 0, value)
+end
+
+local function getRoot(base: uint64, i: uint64): uint64
+    return native.load64(native.pointer(base + i * 8ULL), 0)
+end
+
+local function alive(h: heap.Heap*, value: uint64): boolean
+    @unsafe do
+        return heap.isLiveSlot(h, value & values.PAYLOAD)
+    end
+end
+
+local function int(i: uint64): uint64
+    return values.TAG_INTEGER | i
+end
+
+-- `value` when `ok`.
+local function bit(ok: boolean, value: uint64): uint64
+    if ok then
+        return value
+    end
+
+    return 0ULL
+end
+
+-- A weak table of `mode`, as setmetatable leaves one.
+local function weaktable(h: heap.Heap*, mode: uint64): uint64
+    local t = tables.create(h)
+    @unsafe collector.weakmode(h, native.pointer(t) as heap.Header*, mode)
+
+    return values.TAG_OBJ | t
+end
+
+local function full(h: heap.Heap*): uint64
+    collector.fullCycle(h)
+    tables.drain(h)
+    return collector.checkOracle(h, true)
+end
+
+-- Steps the cycle in progress to its end.
+local function finish(h: heap.Heap*): nil
+    @unsafe do
+        while h.phase ~= heap.PHASE_IDLE do
+            collector.step(h, UNBOUNDED)
+        end
+        tables.drain(h)
+    end
+end
+
+-- Root retirement: two nested registrations, each holding a node, and the
+-- inner one ended, while idle (`during` 0) or after a cycle has walked it
+-- (1). Retired mid-cycle, its node was grayed already and floats through
+-- that cycle. Then a released handle and a closed handle scope. Bits: 1
+-- the inner node lives through the cycle in progress, 2 the next full
+-- collection frees it and keeps the outer one, 4 a released handle frees
+-- its node and its index is given out again, 8 a node pushed into an open
+-- scope lives and is freed once the scope closes.
+export function retiredRoots(during: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(ARENA_BYTES)
+        @unsafe do
+            local h = heap.create(a)
+            h.automatic = false
+            local outer = rootsIn(a, h, 1ULL)
+            local inner = rootsIn(a, h, 1ULL)
+            setRoot(outer, 0ULL, node(h, 1ULL))
+            setRoot(inner, 0ULL, node(h, 1ULL))
+            local kept = getRoot(outer, 0ULL)
+            local dropped = getRoot(inner, 0ULL)
+            local floating = true
+            if during == 1ULL then
+                collector.startCycle(h)
+                retire(h)
+                finish(h)
+                floating = alive(h, dropped)
+            else
+                retire(h)
+            end
+            local wrong = full(h)
+            local retired = not alive(h, dropped) and alive(h, kept)
+            local released = node(h, 1ULL)
+            local index = collector.handleRegister(h, released)
+            collector.handleRelease(h, index)
+            wrong = wrong + full(h)
+            local freed = not alive(h, released)
+            local again = node(h, 1ULL)
+            local reused = collector.handleRegister(h, again)
+            wrong = wrong + full(h)
+            local handled = freed and reused == index and collector.handleValue(h, reused) == again and alive(h, again)
+            local mark = collector.scopeOpen(h)
+            local scoped = node(h, 1ULL)
+            collector.scopePush(h, scoped)
+            wrong = wrong + full(h)
+            local held = alive(h, scoped)
+            collector.scopeClose(h, mark)
+            wrong = wrong + full(h)
+            answer = bit(
+                floating,
+                1ULL
+            ) + bit(retired, 2ULL) + bit(handled, 4ULL) + bit(held and not alive(h, scoped), 8ULL) + wrong * WRONG
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- Allocation while sweeping: `count` unrooted nodes made garbage, a cycle
+-- marked, and the sweep stepped once; then `count` nodes allocated with
+-- one of them rooted. Whether a new object lands behind the sweep or ahead
+-- of it, the sweep in progress keeps it. Bits: 1 the sweep was under way,
+-- 2 every new node lives once it ends, 4 the next full collection frees
+-- all but the rooted one, 8 the garbage made before the cycle is gone.
+export function sweepAllocation(count: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(ARENA_BYTES)
+        @unsafe do
+            local h = heap.create(a)
+            h.automatic = false
+            local roots = rootsIn(a, h, 2ULL)
+            -- The new nodes, in an arena array the collector does not see.
+            local raw = arena.alloc(a, count * 8ULL + 8ULL, 8ULL)
+            if raw == nil then
+                error("collector units: no room for the nodes")
+            end
+            local made = native.address(raw)
+            local i: uint64 = 0ULL
+            while i < count do
+                node(h, 1ULL)
+                i = i + 1ULL
+            end
+            setRoot(roots, 0ULL, node(h, 1ULL))
+            collector.markAll(h)
+            collector.step(h, 1ULL)
+            local sweeping = h.phase == heap.PHASE_SWEEPING
+            i = 0ULL
+            while i < count do
+                setRoot(made, i, node(h, 1ULL))
+                i = i + 1ULL
+            end
+            setRoot(roots, 1ULL, getRoot(made, 0ULL))
+            finish(h)
+            local living: uint64 = 0ULL
+            i = 0ULL
+            while i < count do
+                if alive(h, getRoot(made, i)) then
+                    living = living + 1ULL
+                end
+                i = i + 1ULL
+            end
+            local wrong = full(h)
+            local after: uint64 = 0ULL
+            i = 0ULL
+            while i < count do
+                if alive(h, getRoot(made, i)) then
+                    after = after + 1ULL
+                end
+                i = i + 1ULL
+            end
+            answer = bit(
+                sweeping,
+                1ULL
+            ) + bit(
+                living == count,
+                2ULL
+            ) + bit(
+                after == 1ULL and alive(h, getRoot(made, 0ULL)),
+                4ULL
+            ) + bit(h.liveCount == 2ULL, 8ULL) + wrong * WRONG
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- Finalizers against the cycle: a table marked for finalization while a
+-- cycle marks is allocated black, so that cycle does not make it pending
+-- and the next one does. Taken and marked again, it is pending again
+-- after a later collection, so a finalizer that marks its own table runs
+-- again. A rooted marked table is pending only at exit (`separateall`),
+-- after those pending already. Bits: 1 none pending after the cycle the
+-- table was made in, 2 pending and alive after the next, 4 pending again
+-- once marked again, 8 the exit pass makes the rooted table pending, 16
+-- after the first, 32 nothing is left marked.
+export function finalizerCycles(): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(ARENA_BYTES)
+        @unsafe do
+            local h = heap.create(a)
+            h.automatic = false
+            local roots = rootsIn(a, h, 3ULL)
+            -- A chain ahead keeps marking busy.
+            local head = node(h, 1ULL)
+            local i: uint64 = 0ULL
+            while i < 200ULL do
+                local n = node(h, 1ULL)
+                link(h, n, 0ULL, head)
+                head = n
+                i = i + 1ULL
+            end
+            setRoot(roots, 0ULL, head)
+            local held = values.TAG_OBJ | tables.create(h)
+            setRoot(roots, 1ULL, held)
+            final.mark(h, heap.objectHeader(held))
+            collector.startCycle(h)
+            collector.step(h, 10ULL)
+            local young = values.TAG_OBJ | tables.create(h)
+            final.mark(h, heap.objectHeader(young))
+            finish(h)
+            local first = final.count(h) == 0ULL and alive(h, young)
+            local wrong = full(h)
+            local second = final.count(h) == 1ULL and alive(h, young)
+            local taken = final.take(h)
+            setRoot(roots, 2ULL, taken)
+            final.mark(h, heap.objectHeader(taken))
+            setRoot(roots, 2ULL, values.NIL)
+            wrong = wrong + full(h)
+            local again = taken == young and final.count(h) == 1ULL and final.markedcount(h) == 1ULL
+            final.separateall(h)
+            local exit = final.count(h) == 2ULL
+            local ordered = final.take(h) == young and final.take(h) == held and final.take(h) == values.NIL
+            local none = final.markedcount(h) == 0ULL and not final.marked(heap.objectHeader(held))
+            wrong = wrong + full(h)
+            answer = bit(
+                first,
+                1ULL
+            ) + bit(
+                second,
+                2ULL
+            ) + bit(
+                again,
+                4ULL
+            ) + bit(exit, 8ULL) + bit(ordered, 16ULL) + bit(none and not alive(h, young), 32ULL) + wrong * WRONG
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- Weak entries while marking: once a cycle has walked the roots, a value
+-- allocated black and stored into a weak-values table stays; a weak key
+-- whose last strong holder lets go after marking reached it floats with
+-- its entry; a weak value that only the table names and that marking has
+-- not reached is cleared. Bits: 1 the new value kept, 2 the floating key's
+-- entry kept, 4 the unreached value cleared, 8 the next full collection
+-- clears the new value and the key once nothing holds them.
+export function weakMarking(): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(ARENA_BYTES)
+        @unsafe do
+            local h = heap.create(a)
+            h.automatic = false
+            local roots = rootsIn(a, h, 4ULL)
+            local wv = weaktable(h, weak.WEAK_VALUES)
+            local wk = weaktable(h, weak.WEAK_KEYS)
+            setRoot(roots, 0ULL, wv)
+            setRoot(roots, 1ULL, wk)
+            local key = node(h, 1ULL)
+            setRoot(roots, 2ULL, key)
+            tables.set(h, wk & values.PAYLOAD, key, int(1ULL))
+            local loose = node(h, 1ULL)
+            tables.set(h, wv & values.PAYLOAD, int(2ULL), loose)
+            collector.startCycle(h)
+            collector.step(h, 1ULL)
+            local made = node(h, 1ULL)
+            tables.set(h, wv & values.PAYLOAD, int(1ULL), made)
+            -- Every root was walked at the start, so the key is gray or
+            -- black already.
+            setRoot(roots, 2ULL, values.NIL)
+            finish(h)
+            local kept = tables.get(wv & values.PAYLOAD, int(1ULL)) == made and alive(h, made)
+            local floating = tables.get(wk & values.PAYLOAD, key) == int(1ULL) and alive(h, key)
+            local cleared = tables.get(wv & values.PAYLOAD, int(2ULL)) == values.NIL and not alive(h, loose)
+            local wrong = full(h)
+            local gone = tables.get(wv & values.PAYLOAD, int(1ULL)) == values.NIL
+                and tables.nextKey(wk & values.PAYLOAD, values.NIL) == values.NIL
+                and not alive(h, made)
+                and not alive(h, key)
+            answer = bit(kept, 1ULL) + bit(floating, 2ULL) + bit(cleared, 4ULL) + bit(gone, 8ULL) + wrong * WRONG
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end

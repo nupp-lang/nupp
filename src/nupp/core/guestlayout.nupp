@@ -1,7 +1,6 @@
 module nupp.core.guestlayout
 
 local targetLayout = require("nupp.compiler.targetlayout")
-local opcodes = require("nupp.compiler.vm.opcodes")
 local context = require("nupp.runtime.core.context")
 local WORKER_ENTRY = require("nupp.compiler.vm.graphcalls").WORKER_ENTRY
 
@@ -174,13 +173,7 @@ export function dispatch(byName: {[string]: integer}): {integer}
     for index = 1, 256 do
         dispatch[index] = assert(byName.Invalid)
     end
-    for index, name in ipairs(opcodes.names()) do
-        if byName[name] then
-            assert(index <= 256)
-            dispatch[index] = byName[name]
-        end
-    end
-    for name, id in pairs(require("nupp.compiler.vm.corebytecode").coreOnly()) do
+    for id, name in pairs(require("nupp.compiler.vm.corebytecode").dispatchNames()) do
         if byName[name] then
             dispatch[id + 1] = byName[name]
         end

@@ -28,6 +28,7 @@ on:
   # defect wherever it lives. Only their own inputs bring this workflow into a
   # pull request; nothing else waits on a measurement.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ".github/workflows/measurements.yml"
       - "bench/**"
@@ -42,6 +43,8 @@ concurrency:
 jobs:
   reification:
     name: Array-of-structs / ${{ matrix.name }}
+    # A draft runs nothing; marking it ready starts the run.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
