@@ -3,8 +3,11 @@ local io = require("io")
 local test = require("assert")
 local M = {}
 
-local function read(path: string): string
-    local file = assert(io.open(path, "rb"))
+const DIRECTORY = "tests/fixtures/compression-codec/"
+const MIB = 1048576
+
+local function read(name: string): string
+    local file = assert(io.open(DIRECTORY .. name, "rb"))
     local bytes = file:read("*a")
     file:close()
     return bytes as string
@@ -13,13 +16,66 @@ end
 -- These are shared facade checks on the frozen VM. The compressioncodec core
 -- guest runs the new checked-FFI implementation against this same corpus.
 function M.independentBlockKindsMatchTheFacadeAtOneByteBoundaries(): nil
-    local directory = "tests/fixtures/compression-codec/"
-    local expected = read(directory .. "input.bin")
+    local expected = read("input.bin")
     for _, format in ipairs({"gzip", "zlib", "deflate-raw"}) do
         for _, kind in ipairs({"stored", "fixed", "dynamic"}) do
-            local bytes = read(directory .. format .. "-" .. kind .. ".bin")
+            local bytes = read(format .. "-" .. kind .. ".bin")
             test(byteapi.compress(format):decompress(bytes, {workspacebytes = 1}) == expected)
         end
+    end
+end
+
+-- Whole-value decompress over the independent stream vectors, which
+-- compressiondifferentialtest drives through readers and providers.
+function M.independentStreamVectorsMatchWholeValueDecompress(): nil
+    local expected = read("input.bin")
+    for _, workspace in ipairs({1, 7, 65536}) do
+        for _, format in ipairs({"gzip", "zlib", "deflate-raw"}) do
+            local codec = byteapi.compress(format)
+            local options = {workspacebytes = workspace}
+            test(codec:decompress(read(format .. "-flushed.bin"), options) == expected)
+            test(codec:decompress(read(format .. "-empty.bin"), options) == "")
+            -- A one-byte workspace moves a MiB one byte per step; the limit
+            -- itself is held at small sizes by compressiondifferentialtest.
+            if workspace == 65536 then
+                local zeros = read(format .. "-zeros.bin")
+                test(#codec:decompress(zeros, {maxoutputbytes = MIB}) == MIB)
+                test.raises(
+                    function(): nil
+                        codec:decompress(zeros, {maxoutputbytes = MIB - 1})
+                    end,
+                    "maxoutputbytes"
+                )
+            end
+            test.raises(
+                function(): nil
+                    codec:decompress(read(format .. "-dynamic.bin") .. "\0", options)
+                end,
+                "trailing bytes"
+            )
+        end
+        local gzip = byteapi.compress("gzip")
+        test(gzip:decompress(read("gzip-header-fields.bin"), {workspacebytes = workspace}) == expected)
+        local members = read("gzip-members.bin")
+        test(gzip:decompress(members, {workspacebytes = workspace}) == expected)
+        test.raises(
+            function(): nil
+                gzip:decompress(members, {workspacebytes = workspace, gzip = {concatenatedmembers = false}})
+            end,
+            "trailing bytes"
+        )
+    end
+end
+
+-- Whole-value compress reproduces the checks Node computed over the same
+-- bytes: CRC-32 and size for gzip, Adler-32 for zlib.
+function M.wholeValueCompressMatchesIndependentTrailers(): nil
+    local input = read("input.bin")
+    for _, level in ipairs({0, 6, 9}) do
+        local gzip = byteapi.compress("gzip"):compress(input, {workspacebytes = 7, gzip = {level = level}})
+        test(gzip:sub(-8) == read("gzip-dynamic.bin"):sub(-8))
+        local zlib = byteapi.compress("zlib"):compress(input, {workspacebytes = 7, zlib = {level = level}})
+        test(zlib:sub(-4) == read("zlib-dynamic.bin"):sub(-4))
     end
 end
 

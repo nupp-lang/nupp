@@ -1,0 +1,342 @@
+local batch = require("batch")
+local camera = require("camera")
+local chains = require("chains")
+
+local type Numbers = batch.Numbers
+
+-- Elements are written 1-based in the source and stored from zero, as the
+-- Tecs matrices are.
+local function zeroBased(list: {number}): Numbers
+    local out: Numbers = {}
+    for index = 1, #list do
+        out[index - 1] = list[index]
+    end
+
+    return out
+end
+
+-- Arithmetic that is only +, -, *, / and sqrt is bit-exact (tolerance zero).
+-- Results through sin, cos or tan are held to 1e-12.
+local function same(got: number, want: number, tolerance: number, label: string)
+    if tolerance == 0.0 then
+        assert(got == want, ("%s: want %.17g, got %.17g"):format(label, want, got))
+    else
+        assert(
+            math.abs(got - want) <= tolerance * math.max(1.0, math.abs(want)),
+            ("%s: want %.17g, got %.17g"):format(label, want, got)
+        )
+    end
+end
+
+local function sameAll(got: Numbers, want: {number}, tolerance: number, label: string)
+    for index = 1, #want do
+        same(got[index - 1] as number, want[index], tolerance, label .. "[" .. (index - 1) .. "]")
+    end
+end
+
+-- Degrees to radians, rounded as `x * (pi / 180)`.
+local function radians(degrees: number): number
+    return degrees * (math.pi / 180.0)
+end
+
+-- Camera A looks down -Z from (0, 2, 6), turned 15 degrees about +Y.
+local function cameraA(): camera.Camera
+    local c = camera.newCamera(0.0, 2.0, 6.0, radians(60.0), 0.1, 1000.0)
+    -- A local operand, since a call argument to math.sin is nil today (#296).
+    const half = radians(15.0) * 0.5
+    c.rotationY = math.sin(half)
+    c.rotationW = math.cos(half)
+
+    return c
+end
+
+-- Camera B has an unnormalized orientation, which the calculation normalizes.
+local function cameraB(): camera.Camera
+    local c = camera.newCamera(-3.0, 1.5, 4.0, radians(75.0), 0.5, 200.0)
+    c.rotationX, c.rotationY, c.rotationZ, c.rotationW = 0.1, 0.7, -0.2, 0.6
+    return c
+end
+
+local function checkCamera()
+    local a = cameraA()
+    camera.writeMatrices(a, 1280.0, 720.0)
+    sameAll(
+        a.matrix,
+        {
+            0.9410808417050339,
+            0.0,
+            -0.2588449295954803,
+            -0.25881904510252074,
+            0.0,
+            1.7320508075688774,
+            -0.0,
+            -0.0,
+            -0.25216185154726506,
+            0.0,
+            -0.9660224285319214,
+            -0.9659258262890683,
+            1.5129711092835902,
+            -3.464101615137755,
+            5.696124570191429,
+            5.79555495773441
+        },
+        1e-12,
+        "A matrix"
+    )
+    sameAll(
+        a.inverseMatrix,
+        {
+            0.9914267303559204,
+            0.0,
+            -0.2656519917534973,
+            0.0,
+            0.0,
+            0.5773502691896257,
+            0.0,
+            0.0,
+            -0.0,
+            -19.997999999999998,
+            -59.99399999999999,
+            -9.998999999999999,
+            -0.25881904510252074,
+            19.999999999999996,
+            59.03407417371093,
+            9.999999999999998
+        },
+        1e-12,
+        "A inverse"
+    )
+    local x, y, z, w = camera.transform4(a.matrix, 1.0, 2.0, -3.0, 1.0)
+    same(x, 3.2105375056304197, 1e-12, "A clip x")
+    same(y, 0.0, 1e-12, "A clip y")
+    same(z, 8.335346926191713, 1e-12, "A clip z")
+    same(w, 8.434513391499095, 1e-12, "A clip w")
+    x, y, z, w = camera.transform4(a.inverseMatrix, 0.25, -0.5, 0.75, 1.0)
+    same(x / w, -0.004383629916441321, 1e-12, "A world x")
+    same(y / w, 1.884564576789038, 1e-12, "A world y")
+    same(z / w, 5.587188313814883, 1e-12, "A world z")
+
+    local b = cameraB()
+    camera.writeMatrices(b, 800.0, 600.0)
+    sameAll(
+        b.matrix,
+        {
+            -0.17376338304549394,
+            0.550250712977398,
+            -0.8911166805903648,
+            -0.8888888888888888,
+            -0.10860211440343384,
+            1.1584225536366273,
+            0.4455583402951825,
+            0.44444444444444453,
+            -0.9556986067502178,
+            -0.23168451072732552,
+            0.11138958507379543,
+            0.11111111111111094,
+            3.46440744946954,
+            0.8398563513865553,
+            -4.28849902534113,
+            -3.777777777777777
+        },
+        1e-12,
+        "B matrix"
+    )
+    sameAll(
+        b.inverseMatrix,
+        {
+            -0.18188491566908668,
+            -0.11367807229317932,
+            -1.000367036179978,
+            0.0,
+            0.32398250603556106,
+            0.6820684337590758,
+            -0.1364136867518152,
+            0.0,
+            5.985,
+            -2.9925,
+            -7.98,
+            -1.995,
+            -6.888888888888889,
+            3.4444444444444446,
+            8.11111111111111,
+            2.0
+        },
+        1e-12,
+        "B inverse"
+    )
+    x, y, z, w = camera.transform4(b.matrix, 1.0, 2.0, -3.0, 1.0)
+    same(x, 5.940535657867832, 1e-12, "B clip x")
+    same(y, 4.402005703819184, 1e-12, "B clip y")
+    same(z, -4.622667780562516, 1e-12, "B clip z")
+    same(w, -4.111111111111109, 1e-12, "B clip w")
+
+    -- The camera rewrites its own tables, so a second call reuses them.
+    local first = a.matrix
+    camera.writeMatrices(a, 1280.0, 720.0)
+    assert(a.matrix == first)
+end
+
+local function checkChains()
+    local d = chains.dot3(1.0, 0.5, -2.0, -3.0, 4.0, 0.25)
+    same(d, -1.5, 0, "dot")
+    local cx, cy, cz = chains.cross3(1.0, 0.5, -2.0, -3.0, 4.0, 0.25)
+    same(cx, 8.125, 0, "cross x")
+    same(cy, 5.75, 0, "cross y")
+    same(cz, 5.5, 0, "cross z")
+    same(chains.triple3(1.0, 0.5, -2.0, -3.0, 4.0, 0.25, 0.5, -1.5, 2.0), 6.4375, 0, "triple")
+
+    -- (a x b) x c, then dotted with a.
+    local px, py, pz = chains.cross3(cx, cy, cz, 0.5, -1.5, 2.0)
+    same(px, 19.75, 0, "chain x")
+    same(py, -13.5, 0, "chain y")
+    same(pz, -15.0625, 0, "chain z")
+    same(chains.dot3(px, py, pz, 1.0, 0.5, -2.0), 43.125, 0, "chain dot")
+
+    local length, lambert = chains.lambert(1.0, 0.5, -2.0, -3.0, 4.0, 0.25, 0.5, -1.5, 2.0, 0.0, 0.6, 0.8)
+    same(length, 25.662777032114043, 0, "normal length")
+    same(lambert, 0.6517221413360903, 0, "lambert")
+
+    local a1, a2, a3 = math.f32.narrow(0.1), math.f32.narrow(0.2), math.f32.narrow(0.3)
+    local b1, b2, b3 = math.f32.narrow(0.7), math.f32.narrow(-0.4), math.f32.narrow(0.9)
+    local c1, c2, c3 = math.f32.narrow(-1.1), math.f32.narrow(0.6), math.f32.narrow(0.35)
+    same(chains.dot3f32(a1, a2, a3, b1, b2, b3), 0.25999999046325684, 0, "f32 dot")
+    local x, y, z = chains.cross3f32(a1, a2, a3, b1, b2, b3)
+    same(x, 0.30000001192092896, 0, "f32 cross x")
+    same(y, 0.12000001221895218, 0, "f32 cross y")
+    same(z, -0.18000000715255737, 0, "f32 cross z")
+    local u, v, t = chains.cross3f32(x, y, z, c1, c2, c3)
+    same(u, 0.15000000596046448, 0, "f32 chain x")
+    same(v, 0.09300000965595245, 0, "f32 chain y")
+    same(t, 0.312000036239624, 0, "f32 chain z")
+    same(chains.dot3f32(u, v, t, a1, a2, a3), 0.12720000743865967, 0, "f32 chain dot")
+end
+
+local function checkBatch()
+    local affine = zeroBased({
+        1.7551651237807453,
+        0.0,
+        -0.9588510772084062,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.23971276930210156,
+        0.0,
+        0.4387912809451863,
+        0.0,
+        1.0,
+        -2.0,
+        3.0,
+        1.0
+    })
+    local points = zeroBased({0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0, 0.0, -1.5, 0.5, 3.0, 4.0, -4.0, 4.0})
+    local moved: Numbers = {}
+    batch.transformPoints(affine, points, moved, 5)
+    sameAll(
+        moved,
+        {
+            1.0,
+            -2.0,
+            3.0,
+            2.7551651237807455,
+            -2.0,
+            2.041148922791594,
+            1.0,
+            0.0,
+            3.0,
+            -0.9136093777648131,
+            -1.5,
+            5.754650458648168,
+            8.979511572331386,
+            -6.0,
+            0.9197608149471206
+        },
+        1e-12,
+        "points"
+    )
+
+    local a = cameraA()
+    camera.writeMatrices(a, 1280.0, 720.0)
+    local projected: Numbers = {}
+    batch.projectPoints(a.matrix, points, projected, 5)
+    sameAll(
+        projected,
+        {
+            0.2610571585149869,
+            -0.597716981445369,
+            0.9828436813613014,
+            0.4432308113865033,
+            -0.6256577286329507,
+            0.9820370207997398,
+            0.2610571585149869,
+            0.0,
+            0.9828436813613014,
+            -0.19937142495808002,
+            -0.7906486398903598,
+            0.9696648861502745,
+            4.761057158514983,
+            -11.59110991546881,
+            0.8885533481697763
+        },
+        1e-12,
+        "projected"
+    )
+
+    local boxes = zeroBased({
+        -1.0,
+        -1.0,
+        -1.0,
+        1.0,
+        1.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        3.0,
+        4.0,
+        -2.0,
+        1.0,
+        -3.0,
+        -1.0,
+        2.0,
+        0.0
+    })
+    local bounds: Numbers = {}
+    batch.transformBounds(affine, boxes, bounds, 3)
+    sameAll(
+        bounds,
+        {
+            -0.9948778930828468,
+            -3.0,
+            1.6023576418464076,
+            2.994877893082847,
+            -1.0,
+            4.397642358153592,
+            1.0,
+            -2.0,
+            1.0822978455831875,
+            5.469181324769897,
+            1.0,
+            4.7551651237807455,
+            -3.229468555467795,
+            -1.0,
+            2.642477234372847,
+            -0.7551651237807453,
+            0.0,
+            4.917702154416812
+        },
+        1e-12,
+        "bounds"
+    )
+
+    -- An empty batch writes nothing.
+    local untouched: Numbers = {}
+    batch.transformPoints(affine, points, untouched, 0)
+    assert(untouched[0] == nil)
+end
+
+checkCamera()
+checkChains()
+checkBatch()

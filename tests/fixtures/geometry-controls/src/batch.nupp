@@ -1,0 +1,63 @@
+module batch
+
+-- Control: batch point and bounds transforms over flat, zero-indexed tables of
+-- numbers, with a column-major 4x4 matrix and column-vector mathematics (`M * p`).
+-- Points are three numbers each; bounds are (minX, minY, minZ, maxX, maxY, maxZ).
+-- A read from a `{[integer]: number}` table may be nil, so each read is cast;
+-- the matrix entries are read once, before the loop, as hand-written batch
+-- code does.
+
+export type Numbers = {[integer]: number}
+
+-- Positions (w = 1) through an affine matrix. The projective row is ignored.
+export function transformPoints(m: Numbers, source: Numbers, destination: Numbers, count: integer): nil
+    const m0, m1, m2 = m[0] as number, m[1] as number, m[2] as number
+    const m4, m5, m6 = m[4] as number, m[5] as number, m[6] as number
+    const m8, m9, m10 = m[8] as number, m[9] as number, m[10] as number
+    const m12, m13, m14 = m[12] as number, m[13] as number, m[14] as number
+    for index = 0, count - 1 do
+        const base = index * 3
+        const x, y, z = source[base] as number, source[base + 1] as number, source[base + 2] as number
+        destination[base] = m0 * x + m4 * y + m8 * z + m12
+        destination[base + 1] = m1 * x + m5 * y + m9 * z + m13
+        destination[base + 2] = m2 * x + m6 * y + m10 * z + m14
+    end
+end
+
+-- Positions through a projective matrix, divided by w.
+export function projectPoints(m: Numbers, source: Numbers, destination: Numbers, count: integer): nil
+    const m0, m1, m2, m3 = m[0] as number, m[1] as number, m[2] as number, m[3] as number
+    const m4, m5, m6, m7 = m[4] as number, m[5] as number, m[6] as number, m[7] as number
+    const m8, m9, m10, m11 = m[8] as number, m[9] as number, m[10] as number, m[11] as number
+    const m12, m13, m14, m15 = m[12] as number, m[13] as number, m[14] as number, m[15] as number
+    for index = 0, count - 1 do
+        const base = index * 3
+        const x, y, z = source[base] as number, source[base + 1] as number, source[base + 2] as number
+        const w = m3 * x + m7 * y + m11 * z + m15
+        destination[base] = (m0 * x + m4 * y + m8 * z + m12) / w
+        destination[base + 1] = (m1 * x + m5 * y + m9 * z + m13) / w
+        destination[base + 2] = (m2 * x + m6 * y + m10 * z + m14) / w
+    end
+end
+
+-- The axis-aligned bounds of each box under an affine matrix: translation plus,
+-- per output axis, the smaller and larger product of each matrix entry with
+-- each input extent.
+export function transformBounds(m: Numbers, source: Numbers, destination: Numbers, count: integer): nil
+    for index = 0, count - 1 do
+        const base = index * 6
+        for row = 0, 2 do
+            local low: number = m[12 + row] as number
+            local high: number = low
+            for column = 0, 2 do
+                const entry = m[column * 4 + row] as number
+                const a = entry * (source[base + column] as number)
+                const b = entry * (source[base + 3 + column] as number)
+                low = low + math.min(a, b)
+                high = high + math.max(a, b)
+            end
+            destination[base + row] = low
+            destination[base + 3 + row] = high
+        end
+    end
+end

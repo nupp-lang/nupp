@@ -1,0 +1,70 @@
+module chains
+
+-- Control: scalar dot and cross chains written the way game code writes them
+-- today, with no vector type. A dot product adds left to right, and every
+-- chain keeps that order. The binary32 forms round after each operation with
+-- `math.f32`; the binary64 forms use ordinary arithmetic.
+
+export function dot3(ax: number, ay: number, az: number, bx: number, by: number, bz: number): number
+    return ax * bx + ay * by + az * bz
+end
+
+export function cross3(ax: number, ay: number, az: number, bx: number, by: number, bz: number): (number, number, number)
+    return ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx
+end
+
+-- a . (b x c)
+export function triple3(
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    cx: number,
+    cy: number,
+    cz: number
+): number
+    const x, y, z = cross3(bx, by, bz, cx, cy, cz)
+    return dot3(ax, ay, az, x, y, z)
+end
+
+-- Lambert term of the triangle (a, b, c) under a unit light direction.
+export function lambert(
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    cx: number,
+    cy: number,
+    cz: number,
+    lx: number,
+    ly: number,
+    lz: number
+): (number, number)
+    const nx, ny, nz = cross3(bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az)
+    const length = math.sqrt(dot3(nx, ny, nz, nx, ny, nz))
+    return length, dot3(nx / length, ny / length, nz / length, lx, ly, lz)
+end
+
+const f32 = math.f32
+
+export function dot3f32(ax: float32, ay: float32, az: float32, bx: float32, by: float32, bz: float32): float32
+    return f32.add(f32.add(f32.mul(ax, bx), f32.mul(ay, by)), f32.mul(az, bz))
+end
+
+export function cross3f32(
+    ax: float32,
+    ay: float32,
+    az: float32,
+    bx: float32,
+    by: float32,
+    bz: float32
+): (float32, float32, float32)
+    return f32.sub(
+        f32.mul(ay, bz),
+        f32.mul(az, by)
+    ), f32.sub(f32.mul(az, bx), f32.mul(ax, bz)), f32.sub(f32.mul(ax, by), f32.mul(ay, bx))
+end
