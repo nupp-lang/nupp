@@ -1,0 +1,110 @@
+module nupp.core.catalogrecordsteps
+
+-- A scalar record checkpointed before every instruction: the instruction
+-- budget stops before the charged operation, so a restored copy replays
+-- it once and repeats no side effect, and at the yield the checkpoint
+-- holds the one concrete record.
+const hostcalls = require("nupp.runtime.hostcalls")
+
+local record Sample
+    first: string
+    state: string
+end
+
+local calls: integer = 0
+local pause = false
+
+local function makeText(digit: integer): string
+    calls = calls + 1
+    return "sample " .. tostring(digit)
+end
+
+local function capture(): (string, any, any)
+    local value = Sample(first = makeText(calls + 1), state = "ready")
+    local alias = value
+    if pause then
+        coroutine.yield(7)
+        -- The debugger reads the frame while the record is live.
+        local here = debug.getinfo(1, "l")
+        assert(here.currentline as integer > 0)
+        alias.state = "resumed"
+        return value.first, value, alias
+    end
+
+    return value.first, nil, nil
+end
+
+-- The record in the innermost frame's value window, the first frame
+-- following the thread header and its values the frame header.
+local function heldRecord(checkpoint: any): any
+    local frame = checkpoint[10]
+    local found: any = nil
+    for slot = 1, frame[6] as integer do
+        local value = frame[6 + slot]
+        if type(value) == "table" and rawget(value, "first") ~= nil then
+            assert(found == nil or rawequal(value, found))
+            found = value
+        end
+    end
+
+    return found
+end
+
+-- A paused checkpoint names its own thread as the innermost one, which the
+-- copy takes over before it is filled and activated.
+local function restore(thread: thread, checkpoint: any): thread
+    if not rawequal(checkpoint[8], thread) then
+        return hostcalls.snapshotrestorethread(checkpoint)
+    end
+    local copy = hostcalls.snapshotnewthread(nil)
+    checkpoint[8] = copy
+    hostcalls.snapshotfillthread(copy, checkpoint)
+    hostcalls.snapshotfillthread(copy, nil)
+
+    return copy
+end
+
+-- Steps one instruction at a time and continues each time from a restored
+-- copy of the checkpoint, never from the stepped thread itself.
+local function stepped(): ({[integer]: any}, integer, any)
+    local thread = coroutine.create(capture)
+    local pauses: integer = 0
+    local yielded: any = nil
+    while true do
+        local status = hostcalls.snapshotstepthread(thread, 1)
+        local tag = status[1]
+        if tag == 1 then
+            return status, pauses, yielded
+        end
+        assert(tag == 4 or tag == 5, "the step neither paused nor yielded")
+        local checkpoint = hostcalls.snapshotthreadstate(thread)
+        if tag == 4 then
+            assert(yielded == nil and status[2] == 7)
+            local held: any = heldRecord(checkpoint)
+            assert(held ~= nil)
+            assert(rawget(held, "first") == "sample " .. tostring(calls))
+            assert(rawget(held, "state") == "ready")
+            yielded = held
+        else
+            pauses = pauses + 1
+        end
+        thread = restore(thread, checkpoint)
+        assert(coroutine.status(thread) == "suspended")
+    end
+end
+
+pause = false
+local direct, absent, absentAlias = capture()
+assert(direct == "sample 1" and absent == nil and absentAlias == nil and calls == 1)
+local quiet, quietPauses, quietYield = stepped()
+assert(quiet[2] == "sample 2" and quiet[3] == nil and quiet[4] == nil)
+assert(quietPauses > 1 and quietYield == nil and calls == 2)
+
+pause = true
+local escaped, escapedPauses, record = stepped()
+assert(escapedPauses > 1 and calls == 3)
+local first, value, alias = escaped[2], escaped[3], escaped[4]
+assert(first == "sample 3" and rawequal(value, alias) and rawequal(value, record))
+assert(value.state == "resumed" and getmetatable(value) ~= nil)
+
+export const result = calls

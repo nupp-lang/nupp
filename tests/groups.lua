@@ -270,6 +270,7 @@ scopes.snapshotstoragetest = "integration"
 scopes.unsignedtexttest = "integration"
 scopes.bigbackingstest = "integration"
 scopes.testcachetest = "integration"
+scopes.modulecachetest = "unit"
 scopes.sharedcachetest = "integration"
 for name in (
     "serdecapabilitycontracttest serdedocumentcontracttest serdeprotocolcontracttest serdebindingcontracttest"

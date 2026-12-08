@@ -141,3 +141,121 @@ end
 export function refusal(path: string?, text: string): string?
     return kept(REFUSED, path, text)
 end
+
+-- Module chunks a test run keeps across its processes.
+--
+-- A module instance's chunk reads its imports as well as its text, so it is
+-- kept only where something vouches for everything a compile reads: the test
+-- runner names a directory (MODULE_VARIABLE), the checkout (MODULE_ROOT_VARIABLE)
+-- and a digest of every file under that checkout's src/ as the run started
+-- (MODULE_SALT_VARIABLE). A module is kept only when it is that checkout's own
+-- source, and its entry is named by the salt, the compiler and runtime the
+-- process runs on, the settings a compile reads, the module's names and its
+-- text. Anything else, or a run that names none of these, compiles as before.
+export const MODULE_VARIABLE = "NUPP_CORE_MODULE_CACHE"
+export const MODULE_ROOT_VARIABLE = "NUPP_CORE_MODULE_CACHE_ROOT"
+export const MODULE_SALT_VARIABLE = "NUPP_CORE_MODULE_CACHE_SALT"
+const MODULE_MAGIC = "nupp-core-module"
+const MODULE_SUFFIX = ".module"
+
+-- The settings a module compile reads, beside its text and imports.
+const MODULE_SETTINGS: {
+    string
+} = {
+    "NUPP_COMPILER_ROOT",
+    "NUPP_CORE_COMPILER",
+    "NUPP_CORE_RUNTIME",
+    "NUPP_CORE_CATALOG",
+    "NUPP_RUNTIME",
+    "NUPP_FRAME_ARRAYS",
+    "NUPP_NO_PRELUDE_CACHE",
+    "NUPP_NO_MODULE_FAMILY",
+    "NUPP_VM_CLI_IMAGE",
+}
+-- Settings that make a compile report on itself, which a kept chunk would skip.
+const MODULE_REPORTING: {
+    string
+} = {"EMIT_SURVEY", "EMIT_TRACE", "EMIT_STUBS", "DEBUG_REGS", "NUPP_CORE_SYMBOLS", "NUPP_MIR_OUT"}
+
+--- What names the kept chunk of the module `requiredName` (or nil for one
+--- with no name) compiled under `chunkname` from `text`, the checkout's own
+--- source at `relative` below `root`; nil where nothing may be kept.
+export function moduleEntry(
+    root: string?,
+    relative: string,
+    chunkname: string,
+    requiredName: string?,
+    text: string
+): string?
+    local directory = directoryOf(MODULE_VARIABLE)
+    local salt = os.getenv(MODULE_SALT_VARIABLE)
+    if directory == nil or salt == nil or salt == "" or root == nil or os.getenv(MODULE_ROOT_VARIABLE) ~= root then
+        return nil
+    end
+    if relative:sub(1, 4) ~= "src/" then
+        return nil
+    end
+    for _, variable in ipairs(MODULE_REPORTING) do
+        if os.getenv(variable) ~= nil then
+            return nil
+        end
+    end
+    local parts: {
+        string
+    } = {MODULE_MAGIC, salt, root, relative, chunkname, requiredName or "", digest(text), tostring(#text)}
+    for _, variable in ipairs(MODULE_SETTINGS) do
+        parts[#parts + 1] = variable .. "=" .. (os.getenv(variable) or "")
+    end
+
+    return table.concat(parts, "\0")
+end
+
+local function moduleFile(entry: string): string
+    return assert(directoryOf(MODULE_VARIABLE)) .. "/" .. digest(entry) .. MODULE_SUFFIX
+end
+
+--- The chunk kept under `entry` (moduleEntry), or nil. The whole entry is
+--- held in the file and compared, so two entries whose names collide never
+--- answer each other's chunk.
+export function keptModule(entry: string): string?
+    local file = io.open(moduleFile(entry), "rb")
+    if file == nil then
+        return nil
+    end
+    local held = file:read("a") or ""
+    file:close()
+    local header = tostring(#entry) .. "\n" .. entry
+    if held:sub(1, #header) ~= header then
+        return nil
+    end
+    -- The chunk's length follows, so a file another process was still writing,
+    -- shorter than it says, answers nothing.
+    local size = held:match("^(%d+)\n", #header + 1)
+    if size == nil then
+        return nil
+    end
+    local chunk = held:sub(#header + #size + 2)
+    if #chunk ~= tonumber(size) then
+        return nil
+    end
+
+    return chunk
+end
+
+--- Keeps `chunk` under `entry` (moduleEntry). One that cannot be kept is
+--- compiled again next time.
+-- shortcut: entries are never pruned; each edit under src/ starts a new set,
+-- which `nupp clean` (or removing the directory) drops.
+export function keepModule(entry: string, chunk: string): nil
+    local destination = moduleFile(entry)
+    local pending = destination .. "." .. digest(chunk) .. ".pending"
+    local file = io.open(pending, "wb")
+    if file == nil then
+        return
+    end
+    local written = file:write(tostring(#entry) .. "\n" .. entry .. tostring(#chunk) .. "\n" .. chunk)
+    file:close()
+    if written == nil or not os.rename(pending, destination) then
+        os.remove(pending)
+    end
+end
