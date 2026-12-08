@@ -164,7 +164,7 @@ local groups = {
 local scopes = {}
 for name in (
     [[
-asserttest base64test bitsettest bufferapitest compressionprovidertest
+asserttest base64test bitsettest bufferapitest compressiondifferentialtest compressionprovidertest
 digestprovidertest digesttest sustest taskfailuretest taskstest
 workerstartuptest workersupporttest boundedcachetest portablefiletest
 processfiletest processprovidertest processtest scalaradapterstest jsonfuseddifferentialtest
@@ -195,7 +195,7 @@ parsertest switchtest typedtest binderidentitytest intersectiontest
 narrowingtest narrowtest normalizetest operatortest reflectiontest
 substitutiontest typeleveltest bytestest susinstallationtest benchtest
 logtest cliargtest fileviewstest nettest mathnamespacetest
-quaterniontest soatest standardostest spiinterfacetest serdetest
+quaterniontest geometrycontrolstest soatest standardostest spiinterfacetest serdetest
 stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
 docheadingstest doclinkstest overloaddoctest duplicatestest fmtfuzztest
 fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest
@@ -211,7 +211,7 @@ aotdifferentialtest aotexpressiontest aotincrementaltest aotmixedwidthtest aotna
 aotsimdconditiontest aotsymboltest aotvectorfieldtest apiidentitytest builtinextensiontest
 effectregiontest effecttransporttest eventschecktest ownershiptest comptimetest
 deriveprovidertest materializeirtest cdeftest cheadertest importctest
-perfbudgettest cachestamptest declaredmoduletest incrementaltest parallelchecktest
+perfbudgettest cachestamptest declaredmoduletest incrementaltest edgestest parallelchecktest
 preludecachetest projectlinktest projecttest targetprofiletest annotatedluatest
 fixedwidthtest browserhosttest browserprovidertest browserworkerstest lua51compattest
 corpustest evalstest selfhosttest timerstest fleettest

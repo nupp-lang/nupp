@@ -210,6 +210,7 @@ end
 --- behind a subprocess and a PATH lookup.
 function validator.problems()
     local problems = {}
+
     local function require_(condition, message)
         if not condition then
             problems[#problems + 1] = message
@@ -228,14 +229,19 @@ function validator.problems()
         require_(workflowJobs[id], ("ci-coverage.json describes job %q, which the workflow does not define"):format(id))
     end
     for _, id in ipairs(jobOrder) do
-        require_(map.jobs[id] ~= nil, ("the workflow defines job %q, which ci-coverage.json does not describe"):format(id))
+        require_(
+            map.jobs[id] ~= nil,
+            ("the workflow defines job %q, which ci-coverage.json does not describe"):format(id)
+        )
     end
 
     for id, job in pairs(map.jobs) do
         for _, step in ipairs(job.steps or {}) do
             require_(
                 (stepsByJob[id] or {})[step.name],
-                ("ci-coverage.json describes step %q of job %q, which the workflow does not define"):format(step.name, id)
+                (
+                    "ci-coverage.json describes step %q of job %q, which the workflow does not define"
+                ):format(step.name, id)
             )
         end
     end
@@ -266,6 +272,26 @@ function validator.problems()
         require_(claimed[name] ~= nil, ("the classifier can select %q, which no job in this map claims"):format(name))
     end
 
+    -- A pull request keeps the selections this map and the classifier both
+    -- name. The merge queue runs the rest.
+    local pullRequest, mapped = {}, {}
+    for _, name in ipairs(classifier.pullRequestJobs) do
+        pullRequest[name] = true
+    end
+    for _, name in ipairs(((map.pullRequest or {}).selections) or {}) do
+        mapped[name] = true
+        require_(
+            pullRequest[name],
+            ("ci-coverage.json keeps %q on pull requests, which the classifier drops"):format(name)
+        )
+    end
+    for name in pairs(pullRequest) do
+        require_(
+            mapped[name],
+            ("the classifier keeps %q on pull requests, which ci-coverage.json does not name"):format(name)
+        )
+    end
+
     -- Every group a step names must exist. A group renamed in tests/groups.lua and
     -- not here would leave a step failing at the point it is finally reached, on
     -- whichever platform reaches it first.
@@ -273,18 +299,20 @@ function validator.problems()
     for id, job in pairs(map.jobs) do
         for _, step in ipairs(job.steps or {}) do
             for _, group in ipairs(step.groups or {}) do
-                require_(groups[group] ~= nil, ("step %q of job %q names group %q, which tests/groups.lua does not define"):format(
-                    step.name,
-                    id,
-                    group
-                ))
+                require_(
+                    groups[group] ~= nil,
+                    (
+                        "step %q of job %q names group %q, which tests/groups.lua does not define"
+                    ):format(step.name, id, group)
+                )
             end
             for _, group in ipairs(((step.excludes or {}).groups) or {}) do
-                require_(groups[group] ~= nil, ("step %q of job %q excludes group %q, which tests/groups.lua does not define"):format(
-                    step.name,
-                    id,
-                    group
-                ))
+                require_(
+                    groups[group] ~= nil,
+                    (
+                        "step %q of job %q excludes group %q, which tests/groups.lua does not define"
+                    ):format(step.name, id, group)
+                )
             end
         end
     end
@@ -299,13 +327,12 @@ function validator.problems()
             for _, group in ipairs(step.groups or {}) do
                 for _, platform in ipairs(platforms) do
                     local key = platform .. "/" .. group
-                    require_(not seen[key], ("job %q runs group %q twice on %s: %q and %q"):format(
-                        id,
-                        group,
-                        platform,
-                        seen[key] or "",
-                        step.name
-                    ))
+                    require_(
+                        not seen[key],
+                        (
+                            "job %q runs group %q twice on %s: %q and %q"
+                        ):format(id, group, platform, seen[key] or "", step.name)
+                    )
                     seen[key] = step.name
                 end
             end
@@ -315,8 +342,7 @@ function validator.problems()
     return problems, #jobOrder
 end
 
-local invokedDirectly = arg ~= nil and type(arg[0]) == "string"
-    and arg[0]:match("validate%-ci%-coverage%.lua$") ~= nil
+local invokedDirectly = arg ~= nil and type(arg[0]) == "string" and arg[0]:match("validate%-ci%-coverage%.lua$") ~= nil
 if invokedDirectly then
     local problems, jobs = validator.problems()
     if #problems > 0 then

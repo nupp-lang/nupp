@@ -17,6 +17,8 @@ When complete, delete the worktree unless the session removes it (see
 "Worktree setup"). Leave no attribution in commits,
 do not use conventional commits, use imperative language, and keep commit
 lines under 72 characters.
+Work-loop sessions are the exception: they merge `core-dev` into their branch
+and never rebase or force push (see "Work-loop sessions" below).
 
 Before every commit, run `./bin/nupp fmt --write` on all changed code files.
 
@@ -255,8 +257,8 @@ on `PATH` or uses the executable named by `CBMC`. See
   that machine's setup; how to set one up is machine-specific and stays out of
   this repository. Run the suites that cover the change on each platform it can
   reach. CI does not run macOS for a push: a change is tested on a Mac before
-  it is pushed, and the nightly run is the backstop. Put `[ci macos]` in a
-  commit message to ask for it anyway. A change that cannot behave
+  it is pushed, and the nightly run is the backstop. Add the `ci:macos`
+  label to the PR to ask for it anyway. A change that cannot behave
   differently, such as most checker, compiler and library work, does not need
   this. A failure that appears only
   under emulation (x86-64 on ARM, for one) is checked against CI before the
@@ -269,6 +271,8 @@ on `PATH` or uses the executable named by `CBMC`. See
 - What CI runs for a change is decided by `.github/scripts/classify-changes.lua`
   from the paths it touches, and `required-ci` is the single status that
   summarizes the run. A path no rule classifies selects the general jobs.
+  A pull request or task-branch run keeps only the Linux checks; macOS,
+  Windows and the fixpoint run in the merge queue on the commit it lands.
   The C proofs run only when a covered C source or header changes.
   `tests/tools/repository/cichangeclassifiertest.lua` and
   `.github/ci-coverage.json` hold the classifier, the workflow and the test
@@ -293,7 +297,8 @@ on `PATH` or uses the executable named by `CBMC`. See
 ## Work Avoozl runs
 
 An Avoozl assignment names a task in an approved spec, its branch and its
-start commit. Its worker follows these rules where they differ from "Making
+start commit. It comes from the old Avoozl driver, and only its PRs still open
+use these rules; new work follows "Work-loop sessions" below. Its worker follows these rules where they differ from "Making
 changes" and "Verification" above.
 
 - Work in the task's worktree on the assigned branch. Implement and test the
@@ -330,6 +335,53 @@ shared file. A function that needs comments to mark its sections is several
 functions. Prefer the abstraction the compiler can see through, such as a
 constant table or a closed record of functions, over one that hides cost
 behind a dynamic lookup. Then land the epic's last task.
+
+## Work-loop sessions
+
+A work-loop session runs the Avoozl skills: `work-loop`, `spec-to-issues`,
+`lens-review` and `issue-writer`. It follows these rules where they differ
+from the sections above.
+
+- Read the skills from a checkout of
+  [mtdowling/avoozl](https://github.com/mtdowling/avoozl), under `skill/`,
+  pinned to a commit on its `main`. Don't copy them into `.agents/skills/`.
+- Task PRs land squashed through the merge queue: queue each with
+  `gh pr merge N --repo nupp-lang/nupp --auto`. To take a moved `core-dev`,
+  merge it into the branch. Never rebase or force push a pushed branch.
+- Each CI run takes about an hour, so a session puts every task it builds
+  from one spec group into one PR, up to `CHUNK_MAX` tasks, parallel
+  siblings included. `(**PARALLEL**)` means the tasks may run side by side,
+  not that each needs its own PR. Split a group only when two sessions
+  really build its tasks at once. A PR under about 200 changed lines whose
+  group has another ready task takes that task in before it goes to CI.
+- CI runs on ready PRs only, not on bare branches or drafts. Work on a draft
+  PR runs the focused suites locally with `scripts/test-changed
+  origin/core-dev`; CI runs once it is marked ready.
+- Write `Closes #N` for the task issue in the PR body.
+- `core-dev` requires every review thread to be resolved. Lenses post
+  body-only reviews; when one leaves a line comment anyway, resolve its thread
+  once the push that fixes it is up.
+- A task that touches macOS-specific paths, or whose issue or PR has
+  `ci:macos`, runs on this repository's Mac lane, since CI runs no macOS for
+  a branch. Other lanes take the rest.
+- The red base step counts only a failing `required-ci` on a `core-dev` push.
+  A failing nightly or measurements run gets its own fix and stops no other
+  work.
+
+## Avoozl settings
+
+Work-loop sessions merge the base into a branch and never rebase or force
+push it.
+
+- `STALE_HOURS`: 12
+- `CHUNK_MAX`: 4
+- `LENS_CHECKS`: ci
+
+`STALE_HOURS` is long because a Nupp CI run takes about an hour.
+`CHUNK_MAX` keeps a chunk PR to the three or four changes "Making changes"
+batches behind one validation. `LENS_CHECKS: ci` makes a lens read the PR's
+CI results instead of building: only the code lens runs focused
+`./bin/nupp test SUITE` calls, and only when it needs evidence for a finding.
 
 ## Speed
 

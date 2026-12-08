@@ -310,6 +310,23 @@ function Q:get(name: string, key: any): any
     return value
 end
 
+--- Runs `fn` as a computation of its own and answers the queries it read, then what
+--- it returned. Nothing is memoized: this is for a caller that keeps what `fn`
+--- worked out somewhere else and needs to know what it depended on.
+---
+--- @raises any whatever `fn` raised
+function Q:observe(fn: function(): any): ({Dep}, any)
+    self.stack[#self.stack + 1] = Frame(deps = {})
+    local ok, value = pcall(fn)
+    local frame = self.stack[#self.stack]
+    self.stack[#self.stack] = nil
+    if not ok then
+        error(value, 0)
+    end
+
+    return assert(frame.deps), value
+end
+
 --- Brings a dependency up to date, then reports when it last changed, so a stale answer
 --- never passes for a fresh one.
 depChangedAt = function(self: Q, name: string, key: any): integer

@@ -13,6 +13,15 @@
     "for, in the words the plan and the release notes use."
   ],
   "workflow": ".github/workflows/compiler.yml",
+  "pullRequest": {
+    "comment": [
+      "A pull request or a push to a task branch keeps only these selections",
+      "(`classifier.forPullRequest`): the Linux checks. macOS, Windows and the",
+      "fixpoint run in the merge queue, which tests the commit it would land, and",
+      "on trunk pushes, the nightly run and a dispatch."
+    ],
+    "selections": ["docs-site", "fast-checks", "linux-integration", "gpu-linux", "proofs"]
+  },
   "jobs": {
     "classify": {
       "platforms": ["linux"],

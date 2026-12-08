@@ -1,31 +1,31 @@
--- The module chunks a test run keeps for its processes (nupp.runtime.chunkfiles,
--- moduleEntry): an entry answers only the module text, checkout, source digest
--- and settings it was kept for, so an edit is a miss rather than a stale chunk.
+-- The module chunks kept across processes (nupp.runtime.chunkfiles,
+-- moduleEntry and moduleDirectory; nupp.compiler.vm.corechunk, keptModule): an
+-- entry names the module's text, checkout and settings, and a kept chunk is
+-- answered only while the record of what its check read holds and its seal is
+-- this user's.
 local test = require("assert")
 local chunkfiles = require("nupp.runtime.chunkfiles")
+local fs = require("nupp.compiler.fs")
 
 local M = {}
 
-local VARIABLES = {chunkfiles.MODULE_VARIABLE, chunkfiles.MODULE_ROOT_VARIABLE, chunkfiles.MODULE_SALT_VARIABLE}
-
--- Runs `body` with the three variables set as a run sets them, over an empty
--- directory, then puts back what the process had.
-local function withCache(body)
+-- Runs `body` with `variables` set (false unsets one), then puts back what the
+-- process had.
+local function withVariables(variables, body)
     local calls = rawget(_G, "__NUPP_TEST_HOST_CALLS")
     if type(calls) ~= "table" or calls.setenv == nil then
         test.suite.skip("needs the runner's environment host calls")
     end
     local saved = {}
-    for _, name in ipairs(VARIABLES) do
+    for name, value in pairs(variables) do
         saved[name] = os.getenv(name) or false
+        if value then
+            calls.setenv(name, value, 1)
+        else
+            calls.unsetenv(name)
+        end
     end
-    local directory = os.tmpname()
-    os.remove(directory)
-    assert(os.execute("mkdir -p '" .. directory .. "'") == 0)
-    calls.setenv(chunkfiles.MODULE_VARIABLE, directory, 1)
-    calls.setenv(chunkfiles.MODULE_ROOT_VARIABLE, "/checkout", 1)
-    calls.setenv(chunkfiles.MODULE_SALT_VARIABLE, "salt-one", 1)
-    local ok, problem = pcall(body, directory, calls)
+    local ok, problem = pcall(body, calls)
     for name, value in pairs(saved) do
         if value then
             calls.setenv(name, value, 1)
@@ -33,7 +33,6 @@ local function withCache(body)
             calls.unsetenv(name)
         end
     end
-    os.execute("rm -rf '" .. directory .. "'")
     assert(ok, problem)
 end
 
@@ -49,56 +48,83 @@ local function entry(text, relative)
     )
 end
 
-function M.aKeptModuleAnswersOnlyTheTextItWasKeptFor()
-    withCache(function()
+function M.anEntryNamesTheTextAndTheSettings()
+    withVariables({NUPP_FRAME_ARRAYS = false}, function(calls)
         local kept = assert(entry(TEXT), "a checkout's own module may be kept")
-        test.eq(chunkfiles.keptModule(kept), nil, "nothing is kept before it is")
-        chunkfiles.keepModule(kept, "chunk bytes")
-        test.eq(chunkfiles.keptModule(kept), "chunk bytes", "the kept chunk is answered for the same entry")
-
-        local edited = assert(entry((TEXT:gsub("return 1", "return 2"))))
-        test.eq(chunkfiles.keptModule(edited), nil, "an edit of the module's text misses")
+        test.eq(entry(TEXT), kept, "the same text names the same entry")
+        test.ne(entry((TEXT:gsub("return 1", "return 2"))), kept, "an edit names another")
+        calls.setenv("NUPP_FRAME_ARRAYS", "0", 1)
+        test.ne(entry(TEXT), kept, "a setting a compile reads names another")
     end)
 end
 
-function M.aSourceEditElsewhereMissesThroughTheSalt()
-    withCache(function(_, calls)
-        local kept = assert(entry(TEXT))
-        chunkfiles.keepModule(kept, "chunk bytes")
-        -- The runner's digest of src/ changes when any file under it does,
-        -- which an import of this module would be.
-        calls.setenv(chunkfiles.MODULE_SALT_VARIABLE, "salt-two", 1)
-        local after = assert(entry(TEXT))
-        test.eq(chunkfiles.keptModule(after), nil, "a changed source digest misses")
+function M.onlyTheCheckoutsOwnSourceIsKept()
+    test.eq(entry(TEXT, "tests/fixtures/example.nupp"), nil, "a module outside src/ is not kept")
+end
+
+function M.theDirectoryIsTheCheckoutsUnlessNamedOrTurnedOff()
+    withVariables({[chunkfiles.MODULE_VARIABLE] = false, [chunkfiles.DISABLE_VARIABLE] = false}, function(calls)
+        test.eq(chunkfiles.moduleDirectory("/checkout"), "/checkout/build/cache/modules")
+        calls.setenv(chunkfiles.MODULE_VARIABLE, "/elsewhere", 1)
+        test.eq(chunkfiles.moduleDirectory("/checkout"), "/elsewhere")
+        calls.setenv(chunkfiles.DISABLE_VARIABLE, "0", 1)
+        test.eq(chunkfiles.moduleDirectory("/checkout"), nil, "turned off, nothing is kept")
     end)
 end
 
-function M.onlyTheCheckoutsOwnSourceUnderItsRootIsKept()
-    withCache(function(_, calls)
-        test.eq(entry(TEXT, "tests/fixtures/example.nupp"), nil, "a module outside src/ is not kept")
-        test.eq(
-            chunkfiles.moduleEntry("/elsewhere", "src/nupp/example.nupp", "@x", "nupp.example", TEXT),
-            nil,
-            "another checkout's module is not kept"
-        )
-        calls.unsetenv(chunkfiles.MODULE_SALT_VARIABLE)
-        test.eq(entry(TEXT), nil, "a run that vouches for nothing keeps nothing")
+-- A module of the checkout's own that the core compiles as an instance.
+local MODULE = "src/nupp/runtime/chunkfiles.nupp"
+
+-- Compiles MODULE's `text` through the core chunk compiler, keeps it in a fresh
+-- directory and calls `body` with what it needs to ask for it again.
+local function keptFixture(body)
+    local ok, corechunk = pcall(require, "nupp.compiler.vm.corechunk")
+    local root = os.getenv("NUPP_COMPILER_ROOT")
+    if not ok or root == nil or rawget(_G, "__nupp_load_image") ~= nil then
+        test.suite.skip("needs the core and its chunk compiler")
+    end
+    if require("nupp.compiler.project.fingerprint").coreCompilerIdentity() == nil then
+        test.suite.skip("needs a core compiler that can name itself")
+    end
+    local directory = os.tmpname()
+    os.remove(directory)
+    assert(fs.mkdir(directory))
+    local home = directory .. "/home"
+    assert(fs.mkdir(home))
+    -- A shared-lane process that ran a Nupp suite checks module instances in that
+    -- suite's project (`useEnvironment`), which keeps nothing; this checks them
+    -- as a fresh process does, and puts the project back after.
+    local previous = corechunk.environmentInUse()
+    corechunk.useEnvironment(nil)
+    withVariables({NUPP_CACHE_HOME = home}, function()
+        local path = root .. "/" .. MODULE
+        local text = assert(fs.readFile(path))
+        local key = assert(entry(text, MODULE))
+        local chunk = assert(corechunk.compileModule(text, MODULE, "@" .. MODULE))
+        corechunk.keepModule(directory, path, key, text, chunk)
+        local ran, problem = pcall(body, corechunk, directory, path, key, text, chunk)
+        corechunk.useEnvironment(previous)
+        assert(ran, problem)
+    end)
+    os.execute("rm -rf '" .. directory .. "'")
+end
+
+function M.aKeptChunkAnswersWhileItsRecordHolds()
+    keptFixture(function(corechunk, directory, path, key, text, chunk)
+        local answered = corechunk.keptModule(directory, path, key, text)
+        test.eq(answered, chunk, "the kept chunk is answered: " .. tostring(answered == nil and corechunk.lastMiss()))
+        local edited = text .. "\n-- edited\n"
+        test.eq(corechunk.keptModule(directory, path, key, edited), nil, "other text than the record's misses")
     end)
 end
 
-function M.aChunkWrittenShortOfItsLengthAnswersNothing()
-    withCache(function(directory)
-        local kept = assert(entry(TEXT))
-        chunkfiles.keepModule(kept, "chunk bytes")
-        local name = assert(io.popen("ls '" .. directory .. "'")):read("*l")
-        local path = directory .. "/" .. name
-        local file = assert(io.open(path, "rb"))
-        local held = file:read("*a")
-        file:close()
-        file = assert(io.open(path, "wb"))
-        file:write(held:sub(1, -3))
-        file:close()
-        test.eq(chunkfiles.keptModule(kept), nil, "a truncated chunk is a miss")
+function M.aChunkSealedByAnotherUsersKeyIsNotAnswered()
+    keptFixture(function(corechunk, directory, path, key, text)
+        local other = directory .. "/other-home"
+        assert(fs.mkdir(other))
+        withVariables({NUPP_CACHE_HOME = other}, function()
+            test.eq(corechunk.keptModule(directory, path, key, text), nil, "another key's seal misses")
+        end)
     end)
 end
 
