@@ -1,6 +1,7 @@
 ---
 repo: nupp
 category: Standard library
+projected: true
 ---
 
 # Everyday geometry
@@ -261,7 +262,21 @@ report the measurements.
   - [ ] `geometry-expressibility` Record what current Nupp can express, what materializes, and what AOT refuses
     - The Design section lists, per operation area, what ordinary Nupp expresses, what it materializes and what `@aot` refuses, with the diagnostic code. Operator convenience is listed apart from a missing representation.
 - [ ] `geometry-operation-table` Implement the operation table using ordinary checked Nupp and fixed storage.
-  - `math.geometry` provides every operation in the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
+  - [ ] `geometry-vectors` Implement the vector operations
+    - Door: one-way: adds the public `math.geometry` namespace with its `f32` and `f64` vector types and operations, which the Tecs camera replacement calls. It starts with the vector row only, and each later row is its own leaf. It is the typed layer over the smaller flat `math.mat4` and `math.vec3` arithmetic in `math-matrix-math.md`, not a second copy of it.
+    - `math.geometry` provides the Vectors row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
+  - [ ] `geometry-matrices` Implement the matrix operations
+    - Door: one-way: adds the public `math.geometry` matrix types and operations, which the Tecs camera replacement calls.
+    - `math.geometry` provides the Matrices row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
+  - [ ] `geometry-quaternions` Implement the quaternion operations
+    - Door: one-way: adds the public `math.geometry` quaternion types and operations, which Tecs transform code calls.
+    - `math.geometry` provides the Quaternions row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
+  - [ ] `geometry-transforms` Implement the transform operations
+    - Door: one-way: adds the public `math.geometry` transform types and operations, which the Tecs camera replacement calls.
+    - `math.geometry` provides the Transforms row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
+  - [ ] `geometry-bounds` Implement the bounds operations
+    - Door: one-way: adds the public `math.geometry` bounds types and operations, which the retained batch bounds fixture calls.
+    - `math.geometry` provides the Bounds row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
 - [ ] `geometry-verify` Verify the library and lower it to each target (**PARALLEL**)
   - [ ] `geometry-correctness` Verify independent geometry behavior (**PARALLEL**)
     - [ ] `geometry-reference-cases` Add independent numerical reference cases
@@ -270,6 +285,7 @@ report the measurements.
       - Tests cover zeros, subnormals, extreme magnitudes, non-finite inputs, signed zero, singular/ill-conditioned matrices, quaternion antipodes and failure atomicity.
     - [ ] `geometry-tecs` Match the Tecs conventions
       - [ ] `geometry-tecs-adapter` Preserve existing Tecs conventions in a small adapter before any broad port.
+        - Door: one-way: adds a public `math.geometry` convention adapter (right-handed, negative-Z, `[0, 1]` depth), which the Tecs camera replacement calls.
         - A `math.geometry` adapter for the right-handed, negative-Z, `[0, 1]` depth convention reproduces the retained Tecs fixture outputs.
       - [ ] `geometry-tecs-replacement` Replace one real Tecs geometry calculation or add its general-library adapter
         - The retained Tecs camera calculation runs through the library and adapter with the same units, conventions, result lifetime and outputs as the fixture.
@@ -281,13 +297,14 @@ report the measurements.
         - A composed `@aot` transform that calls geometry destination forms checks and runs on the native core. Each case the subset still refuses is listed with its diagnostic code, and the compiler is extended only for a refusal a measured case shows.
       - [ ] `geometry-result-identity` Preserve returned-result identity when it escapes; eliminate materialized temporaries only where valid
         - The composed transform's hot path has no per-operation managed allocation or payload repacking. Tests show an escaping returned result keeps its identity.
-    - [ ] `geometry-destination-effects` Verify the destination/batch forms under existing effect checks
-      - Destination and batch forms pass the existing effect checks, and no form claims `noalloc` that only an optimized build satisfies.
     - [ ] `geometry-batch-simd` Run geometry batches with SIMD
       - [ ] `geometry-simd-batches` Run batches over existing AoS spans and SoA fields, with required SIMD where permitted
+        - Door: one-way: adds public batch forms over spans and SoA fields, which the retained batch point and bounds fixtures call.
         - Batch forms run over AoS spans and SoA fields, using required SIMD where the operation and arithmetic contract permit it.
       - [ ] `geometry-batch-edge-cases` Cover offsets, tails, empty inputs, disjoint/in-place variants, and unchanged reduction ordering
         - Tests cover offsets, tails, empty inputs, disjoint and in-place variants, and unchanged reduction ordering across supported CPU tiers.
+      - [ ] `geometry-destination-effects` Verify the destination/batch forms under existing effect checks
+        - Destination and batch forms pass the existing effect checks, and no form claims `noalloc` that only an optimized build satisfies.
     - [ ] `geometry-scalar-routes` Exercise the supported scalar library on current native and browser/portable routes
       - The scalar library tests pass on the native and browser/portable routes. Wasm AOT is tested on its own when admitted, not inferred from CPU success.
     - [ ] `geometry-gpu-prototype` Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts

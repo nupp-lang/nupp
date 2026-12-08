@@ -1,6 +1,7 @@
 ---
 repo: nupp
 category: Runtime
+projected: true
 ---
 
 # Core collector
@@ -291,9 +292,10 @@ This review adds no managed-result implementation or native acceptance.
       - Carry pointer-result INTERNAL signatures, retaining checked pointee and nullability contracts through source, graph and owned sink. A machine pointer class alone must not authorize dereferencing a different physical type.
   - [ ] `collector-root-ownership` Check safepoint roots and closure code ownership
     - [ ] `collector-safepoint-effects` Define final-core allocation/safepoint effects and root publication/recovery
-      - Define final-core allocation/safepoint effects and root publication/recovery against actual State/Frame owners before calling allocating collector services. Nonallocating INTERNAL leaf proofs do not establish managed-call safety. The existing VM recovery helper contract is not authority for a new core tuple; preserve frame ownership verification instead of bypassing it.
+      - A collector unit under `tests/core/units/nupp/core/` publishes roots against the final State/Frame owners, calls an allocating collector service, finds every root after it, and refuses a call whose frame ownership verification fails. Nonallocating INTERNAL leaf proofs do not establish managed-call safety. The existing VM recovery helper contract is not authority for a new core tuple; preserve frame ownership verification instead of bypassing it.
     - [ ] `collector-closure-ownership` Bind closure function identity to retained, traced code/image ownership.
       - Bind closure function identity to retained, traced code/image ownership.
+      - A collector unit under `tests/core/units/nupp/core/` drops every root but a closure, collects, and shows the closure's code/image owner retained and traced until the closure itself is reclaimed.
   - [ ] `collector-page-mapping` Validate page mapping and collector backing growth
     - Bind only map/unmap/page-size through checked Nupp bridge adapters; test the current bridge and collector backing path. Existing allocator and gray/root backing growth need real nullable/failure paths. Audit `pageRound` and `wordsGrow` overflow and failure atomicity before publication.
   - [ ] `collector-linked-borrows` Verify linked borrowed collector operations
@@ -305,3 +307,4 @@ This review adds no managed-result implementation or native acceptance.
       - Prove unchanged wordAt/setWordAt through a closed checked caller in normal and forced-spill modes, keeping raw unsafe access separate from borrowed access.
     - [ ] `collector-borrowed-fields` Extend permissions to borrowed pointer fields at the checked collector call boundaries
       - Extend permissions to borrowed pointer fields at the checked collector call boundaries
+      - The checked collector callers that read borrowed pointer fields compile, and a refusal test rejects the same field access without the borrowed-field permission.
