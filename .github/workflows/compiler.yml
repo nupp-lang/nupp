@@ -523,10 +523,10 @@ jobs:
   build-linux:
     name: Build the compiler / Linux arm64
     needs: [classify, mini-linux]
-    if: "!cancelled() && needs.classify.result == 'success' && needs.classify.outputs.build-linux == 'true'"
-    runs-on: ${{ needs.mini-linux.outputs.ready == 'true' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
-    outputs:
-      mini-handoff: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
+    if: >-
+      !cancelled() && needs.classify.result == 'success' && needs.classify.outputs.build-linux == 'true'
+      && needs.mini-linux.outputs.ready != 'true'
+    runs-on: ubuntu-24.04-arm
     # A cold start lowers the compiler twice from the pinned stage zero.
     # An empty native-core cache builds the compiler twice from the seed.
     # A change to the compiler's lowering builds it twice from cold on a
@@ -536,22 +536,16 @@ jobs:
     timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 45 || 240 }}
     steps:
       - name: Check out the repository
-        if: needs.mini-linux.outputs.ready != 'true'
         uses: actions/checkout@v5
 
-      - name: Use the compiler supplied by the mini
-        if: needs.mini-linux.outputs.ready == 'true'
-        run: echo "The private Linux ARM64 worker supplied this run's compiler."
-
       - name: Build the compiler
-        if: needs.mini-linux.outputs.ready != 'true'
         uses: ./.github/actions/prepare
         with:
           save: "true"
           trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
 
       - name: Prepare Node.js for this platform's test jobs
-        if: needs.mini-linux.outputs.ready != 'true' && needs.classify.outputs.linux-integration == 'true'
+        if: needs.classify.outputs.linux-integration == 'true'
         uses: ./.github/actions/test-node
         with:
           save: "true"
@@ -675,10 +669,12 @@ jobs:
   # now, beside this job rather than behind it.
   fast-checks:
     name: Fast checks
-    needs: [classify, build-linux]
+    needs: [classify, mini-linux, build-linux]
     env:
-      NUPP_CI_HANDOFF_NAME: ${{ needs.build-linux.outputs.mini-handoff }}
-    if: needs.classify.outputs.fast-checks == 'true'
+      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
+    if: >-
+      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
+      && needs.classify.outputs.fast-checks == 'true'
     runs-on: ubuntu-24.04-arm
     # Formatting the tree takes twenty minutes when a formatter or parser change
     # has emptied the format cache, and the check four.
@@ -739,10 +735,12 @@ jobs:
   # one list of steps.
   integration-linux:
     name: ${{ matrix.name }}
-    needs: [classify, build-linux]
+    needs: [classify, mini-linux, build-linux]
     env:
-      NUPP_CI_HANDOFF_NAME: ${{ needs.build-linux.outputs.mini-handoff }}
-    if: needs.classify.outputs.linux-integration == 'true'
+      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
+    if: >-
+      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
+      && needs.classify.outputs.linux-integration == 'true'
     runs-on: ubuntu-24.04-arm
     # A timeout is here to end a hang, so it has to sit above the work rather
     # than across it. A killed job also skips its post steps.
@@ -1213,10 +1211,12 @@ jobs:
   # says the compiler reproduces itself was the one most often not reached.
   fixpoint:
     name: Self-hosting fixpoint
-    needs: [classify, build-linux]
+    needs: [classify, mini-linux, build-linux]
     env:
-      NUPP_CI_HANDOFF_NAME: ${{ needs.build-linux.outputs.mini-handoff }}
-    if: needs.classify.outputs.fixpoint == 'true'
+      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
+    if: >-
+      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
+      && needs.classify.outputs.fixpoint == 'true'
     runs-on: ubuntu-24.04-arm
     # The core can need three full source builds even with the CLI restored.
     timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 26 || 330 }}
@@ -1302,10 +1302,12 @@ jobs:
   # provisions no platform matrix, no native toolchain and no GPU adapter.
   docs-site:
     name: Documentation and site
-    needs: [classify, build-linux]
+    needs: [classify, mini-linux, build-linux]
     env:
-      NUPP_CI_HANDOFF_NAME: ${{ needs.build-linux.outputs.mini-handoff }}
-    if: needs.classify.outputs.docs-site == 'true'
+      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
+    if: >-
+      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
+      && needs.classify.outputs.docs-site == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 25 || 60 }}
     steps:
@@ -1333,10 +1335,12 @@ jobs:
 
   gpu-conformance:
     name: GPU conformance / CI Lavapipe Vulkan
-    needs: [classify, build-linux]
+    needs: [classify, mini-linux, build-linux]
     env:
-      NUPP_CI_HANDOFF_NAME: ${{ needs.build-linux.outputs.mini-handoff }}
-    if: needs.classify.outputs.gpu-linux == 'true'
+      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
+    if: >-
+      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
+      && needs.classify.outputs.gpu-linux == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 25 || 30 }}
     steps:
@@ -1426,10 +1430,12 @@ jobs:
 
   proofs:
     name: C proofs
-    needs: [classify, build-linux]
+    needs: [classify, mini-linux, build-linux]
     env:
-      NUPP_CI_HANDOFF_NAME: ${{ needs.build-linux.outputs.mini-handoff }}
-    if: needs.classify.outputs.proofs == 'true'
+      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
+    if: >-
+      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
+      && needs.classify.outputs.proofs == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
@@ -1504,6 +1510,7 @@ jobs:
       && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     needs:
       - classify
+      - mini-linux
       - build-linux
       - build-macos
       - build-windows

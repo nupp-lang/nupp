@@ -6,8 +6,8 @@ set -eu
 # when other matrix work has already waited longer than the handoff costs.
 hosted_backlog() {
   local label=$1 runs run jobs
-  runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs?status=in_progress&per_page=5" \
-    --jq '.workflow_runs[].id') || return 1
+  runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs?per_page=30" \
+    --jq '[.workflow_runs[] | select(.status=="in_progress" or .status=="queued") | .id][:5][]') || return 1
   for run in $runs; do
     [ "$run" != "$GITHUB_RUN_ID" ] || continue
     jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100") || continue

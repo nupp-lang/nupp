@@ -20,6 +20,22 @@ class RequiredJobs(unittest.TestCase):
             {}, {"macos-integration": True}, self.jobs
         ), {"integration": "absent"})
 
+    def test_linux_compiler_can_come_from_either_worker(self):
+        jobs = {"build-linux": {"selectedBy": "linux-integration"}}
+        cases = [
+            ("skipped", "success", "true", {}),
+            ("skipped", "success", "false", {"build-linux": "skipped"}),
+            ("skipped", "failure", "true", {"build-linux": "skipped"}),
+            ("failure", "success", "true", {"build-linux": "failure"}),
+            ("success", "failure", "", {}),
+        ]
+        for hosted, request, ready, expected in cases:
+            with self.subTest(hosted=hosted, request=request, ready=ready):
+                needs = {"build-linux": {"result": hosted},
+                         "mini-linux": {"result": request, "outputs": {"ready": ready}}}
+                self.assertEqual(required_ci.selected_failures(
+                    needs, {"linux-integration": True}, jobs), expected)
+
     def test_unselected_failure_remains_failure(self):
         self.assertEqual(required_ci.selected_failures(
             {"integration": {"result": "failure"}}, {}, self.jobs
