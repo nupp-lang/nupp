@@ -2536,8 +2536,12 @@ local function conditional(ev: any, s: any): nil
         for which = 1, 2 do
             builder.place(b, which == 1 and yes or no)
             if builder.reachable(b) then
+                -- What an arm learns, such as a nested `if` that leaves, holds
+                -- only in that arm: the join below takes the other arm too.
+                local mark = #ev.undo
                 exec(ev, which == 1 and s.yes or s.no)
                 builder.jump(b, after)
+                forget(ev, mark)
             end
         end
         builder.place(b, after)

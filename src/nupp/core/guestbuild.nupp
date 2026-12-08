@@ -270,6 +270,8 @@ local CASES: {[string]: {
     },
     peGlobals = {fixture = "catalog-pe-globals", version = 8, compiler = "tests/core/guests/evaluated.lua"},
     peGlobalsLowered = {fixture = "catalog-pe-globals", version = 8, compiler = "tests/core/guests/lowered.lua"},
+    peBranches = {fixture = "catalog-pe-branches", version = 8, compiler = "tests/core/guests/evaluated.lua"},
+    peBranchesLowered = {fixture = "catalog-pe-branches", version = 8, compiler = "tests/core/guests/lowered.lua"},
     callsProtected = {fixture = "catalog-calls-protected", version = 8},
     protectedpacks = {fixture = "catalog-protected-packs", version = 8},
     compoundfloat = {fixture = "catalog-compound-float", version = 8},

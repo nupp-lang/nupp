@@ -191,6 +191,10 @@ local CASES = {
     -- ways, as the test library's case context is read.
     {"peGlobals", 0x7FFF000000000007},
     {"peGlobalsLowered", 0x7FFF000000000007},
+    -- Branches on booleans a caller passes, built both ways, as `simd`'s
+    -- lane extrema test them.
+    {"peBranches", 0x7FFF000000000007},
+    {"peBranchesLowered", 0x7FFF000000000007},
     {"callsProtected", 0x7FFF00001E76EFC7},
     {"protectedpacks", 0x7FFF000000000001},
     {"compoundfloat", 0x402F000000000000},
