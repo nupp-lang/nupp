@@ -257,8 +257,8 @@ on `PATH` or uses the executable named by `CBMC`. See
   that machine's setup; how to set one up is machine-specific and stays out of
   this repository. Run the suites that cover the change on each platform it can
   reach. CI does not run macOS for a push: a change is tested on a Mac before
-  it is pushed, and the nightly run is the backstop. Put `[ci macos]` in a
-  commit message to ask for it anyway. A change that cannot behave
+  it is pushed, and the nightly run is the backstop. Add the `ci:macos`
+  label to the PR to ask for it anyway. A change that cannot behave
   differently, such as most checker, compiler and library work, does not need
   this. A failure that appears only
   under emulation (x86-64 on ARM, for one) is checked against CI before the
@@ -352,6 +352,9 @@ from the sections above.
   not that each needs its own PR. Split a group only when two sessions
   really build its tasks at once. A PR under about 200 changed lines whose
   group has another ready task takes that task in before it goes to CI.
+- CI runs on ready PRs only, not on bare branches or drafts. Work on a draft
+  PR runs the focused suites locally with `scripts/test-changed
+  origin/core-dev`; CI runs once it is marked ready.
 - Write `Closes #N` for the task issue in the PR body.
 - `core-dev` requires every review thread to be resolved. Lenses post
   body-only reviews; when one leaves a line comment anyway, resolve its thread
