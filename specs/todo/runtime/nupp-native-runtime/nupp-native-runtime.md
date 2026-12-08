@@ -78,9 +78,9 @@ implementation against the shipped client.
     - [ ] `target-parity` Verify browser, Wasm, GPU and target-specific delivery (**MANUAL**)
       - Record real browser and GPU runs and explicit SIMD coverage on each claimed target.
       - Where a target promises no-codegen delivery, exercise it with executable memory denied. Claim a console ABI only after testing it with its SDK.
-    - [ ] `root-retirement` Verify root accounting and retirement
+    - [x] `root-retirement` Verify root accounting and retirement
       - Exercise root enumeration, accounting and storage retirement under allocation pressure. Collector metadata can make progress independently of collected allocations.
-    - [ ] `collector-units` Cover collector edge cases deterministically
+    - [x] `collector-units` Cover collector edge cases deterministically
       - Use the existing collector fixtures to pin root retirement, weak references, finalizers and allocation during collection.
     - [ ] `io-diagnostics` Finish file-method error coverage
       - Exercise receiver and argument positions for both method and explicit receiver calls. Preserve the published error and resource behavior on each affected platform.
