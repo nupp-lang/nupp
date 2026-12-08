@@ -269,6 +269,8 @@ on `PATH` or uses the executable named by `CBMC`. See
 - What CI runs for a change is decided by `.github/scripts/classify-changes.lua`
   from the paths it touches, and `required-ci` is the single status that
   summarizes the run. A path no rule classifies selects the general jobs.
+  A pull request or task-branch run keeps only the Linux checks; macOS,
+  Windows and the fixpoint run in the merge queue on the commit it lands.
   The C proofs run only when a covered C source or header changes.
   `tests/tools/repository/cichangeclassifiertest.lua` and
   `.github/ci-coverage.json` hold the classifier, the workflow and the test
