@@ -1,0 +1,55 @@
+name: Request a PR compiler
+on:
+  workflow_call:
+    inputs:
+      platform: {type: string, required: true}
+    outputs:
+      ready: {value: "${{ jobs.request.outputs.ready }}"}
+permissions: {}
+jobs:
+  request:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: write
+      contents: read
+    outputs:
+      ready: ${{ steps.publish.outcome == 'success' }}
+    steps:
+      - name: Dispatch the protected workflow and collect this run's compiler
+        id: collect
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          PLATFORM: ${{ inputs.platform }}
+          RELAY_REF: ${{ vars.NUPP_MINI_RELAY_REF || 'core-dev' }}
+          RELAY_WORKFLOW: ${{ vars.NUPP_MINI_RELAY_WORKFLOW || 'mini-compiler.yml' }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions"
+          relay=$(jq -n --arg ref "$RELAY_REF" --arg pr "$PR" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg merge "$GITHUB_SHA" --arg platform "$PLATFORM" \
+            '{$ref,inputs:{$pr,$run,$attempt,$merge,$platform}}' |
+            gh api -H 'X-GitHub-Api-Version: 2026-03-10' "$api/workflows/$RELAY_WORKFLOW/dispatches" --input - --jq .workflow_run_id)
+          [[ $relay =~ ^[1-9][0-9]*$ ]]
+          echo "Compiler relay: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$relay"
+          while :; do
+            state=$(gh api "$api/runs/$relay" --jq '.conclusion // .status')
+            case "$state" in
+              success) break ;;
+              queued|in_progress|requested|waiting|pending) sleep 6 ;;
+              *) exit 1 ;;
+            esac
+          done
+          gh run download "$relay" --repo "$GITHUB_REPOSITORY" --name "mini-compiler-$PLATFORM-$GITHUB_SHA" --dir "$RUNNER_TEMP/handoff"
+          test -s "$RUNNER_TEMP/handoff/core-cli.tar" && test -s "$RUNNER_TEMP/handoff/compiler-key"
+      - name: Publish the compiler for this matrix
+        id: publish
+        if: steps.collect.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mini-compiler-${{ inputs.platform }}
+          path: ${{ runner.temp }}/handoff/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 2

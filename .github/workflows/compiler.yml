@@ -471,11 +471,41 @@ jobs:
   # than a new runner and a new runtime at once. Linux x64 users stay on the
   # last release before the flip until an x86 encoder exists. The classifier
   # and `required-ci`, which run no compiler, stay where they were.
+  mini-linux:
+    name: mini/ci (linux)
+    needs: classify
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.user.id == 190930 &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      vars.NUPP_MINI_COMPILER == 'true' && needs.classify.outputs.build-linux == 'true'
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/request-mini-compiler.yml
+    with:
+      platform: linux
+
+  mini-macos:
+    name: mini/ci (macos)
+    needs: classify
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.user.id == 190930 &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      vars.NUPP_MINI_COMPILER == 'true' && needs.classify.outputs.build-macos == 'true' && (needs.classify.outputs.macos-integration == 'true' || contains(needs.classify.outputs.selection, '"bootstrap"') || contains(needs.classify.outputs.selection, '"packaging"'))
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/request-mini-compiler.yml
+    with:
+      platform: macos
+
   build-linux:
     name: Build the compiler / Linux arm64
-    needs: classify
-    if: needs.classify.outputs.build-linux == 'true'
-    runs-on: ubuntu-24.04-arm
+    needs: [classify, mini-linux]
+    if: "!cancelled() && needs.classify.result == 'success' && needs.classify.outputs.build-linux == 'true'"
+    runs-on: ${{ needs.mini-linux.outputs.ready == 'true' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    outputs:
+      mini-handoff: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
     # A cold start lowers the compiler twice from the pinned stage zero.
     # An empty native-core cache builds the compiler twice from the seed.
     # A change to the compiler's lowering builds it twice from cold on a
@@ -485,24 +515,30 @@ jobs:
     timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 45 || 240 }}
     steps:
       - name: Check out the repository
+        if: needs.mini-linux.outputs.ready != 'true'
         uses: actions/checkout@v5
 
+      - name: Use the compiler supplied by the mini
+        if: needs.mini-linux.outputs.ready == 'true'
+        run: echo "The private Linux ARM64 worker supplied this run's compiler."
+
       - name: Build the compiler
+        if: needs.mini-linux.outputs.ready != 'true'
         uses: ./.github/actions/prepare
         with:
           save: "true"
           trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
 
       - name: Prepare Node.js for this platform's test jobs
-        if: needs.classify.outputs.linux-integration == 'true'
+        if: needs.mini-linux.outputs.ready != 'true' && needs.classify.outputs.linux-integration == 'true'
         uses: ./.github/actions/test-node
         with:
           save: "true"
 
   build-macos:
     name: Build the compiler / macOS arm64
-    needs: classify
-    if: needs.classify.outputs.build-macos == 'true'
+    needs: [classify, mini-macos]
+    if: "!cancelled() && needs.classify.result == 'success' && needs.classify.outputs.build-macos == 'true'"
     runs-on: macos-15
     env:
       NUPP_CI_MACOS_PACKAGE_SMOKE: >-
@@ -514,6 +550,13 @@ jobs:
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
+
+      - name: Restore the macOS compiler supplied by the mini
+        if: needs.mini-macos.outputs.ready == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: mini-compiler-macos
+          path: ${{ runner.temp }}/nupp-compiler-handoff
 
       - name: Build the compiler
         if: needs.classify.outputs.macos-integration == 'true' || env.NUPP_CI_MACOS_PACKAGE_SMOKE == 'true'
@@ -611,6 +654,8 @@ jobs:
   fast-checks:
     name: Fast checks
     needs: [classify, build-linux]
+    env:
+      NUPP_CI_HANDOFF_NAME: ${{ needs.build-linux.outputs.mini-handoff }}
     if: needs.classify.outputs.fast-checks == 'true'
     runs-on: ubuntu-24.04-arm
     # Formatting the tree takes twenty minutes when a formatter or parser change
@@ -673,6 +718,8 @@ jobs:
   integration-linux:
     name: ${{ matrix.name }}
     needs: [classify, build-linux]
+    env:
+      NUPP_CI_HANDOFF_NAME: ${{ needs.build-linux.outputs.mini-handoff }}
     if: needs.classify.outputs.linux-integration == 'true'
     runs-on: ubuntu-24.04-arm
     # A timeout is here to end a hang, so it has to sit above the work rather
@@ -1145,6 +1192,8 @@ jobs:
   fixpoint:
     name: Self-hosting fixpoint
     needs: [classify, build-linux]
+    env:
+      NUPP_CI_HANDOFF_NAME: ${{ needs.build-linux.outputs.mini-handoff }}
     if: needs.classify.outputs.fixpoint == 'true'
     runs-on: ubuntu-24.04-arm
     # The core can need three full source builds even with the CLI restored.
@@ -1232,6 +1281,8 @@ jobs:
   docs-site:
     name: Documentation and site
     needs: [classify, build-linux]
+    env:
+      NUPP_CI_HANDOFF_NAME: ${{ needs.build-linux.outputs.mini-handoff }}
     if: needs.classify.outputs.docs-site == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 25 || 60 }}
@@ -1261,6 +1312,8 @@ jobs:
   gpu-conformance:
     name: GPU conformance / CI Lavapipe Vulkan
     needs: [classify, build-linux]
+    env:
+      NUPP_CI_HANDOFF_NAME: ${{ needs.build-linux.outputs.mini-handoff }}
     if: needs.classify.outputs.gpu-linux == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 25 || 30 }}
@@ -1352,6 +1405,8 @@ jobs:
   proofs:
     name: C proofs
     needs: [classify, build-linux]
+    env:
+      NUPP_CI_HANDOFF_NAME: ${{ needs.build-linux.outputs.mini-handoff }}
     if: needs.classify.outputs.proofs == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10

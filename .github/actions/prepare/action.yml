@@ -155,7 +155,7 @@ runs:
       uses: actions/download-artifact@v4
       continue-on-error: true
       with:
-        name: ${{ steps.keys.outputs.artifact }}
+        name: ${{ env.NUPP_CI_HANDOFF_NAME || steps.keys.outputs.artifact }}
         path: ${{ runner.temp }}/nupp-compiler-handoff
 
     # GitHub scopes caches to their queue ref. A trunk push or a rebuilt
