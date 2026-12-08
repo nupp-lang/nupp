@@ -128,7 +128,7 @@ implementation against the shipped client.
     - [ ] `records-structs-layout` Enforce checked record and struct layout and storage
       - Follow the [struct-reference](struct-references.md) and [table](core-design-tables-and-objects.md) designs. Tests cover field layout and storage for records and structs on the core.
     - [ ] `records-structs-writes` Enforce record and struct write rules
-      - Door: one-way: the checker refuses writes it accepts today, so existing programs can stop checking.
+      - Door: one-way: the checker starts refusing writes it accepts today, so existing programs that make them stop compiling.
       - Tests show the checker and the core refuse the writes the struct-reference design forbids, and allow the others.
     - [ ] `lua-differences-docs` Compare with Lua and record the differences, one task at a time
       - [ ] `lua-library` Close documented Lua-subset library gaps
@@ -151,6 +151,7 @@ implementation against the shipped client.
       - Verify invalidation of inlined bodies, layout refusal or migration, and pending task/schema behavior. Retain published safe-point replacement coverage.
     - [ ] `snapshot-history` Build bounded snapshot history and rewind
       - [ ] `snapshot-history-branches` Keep a bounded history of independent branches
+        - Door: one-way: adds the public history object the Tecs snapshot plan names, whose API doesn't exist yet.
         - Following the Tecs snapshot plan, tests rewind to any retained snapshot on each of two independent branches, and the oldest snapshot past the retention bound is dropped.
       - [ ] `snapshot-history-replay` Replay from a snapshot without repeating external effects
         - Following the Tecs snapshot plan, a replay from a retained snapshot reaches the same state as the first run, and a test shows each external effect happens once.
