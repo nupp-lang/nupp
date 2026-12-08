@@ -29,7 +29,12 @@ end
 -- together prevents the largest suites from setting the runtime of a shard.
 local SHELL_CASES = "benchprojectstest,referencetest,buildtest,bundlethreadtest,builtinyamltest,sqliteclosuretest,lsptest"
 local WINDOWS_SHELL_CASES = SHELL_CASES .. ",parallelchecktest,hotreloadtest,builtinpackagetest"
-local SHARED_CASES = "serdedocumentcontracttest,serdebindingcontracttest,serdeprotocolcontracttest,builtinclosuretest"
+-- guestartifactcallstest is the heaviest shared suite, so the deal always
+-- gives it to the first shard, where four workers ran its guest builds
+-- at once: on Linux arm64 that shard's runner shut down six minutes into
+-- the set holding it, in about half the runs of 8 December.
+local SHARED_CASES = "serdedocumentcontracttest,serdebindingcontracttest,serdeprotocolcontracttest,builtinclosuretest,"
+    .. "guestartifactcallstest"
 
 local function caseLeg(title, suites, shards)
     return {kind = "lane", title = title, select = "--case-shards=" .. suites, shards = shards, jobs = 1}
@@ -79,10 +84,7 @@ composer.platforms = {
             -- minutes by the runner's shutdown signal (19 November). A `core`
             -- leg here, as on macOS below, is all it takes once the core runs.
             {kind = "lane", title = "worker channels", select = "--group=awaits-core", shards = 2, jobs = 1},
-            -- Sixteen suites per set of workers: at thirty-two, the shared and
-            -- shell shards' four workers grew until the runner shut down six
-            -- minutes in, in about half the runs of 8 December.
-            lane("shared", GROUPED, 4, 16, 0, false, SHARED_CASES),
+            lane("shared", GROUPED, 4, 32, 0, false, SHARED_CASES),
             caseLeg("shared cases", SHARED_CASES, 7),
             -- The delivery suite builds native bundles inside each worker.
             -- A runner shut down when four builds from that suite ran together.
@@ -94,7 +96,7 @@ composer.platforms = {
                 jobs = 2
             },
             {kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 6, jobs = 2},
-            lane("shell", GROUPED, 3, 16, 0, false, SHELL_CASES),
+            lane("shell", GROUPED, 3, 0, 0, false, SHELL_CASES),
             caseLeg("shell cases", SHELL_CASES, 6),
         },
     },
