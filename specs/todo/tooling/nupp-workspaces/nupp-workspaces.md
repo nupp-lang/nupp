@@ -1,6 +1,7 @@
 ---
 repo: nupp
 category: Tooling
+projected: true
 ---
 
 # Workspaces and project dependencies

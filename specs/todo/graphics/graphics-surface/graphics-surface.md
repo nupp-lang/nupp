@@ -1,6 +1,7 @@
 ---
 repo: nupp
 category: Graphics
+projected: true
 ---
 
 # Graphics surface

@@ -1,6 +1,7 @@
 ---
 repo: nupp
 category: Performance
+projected: true
 ---
 
 # Low-copy byte pipelines

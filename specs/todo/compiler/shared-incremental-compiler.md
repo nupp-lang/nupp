@@ -1,6 +1,7 @@
 ---
 repo: nupp
 category: Compiler
+projected: true
 ---
 
 # Compiler build speed and shared incremental state

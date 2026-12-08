@@ -1,6 +1,7 @@
 ---
 repo: nupp
 category: Testing
+projected: true
 ---
 
 # CI reliability and build speed

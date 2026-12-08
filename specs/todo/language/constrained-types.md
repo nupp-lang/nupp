@@ -1,6 +1,7 @@
 ---
 repo: nupp
 category: Language
+projected: true
 ---
 
 # Constrained types through refinement predicates

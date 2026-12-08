@@ -1,6 +1,7 @@
 ---
 repo: nupp
 category: Compiler
+projected: true
 ---
 
 # Single IR: the CFG
@@ -58,5 +59,5 @@ image decoder and its recorded format guarantees.
       - Exercise captures, ownership moves and roots across collection, failure and suspension using executable guests.
     - [ ] `cfg-retained-contracts` Validate retained call, type and effect contracts
       - Revalidate references and contracts on load for captures, refined types, checked effects and physical ownership. Encode additions in a versioned schema.
-    - [ ] `cfg-raw-admission` Verify raw admission and actual guest execution
+    - [x] `cfg-raw-admission` Verify raw admission and actual guest execution
       - Exercise malformed register windows, invalid function and signature references, and failure before publication under both normal and spill modes.

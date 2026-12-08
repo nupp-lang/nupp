@@ -1,6 +1,7 @@
 ---
 repo: nupp
 category: Language
+projected: true
 ---
 
 # Associated types: adopt them where the implementor chooses

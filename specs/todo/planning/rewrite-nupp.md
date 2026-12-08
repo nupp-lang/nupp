@@ -1,6 +1,7 @@
 ---
 repo: nupp
 category: Planning
+projected: true
 ---
 
 # Rewrite Nupp
@@ -61,3 +62,5 @@ promotion decision. SIMD operations stay explicit in the source.
       - Review both results. If the candidate changes inputs covered by the catalog receipt, rerun the affected shards on the candidate before promotion.
       - Record the approved candidate and advance Nupp main to that revision.
   - [ ] `rewrite-nupp-runtime` Deliver the remaining [native runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md) work
+    - Depends on spec: `nupp-native-runtime`
+    - `specs/done/runtime/nupp-native-runtime/nupp-native-runtime.md` exists on `core-dev`, and its spec parent issue is closed.

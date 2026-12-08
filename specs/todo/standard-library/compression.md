@@ -1,6 +1,7 @@
 ---
 repo: nupp
 category: Standard library
+projected: true
 ---
 
 # Compression

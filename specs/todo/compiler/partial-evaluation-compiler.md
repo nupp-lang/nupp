@@ -1,6 +1,7 @@
 ---
 repo: nupp-pe
 category: Compiler
+projected: true
 ---
 
 # Partial-evaluation compiler
@@ -307,7 +308,7 @@ closures or suspension follows the compiler track.
       - Every function whose constructs the evaluator supports compiles through it in the real build; the rest fall back to `functiongraph`, and the build records which path each function took.
       - `nupp fixpoint` is byte-identical, the full suite passes, and self-build time is within 5% of the generated-C baseline.
       - The narrow `pe` CI rule and `pewiringtest` are removed, so evaluator changes select the compiler's checks.
-    - [ ] `pe-compile-closures-errors` Compile closures, errors and cleanup through the evaluator
+    - [x] `pe-compile-closures-errors` Compile closures, errors and cleanup through the evaluator
       - Closures, captures, `error`, `pcall`, `defer` and metamethod dispatch lower through the evaluator and agree with `functiongraph` and interpretation, including error order.
       - Functions using them route through the evaluator in the real build whenever their other constructs are supported, and `functiongraph`'s handling of a construct is deleted once no function using it still falls back.
     - [ ] `pe-compile-casts` Compile casts and parameter modes through the evaluator
@@ -333,7 +334,7 @@ closures or suspension follows the compiler track.
       - The handlers for `Move`, `Nil`, `Not`, `JmpIf`, `JmpIfNot` and `GetCell` come from evaluating the step function with the opcode known and every operand unknown, run through generated C, and leave the same frame windows, results and dispatch as the shipped handlers.
     - [ ] `pe-handlers-and-baseline` Replace the handlers and build the baseline JIT (**PARALLEL**)
       - [ ] `pe-handlers-track` Replace the interpreter handlers
-        - [ ] `residual-graphs` Replace the shipped handlers with derived ones
+        - [x] `residual-graphs` Replace the shipped handlers with derived ones
           - Every dispatched handler comes from the step function, issued through the native frame and service contracts, and `__core-c` emits it under the shipped name.
           - Derived handlers replace the shipped ones in the generated runtime, the full suite passes, and the derived handlers compile to no more instructions in total than the shipped ones, with none more than one instruction over its shipped handler.
         - [ ] `residual-shipped-handlers` Delete the shipped handlers
@@ -342,11 +343,11 @@ closures or suspension follows the compiler track.
         - [ ] `baseline-stitch` Stitch per-opcode templates into compiled functions
           - Per-opcode templates are lowered through the owned backend at build time into ARM64 code with holes for slot offsets, branch targets and exit pcs, and a stitcher copies and patches them into one handler-ABI function per hot function.
           - Stitched functions read operands from the frame windows, exit by writing live slots and returning the exit pc to the handler, run through the bridge's bundle loader, and agree with the shipped interpreter on generated programs.
-        - [ ] `baseline-safepoints` Charge, poll and service finalizers in compiled code
+        - [x] `baseline-safepoints` Charge, poll and service finalizers in compiled code
           - Stitched code charges the budget and polls where the interpreter's handlers do, and resumes at any instruction through per-instruction entries. A multi-slice test shows a task parks at the same pc with the same window and remaining budget as the interpreter at every slice.
-        - [ ] `baseline-measure` Measure the baseline JIT
+        - [x] `baseline-measure` Measure the baseline JIT
           - Report compile latency per instruction, split by pass, and run time against the interpreter and generated C.
-        - [ ] `baseline-publish` Publish compiled code at run time
+        - [x] `baseline-publish` Publish compiled code at run time
           - A bridge export maps, write-protects, flushes and frees compiled code, the JIT is opt-in with the no-JIT gate as the default, and compiled code has an arena owner the collector traces.
           - A test installs, runs and frees stitched code inside a running program.
         - [ ] `baseline-tier` Tier up hot functions in the running runtime

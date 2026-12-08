@@ -1,6 +1,7 @@
 ---
 repo: nupp
 category: Testing
+projected: true
 ---
 
 # Make Nupp cheap to change

@@ -1,6 +1,7 @@
 ---
 repo: nupp
 category: Runtime
+projected: true
 ---
 
 # Parallel access to game storage
