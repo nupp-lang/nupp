@@ -1,0 +1,66 @@
+# Gives each new head of a PR into core-dev a status for every lens and
+# graph context that the PR doesn't need, so one ruleset fits spec PRs and
+# code PRs. The lens-review and spec-to-issues skills from
+# mtdowling/avoozl post the statuses a PR does need (AGENTS.md,
+# "Work-loop sessions"). Task issues close through `Closes #N` in the PR
+# body, so this has no close job.
+#
+# It runs no compiler and reads only the PR's file list, so the classifier
+# leaves it out of the compiler matrix (`automation`).
+name: Minimal
+on:
+  pull_request:
+    branches: [core-dev]
+    types: [opened, synchronize, reopened]
+permissions: {}
+jobs:
+  defaults:
+    name: Mark the statuses this PR doesn't need
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Post "Not needed" or "Waiting" on the head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # A spec file is a Markdown file under specs/ or design/, or a
+          # Kiro spec file. Any other changed file is code.
+          spec=false code=false
+          while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            if [[ "$f" =~ ^(specs|design)/.+\.md$ || "$f" == .kiro/specs/* ]]; then
+              spec=true
+            else
+              code=true
+            fi
+          done < <(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename')
+          # Never replace a status a lens already posted on this head.
+          # shortcut: a lens status posted between this read and the post
+          # below is replaced by pending; rerun that lens to fix it.
+          posted=$(gh api "repos/$REPO/commits/$HEAD/status" --jq '[.statuses[].context]')
+          post() {
+            if jq -e --arg c "$1" 'index($c)' <<< "$posted" >/dev/null; then return; fi
+            gh api "repos/$REPO/statuses/$HEAD" -f state="$2" -f context="$1" \
+              -f description="$3" >/dev/null
+            echo "$1: $2 ($3)" | tee -a "$GITHUB_STEP_SUMMARY"
+          }
+          if [ "$spec" = true ]; then
+            post lens/design pending "Waiting for the design lens"
+            post spec/graph pending "Waiting for the issue graph comment"
+          else
+            post lens/design success "Not needed: no spec files"
+            post spec/graph success "Not needed: no spec files"
+          fi
+          if [ "$code" = true ]; then
+            post lens/code pending "Waiting for the code lens"
+          else
+            post lens/code success "Not needed: spec files only"
+          fi
+          post lens/doors pending "Waiting for the doors lens"
