@@ -33,8 +33,16 @@ jobs:
             gh api -H 'X-GitHub-Api-Version: 2026-03-10' "$api/workflows/$RELAY_WORKFLOW/dispatches" --input - --jq .workflow_run_id)
           [[ $relay =~ ^[1-9][0-9]*$ ]]
           echo "Compiler relay: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$relay"
+          # Dispatch can return an ID before the run is visible to GET.
+          misses=0
           while :; do
-            state=$(gh api "$api/runs/$relay" --jq '.conclusion // .status')
+            if ! state=$(gh api "$api/runs/$relay" --jq '.conclusion // .status'); then
+              misses=$((misses + 1))
+              (( misses < 10 )) || exit 1
+              sleep 3
+              continue
+            fi
+            misses=0
             case "$state" in
               success) break ;;
               queued|in_progress|requested|waiting|pending) sleep 6 ;;

@@ -11,7 +11,12 @@ test "$(gh api "$repo/git/ref/pull/$PR/merge" --jq .object.sha)" = "$MERGE"
 gh api "$repo/actions/runs/$RUN/attempts/$ATTEMPT" |
   jq -e --arg head "$head" --argjson pr "$PR" '
     .event=="pull_request" and .path==".github/workflows/compiler.yml" and
-    .status=="in_progress" and .head_sha==$head and any(.pull_requests[]; .number==$pr)' >/dev/null
+    (.status=="in_progress" or .status=="queued") and .head_sha==$head and any(.pull_requests[]; .number==$pr)' >/dev/null
+
+# An active request job proves this platform is selected and its consumer is waiting.
+gh api "$repo/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" |
+  jq -e --arg job "mini/ci ($PLATFORM) / request" \
+    'any(.jobs[]; .name==$job and .status=="in_progress")' >/dev/null
 
 umask 077
 dir=$(mktemp -d)

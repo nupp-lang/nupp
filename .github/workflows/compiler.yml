@@ -155,6 +155,8 @@ jobs:
       build-macos: ${{ steps.matrix.outputs.build-macos }}
       build-windows: ${{ steps.matrix.outputs.build-windows }}
       selection: ${{ steps.classify.outputs.selection }}
+      mini-linux: ${{ steps.mini-route.outputs.linux }}
+      mini-macos: ${{ steps.mini-route.outputs.macos }}
     steps:
 
       - name: Check out the repository
@@ -427,6 +429,25 @@ jobs:
             || steps.classify.outputs.fixpoint == 'true' }}
         run: luajit .github/scripts/compose-integration-matrix.lua
 
+      - name: Keep exact hosted compiler cache hits on the fast path
+        id: mini-route
+        if: >-
+          github.event_name == 'pull_request' && github.event.pull_request.user.id == 190930 &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          vars.NUPP_MINI_COMPILER == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          USE_MINI: ${{ contains(github.event.pull_request.labels.*.name, 'ci:mini') }}
+          LINUX: ${{ steps.matrix.outputs.build-linux }}
+          MACOS: ${{ steps.matrix.outputs.build-macos }}
+          PINS: ${{ hashFiles('scripts/toolchain.pins') }}
+          # Match the compiler inputs in .github/actions/prepare.
+          INPUTS: >-
+            ${{ hashFiles('src/**', 'templates/**', 'native/**', 'runtime/**', 'scripts/**', 'bin/**',
+            'nupp.lua', 'notices/**', 'tests/run.lua') }}
+        run: bash .github/scripts/route-mini-compiler.sh
+
       - name: Restore merged suite history
         id: timing-history
         if: steps.matrix.outputs.linux-legs != '[]' || steps.matrix.outputs.windows-legs != '[]' || steps.matrix.outputs.macos-legs != '[]'
@@ -477,7 +498,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request' && github.event.pull_request.user.id == 190930 &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      vars.NUPP_MINI_COMPILER == 'true' && needs.classify.outputs.build-linux == 'true'
+      needs.classify.outputs.mini-linux == 'true'
     permissions:
       contents: read
       actions: write
@@ -491,7 +512,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request' && github.event.pull_request.user.id == 190930 &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      vars.NUPP_MINI_COMPILER == 'true' && needs.classify.outputs.build-macos == 'true' && (needs.classify.outputs.macos-integration == 'true' || contains(needs.classify.outputs.selection, '"bootstrap"') || contains(needs.classify.outputs.selection, '"packaging"'))
+      needs.classify.outputs.mini-macos == 'true' && (needs.classify.outputs.macos-integration == 'true' || contains(needs.classify.outputs.selection, '"bootstrap"') || contains(needs.classify.outputs.selection, '"packaging"'))
     permissions:
       contents: read
       actions: write
