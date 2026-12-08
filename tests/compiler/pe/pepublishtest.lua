@@ -1,0 +1,106 @@
+-- Publishing compiled code at run time (partial-evaluation compiler, Decision
+-- 12): a running program, built as a runtime unit
+-- (publish/nupp/core/publishunits.nupp), installs stitched code through the
+-- bridge's code-publication export, runs it, and frees it, while the
+-- collector traces the code's owner. The code agrees with the shipped
+-- interpreter's handlers, and without NUPP_CORE_JIT=1 the bridge's no-JIT
+-- gate refuses to publish it.
+local test = require("assert")
+local paths = require("helpers.paths")
+local runner = require("nupp.core.unitrunner")
+local sharedcache = require("nupp.core.sharedcache")
+local stitcher = require("nupp.compiler.pe.stitch")
+local harness = dofile(paths.tests .. "/compiler/pe/stitchharness.lua")
+local M = {}
+
+local FIELDS, quote = harness.FIELDS, harness.quote
+-- publishunits.nupp's answer when the bridge refuses the code.
+local REFUSED = 1000000
+
+local function unit(dir)
+    local fixtures = {
+        {
+            moduleName = "nupp.core.publishunits",
+            path = paths.root .. "/tests/compiler/pe/publish/nupp/core/publishunits.nupp",
+            include = "tests/compiler/pe/publish"
+        },
+        {
+            moduleName = "nupp.core.unitentry",
+            path = paths.root .. "/tests/core/units/nupp/core/unitentry.nupp",
+            include = "tests/core/units"
+        }
+    }
+    local built = runner.build(
+        fixtures,
+        {{"nupp.core.publishunits", "run", 1, "input"}},
+        "normal",
+        sharedcache.directory("kernels")
+    )
+    local path = dir .. "/publish.bundle"
+    harness.write(path, built.bundle)
+
+    return path
+end
+
+-- The unit's input for `program`: the stitched code, what it runs on, and
+-- the interpreter's answer for it.
+local function inputFor(s, program, expected)
+    local stitched = stitcher.stitch(s.handles, program.code, 0, #program.code // 16 - 1, s.dispatch)
+    local code = harness.image(s, stitched, program.code)
+    code = code .. string.rep("\0", -#code % 8)
+    local head = {0, #code, harness.SCRATCH}
+    for _, value in ipairs(harness.inputOf(program)) do
+        head[#head + 1] = value
+    end
+    for f = 1, #FIELDS do
+        head[#head + 1] = expected[f]
+    end
+
+    return harness.words(head) .. code
+end
+
+local function answer(tool, bundle, input, jit)
+    harness.write(bundle .. ".in", input)
+    local status, text = harness.shellRun(
+        (
+            "%s %s %s %s %s"
+        ):format(
+            jit and "NUPP_CORE_JIT=1" or "env -u NUPP_CORE_JIT",
+            quote(tool),
+            quote(bundle),
+            quote(bundle .. ".in"),
+            quote(bundle .. ".out")
+        )
+    )
+    test(status == 0, "the unit on the bridge: " .. text)
+    local out = harness.unwords(harness.source(bundle .. ".out"))
+    test.eq(out[2], 0, "the unit raised")
+
+    return out[1]
+end
+
+function M.aRunningProgramInstallsRunsAndFreesStitchedCode()
+    if not harness.arm64() or package.config:sub(1, 1) == "\\" then
+        return
+    end
+    local s = harness.built()
+    local dir = os.tmpname()
+    os.remove(dir)
+    assert(os.execute("mkdir -p " .. quote(dir)))
+    local programs = harness.generate(11, 24)
+    local interpreted = harness.runInterpreted(s, programs, dir)
+    local bundle, tool = unit(dir), harness.bridge()
+    for p, program in ipairs(programs) do
+        local input = inputFor(s, program, interpreted[p][1])
+        test.eq(answer(tool, bundle, input, true), 0, ("program %d"):format(p))
+        if p == 1 then
+            test.eq(answer(tool, bundle, input, false), REFUSED, "the no-JIT gate is the default")
+            local wrong = table.move(interpreted[p][1], 1, #FIELDS, 1, {})
+            wrong[9] = wrong[9] ~ 1
+            test.eq(answer(tool, bundle, inputFor(s, program, wrong), true), 1, "the unit compares what the code left")
+        end
+    end
+    os.execute("rm -rf " .. quote(dir))
+end
+
+return M
