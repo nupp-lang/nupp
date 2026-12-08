@@ -48,7 +48,7 @@ jobs:
           # shortcut: a lens status posted between this read and the post
           # below is replaced by pending; rerun that lens to fix it.
           # Use a conditional write if this race shows up in the logs.
-          posted=$(gh api "repos/$REPO/commits/$HEAD/status" --jq '[.statuses[].context]')
+          posted=$(gh api "repos/$REPO/commits/$HEAD/status?per_page=100" --jq '[.statuses[].context]')
           post() {
             if jq -e --arg c "$1" 'index($c)' <<< "$posted" >/dev/null; then return; fi
             gh api "repos/$REPO/statuses/$HEAD" -f state="$2" -f context="$1" \

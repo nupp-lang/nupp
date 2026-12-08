@@ -1,6 +1,7 @@
 ---
 repo: nupp
 category: Standard library
+projected: true
 ---
 
 # Compression
@@ -36,11 +37,13 @@ candidate. The current native provider supplies the comparison.
     - Run independent vectors against the facade, native provider and any candidate at partial chunk sizes, including finish, abort, limits, trailers and errors.
   - [ ] `codec-throughput` Measure codec throughput, copies and footprint
     - Measure both directions on small and large values, compressible and incompressible data, and real stream chunking. Record package closure, the offline build and notices.
-- [ ] `codec-delivery-options` Evaluate independent codec alternatives (**PARALLEL**)
+- [ ] `codec-delivery-options` Evaluate codec alternatives
   - [ ] `codec-portable-and-browser` Evaluate a portable provider and browser delivery
     - [ ] `codec-portable-provider` Evaluate a portable Nupp provider
-      - Start with decoding and extend only when the measured benefit justifies it. Match the existing format and ownership behavior.
+      - A portable decoder is added to `PROVIDERS` in `tests/stdlib/bytes/compressiondifferentialtest.lua` and passes every check there with the existing format and ownership behavior. An encoder is added only when the throughput record shows a measured benefit.
+      - `bench/compression/README.md` records a run of `bench/compression/throughput.nupp` that compares the portable provider with the native provider on the same workloads.
     - [ ] `codec-browser-delivery` Evaluate browser delivery
       - Test a real browser program. Compare a bounded host pump with the portable provider and report target availability and failure behavior.
   - [ ] `codec-zstd` Add zstd if the shared codec contract supports it
+    - Door: one-way: adds the `zstd` format name and its options key to `bytes.compress`, `bytes.formats("compression")` and `bytes.CompressionFormat` in `src/bytes/init.nupp`; user programs that select a format by name, such as HTTP content coding the design measures with compression, depend on it once released.
     - Preserve the DEFLATE contract. Add independent zstd fixtures, resource limits, package closure and optional-format behavior.
