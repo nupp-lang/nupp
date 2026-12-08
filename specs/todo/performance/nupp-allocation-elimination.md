@@ -270,9 +270,11 @@ one before it, and A0 picks the candidates every pass starts from.
         - [ ] `scoped-storage-kinds` Add scoped storage kinds (**PARALLEL**)
           - [ ] `scoped-storage-task-track` Capture scheduled tasks, then give them data stacks
             - [ ] `native-scheduled-task-capture` Capture and restore scheduled tasks in native Core snapshots
+              - Door: one-way: adds task and scheduler state to the snapshot format, which a fresh process restores.
               - A task parked at a checkpoint inside a scheduler scope is captured with its scheduler state and restored in the same process and in a fresh one, and it resumes to the same result. Today the checkpoint operations reject `FLAG_TASK` at capture.
               - Capture follows the snapshot plan's [whole-game capture requirement](../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#requirements), and a task that cannot be captured is refused with a reason rather than dropped.
             - [ ] `scoped-storage-task-stacks` Task data stacks
+              - Door: one-way: adds each task's data stacks to the snapshot format, which a fresh process restores.
               - Each task owns a small fixed number of data stacks beside its frame stack: reserved address space committed on touch, a bump pointer and a guard gap.
               - Stacks pop at scope exit, survive suspension, are captured by snapshots with their task, and pop to the scope's mark on cancellation and raises.
               - Managed references in them are traced through the stack's root range, and differential runs with scoped storage on and off match under GC stress, suspension, cancellation and snapshot restore.
