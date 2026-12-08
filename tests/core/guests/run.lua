@@ -369,6 +369,10 @@ local CASES = {
     -- suspended in a coroutine meanwhile, while later loads move the
     -- catalog into larger mappings, then finished.
     {"loadhostile", 0x7FFF00001FFFFFFF},
+    -- A chunk installs only at exactly its header's size, and only the entry
+    -- install answers starts as its module: a carried module's initializer
+    -- ends the program as invalid (STATUS).
+    {"loadentry", false},
     -- Array parts beside named fields: records with an array part and
     -- without, and table constructors mixing named and positional items.
     {"recordsarray", 0x7FFF00000001FFFF},
@@ -857,7 +861,7 @@ local REFUSED = {}
 local STRESS_ENV = {threadsstacks = "NUPP_GUEST_COROUTINES=4000 ", tasksscopes = "NUPP_GUEST_TASKS=300 "}
 -- These refuse at run time and must publish nothing: Lua 5.5 raises for the
 -- first; the second's result is a boxed integer, which cannot be published.
-local STATUS = {numericModZero = 6, numericOverflow = 5}
+local STATUS = {numericModZero = 6, numericOverflow = 5, loadentry = 4}
 -- The cases reference Lua 5.5 also runs, as plain Lua or through a sibling
 -- .lua twin; Nupp-only cases (records, ownership, Nupp modules) are not here.
 local NUMERIC = {
