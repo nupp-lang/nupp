@@ -19,6 +19,9 @@ local handlergraph = require("nupp.compiler.cemit.handlergraph")
 local sink = require("nupp.compiler.s0.nativegraph")
 local allocate = require("nupp.compiler.s0.allocate")
 local selector = require("nupp.compiler.s0.select")
+local ir = require("nupp.compiler.s0.ir")
+local cclosure = require("nupp.compiler.cemit.closure")
+local cmodules = require("nupp.compiler.cemit.modules")
 local stitcher = require("nupp.compiler.pe.stitch")
 local harness = dofile(paths.tests .. "/compiler/pe/stitchharness.lua")
 local M = {}
@@ -77,15 +80,40 @@ function M.checkedSourceLowersToAnEntry()
     test.eq(table.concat(kinds, " "), "enter")
 end
 
--- The handler's machine code from the owned backend.
-local function machine()
+-- The handler lowered by the owned backend, before selection.
+local function lowered()
     local e = entering()
     local stepOwner = e.build.session.module(handlers.STEP_MODULE).exports.step
     local context = e.build.session.module("nupp.runtime.core.context")
-    local result = sink.compilerGraph(e.graph, "enter", stepOwner, nil, context)
-    local target = selector.target()
 
-    return selector.run(result.machine, allocate.run(result.machine, target))
+    return sink.compilerGraph(e.graph, "enter", stepOwner, nil, context).machine
+end
+
+-- The handler's machine code from the owned backend.
+local function machine()
+    local f = lowered()
+
+    return selector.run(f, allocate.run(f, selector.target()))
+end
+
+-- The owned backend's entry is one tail call of the address with the
+-- handler's own six parameters, in the order it was given them: pc, the
+-- value, integer and float windows, the context and the frame.
+function M.theOwnedBackendEntersWithTheHandlersArgumentsInOrder()
+    local f = lowered()
+    local tail = ir.opcode("return_call_indirect")
+    local found = 0
+    for at, op in ipairs(f.op) do
+        if op == tail then
+            found = found + 1
+            local first = f.firstArg[at]
+            test.eq(f.nargs[at], 7, "the address and the six handler arguments")
+            for i = 1, 6 do
+                test.eq(f.args[first + i], f.params[i], "handler argument " .. i .. " in place")
+            end
+        end
+    end
+    test.eq(found, 1)
 end
 
 -- One run of `bundle` on the bridge with `input`, its files temporary.
@@ -138,6 +166,25 @@ function M.aHandlerEntersStitchedCodeThatExitsToTheInterpreterAtAPc()
         end
     end
     test(exits > 0, "some program exits to the interpreter")
+end
+
+-- The C runtime emitter (nupp.compiler.cemit) writes the fixture's checked
+-- source as a handler whose entry is a tail call through NUPP_ENTER, so C
+-- nests no frame per entry. The emitter loads the runtime through the same
+-- build the other tests share.
+function M.cemitEmitsASourceEntryAsATailCall()
+    local build = entering().build
+    local buildUnits = service.buildUnits
+    service.buildUnits = function()
+        return build
+    end
+    local ok, state = pcall(cclosure.load, paths.root)
+    service.buildUnits = buildUnits
+    assert(ok, state)
+    cmodules.prepare(state)
+    local c = table.concat(cmodules.source(state, state.modules[FIXTURE]), "\n")
+    test(c:find("NUPP_MUSTTAIL return NUPP_ENTER(", 1, true), c)
+    test(not c:find("NUPP_DISPATCH", 1, true), c)
 end
 
 -- In generated C the entry is the same tail call, of the code at the address

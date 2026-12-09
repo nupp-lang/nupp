@@ -415,11 +415,12 @@ local function verifyGraph(g: any, invokeArity: any): nil
                 "invoke source position outside table"
             )
         elseif kind == "dispatch" or kind == "enter" then
-            -- An entry carries the code's address before the six arguments.
+            -- An entry carries the code's address before the six arguments,
+            -- and only a handler enters code.
             local count = kind == "enter" and 7 or 6
             assert(
                 native
-                and (g.native.abi == "handler" or g.native.abi == "support")
+                and (g.native.abi == "handler" or g.native.abi == "support" and kind == "dispatch")
                 and type(t.args) == "table"
                 and #t.args == count,
                 "invalid native dispatch"
