@@ -918,6 +918,13 @@ jobs:
           if [ "$NUPP_CI_PR_PROFILE" = true ]; then
             echo "NUPP_TEST_BUILD=build/test-runner" >> "$GITHUB_ENV"
           fi
+          # A compiler the mini built runs out of the mini's checkout path, and
+          # finds its prelude from where its modules were built unless told the
+          # checkout (`nupp.compiler.bundled`). Its children, such as the bench
+          # runner's, inherit this.
+          if [ -n "${NUPP_CI_HANDOFF_NAME:-}" ]; then
+            echo "NUPP_COMPILER_ROOT=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          fi
           mkdir -p build/test-runner
           history="build/ci-timings/$RUNNER_OS-$RUNNER_ARCH.json"
           if [ -f "$history" ]; then
