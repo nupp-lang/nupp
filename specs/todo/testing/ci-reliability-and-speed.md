@@ -56,6 +56,17 @@ and feedback times.
 
 ## Tasks
 
+- [ ] `ci-five-times` Cut the runner time every event waits on, keeping its coverage (**PARALLEL**)
+  - [ ] `ci-queue-covered-push` Let a queue-covered trunk push skip the checks the queue ran
+    - A `core-dev` push whose commit has a successful `merge_group` run of `compiler.yml` runs only `classify`, the compiler builds that save the trunk's caches, the fast checks and `required-ci`.
+    - Every other push, the nightly run and a dispatch select the same jobs as before.
+    - `cichangeclassifiertest` covers the narrowed selection and the workflow's lookup of the queue run.
+  - [ ] `ci-case-shard-listing` Start a case-sharded leg without listing every case suite again
+    - A case-sharded leg (`--case-shards=`) runs its first case within 90 seconds of its suite step starting.
+    - The shards of one selection still run every case it lists exactly once between them.
+  - [ ] `ci-slow-cases` Speed up the slowest suite cases
+    - Each of the ten slowest cases over 120 seconds in the Linux or Windows suite timing history of [run 48193884621](https://github.com/nupp-lang/nupp/actions/runs/48193884621) takes at most half as long, or the PR names what bounds it.
+    - A test is removed only when another test still covers its behavior, and the PR names that test for each one removed.
 - [ ] `ci-independent-followups` Advance independent CI reliability work (**PARALLEL**)
   - [ ] `ci-platform-cost-and-deadlines` Measure platform costs and tune healthy deadlines
     - [ ] `ci-independent-measurements` Measure platform baselines, cache, latency and resource costs (**PARALLEL**)
@@ -81,17 +92,6 @@ and feedback times.
       - Record 30 consecutive revisions and classify genuine assertion failures, interruptions, and nondeterministic failures.
     - [ ] `ci-flake-repairs` Repair the nondeterministic failures `ci-trunk-reliability` classified
       - Each nondeterministic failure that `ci-trunk-reliability` classified has a fix with a deterministic regression test for its cause, or a linked issue that says why it cannot be fixed yet.
-  - [ ] `ci-five-times` Cut each event's average CI wall time to a fifth without dropping coverage (**PARALLEL**)
-    - [ ] `ci-queue-covered-push` Let a queue-covered trunk push skip the checks the queue ran
-      - A `core-dev` push whose commit has a successful `merge_group` run of `compiler.yml` runs only `classify`, the compiler builds that save the trunk's caches, the fast checks and `required-ci`.
-      - Every other push, the nightly run and a dispatch select the same jobs as before.
-      - `cichangeclassifiertest` covers the narrowed selection and the workflow's lookup of the queue run.
-    - [ ] `ci-case-shard-listing` Start a case-sharded leg without listing every case suite again
-      - A case-sharded leg (`--case-shards=`) runs its first case within 90 seconds of its suite step starting.
-      - The shards of one selection still run every case it lists exactly once between them.
-    - [ ] `ci-slow-cases` Speed up the slowest suite cases
-      - Each case that took over 120 seconds in the Linux or Windows suite timing history of [run 48193884621](https://github.com/nupp-lang/nupp/actions/runs/48193884621) takes at most half as long, or the PR names what bounds it.
-      - A test is removed only when another test still covers its behavior, and the PR names that test for each one removed.
   - [ ] `ci-routing-and-coverage` Maintain change routing and required coverage
     - [ ] `ci-routing-checks` Check documentation and classifier routing
       - [ ] `ci-docs-routing` Keep docs-only routing focused
