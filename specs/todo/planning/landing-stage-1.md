@@ -15,8 +15,9 @@ stage 2 spec names this spec in a `Depends on spec:` bullet, which gives it
 one blocked-by link to this task. Naming the six specs on each first task
 instead would give each of them 14 links.
 
-`native-scheduled-task-capture` in nupp-allocation-elimination has no gate,
-as the [landing order](rewrite-nupp.md#landing-order) says.
+`native-scheduled-task-capture` in nupp-allocation-elimination, and
+`scoped-storage-task-stacks` after it, have no gate, as the
+[landing order](rewrite-nupp.md#landing-order) says.
 
 The task's PR moves this file to `specs/done/planning/` and changes nothing
 else.

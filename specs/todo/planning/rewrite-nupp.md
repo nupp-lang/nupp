@@ -99,7 +99,9 @@ gate keeps each first task to one blocked-by link.
 
 `native-scheduled-task-capture` in nupp-allocation-elimination is the one
 first task with no gate. Its work was already in review when the order was
-set, so it goes on alongside stage 1.
+set, so it and `scoped-storage-task-stacks`, the task that waits on it, go
+on alongside stage 1. Gating that track would make the stage 1 gate block
+50 issues, GitHub's limit for one issue.
 
 These waits come from the specs themselves, and the stages keep them:
 

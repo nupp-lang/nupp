@@ -17,8 +17,8 @@ each spec into issues and work them through pull requests into `core-dev`.
 
 The [landing order](todo/planning/rewrite-nupp.md#landing-order) puts each
 spec with tasks in one of three stages and draws the waits between them. The
-core compiler and the work that cuts build and CI time land first. The
-release tasks of `rewrite-nupp` start in any stage.
+core compiler and the work that cuts build and CI time land first.
+`rewrite-nupp` itself holds the release tasks, which start in any stage.
 
 ## Layout
 
