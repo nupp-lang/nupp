@@ -370,7 +370,7 @@ Work-loop sessions merge the base into a branch and never rebase or force
 push it.
 
 - `STALE_HOURS`: 12
-- `CHUNK_MAX`: 4
+- `CHUNK_MAX`: 6
 - `LENS_CHECKS`: ci
 - `SMALL_PR_LINES`: 200
 - `SPEC_PR`: auto
@@ -379,8 +379,9 @@ A key or a section that is missing takes the default shown in the Avoozl
 skills. A value from a session's seed wins over this file.
 
 `STALE_HOURS` is long because a Nupp CI run takes about an hour.
-`CHUNK_MAX` keeps a chunk PR to the three or four changes "Making changes"
-batches behind one validation. `LENS_CHECKS: ci` makes the review read the
+`CHUNK_MAX` is above the three or four changes "Making changes" batches
+behind one validation, because each merge queue run costs about 100 jobs
+and 22 runner-hours whatever the PR's size. `LENS_CHECKS: ci` makes the review read the
 PR's CI results instead of building: it runs focused `./bin/nupp test SUITE`
 calls only when it needs evidence for a finding.
 
