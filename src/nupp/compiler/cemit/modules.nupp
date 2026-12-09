@@ -10,6 +10,7 @@ local names = require("nupp.compiler.cemit.names")
 local types = require("nupp.compiler.cemit.types")
 local functions = require("nupp.compiler.cemit.functions")
 local handlergraph = require("nupp.compiler.cemit.handlergraph")
+local handlers = require("nupp.compiler.pe.handlers")
 
 const TARGET = "aarch64-apple-darwin"
 
@@ -289,6 +290,15 @@ export function header(state: any, m: any): {string}
             body[#body + 1] = functions.signature(state, fn) .. ";"
         end
     end
+    if m.name == handlers.STEP_MODULE then
+        for _, handler in ipairs(state.derived) do
+            body[
+                #body + 1
+            ] = "NUPP_HANDLER uint64_t "
+                .. handler.cname
+                .. "(void *pc, void *regs, void *ints, void *floats, void *ctx, void *frame);"
+        end
+    end
     local lines = moduleComment(m)
     lines[#lines + 1] = "#ifndef " .. guard
     lines[#lines + 1] = "#define " .. guard
@@ -330,12 +340,17 @@ export function source(state: any, m: any): {string}
         if not m.scope.exports[fn.name] then
             statics[#statics + 1] = functions.signature(state, fn) .. ";"
         end
-        local derived = state.derived and state.derived[fn]
-        if derived then
-            -- A handler the step function derives: its graph, as C.
+        for _, textLine in ipairs(functions.emit(state, m, fn)) do
+            bodies[#bodies + 1] = textLine
+        end
+        bodies[#bodies + 1] = ""
+    end
+    if m.name == handlers.STEP_MODULE then
+        -- The dispatched handlers the step function derives: their graphs, as C.
+        for _, handler in ipairs(state.derived) do
             local text = handlergraph.emit(
-                derived,
-                state.functionC[fn],
+                handler.graph,
+                handler.cname,
                 function(declaration: any): string?
                     return state.cnames[declaration.moduleName .. "." .. declaration.name]
                 end,
@@ -344,12 +359,8 @@ export function source(state: any, m: any): {string}
             for textLine in text:gmatch("([^\n]*)\n") do
                 bodies[#bodies + 1] = textLine
             end
-        else
-            for _, textLine in ipairs(functions.emit(state, m, fn)) do
-                bodies[#bodies + 1] = textLine
-            end
+            bodies[#bodies + 1] = ""
         end
-        bodies[#bodies + 1] = ""
     end
     state.using = nil
     -- What the functions reach: the modules this one requires, the modules
@@ -407,12 +418,12 @@ export function dispatch(state: any): {string}
     } = {
         "/* The handler each of the 256 opcodes dispatches to, as the guest shim's",
         "   table has it (nupp.core.guestshim). Emitted by nupp.compiler.cemit. */",
-        '#include "guesthandlers.h"',
+        '#include "' .. state.prefixes[handlers.STEP_MODULE] .. '.h"',
         "",
         "const nupp_handler nupp_dispatch[256] = {"
     }
     for index = 1, 256 do
-        lines[#lines + 1] = "    guesthandlers_" .. state.dispatch[index] .. ","
+        lines[#lines + 1] = "    " .. state.prefixes[handlers.STEP_MODULE] .. "_" .. state.dispatch[index] .. ","
     end
     lines[#lines + 1] = "};"
 

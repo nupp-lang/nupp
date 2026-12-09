@@ -179,6 +179,24 @@ local CASES = {
     -- built, and the same program through functiongraph (peclosurestest).
     {"peClosures", 0x7FFF000000000127},
     {"peClosuresLowered", 0x7FFF000000000127},
+    -- Casts, `?:` and `??`, parameter modes and other modules' records,
+    -- built both ways (pecaststest).
+    {"peCasts", 0x7FFF000000031F73},
+    {"peCastsLowered", 0x7FFF000000031F73},
+    -- Coroutines, built both ways (pesuspensiontest).
+    {"peSuspension", 0x7FFF000000000752},
+    {"peSuspensionLowered", 0x7FFF000000000752},
+    -- Numeric and generic loops, built both ways (peloopstest).
+    {"peLoops", 0x7FFF0000000019F9},
+    {"peLoopsLowered", 0x7FFF0000000019F9},
+    -- A raising function that tests a global its caller set, built both
+    -- ways, as the test library's case context is read.
+    {"peGlobals", 0x7FFF000000000007},
+    {"peGlobalsLowered", 0x7FFF000000000007},
+    -- Branches on booleans a caller passes, built both ways, as `simd`'s
+    -- lane extrema test them.
+    {"peBranches", 0x7FFF000000000007},
+    {"peBranchesLowered", 0x7FFF000000000007},
     {"callsProtected", 0x7FFF00001E76EFC7},
     {"protectedpacks", 0x7FFF000000000001},
     {"compoundfloat", 0x402F000000000000},

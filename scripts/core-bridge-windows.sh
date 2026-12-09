@@ -73,14 +73,20 @@ link_bridge() {
     # shellcheck disable=SC2086 # sources and libraries are lists of paths
     compile -static -Wl,--export-all-symbols "$@" $sources $libraries
 }
+# Linked under their final names in the staging directory, then moved: an
+# executable that exports its symbols records its own file name in its export
+# table, so a temporary name would make each build of the same sources differ.
+mkdir "$stage/link"
 if [ -n "$c_runtime" ]; then
     compile_runtime "$stage/runtime"
     link_bridge -g0 -municode -Wl,--no-insert-timestamp -DNUPP_CORE_C_RUNTIME "$common/main.c" "$stage"/runtime/*.o \
-        -o "$OUT/nupp-core$pending.exe"
+        -o "$stage/link/nupp-core.exe"
 else
-    link_bridge -municode "$common/main.c" -o "$OUT/nupp-core$pending.exe"
+    link_bridge -municode "$common/main.c" -o "$stage/link/nupp-core.exe"
 fi
-link_bridge "$common/guard.c" "$ROOT/tests/core/bridgeabi.S" -o "$OUT/nupp-core-guard$pending.exe"
+link_bridge "$common/guard.c" "$ROOT/tests/core/bridgeabi.S" -o "$stage/link/nupp-core-guard.exe"
+cp "$stage/link/nupp-core.exe" "$OUT/nupp-core$pending.exe"
+cp "$stage/link/nupp-core-guard.exe" "$OUT/nupp-core-guard$pending.exe"
 mkdir -p "$OUT/notices"
 for file in "$stage"/notices/*.txt; do
     [ -f "$file" ] || continue

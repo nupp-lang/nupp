@@ -11,6 +11,7 @@ local service = require("nupp.compiler.vm.nativeservice")
 local unit = require("nupp.compiler.vm.nativeunit")
 local machine = require("nupp.compiler.s0.nativegraph")
 local selector = require("nupp.compiler.s0.win64stack")
+local stepHandlers = require("nupp.compiler.pe.handlers")
 
 const LINUX = "x86_64-unknown-linux-gnu"
 const WINDOWS = "x86_64-pc-windows-msvc"
@@ -44,12 +45,24 @@ export function emit(root: string, target: string, write: function(string): nil)
         resolved[name] = {graph = lower.functionGraph(owner, options, profile), owner = owner}
         names[#names + 1] = name
     end
+    -- The dispatched handlers, each a graph of the step function.
+    local stepOwner = assert(resolved[stepHandlers.STEP_MODULE .. ".step"], "x64 runtime has no step function").owner
+    local entries = {}
+    for _, entry in ipairs(roots) do
+        entries[#entries + 1] = entry
+    end
+    for _, handler in ipairs(guestbuild.dispatchedHandlers()) do
+        local name = stepHandlers.qualified(handler)
+        resolved[name] = {graph = stepHandlers.dispatched(built, handler), owner = stepOwner, name = handler}
+        names[#names + 1] = name
+        entries[#entries + 1] = {stepHandlers.STEP_MODULE, handler}
+    end
     table.sort(names)
     local symbols: {[string]: string} = {}
     for index, name in ipairs(names) do
         symbols[name] = "nupp_x64_guest_" .. index
     end
-    for _, entry in ipairs(roots) do
+    for _, entry in ipairs(entries) do
         local name = (entry[1] .. "." .. entry[2]) as string
         assert(symbols[name], "x64 runtime root is missing: " .. name)
         symbols[name] = "nupp_x64_" .. assert(entry[1]:match("[^.]+$")) .. "_" .. entry[2]
@@ -63,10 +76,10 @@ export function emit(root: string, target: string, write: function(string): nil)
         local item = resolved[name]
         local result = machine.compilerGraph(
             item.graph,
-            item.owner.name,
+            item.name or item.owner.name,
             item.owner,
             resolved,
-            handlers[name] and context or nil,
+            item.owner.nativeABI == "handler" and context or nil,
             target
         )
         local links: {string} = {}
