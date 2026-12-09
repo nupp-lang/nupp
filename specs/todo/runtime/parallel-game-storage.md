@@ -222,10 +222,12 @@ runtime, and the Tecs phase runs on that execution.
 
 - [ ] `partition-runtime-and-checker` Build workload controls, checker and runtime foundations (**PARALLEL**)
   - [ ] `partition-serial-workloads` Retain serial transform/culling and independent component-update workloads
+    - Depends on spec: `landing-stage-2`
     - Retain serial transform/culling and independent component-update workloads over existing spans/SoA columns, with explicit read/write sets and results.
     - The same workloads run through current worker copying or owned moves as distinct controls.
   - [ ] `partition-checked-borrows` Specify and check partition borrowing
     - [ ] `partition-operation-surface` Specify the synchronous partition operation and structured batch surface using current ownership syntax
+      - Depends on spec: `landing-stage-2`
       - Specify the synchronous partition operation and structured batch surface using current ownership syntax. Include valid and intentionally invalid examples.
       - Door: one-way: adds the public partition operation and structured batch scope names and signatures; Tecs and other game code call them.
       - The examples compile or fail with the diagnostics the design's region, eligibility and cancellation rules call for.
@@ -241,6 +243,7 @@ runtime, and the Tecs phase runs on that execution.
         - The checker accepts the actual Tecs-shaped borrowing pattern.
   - [ ] `partition-runtime-foundations` Prepare the shared scheduler and descriptor checks
     - [ ] `partition-worker-lane-jobs` Run VM-free jobs on the core's worker lane thread pool
+      - Depends on spec: `landing-stage-2`
       - A job runs as a native entry on a worker lane thread and counts against the same `NUPP_WORKER_THREADS` budget as instance workers. No second pool is added.
     - [ ] `partition-descriptor-validation` Validate job descriptors and retain what jobs use
       - [ ] `partition-descriptor-checks` Validate job descriptors and join-time memory visibility

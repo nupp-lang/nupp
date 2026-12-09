@@ -287,19 +287,23 @@ This review adds no managed-result implementation or native acceptance.
 - [ ] `collector-independent-boundaries` Verify independent collector boundaries (**PARALLEL**)
   - [ ] `collector-typed-ops` Cover typed header and pointer operations
     - [ ] `collector-header-ops` Add checked writes, Header uint8/uint32 loads/stores and their exact loaded representation
+      - Depends on spec: `landing-stage-1`
       - Add checked writes, Header uint8/uint32 loads/stores and their exact loaded representation. Derive layout/width/sign from checked Nupp types; the uint64 raw-local proof does not close these forms.
     - [ ] `collector-typed-pointers` Preserve typed pointer results across lowering
       - Carry pointer-result INTERNAL signatures, retaining checked pointee and nullability contracts through source, graph and owned sink. A machine pointer class alone must not authorize dereferencing a different physical type.
   - [ ] `collector-root-ownership` Check safepoint roots and closure code ownership
     - [ ] `collector-safepoint-effects` Define final-core allocation/safepoint effects and root publication/recovery
+      - Depends on spec: `landing-stage-1`
       - A collector unit under `tests/core/units/nupp/core/` publishes roots against the final State/Frame owners, calls an allocating collector service, finds every root after it, and refuses a call whose frame ownership verification fails. Nonallocating INTERNAL leaf proofs do not establish managed-call safety. The existing VM recovery helper contract is not authority for a new core tuple; preserve frame ownership verification instead of bypassing it.
     - [ ] `collector-closure-ownership` Bind closure function identity to retained, traced code/image ownership.
       - Bind closure function identity to retained, traced code/image ownership.
       - A collector unit under `tests/core/units/nupp/core/` drops every root but a closure, collects, and shows the closure's code/image owner retained and traced until the closure itself is reclaimed.
   - [ ] `collector-page-mapping` Validate page mapping and collector backing growth
+    - Depends on spec: `landing-stage-1`
     - Bind only map/unmap/page-size through checked Nupp bridge adapters; test the current bridge and collector backing path. Existing allocator and gray/root backing growth need real nullable/failure paths. Audit `pageRound` and `wordsGrow` overflow and failure atomicity before publication.
   - [ ] `collector-linked-borrows` Verify linked borrowed collector operations
     - [ ] `collector-linked-session` Add one checked project session for the native linked unit before imported borrowed calls
+      - Depends on spec: `landing-stage-1`
       - Add one checked project session for the native linked unit before imported borrowed calls. Current front.checked reparses modules in separate environments; use project.incremental.checkFile results/exports instead. Bind each call's exported member definition to exports.valueDefs and the exact extracted owner; matching module/member names or nominal keys do not establish identity.
     - [ ] `collector-target-context` Share one validated physical target context among linked physical leaf graphs
       - Share one validated physical target context among linked physical leaf graphs. Keep physical.same strict; target names/fingerprints alone grant no source or borrow authority. Handler/managed admission remains separately gated.

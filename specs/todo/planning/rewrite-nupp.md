@@ -27,26 +27,161 @@ promotion decision. SIMD operations stay explicit in the source.
 
 ### How the member plans fit together
 
-| Member | Role in the rewrite |
-| --- | --- |
-| [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | Accepted flip, current architecture and runtime follow-ups. |
-| [nupp-api-on-main](../standard-library/nupp-api-on-main.md#design) | Public API ownership, landed batches and current follow-ups. |
-| [nupp-runtime-contracts](../runtime/nupp-native-runtime/nupp-runtime-contracts.md#design) | Value, object, bytecode, collector, execution and suspension contracts. `core-dev` code cites its section numbers. |
-| [core-design-values](../runtime/core-design-values.md#design) | Value representation. |
-| [core-design-tables-and-objects](../runtime/nupp-native-runtime/core-design-tables-and-objects.md#design) | Tables, records and object layout. |
-| [core-design-frames-and-calls](../runtime/core-design-frames-and-calls.md#design) | Frames and calling convention. |
-| [core-design-suspension](../runtime/nupp-native-runtime/core-design-suspension.md#design) | Suspension model. |
-| [core-design-collector](../runtime/core-design-collector.md#design) | Collector. |
-| [single-ir-cfg](../compiler/single-ir-cfg/single-ir-cfg.md#design) | The one graph front end every function goes through. |
-| [partial-evaluation-compiler](../compiler/partial-evaluation-compiler.md#design) | One definitional interpreter, partially evaluated into the compiler, the JIT and the handlers. |
-| [nupp-owned-backend](../compiler/single-ir-cfg/nupp-owned-backend.md#design) | Machine IR, selection, allocation and encoding for run-time compiled tiers. |
-| [nupp-allocation-elimination](../performance/nupp-allocation-elimination.md#design) | Allocation and recovery contracts for the performance phase. |
-| [workers-and-channels](../standard-library/workers-and-channels.md#design) | Worker and channel contracts the core adopts. |
-| [vm-snapshots-rewind-tecs](../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design) | Snapshots, replacement, rewind and the Tecs migration. |
-| [struct-references](../runtime/nupp-native-runtime/struct-references.md#design) | Struct and reference semantics. |
-| [nupp-set](../language/nupp-set.md#design) | The `Set<T>` contract and its table kind. |
-| [nupp-text-patterns](../standard-library/nupp-text-patterns.md#design) | Patterns. |
-| [associated-types-adoption](../language/associated-types-adoption.md#design) | Associated types where the library needs them. |
+Each spec with tasks has its own parent issue and lands in the stage the
+[landing order](#landing-order) gives it.
+
+| Member | Stage | Role in the rewrite |
+| --- | --- | --- |
+| [partial-evaluation-compiler](../compiler/partial-evaluation-compiler.md#design) | 1 | One definitional interpreter, partially evaluated into the compiler, the JIT and the handlers. |
+| [single-ir-cfg](../compiler/single-ir-cfg/single-ir-cfg.md#design) | 1 | The one graph front end every function goes through. |
+| [shared-incremental-compiler](../compiler/shared-incremental-compiler.md#design) | 1 | Self-build baseline, faster cold and incremental builds, and the shared compiler pilots. |
+| [edge-keyed-compile-cache](../compiler/edge-keyed-compile-cache.md#design) | 1 | Check records and core module chunks kept by what each check read. |
+| [ci-reliability-and-speed](../testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
+| [cheap-to-change](../testing/cheap-to-change.md#design) | 1 | Test cost budgets, shared test infrastructure and the SIMD and Wasm packs. |
+| [landing-stage-1](landing-stage-1.md#design) | 1 | One task that waits on all of stage 1. Stage 2's first tasks wait on it. |
+| [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | 2 | Accepted flip, current architecture and runtime follow-ups. |
+| [core-design-values](../runtime/core-design-values.md#design) | 2 | Value representation. |
+| [core-design-frames-and-calls](../runtime/core-design-frames-and-calls.md#design) | 2 | Frames and calling convention. |
+| [core-design-collector](../runtime/core-design-collector.md#design) | 2 | Collector. |
+| [nupp-allocation-elimination](../performance/nupp-allocation-elimination.md#design) | 2 | Allocation and recovery contracts for the performance phase. |
+| [landing-stage-2](landing-stage-2.md#design) | 2 | One task that waits on all of stage 2. Stage 3's first tasks wait on it. |
+| [constrained-types](../language/constrained-types.md#design) | 3 | Constrained types through refinement predicates. |
+| [associated-types-adoption](../language/associated-types-adoption.md#design) | 3 | Associated types where the library needs them. |
+| [nupp-api-on-main](../standard-library/nupp-api-on-main.md#design) | 3 | Public API ownership, landed batches and current follow-ups. |
+| [nupp-direct-module-exports](../standard-library/nupp-direct-module-exports.md#design) | 3 | Direct declarations for the remaining `export =` namespaces. |
+| [os-filesystem](../standard-library/os-filesystem.md#design) | 3 | Streaming `os.glob`, and the public `os` filesystem functions in the compiler and tools. |
+| [nupp-text-patterns](../standard-library/nupp-text-patterns.md#design) | 3 | Patterns. |
+| [nupp-table-memory](../standard-library/nupp-table-memory.md#design) | 3 | `table.fill`, `table.reserve` and capacity inspection. |
+| [compression](../standard-library/compression.md#design) | 3 | Codec alternatives behind `bytes.compress`. |
+| [math-everyday-geometry](../standard-library/math-everyday-geometry/math-everyday-geometry.md#design) | 3 | Vectors, matrices, quaternions, transforms and bounds in `math.geometry`. |
+| [workers-and-channels](../standard-library/workers-and-channels.md#design) | 3 | Worker and channel contracts the core adopts. |
+| [task-queues-and-progress](../standard-library/task-queues-and-progress.md#design) | 3 | `coroutine.queue` and `coroutine.report`. |
+| [parallel-game-storage](../runtime/parallel-game-storage.md#design) | 3 | Checked partitions and VM-free jobs on the core's worker lanes. |
+| [copy-reduction](../performance/copy-reduction.md#design) | 3 | Fewer copies on the native byte paths. |
+| [graphics-surface](../graphics/graphics-surface/graphics-surface.md) | 3 | Native graphics command transport. |
+| [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md#design-direction) | 3 | Project dependencies and workspace manifests. |
+
+These design records have no tasks of their own. The spec that owns their
+work lands them.
+
+| Design record | Owned by | Role in the rewrite |
+| --- | --- | --- |
+| [nupp-owned-backend](../compiler/single-ir-cfg/nupp-owned-backend.md#design) | partial-evaluation-compiler | Machine IR, selection, allocation and encoding for run-time compiled tiers. |
+| [nupp-runtime-contracts](../runtime/nupp-native-runtime/nupp-runtime-contracts.md#design) | nupp-native-runtime | Value, object, bytecode, collector, execution and suspension contracts. `core-dev` code cites its section numbers. |
+| [core-design-tables-and-objects](../runtime/nupp-native-runtime/core-design-tables-and-objects.md#design) | nupp-native-runtime | Tables, records and object layout. |
+| [core-design-suspension](../runtime/nupp-native-runtime/core-design-suspension.md#design) | nupp-native-runtime | Suspension model. |
+| [vm-snapshots-rewind-tecs](../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design) | nupp-native-runtime | Snapshots, replacement, rewind and the Tecs migration. |
+| [struct-references](../runtime/nupp-native-runtime/struct-references.md#design) | nupp-native-runtime | Struct and reference semantics. |
+| [nupp-set](../../done/language/nupp-set.md#design) | done | The `Set<T>` contract and its table kind. |
+
+### Landing order
+
+Work lands in three stages. The core compiler and the work that cuts build
+and CI time go first, then the runtime contracts the compiler emits against,
+then the language, library, graphics and tooling work. Specs in one stage run
+side by side.
+
+| Stage | Specs | Why this place |
+| --- | --- | --- |
+| 1 | partial-evaluation-compiler, single-ir-cfg, shared-incremental-compiler, edge-keyed-compile-cache, ci-reliability-and-speed, cheap-to-change | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
+| 2 | nupp-native-runtime, core-design-values, core-design-frames-and-calls, core-design-collector, nupp-allocation-elimination | These contracts verify or tune what stage 1 builds: loader-derived bytecode, admission, frame layouts, the owned backend and exit recovery. |
+| 3 | The fifteen language, library, concurrency, graphics and tooling specs | None of stage 1 or 2 waits on them. |
+
+The rollout tasks below are release work, so they start now in any stage.
+`rewrite-nupp-runtime` waits on `nupp-native-runtime`.
+
+Each stage's first tasks name the stage before it with
+`- Depends on spec:`, through the two gate specs
+[landing-stage-1](landing-stage-1.md) and
+[landing-stage-2](landing-stage-2.md). A first task is a task that waits on
+no other task of its spec, and every later task of the spec waits on one. A
+gate keeps each first task to one blocked-by link.
+
+`native-scheduled-task-capture` in nupp-allocation-elimination is the one
+first task with no gate. Its work was already in review when the order was
+set, so it and `scoped-storage-task-stacks`, the task that waits on it, go
+on alongside stage 1. Gating that track would make the stage 1 gate block
+50 issues, GitHub's limit for one issue.
+
+These waits come from the specs themselves, and the stages keep them:
+
+- `patterns-optimization` and `patterns-timing` in nupp-text-patterns name
+  partial-evaluation-compiler, since they measure the derived tiers.
+- `escape-guarded-exit-ready` in nupp-allocation-elimination needs
+  `typed-hot-code` from partial-evaluation-compiler. `Depends on spec:` can
+  only name a whole spec, so the stage 1 gate covers this wait by waiting on
+  all of partial-evaluation-compiler.
+- `frame-admission-agreement` and `values-raw-loader-lifetime` check the
+  loader against the bytecode that `derived-aot` derives.
+- `backend-quality` in nupp-native-runtime measures the owned backend that
+  the baseline JIT tasks build.
+
+```mermaid
+graph TD
+  subgraph release["Release track, starts now"]
+    rewrite_nupp["rewrite-nupp rollout"]
+  end
+  subgraph stage1["Stage 1: compiler, build and CI speed"]
+    partial_evaluation_compiler["partial-evaluation-compiler"]
+    shared_incremental_compiler["shared-incremental-compiler"]
+    single_ir_cfg["single-ir-cfg"]
+    edge_keyed_compile_cache["edge-keyed-compile-cache"]
+    ci_reliability_and_speed["ci-reliability-and-speed"]
+    cheap_to_change["cheap-to-change"]
+    partial_evaluation_compiler ~~~ shared_incremental_compiler
+    single_ir_cfg ~~~ edge_keyed_compile_cache
+    ci_reliability_and_speed ~~~ cheap_to_change
+  end
+  spec_landing_stage_1[["spec landing-stage-1"]]
+  subgraph stage2["Stage 2: runtime contracts"]
+    nupp_native_runtime["nupp-native-runtime"]
+    nupp_allocation_elimination["nupp-allocation-elimination"]
+    core_design_values["core-design-values"]
+    core_design_frames_and_calls["core-design-frames-and-calls"]
+    core_design_collector["core-design-collector"]
+    nupp_native_runtime ~~~ nupp_allocation_elimination
+    core_design_values ~~~ core_design_frames_and_calls
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  subgraph stage3["Stage 3: language, library, graphics and tooling"]
+    subgraph language["Language"]
+      constrained_types["constrained-types"]
+      associated_types_adoption["associated-types-adoption"]
+      constrained_types ~~~ associated_types_adoption
+    end
+    subgraph library["Standard library"]
+      nupp_api_on_main["nupp-api-on-main"]
+      nupp_direct_module_exports["nupp-direct-module-exports"]
+      os_filesystem["os-filesystem"]
+      nupp_text_patterns["nupp-text-patterns"]
+      nupp_table_memory["nupp-table-memory"]
+      compression["compression"]
+      math_everyday_geometry["math-everyday-geometry"]
+      nupp_api_on_main ~~~ nupp_direct_module_exports ~~~ os_filesystem
+      nupp_text_patterns ~~~ nupp_table_memory
+      compression ~~~ math_everyday_geometry
+    end
+    subgraph concurrency["Concurrency and data"]
+      workers_and_channels["workers-and-channels"]
+      task_queues_and_progress["task-queues-and-progress"]
+      parallel_game_storage["parallel-game-storage"]
+      copy_reduction["copy-reduction"]
+      workers_and_channels ~~~ task_queues_and_progress
+      parallel_game_storage ~~~ copy_reduction
+    end
+    subgraph tools["Graphics and tooling"]
+      graphics_surface["graphics-surface"]
+      nupp_workspaces["nupp-workspaces"]
+      graphics_surface ~~~ nupp_workspaces
+    end
+    language ~~~ concurrency
+    library ~~~ tools
+  end
+  stage1 --> spec_landing_stage_1 --> stage2
+  stage2 --> spec_landing_stage_2 --> stage3
+  partial_evaluation_compiler --> nupp_text_patterns
+  nupp_native_runtime --> rewrite_nupp
+```
 
 ## Tasks
 
@@ -63,6 +198,6 @@ promotion decision. SIMD operations stay explicit in the source.
       - Door: one-way: advancing main replaces the Rust workspace that main's users build with the native core.
       - Review both results. If the candidate changes inputs covered by the catalog receipt, rerun the affected shards on the candidate before promotion.
       - Record the approved candidate and advance Nupp main to that revision.
-  - [ ] `rewrite-nupp-runtime` Deliver the remaining [native runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md) work
+  - [ ] `rewrite-nupp-runtime` Deliver the remaining native runtime work
     - Depends on spec: `nupp-native-runtime`
     - `specs/done/runtime/nupp-native-runtime/nupp-native-runtime.md` exists on `core-dev`, and its spec parent issue is closed.

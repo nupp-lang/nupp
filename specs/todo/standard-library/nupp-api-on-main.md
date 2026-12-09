@@ -50,10 +50,14 @@ glob and any remaining pinned-compiler cleanup.
 
 - [ ] `public-api-independent-checks` Verify independent public API surfaces (**PARALLEL**)
   - [ ] `public-api-browser-lookup` Verify declaration lookup in the embedded browser compiler
+    - Depends on spec: `landing-stage-2`
     - A browser integration test sends a compiler request to the current packaged compiler in the browser application and shows that carried imports and the UUID example resolve to the current namespaces.
   - [ ] `public-api-browser-bindings` Verify clock and worker bindings in browser packages
+    - Depends on spec: `landing-stage-2`
     - A browser integration test runs the current browser artifact with a real worker and shows clock and worker resources are carried, independent of metadata and doc example changes.
   - [ ] `public-api-table-builder` Move eligible CLI table builder callers to the public constructor
+    - Depends on spec: `landing-stage-2`
     - Compiler and tool callers that the pinned compiler can build use the public `io.cli.table` constructor, and one table builder implementation remains.
   - [ ] `public-api-reference` Update the public API reference for shipped behavior
+    - Depends on spec: `landing-stage-2`
     - The API reference's examples and its Differences from Lua section match `core-dev`, and behavior not yet shipped is described only in its owning spec.
