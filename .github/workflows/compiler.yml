@@ -314,7 +314,7 @@ jobs:
       # whose queue run passed would run the same checks on the same tree a
       # second time: about half an hour on every runner the queue had just
       # freed, once per landing. Its result stands for the push instead, which
-      # keeps the compiler builds and fast checks that save the trunk's caches
+      # keeps the jobs that save the trunk's caches
       # (`classifier.forQueueCovered`). The nightly run still runs everything.
       - name: Find the merge queue's run of this commit
         id: queue-run
@@ -333,7 +333,7 @@ jobs:
             url=${found#* }
             echo "id=${found%% *}" >> "$GITHUB_OUTPUT"
             echo "url=$url" >> "$GITHUB_OUTPUT"
-            echo "The merge queue's [run of this commit]($url) passed; this push keeps only the builds and fast checks that save the trunk's caches." >> "$GITHUB_STEP_SUMMARY"
+            echo "The merge queue's [run of this commit]($url) passed; this push keeps only the jobs that save the trunk's caches." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       # Off the default branch a build job may start only from a compiler the
@@ -1679,7 +1679,8 @@ jobs:
         if: >-
           !cancelled() && (needs.classify.outputs.linux-integration == 'true'
           || needs.classify.outputs.macos-integration == 'true'
-          || needs.classify.outputs.windows-integration == 'true')
+          || needs.classify.outputs.windows-integration == 'true'
+          || needs.classify.outputs.queue-run != '')
         uses: actions/cache/restore@v4
         with:
           path: build/ci-timings
@@ -1687,12 +1688,24 @@ jobs:
           restore-keys: nupp-suite-history-v1-
 
       - name: Collect the suite timing snapshots
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.classify.outputs.queue-run == '' }}
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           pattern: suite-*
           path: build/timing-artifacts
+
+      # A queue-covered trunk push ran no legs: the queue run of this commit
+      # measured them, and its timings are what the trunk's history takes in.
+      - name: Collect the merge queue's suite timing snapshots
+        if: ${{ !cancelled() && needs.classify.outputs.queue-run != '' }}
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: suite-*
+          path: build/timing-artifacts
+          run-id: ${{ needs.classify.outputs.queue-run }}
+          github-token: ${{ github.token }}
 
       - name: Merge the platform timing histories
         continue-on-error: true
@@ -1703,6 +1716,9 @@ jobs:
           compgen -G "build/timing-artifacts/suite-timings-*" >/dev/null || exit 0
           mkdir -p build/ci-timings
           baseline="build/timing-artifacts/suite-history-${{ needs.classify.outputs.timing-snapshot }}"
+          if [ -z "${{ needs.classify.outputs.timing-snapshot }}" ]; then
+            baseline=$(compgen -G "build/timing-artifacts/suite-history-*" | head -n 1 || true)
+          fi
           if [ "${{ steps.latest-suite-history.outputs.cache-matched-key }}" = "" ] && [ -d "$baseline" ]; then
             cp "$baseline/"*.json build/ci-timings/
           fi

@@ -516,10 +516,12 @@ classifier.buildsFor = {
 --- Narrow a trunk push to what the merge queue did not already answer, in place.
 ---
 --- The queue lands the commit it tested, so a trunk push of a commit whose
---- queue run passed repeats every check on the same tree. It keeps the fast
---- checks, which save the trunk's format and check cache, and names in
---- `selection.builds` the platforms whose compiler build saves the trunk's
---- compiler and pieces for the next branch to start from.
+--- queue run passed repeats every check on the same tree. It keeps what saves
+--- a trunk cache: the fast checks save the format and check cache, and the
+--- fixpoint restores the queue's receipt for this commit and saves it for the
+--- trunk. `selection.builds` names the platforms whose compiler build saves
+--- the trunk's compiler, its pieces and the legs' caches.
+classifier.queueCoveredJobs = {["fast-checks"] = true, fixpoint = true}
 function classifier.forQueueCovered(selection)
     selection.builds = {}
     for _, platform in ipairs({"linux", "windows"}) do
@@ -531,7 +533,7 @@ function classifier.forQueueCovered(selection)
         end
     end
     for _, name in ipairs(classifier.jobs) do
-        if selection.jobs[name] and name ~= "fast-checks" then
+        if selection.jobs[name] and not classifier.queueCoveredJobs[name] then
             selection.jobs[name] = nil
             selection.reasons[name] = "the merge queue's run of this commit passed it"
         end

@@ -181,8 +181,9 @@ function M.aQueueCoveredPushKeepsOnlyWhatSavesTheTrunksCaches()
     local full = classifier().classify(paths)
     local covered = classifier().forQueueCovered(classifier().classify(paths))
     test(covered.jobs["fast-checks"], "the fast checks save the trunk's check cache")
+    test(covered.jobs.fixpoint, "the fixpoint saves the queue's receipt for the trunk")
     for _, name in ipairs(classifier().jobs) do
-        if name ~= "fast-checks" then
+        if not classifier().queueCoveredJobs[name] then
             test(not covered.jobs[name], name .. " was answered by the queue")
             if full.jobs[name] then
                 test.eq(covered.reasons[name], "the merge queue's run of this commit passed it")
