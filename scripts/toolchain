@@ -503,7 +503,8 @@ core_seed_install() {
     seed_found=$(sha256 "$seed_archive")
     [ "$seed_found" = "$seed_digest" ] \
         || die "the core seed archive has digest $seed_found, expected $seed_digest; refusing to unpack it"
-    seed_entries=$(tar -tzf "$seed_archive" | LC_ALL=C sort | tr '\n' ' ')
+    # Read through stdin: GNU tar takes a `D:/...` operand as a remote host.
+    seed_entries=$(tar -tzf - < "$seed_archive" | LC_ALL=C sort | tr '\n' ' ')
     seed_base=''
     for seed_entry in $seed_entries; do
         core_seed_sidecar "$seed_entry" || seed_base="$seed_base$seed_entry "
@@ -515,7 +516,7 @@ core_seed_install() {
     mkdir -p "$seed_staged"
     seed_probe=''
     trap 'rm -rf "$seed_staged"; if [ -n "$seed_probe" ]; then rm -rf "$seed_probe" || true; fi' EXIT HUP INT TERM
-    tar -xzf "$seed_archive" -C "$seed_staged" || die "the core seed archive did not unpack"
+    tar -xzf - -C "$seed_staged" < "$seed_archive" || die "the core seed archive did not unpack"
     [ -z "$(find "$seed_staged" -mindepth 1 ! -type f ! -path "$seed_staged/lib" ! -path "$seed_staged/notices")" ] \
         || die "the core seed archive holds entries that are not regular files"
     core_seed_verify "$seed_staged" || die "the core seed's files are not the ones its manifest names for this host"

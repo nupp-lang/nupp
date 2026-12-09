@@ -1,0 +1,166 @@
+module nupp.runtime.core.compiledcode
+
+--[[
+Code compiled at run time, published through the bridge's one
+code-publication export, `nupp_core_code` in native/corebridge/main.c
+(partial-evaluation compiler, Decision 12). Installing maps writable pages,
+copies the code in, write-protects them and flushes the instruction cache;
+freeing unmaps them. The bridge refuses all of it unless the process was
+started with `NUPP_CORE_JIT=1`, so the no-JIT gate stays the default and a
+refused install is an ordinary answer: the program goes on interpreted.
+
+Each piece of code has an owner the collector traces (contracts 4.14): its
+record lives in an arena, never in the collected heap, and the table of
+records is registered with the heap as a root range from `open` to `close`.
+A record's owner is the managed value the code was compiled for, kept live
+for as long as the code can run, and nil once the code is freed.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const heap = require("nupp.runtime.vm.heap")
+const collector = require("nupp.runtime.vm.collector")
+const values = require("nupp.runtime.vm.values")
+
+cdef function nupp_core_code(operation: uint64, borrows code: voidptr, bytes: uint64): uint64
+cdef function memcpy(borrows target: voidptr, borrows source: voidptr, count: uint64): voidptr
+
+-- nupp_core_code's operations (`enum codeoperation` in main.c).
+const MAP: uint64 = 0ULL
+const PROTECT: uint64 = 1ULL
+const FLUSH: uint64 = 2ULL
+const FREE: uint64 = 3ULL
+
+--- The most records one table holds.
+export const MAX_CODES: uint64 = 65536ULL
+
+--- One piece of published code: the value it was compiled for, which the
+--- collector traces while the code is live, and its pages, base 0 when the
+--- record is free.
+export struct Code
+    owner: uint64
+    base: uint64
+    bytes: uint64
+end
+
+--- The code a heap's program has published: `capacity` records after the
+--- table in its arena.
+export struct Table
+    records: uint64
+    capacity: uint64
+end
+
+local function record(table: uint64, index: uint64): voidptr
+    local records = native.load64(native.pointer(table), native.fieldOffset<Table>("records"))
+
+    return native.pointer(records + index * native.sizeOf<Code>())
+end
+
+local function capacityOf(table: uint64): uint64
+    return native.load64(native.pointer(table), native.fieldOffset<Table>("capacity"))
+end
+
+--- A table for `capacity` pieces of code in `a`, its records registered with
+--- `h` as roots until `close`: registrations nest (collector.register).
+--- Answers the table's address, or 0 when `a` has no room.
+export function open(h: heap.Heap*, borrows a: arena.Arena*, capacity: uint64): uint64
+    if capacity == 0ULL or capacity > MAX_CODES then
+        return 0ULL
+    end
+    local recordBytes = native.sizeOf<Code>()
+    local table: uint64 = 0ULL
+    @unsafe do
+        local raw = arena.alloc(a, native.sizeOf<Table>() + capacity * recordBytes, 8ULL)
+        if raw == nil then
+            return 0ULL
+        end
+        table = native.address(raw)
+    end
+    local records = table + native.sizeOf<Table>()
+    native.store64(native.pointer(table), native.fieldOffset<Table>("records"), records)
+    native.store64(native.pointer(table), native.fieldOffset<Table>("capacity"), capacity)
+    local i: uint64 = 0ULL
+    while i < capacity do
+        local code = record(table, i)
+        native.store64(code, native.fieldOffset<Code>("owner"), values.NIL)
+        native.store64(code, native.fieldOffset<Code>("base"), 0ULL)
+        native.store64(code, native.fieldOffset<Code>("bytes"), 0ULL)
+        i = i + 1ULL
+    end
+    collector.register(h, records, capacity * recordBytes // 8ULL)
+
+    return table
+end
+
+--- Publishes the `bytes` of code at `image` for `owner`: answers its number,
+--- from 1, or 0 when the table is full or the bridge refused (the no-JIT
+--- gate). The code is executable and no longer writable once this answers.
+export function install(table: uint64, owner: uint64, image: voidptr, bytes: uint64): uint64
+    local capacity = capacityOf(table)
+    local i: uint64 = 0ULL
+    while i < capacity do
+        local code = record(table, i)
+        if native.load64(code, native.fieldOffset<Code>("base")) == 0ULL then
+            local base = nupp_core_code(MAP, native.pointer(0ULL), bytes)
+            if base == 0ULL then
+                return 0ULL
+            end
+            local pages = native.pointer(base)
+            local _ = memcpy(pages, image, bytes)
+            if nupp_core_code(PROTECT, pages, bytes) ~= 1ULL or nupp_core_code(FLUSH, pages, bytes) ~= 1ULL then
+                local _ = nupp_core_code(FREE, pages, bytes)
+                return 0ULL
+            end
+            native.store64(code, native.fieldOffset<Code>("owner"), owner)
+            native.store64(code, native.fieldOffset<Code>("base"), base)
+            native.store64(code, native.fieldOffset<Code>("bytes"), bytes)
+
+            return i + 1ULL
+        end
+        i = i + 1ULL
+    end
+
+    return 0ULL
+end
+
+--- The address code `number` starts at, or 0 for none.
+export function entry(table: uint64, number: uint64): uint64
+    if number == 0ULL or number > capacityOf(table) then
+        return 0ULL
+    end
+
+    return native.load64(record(table, number - 1ULL), native.fieldOffset<Code>("base"))
+end
+
+--- Unmaps code `number` and lets its owner go: 1, or 0 for no such code.
+export function free(table: uint64, number: uint64): uint64
+    local base = entry(table, number)
+    if base == 0ULL then
+        return 0ULL
+    end
+    local code = record(table, number - 1ULL)
+    local bytes = native.load64(code, native.fieldOffset<Code>("bytes"))
+    if nupp_core_code(FREE, native.pointer(base), bytes) ~= 1ULL then
+        return 0ULL
+    end
+    native.store64(code, native.fieldOffset<Code>("owner"), values.NIL)
+    native.store64(code, native.fieldOffset<Code>("base"), 0ULL)
+    native.store64(code, native.fieldOffset<Code>("bytes"), 0ULL)
+
+    return 1ULL
+end
+
+--- Frees every piece of code still published and ends the table's root
+--- registration, which must be the last one `h` made.
+export function close(h: heap.Heap*, table: uint64): nil
+    local capacity = capacityOf(table)
+    local i: uint64 = 1ULL
+    while i <= capacity do
+        local _ = free(table, i)
+        i = i + 1ULL
+    end
+    @unsafe do
+        heap.wordsPop(h.ranges)
+        heap.wordsPop(h.ranges)
+    end
+end

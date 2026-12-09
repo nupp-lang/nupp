@@ -37,6 +37,7 @@ local guest = require("nupp.compiler.pe.guest")
 local interpret = require("nupp.compiler.pe.interpret")
 local numeric = require("nupp.compiler.pe.numeric")
 local policy = require("nupp.compiler.pe.policy")
+local taggedstatements = require("nupp.compiler.vm.taggedstatements")
 const {type Module} = require("nupp.compiler.pe.coreform")
 
 -- How a statement list stopped early in a loop run at evaluation time.
@@ -174,6 +175,10 @@ local function survey(m: Module): any
             return mayBeNil(e.yes) or mayBeNil(e.no)
         elseif kind == "let" then
             return mayBeNil(e.body)
+        elseif kind == "cast" then
+            return mayBeNil(e.operand)
+        elseif kind == "test" then
+            return false
         elseif kind == "call" and e.callee.kind == "member" then
             -- A primitive's result is what its checked declaration says.
             return e.type == nil or nullableType(e.type)
@@ -230,6 +235,8 @@ local function survey(m: Module): any
             elseif kind == "loop" then
                 visit(s.body)
                 visit(s.step)
+            elseif kind == "fornum" or kind == "forin" then
+                visit(s.desugared)
             end
         end
     end
@@ -859,7 +866,7 @@ local function branches(fn: any): boolean
     end
     statements = function(stats: {any}): nil
         for _, st in ipairs(stats) do
-            if st.kind == "if" or st.kind == "loop" then
+            if st.kind == "if" or st.kind == "loop" or st.kind == "fornum" or st.kind == "forin" then
                 found = true
                 return
             end
@@ -943,6 +950,8 @@ local function resultCount(fn: any): integer
             elseif s.kind == "loop" then
                 visit(s.body)
                 visit(s.step)
+            elseif s.kind == "fornum" or s.kind == "forin" then
+                visit(s.desugared)
             end
         end
     end
@@ -1011,10 +1020,11 @@ local function interpretedFrames(stack: {any}): {any}
     local out: {any} = {}
     for i, f in ipairs(stack) do
         local vars: any = {}
-        for n, v in pairs(f.values) do
+        for n, box in pairs(f.values) do
             -- A function or table the frame holds is not visible state a
-            -- scalar graph keeps.
-            if numeric.kind(v) ~= "host" then
+            -- scalar graph keeps, and nor is a binding not yet given a value.
+            local v = box[1]
+            if v ~= nil and numeric.kind(v) ~= "host" then
                 vars[n] = {known = true, v = v}
             end
         end
@@ -1287,6 +1297,20 @@ end
 
 -- `cond(test, yes, no)`. An arm that is only a variable or a constant is
 -- written before the branch, so it needs no block of its own.
+-- `e as T`. A tagged cast is static, the operand's value, as the profile's
+-- `cast` lowers it; a native one only where both sides share a kind.
+local function cast(ev: any, e: any): any
+    if ev.tagged then
+        return guestTyped(ev, eval(ev, e.operand), e.type)
+    end
+    local from, to = typeKind(e.operand.type), typeKind(e.type)
+    if from == nil or from ~= to then
+        return refuse(ev, e, "cast from " .. tostring(from) .. " to " .. tostring(to))
+    end
+
+    return eval(ev, e.operand)
+end
+
 local function cond(ev: any, e: any): any
     local test = truth(ev, e, eval(ev, e.test))
     if isKnown(test) then
@@ -1351,7 +1375,22 @@ local function operand(ev: any, node: any): integer
         local n = ev.varOf[inner.token.definition]
         if n ~= nil then
             e = {kind = "var", var = n, node = inner}
+        elseif ev.tagged then
+            -- A name the core form does not number, such as the class of a
+            -- record another module declares: a binding the entry captured,
+            -- or else read as the profile reads a constant, as
+            -- `functiongraph` resolves it.
+            local key = inner.token.definition
+            local value = ev.ctx.captures[key]
+            if value ~= nil then
+                return guest.lower(ev, "readBinding", inner, nil, key, value)
+            end
+            return guest.lower(ev, "constant", inner, nil, nil)
         end
+    elseif e == nil and ev.tagged and inner.kind == "dotIndex" and inner.qualifiedModule ~= nil then
+        -- A path into another module the catalog made for the profile, such
+        -- as the record a type test names, read as `functiongraph` reads it.
+        return guest.lower(ev, "fieldRead", inner, nil, nil)
     end
     if e == nil then
         return refuse(ev, nil, "operand " .. tostring(inner.kind) .. " outside the core form")
@@ -1486,6 +1525,18 @@ local function guestUnary(ev: any, e: any): any
 end
 
 local function guestIndex(ev: any, e: any): any
+    local checked = e.node
+    if ev.tagged
+        and checked ~= nil
+        and checked.kind == "dotIndex"
+        and e.object.kind == "global"
+        and not LIBRARIES[e.object.name]
+    then
+        -- A member of a builtin (`coroutine.wrap`, which the checker may
+        -- project onto a module) is the profile's to read whole, as
+        -- `functiongraph` reads it.
+        return guestTyped(ev, guest.lower(ev, "fieldRead", checked, nil, nil), e.type)
+    end
     local object = eval(ev, e.object)
     if isKnown(object) and type(object.value) == "table" then
         local key = eval(ev, e.key)
@@ -1586,10 +1637,18 @@ local function guestCall(ev: any, e: any, statement: boolean): any
         return pack(guestTyped(ev, guest.lower(ev, "methodCall", node, nil, nil), e.type))
     end
     node = checkedNode(ev, e, "call")
-    if graph.spreadsLast(node) then
-        return refuse(ev, e, "call spreading its last argument")
-    end
     local fn = e.callee.kind == "var" and ev.facts.functionOf[e.callee.var]
+    if graph.spreadsLast(node) then
+        -- A last argument giving every result it has, or a pack, is the
+        -- profile's to spread: it evaluates the callee and the arguments, in
+        -- order, as it lowers the call. Like a method call, it records no
+        -- safepoint of its own.
+        if statement then
+            guest.lower(ev, "statementCall", node)
+            return pack()
+        end
+        return pack(guestTyped(ev, guest.lower(ev, "call", node, nil, nil), e.type))
+    end
     local args = evalList(ev, e.args)
     if fn and allKnown(args) and unobservable(fn) and policy.working(ev.spend) then
         local charges: {any} = {}
@@ -1615,7 +1674,9 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     -- can tell: it is a declaration the module never reassigns.
     -- A global callee is the profile's to read, or not, as a library call.
     -- So is a loader's, whose call is the require.
-    local loads = node.runtimeLoader ~= nil or graph.coreLibraryCall(node) ~= nil
+    -- So is an ownership intrinsic's (`own.release`), which the profile
+    -- lowers from the checked call with the arguments prepared here.
+    local loads = node.runtimeLoader ~= nil or graph.coreLibraryCall(node) ~= nil or node.ownershipIntrinsic ~= nil
     if not loads and (e.callee.kind ~= "global" or LIBRARIES[e.callee.name]) then
         prepared[node.obj] = lift(ev, e, eval(ev, e.callee))
     end
@@ -1637,6 +1698,13 @@ local function guestEval(ev: any, e: any): any
         return guestBinding(ev, e)
     elseif kind == "unop" then
         return guestUnary(ev, e)
+    elseif kind == "binop" and e.nilTest then
+        -- `a ?? b`'s test of `a`, made as the profile makes it.
+        local value = eval(ev, e.lhs)
+        if isKnown(value) then
+            return K(value.value == nil)
+        end
+        return guest.lower(ev, "isNil", e.node, nil, lift(ev, e, value))
     elseif kind == "binop" then
         return guestBinary(ev, e, checkedNode(ev, e, "binop"), e.op, e.lhs, e.rhs)
     elseif kind == "call" or kind == "let" then
@@ -1644,6 +1712,10 @@ local function guestEval(ev: any, e: any): any
         return results.n > 0 and results[1] or K(nil)
     elseif kind == "index" then
         return guestIndex(ev, e)
+    elseif kind == "member" then
+        -- A member of a module a constant requires, read as the profile
+        -- reads a qualified path: the require, then the member in it.
+        return guestTyped(ev, guest.lower(ev, "fieldRead", checkedNode(ev, e, "dotIndex"), nil, nil), e.type)
     elseif kind == "new" then
         -- The profile lowers a construction from its `newExpr` wrapper.
         local made = construction.of(checkedNode(ev, e, "call"))
@@ -1655,6 +1727,11 @@ local function guestEval(ev: any, e: any): any
         return guestTyped(ev, guest.lower(ev, "tableConstructor", checkedNode(ev, e, "tableExpr"), nil, nil), e.type)
     elseif kind == "closure" then
         return guestTyped(ev, guest.lower(ev, "closure", checkedNode(ev, e, "funcExpr"), nil, nil), e.type)
+    elseif kind == "test" then
+        -- `v is T`, as the profile tests the checked node, with the operand
+        -- evaluated here.
+        local node = checkedNode(ev, e, "isExpr")
+        return guest.lower(ev, "typeTest", node, {[node.expr] = lift(ev, e, eval(ev, e.operand))}, nil)
     elseif kind == "prim" then
         local args = evalList(ev, e.args)
         if not allKnown(args) then
@@ -1726,6 +1803,8 @@ eval = function(ev: any, e: any): any
     elseif kind == "binop" then
         local a = eval(ev, e.lhs)
         return binary(ev, e, e.op, a, eval(ev, e.rhs))
+    elseif kind == "cast" then
+        return cast(ev, e)
     elseif kind == "cond" then
         return cond(ev, e)
     elseif kind == "let" then
@@ -1793,11 +1872,27 @@ local function loopFacts(ev: any, s: any): any
         local kind = e.kind
         if kind == "var" then
             reads[e.var] = true
-        elseif kind == "unop" then
+        elseif kind == "unop" or kind == "cast" or kind == "test" then
             expression(e.operand)
         elseif kind == "binop" then
             expression(e.lhs)
             expression(e.rhs)
+        elseif kind == "new" then
+            if e.class then
+                expression(e.class)
+            end
+            for _, field in ipairs(e.fields) do
+                if field.value then
+                    expression(field.value)
+                end
+            end
+        elseif kind == "table" then
+            for _, item in ipairs(e.items) do
+                if item.key then
+                    expression(item.key)
+                end
+                expression(item.value)
+            end
         elseif kind == "cond" then
             expression(e.test)
             expression(e.yes)
@@ -1852,6 +1947,8 @@ local function loopFacts(ev: any, s: any): any
             elseif kind == "loop" then
                 statements(st.body)
                 statements(st.step)
+            elseif kind == "fornum" or kind == "forin" then
+                statements(st.desugared)
             elseif kind == "return" then
                 for _, v in ipairs(st.values) do
                     expression(v)
@@ -2028,7 +2125,7 @@ local function decidedNow(ev: any, e: any): boolean
         return ev.m.vars[e.var].owner ~= nil
             and not (ev.tagged and captured(ev, e.var))
             and isKnown(read(ev, varSlot(ev, e.var)))
-    elseif kind == "unop" then
+    elseif kind == "unop" or kind == "cast" then
         return decidedNow(ev, e.operand)
     elseif kind == "binop" then
         return decidedNow(ev, e.lhs) and decidedNow(ev, e.rhs)
@@ -2144,6 +2241,178 @@ local function loop(ev: any, s: any): nil
     loops[#loops] = nil
     builder.jump(b, exit)
     builder.place(b, exit)
+end
+
+-- Leaves loop `lp` where `cond` is `leaving`, and continues where it is not.
+local function leaveWhen(ev: any, lp: any, cond: integer, leaving: boolean): nil
+    local b = ev.b
+    local sel = builder.select(b, cond)
+    builder.arm(b, sel, leaving and 1 or 2)
+    builder.breakLoop(b, lp)
+    builder.join(b, sel)
+end
+
+-- Builder variables holding graph values `values` from here on, since a
+-- graph value lives in its block.
+local function carried(ev: any, values: {integer}): {integer}
+    local b = ev.b
+    local out: {integer} = {}
+    for i, value in ipairs(values) do
+        out[i] = builder.temp(b)
+        builder.write(b, out[i], value)
+    end
+
+    return out
+end
+
+local function readAll(ev: any, vars: {integer}): {integer}
+    local out: {integer} = {}
+    for i, n in ipairs(vars) do
+        out[i] = builder.read(ev.b, n)
+    end
+
+    return out
+end
+
+-- The writes of loop statement `s`'s desugared loop, and `extra`'s.
+local function plannedWrites(ev: any, s: any, extra: {integer}): any
+    local writes = loopWrites(ev, s.desugared[2])
+    for _, n in ipairs(extra) do
+        writes[n] = true
+    end
+
+    return writes
+end
+
+-- Binds loop names `names` to `values` for one iteration, in scope until
+-- the loop ends.
+local function bindNames(ev: any, s: any, names: {integer}, values: {integer}): nil
+    for i, n in ipairs(names) do
+        write(ev, s, varSlot(ev, n), values[i] or K(nil), true)
+        bindScope(ev, n)
+    end
+end
+
+-- The body of loop statement `s`, then where it continues, `latch`, then
+-- the back edge.
+local function plannedBody(ev: any, s: any, lp: any, latch: any): nil
+    local b = ev.b
+    local loops = frame(ev).loops
+    loops[#loops + 1] = {lp = lp}
+    local scope = frame(ev).scope
+    -- The loop's names, bound just before, leave scope with the loop: a
+    -- later safepoint must not read a counter the loop may never have set.
+    local mark, undo = #scope - #s.names, #ev.undo
+    exec(ev, s.desugared[2].body, s.from)
+    if lp.continuing ~= 0 or builder.reachable(b) then
+        builder.continuing(b, lp)
+        latch()
+    end
+    safepoint(ev, "backedge", false)
+    forget(ev, undo)
+    builder.endLoop(b, lp)
+    loops[#loops] = nil
+    for i = #scope, mark + 1, -1 do
+        scope[i] = nil
+    end
+end
+
+-- A loop the tagged profile plans with a counter, as `functiongraph` builds
+-- one: a guard before the first iteration, the names bound from the
+-- controls, and each advance tested before the next, either test possibly
+-- negated. The first control is the counter; the rest stay as they are.
+local function countedLoop(ev: any, s: any, plan: any, bind: any): nil
+    local b = ev.b
+    local stat = s.node
+    local controls = carried(ev, plan.values)
+    local guard, skip = plan.first(ev.ctx, stat, readAll(ev, controls))
+    local entered = builder.select(b, guard)
+    builder.arm(b, entered, skip and 2 or 1)
+    local lp = builder.loop(b, plannedWrites(ev, s, {controls[1]}))
+    bindNames(ev, s, s.names, bind(readAll(ev, controls)))
+    plannedBody(ev, s, lp, function(): nil
+        local advanced, wrapped = plan.advance(ev.ctx, stat, readAll(ev, controls))
+        builder.write(b, controls[1], advanced)
+        if wrapped ~= nil then
+            leaveWhen(ev, lp, wrapped, true)
+        end
+        local stay, negated = plan.test(ev.ctx, stat, readAll(ev, controls))
+        leaveWhen(ev, lp, stay, negated == true)
+    end)
+    builder.join(b, entered)
+end
+
+-- A loop over an iterator the tagged profile calls each step, `f(s, c)`,
+-- leaving at a nil first result, which is the next call's control.
+local function iteratedLoop(ev: any, s: any, plan: any): nil
+    local b = ev.b
+    local stat = s.node
+    local controls = carried(ev, plan.values)
+    local lp = builder.loop(b, plannedWrites(ev, s, {controls[3]}))
+    local results = plan.iterate(ev.ctx, stat, readAll(ev, controls))
+    if results == nil or not builder.reachable(b) then
+        builder.endLoop(b, lp)
+        return
+    end
+    local named = carried(ev, results)
+    builder.write(b, controls[3], results[1])
+    leaveWhen(ev, lp, plan.ended(ev.ctx, stat, results[1]), true)
+    bindNames(ev, s, s.names, readAll(ev, named))
+    plannedBody(ev, s, lp, function(): nil
+    end)
+end
+
+-- A numeric or generic `for`. Its desugared loop runs where the graph is
+-- native or every numeric control is known; a guest loop otherwise takes its
+-- numeric meaning or its iteration from the tagged profile.
+local function plannedLoop(ev: any, s: any): nil
+    local b = ev.b
+    local stat = s.node
+    local prepared: any = nil
+    if s.kind == "fornum" then
+        local controls: {any} = {}
+        local known = true
+        for i, n in ipairs(s.controls) do
+            controls[i] = read(ev, varSlot(ev, n))
+            known = known and isKnown(controls[i])
+        end
+        if not ev.tagged or known then
+            exec(ev, s.desugared)
+            return
+        end
+        -- The controls are evaluated, in order, before the loop.
+        prepared = {[stat.start] = lift(ev, s, controls[1]), [stat.stop] = lift(ev, s, controls[2])}
+        if stat.step ~= nil then
+            local step = controls[3]
+            if isKnown(step) and step.value == 0 and typeKind(stat.stop.inferredType) ~= "any" then
+                -- A known zero step raises once the controls are evaluated,
+                -- as the loop would.
+                taggedstatements.zeroStep(ev.ctx, stat)
+                return
+            elseif isKnown(step) and type(step.value) == "number" then
+                ev.knownSteps = ev.knownSteps or {}
+                ev.knownSteps[stat.step] = step.value
+            end
+            prepared[stat.step] = lift(ev, s, step)
+        end
+    elseif not ev.tagged then
+        exec(ev, s.desugared)
+        return
+    end
+    local plan = guest.lower(ev, s.kind == "fornum" and "numericFor" or "genericFor", stat, prepared)
+    if plan == nil or not builder.reachable(b) then
+        return
+    elseif plan.iterate ~= nil then
+        iteratedLoop(ev, s, plan)
+    elseif s.kind == "fornum" then
+        countedLoop(ev, s, plan, function(controls: {integer}): {integer}
+            return {controls[1]}
+        end)
+    else
+        countedLoop(ev, s, plan, function(controls: {integer}): {integer}
+            return plan.bind(ev.ctx, stat, controls)
+        end)
+    end
 end
 
 local function returnFrom(ev: any, s: any): nil
@@ -2267,8 +2536,12 @@ local function conditional(ev: any, s: any): nil
         for which = 1, 2 do
             builder.place(b, which == 1 and yes or no)
             if builder.reachable(b) then
+                -- What an arm learns, such as a nested `if` that leaves, holds
+                -- only in that arm: the join below takes the other arm too.
+                local mark = #ev.undo
                 exec(ev, which == 1 and s.yes or s.no)
                 builder.jump(b, after)
+                forget(ev, mark)
             end
         end
         builder.place(b, after)
@@ -2388,12 +2661,17 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             ev.statement = s.value
             evalList(ev, {s.value})
             ev.statement = nil
+        elseif kind == "store" and ev.tagged and s.member then
+            -- `function a.b:c()`: the profile makes the closure and stores it.
+            guest.lower(ev, "functionStatement", s.node, nil)
         elseif kind == "store" and ev.tagged then
             ev.guestStore(ev, s)
         elseif kind == "if" then
             conditional(ev, s)
         elseif kind == "loop" then
             loop(ev, s)
+        elseif kind == "fornum" or kind == "forin" then
+            plannedLoop(ev, s)
         elseif kind == "break" then
             leave(ev, s, BREAK)
         elseif kind == "continue" then
@@ -2463,6 +2741,16 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
     -- Past the budget with every argument known, the residual graph still
     -- takes them all, since a leaf has at least one parameter; it folds
     -- them in and reads none.
+    -- A native graph's parameters are passed as borrowed, and its types
+    -- fixed.
+    if fn.generic then
+        refuse(ev, fn, "generic function in a native graph")
+    end
+    for _, mode in pairs(fn.modes or {}) do
+        if mode ~= "borrows" then
+            refuse(ev, fn, "parameter mode " .. mode .. " in a native graph")
+        end
+    end
     local kinds, result = signatureKinds(ev, fn, fn, not everything and known or nil)
     local dynamic: {string} = {}
     for i, kind in ipairs(kinds) do
@@ -2734,7 +3022,7 @@ export function programProfile(m: Module, options: any?, evaluated: any?): any
         if owner.kind ~= "function" or owner.scope.name ~= (options and options.module) then
             return nil
         end
-        local ok, g = pcall(ownerGraph, m, p, owner, options)
+        local ok, g = xpcall(ownerGraph, debug.traceback, m, p, owner, options)
         if ok then
             record[owner.id] = true
             return g

@@ -519,12 +519,13 @@ end
 
 -- This walk discovers semantic owners, not instructions. Only ordered CST
 -- children are visited: named fields alias them and checker metadata has cycles.
--- A `:` method's receiver is implicit: the checker binds `self` without a
--- declaring token, so its references carry no definition. The core gives it
--- one, as a synthetic first parameter, and points every `self` in the body
--- at it, except inside nested methods, which have their own receiver. A
--- struct's inline method that declares no `self` has the same implicit one.
-local function implicitSelf(node: any, body: any): any
+
+--- A `:` method's receiver is implicit: the checker binds `self` without a
+--- declaring token, so its references carry no definition. The core gives it
+--- one, as a synthetic first parameter, and points every `self` in the body
+--- at it, except inside nested methods, which have their own receiver. A
+--- struct's inline method that declares no `self` has the same implicit one.
+export function implicitSelf(node: any, body: any): any
     local first = body.params and body.params[1]
     local inline = node.kind == "inlineMethod"
         and not node.inlineStatic
