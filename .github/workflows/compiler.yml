@@ -36,6 +36,7 @@ jobs:
       - name: Run one suite three times
         shell: bash
         run: |
+          set +e +o pipefail
           mkdir -p build/test-runner
           touch "$RUNNER_TEMP/mark"
           for i in 1 2 3; do
