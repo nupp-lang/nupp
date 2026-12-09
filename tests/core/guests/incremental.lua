@@ -9,7 +9,8 @@
 -- one module's body, and after an edit to another's exported interface. The
 -- workers then rebuild the kept catalog after a second interface edit, after
 -- an edit that moves the declaration in the module the program does not
--- carry, and after one that changes that module's interface, and their cold
+-- carry, after one that changes that module's interface, and after one that
+-- changes a callable fact its caller observed, and their cold
 -- catalog after an edit that makes a module read another. Each rebuild must
 -- reuse exactly the pieces its edit leaves standing -- every one, all but the
 -- edited module, and all but the edited module and the modules that read its
@@ -86,6 +87,24 @@ export function total(limit: integer): integer
     local sum: integer = 0
     for index = 1, limit do
         sum = index + sum
+    end
+
+    return sum
+end
+]]
+
+-- The same function, now able to raise: its answer stands, and a caller's
+-- check observes a different callable fact of it.
+local COUNTS_RAISING = [[
+module incrementalcase.counts
+
+export function total(limit: integer): integer
+    local sum: integer = 0
+    for index = 1, limit do
+        sum = index + sum
+        if sum < 0 then
+            error("overflow")
+        end
     end
 
     return sum
@@ -273,11 +292,20 @@ check(path == "kept", "the workers rebuild the kept catalog after an interface e
 check(reused == modules - 2, "an interface edit the program does not carry lowers the two modules that read it")
 check(wider == cold("outside"), "the outside interface-edit rebuild emits what a cold build of it emits")
 
+stage("counts", COUNTS_RAISING)
+local raising
+raising, reused, _, path = build("callable fact edit", OUT .. "/callable-fact", WORKERS)
+check(path == "kept", "the workers rebuild the kept catalog after a callable fact changed")
+check(reused == modules - 2, "a changed callable fact lowers the module and the one that observed it")
+check(raising == cold("raising"), "the callable-fact rebuild emits what a cold build of it emits")
+
 stage("plan", PLAN_COUNTING)
 local counting
 counting, reused, _, path = build("new read", OUT .. "/new-read", WORKERS)
 check(path == "cold", "a module that reads another sends the workers to a cold catalog")
-check(reused == modules - 1, "the cold catalog lowers only the module that now reads another")
+-- The plan now calls a function that can raise, so its own callable facts
+-- change for main, which calls it.
+check(reused == modules - 2, "the cold catalog lowers the module that now reads another and its caller")
 check(counting == cold("counting"), "the cold catalog's rebuild emits what a cold build of it emits")
 
 process.run({"rm", "-rf", STAGE})

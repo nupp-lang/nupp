@@ -557,15 +557,6 @@ local function checkBatch(request: any): any
             origins = context.interfaceOrigins,
         })
         if semantics == nil then
-            local path = normalize(tostring(decodeProblem):match("%(([^%z]+)%z") or "")
-            local owner = byPath[path] or recordImages[path]
-            io.stderr:write(
-                "bundle owner " .. path .. ": offered " .. tostring(
-                    byPath[path] ~= nil
-                ) .. ", recorded " .. tostring(
-                    recordImages[path] ~= nil
-                ) .. ", imported " .. tostring(owner ~= nil and context.imports[owner.name]) .. "\n"
-            )
             return {ok = false, problem = "import bundle: " .. tostring(decodeProblem)}
         end
         for name, semantic in pairs(semantics) do
