@@ -5,12 +5,40 @@
 -- budget as the shipped interpreter at every slice, and resumes from there.
 local test = require("assert")
 local paths = require("helpers.paths")
-local stitcher = require("nupp.compiler.pe.stitch")
-local harness = dofile(paths.tests .. "/compiler/pe/stitchharness.lua")
 local M = {}
 
-local FIELDS, HALT, QUANTUM_STATUS = harness.FIELDS, harness.HALT, harness.QUANTUM_STATUS
-local opcode, encode, quote = harness.opcode, harness.encode, harness.quote
+-- Loaded at the first case, not with the suite: the harness requires compiler
+-- modules the compiler bundle does not carry, and every process that lists or
+-- deals the shell cases loads this suite without running it.
+local function lazy(load)
+    local loaded = nil
+    return setmetatable({}, {
+        __index = function(_, key)
+            loaded = loaded or load()
+            return loaded[key]
+        end
+    })
+end
+
+local stitcher = lazy(function()
+    return require("nupp.compiler.pe.stitch")
+end)
+local harness = lazy(function()
+    return dofile(paths.tests .. "/compiler/pe/stitchharness.lua")
+end)
+
+local function opcode(...)
+    return harness.opcode(...)
+end
+
+local function encode(...)
+    return harness.encode(...)
+end
+
+local function quote(...)
+    return harness.quote(...)
+end
+
 local TRUE, FALSE = 0x7ffb000000000000, 0x7ffa000000000000
 
 local function supported()
@@ -30,7 +58,7 @@ local function agree(stitched, interpreted, label)
     for p = 1, #interpreted do
         test.eq(#stitched[p], #interpreted[p], ("%s program %d: slices"):format(label, p))
         for r = 1, #interpreted[p] do
-            for f, field in ipairs(FIELDS) do
+            for f, field in ipairs(harness.FIELDS) do
                 test.eq(
                     stitched[p][r][f],
                     interpreted[p][r][f],
@@ -56,10 +84,10 @@ function M.everyStitchedInstructionIsAnEntry()
     local s = harness.built()
     local code = encode({
         {op = opcode("Not"), a = 1, b = 0},
-        {op = HALT},
+        {op = harness.HALT},
         {op = opcode("JmpIfNot"), a = 1, d = -3},
         {op = opcode("Move"), a = 2, b = 1},
-        {op = HALT}
+        {op = harness.HALT}
     })
     local stitched = stitcher.stitch(s.handles, code, 0, 4, s.dispatch)
     test.eq(stitched.entries[0], stitched.entry)
@@ -104,7 +132,7 @@ function M.aLoopParksAtItsBackEdgeEverySlice()
             {op = opcode("Not"), a = 1, b = 1},
             {op = opcode("Move"), a = 2, b = 1},
             {op = opcode("JmpIf"), a = 0, d = -3},
-            {op = HALT}
+            {op = harness.HALT}
         }),
         remaining = 1,
         cancelled = 0,
@@ -115,7 +143,7 @@ function M.aLoopParksAtItsBackEdgeEverySlice()
     local stitched = both({program}, "loop")[1]
     test(#stitched > 4, "the loop ran in several slices")
     for r, row in ipairs(stitched) do
-        test.eq(row[4], QUANTUM_STATUS, "slice " .. r .. " parked")
+        test.eq(row[4], harness.QUANTUM_STATUS, "slice " .. r .. " parked")
         test.eq(row[17], 3, "slice " .. r .. " parked at the back edge")
         test.eq(row[2], 0, "slice " .. r .. " spent its budget")
     end
