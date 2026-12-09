@@ -76,6 +76,11 @@ and feedback times.
       - A test is removed only when another test still covers its behavior, and the PR names that test for each one removed.
     - [ ] `ci-shared-leg-reliability` Keep `Linux arm64 / shared 1/4` from failing
       - In 30 consecutive completed runs of the leg on `core-dev` pushes, merge groups and ready PRs, none fails, or each failure has a fix for its cause.
+    - [ ] `ci-test-changed-suites` Let `scripts/test-changed` run only the suites a suite-only change can reach
+      - When every changed path is a suite file under `tests/`, `scripts/test-changed` runs those suites and each suite file that requires or loads one of them, and nothing else.
+      - Any other changed path keeps today's selection.
+      - `cichangeclassifiertest` covers a suite-only change, a suite another suite requires, and a change that also touches a helper.
+      - The PR gives `scripts/test-changed` wall times on this repository's Mac for one suite-only change, before and after.
   - [ ] `ci-five-times-measure` Measure each event's wall time before and after
     - `docs/evidence/ci-five-times/README.md` gives the mean and median `compiler.yml` wall time, run creation to last update, for `core-dev` pushes, `merge_group` runs and ready-PR runs, measured the same way on the runs before the changes and on at least 10 runs per event after them.
 - [ ] `ci-independent-followups` Advance independent CI reliability work (**PARALLEL**)
