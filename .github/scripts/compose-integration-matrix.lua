@@ -239,28 +239,52 @@ end
 
 --- A platform's legs when a change touches only suite files: its native
 --- gates, which alone run the external corpus and measurement groups the
---- lanes exclude, and one leg of the reached suites
---- (`scripts/test-selection.lua`). That leg runs one worker, the lowest limit
---- any lane sets for a heavy suite, since any of them may be among these.
+--- lanes exclude; every shard of each lane that deals one of the reached
+--- suites by case, since those suites are too long for one leg (Windows
+--- `bundletest` is two hours of cases); and one leg of the other reached
+--- suites (`scripts/test-selection.lua`). That leg runs one worker, the
+--- lowest limit any lane sets for a heavy suite.
 function composer.changedSuites(platform, suites)
-    local legs = {}
+    local reached = {}
+    for _, name in ipairs(suites) do
+        reached[name] = true
+    end
+    local legs, dealt = {}, {}
     for _, entry in ipairs(composer.compose(platform, false, false)) do
-        if entry.kind == "gates" then
+        local cases = entry.select:match("^%-%-case%-shards=(.+)$")
+        local deals = false
+        for name in (cases or ""):gmatch("[^,]+") do
+            if reached[name] then
+                deals = true
+            end
+        end
+        if entry.kind == "gates" or deals then
             legs[#legs + 1] = entry
+            for name in (cases or ""):gmatch("[^,]+") do
+                dealt[name] = true
+            end
         end
     end
-    legs[#legs + 1] = {
-        name = platform.name .. " / changed suites",
-        id = platform.key .. "-changed-suites-1",
-        timeout = platform.timeout,
-        kind = "lane",
-        select = table.concat(suites, " "),
-        shard = 1,
-        shards = 1,
-        batch = 0,
-        jobs = 1,
-        target = platform.target,
-    }
+    local rest = {}
+    for _, name in ipairs(suites) do
+        if not dealt[name] then
+            rest[#rest + 1] = name
+        end
+    end
+    if #rest > 0 then
+        legs[#legs + 1] = {
+            name = platform.name .. " / changed suites",
+            id = platform.key .. "-changed-suites-1",
+            timeout = platform.timeout,
+            kind = "lane",
+            select = table.concat(rest, " "),
+            shard = 1,
+            shards = 1,
+            batch = 0,
+            jobs = 1,
+            target = platform.target,
+        }
+    end
 
     return legs
 end

@@ -894,6 +894,26 @@ function M.aSuiteOnlyChangeRunsItsSuitesInOneLegPerPlatform()
             gates = gates + 1
         end
         test.eq(gates, 1, platform.key .. " keeps its native gates for the external corpus")
+        -- A suite the lanes deal by case keeps every shard of its lane.
+        local bundle = composer.changedSuites(platform, {"bundletest", "filestest"})
+        local shards = 0
+        for _, entry in ipairs(composer.compose(platform, false, false)) do
+            if entry.select == "--case-shards=bundletest" then
+                shards = shards + 1
+            end
+        end
+        local kept, rest = 0, nil
+        for _, entry in ipairs(bundle) do
+            if entry.select == "--case-shards=bundletest" then
+                kept = kept + 1
+            elseif entry.kind == "lane" then
+                rest = entry.select
+            end
+        end
+        test.eq(kept, shards, platform.key .. " keeps every bundletest shard")
+        if shards > 0 then
+            test.eq(rest, "filestest", "the dealt suite leaves the changed suites leg")
+        end
     end
     local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
     local workflow = file:read("*a"):gsub("\r\n", "\n")
