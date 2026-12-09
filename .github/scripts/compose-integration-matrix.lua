@@ -169,7 +169,7 @@ composer.platforms = {
         legs = {
             -- A single Windows LSP suite can occupy a shell worker for 17 minutes.
             -- Deal its independent cases into the existing case jobs.
-            lane("shell", GROUPED .. ",windows-preflight", 6, 0, 2, false, WINDOWS_SHELL_CASES),
+            lane("shell", GROUPED .. ",windows-preflight", 8, 0, 2, false, WINDOWS_SHELL_CASES),
             caseLeg("shell cases", WINDOWS_SHELL_CASES, 7),
             {kind = "gates", title = "native gates"},
             {
@@ -184,13 +184,16 @@ composer.platforms = {
             -- A changed compiler took 37 minutes to build on this runner.
             -- The three lanes then took 102, 79 and 79 runner-minutes. Deal
             -- those suites across jobs targeting 15-18 minutes of work each.
-            lane("shared", GROUPED .. ",windows-preflight", 12, 32, 0, false, SHARED_CASES),
-            caseLeg("shared cases", SHARED_CASES, 8),
+            -- In merge group 48328177264 the shared, shared case, isolated and
+            -- shell legs ran up to 16.5, 17.2, 13.5 and 11.7 minutes; these
+            -- counts bring each near ten, the longest single case.
+            lane("shared", GROUPED .. ",windows-preflight", 18, 32, 0, false, SHARED_CASES),
+            caseLeg("shared cases", SHARED_CASES, 12),
             {
                 kind = "lane",
                 title = "isolated",
                 select = "--lane=isolated --exclude-group=" .. GROUPED .. ",windows-preflight --exclude=bundletest",
-                shards = 7
+                shards = 10
             },
             -- The isolated bundle suite once occupied two workers for over
             -- an hour. Its cases each own their fixtures and can run apart.

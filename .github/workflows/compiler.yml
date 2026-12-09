@@ -1773,6 +1773,71 @@ jobs:
           python3 .github/scripts/merge-suite-timings.py merge build/ci-timings build/timing-artifacts
           echo "merged=true" >> "$GITHUB_OUTPUT"
 
+      # The bar is every job at ten minutes or less, and a job's time is its
+      # slowest few cases. This only lists them in the run's summary; the run's
+      # result stays `required-ci`'s.
+      - name: List the jobs over ten minutes and the cases over a minute
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | @json' > "$RUNNER_TEMP/jobs.json"
+          python3 - build/timing-artifacts "$RUNNER_TEMP/jobs.json" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json
+          import sys
+          from datetime import datetime
+          from pathlib import Path
+
+          JOB_MINUTES = 10
+          CASE_SECONDS = 60
+
+
+          def instant(value):
+              return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+          def slow_jobs(jobs):
+              found = []
+              for job in jobs:
+                  if not job.get("started_at") or not job.get("completed_at") or job.get("conclusion") == "skipped":
+                      continue
+                  minutes = (instant(job["completed_at"]) - instant(job["started_at"])).total_seconds() / 60
+                  if minutes > JOB_MINUTES:
+                      found.append((minutes, job["name"]))
+              return sorted(found, reverse=True)
+
+
+          def slow_cases(directory):
+              found = {}
+              for path in Path(directory).glob("suite-timings-*/*.json"):
+                  platform = path.stem
+                  for suite, cases in json.loads(path.read_text()).get("cases", {}).items():
+                      for case, milliseconds in cases.items():
+                          seconds = milliseconds / 1000
+                          if seconds > CASE_SECONDS:
+                              key = (platform, f"{suite}/{case}")
+                              found[key] = max(found.get(key, 0), seconds)
+              return sorted(((seconds, platform, case) for (platform, case), seconds in found.items()), reverse=True)
+
+
+          def main():
+              directory, jobs_file = sys.argv[1], sys.argv[2]
+              jobs = [json.loads(line) for line in Path(jobs_file).read_text().splitlines() if line.strip()]
+              lines = [f"### Jobs over {JOB_MINUTES} minutes", ""]
+              rows = slow_jobs(jobs)
+              lines += [f"- {minutes:.1f} min: {name}" for minutes, name in rows] or ["None."]
+              lines += ["", f"### Test cases over {CASE_SECONDS} seconds", ""]
+              cases = slow_cases(directory)
+              lines += [f"- {seconds:.0f} s: {case} ({platform})" for seconds, platform, case in cases] or ["None."]
+              print("\n".join(lines))
+
+
+          if __name__ == "__main__":
+              main()
+          PY
+
       - name: Save the merged suite history
         if: ${{ !cancelled() && steps.merge-timings.outputs.merged == 'true' }}
         uses: actions/cache/save@v4
