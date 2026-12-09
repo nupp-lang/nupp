@@ -321,7 +321,7 @@ from the sections above.
 
 - Read the skills from a checkout of
   [mtdowling/avoozl](https://github.com/mtdowling/avoozl), under `skill/`,
-  pinned to tag `v0.4.4` (commit `87291bae1`). Don't copy them into
+  pinned to tag `v0.6.0` (commit `dc555062e`). Don't copy them into
   `.agents/skills/`.
 - Task PRs land squashed through the merge queue: queue each with
   `gh pr merge N --repo nupp-lang/nupp --auto`. To take a moved `core-dev`,
@@ -353,8 +353,8 @@ from the sections above.
 - Every PR into `core-dev` needs a passing `review` status, which a
   lens-review session in a fresh context posts on its head; a new push
   needs a new review. `core-dev` also requires every review thread to be
-  resolved. A review is body-only; when one leaves a line comment anyway,
-  resolve its thread once the push that fixes it is up.
+  resolved. A failing review leaves a line comment on each finding; once
+  the push that fixes it is up, reply on its thread and resolve it.
 - `hold` is the one label that keeps sessions off an issue or PR: push
   nothing for it until a person removes it.
 - A task that touches macOS-specific paths, or whose issue or PR has
@@ -370,20 +370,23 @@ Work-loop sessions merge the base into a branch and never rebase or force
 push it.
 
 - `STALE_HOURS`: 12
-- `CHUNK_MAX`: 4
+- `CHUNK_MAX`: 6
 - `LENS_CHECKS`: ci
 - `SMALL_PR_LINES`: 200
 - `SPEC_PR`: auto
-- `BOARD`: off
+- `BOT_TAG`: (from bot)
 
 A key or a section that is missing takes the default shown in the Avoozl
 skills. A value from a session's seed wins over this file.
 
 `STALE_HOURS` is long because a Nupp CI run takes about an hour.
-`CHUNK_MAX` keeps a chunk PR to the three or four changes "Making changes"
-batches behind one validation. `LENS_CHECKS: ci` makes the review read the
-PR's CI results instead of building: it runs focused `./bin/nupp test SUITE`
-calls only when it needs evidence for a finding.
+`CHUNK_MAX` is above the three or four changes "Making changes" batches
+behind one validation, because each merge queue run costs about 100 jobs
+and 22 runner-hours whatever the PR's size. `LENS_CHECKS: ci` makes the
+review read the PR's CI results instead of building: it runs focused
+`./bin/nupp test SUITE` calls only when it needs evidence for a finding.
+`BOT_TAG` is listed with its default so the repo-setup skill finds every
+key.
 
 ## Speed
 
