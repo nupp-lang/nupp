@@ -254,7 +254,7 @@ local function inGroup(entries, name)
 end
 
 -- The legs a suite-only change runs, dealt by measured time: at most this
--- many, one or two suites each.
+-- many.
 composer.SLICE_LEGS = 16
 
 --- A platform's legs when a change touches only suite files, or nil when it

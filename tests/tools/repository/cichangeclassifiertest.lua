@@ -915,6 +915,14 @@ function M.aSuiteOnlyChangeRunsItsSuitesBesideTheGates()
         test.eq(composer.changedSuites(platform, {"corpustest"}, groups), nil, "the external corpus runs every lane")
         test.eq(composer.changedSuites(platform, {"benchrunnertest"}, groups), nil, "measurements run every lane")
     end
+    -- A slice leg's selection is suite names, which every shard deals alike;
+    -- the shard passes the runner only its share, never the names again.
+    local shardFile = assert(io.open(".github/scripts/run-suite-shard.sh", "rb"))
+    local shard = shardFile:read("*a")
+    shardFile:close()
+    local filter = shard:match("filters=%(%)\nfor argument in \"%$@\"; do\n(.-)\ndone")
+    test(filter and filter:find("--*) filters+=", 1, true) and filter:find("*) ;;", 1, true),
+        "run-suite-shard.sh keeps only options as filters")
     local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
     local workflow = file:read("*a"):gsub("\r\n", "\n")
     file:close()
