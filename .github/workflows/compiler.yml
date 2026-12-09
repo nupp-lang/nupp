@@ -857,6 +857,44 @@ jobs:
         id: compiler
         uses: ./.github/actions/prepare
 
+      # The pinned C libraries the `Pinned C libraries` workflow builds and
+      # saves on core-dev. The toolchain cache holds only what a compiler
+      # build provisioned, so without these every Windows leg that builds a
+      # bundle built OpenSSL from source first: 685 s in
+      # https://github.com/nupp-lang/nupp/actions/runs/48282354938, inside the
+      # first such case. Each entry is checked against its own inputs before
+      # use, so one built for another toolchain is a miss.
+      - name: Restore the pinned C libraries
+        if: runner.os != 'macOS'
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: .nupp-c-library-cache
+          key: >-
+            c-libraries-${{ runner.os == 'Windows' && 'x86_64-pc-windows-msvc' || 'aarch64-unknown-linux-gnu' }}-${{
+            hashFiles('scripts/toolchain.pins', 'scripts/native-libraries', 'scripts/c-libraries/**', 'native/markdown/**',
+            'native/sqlite/**', 'notices/cmark-gfm-LICENSE.txt', 'notices/sqlite-PUBLIC-DOMAIN.txt') }}
+          restore-keys: c-libraries-${{ runner.os == 'Windows' && 'x86_64-pc-windows-msvc' || 'aarch64-unknown-linux-gnu' }}-
+
+      - name: Place the pinned C libraries
+        if: runner.os != 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          from=.nupp-c-library-cache/c-libraries
+          to=.nupp-cache/toolchain/c-libraries
+          [ -d "$from" ] || exit 0
+          for entry in "$from"/*/*; do
+            case "$entry" in *.lock) continue ;; esac
+            [ -d "$entry" ] || continue
+            target="$to/${entry#"$from"/}"
+            if [ ! -e "$target" ]; then
+              mkdir -p "$(dirname "$target")"
+              cp -R "$entry" "$target"
+              echo "placed ${entry#"$from"/}"
+            fi
+          done
+
       - name: Restore the suite timing snapshot
         id: suite-timing-snapshot
         if: needs.classify.outputs.timing-snapshot != ''
