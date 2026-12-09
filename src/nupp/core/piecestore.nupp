@@ -214,6 +214,19 @@ export function recallInterface(key: string): any
     return unsealed(key, sharedcache.get(sharedcache.directory(KIND), key))
 end
 
+-- Keeps interface image `image` under the digest of its encoding, and
+-- answers that key, or nil when it was not kept.
+export function keepInterface(image: any): string?
+    local okay, body = pcall(saveData, image)
+    if not okay then
+        return nil
+    end
+    local digest = contentDigest(body as string)
+    local key = digest .. ".interface"
+
+    return sharedcache.put(sharedcache.directory(KIND), key, sealedBody(key, body as string, digest)) and key or nil
+end
+
 -- Keeps each interface image `capture` is given under the digest of its
 -- encoding, for a later build's workers to import, and answers the key it
 -- kept each module's under, by module name.
@@ -221,13 +234,9 @@ local function keeper(): (function(string, any): nil, {[string]: string})
     local images: {[string]: string} = {}
 
     local function capture(name: string, image: any): nil
-        local okay, body = pcall(saveData, image)
-        if okay then
-            local digest = contentDigest(body as string)
-            local key = digest .. ".interface"
-            if sharedcache.put(sharedcache.directory(KIND), key, sealedBody(key, body as string, digest)) then
-                images[name] = key
-            end
+        local key = keepInterface(image)
+        if key ~= nil then
+            images[name] = key
         end
     end
 

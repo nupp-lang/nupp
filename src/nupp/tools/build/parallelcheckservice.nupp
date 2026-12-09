@@ -106,6 +106,9 @@ local function openContext(init: any): any
 
     local function checkGuard(path: string): nil
         local normalized = normalize(path)
+        if context.checkedFiles ~= nil then
+            context.checkedFiles[#context.checkedFiles + 1] = normalized
+        end
         local support = context.coreProgram ~= nil
             and (context.coreProgram.savedInitializers or context.coreProgram.discovery)
             and context.checkingSupport
@@ -190,9 +193,17 @@ local function describeCoreGroup(
     end
     local loaded: integer = 0
 
+    -- While this lane may still check, a module the build checks again is
+    -- not checked here for its tree: its declarations would then be this
+    -- lane's own, which a later bundle from the lane names but no other lane
+    -- can decode. Lowering that needs one waits (`lowerLateCore`).
     local function include(name: string): boolean
         local module = byName[name]
-        if module == nil or checked[name] ~= nil or kinds ~= nil and kinds[name] == nil then
+        if module == nil
+            or checked[name] ~= nil
+            or kinds ~= nil and kinds[name] == nil
+            or context.guardQueued and program.queued ~= nil and program.queued[name]
+        then
             return false
         end
         if support[name] ~= nil then
@@ -265,7 +276,10 @@ local function describeCoreGroup(
         program.entry,
         include
     )
-    assert(catalog, problem)
+    if catalog == nil then
+        -- Raised as it is, so a caller can read which tree it needed.
+        error(tostring(problem), 0)
+    end
     catalog.entryExport = program.entryExport
 
     return catalog, descriptions, loaded
@@ -349,12 +363,15 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
     end
     if context.coreInterface == nil then
         local checkinputs = require("nupp.compiler.project.checkinputs")
+        local piecestore = require("nupp.core.piecestore")
 
+        -- Keeps the image for a later build's workers to import, and says
+        -- whether it reads as the one the record kept.
         local function compareImage(_: string, image: any): nil
             local pending = context.compareInterface
             if pending ~= nil then
-                local piecestore = require("nupp.core.piecestore")
-                local old = piecestore.recallInterface(pending.key)
+                pending.key = piecestore.keepInterface(image)
+                local old = pending.previous and piecestore.recallInterface(pending.previous)
                 local interfacetext = require("nupp.compiler.project.interfacetext")
                 pending.same = old ~= nil
                     and interfacetext.text(old, pending.path, true) == interfacetext.text(image, pending.path, true)
@@ -364,11 +381,7 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
         local _, interface = checkinputs.readers(inc, nil, nil, compareImage)
         context.coreInterface = interface
     end
-    local comparison = previous ~= nil
-        and previous.source ~= source.hash
-        and previous.interfaceKey ~= nil
-        and {key = previous.interfaceKey, path = module.path, same = false}
-        or nil
+    local comparison = {previous = previous and previous.interfaceKey, path = module.path, same = false}
     context.compareInterface = comparison
     local interface = context.coreInterface(name)
     context.compareInterface = nil
@@ -377,15 +390,41 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
         return nil, "source"
     end
     assert(previous, "retained source record required")
-    local problem = keptcatalog.replacementProblem(inc, previous, record, source.facts or {})
+    local problem = keptcatalog.replacementProblem(previous, record)
     if problem ~= nil then
         return nil, problem
     end
     record.dynamicRequires = previous.dynamicRequires
     record.witnesses = previous.witnesses
-    record.cacheCompatible = record.source == previous.source or comparison ~= nil and comparison.same
+    record.interfaceKey = comparison.key
+    -- Changed facts or a changed interface ask for the readers to be
+    -- checked again; the coordinator decides (`keptcatalog.readersOf`).
+    record.factsChanged = not keptcatalog.factsHold(inc, source.facts or {})
+    -- Digests of one interface can differ between sessions; the text is
+    -- what a reader's check sees.
+    record.interfaceChanged = interface ~= previous.interface and not comparison.same
+    record.cacheCompatible = not record.factsChanged and not record.interfaceChanged
 
     return record, nil
+end
+
+-- What a retained build's record holds of a module the program does not
+-- carry, checked again here: what its check read and observed, its interface
+-- digest and the key its image is kept under, and whether the retained
+-- images that read it may still be imported.
+local function outsideFacts(context: any, source: any, name: string, path: string): any
+    local keptcatalog = require("nupp.core.keptcatalog")
+    local inc = context.session.inc
+    if context.outsideFacts == nil then
+        context.outsideFacts = require("nupp.core.piecestore").checkedFacts(inc)
+    end
+    local facts = context.outsideFacts(name, path)
+    facts.source = source.hash
+    facts.factsChanged = not keptcatalog.factsHold(inc, source.facts or {})
+    facts.interfaceChanged = source.previous == nil or facts.interface ~= source.previous.interface
+    facts.compatible = not facts.factsChanged and not facts.interfaceChanged
+
+    return facts
 end
 
 --- Checks a dependency-ready component in this worker's session.
@@ -435,11 +474,83 @@ local function checkBatch(request: any): any
     local cachedInterfaces = 0
     local decodeStarted = os.monotonic()
     phase("decode")
+    -- Kept images (`request.coreInterfaces`) name the declarations of the
+    -- modules their interfaces reach, and so can the bundles of modules
+    -- checked in this build, when a module they read was left as kept.
+    -- Each is imported after the images that declare what it names.
+    local offered: {any} = context.coreProgram ~= nil and request.coreInterfaces or {}
+    local byPath: {[string]: any} = {}
+    for _, saved in ipairs(offered) do
+        byPath[normalize(fs.absolute(saved.path))] = saved
+    end
+    if context.recordImages == nil and context.coreProgram ~= nil then
+        local recorded: {[string]: any} = {}
+        for _, saved in ipairs(context.coreProgram.images or {}) do
+            recorded[normalize(fs.absolute(saved.path))] = saved
+        end
+        context.recordImages = recorded
+    end
+    local recordImages: {[string]: any} = context.recordImages or {}
+    local visited: {[string]: boolean} = {}
+    local importSaved: function(any): nil
+
+    local function importOwners(image: any): nil
+        for _, node in ipairs(image.descriptor and image.descriptor.types or {}) do
+            local key = node.nominal and node.external and node.declarationKey
+            if type(key) == "string" then
+                local known = context.nominals[key]
+                local path = normalize(key:match("^([^%z]+)%z") or "")
+                local owner = (known == nil or known.selfType == nil) and (byPath[path] or recordImages[path]) or nil
+                if owner ~= nil then
+                    importSaved(owner)
+                end
+            end
+        end
+    end
+
+    -- A declaration key starts with its file's path and a NUL.
+    importSaved = function(saved: any): nil
+        local name = saved.name as string
+        if context.imports[name] or visited[name] or session.inc.modulePath(name) ~= saved.path then
+            return
+        end
+        visited[name] = true
+        local bytes = session.inc.fileText(saved.path)
+        local image = bytes ~= nil
+            and contentDigest(bytes) == saved.source
+            and require("nupp.core.piecestore").recallInterface(saved.key)
+            or nil
+        if image == nil then
+            if trace then
+                io.stderr:write("kept image of " .. name .. " unreadable\n")
+            end
+            return
+        end
+        importOwners(image)
+        -- Standalone images stay private to this worker. Its peers need only
+        -- arenas delivered by the coordinator.
+        local semantics, why = interfaceimage.decode(image, {nominals = context.nominals})
+        local imported = semantics and semantics[name]
+        if imported ~= nil then
+            imported.path = saved.path
+            newlyImported[name] = imported
+            context.imports[name] = true
+            cachedInterfaces += 1
+        else
+            -- A bundle decoded later may declare what it names.
+            visited[name] = nil
+            if trace then
+                io.stderr:write("kept image of " .. name .. " not imported: " .. tostring(why) .. "\n")
+            end
+        end
+    end
+
     for _, import in ipairs(request.imports or {}) do
         local image, problem = protocol.decode(import.bytes or "")
         if image == nil or image.fingerprint ~= import.fingerprint then
             return {ok = false, problem = "interface bundle: " .. tostring(problem or "fingerprint mismatch")}
         end
+        importOwners(image)
         local semantics, decodeProblem = interfaceimage.decode(image, {
             nominals = context.nominals,
             arenas = context.interfaceArenas,
@@ -455,29 +566,9 @@ local function checkBatch(request: any): any
             end
         end
     end
-    if context.coreProgram ~= nil then
-        local piecestore = require("nupp.core.piecestore")
-        for _, saved in ipairs(request.coreInterfaces or {}) do
-            local name = saved.name
-            if not context.imports[name] and session.inc.modulePath(name) == saved.path then
-                local bytes = session.inc.fileText(saved.path)
-                local image = bytes ~= nil
-                    and contentDigest(bytes) == saved.source
-                    and piecestore.recallInterface(saved.key)
-                    or nil
-                if image ~= nil then
-                    -- Standalone images stay private to this worker. Its
-                    -- peers need only arenas delivered by the coordinator.
-                    local semantics = interfaceimage.decode(image, {nominals = context.nominals})
-                    local imported = semantics and semantics[name]
-                    if imported ~= nil then
-                        imported.path = saved.path
-                        newlyImported[name] = imported
-                        context.imports[name] = true
-                        cachedInterfaces += 1
-                    end
-                end
-            end
+    for _, saved in ipairs(offered) do
+        if saved.direct then
+            importSaved(saved)
         end
     end
     session.inc.importModules(newlyImported)
@@ -490,6 +581,7 @@ local function checkBatch(request: any): any
     local records: {[string]: any} = {}
     local coreSources: {[string]: any} = {}
     local coreRecords: {[string]: any} = {}
+    local coreOutside: {[string]: any} = {}
     local codes: {[string]: string} = {}
     local diagnostics: {any} = {}
     local unchecked: {string} = {}
@@ -511,13 +603,29 @@ local function checkBatch(request: any): any
                 end
             end
             local semanticStarted = os.monotonic()
+            context.checkedFiles = trace and {} or nil
             local result = session.inc.checkReadyFile(path)
             semanticMs = semanticMs + os.monotonic() - semanticStarted
+            if trace then
+                local files = context.checkedFiles as {string}
+                local shown: {string} = {}
+                for index = 1, math.min(#files, 40) do
+                    shown[index] = fs.basename(files[index])
+                end
+                io.stderr:write(
+                    (
+                        "parallel worker checked %s in %.0fms, %d files: %s\n"
+                    ):format(name, os.monotonic() - semanticStarted, #files, table.concat(shown, ","))
+                )
+                context.checkedFiles = nil
+            end
             local recordStarted = os.monotonic()
             for _, diagnostic in ipairs(result.diags or {}) do
                 diagnostics[#diagnostics + 1] = diagnostic
             end
-            if context.coreProgram ~= nil then
+            if context.coreProgram ~= nil and source.outside then
+                coreOutside[name] = outsideFacts(context, source, name, path)
+            elseif context.coreProgram ~= nil then
                 local module = catalogModule(name, path, result)
                 local record, why = coreRecord(context, source, module)
                 if record == nil then
@@ -628,6 +736,15 @@ local function checkBatch(request: any): any
     local encodedAt = os.monotonic()
     local pieces = nil
     local coreCompatibility: {[string]: boolean}? = nil
+    -- What changed of each module checked again, for the coordinator to
+    -- decide which of its readers to check.
+    local coreChanges: {[string]: any} = {}
+    for name, record in pairs(coreRecords) do
+        coreChanges[name] = {interface = record.interfaceChanged == true, facts = record.factsChanged == true}
+    end
+    for name, facts in pairs(coreOutside) do
+        coreChanges[name] = {interface = facts.interfaceChanged == true, facts = facts.factsChanged == true}
+    end
     if context.coreProgram ~= nil then
         if context.coreProgram.discovery then
             local discovered: {[string]: any} = context.coreDiscovered or {}
@@ -642,8 +759,11 @@ local function checkBatch(request: any): any
             for name, record in pairs(coreRecords) do
                 compatible[name] = record.cacheCompatible == true
             end
+            for name, facts in pairs(coreOutside) do
+                compatible[name] = facts.compatible
+            end
             coreCompatibility = compatible
-        else
+        elseif next(coreSources) ~= nil then
             phase("lower")
             pieces = lowerCoreGroup(context, coreSources, coreRecords, request.coreDependencies)
         end
@@ -660,7 +780,9 @@ local function checkBatch(request: any): any
         ok = true,
         modules = records,
         coreRecords = not request.deferCoreLower and coreRecords or nil,
+        coreOutside = coreOutside,
         coreCompatibility = coreCompatibility,
+        coreChanges = coreChanges,
         pieces = pieces,
         codes = codes,
         interface = produced,
@@ -686,14 +808,56 @@ local function checkBatch(request: any): any
 end
 
 -- Keep the checked trees on their worker while another lane checks dependents.
+-- Lowers the component the lane just checked, unless that needs the tree
+-- of a module the build checks again: that one waits (`lowerLateCore`).
 local function lowerPendingCore(): any
     local context = assert(workerContext)
     local pending = assert(context.pendingCore)
     context.pendingCore = nil
     local started = os.monotonic()
-    local pieces = lowerCoreGroup(context, pending.sources, pending.records, {})
+    if next(pending.sources) == nil then
+        return {ok = true, pieces = {}, coreRecords = pending.records, lowerMs = 0}
+    end
+    context.guardQueued = true
+    local lowered, pieces = pcall(lowerCoreGroup, context, pending.sources, pending.records, {})
+    context.guardQueued = nil
+    if not lowered then
+        local stubmodules = require("nupp.compiler.vm.stubmodules")
+        local needed = stubmodules.needed(tostring(pieces))
+        local queued = context.coreProgram.queued
+        if needed == nil or queued == nil or not queued[needed] then
+            error(pieces, 0)
+        end
+        local late = context.lateCore or {} as {any}
+        late[#late + 1] = pending
+        context.lateCore = late
+
+        return {ok = true, late = true, lowerMs = os.monotonic() - started}
+    end
 
     return {ok = true, pieces = pieces, coreRecords = pending.records, lowerMs = os.monotonic() - started}
+end
+
+-- Lowers the components whose lowering needed the tree of a module the
+-- build checks again, once this lane will check nothing more: no later
+-- bundle of its process can name what that lowering checks.
+local function lowerLateCore(): any
+    local context = assert(workerContext)
+    local started = os.monotonic()
+    local sources: {[string]: any} = {}
+    local records: {[string]: any} = {}
+    for _, pending in ipairs(context.lateCore or {}) do
+        for name, module in pairs(pending.sources) do
+            sources[name] = module
+        end
+        for name, record in pairs(pending.records) do
+            records[name] = record
+        end
+    end
+    context.lateCore = nil
+    local pieces = next(sources) ~= nil and lowerCoreGroup(context, sources, records, {}) or {}
+
+    return {ok = true, pieces = pieces, coreRecords = records, lowerMs = os.monotonic() - started}
 end
 
 local function coldHeap(): number?
@@ -811,6 +975,8 @@ local function serve(request: any): any
     end
     if request.kind == "lower" then
         return lowerPendingCore()
+    elseif request.kind == "lower-late" then
+        return lowerLateCore()
     elseif request.kind == "describe-core" then
         -- The catalog holds the checked trees lowering reads. The checker
         -- session and cached imports can go before lowering allocates graphs.
