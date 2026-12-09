@@ -576,7 +576,7 @@ jobs:
           trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
 
       - name: Prepare Node.js for this platform's test jobs
-        if: needs.classify.outputs.linux-integration == 'true'
+        if: needs.classify.outputs.linux-integration == 'true' || needs.classify.outputs.queue-run != ''
         uses: ./.github/actions/test-node
         with:
           save: "true"
@@ -724,7 +724,7 @@ jobs:
           trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
 
       - name: Prepare Node.js for this platform's test jobs
-        if: needs.classify.outputs.windows-integration == 'true'
+        if: needs.classify.outputs.windows-integration == 'true' || needs.classify.outputs.queue-run != ''
         uses: ./.github/actions/test-node
         with:
           save: "true"
@@ -904,9 +904,10 @@ jobs:
           if [ -d .nupp-cache/leg-caches/modules ]; then
             cp -R .nupp-cache/leg-caches/modules/. build/test-runner/.nupp-test-cache/modules/
           fi
-          # Whatever this leg writes after this is what it adds to the trunk's.
-          sleep 1
-          touch "$RUNNER_TEMP/leg-caches-placed"
+          # Whatever this leg holds beyond these is what it adds to the trunk's.
+          # A list, not a timestamp: a store touches each entry it reuses.
+          (cd "$HOME/.cache/nupp/project-pieces" && find . -type f | LC_ALL=C sort) > "$RUNNER_TEMP/leg-pieces-placed"
+          (cd build/test-runner/.nupp-test-cache/modules && find . -type f | LC_ALL=C sort) > "$RUNNER_TEMP/leg-modules-placed"
 
       # Where a dying Windows worker leaves what it was holding: the library
       # each native case built and its phase trace. Both are written by the
@@ -1192,7 +1193,8 @@ jobs:
       # by that ref.
       - name: Stage this leg's new cache entries
         id: new-leg-caches
-        if: ${{ !cancelled() && github.event_name == 'merge_group' }}
+        # Only the Linux and Windows builds collect them.
+        if: ${{ !cancelled() && github.event_name == 'merge_group' && runner.os != 'macOS' }}
         continue-on-error: true
         shell: bash
         run: |
@@ -1201,13 +1203,13 @@ jobs:
           mkdir -p "$out"
           stage() {
             [ -d "$1" ] || return 0
-            (cd "$1" && find . -type f -newer "$RUNNER_TEMP/leg-caches-placed") | while IFS= read -r file; do
+            (cd "$1" && find . -type f | LC_ALL=C sort) | LC_ALL=C comm -13 "$3" - | while IFS= read -r file; do
               mkdir -p "$out/$2/$(dirname "$file")"
               cp -p "$1/$file" "$out/$2/$file"
             done
           }
-          stage "$HOME/.cache/nupp/project-pieces" pieces
-          stage build/test-runner/.nupp-test-cache/modules modules
+          stage "$HOME/.cache/nupp/project-pieces" pieces "$RUNNER_TEMP/leg-pieces-placed"
+          stage build/test-runner/.nupp-test-cache/modules modules "$RUNNER_TEMP/leg-modules-placed"
           if [ -n "$(find "$out" -type f -print -quit)" ]; then
             echo "staged=true" >> "$GITHUB_OUTPUT"
           fi
