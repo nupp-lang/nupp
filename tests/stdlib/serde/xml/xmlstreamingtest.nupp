@@ -164,10 +164,10 @@ function M.theTypedCodecDecodesStreamsAsItDecodesStrings(): nil
     for _, size in ipairs({13, 4096, 65536}) do
         test(catalogs:encode(catalogs:decode(sized(doc, size))) == catalogs:encode(whole))
     end
-    -- One and two bytes a chunk split every token at every byte, which a
-    -- smaller catalog does as fully: on the 3,000-item one they were most of
-    -- the case's 365 s on Windows.
-    local small = bigCatalog(200)
+    -- One and two bytes a chunk split every token at every byte. A 500-item
+    -- catalog, past the 64 KiB at which the window compacts, does as fully:
+    -- on the 3,000-item one they were most of the 365 s on Windows.
+    local small = bigCatalog(500)
     local smallWhole = catalogs:encode(catalogs:decode(small))
     for _, size in ipairs({1, 2}) do
         test(catalogs:encode(catalogs:decode(sized(small, size))) == smallWhole)
