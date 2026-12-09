@@ -40,9 +40,48 @@ local callables: codec.CallableBindings = {
     end
 }
 
+-- A checkpoint (saveThread, loadThread) binds the scheduler's and the
+-- suspension provider's functions and variables to the running instance
+-- instead of copying them, so a restored game has one scheduler: `bindings`
+-- names each bound object, `objects` finds it by name. The state those modules
+-- keep for the game travels in its threads' checkpoints under RUNTIME_STATE:
+-- each coroutine's scopes and handler, and with the `root` the ready queue.
+-- `restored` collects the threads a load filled to hand it back.
+local type Checkpointing = {
+    root: any,
+    bindings: {[any]: string},
+    objects: {[string]: any},
+    checked: boolean,
+    restored: {{any}}
+}
+
+local checkpointing: Checkpointing? = nil
+const RUNTIME_STATE = "nupp.runtime"
+
 local threadBindings: codec.ThreadBindings = {
     describe = function(value: thread): any
-        return hostcalls.snapshotthreadstate(value)
+        local state = hostcalls.snapshotthreadstate(value)
+        local active = checkpointing
+        if state == nil or active == nil then
+            return state
+        end
+        local scheduler = require("nupp.runtime.scheduler")
+        local scopes = scheduler.threadScopes(value)
+        if not active.checked and (scopes ~= nil or scheduler.istask(value)) then
+            -- What would wake a task outside the graph cannot travel with it.
+            active.checked = true
+            local problem = scheduler.captureProblem()
+            if problem ~= nil then
+                error("snapshot: the game's tasks cannot be captured: " .. problem, 0)
+            end
+        end
+        local installation = require("nupp.suspension.internal.provider").installedOn(value)
+        local queue = value == active.root and scheduler.captureQueue() or nil
+        if scopes ~= nil or installation ~= nil or queue ~= nil then
+            state[RUNTIME_STATE] = {scopes = scopes, installed = installation, queue = queue}
+        end
+
+        return state
     end,
     newObject = function(): thread
         return hostcalls.snapshotnewthread(nil)
@@ -52,6 +91,10 @@ local threadBindings: codec.ThreadBindings = {
     end,
     fill = function(value: thread, state: any): nil
         hostcalls.snapshotfillthread(value, state)
+        local active = checkpointing
+        if active ~= nil then
+            active.restored[#active.restored + 1] = {value, state}
+        end
     end,
     activate = function(value: thread): nil
         hostcalls.snapshotfillthread(value, nil)
@@ -389,8 +432,128 @@ local function bindScratchResource(kind: string, descriptor: string): any
 end
 
 const STREAM_BINDING = "nupp.checkpoint.stream"
+const RUNTIME_BINDING = "nupp.checkpoint.runtime"
+
+-- A table of functions, or of such tables: a module's methods, never its data.
+local function functionTable(value: any, depth: integer): boolean
+    if type(value) ~= "table" or depth > 3 or tableMetatable(value) ~= nil then
+        return false
+    end
+    for _, item in next, value do
+        if type(item) ~= "function" and not functionTable(item, depth + 1) then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- The functions and variables of the runtime modules a checkpoint binds. Every
+-- closure their roots reach through captured variables and function tables is
+-- named by its function id, when no other closure has that id, and every
+-- variable by the least (id, capture) of such closures capturing it, so a
+-- fresh process names them alike whatever order it finds them in.
+local function runtimeBindings(): ({[any]: string}, {[string]: any})
+    local scheduler = require("nupp.runtime.scheduler")
+    local provider = require("nupp.suspension.internal.provider")
+    local closures: {any} = {}
+    local ids: {[any]: integer} = {}
+    local idCount: {[integer]: integer} = {}
+    local owners: {[any]: {integer}} = {}
+    local cells: {any} = {}
+
+    local function visit(value: any, depth: integer): nil
+        if type(value) == "function" then
+            if ids[value] ~= nil then
+                return
+            end
+            local found, id = pcall(callables.functionId, value)
+            if found and id ~= nil and (id as integer) >= 0 then
+                ids[value] = id as integer
+                idCount[id as integer] = (idCount[id as integer] or 0) + 1
+                closures[#closures + 1] = value
+            end
+        elseif depth <= 3 and functionTable(value, depth) then
+            for _, item in next, value do
+                visit(item, depth + 1)
+            end
+        end
+    end
+
+    for _, root in ipairs(scheduler.snapshotRoots()) do
+        for _, item in next, root do
+            if type(item) == "table" then
+                for _, member in next, item do
+                    visit(member, 2)
+                end
+            else
+                visit(item, 1)
+            end
+        end
+    end
+    for _, module in ipairs({scheduler as any, provider as any}) do
+        for _, item in next, module do
+            visit(item, 1)
+        end
+    end
+    local index: integer = 1
+    while index <= #closures do
+        local closure = closures[index]
+        index += 1
+        local id = ids[closure] as integer
+        for slot = 1, callables.capture(closure, 0) as integer do
+            local item = callables.capture(closure, slot)
+            local known, itemId = pcall(callables.functionId, item)
+            if known and itemId == -1 then
+                local seen = owners[item]
+                if seen == nil then
+                    seen = {}
+                    owners[item] = seen
+                    cells[#cells + 1] = item
+                end
+                seen[#seen + 1] = id
+                seen[#seen + 1] = slot
+                visit(callables.capture(item, 1), 1)
+            else
+                visit(item, 1)
+            end
+        end
+    end
+    local bindings: {[any]: string} = {}
+    local objects: {[string]: any} = {}
+    for _, closure in ipairs(closures) do
+        local id = ids[closure] as integer
+        if idCount[id] == 1 then
+            local name = "f" .. tostring(id)
+            bindings[closure], objects[name] = name, closure
+        end
+    end
+    for _, cell in ipairs(cells) do
+        local seen = owners[cell] as {integer}
+        local bestId, bestSlot = -1, -1
+        for at = 1, #seen, 2 do
+            local id, slot = seen[at], seen[at + 1]
+            if idCount[id] == 1 and (bestId < 0 or id < bestId or (id == bestId and slot < bestSlot)) then
+                bestId, bestSlot = id, slot
+            end
+        end
+        if bestId >= 0 then
+            local name = "f" .. tostring(bestId) .. "." .. tostring(bestSlot)
+            bindings[cell], objects[name] = name, cell
+        end
+    end
+
+    return bindings, objects
+end
 
 local function captureCheckpointBinding(value: any): (string?, string?)
+    local active = checkpointing
+    if active ~= nil then
+        local name = active.bindings[value]
+        if name ~= nil then
+            return RUNTIME_BINDING, name
+        end
+    end
     local stream = streams.checkpointStream(value)
     if stream ~= nil then
         return STREAM_BINDING, saveData(stream)
@@ -400,7 +563,13 @@ local function captureCheckpointBinding(value: any): (string?, string?)
 end
 
 local function bindCheckpointResource(kind: string, descriptor: string): any
-    if kind == STREAM_BINDING then
+    if kind == RUNTIME_BINDING then
+        local active = checkpointing
+        local object = active ~= nil and active.objects[descriptor] or nil
+        assert(object ~= nil, "snapshot: the running scheduler has no " .. descriptor)
+
+        return object
+    elseif kind == STREAM_BINDING then
         return streams.restoreStream(loadData(descriptor))
     end
 
@@ -585,8 +754,16 @@ end
 export function saveThread(value: thread): string
     local status = coroutine.status(value) as string
     assert(status ~= "normal" and status ~= "running", "snapshot: capture a stopped chain driver")
+    local bindings, objects = runtimeBindings()
+    local previous = checkpointing
+    checkpointing = {root = value, bindings = bindings, objects = objects, checked = false, restored = {}}
+    local saved, bytes = pcall(saveGraph, value, nil, nil, true, nil, nil, true)
+    checkpointing = previous
+    if not saved then
+        error(bytes, 0)
+    end
 
-    return saveGraph(value, nil, nil, true, nil, nil, true)
+    return bytes as string
 end
 
 -- Outcome tags match the coroutine driver's result pack: returned,
@@ -596,7 +773,39 @@ export function stepThread(value: thread, instructions: integer): {[integer]: an
 end
 
 export function loadThread(bytes: string): thread
-    local restored = prepareGraph(bytes, nil, nil, nil, nil, true, nil, nil, true)
+    local scheduler = require("nupp.runtime.scheduler")
+    local provider = require("nupp.suspension.internal.provider")
+    local bindings, objects = runtimeBindings()
+    local previous = checkpointing
+    local active: Checkpointing = {root = nil, bindings = bindings, objects = objects, checked = false, restored = {}}
+    checkpointing = active
+    local loaded, restored = pcall(prepareGraph, bytes, nil, nil, nil, nil, true, nil, nil, true)
+    checkpointing = previous
+    if not loaded then
+        error(restored, 0)
+    end
+    -- The scheduler and the provider take back what the game kept in them.
+    local scopes: {[thread]: any} = {}
+    local queue: any = nil
+    for _, entry in ipairs(active.restored) do
+        local thread = entry[1] as thread
+        local carried = (entry[2] as any)[RUNTIME_STATE]
+        if carried ~= nil then
+            if carried.scopes ~= nil then
+                scopes[thread] = carried.scopes
+            end
+            if thread == restored then
+                queue = carried.queue
+            end
+        end
+    end
+    scheduler.adopt(scopes, queue)
+    for _, entry in ipairs(active.restored) do
+        local carried = (entry[2] as any)[RUNTIME_STATE]
+        if carried ~= nil and carried.installed ~= nil then
+            provider.restoreInstalled(entry[1] as thread, carried.installed)
+        end
+    end
     assert(type(restored) == "thread", "snapshot: checkpoint has no coroutine")
     local status = coroutine.status(restored as thread) as string
     assert(status ~= "normal" and status ~= "running", "snapshot: checkpoint is not the stopped chain driver")

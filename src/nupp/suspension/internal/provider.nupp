@@ -1068,3 +1068,14 @@ local _checked: contract.Provider = {
     consumeturn = consumeturn,
     deferturn = deferturn
 }
+
+--- The installation in force on coroutine `co`, which a checkpoint of it
+--- carries (nupp.vm.snapshot's saveThread).
+export function installedOn(co: thread): any
+    return installed[co]
+end
+
+--- Puts back what installedOn answered, on the coroutine a checkpoint restored.
+export function restoreInstalled(co: thread, installation: any): nil
+    installed[co] = installation
+end

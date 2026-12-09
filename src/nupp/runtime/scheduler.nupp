@@ -1738,6 +1738,66 @@ end
 
 installOwnerWait(waitOwnerCall, ownerActiveCall)
 
+----------------------------------------------------------------------------
+-- Whole-game capture
+----------------------------------------------------------------------------
+
+-- A checkpoint (nupp.vm.snapshot's saveThread) binds this module's functions
+-- and variables to the running instance instead of copying them, so a
+-- restored game has one scheduler. What a game keeps here beside its tasks'
+-- records travels with it: the scopes its coroutines opened and the ready
+-- queue.
+
+--- The tables whose functions reach this module's state.
+export function snapshotRoots(): {any}
+    return {methods, ScopeMethods, ScopeMT, {runone, step, drive, park, wake, enqueue, removeReady}}
+end
+
+--- Why the scheduler's tasks cannot be captured now, or nil: a timer, a
+--- suspension source or I/O would wake one, and the capture cannot carry it.
+export function captureProblem(): string?
+    discardStaleTimers()
+    if #timers > 0 then
+        return "a task or scope waits on a timer"
+    elseif #suspended > 0 then
+        return "a task waits on a suspension source"
+    elseif reactor.pending() > 0 then
+        return "a task waits on I/O"
+    end
+
+    return nil
+end
+
+--- The scopes coroutine `thread` opened, innermost last, or nil.
+export function threadScopes(thread: thread): any
+    return coroutinescopes[thread]
+end
+
+--- Whether `thread` is a task's.
+export function istask(thread: thread): boolean
+    return calls.data(thread) ~= nil
+end
+
+--- The ready queue, which a checkpoint captures as it stands: tasks a
+--- park or a yield queued, in order.
+export function captureQueue(): any
+    return {first = firstReady, last = lastReady, count = readyCount}
+end
+
+--- Takes in what a restored game kept here: each coroutine's scopes and the
+--- ready queue. The scheduler must have no ready task of its own.
+export function adopt(scopes: {[thread]: any}, queue: any): nil
+    if queue ~= nil and queue.count > 0 and readyCount ~= 0 then
+        error("snapshot: a game with ready tasks needs a scheduler with none ready", 0)
+    end
+    for thread, opened in pairs(scopes) do
+        coroutinescopes[thread] = opened
+    end
+    if queue ~= nil and queue.count > 0 then
+        firstReady, lastReady, readyCount = queue.first, queue.last, queue.count as integer
+    end
+end
+
 export const functions: {
     [string]: any
 } = {
