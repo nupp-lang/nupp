@@ -214,12 +214,10 @@ export function recallInterface(key: string): any
     return unsealed(key, sharedcache.get(sharedcache.directory(KIND), key))
 end
 
--- A semantic query can recheck a module and replace facts on its tree. Read
--- the cache inputs before the catalog records the identities of those facts.
-export function observe(root: string, project: any?, modules: {any}, checkedByWorkers: boolean?): any
-    if project == nil or producerOf(root) == nil then
-        return nil
-    end
+-- Keeps each interface image `capture` is given under the digest of its
+-- encoding, for a later build's workers to import, and answers the key it
+-- kept each module's under, by module name.
+local function keeper(): (function(string, any): nil, {[string]: string})
     local images: {[string]: string} = {}
 
     local function capture(name: string, image: any): nil
@@ -233,16 +231,79 @@ export function observe(root: string, project: any?, modules: {any}, checkedByWo
         end
     end
 
+    return capture, images
+end
+
+-- What a piece key reads of the modules a session checked, for a worker to
+-- answer beside each module it checks (`observe`): the module names its
+-- check read, its project answers and external inputs, its interface's
+-- digest and the key its interface image is kept under.
+export function checkedFacts(project: any): function(string, string): any
+    local capture, images = keeper()
+    local _, interfaceOf = checkinputs.readers(project, nil, nil, capture)
+
+    return function(name: string, path: string): any
+        return {
+            reads = project.moduleReads(path),
+            deps = project.projectDependencies(path),
+            externals = project.externalInputs(path),
+            interface = interfaceOf(name),
+            interfaceKey = images[name],
+        }
+    end
+end
+
+-- A semantic query can recheck a module and replace facts on its tree. Read
+-- the cache inputs before the catalog records the identities of those facts.
+-- `checked` holds, by module name, the `checkedFacts` and source digest of
+-- each module a worker checked, which this session then does not check.
+export function observe(
+    root: string,
+    project: any?,
+    modules: {any},
+    checkedByWorkers: boolean?,
+    checked: {[string]: any}?
+): any
+    if project == nil or producerOf(root) == nil then
+        return nil
+    end
+    local capture, images = keeper()
+    local known: any = {reads = {}, interfaces = {}}
+    for _, module in ipairs(modules) do
+        local facts = checked and checked[module.name]
+        if facts ~= nil then
+            known.reads[module.path] = facts.reads
+            local path = project.modulePath(module.name)
+            if path ~= nil then
+                known.reads[path as string] = facts.reads
+            end
+            known.interfaces[module.name] = facts.interface
+            images[module.name] = facts.interfaceKey
+        end
+    end
+
     local jobs = tonumber(os.getenv("NUPP_CORE_BUILD_JOBS") or "") or 1
     local closure, interfaceOf = checkinputs.readers(
         project,
         nil,
         nil,
-        (checkedByWorkers or jobs > 1) and capture or nil
+        (checkedByWorkers or jobs > 1) and capture or nil,
+        known
     )
     local byPath: {[string]: any} = {}
     for _, module in ipairs(modules) do
-        if not module.stub or checkedByWorkers then
+        local facts = checked and checked[module.name]
+        if facts ~= nil then
+            byPath[
+                module.path
+            ] = {
+                source = facts.source,
+                inputs = closure(module.path),
+                reads = facts.reads,
+                deps = facts.deps,
+                externals = facts.externals,
+            }
+        elseif not module.stub or checkedByWorkers then
             local path = module.path
             local source = project.fileText(path) or fs.readFile(path)
             local inputs = closure(path)
