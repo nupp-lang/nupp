@@ -95,8 +95,13 @@ Each stage's first tasks name the stage before it with
 [landing-stage-1](landing-stage-1.md) and
 [landing-stage-2](landing-stage-2.md). A first task is a task that waits on
 no other task of its spec, and every later task of the spec waits on one. A
-gate keeps each first task to one blocked-by link. These waits come from the
-specs themselves, and the stages keep them:
+gate keeps each first task to one blocked-by link.
+
+`native-scheduled-task-capture` in nupp-allocation-elimination is the one
+first task with no gate. Its work was already in review when the order was
+set, so it goes on alongside stage 1.
+
+These waits come from the specs themselves, and the stages keep them:
 
 - `patterns-optimization` and `patterns-timing` in nupp-text-patterns name
   partial-evaluation-compiler, since they measure the derived tiers.
