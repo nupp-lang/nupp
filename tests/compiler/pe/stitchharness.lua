@@ -565,16 +565,15 @@ end
 -- Each program stitched whole and run on the bridge from its first
 -- instruction. A program with a `slice` runs again, from where the charge
 -- parked it with the window it left, on a fresh slice, until it does not
--- park: the answer is one row per run. With `enter`, each run enters the code
--- through that handler (`image`).
-local function runStitched(s, programs, dir, enter)
+-- park: the answer is one row per run.
+local function runStitched(s, programs, dir)
     local tool = bridge()
     local results = {}
     for p, program in ipairs(programs) do
         local last = #program.code // 16 - 1
         local stitched = stitcher.stitch(s.handles, program.code, 0, last, s.dispatch)
         local path = dir .. "/p" .. p
-        write(path .. ".bundle", bundle(s, stitched, program.code, enter))
+        write(path .. ".bundle", bundle(s, stitched, program.code))
         local rows, entry, regs, run = {}, program.entry or 0, program.regs, program
         for _ = 1, SLICES do
             write(path .. ".in", words(inputOf(run, entry, regs)))
@@ -899,7 +898,7 @@ end
 H.DERIVED, H.CALLEES, H.FIELDS, H.HALT, H.QUANTUM_STATUS = DERIVED, CALLEES, FIELDS, HALT, QUANTUM_STATUS
 H.built, H.opcode, H.encode, H.generate, H.quote = built, opcode, encode, generate, quote
 H.runStitched, H.runInterpreted, H.arm64 = runStitched, runInterpreted, arm64
-H.image, H.inputOf, H.words, H.unwords, H.bridge = image, inputOf, words, unwords, bridge
+H.image, H.bundle, H.inputOf, H.words, H.unwords, H.bridge = image, bundle, inputOf, words, unwords, bridge
 H.shellRun, H.write, H.source, H.SCRATCH = shellRun, write, source, SCRATCH
 
 return H

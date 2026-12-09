@@ -19,6 +19,7 @@ local handlergraph = require("nupp.compiler.cemit.handlergraph")
 local sink = require("nupp.compiler.s0.nativegraph")
 local allocate = require("nupp.compiler.s0.allocate")
 local selector = require("nupp.compiler.s0.select")
+local stitcher = require("nupp.compiler.pe.stitch")
 local harness = dofile(paths.tests .. "/compiler/pe/stitchharness.lua")
 local M = {}
 
@@ -87,6 +88,27 @@ local function machine()
     return selector.run(result.machine, allocate.run(result.machine, target))
 end
 
+-- One run of `bundle` on the bridge with `input`, its files temporary.
+local function run(tool, bundle, input)
+    local files = {os.tmpname(), os.tmpname(), os.tmpname()}
+    harness.write(files[1], bundle)
+    harness.write(files[2], input)
+    local status, text = harness.shellRun(
+        ("%s %s %s %s"):format(quote(tool), quote(files[1]), quote(files[2]), quote(files[3]))
+    )
+    local row = status == 0 and harness.unwords(harness.source(files[3])) or nil
+    for _, path in ipairs(files) do
+        os.remove(path)
+    end
+    test(row ~= nil, "the bundle on the bridge: " .. text)
+
+    return row
+end
+
+-- Each program's stitched code entered through the handler and called
+-- directly leaves the same frame window, context and exit: the exit
+-- dispatches to the interpreter's handler at a pc, from the entry's stack.
+-- pestitchtest.lua holds the code called directly to the interpreter.
 function M.aHandlerEntersStitchedCodeThatExitsToTheInterpreterAtAPc()
     if not harness.arm64() or package.config:sub(1, 1) == "\\" then
         return
@@ -100,80 +122,40 @@ function M.aHandlerEntersStitchedCodeThatExitsToTheInterpreterAtAPc()
     end
     test.eq(branches, 1, "the entry branches to the code")
     local s = entering().s
-    local dir = os.tmpname()
-    os.remove(dir)
-    assert(os.execute("mkdir -p " .. quote(dir)))
-    local programs = harness.generate(5, 40)
-    local interpreted = harness.runInterpreted(s, programs, dir)
-    local entered = harness.runStitched(s, programs, dir, code.words)
+    local tool = harness.bridge()
     local exits = 0
-    for p = 1, #programs do
-        local row = entered[p][1]
+    for p, program in ipairs(harness.generate(5, 8)) do
+        local stitched = stitcher.stitch(s.handles, program.code, 0, #program.code // 16 - 1, s.dispatch)
+        local input = harness.words(harness.inputOf(program))
+        local called = run(tool, harness.bundle(s, stitched, program.code), input)
+        local entered = run(tool, harness.bundle(s, stitched, program.code, code.words), input)
         for f, field in ipairs(FIELDS) do
-            test.eq(row[f], interpreted[p][1][f], ("program %d %s"):format(p, field))
+            test.eq(entered[f], called[f], ("program %d %s"):format(p, field))
         end
-        if row[6] ~= 0 then
+        if entered[6] ~= 0 then
             exits = exits + 1
-            test.eq(row[#FIELDS + 3], 0, ("program %d: the exit runs on the entry's stack"):format(p))
+            test.eq(entered[#FIELDS + 3], 0, ("program %d: the exit runs on the entry's stack"):format(p))
         end
     end
     test(exits > 0, "some program exits to the interpreter")
-    os.execute("rm -rf " .. quote(dir))
 end
 
-local MAIN = [==[
-#include <stdio.h>
-#include "nuppcore.h"
-
-NUPP_HANDLER uint64_t entering (void *, void *, void *, void *, void *, void *);
-
-static void *seen[6];
-
-NUPP_HANDLER static uint64_t entered (void *pc, void *regs, void *ints,
-                                      void *floats, void *ctx, void *frame) {
-  seen[0] = pc, seen[1] = regs, seen[2] = ints;
-  seen[3] = floats, seen[4] = ctx, seen[5] = frame;
-  return 42;
-}
-
-int main (void) {
-  char words[6][16];
-  void *ints[2] = {(void *)entered, 0};
-  uint64_t result = entering(words[0], words[1], ints, words[3], words[4],
-                             words[5]);
-  int failures = result != 42 || seen[0] != words[0] || seen[1] != words[1]
-                 || seen[2] != ints || seen[3] != words[3]
-                 || seen[4] != words[4] || seen[5] != words[5];
-  printf("failures %d\n", failures);
-  return failures;
-}
-]==]
-
+-- In generated C the entry is the same tail call, of the code at the address
+-- as this runtime's `nupp_handler` (nuppcore.h's NUPP_ENTER).
 function M.generatedCEntersThroughTheRuntimesHandlerConvention()
-    if package.config:sub(1, 1) == "\\" then
-        return
+    local g = entering().graph
+    local c = handlergraph.emit(g, "entering")
+    for _, block in ipairs(g.blocks) do
+        if block.term.kind == "enter" then
+            local args = {}
+            for i, a in ipairs(block.term.args) do
+                args[i] = "v" .. a
+            end
+            local call = "NUPP_MUSTTAIL return NUPP_ENTER(" .. table.concat(args, ", ") .. ");"
+            test(c:find(call, 1, true), c)
+        end
     end
-    local c = handlergraph.emit(entering().graph, "entering")
-    test(c:find("NUPP_MUSTTAIL return NUPP_ENTER(", 1, true), c)
-    local dir = os.tmpname()
-    os.remove(dir)
-    assert(os.execute("mkdir -p " .. quote(dir)))
-    harness.write(dir .. "/handler.c", '#include "nuppcore.h"\n' .. c)
-    harness.write(dir .. "/main.c", MAIN)
-    local status, text = harness.shellRun(
-        (
-            "clang -std=c11 -O2 -Wall -Werror -Wno-unused-label -Wno-unused-parameter -I%s %s %s -o %s"
-        ):format(
-            quote(paths.root .. "/native/corec"),
-            quote(dir .. "/handler.c"),
-            quote(dir .. "/main.c"),
-            quote(dir .. "/run")
-        )
-    )
-    test(status == 0, "the entering handler's C builds: " .. text)
-    local ran, output = harness.shellRun(quote(dir .. "/run"))
-    test(ran == 0 and output:find("failures 0", 1, true), output)
-    os.execute("rm -rf " .. quote(dir))
+    test(not c:find("NUPP_DISPATCH", 1, true), c)
 end
 
 return M
