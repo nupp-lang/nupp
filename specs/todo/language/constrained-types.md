@@ -1,5 +1,4 @@
 ---
-repo: nupp
 category: Language
 projected: true
 ---
@@ -319,11 +318,13 @@ needs doctest coverage.
   - [ ] `scalar-refinement-delivery` Extend checked scalar refinement
     - [ ] `ct-scalar-foundations` Finish the predicate surface and admission positions (**PARALLEL**)
       - [ ] `ct-predicate-handle` Add the predicate handle and its combinators
+        - Depends on spec: `landing-stage-2`
         - Door: one-way: the exported `types` combinators and the `predicate` type-function domain are the core surface that generated, generic and library code builds constraints with, and the only form that composes under a const parameter.
         - `types.gte`, `gt`, `lte`, `lt`, `eq`, `len`, `allOf`, `anyOf`, `negate` and `refine` build predicates, and comptime builders such as `Between` accept deferred const arguments.
         - Combinator and sugar spellings of one constraint produce one normalized node and one fingerprint, including in generated and imported aliases.
         - Tests cover inclusive endpoints, contradictory declarations, unsupported bases, empty strings, embedded NULs, multibyte UTF-8, and `int32` admitted by a range without `wrap`.
       - [ ] `ct-constrained-stores` Admit constrained stores, decoders and untrusted reads
+        - Depends on spec: `landing-stage-2`
         - Door: one-way: typed stores, decodes and untrusted reads that lack proof or admission become errors, so programs that compile today stop compiling.
         - Typed stores into constrained record fields and collection elements require proof or admission, and escaping containers invalidate stored evidence.
         - A JSON or Serde decode into a constrained field validates, attributed to the field declaration, and no other construct inserts a check.
@@ -350,6 +351,7 @@ needs doctest coverage.
         - Admission behavior matches across the native core, compiled tiers and browser lanes, and language and reference docs show constrained aliases with doctests.
   - [ ] `ct-peg-refinement` Specify whole-value PEG refinement
     - [ ] `ct-peg-design` Pin down how a grammar-constrained type is written
+      - Depends on spec: `landing-stage-2`
       - The "PEG constraints" section of this spec gives the grammar-constrained string type's spelling and one example alias with a value it admits and one it refuses.
     - [ ] `ct-peg-recognizer` Build the grammar-constrained string type
       - Door: one-way: the grammar-constrained string type is a new type construct, spelled as `ct-peg-design` records, that user and library aliases will rely on.

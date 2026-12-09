@@ -1,5 +1,4 @@
 ---
-repo: nupp
 category: Performance
 projected: true
 ---
@@ -261,6 +260,7 @@ one before it, and A0 picks the candidates every pass starts from.
         - [ ] `escape-materialization-extensions` Add recovery and suspension materialization (**PARALLEL**)
           - [ ] `escape-recovery-at-exits` Recover virtual objects at guarded native exits
             - [ ] `escape-guarded-exit-ready` Confirm a guarded native exit runs in a real workload (**MANUAL**)
+              - Depends on spec: `landing-stage-1`
               - `typed-hot-code` in the [partial-evaluation plan](../compiler/partial-evaluation-compiler.md) is checked on core-dev, and a guarded exit in native Core returns to the interpreter's current body, resume point and live values in a workload that executes it.
             - [ ] `escape-recovery-recipes` Add recovery recipes for virtual objects and unboxed values
               - Each recipe is checked against the current body, resume point and live-value map, every exit is forced in tests, and an allocating recovery does not recursively deoptimize.
@@ -282,9 +282,11 @@ one before it, and A0 picks the candidates every pass starts from.
             - An object proven not to outlive its function lives in its frame's object area, is freed by the return and is traced with the frame's root range.
             - No heap object points to it, frame stores need no barrier because the collector rescans frames before marking ends, and differential runs match with the feature on and off.
           - [ ] `scoped-storage-regions` Ownership regions allocate
+            - Depends on spec: `landing-stage-1`
             - Values created in a region scope are freed together when it closes, the ownership checker proves none escapes, and managed references in the region are traced while it is open.
             - Checkpoint, cancellation, raises, foreign borrows and cross-worker transfer have tested behavior for regions, and no object still registered with the collector is freed individually.
           - [ ] `scoped-storage-nested-inline` Nested data inline for typed data
+            - Depends on spec: `landing-stage-1`
             - A record may end in one growable tail, and a typed container stores an array of strings as one block of bytes plus offsets; dynamic tables keep pointers.
             - The work is that layout. Packing the compiler's catalog output into one buffer is not it: a one-worker cold self-build measured no time or memory gain from it (nupp-lang/nupp#224).
         - [ ] `scoped-storage-placement` Place values in scoped storage (**PARALLEL**)
@@ -315,4 +317,5 @@ one before it, and A0 picks the candidates every pass starts from.
       - [x] `allocation-struct-in-place` Verify consumed structs update in place
         - A test shows a struct whose source is consumed is updated in place by move semantics, with no new allocation.
       - [ ] `allocation-functional-updates` Measure recursive functional updates against in-place versions
+        - Depends on spec: `landing-stage-1`
         - Tree insert and delete and list map over an owned list allocate nothing new per rebuilt object, measured against the same algorithms written to mutate in place.

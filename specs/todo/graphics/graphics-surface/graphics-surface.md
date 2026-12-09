@@ -1,5 +1,4 @@
 ---
-repo: nupp
 category: Graphics
 projected: true
 ---
@@ -14,6 +13,7 @@ and [window design](window-design.md) cover presentation and input.
 
 - [ ] `graphics-transport-viability` Measure viability of native graphics command transport
   - [ ] `graphics-transport-control` Keep a representative Tecs frame as a fixture
+    - Depends on spec: `landing-stage-2`
     - A fixture in this repository holds a representative Tecs frame with its per-frame encoder command count and resource-creation call count, counted separately.
   - [ ] `graphics-transport-prototypes` Build the checked transport prototypes (**PARALLEL**)
     - [ ] `graphics-direct-prototype` Build the checked direct builder ABI prototype

@@ -1,5 +1,4 @@
 ---
-repo: nupp
 category: Standard library
 projected: true
 ---
@@ -33,11 +32,13 @@ a file. New modules join the inventory after a binding and identity audit.
 - [ ] `direct-export-preparation` Prepare converter and inventory independently (**PARALLEL**)
   - [ ] `direct-export-tooling` Improve the converter and preserve binding identity
     - [ ] `direct-export-converter` Improve the shared direct-export converter
+      - Depends on spec: `landing-stage-2`
       - Use the same transformation in the LSP action and repository tool. Cover cases that actually remain in the current inventory.
     - [ ] `direct-export-binding-identity` Preserve binding identity across direct export conversion
       - Check recursive functions, nested and generic scopes, captured values and private collisions. Return a precise refusal when identity cannot be preserved.
   - [ ] `direct-export-value-inventory` Refresh and classify the export inventory
     - [ ] `direct-export-ledger` Refresh and reconcile the export ledger
+      - Depends on spec: `landing-stage-2`
       - This spec's `## Remaining file inventory` lists exactly the files under `src/` that still have a line beginning with `export =`, with deleted and already converted files removed.
     - [ ] `direct-export-classification` Classify remaining exported values and providers
       - Each entry in this spec's `## Remaining file inventory` is marked either remaining or retained, and each retained entry names its kind (true alias, mutable or callable value, or dynamic registry), its consumers and the test that protects its identity.

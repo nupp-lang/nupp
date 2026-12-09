@@ -1,5 +1,4 @@
 ---
-repo: nupp
 category: Testing
 projected: true
 ---
@@ -28,6 +27,18 @@ A threshold regression, harness failure or missing measurement is a
 real failure of its workflow. Warm local full-suite wall time stays
 at most five minutes on the baseline host.
 
+A trunk push of a commit the merge queue passed repeats nothing the
+queue ran: it keeps only the work that saves the trunk's caches, and the
+nightly run keeps the whole matrix. Runner time is the limit on every
+event's wall time, because jobs wait for a free runner, so a check moves
+to a cheaper form before it moves off a gate.
+
+`Linux arm64 / shared 1/4` failed 17 times in the 300 `compiler.yml`
+runs from 2026-12-07 17:41Z to 2026-12-09 02:12Z, and the sampled log
+shows a runner shutdown. It passed all 26 of its completed runs after
+`8c8fa3df9` (#393), so its task watches for a recurrence before it
+changes anything.
+
 ### Native core CI follow-up
 
 The [`b0b437c80` matrix](https://github.com/nupp-lang/nupp/actions/runs/47197511688)
@@ -50,6 +61,23 @@ and feedback times.
 
 ## Tasks
 
+- [ ] `ci-five-times` Cut the runner time every event waits on, keeping its coverage
+  - [ ] `ci-five-times-changes` Make the changes that cut runner time (**PARALLEL**)
+    - [ ] `ci-queue-covered-push` Let a queue-covered trunk push skip the checks the queue ran
+      - A `core-dev` push whose commit has a successful `merge_group` run of `compiler.yml` runs only `classify`, the compiler builds, the fast checks, the fixpoint receipt check and `required-ci`.
+      - After a queue-covered push, every cache and trunk artifact a later run restores from the trunk is still saved, or the PR names the run that saves it instead.
+      - Every other push, the nightly run and a dispatch select the same jobs as before.
+      - `cichangeclassifiertest` covers the narrowed selection and the workflow's lookup of the queue run.
+    - [ ] `ci-case-shard-listing` Start a case-sharded leg without listing every case suite again
+      - A case-sharded leg (`--case-shards=`) runs its first case within 90 seconds of its suite step starting.
+      - The shards of one selection still run every case it lists exactly once between them.
+    - [ ] `ci-slow-cases` Speed up the slowest suite cases
+      - Each of these cases, the ten slowest on either platform in the 2026-12-09 core-dev suite timings (Linux arm64 and Windows x64 seconds), takes at most half its listed time on each platform, or the PR names what bounds it: `bundleprovidertest/aBinarySelectsOneProviderForItsMixedNativeClosure` (269, 1358), `bundlescopetest/taskScopesOwnAndCancelWorkerTasks` (361, 1248), `builtinclosuretest/xmlIsCarriedOnlyWhereItIsReached` (466, 1242), `bundlebuffertest/bufferFreezeSelectsTheEngineAndFeedsReaders` (291, 1197), `bundleforktest/aSpawnedChildForkingOnAFullScopeDoesNotDeadlock` (325, 1119), `bundlelifetimetest/aLongLivedScopeListsOnlyTheWorkerTasksItStillOwes` (226, 1117), `bundlechanneltest/aStampedBinaryParksChannelWaitsWithoutBlockingSiblingTasks` (347, 1047), `bundletest/packagedCheckpointResumesACoroutineInAnotherProcess` (349, 1043), `bundletest/supervisedCoreRefusesAnOpenSocket` (98, 1017) and `bundletest/aFileCheckpointReopensWithoutTruncatingAndRefusesChangedContents` (213, 987).
+      - A test is removed only when another test still covers its behavior, and the PR names that test for each one removed.
+    - [ ] `ci-shared-leg-reliability` Keep `Linux arm64 / shared 1/4` from failing
+      - In 30 consecutive completed runs of the leg on `core-dev` pushes, merge groups and ready PRs, none fails, or each failure has a fix for its cause.
+  - [ ] `ci-five-times-measure` Measure each event's wall time before and after
+    - `docs/evidence/ci-five-times/README.md` gives the mean and median `compiler.yml` wall time, run creation to last update, for `core-dev` pushes, `merge_group` runs and ready-PR runs, measured the same way on the runs before the changes and on at least 10 runs per event after them.
 - [ ] `ci-independent-followups` Advance independent CI reliability work (**PARALLEL**)
   - [ ] `ci-platform-cost-and-deadlines` Measure platform costs and tune healthy deadlines
     - [ ] `ci-independent-measurements` Measure platform baselines, cache, latency and resource costs (**PARALLEL**)

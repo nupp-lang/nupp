@@ -1,5 +1,4 @@
 ---
-repo: nupp
 category: Standard library
 projected: true
 ---
@@ -224,6 +223,7 @@ claimed performance improvements have recorded evidence.
 ## Tasks
 
 - [ ] `table-capacity-inventory` Inventory table capacities across the supported runtimes
+  - Depends on spec: `landing-stage-2`
   - T0: Refresh the source inventory and settle backend capacity-unit mappings, existing API ownership, receiver admission, and main/rewrite task assignment.
   - This spec's `## Design` records the capacity units for each backend, the owner of each operation, the receiver admission rule and whether main or the rewrite implements each operation.
 - [ ] `table-operation-implementations` Implement independent table operations

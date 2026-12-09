@@ -1,5 +1,4 @@
 ---
-repo: nupp
 category: Standard library
 projected: true
 ---
@@ -228,6 +227,7 @@ finished queue.
 - [ ] `task-queue-delivery` Advance progress reporting and queue scheduling
   - [ ] `task-progress-delivery` Expose progress and test separate-state transport
     - [ ] `task-progress-inspection` Expose inspectable task and scope state
+      - Depends on spec: `landing-stage-2`
       - Door: one-way: adds public task and scope snapshot fields that applications showing progress read.
       - Task and scope snapshots report the fields in "Task inspection and progress" from existing names, wait descriptions and lifecycle events, and a completed task's final snapshot is kept only through its existing handle.
     - [ ] `task-progress-report-fields` Add report fields and checkpoint convenience without changing completion, failure, cancellation, or suspension semantics

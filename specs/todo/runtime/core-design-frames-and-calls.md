@@ -1,5 +1,4 @@
 ---
-repo: nupp
 category: Runtime
 projected: true
 ---
@@ -158,5 +157,6 @@ or masked route that relies on a shared cursor proof.
   - [x] `frame-native-publication` Validate native derivation and publication
     - Keep executable catalog lifetime tied to validated views, exact output size and accepted entry identity.
 - [ ] `frame-admission-agreement` Verify agreement between admission and execution
+  - Depends on spec: `landing-stage-1`
   - Use normal and forced-spill guests for accepted boundaries and adversarial refusals. Cover wrapped offsets in any scalar cursor calculation used to prove a span access. Preserve observable output on a refusal.
   - Compiler and native derivation agree exactly for every admitted operation and CFG case, including parallel-copy cycles, malformed graph mutations and rejected capabilities.

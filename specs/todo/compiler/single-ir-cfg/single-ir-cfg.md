@@ -1,5 +1,4 @@
 ---
-repo: nupp
 category: Compiler
 projected: true
 ---

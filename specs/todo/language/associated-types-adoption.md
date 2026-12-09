@@ -1,5 +1,4 @@
 ---
-repo: nupp
 category: Language
 projected: true
 ---
@@ -162,6 +161,7 @@ it cannot claim to be both a `Source<Frame>` and a `Source<string>`.
 ## Tasks
 
 - [ ] `associated-equality-constraints` Support associated-type equality constraints
+  - Depends on spec: `landing-stage-2`
   - Door: one-way: `where` clause equality constraints are new grammar that library signatures such as `zip` and user code will rely on.
   - Test checked projection equalities, mismatched call refusals, interface serialization, editor feedback and formatting.
 - [ ] `associated-pin-move` Move the stage-zero pin to a release with where clauses (**MANUAL**)

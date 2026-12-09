@@ -126,6 +126,10 @@ end
 -- The core has no FFI: the lexer keeps its trivia in tables.
 triviaarena.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
 
+-- Whether module instances are checked in a project's environment
+-- (`useEnvironment`), which keeps nothing.
+local projectEnvironment = false
+
 -- The checking environments, made once: their prelude is the costly part.
 local held: {
     lua: any?,
@@ -167,17 +171,10 @@ local function checkingEnvironment(moduleInstance: boolean?): any
             -- reading it would load Lua text from within `load`.
             config = {include = roots}
         }
+        found = environment.new(root, options)
         if moduleInstance then
-            -- A module instance is checked through a query graph with stores, so
-            -- every check records what it read (`nupp.compiler.project.edges`)
-            -- and a later process can keep its chunk (`keptModule`).
-            options.cache = true
-            options.settleCycles = true
-            held.session = cache().incremental.new(root, options)
-            found = held.session.env
             held.source = found
         else
-            found = environment.new(root, options)
             held.lua = found
         end
     end
@@ -185,12 +182,55 @@ local function checkingEnvironment(moduleInstance: boolean?): any
     return found
 end
 
+-- Whether the next module instance check is of a module the cache may keep,
+-- and so goes through the recording session (`keptModule` sets it; the check
+-- takes it).
+local recording = false
+-- The variable turning on verify mode (`nupp.runtime.chunkfiles`).
+const chunkfilesVerify = "NUPP_COMPILE_CACHE_VERIFY"
+
+-- The query graph a module instance the cache may keep is checked through,
+-- so the check records what it read (`nupp.compiler.project.edges`), made the
+-- first time one is. Every other module instance is checked in the plain
+-- environment, which shares its checked modules with the process's other
+-- storeless environments: checking all of them here held a second copy of
+-- each, over a gigabyte more in a test worker running suite after suite.
+local function recordingSession(): any
+    if held.session == nil then
+        local named = os.getenv("NUPP_COMPILER_ROOT")
+        local root = named ~= nil and named ~= "" and named or environment.compilerRoot() or "."
+        bundled.checkout(root)
+        local roots: {string} = {root .. "/src"}
+        for _, extra in ipairs(extraRoots) do
+            roots[#roots + 1] = extra
+        end
+        held.session = cache().incremental.new(root, {
+            cache = false,
+            nativeCompilerServices = false,
+            settleCycles = true,
+            compilerServices = {cheader = require("nupp.compiler.cinterop.cheader")},
+            config = {include = roots}
+        })
+    end
+
+    return held.session
+end
+
 --- Checks module instance chunks in `env`, a project's environment, in place
 --- of one made for them: what `nupp run` compiles on the core is checked where
 --- the program lives, with the prelude that project already keeps.
 export function useEnvironment(env: any): nil
     held.source = env
-    held.session = nil
+    if env ~= nil then
+        held.session = nil
+    end
+    projectEnvironment = env ~= nil
+end
+
+--- Whether module instances are checked in a project's environment
+--- (`useEnvironment`), which keeps no chunk.
+export function checksInProject(): boolean
+    return projectEnvironment
 end
 
 --- The environment module instance chunks are checked in, nil before
@@ -349,14 +389,21 @@ end
 -- The last module instance check made through the session, and what it read.
 local lastCheck: {
     path: string,
+    text: string,
     deps: {any}
 }? = nil
 
+-- The source text being compiled now, which the check made for it records.
+local compilingText: string? = nil
+
 -- What checking a chunk's tree as module `name` finds.
 local function checked(tree: any, path: string, name: string, moduleInstance: boolean?): {any}
-    local env = checkingEnvironment(moduleInstance)
     local options = {moduleName = name, strict = false, lints = {["unused-binding"] = "off"}}
-    local session = moduleInstance and held.session or nil
+    local session: any = nil
+    if moduleInstance and recording then
+        recording = false
+        session = recordingSession()
+    end
     if session ~= nil then
         local result, deps = session.checkParsed(path, tree, options)
         -- The record factory's source is spliced into the chunk, so the chunk
@@ -365,12 +412,15 @@ local function checked(tree: any, path: string, name: string, moduleInstance: bo
             deps[#deps + 1] = {name = "fileText", key = factoryRead}
         end
         factoryRead = nil
-        lastCheck = {path = path, deps = deps}
+        lastCheck = {path = path, text = compilingText or "", deps = deps}
 
         return result.diags
     end
 
-    return checker.check(tree, path, env, options)
+    -- Made only here: a check through the recording session needs no second
+    -- environment, whose prelude and index cost over a gigabyte.
+
+    return checker.check(tree, path, checkingEnvironment(moduleInstance), options)
 end
 
 -- The program catalog of Lua source `text` as a chunk, or nil and a message
@@ -638,6 +688,7 @@ local function compiled(
     source: string?,
     watched: boolean?
 ): (any, string?)
+    compilingText = text
     local ok, result, problem = pcall(function(): (any, string?)
         return described(describer, text, display, source, function(catalog: any): any
             local compiled = program.compile(catalog, tagged.forVersion(VERSION))
@@ -833,8 +884,71 @@ local function sealed(key: string, entry: string, record: any, chunk: string): s
     return mac(key, table.concat({entry, cache().edges.contentDigest(cache().stable(record)), chunk}, "\0"))
 end
 
-local function chunkFile(directory: string, entry: string): string
-    return directory .. "/chunks/" .. cache().edges.contentDigest(entry) .. ".buf"
+-- A chunk's file is named for its module and then its entry, so keeping a new
+-- one can find and drop the module's old ones (`keepModule`).
+local function chunkPrefix(path: string): string
+    return cache().edges.contentDigest(path) .. "-"
+end
+
+local function chunkFile(directory: string, path: string, entry: string): string
+    return directory .. "/chunks/" .. chunkPrefix(path) .. cache().edges.contentDigest(entry) .. ".buf"
+end
+
+-- Directories this process has swept for removed modules (`sweep`).
+local swept: {[string]: boolean} = {}
+
+-- Drops what is kept in `directory` for modules whose file is gone: each one's
+-- chunk and its record, under this stamp only. Files of the format before
+-- chunks were named for their module go too. Once per process per directory:
+-- it reads every chunk and record, so doing it on each keep read them all
+-- again for every module kept.
+local function sweep(directory: string, records: any): nil
+    if swept[directory] then
+        return
+    end
+    swept[directory] = true
+    local chunks = directory .. "/chunks"
+    local gone: {string} = {}
+    local unnamed: {string} = {}
+    if fs.exists(chunks) then
+        for name in fs.children(chunks) do
+            local file = chunks .. "/" .. (name as string)
+            if not (name as string):find("-", 1, true) then
+                unnamed[#unnamed + 1] = file
+            else
+                local value = cache().store.openValue(file, records.stamp).value
+                local path = type(value) == "table" and type(value.record) == "table" and value.record.path
+                if type(path) == "string" and not fs.exists(path as string) then
+                    gone[#gone + 1] = file
+                end
+            end
+        end
+    end
+    for _, file in ipairs(gone) do
+        cache().store.drop(file, records.stamp)
+    end
+    for _, file in ipairs(unnamed) do
+        os.remove(file)
+    end
+    cache().edges.prune(records)
+end
+
+-- Drops every chunk kept for the module at `path` but the one in `keep`. A
+-- module keeps one chunk: an edit or a new compiler replaces it rather than
+-- adding one.
+local function prune(directory: string, path: string, keep: string): nil
+    local chunks = directory .. "/chunks"
+    local prefix = chunkPrefix(path)
+    local stale: {string} = {}
+    for name in fs.children(chunks) do
+        local file = chunks .. "/" .. (name as string)
+        if (name as string):sub(1, #prefix) == prefix and file ~= keep then
+            stale[#stale + 1] = file
+        end
+    end
+    for _, file in ipairs(stale) do
+        os.remove(file)
+    end
 end
 
 -- Records already written by this process, by directory and then path.
@@ -861,7 +975,8 @@ end
 export function keptModule(directory: string, path: string, entry: string, text: string): string?
     -- A project's environment (`useEnvironment`) records nothing, so nothing is
     -- asked of the cache and none of it is loaded.
-    if held.source ~= nil and held.session == nil then
+    recording = false
+    if projectEnvironment then
         trace(path, "nothing is kept: a project's environment checks it")
         return nil
     end
@@ -870,7 +985,10 @@ export function keptModule(directory: string, path: string, entry: string, text:
         trace(path, "nothing is kept: no compiler identity or no key")
         return nil
     end
-    local value = cache().store.openValue(chunkFile(directory, entry), stamp as string).value
+    -- Whatever this answers, the compile that may follow is of a module the
+    -- cache keeps, and records what it reads.
+    recording = true
+    local value = cache().store.openValue(chunkFile(directory, path, entry), stamp as string).value
     if type(value) ~= "table"
         or value.entry ~= entry
         or type(value.chunk) ~= "string"
@@ -884,19 +1002,15 @@ export function keptModule(directory: string, path: string, entry: string, text:
         trace(path, "the kept chunk is not sealed with this user's key")
         return nil
     end
-    checkingEnvironment(true)
-    local session = held.session
+    local session = recordingSession()
     local records = {directory = directory, stamp = stamp as string}
-    local holding, why = false, "no session"
-    if session ~= nil then
-        holding, why = cache().edges.holds(records, session, value.record, text)
-        -- Deciding read the project's headers; keep them for the next process.
-        session.persist()
-    end
+    local holding, why = cache().edges.holds(records, session, value.record, text)
     if not holding then
         trace(path, tostring(why))
         return nil
     end
+    -- A hit compiles nothing, unless verify mode compiles it again to compare.
+    recording = os.getenv(chunkfilesVerify) == "1"
 
     return value.chunk
 end
@@ -906,15 +1020,18 @@ end
 --- every module the session checked on the way. Nothing is kept when the
 --- check did not go through the session or read something no record can say.
 export function keepModule(directory: string, path: string, entry: string, text: string, chunk: string): nil
-    local session, check = held.session, lastCheck
-    lastCheck = nil
-    if session == nil or check == nil then
-        trace(path, "not kept: the check did not go through the session")
-        return
-    end
     local stamp, key = cacheStamp(), userKey()
     if stamp == nil or key == nil then
         trace(path, "not kept: no compiler identity or no key")
+        return
+    end
+    local records = {directory = directory, stamp = stamp as string}
+    sweep(directory, records)
+    -- The reads recorded are those of the last check through the session, which
+    -- must be of this text: a compile that did not record its reads keeps nothing.
+    local session, check = held.session, lastCheck
+    if session == nil or check == nil or check.text ~= text then
+        trace(path, "not kept: the check did not go through the session")
         return
     end
     local record, why = cache().edges.recordOf(session, path, cache().edges.contentDigest(text), check.deps)
@@ -922,13 +1039,14 @@ export function keepModule(directory: string, path: string, entry: string, text:
         trace(path, "not kept: " .. tostring(why))
         return
     end
-    local records = {directory = directory, stamp = stamp as string}
     local done = written[directory] or {}
     written[directory] = done
     cache().edges.keepChecked(records, session, done)
-    local kept = cache().store.openValue(chunkFile(directory, entry), stamp as string)
+    local file = chunkFile(directory, path, entry)
+    local kept = cache().store.openValue(file, stamp as string)
     kept.set({entry = entry, record = record, chunk = chunk, mac = sealed(key as string, entry, record, chunk)})
     kept.save()
+    prune(directory, path, file)
     session.persist()
 end
 

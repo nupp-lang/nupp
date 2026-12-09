@@ -1,5 +1,4 @@
 ---
-repo: nupp
 category: Standard library
 projected: true
 ---
@@ -256,6 +255,7 @@ report the measurements.
     - Fixtures in this repository reproduce the Tecs camera/transform calculations, scalar dot/cross chains and batch point/bounds transforms with their current outputs.
   - [ ] `geometry-api-design` Verify proposed layouts and specify conventions
     - [ ] `geometry-api-layouts` Verify the proposed geometry API and layouts
+      - Depends on spec: `landing-stage-2`
       - A checked example declares the Design's types, namespace, constructors, destination and returned forms, precision families and alias rules, and `nupp check` accepts it. Any name or signature the checker forces to change is changed in the Design section in the same PR.
     - [ ] `geometry-conventions` Specify the conventions and exceptional-input behavior above with worked examples
       - Doc tests show each coordinate convention and each exceptional input from the numeric contracts with its expected result.
