@@ -34,7 +34,10 @@ runs:
               printf '%s  %s\n' "$sha" "$archive" | sha256sum -c -
             fi
             nasm_root=$(mktemp -d "$(cygpath -u "$RUNNER_TEMP")/nupp-nasm.XXXXXX")
-            unzip -q "$archive" -d "$nasm_root"
+            # Windows' own tar reads zip archives. Runner image 20261207.648
+            # ships no unzip, and Git Bash's GNU tar reads no zip.
+            windows_root=$(cygpath -u "${SystemRoot:-${SYSTEMROOT:-C:/Windows}}")
+            "$windows_root/System32/tar.exe" -xf "$(cygpath -m "$archive")" -C "$(cygpath -m "$nasm_root")"
             nasm_dir="$nasm_root/nasm-$version"
             "$nasm_dir/nasm.exe" -v
             cygpath -w "$nasm_dir" >> "$GITHUB_PATH"
