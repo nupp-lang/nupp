@@ -1187,6 +1187,15 @@ local function fillsParameters(call: any): boolean
     return called ~= nil and called.tag == "func" and not called.vararg and #exprs == #called.params
 end
 
+-- Indexing a fresh table never consults the builtin string metatable.
+local function tableLiteral(node: any): boolean
+    while node.kind == "paren" do
+        node = node.expr
+    end
+
+    return node.kind == "tableExpr"
+end
+
 -- Whether an unchecked tree may take a library function as a value: a name
 -- or field spelled as one, outside a call's callee. A builder reads it to
 -- carry `nupp.runtime.libraryvalues` conservatively before checked lowering.
@@ -1214,7 +1223,7 @@ export function mayTakeLibraryValue(root: any, dynamic: boolean?): boolean
         if dynamic ~= false
             and (
                 node.kind == "methodCall"
-                or node.kind == "bracketIndex"
+                or node.kind == "bracketIndex" and not tableLiteral(node.obj)
                 or node.kind == "safeIndex"
                 or node.kind == "name" and node.token and node.token.text == "getmetatable"
                 or node.kind == "dotIndex"
