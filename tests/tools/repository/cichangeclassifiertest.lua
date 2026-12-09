@@ -666,6 +666,14 @@ function M.avoozlMetadataDoesNotBuildTheCompiler()
     test(jobsFor(metadata, ".github/workflows/compiler.yml").fixpoint)
 end
 
+function M.theScheduledCacheVerifierDoesNotBuildTheCompiler()
+    local workflow = ".github/workflows/compile-cache-verify.yml"
+    local selection = classifier().classify({workflow})
+    test(selection.surfaces.scheduled)
+    test(next(selection.jobs) == nil, "a scheduled job's own workflow selects no compiler job")
+    test(jobsFor(workflow, ".github/workflows/compiler.yml").fixpoint)
+end
+
 function M.workLoopStatusWorkflowsDoNotBuildTheCompiler()
     for _, path in ipairs({
         ".github/workflows/minimal.yml",

@@ -355,3 +355,22 @@ export function openValue(path: string?, stamp: string): Value
 
     return self
 end
+
+--- Removes what `path` holds under `stamp`, leaving every other compiler's slot
+--- in place, and the file itself when no slot is left.
+export function drop(path: string, stamp: string): nil
+    local kept: {any} = {}
+    for _, slot in ipairs(slotsIn(path)) do
+        if slot.stamp ~= stamp then
+            kept[#kept + 1] = slot
+        end
+    end
+    if #kept == 0 then
+        os.remove(path)
+        return
+    end
+    local text = encodeForStore(path, {format = FORMAT, slots = kept})
+    if text then
+        pcall(fs.writeFile, path, text)
+    end
+end

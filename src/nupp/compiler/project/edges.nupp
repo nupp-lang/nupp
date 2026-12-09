@@ -27,6 +27,7 @@ foreign one is a miss. Never load-bearing: deleting them costs a compile.
 module nupp.compiler.project.edges
 
 local storeMod = require("nupp.compiler.project.store")
+local fs = require("nupp.compiler.fs")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 
 --- Bumped when a record's shape or meaning changes.
@@ -173,6 +174,26 @@ export function keepChecked(records: Records, inc: any, written: {[string]: bool
         elseif tracing and type(path) == "string" and not written[path] then
             io.stderr:write("compile cache: no record of ", path, ": its check was partial or failed\n")
         end
+    end
+end
+
+--- Removes the records of modules whose file is gone. Only this stamp's slot
+--- goes: a record another compiler wrote in the same file is that compiler's.
+export function prune(records: Records): nil
+    local directory = records.directory .. "/records"
+    if not fs.exists(directory) then
+        return
+    end
+    local gone: {string} = {}
+    for name in fs.children(directory) do
+        local file = directory .. "/" .. (name as string)
+        local value = storeMod.openValue(file, records.stamp).value
+        if type(value) == "table" and type(value.path) == "string" and not fs.exists(value.path as string) then
+            gone[#gone + 1] = file
+        end
+    end
+    for _, file in ipairs(gone) do
+        storeMod.drop(file, records.stamp)
     end
 end
 

@@ -128,4 +128,26 @@ function M.aMissingRecordMissesItsReaders()
     end)
 end
 
+function M.pruningDropsTheRecordsOfRemovedModules()
+    fixture(function(root, records)
+        checkAndKeep(root, records, {"top", "other"})
+        os.remove(root .. "/src/other.nupp")
+        edges.prune(records)
+        testAssert.eq(edges.lookup(records, root .. "/src/other.nupp"), nil, "the removed module's record is gone")
+        assert(edges.lookup(records, root .. "/src/top.nupp"), "a kept module's record stays")
+    end)
+end
+
+function M.pruningLeavesAnotherCompilersRecord()
+    fixture(function(root, records)
+        local other = {directory = records.directory, stamp = "another-compiler"}
+        checkAndKeep(root, records, {"other"})
+        checkAndKeep(root, other, {"other"})
+        os.remove(root .. "/src/other.nupp")
+        edges.prune(records)
+        testAssert.eq(edges.lookup(records, root .. "/src/other.nupp"), nil, "this compiler's record is gone")
+        assert(edges.lookup(other, root .. "/src/other.nupp"), "the other compiler's record stays")
+    end)
+end
+
 return M

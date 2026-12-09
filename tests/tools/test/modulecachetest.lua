@@ -94,16 +94,28 @@ local function keptFixture(body)
     -- A shared-lane process that ran a Nupp suite checks module instances in that
     -- suite's project (`useEnvironment`), which keeps nothing; this checks them
     -- as a fresh process does, and puts the project back after.
+    local project = corechunk.checksInProject()
     local previous = corechunk.environmentInUse()
-    corechunk.useEnvironment(nil)
+    if project then
+        corechunk.useEnvironment(nil)
+    end
     withVariables({NUPP_CACHE_HOME = home}, function()
         local path = root .. "/" .. MODULE
         local text = assert(fs.readFile(path))
         local key = assert(entry(text, MODULE))
+        assert(corechunk.keptModule(directory, path, key, text) == nil)
         local chunk = assert(corechunk.compileModule(text, MODULE, "@" .. MODULE))
+        -- What an earlier edit of the module left, which keeping this one drops
+        -- (aModuleKeepsOneChunk). Planted rather than compiled: a second compile
+        -- of the module doubles what this suite holds in memory.
+        local edges = require("nupp.compiler.project.edges")
+        assert(fs.mkdir(directory .. "/chunks"))
+        assert(fs.writeFile(directory .. "/chunks/" .. edges.contentDigest(path) .. "-stale.buf", "old"))
         corechunk.keepModule(directory, path, key, text, chunk)
         local ran, problem = pcall(body, corechunk, directory, path, key, text, chunk)
-        corechunk.useEnvironment(previous)
+        if project then
+            corechunk.useEnvironment(previous)
+        end
         assert(ran, problem)
     end)
     os.execute("rm -rf '" .. directory .. "'")
@@ -115,6 +127,48 @@ function M.aKeptChunkAnswersWhileItsRecordHolds()
         test.eq(answered, chunk, "the kept chunk is answered: " .. tostring(answered == nil and corechunk.lastMiss()))
         local edited = text .. "\n-- edited\n"
         test.eq(corechunk.keptModule(directory, path, key, edited), nil, "other text than the record's misses")
+    end)
+end
+
+function M.aModuleKeepsOneChunk()
+    keptFixture(function(corechunk, directory, path, key, text, chunk)
+        local names = {}
+        for name in fs.children(directory .. "/chunks") do
+            names[#names + 1] = name
+        end
+        test.eq(#names, 1, "keeping the chunk dropped the module's older one")
+        test.eq(corechunk.keptModule(directory, path, key, text), chunk)
+    end)
+end
+
+function M.aRemovedModulesChunkIsGoneAfterTheNextKeep()
+    keptFixture(function(corechunk, directory, path, key, text, chunk)
+        local edges = require("nupp.compiler.project.edges")
+        -- Kept for a file that is then removed, in a directory this process
+        -- has not swept yet.
+        local swept = directory .. "/later"
+        assert(fs.mkdir(swept))
+        local gone = directory .. "/gone.nupp"
+        assert(fs.writeFile(gone, text))
+        local first = directory .. "/first"
+        assert(fs.mkdir(first))
+        -- The same text's check is kept for the copy too: no second compile,
+        -- which would double what this suite holds in memory.
+        corechunk.keepModule(first, gone, key, text, chunk)
+        local goneFile = edges.contentDigest(gone) .. "-"
+        local planted = nil
+        for name in fs.children(directory .. "/first/chunks") do
+            if name:sub(1, #goneFile) == goneFile then
+                planted = name
+            end
+        end
+        assert(planted, "the removed module's chunk was kept")
+        assert(fs.mkdir(swept .. "/chunks"))
+        assert(fs.writeFile(swept .. "/chunks/" .. planted, assert(fs.readFile(directory .. "/first/chunks/" .. planted))))
+        os.remove(gone)
+        corechunk.keepModule(swept, path, key, text, chunk)
+        test.eq(fs.exists(swept .. "/chunks/" .. planted), false, "the removed module's chunk is gone")
+        test.eq(corechunk.keptModule(swept, path, key, text), chunk, "the kept module's chunk stays")
     end)
 end
 
