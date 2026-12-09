@@ -81,6 +81,11 @@ local function both(programs, label)
 end
 
 function M.everyStitchedInstructionIsAnEntry()
+    -- Stitched code is ARM64. On Windows this built the runtime's units for
+    -- 414 s to check entries the ARM64 legs already check.
+    if not supported() then
+        return
+    end
     local s = harness.built()
     local code = encode({
         {op = opcode("Not"), a = 1, b = 0},
