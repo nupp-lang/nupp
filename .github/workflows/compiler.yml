@@ -615,6 +615,19 @@ jobs:
           done
           echo "collected $(ls "$staged" | wc -l) leg cache artifacts"
 
+      # The first trunk save makes the key every later leg seals with; the
+      # legs upload no key of their own.
+      - &key-trunk-leg-caches
+        name: Keep one sealing key for the trunk's leg caches
+        if: needs.classify.outputs.queue-run != '' && steps.queue-leg-caches.outcome == 'success'
+        shell: bash
+        run: |
+          key=.nupp-cache/leg-caches/compile-cache.key
+          if [ ! -s "$key" ]; then
+            python3 -c 'import os, sys; sys.stdout.buffer.write(os.urandom(32))' > "$key" \
+              || python -c 'import os, sys; sys.stdout.buffer.write(os.urandom(32))' > "$key"
+          fi
+
       - &save-trunk-leg-caches
         name: Save the trunk's leg caches
         if: needs.classify.outputs.queue-run != '' && steps.queue-leg-caches.outcome == 'success'
@@ -740,6 +753,7 @@ jobs:
 
       - *restore-trunk-leg-caches
       - *collect-queue-leg-caches
+      - *key-trunk-leg-caches
       - *save-trunk-leg-caches
 
   # Formatting and the checker: what a change can get wrong without running.
@@ -953,10 +967,18 @@ jobs:
           fi
           # Where the runner keeps compiled modules off the native core: the
           # checkout's own store. A Windows leg loading `petemplatetest` spent
-          # 309 s compiling into it cold and 40 s warm (run 48345226829).
+          # 309 s compiling into it cold and 40 s warm on one runner (run 48345226829).
           mkdir -p build/cache/modules
           if [ -d .nupp-cache/leg-caches/checkout-modules ]; then
             cp -R .nupp-cache/leg-caches/checkout-modules/. build/cache/modules/
+          fi
+          # A kept chunk is reused only under the key it was sealed with, which
+          # each home makes for itself (`corechunk.nupp`, userKey). The trunk's
+          # key goes with its stores, as compile-cache-verify.yml keeps its own.
+          # Only core-dev saves this cache, and a stale or foreign entry is a miss.
+          if [ -s .nupp-cache/leg-caches/compile-cache.key ]; then
+            mkdir -p "$HOME/.cache/nupp"
+            cp .nupp-cache/leg-caches/compile-cache.key "$HOME/.cache/nupp/compile-cache.key"
           fi
           # Whatever this leg holds beyond these is what it adds to the trunk's.
           # A list, not a timestamp: a store touches each entry it reuses.
