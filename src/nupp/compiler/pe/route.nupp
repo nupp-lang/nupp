@@ -20,6 +20,7 @@ module nupp.compiler.pe.route
 local coreform = require("nupp.compiler.pe.coreform")
 local cst = require("nupp.compiler.syntax.cst")
 local evaluate = require("nupp.compiler.pe.evaluate")
+local coregraphschema = require("nupp.compiler.vm.coregraphschema")
 local programgraph = require("nupp.compiler.vm.programgraph")
 
 --- The path an owner the evaluator built took.
@@ -162,6 +163,12 @@ export function refusal(p: any, owner: any, g: any, sites: {any}): string?
     local ok, problem = pcall(programgraph.verifyOwner, p, owner, g)
     if not ok then
         return "evaluate: graph refused: " .. tostring(problem)
+    end
+    -- An owner's graph holds at most the blocks a core graph may carry;
+    -- `functiongraph` builds the owner when the evaluator's has more.
+    local blocks = coregraphschema.limits().blocks
+    if #g.blocks > blocks then
+        return "evaluate: graph refused: " .. tostring(#g.blocks) .. " blocks (at most " .. tostring(blocks) .. ")"
     end
     local found: integer = 0
     for _, block in ipairs(g.blocks) do

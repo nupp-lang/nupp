@@ -337,8 +337,21 @@ local function locate(words: {integer}, operands: {any}, continuations: {any}): 
 end
 
 --- The code template of `opcode`, from its handler graph `g` as
---- `handlers.derive` answers it. `name` names the lowering.
-export function build(g: any, opcode: integer, name: string): any
+--- `handlers.derive` answers it. `name` names the lowering. When `phases` is
+--- given, the processor seconds each pass took are added to it by name:
+--- `holes` (finding the holes and the continuations' pcs), `verify`, `lower`
+--- (to machine IR), `allocate` (liveness and linear scan), `select`
+--- (selection and encoding) and `locate` (finding the holes in the code).
+export function build(g: any, opcode: integer, name: string, phases: {[string]: number}?): any
+    local recorded: {[string]: number} = phases or {}
+    local started: number = os.clock()
+
+    local function lap(pass: string): nil
+        local now: number = os.clock()
+        recorded[pass] = (recorded[pass] or 0) + now - started
+        started = now
+    end
+
     g = unissued(g)
     local defs = definitions(g)
     local holes, operands = operandHoles(g, defs)
@@ -355,10 +368,17 @@ export function build(g: any, opcode: integer, name: string): any
             literals[bi] = string.format("0x%x", marker(CONTINUATION, j))
         end
     end
+    lap("holes")
     graph.verify(copy(g))
+    lap("verify")
     local result = sink.template(g, name, literals)
-    local code = selector.run(result.machine, allocate.run(result.machine, selector.target()))
+    lap("lower")
+    local allocation = allocate.run(result.machine, selector.target())
+    lap("allocate")
+    local code = selector.run(result.machine, allocation)
+    lap("select")
     local sites = locate(code.words, operands, continuations)
+    lap("locate")
     local calls: {any} = {}
     for i, kind in ipairs(code.fixupKind) do
         assert(kind == selector.BL26, "codetemplate: a fixup other than a call")

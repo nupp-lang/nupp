@@ -359,8 +359,10 @@ local function interpretUnder(core, name, full, budget)
             local frames = {}
             for i, f in ipairs(state.stack) do
                 local vars = {}
-                for n, v in pairs(f.values) do
-                    vars[n] = {v = v}
+                for n, box in pairs(f.values) do
+                    if box[1] ~= nil then
+                        vars[n] = {v = box[1]}
+                    end
                 end
                 frames[i] = {fn = f.fn.index, vars = vars}
             end

@@ -1,0 +1,152 @@
+module nupp.core.catalogpecasts
+
+-- Casts, conditional and coalescing expressions, parameter modes, generic
+-- functions and records declared in another module, built by the partial
+-- evaluator (pecaststest): every function here is evaluated into its guest
+-- graph, and this module's initializer checks what they made. Case
+-- peCastsLowered builds the same program through functiongraph alone, and
+-- both answer the same result.
+const shapes = require("nupp.core.catalogpecastsshapes")
+
+-- A static cast is the operand's value, whatever type it reads it as; a
+-- conditional expression runs only the arm its test picks.
+local function widened(v: any): integer
+    local n = v as integer
+    return n >= 0 ? (n + 1) as integer : error("negative")
+end
+
+-- A cast of a known value folds with it, and so does a `??` of one.
+local function folded(): integer
+    local k: any = 20
+    local none: integer? = nil
+    return (k as integer) * 2 + (none ?? 0)
+end
+
+-- `a ?? b` is `a` unless it is nil, `b` evaluated only then.
+local function either(a: integer?, b: integer): integer
+    local calls: integer = 0
+
+    local function fallback(): integer
+        calls = calls + 1
+        return b
+    end
+
+    return (a ?? fallback()) * 10 + calls
+end
+
+-- A generic function, whose type parameter a tagged graph erases.
+local function first<T>(items: {T}): T
+    return items[1]
+end
+
+-- A record whose methods take their receiver exclusively and borrowed.
+local record Account
+    balance: integer
+
+    function deposit(exclusive self, amount: integer): integer
+        self.balance = self.balance + amount
+        return self.balance
+    end
+
+    function peek(borrows self): integer
+        return self.balance
+    end
+
+end
+
+-- A method defined outside its record, whose receiver is the implicit
+-- `self`, stored in the table the record's name holds.
+local record Tally
+    total: integer
+end
+
+function Tally:add(n: integer): integer
+    self.total = self.total + n
+    return self.total
+end
+
+local function tallied(): integer
+    local t = Tally(1)
+    t:add(4)
+    return t:add(10)
+end
+
+-- Parameter modes on an ordinary function's parameters.
+local function transfer(exclusive from: Account, borrows to: Account, amount: integer): integer
+    from.balance = from.balance - amount
+    return to:peek() + amount
+end
+
+local function banked(): integer
+    local a = Account(100)
+    local b = Account(5)
+    a:deposit(20)
+    local moved = transfer(a, b, 30)
+
+    return a:peek() * 1000 + moved * 10 + b:peek()
+end
+
+-- Records another module declares, by position and by name, with the
+-- defaults the checker binds for the fields left out.
+local function made(): integer
+    local p = shapes.Point(3)
+    local q = shapes.Point(x = 1, y = 2, tags = {"a", "b"})
+    p.tags[#p.tags + 1] = "c"
+    local r = shapes.Point(4)
+
+    return p:sum() * 10000 + q:sum() * 100 + #r.tags * 10 + r.y
+end
+
+-- The fields alone of records another module declares, which interpretation
+-- answers without that module's methods.
+local function built(): integer
+    local p = shapes.Point(3)
+    local q = shapes.Point(y = 2, x = 1)
+    return p.x * 1000 + p.y * 100 + q.x * 10 + q.y + #p.tags + #q.tags
+end
+
+-- Type tests against a record another module declares and one this module
+-- declares.
+local function kind(v: any): integer
+    if v is shapes.Point then
+        return 1
+    elseif v is Account then
+        return 2
+    end
+    return 0
+end
+
+-- A function that takes an affine record another module declares and
+-- releases it.
+local function released(takes h: shapes.Handle): integer
+    local state = @unsafe own.release(h)
+    return state.n
+end
+
+-- Compound assignment to a local and to a field, in a loop, and a loop
+-- whose body makes a table holding a `??`.
+local function summed(n: integer, step: integer?): integer
+    local total: integer = 0
+    local items: {any} = {}
+    for i = 1, n do
+        total += i
+        items[#items + 1] = {v = step ?? i}
+    end
+    local t = Tally(0)
+    t.total += total
+    return t.total * 100 + #items
+end
+
+assert(kind(shapes.Point(1)) == 1 and kind(Account(1)) == 2 and kind(3) == 0, "kind")
+assert(released(shapes.Handle(7)) == 7, "released")
+assert(summed(4, nil) == 1004 and summed(3, 2) == 603, "summed")
+assert(widened(41) == 42)
+assert(folded() == 40)
+assert(either(3, 9) == 30 and either(nil, 9) == 91)
+assert(first({"z", "y"}) == "z")
+assert(banked() == 90355, tostring(banked()))
+assert(made() == 110507, tostring(made()))
+assert(built() == 3712, tostring(built()))
+assert(tallied() == 15, tostring(tallied()))
+
+export const result = widened(1) + folded() + first({7, 8}) + banked() + made() + built() + either(nil, 2) + tallied()
