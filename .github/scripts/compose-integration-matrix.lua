@@ -92,11 +92,15 @@ composer.platforms = {
             caseLeg("shared cases", SHARED_CASES, 7),
             -- The delivery suite builds native bundles inside each worker.
             -- A runner shut down when four builds from that suite ran together.
+            -- A pull request's run is its slowest Linux leg. This lane was
+            -- 7,453 suite-seconds over four legs of two workers, about sixteen
+            -- minutes each; over eight it is about eight, near the other legs.
+            -- Its longest suite takes about seven.
             {
                 kind = "lane",
                 title = "isolated",
                 select = "--lane=isolated --exclude-group=" .. GROUPED .. " --exclude=bundletest",
-                shards = 4,
+                shards = 8,
                 jobs = 2
             },
             {kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 6, jobs = 2},

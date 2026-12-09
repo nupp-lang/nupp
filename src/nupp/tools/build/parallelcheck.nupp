@@ -221,6 +221,11 @@ function parallelcheck.run(input: any): (any?, string?)
     local discovering = coreProgram ~= nil and coreProgram.discovery == true
     local coldLowering = discovering and input.assembleCoreProgram ~= nil
     local keptcatalog: any = coreProgram and require("nupp.core.keptcatalog") or nil
+    -- Queued modules a retained build checks that the program does not carry.
+    local coreOutside: {[string]: boolean} = input.coreOutside or {}
+    -- Queued modules a retained build checks only when a module they read,
+    -- transitively, changed its interface or callable facts in this run.
+    local coreConditional: {[string]: boolean} = input.coreConditional or {}
 
     local function declined(reason: string): (any?, string?)
         report:parallelCounted(serialFacts(reason))
@@ -434,6 +439,9 @@ function parallelcheck.run(input: any): (any?, string?)
                     index
                 ) .. " request=" .. tostring(request.requestId) .. " elapsedMs=" .. tostring(elapsed) .. "\n"
             )
+            for line in channel.said:gmatch("parallel worker checked [^\n]*") do
+                io.stderr:write(line, "\n")
+            end
         end
         if text == nil then
             local kind = stopped and stopped.kind or "ended"
@@ -872,6 +880,27 @@ function parallelcheck.run(input: any): (any?, string?)
     local bundleByFingerprint: {[string]: any} = {}
     local initializerKinds: {[string]: string} = {}
     local compatibleInterfaces: {[string]: boolean} = {}
+    -- Whether a module's interface, or the closure of interfaces it read,
+    -- changed in this run: its readers' pieces' keys change with it.
+    local tainted: {[string]: boolean} = {}
+    -- Modules checked again whose callable facts another observed changed.
+    local factsChanged: {[string]: boolean} = {}
+    -- Components whose modules are checked or kept.
+    local completed: {[integer]: boolean} = {}
+    -- By component, the modules it was found to need beyond its record's.
+    local neededNames: {[integer]: {string}} = {}
+    -- Conditional modules left as the record holds them.
+    local skipped: {[string]: boolean} = {}
+    -- The kept record's modules by name, carried or not.
+    local catalogEntries: {[string]: any} = {}
+    if input.coreCatalog ~= nil then
+        for _, entry in ipairs(input.coreCatalog.modules) do
+            catalogEntries[entry.name] = entry
+        end
+        for name, entry in pairs(input.coreCatalog.outside) do
+            catalogEntries[name] = entry
+        end
+    end
 
     local function requestFor(worker: integer, component: integer): any
         local resident = state.resident[worker]
@@ -935,6 +964,16 @@ function parallelcheck.run(input: any): (any?, string?)
         local checkSources: {any} = {}
         local cached: {any} = {}
         local considered: {[string]: boolean} = {}
+        local pending: {string} = {}
+        local direct: {[string]: boolean} = {}
+
+        local function consider(name: string): nil
+            if not considered[name] then
+                considered[name] = true
+                pending[#pending + 1] = name
+            end
+        end
+
         for _, path in ipairs(paths) do
             local source = sources[path]
             local assigned: any = {
@@ -946,20 +985,45 @@ function parallelcheck.run(input: any): (any?, string?)
             if coreProgram ~= nil and not discovering then
                 assigned.previous = input.coreRecords[source.name]
                 assigned.facts = input.coreFacts[source.name]
+                assigned.outside = coreOutside[source.name] == true
                 keptcatalog.inputModules(assigned.previous, function(name: string): nil
-                    if not considered[name] then
-                        considered[name] = true
-                        local saved = input.coreInterfaceFor(name, compatibleInterfaces)
-                        if saved ~= nil then
-                            cached[#cached + 1] = saved
-                        end
-                    end
+                    direct[name] = true
+                    consider(name)
                 end)
             end
             checkSources[#checkSources + 1] = assigned
         end
+        for _, name in ipairs(neededNames[component] or {}) do
+            direct[name] = true
+            consider(name)
+        end
+        -- A kept image names the declarations of the modules its interface
+        -- reaches, which the worker imports before it. Offer the images of
+        -- every module the sources' checks read, transitively; the worker
+        -- decodes only those its direct imports need.
+        local at: integer = 1
+        while at <= #pending do
+            local name = pending[at]
+            at += 1
+            local saved = input.coreInterfaceFor(name, compatibleInterfaces, skipped)
+            if saved ~= nil then
+                saved.direct = direct[name] == true
+                cached[#cached + 1] = saved
+            end
+            local entry = catalogEntries[name]
+            if entry ~= nil then
+                keptcatalog.inputModules(entry, consider)
+            end
+        end
         local request = {kind = "check", sources = checkSources, imports = imports,}
         if coreProgram ~= nil and not discovering then
+            if tracing() then
+                local names: {string} = {}
+                for _, saved in ipairs(cached) do
+                    names[#names + 1] = saved.name
+                end
+                io.stderr:write("parallel retained offers ", tostring(#names), ": ", table.concat(names, ","), "\n")
+            end
             request.coreInterfaces = cached
             request.deferCoreLower = deferCoreLower
             if not deferCoreLower then
@@ -968,7 +1032,9 @@ function parallelcheck.run(input: any): (any?, string?)
                     if dependency ~= component then
                         for _, path in ipairs(components[dependency]) do
                             local name = sources[path].name
-                            kinds[name] = assert(initializerKinds[name], "missing initializer for " .. name)
+                            if not coreOutside[name] then
+                                kinds[name] = assert(initializerKinds[name], "missing initializer for " .. name)
+                            end
                         end
                     end
                 end
@@ -1007,6 +1073,9 @@ function parallelcheck.run(input: any): (any?, string?)
     local coreBodies: {[string]: string} = {}
     local coreRecords: {[string]: any} = {}
     local coreOwners: {[string]: integer} = {}
+    -- What the workers found of the queued modules the program does not
+    -- carry (`input.coreOutside`), which are checked and never lowered.
+    local outsideFacts: {[string]: any} = {}
     local completedBundles: integer = 0
 
     local function admitAnswer(worker: integer, component: integer, answer: any): nil
@@ -1048,30 +1117,77 @@ function parallelcheck.run(input: any): (any?, string?)
         return piece
     end
 
+    -- Admits the piece and record of each module of `request` the program
+    -- carries. A module it does not carry answered its facts instead.
     local function acceptCorePieces(request: any, answer: any): nil
         local corepiece = require("nupp.compiler.vm.corepiece")
         for _, source in ipairs(request.sources) do
             local name = source.name
-            local piece = acceptCorePiece(name, source.path, answer.pieces and answer.pieces[name])
-            local record = assert(
-                answer.coreRecords and answer.coreRecords[name],
-                "the worker did not return its module record"
-            )
-            local compatible = record.cacheCompatible == true
-            assert(
-                not deferCoreLower or compatibleInterfaces[name] == compatible,
-                "interface compatibility changed while lowering core module " .. name
-            )
-            compatibleInterfaces[name] = compatible
-            record.cacheCompatible = nil
-            coreRecords[name] = record
-            local result = corepiece.initializerResult(piece)
-            assert(
-                not coreProgram.savedInitializers or coreProgram.ready[name] == result,
-                "initializer result changed for core module " .. name
-            )
-            initializerKinds[name] = result
+            if not coreOutside[name] then
+                local piece = acceptCorePiece(name, source.path, answer.pieces and answer.pieces[name])
+                local record = assert(
+                    answer.coreRecords and answer.coreRecords[name],
+                    "the worker did not return its module record"
+                )
+                local compatible = record.cacheCompatible == true
+                assert(
+                    not deferCoreLower or compatibleInterfaces[name] == compatible,
+                    "interface compatibility changed while lowering core module " .. name
+                )
+                compatibleInterfaces[name] = compatible
+                record.cacheCompatible = nil
+                coreRecords[name] = record
+                local result = corepiece.initializerResult(piece)
+                assert(
+                    not coreProgram.savedInitializers or coreProgram.ready[name] == result,
+                    "initializer result changed for core module " .. name
+                )
+                initializerKinds[name] = result
+            end
         end
+    end
+
+    local function release(component: integer): nil
+        completed[component] = true
+        for _, dependent in ipairs(componentDependents[component]) do
+            waiting[dependent] = waiting[dependent] - 1
+            if waiting[dependent] == 0 and (not discovering or neededComponents[dependent]) then
+                ready[#ready + 1] = dependent
+            end
+        end
+        wakeQueue()
+    end
+
+    -- Whether a module of `component` reads, outside it, a tainted module
+    -- (or, with `facts`, one whose callable facts it observed changed). A
+    -- module never queued is neither: it reads nothing that changed.
+    local function readsTainted(component: integer, facts: boolean): boolean
+        local members: {[string]: boolean} = {}
+        for _, path in ipairs(components[component]) do
+            members[sources[path].name] = true
+        end
+        for name in pairs(members) do
+            local entry = catalogEntries[name]
+            if entry == nil then
+                return true
+            end
+            for _, read in ipairs(entry.reads or {}) do
+                if not members[read] and tainted[read] == true then
+                    return true
+                end
+            end
+            local found = false
+            if facts then
+                keptcatalog.inputModules(entry, function(read: string): nil
+                    found = found or not members[read] and factsChanged[read] == true
+                end)
+            end
+            if found then
+                return true
+            end
+        end
+
+        return false
     end
 
     local function accept(worker: integer, component: integer, request: any, answer: any): nil
@@ -1098,6 +1214,11 @@ function parallelcheck.run(input: any): (any?, string?)
         end
         for name, code in pairs(answer.codes or {}) do
             codes[name] = code
+        end
+        for name, facts in pairs(answer.coreOutside or {}) do
+            assert(coreOutside[name], "the worker checked a module it was not asked to: " .. name)
+            outsideFacts[name] = facts
+            compatibleInterfaces[name] = facts.compatible == true
         end
         if discovering then
             for _, source in ipairs(request.sources) do
@@ -1133,17 +1254,52 @@ function parallelcheck.run(input: any): (any?, string?)
             bundleByFingerprint[produced.fingerprint] = produced
             resident[produced.fingerprint] = true
         end
+        if coreProgram ~= nil and not discovering then
+            local changed = readsTainted(component, false)
+            for _, path in ipairs(components[component]) do
+                local name = sources[path].name
+                local found = answer.coreChanges and answer.coreChanges[name]
+                factsChanged[name] = found == nil or found.facts
+                changed = changed or found == nil or found.interface
+            end
+            for _, path in ipairs(components[component]) do
+                tainted[sources[path].name] = changed
+            end
+        end
         remaining = remaining - 1
         if not deferCoreLower then
             busy[worker] = nil
         end
-        for _, dependent in ipairs(componentDependents[component]) do
-            waiting[dependent] = waiting[dependent] - 1
-            if waiting[dependent] == 0 and (not discovering or neededComponents[dependent]) then
-                ready[#ready + 1] = dependent
+        release(component)
+    end
+
+    -- Whether every module of conditional `component` may stand as the
+    -- record holds it: nothing it reads changed, and its initializer kind is
+    -- kept for the modules lowered after it.
+    local function skippable(component: integer): boolean
+        if coreProgram == nil or discovering then
+            return false
+        end
+        for _, path in ipairs(components[component]) do
+            local name = sources[path].name
+            if not coreConditional[name] or coreProgram.ready[name] == nil then
+                return false
             end
         end
-        wakeQueue()
+
+        return not readsTainted(component, true)
+    end
+
+    local function skip(worker: integer, component: integer): nil
+        for _, path in ipairs(components[component]) do
+            local name = sources[path].name
+            skipped[name], tainted[name] = true, false
+            compatibleInterfaces[name] = true
+            initializerKinds[name] = coreProgram.ready[name]
+        end
+        remaining = remaining - 1
+        busy[worker] = nil
+        release(component)
     end
 
     local critical: any = coldLowering and tracing() and {costs = {}, parents = {}, longest = 0} or nil
@@ -1164,55 +1320,142 @@ function parallelcheck.run(input: any): (any?, string?)
         end
     end
 
+    local runComponent: function(integer, integer): nil
+    -- By lane, the checked requests it lowers once every lane has checked.
+    local lateRequests: {[integer]: {any}} = {}
+    -- The component of each scheduled path, and how often each component
+    -- waited on one it was not known to read.
+    local componentOfPath: {[string]: integer} = {}
+    for index, members in ipairs(components) do
+        for _, path in ipairs(members) do
+            componentOfPath[path] = index
+        end
+    end
+    local waits: {[integer]: integer} = {}
+    local maxWaits: integer = 8
+
+    -- A retained build's record says what each module read when it was last
+    -- checked, and a module checked again can need a queued module beyond
+    -- that: checked from source, or as the owner of a declaration an image
+    -- names. Its component then waits for that module's, on a fresh worker.
+    local function waitForNeeded(worker: integer, component: integer, answer: any): boolean
+        if coreProgram == nil or discovering or answer.ok then
+            return false
+        end
+        local text = tostring(answer.problem)
+        local path = text:match("recursively checked (%S+)")
+            or text:match("recursive check of (%S+)")
+            or text:match("unavailable declaration [^(]*%(([^%z]+)%z")
+        local needed = path and componentOfPath[fs.normalize(path)]
+        if needed == nil or needed == component or (waits[component] or 0) >= maxWaits then
+            if tracing() then
+                io.stderr:write("parallel retained wait declined for ", tostring(path), "\n")
+            end
+
+            return false
+        end
+        -- The lane restarts, so it lowers what it held back first: no later
+        -- bundle of its process can name what that lowering checks.
+        local held = lateRequests[worker]
+        if held ~= nil then
+            local lowered = requestWorker(worker, {kind = "lower-late"})
+            admitAnswer(worker, component, lowered)
+            for _, request in ipairs(held) do
+                acceptCorePieces(request, lowered)
+            end
+            lateRequests[worker] = nil
+        end
+        waits[component] = (waits[component] or 0) + 1
+        local names = neededNames[component] or {} as {string}
+        for _, member in ipairs(components[needed]) do
+            names[#names + 1] = sources[member].name
+        end
+        neededNames[component] = names
+        local dependencies = componentDependencies[component]
+        dependencies[#dependencies + 1] = needed
+        busy[worker] = nil
+        startChild(worker)
+        for _, present in ipairs(localWeights) do
+            present[worker] = nil
+        end
+        if completed[needed] then
+            ready[#ready + 1] = component
+        else
+            local dependents = componentDependents[needed]
+            dependents[#dependents + 1] = component
+            waiting[component] = waiting[component] + 1
+        end
+        wakeQueue()
+
+        return true
+    end
+
     local function runWorker(worker: integer): nil
         while true do
             local component = takeComponent(worker)
             if component == nil then
                 return
             end
-            local began = critical ~= nil and os.monotonic() or 0.0
-            local request = requestFor(worker, component)
-            local answered, answer = pcall(requestWorker, worker, request)
-            if not answered and (tasks.iscancelled(answer) or tostring(answer):match("interrupted!$") ~= nil) then
-                error(answer, 0)
+            if skippable(component) then
+                skip(worker, component)
+            else
+                runComponent(worker, component)
             end
-            if not answered then
-                -- A cold lowering lane keeps the checked bodies it has returned
-                -- records for. Restarting it would lose the bodies at emission.
-                if coldLowering and state.lanes[worker].batches > 0 then
-                    error("cold compiler worker lost its checked modules: " .. tostring(answer), 0)
-                end
-                if tracing() then
-                    io.stderr:write("parallel worker retry: " .. tostring(answer) .. "\n")
-                end
-                -- A worker that stopped is restarted once. Its session is gone, so
-                -- the request is rebuilt for a worker holding nothing.
-                state.retries = state.retries + 1
-                startChild(worker)
-                for _, present in ipairs(localWeights) do
-                    present[worker] = nil
-                end
-                request = requestFor(worker, component)
-                answered, answer = pcall(requestWorker, worker, request)
+        end
+    end
+
+    runComponent = function(worker: integer, component: integer): nil
+        local began = critical ~= nil and os.monotonic() or 0.0
+        local request = requestFor(worker, component)
+        local answered, answer = pcall(requestWorker, worker, request)
+        if not answered and (tasks.iscancelled(answer) or tostring(answer):match("interrupted!$") ~= nil) then
+            error(answer, 0)
+        end
+        if not answered then
+            -- A cold lowering lane keeps the checked bodies it has returned
+            -- records for. Restarting it would lose the bodies at emission.
+            if coldLowering and state.lanes[worker].batches > 0 then
+                error("cold compiler worker lost its checked modules: " .. tostring(answer), 0)
             end
-            if not answered then
-                error(answer, 0)
+            if tracing() then
+                io.stderr:write("parallel worker retry: " .. tostring(answer) .. "\n")
             end
-            if critical ~= nil then
-                recordCriticalPath(component, os.monotonic() - began)
+            -- A worker that stopped is restarted once. Its session is gone, so
+            -- the request is rebuilt for a worker holding nothing.
+            state.retries = state.retries + 1
+            startChild(worker)
+            for _, present in ipairs(localWeights) do
+                present[worker] = nil
             end
-            accept(worker, component, request, answer)
-            if deferCoreLower then
-                local lowered = requestWorker(worker, {kind = "lower"})
-                admitAnswer(worker, component, lowered)
+            request = requestFor(worker, component)
+            answered, answer = pcall(requestWorker, worker, request)
+        end
+        if not answered then
+            error(answer, 0)
+        end
+        if waitForNeeded(worker, component, answer) then
+            return
+        end
+        if critical ~= nil then
+            recordCriticalPath(component, os.monotonic() - began)
+        end
+        accept(worker, component, request, answer)
+        if deferCoreLower then
+            local lowered = requestWorker(worker, {kind = "lower"})
+            admitAnswer(worker, component, lowered)
+            if lowered.late then
+                local held = lateRequests[worker] or {} as {any}
+                held[#held + 1] = request
+                lateRequests[worker] = held
+            else
                 acceptCorePieces(request, lowered)
-                local elapsed = lowered.lowerMs or 0
-                state.stats.lowerMs = (state.stats.lowerMs or 0) + elapsed
-                state.stats.totalMs = (state.stats.totalMs or 0) + elapsed
-                state.lanes[worker].totalMs += elapsed
-                busy[worker] = nil
-                wakeQueue()
             end
+            local elapsed = lowered.lowerMs or 0
+            state.stats.lowerMs = (state.stats.lowerMs or 0) + elapsed
+            state.stats.totalMs = (state.stats.totalMs or 0) + elapsed
+            state.lanes[worker].totalMs += elapsed
+            busy[worker] = nil
+            wakeQueue()
         end
     end
 
@@ -1288,6 +1531,22 @@ function parallelcheck.run(input: any): (any?, string?)
     if not ran then
         return abandon(problem)
     end
+    if next(lateRequests) ~= nil then
+        local lowered, lateProblem = pcall(function(): nil
+            local lanes: {[integer]: any} = {}
+            for lane in pairs(lateRequests) do
+                lanes[lane] = {kind = "lower-late"}
+            end
+            for lane, answer in pairs(requestLanes(lanes)) do
+                for _, request in ipairs(lateRequests[lane] or {}) do
+                    acceptCorePieces(request, answer)
+                end
+            end
+        end)
+        if not lowered then
+            return abandon(lateProblem)
+        end
+    end
     if critical ~= nil then
         local names: {string} = {}
         local at = critical.last
@@ -1306,6 +1565,8 @@ function parallelcheck.run(input: any): (any?, string?)
         local component = componentForPath[path]
         if not discovering or component ~= nil and neededComponents[component] then
             local produced = discovering and coreRecords[source.name]
+                or skipped[source.name]
+                or coreOutside[source.name] and outsideFacts[source.name]
                 or (coreProgram ~= nil and corePieces[source.name] or checked[source.name])
             if produced == nil then
                 return abandon("parallel check did not return " .. path)
@@ -1381,6 +1642,8 @@ function parallelcheck.run(input: any): (any?, string?)
         corePieces = corePieces,
         coreBodies = coreBodies,
         coreRecords = coreRecords,
+        coreOutside = outsideFacts,
+        coreSkipped = skipped,
         coldProgram = coldProgram,
         workers = jobCount
     }, nil
