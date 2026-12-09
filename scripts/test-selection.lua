@@ -9,7 +9,7 @@ end
 -- The suite files of the checkout, by path, with their text.
 local function checkedOutSuites()
     local suites = {}
-    local listing = io.popen("git ls-files -- tests")
+    local listing = io.popen("git ls-files --cached --others --exclude-standard -- tests")
     for path in listing:lines() do
         if suiteName(path) then
             local file = io.open(path, "rb")
@@ -44,6 +44,13 @@ function M.suitesReached(paths, suites)
             reached[path] = true
             pending[#pending + 1] = path
         end
+    end
+    -- `cichangeclassifiertest` holds every suite file to `tests/groups.lua`,
+    -- which an added, renamed or removed suite can break.
+    local checker = "tests/tools/repository/cichangeclassifiertest.lua"
+    if suites[checker] ~= nil and not reached[checker] then
+        reached[checker] = true
+        pending[#pending + 1] = checker
     end
     while #pending > 0 do
         local path = table.remove(pending)
