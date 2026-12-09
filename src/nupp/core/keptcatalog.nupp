@@ -174,11 +174,11 @@ export function plan(root: string, case: string, version: integer, project: any,
     return {record = record, dirty = dirty, byName = byName, outsideDirty = outsideDirty}
 end
 
--- An intact catalog can provide initializer kinds even when pieces are missing.
+-- The initializer kind of every module, as the record holds them, so a
+-- dependent may be lowered before a module checked again is. One whose
+-- kind then differs fails the workers' build, which falls back to the cold
+-- catalog (`parallelcheck`'s "initializer result changed").
 export function initializerResults(kept: any): {[string]: string}?
-    if next(kept.dirty) ~= nil then
-        return nil
-    end
     local results: {[string]: string} = {}
     for _, entry in ipairs(kept.record.modules) do
         if type(entry.initializerResult) ~= "string" then
@@ -263,7 +263,12 @@ end
 
 -- A retained interface may be imported once every queued module it reads,
 -- even through other retained modules, has preserved its checked interface.
-export function interfaceReader(kept: any, rebuilding: {[string]: any}): function(string, {[string]: boolean}): any
+-- A queued module the workers left as the record holds it, among `retained`,
+-- is imported as a retained one is.
+export function interfaceReader(
+    kept: any,
+    rebuilding: {[string]: any}
+): function(string, {[string]: boolean}, {[string]: boolean}?): any
     local byName: {[string]: any} = {}
     for name, entry in pairs(kept.record.outside) do
         byName[name] = entry
@@ -299,21 +304,35 @@ export function interfaceReader(kept: any, rebuilding: {[string]: any}): functio
         return rebuilt
     end
 
-    return function(name: string, compatible: {[string]: boolean}): any
+    local function missing(name: string, why: string): nil
+        if tracing then
+            io.stderr:write("guest catalog interface not offered: ", name, " (", why, ")\n")
+        end
+
+        return nil
+    end
+
+    return function(name: string, compatible: {[string]: boolean}, retained: {[string]: boolean}?): any
         local entry = byName[name]
-        if entry == nil or rebuilding[name] ~= nil or entry.interfaceKey == nil or entry.path:sub(-5) ~= ".nupp" then
+        if entry == nil then
+            return missing(name, "not in the record")
+        elseif rebuilding[name] ~= nil and not (retained ~= nil and retained[name]) then
             return nil
+        elseif entry.interfaceKey == nil then
+            return missing(name, "no image")
+        elseif entry.path:sub(-5) ~= ".nupp" then
+            return missing(name, entry.path)
         end
         if needed[name] == nil then
             needed[name] = prerequisites(name)
         end
         local depends = needed[name]
         if depends == false then
-            return nil
+            return missing(name, "a module it reads is not in the record")
         end
         for _, dependency in ipairs(depends) do
             if not compatible[dependency] then
-                return nil
+                return missing(name, dependency .. " changed")
             end
         end
 
@@ -420,14 +439,23 @@ export function reuse(
 end
 
 -- The callable facts that users of dirty modules need to hold after checking.
--- A user checked again with them, among `rebuilding`, observes them afresh.
-export function observedFacts(kept: any, rebuilding: {[string]: any}?): {[string]: {any}}
+-- A user checked again with them, among `rebuilding` and not `conditional`,
+-- observes them afresh.
+export function observedFacts(
+    kept: any,
+    rebuilding: {[string]: any}?,
+    conditional: {[string]: boolean}?
+): {[string]: {any}}
     local observed: {[string]: {any}} = {}
     local wanted = rebuilding or kept.dirty
 
+    local function afresh(name: string): boolean
+        return rebuilding ~= nil and rebuilding[name] ~= nil and not (conditional ~= nil and conditional[name])
+    end
+
     local function gather(entries: any): nil
         for _, entry in pairs(entries) do
-            for _, dependency in ipairs(rebuilding ~= nil and rebuilding[entry.name] ~= nil and {} or entry.deps) do
+            for _, dependency in ipairs(afresh(entry.name) and {} or entry.deps) do
                 local module = FACTS[dependency.name] and factModule(dependency.key)
                 if module and wanted[module] then
                     local facts = observed[module] or {} as {any}

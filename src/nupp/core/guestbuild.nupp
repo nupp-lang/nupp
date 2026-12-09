@@ -1572,10 +1572,6 @@ local function link(name: string, pieces: {any}, entry: string, budget: any?): a
     return linked
 end
 
--- How many rounds a retained build checks before it gives up: each one adds
--- the readers of the modules whose interface the last one found changed.
-const RECHECK_ROUNDS: integer = 4
-
 local function compileRetained(
     root: string,
     caseName: string,
@@ -1690,20 +1686,47 @@ local function compileRetained(
             end
         end
     end
+    -- Every module that reads a queued one, transitively, is queued too, and
+    -- checked only if what it reads changes in the run; else it keeps its
+    -- piece, looked up above.
+    local conditional: {[string]: boolean} = {}
+    local seeds: {[string]: boolean} = {}
+    for name in pairs(previous) do
+        seeds[name] = true
+    end
+    for _, name in ipairs(kernelcompiler.sorted(keptcatalog.readersOf(kept, seeds))) do
+        if previous[name] == nil then
+            local index = indexOf[name]
+            local queuedHere = false
+            if index == nil then
+                queuedHere = enqueueOutside(name)
+            elseif pieces[index] ~= nil then
+                queuedHere = enqueue(record.modules[index])
+            end
+            if not queuedHere then
+                store.close()
+
+                return nil
+            end
+            conditional[name] = true
+        end
+    end
     if #queue ~= queued then
         interfaceFor = keptcatalog.interfaceReader(kept, previous)
     end
 
-    -- The modules whose interface or observed callable facts the last round
-    -- found changed, by name their interface digest now, and whether a
-    -- module the record holds a stub of exports another list. Either asks
-    -- for another round; nil, with why, when the round cannot stand.
+    -- The modules whose interface or observed callable facts the run found
+    -- changed, by name their interface digest now. Their readers, all queued
+    -- above, were checked with them. Nil, with why, when the run cannot
+    -- stand.
     local changed: {[string]: string} = {}
 
     local function settle(result: any): (boolean?, string?)
-        local grown = false
         for name, prior in pairs(previous) do
             local now = outside[name] and result.coreOutside[name] or result.coreRecords[name]
+            if result.coreSkipped[name] then
+                now = prior
+            end
             if now == nil then
                 return nil, "the workers did not answer for " .. name
             end
@@ -1711,92 +1734,76 @@ local function compileRetained(
                 return nil, name .. ", which the program does not carry, now reads other modules"
             end
             if now.interface ~= prior.interface or now.factsChanged then
-                grown = grown or changed[name] == nil
                 changed[name] = now.interface
             end
+            -- A stub's export count decides only whether a require cycle
+            -- re-enters its module (`forwardedexports.cyclic`).
             local index = indexOf[name]
             if index ~= nil and modules[index].exported ~= now.exported then
-                modules[index].exported, grown = now.exported, true
-            end
-        end
-        if not grown then
-            return false, nil
-        end
-        local names: {[string]: boolean} = {}
-        for name in pairs(changed) do
-            names[name] = true
-        end
-        for _, name in ipairs(kernelcompiler.sorted(keptcatalog.readersOf(kept, names))) do
-            if previous[name] == nil then
-                local index = indexOf[name]
-                if index == nil then
-                    if not enqueueOutside(name) then
-                        return nil, "no interface digest is kept for " .. name
-                    end
-                elseif enqueue(record.modules[index]) then
-                    pieces[index] = nil
-                    if saved == nil then
-                        ready[name] = nil
-                    end
-                else
-                    return nil, name .. " cannot be checked again"
+                if (modules[index].exported > 0) ~= (now.exported > 0) then
+                    return nil, name .. " now exports functions differently"
                 end
+                modules[index].exported = now.exported
             end
         end
-        interfaceFor = keptcatalog.interfaceReader(kept, previous)
 
         return true, nil
     end
 
+    local queuedNames: {[string]: boolean} = {}
+    for name in pairs(previous) do
+        queuedNames[name] = true
+    end
+    -- The kept image of every module the build does not check again, for a
+    -- worker to import the declarations another image or a bundle names.
+    local images: {any} = {}
+    for _, entries in ipairs({record.modules, record.outside}) do
+        for name, entry in pairs(entries) do
+            local module = type(name) == "string" and name or entry.name
+            if previous[module] == nil and entry.interfaceKey ~= nil and entry.path:sub(-5) == ".nupp" then
+                images[
+                    #images + 1
+                ] = {name = module, key = entry.interfaceKey, path = entry.path, source = entry.source}
+            end
+        end
+    end
     local entry = modules[#modules].name
     local parallelcheck = require("nupp.tools.build.parallelcheck")
     local outDir = project.env.config.build.outDir
-    local result: any, why: string? = nil, nil
-    local rounds = 0
-    -- Each round checks the readers the last one found affected. One edit
-    -- reaches its readers' readers in the next round, so this bounds a chain
-    -- of interfaces that keep changing.
-    while result == nil and rounds < RECHECK_ROUNDS do
-        rounds += 1
-        local report = require("nupp.tools.build.progress").new("never")
-        local answer, problem = parallelcheck.run({
-            root = root,
-            outDir = outDir,
-            config = project.env.config,
-            inc = project,
-            state = {},
-            reporter = report,
-            queue = queue,
-            jobs = jobs,
-            coreCatalog = record,
-            coreRecords = previous,
-            coreOutside = outside,
-            coreFacts = keptcatalog.observedFacts(kept, previous),
-            coreInterfaceFor = interfaceFor,
-            coreProgram = {
-                version = version,
-                modules = modules,
-                entry = entry,
-                entryExport = ENTRY_EXPORT,
-                packagedLibraries = packagedLibraries,
-                ready = ready,
-                savedInitializers = saved ~= nil,
-                follow = follow,
-                staging = staging,
-            },
-        })
-        if answer == nil then
-            why = problem
-            break
-        end
-        local again, unsettled = settle(answer)
-        if again == nil then
-            why = unsettled
-            break
-        elseif not again then
-            result = answer
-        else
-            why = "interfaces kept changing after " .. tostring(rounds) .. " rounds"
+    local report = require("nupp.tools.build.progress").new("never")
+    local result, why = parallelcheck.run({
+        root = root,
+        outDir = outDir,
+        config = project.env.config,
+        inc = project,
+        state = {},
+        reporter = report,
+        queue = queue,
+        jobs = jobs,
+        coreCatalog = record,
+        coreRecords = previous,
+        coreOutside = outside,
+        coreConditional = conditional,
+        coreFacts = keptcatalog.observedFacts(kept, previous, conditional),
+        coreInterfaceFor = interfaceFor,
+        coreProgram = {
+            version = version,
+            modules = modules,
+            entry = entry,
+            entryExport = ENTRY_EXPORT,
+            packagedLibraries = packagedLibraries,
+            ready = ready,
+            savedInitializers = saved ~= nil,
+            queued = queuedNames,
+            images = images,
+            follow = follow,
+            staging = staging,
+        },
+    })
+    if result ~= nil then
+        local settled, unsettled = settle(result)
+        if not settled then
+            result, why = nil, unsettled
         end
     end
     store.close()
@@ -1807,7 +1814,7 @@ local function compileRetained(
     end
     local lowered = 0
     for index, module in ipairs(modules) do
-        if previous[module.name] ~= nil then
+        if previous[module.name] ~= nil and not result.coreSkipped[module.name] then
             pieces[index] = result.corePieces[module.name]
             lowered += 1
         end
@@ -1819,8 +1826,15 @@ local function compileRetained(
         return nil, true
     end
     local rechecked: {[string]: any} = {}
+    local outsideChecked, readersKept = 0, 0
     for name in pairs(outside) do
         rechecked[name] = result.coreOutside[name]
+        if rechecked[name] ~= nil then
+            outsideChecked += 1
+        end
+    end
+    for _ in pairs(result.coreSkipped) do
+        readersKept += 1
     end
     keptcatalog.replace(
         root,
@@ -1837,16 +1851,8 @@ local function compileRetained(
     progress(
         (
             "guest module workers: %s checked and lowered %d of %d modules with %d workers"
-            .. " (and checked %d it does not carry) in %d %s\n"
-        ):format(
-            caseName,
-            lowered,
-            #modules,
-            result.workers,
-            #queue - lowered,
-            rounds,
-            rounds == 1 and "round" or "rounds"
-        )
+            .. " (and checked %d it does not carry; %d readers kept)\n"
+        ):format(caseName, lowered, #modules, result.workers, outsideChecked, readersKept)
     )
 
     return linked
