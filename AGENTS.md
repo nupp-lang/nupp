@@ -296,6 +296,20 @@ on `PATH` or uses the executable named by `CBMC`. See
   sit unmerged for a day (17 November) while their runs queued and were
   cancelled.
 
+## Testing
+
+Write a test as a direct, in-process call. Do not add a test that starts a
+process, such as `nupp build`, a CLI subprocess, a shell `mkdir`, `cp` or `rm`,
+or `os.execute` or `io.popen`, when a direct call can check the same behavior.
+
+Start a process only when the test is about the CLI or the process boundary
+itself: argument parsing, exit codes, stdout and stderr, or signals. When you
+touch a test that starts a process it does not need, convert it to a direct
+call.
+
+Process starts are slow, slowest on Windows, and they take most of the time in
+Nupp's long CI jobs.
+
 ## Landing an epic
 
 The final check before an epic lands is a duplication pass. Run `./bin/nupp
