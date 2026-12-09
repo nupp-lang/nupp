@@ -878,52 +878,6 @@ function M.gatingTheRunnerSuiteDoesNotGateTheRestOfTheBenchSurface()
     )
 end
 
--- A suite-only change runs its reached suites in one leg per platform, and
--- the workflow hands the classify job's suites to the matrix.
-function M.aSuiteOnlyChangeRunsItsSuitesInOneLegPerPlatform()
-    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
-    for _, platform in ipairs(composer.platforms) do
-        local legs = composer.changedSuites(platform, {"cichangeclassifiertest", "filestest"})
-        local suites, gates = legs[#legs], 0
-        test.eq(suites.kind, "lane")
-        test.eq(suites.select, "cichangeclassifiertest filestest")
-        test.eq(suites.name, platform.name .. " / changed suites")
-        test.eq(suites.jobs, 1, "one worker, the lowest any lane sets")
-        for index = 1, #legs - 1 do
-            test.eq(legs[index].kind, "gates", "only the native gates run beside the suites")
-            gates = gates + 1
-        end
-        test.eq(gates, 1, platform.key .. " keeps its native gates for the external corpus")
-        -- A suite the lanes deal by case keeps every shard of its lane.
-        local bundle = composer.changedSuites(platform, {"bundletest", "filestest"})
-        local shards = 0
-        for _, entry in ipairs(composer.compose(platform, false, false)) do
-            if entry.select == "--case-shards=bundletest" then
-                shards = shards + 1
-            end
-        end
-        local kept, rest = 0, nil
-        for _, entry in ipairs(bundle) do
-            if entry.select == "--case-shards=bundletest" then
-                kept = kept + 1
-            elseif entry.kind == "lane" then
-                rest = entry.select
-            end
-        end
-        test.eq(kept, shards, platform.key .. " keeps every bundletest shard")
-        if shards > 0 then
-            test.eq(rest, "filestest", "the dealt suite leaves the changed suites leg")
-        end
-    end
-    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
-    local workflow = file:read("*a"):gsub("\r\n", "\n")
-    file:close()
-    test(workflow:find("SELECTED_SUITES: ${{ steps.changed-suites.outputs.suites }}", 1, true),
-        "the matrix hears which suites a suite-only change reaches")
-    test(workflow:find("github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'", 1, true),
-        "the nightly run and a dispatch keep every lane")
-end
-
 function M.localBatchSelectionUsesTheCiSurfaceUnion()
     local localPolicy = dofile("scripts/test-selection.lua")
     test(localPolicy.select({"src/nupp/compiler/check/callexpr.nupp"}).all)
@@ -948,6 +902,10 @@ function M.localBatchSelectionUsesTheCiSurfaceUnion()
     test.eq(table.concat(required.suites, ","), "cichangeclassifiertest,hotreloadguaranteetest,hotreloadtest,loadtest,testcachetest")
     test(localPolicy.select({"tests/stdlib/serde/serdetest.lua", "tests/helpers/paths.lua"}, suites).all)
     test(localPolicy.select({"tests/stdlib/serde/gonetest.lua"}, suites).all)
+    -- A `.nupp` suite is a suite file too, required by its module name.
+    suites["tests/integration/runtime/handlerordertest.nupp"] = "return {}"
+    local typed = localPolicy.select({"tests/integration/runtime/handlerordertest.nupp"}, suites)
+    test.eq(table.concat(typed.suites, ","), "cichangeclassifiertest,handlerordertest,testcachetest")
     local batch = localPolicy.select({"docs/learn/language/types.md", "src/nupp/compiler/check/callexpr.nupp"})
     test(batch.all and batch.fixpoint)
     local prose = localPolicy.select({"docs/learn/language/types.md", "src/nupp/tools/doc/theme.css"})

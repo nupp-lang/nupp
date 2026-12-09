@@ -310,29 +310,6 @@ jobs:
           echo "--- changed paths ---"
           cat changed-paths.txt
 
-      # A change to suite files alone reaches those suites and the suites that
-      # require them, so each selected platform runs those in one leg rather
-      # than all 430 (`scripts/test-selection.lua`, which `scripts/test-changed`
-      # runs locally). Any other path keeps the full lanes, and the nightly run
-      # and a dispatch always run them.
-      - name: Name the suites a suite-only change reaches
-        id: changed-suites
-        if: >-
-          steps.changed.outputs.trunk-run == ''
-          && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
-        run: |
-          suites=$(luajit -e '
-            local paths = {}
-            for line in io.lines("changed-paths.txt") do
-              if line ~= "" then paths[#paths + 1] = line end
-            end
-            local reached = #paths > 0 and dofile("scripts/test-selection.lua").suitesReached(paths)
-            io.write(reached and table.concat(reached, " ") or "")')
-          echo "suites=$suites" >> "$GITHUB_OUTPUT"
-          if [ -n "$suites" ]; then
-            echo "Only suite files changed: the legs run $suites." >> "$GITHUB_STEP_SUMMARY"
-          fi
-
       # The merge queue lands the commit it tested, so a trunk push of a commit
       # whose queue run passed would run the same checks on the same tree a
       # second time: about half an hour on every runner the queue had just
@@ -462,7 +439,6 @@ jobs:
           SELECTED_LINUX: ${{ steps.classify.outputs.linux-integration }}
           SELECTED_MACOS: ${{ steps.classify.outputs.macos-integration }}
           SELECTED_MACOS_SMOKE: ${{ steps.classify.outputs.macos-smoke }}
-          SELECTED_SUITES: ${{ steps.changed-suites.outputs.suites }}
           SELECTED_FAST_CHECKS: ${{ steps.classify.outputs.fast-checks }}
           SELECTED_WINDOWS: ${{ steps.classify.outputs.windows-integration }}
           SELECTED_WINDOWS_COMPILER: >-

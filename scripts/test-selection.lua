@@ -4,6 +4,7 @@ local M = {}
 
 local function suiteName(path)
     return path:match("^tests/.*/([%w_]+test)%.lua$") or path:match("^tests/([%w_]+test)%.lua$")
+        or path:match("^tests/.*/([%w_]+test)%.nupp$") or path:match("^tests/([%w_]+test)%.nupp$")
 end
 
 -- The suite files of the checkout, by path, with their text.
@@ -62,11 +63,12 @@ function M.suitesReached(paths, suites)
         local path = table.remove(pending)
         order[#order + 1] = suiteName(path)
         -- Required as `integration.reload.hotreloadtest`, loaded by its path.
-        local relative = path:gsub("^tests/", ""):gsub("%.lua$", "")
+        local relative = path:gsub("^tests/", ""):gsub("%.lua$", ""):gsub("%.nupp$", "")
         local module = relative:gsub("/", ".")
         for other, text in pairs(suites) do
             if not reached[other]
-                and (text:find('"' .. module .. '"', 1, true) or text:find(relative .. ".lua", 1, true))
+                and (text:find('"' .. module .. '"', 1, true) or text:find(relative .. ".lua", 1, true)
+                    or text:find(relative .. ".nupp", 1, true))
             then
                 reached[other] = true
                 pending[#pending + 1] = other

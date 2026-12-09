@@ -237,58 +237,6 @@ function composer.compose(platform, full, core)
     return entries
 end
 
---- A platform's legs when a change touches only suite files: its native
---- gates, which alone run the external corpus and measurement groups the
---- lanes exclude; every shard of each lane that deals one of the reached
---- suites by case, since those suites are too long for one leg (Windows
---- `bundletest` is two hours of cases); and one leg of the other reached
---- suites (`scripts/test-selection.lua`). That leg runs one worker, the
---- lowest limit any lane sets for a heavy suite.
-function composer.changedSuites(platform, suites)
-    local reached = {}
-    for _, name in ipairs(suites) do
-        reached[name] = true
-    end
-    local legs, dealt = {}, {}
-    for _, entry in ipairs(composer.compose(platform, false, false)) do
-        local cases = entry.select:match("^%-%-case%-shards=(.+)$")
-        local deals = false
-        for name in (cases or ""):gmatch("[^,]+") do
-            if reached[name] then
-                deals = true
-            end
-        end
-        if entry.kind == "gates" or deals then
-            legs[#legs + 1] = entry
-            for name in (cases or ""):gmatch("[^,]+") do
-                dealt[name] = true
-            end
-        end
-    end
-    local rest = {}
-    for _, name in ipairs(suites) do
-        if not dealt[name] then
-            rest[#rest + 1] = name
-        end
-    end
-    if #rest > 0 then
-        legs[#legs + 1] = {
-            name = platform.name .. " / changed suites",
-            id = platform.key .. "-changed-suites-1",
-            timeout = platform.timeout,
-            kind = "lane",
-            select = table.concat(rest, " "),
-            shard = 1,
-            shards = 1,
-            batch = 0,
-            jobs = 1,
-            target = platform.target,
-        }
-    end
-
-    return legs
-end
-
 local FIELDS = {"name", "id", "timeout", "kind", "select", "shard", "shards", "batch", "jobs", "target"}
 
 --- The matrix as JSON, hand-encoded for the reason the classifier's selection
@@ -326,20 +274,12 @@ if invokedDirectly then
         windows = selected.windows or os.getenv("SELECTED_WINDOWS_COMPILER") == "true",
     }
 
-    local suites = {}
-    for name in (os.getenv("SELECTED_SUITES") or ""):gmatch("[%w_]+") do
-        suites[#suites + 1] = name
-    end
-
     local output = os.getenv("GITHUB_OUTPUT")
     local handle = output and assert(io.open(output, "a"))
     for _, platform in ipairs(composer.platforms) do
-        local legs = {}
-        if selected[platform.key] and #suites > 0 then
-            legs = composer.changedSuites(platform, suites)
-        elseif selected[platform.key] then
-            legs = composer.compose(platform, os.getenv("MACOS_FULL") == "true", os.getenv("SELECTED_CORE") == "true")
-        end
+        local legs = selected[platform.key]
+            and composer.compose(platform, os.getenv("MACOS_FULL") == "true", os.getenv("SELECTED_CORE") == "true")
+            or {}
         local lines = (
             "%s-legs=%s\nbuild-%s=%s\n"
         ):format(platform.key, composer.encode(legs), platform.key, builds[platform.key] and "true" or "false")
