@@ -130,11 +130,13 @@ PRs: split
 
 - [ ] `filesystem-independent-followups` Advance glob and seed compatibility independently (**PARALLEL**)
   - [ ] `filesystem-glob-streaming` Stream glob results through the filesystem provider
+    - Depends on spec: `landing-stage-2`
     - Door: one-way: `os.glob` changes from returning an array and an error to a raising iterator, which breaks every caller.
     - `os.glob` returns the iterator described above through the native and browser providers, and its callers use it.
     - Tests cover traversal order, every pattern form, zero matches, opening and traversal failures, early abandonment and bounded retained storage on each platform.
   - [ ] `filesystem-stage-zero` Move the stage zero pin, then retire its helpers
     - [ ] `filesystem-stage-zero-pin` Pin stage zero to a release with the `os` filesystem functions (**MANUAL**)
+      - Depends on spec: `landing-stage-2`
       - `STAGE0_IMAGE_TAG` names a release whose `os` has the filesystem functions.
     - [ ] `filesystem-stage-zero-helpers` Retire filesystem helpers retained for stage zero
       - Compiler, tool and benchmark callers use `os.*`, the four retired native exports are deleted from Rust and the header, and the files binding has its typed export again.

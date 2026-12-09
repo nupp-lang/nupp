@@ -285,6 +285,7 @@ optional-capture policy closes in PAT00. Each gate is one task in
 ## Tasks
 
 - [ ] `patterns-syntax` PAT00 Freeze pattern syntax, results and compatibility
+  - Depends on spec: `landing-stage-2`
   - Door: one-way: plain-string `%{` changes meaning for every existing caller of `string.find`, `match`, `gmatch` and `gsub`, and the frozen pattern language is what user code is written in.
   - Every language and result decision has a fixture.
   - Unknown syntax is read the same way by the checker, the static compiler and the runtime parser.

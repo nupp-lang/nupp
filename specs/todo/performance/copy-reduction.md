@@ -32,6 +32,7 @@ progress against independent correctness controls.
 ## Tasks
 
 - [ ] `byte-path-baseline` Measure current native byte paths
+  - Depends on spec: `landing-stage-2`
   - Use independent processes and interleaved benchmarks for file, process, network, HTTP, compression and scalar I/O. Record wall time, copies, temporary bytes, no-progress behavior and retained memory.
   - `docs/evidence/byte-paths/README.md` records, for each path, wall time, copies, temporary bytes, no-progress behavior and retained memory, with the benchmark command.
 - [ ] `byte-path-providers` Improve independent byte paths (**PARALLEL**)

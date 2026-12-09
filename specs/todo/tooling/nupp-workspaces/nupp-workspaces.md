@@ -387,6 +387,7 @@ repo/
   - Each example under Design direction is either confirmed or rewritten to
     match the decision, including real codes in place of `NUPPxxxx`.
 - [ ] `workspaces-boundaries` Stop at nested manifests
+  - Depends on spec: `landing-stage-2`
   - The source walk and the project index skip any subdirectory that
     holds its own `nupp.lua`. Tests cover an outer project with no
     `include` and one whose include root contains a nested project.

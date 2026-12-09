@@ -40,6 +40,7 @@ candidate. The current native provider supplies the comparison.
 - [ ] `codec-delivery-options` Evaluate codec alternatives
   - [ ] `codec-portable-and-browser` Evaluate a portable provider and browser delivery
     - [ ] `codec-portable-provider` Evaluate a portable Nupp provider
+      - Depends on spec: `landing-stage-2`
       - A portable decoder is added to `PROVIDERS` in `tests/stdlib/bytes/compressiondifferentialtest.lua` and passes every check there with the existing format and ownership behavior. An encoder is added only when the throughput record shows a measured benefit.
       - `bench/compression/README.md` records a run of `bench/compression/throughput.nupp` that compares the portable provider with the native provider on the same workloads.
     - [ ] `codec-browser-delivery` Evaluate browser delivery
