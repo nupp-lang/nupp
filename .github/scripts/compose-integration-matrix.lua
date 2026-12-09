@@ -88,7 +88,12 @@ composer.platforms = {
             -- minutes by the runner's shutdown signal (19 November). A `core`
             -- leg here, as on macOS below, is all it takes once the core runs.
             {kind = "lane", title = "worker channels", select = "--group=awaits-core", shards = 2, jobs = 1},
-            lane("shared", GROUPED, 4, 32, 0, false, SHARED_CASES),
+            -- A pull request's run is its slowest Linux leg. The isolated lane
+            -- was 7,453 suite-seconds over four legs of two workers, about
+            -- sixteen minutes each, and the shared lane about twelve; at eight
+            -- and six legs neither is far past eight minutes, the longest of
+            -- the other legs. The longest isolated suite takes about seven.
+            lane("shared", GROUPED, 6, 32, 0, false, SHARED_CASES),
             caseLeg("shared cases", SHARED_CASES, 7),
             -- The delivery suite builds native bundles inside each worker.
             -- A runner shut down when four builds from that suite ran together.
@@ -96,7 +101,7 @@ composer.platforms = {
                 kind = "lane",
                 title = "isolated",
                 select = "--lane=isolated --exclude-group=" .. GROUPED .. " --exclude=bundletest",
-                shards = 4,
+                shards = 8,
                 jobs = 2
             },
             {kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 6, jobs = 2},
