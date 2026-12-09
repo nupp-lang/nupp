@@ -1,0 +1,12 @@
+module nupp.core.peenter
+
+-- A handler that enters handler-ABI code at an address (native.enter), built
+-- into the runtime's unit session beside the step function. peentertest.lua
+-- derives its handler as the evaluator derives the step function's and
+-- enters stitched code through it. The address is the first word of the
+-- integer window, where the test puts the code's entry.
+const native = require("nupp.runtime.vm.intrinsics")
+
+export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    return native.enter(native.loadPointer(ints, 0), pc, regs, ints, floats, ctx, frame)
+end

@@ -33,6 +33,7 @@ local edgeCounts = {
     raise = 0,
     park = 1,
     dispatch = 0,
+    enter = 0,
     nativeTail = 0,
     nativeFail = 0
 }
@@ -413,15 +414,17 @@ local function verifyGraph(g: any, invokeArity: any): nil
                 type(pos) == "number" and pos >= 0 and pos % 1 == 0 and pos <= #g.positions,
                 "invoke source position outside table"
             )
-        elseif kind == "dispatch" then
+        elseif kind == "dispatch" or kind == "enter" then
+            -- An entry carries the code's address before the six arguments.
+            local count = kind == "enter" and 7 or 6
             assert(
                 native
                 and (g.native.abi == "handler" or g.native.abi == "support")
                 and type(t.args) == "table"
-                and #t.args == 6,
+                and #t.args == count,
                 "invalid native dispatch"
             )
-            for i = 1, 6 do
+            for i = 1, count do
                 assert(usable(t.args[i]) and g.exactTypes[t.args[i]] == "voidptr", "native dispatch operand kind")
                 local descriptor = g.nativePhysical and g.nativePhysical.values[t.args[i]]
                 assert(

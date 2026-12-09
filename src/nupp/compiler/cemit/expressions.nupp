@@ -340,6 +340,7 @@ INTRINSIC.alignmentOf = function(w: any, n: any, a: any): any
     return E("_Alignof(" .. types.ctype(w.state, typeArgument(n)) .. ")")
 end
 INTRINSIC.dispatch = nary("NUPP_DISPATCH")
+INTRINSIC.enter = nary("NUPP_ENTER")
 INTRINSIC.fail = function(w: any, n: any, a: any): any
     return E("0")
 end

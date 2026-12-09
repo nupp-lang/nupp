@@ -73,12 +73,20 @@ end
 local state
 
 -- The step function, the runtime's service closure, the derived graphs and
--- their templates: one build's work, shared by every test here.
-local function built()
+-- their templates: one build's work, shared by every test here. A `handler`
+-- fixture ({moduleName, path, include}) joins the build with its `step` a
+-- handler root.
+local function built(handler)
     if state then
+        assert(state.handler == handler, "one build per suite")
         return state
     end
     local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
+    if handler then
+        fixtures[#fixtures + 1] = handler
+        roots[#roots + 1] = {handler.moduleName, "step"}
+        handlerRoots[handler.moduleName .. ".step"] = true
+    end
     local build = service.buildUnits(fixtures, roots, handlerRoots)
     local closure = service.closure(build.catalog)
     -- The step function's core form, from the tree the runtime's session
@@ -105,6 +113,7 @@ local function built()
     local heap = build.session.module("nupp.runtime.vm.heap").checkedExports.types.Header
     local context = constants["nupp.runtime.core.context"]
     state = {
+        handler = handler,
         build = build,
         constants = constants,
         templates = templates,
@@ -241,6 +250,9 @@ end
 -- Scratch layout of a bridge run.
 local CTX, TABLE, SCOPE, FRAME, HEADER, BODY, VARS = 0x1000, 0x2000, 0x3000, 0x4000, 0x5000, 0x5800, 0x6000
 local QUANTUM, CHARGES, FAILS, EXIT, CELLVALUE, TICKS = VARS, VARS + 8, VARS + 16, VARS + 24, VARS + 32, VARS + 40
+-- An entering run's integer window, the stack pointer it calls with, and how
+-- far below it the exit handler ran.
+local INTS, CALL_SP, DEPTH = VARS + 48, VARS + 56, VARS + 64
 -- `isb`, and `mrs` of the virtual counter and its frequency, register zero.
 local ISB, MRS_CNTVCT, MRS_CNTFRQ = 0xd5033fdf, 0xd53be040, 0xd53be000
 local SPILL, SCRATCH = 0x10000, 0x100000
@@ -272,7 +284,14 @@ end
 -- function, an exit handler every opcode dispatches to, the runtime
 -- operations the templates call, and the instructions. It reaches all of it
 -- relative to itself, so it runs wherever it is put.
-local function image(s, stitched, code)
+--
+-- With `enter`, the words of a handler that enters the code at the address in
+-- its integer window's first word (native.enter), the entry calls that
+-- handler with the stitched code's address there instead of calling the code,
+-- and the output's word after the counter's frequency is how far the exit
+-- handler's stack pointer is below the entry's call: zero when the handler
+-- entered the code without a native frame of its own.
+local function image(s, stitched, code, enter)
     local w = {}
 
     local function emit(word)
@@ -332,6 +351,14 @@ local function image(s, stitched, code)
     emit(arm.movz(64, 3, 0x20, 0))
     addOffset(w, 4, 19, CTX)
     addOffset(w, 5, 19, FRAME)
+    local enterAdr
+    if enter then
+        emit(arm.str(8, 12, 19, INTS))
+        addOffset(w, 2, 19, INTS)
+        emit(arm.add_imm(64, 9, 31, 0, 0))
+        emit(arm.str(8, 9, 19, CALL_SP))
+        enterAdr = emit(0)
+    end
     -- The counter before and after, isb ordering each read (`mrs xN,
     -- cntvct_el0`), and its frequency.
     emit(ISB)
@@ -358,6 +385,10 @@ local function image(s, stitched, code)
     emit(arm.str(8, 9, 16, #FIELDS * 8))
     emit(MRS_CNTFRQ | 9)
     emit(arm.str(8, 9, 16, (#FIELDS + 1) * 8))
+    if enter then
+        emit(arm.ldr(8, 9, 19, DEPTH))
+        emit(arm.str(8, 9, 16, (#FIELDS + 2) * 8))
+    end
     -- Where the charge parked the task: one past its instruction, or zero.
     emit(arm.ldr(8, 9, 19, QUANTUM))
     emit(arm.cbz(64, 9, 6 * 4))
@@ -415,6 +446,12 @@ local function image(s, stitched, code)
     emit(arm.ret(30))
     -- The exit handler: records one past the instruction it was given.
     local halt = #w * 4
+    if enter then
+        emit(arm.ldr(8, 10, 19, CALL_SP))
+        emit(arm.add_imm(64, 11, 31, 0, 0))
+        emit(arm.sub_reg(64, 10, 10, 11, 0))
+        emit(arm.str(8, 10, 19, DEPTH))
+    end
     local bytecodeAdr = emit(0)
     emit(arm.sub_reg(64, 9, 0, 9, 0))
     emit(arm.ubfm(64, 9, 9, 4, 63))
@@ -422,6 +459,12 @@ local function image(s, stitched, code)
     emit(arm.str(8, 9, 19, EXIT))
     emit(arm.movz(64, 0, 7, 0))
     emit(arm.ret(30))
+    if enter then
+        w[enterAdr] = arm.adr(12, #w * 4 - (enterAdr - 1) * 4)
+        for _, word in ipairs(enter) do
+            emit(word)
+        end
+    end
     while #w % 4 ~= 0 do
         emit(arm.brk(0))
     end
@@ -464,8 +507,9 @@ local function image(s, stitched, code)
 end
 
 -- That code as a bundle the bridge's loader runs.
-local function bundle(s, stitched, code)
-    return transport.encode("aarch64", 0, image(s, stitched, code), string.rep("\0", 8), SCRATCH, #FIELDS + 2)
+local function bundle(s, stitched, code, enter)
+    local outputs = #FIELDS + (enter and 3 or 2)
+    return transport.encode("aarch64", 0, image(s, stitched, code, enter), string.rep("\0", 8), SCRATCH, outputs)
 end
 
 local function words(values)
@@ -521,15 +565,16 @@ end
 -- Each program stitched whole and run on the bridge from its first
 -- instruction. A program with a `slice` runs again, from where the charge
 -- parked it with the window it left, on a fresh slice, until it does not
--- park: the answer is one row per run.
-local function runStitched(s, programs, dir)
+-- park: the answer is one row per run. With `enter`, each run enters the code
+-- through that handler (`image`).
+local function runStitched(s, programs, dir, enter)
     local tool = bridge()
     local results = {}
     for p, program in ipairs(programs) do
         local last = #program.code // 16 - 1
         local stitched = stitcher.stitch(s.handles, program.code, 0, last, s.dispatch)
         local path = dir .. "/p" .. p
-        write(path .. ".bundle", bundle(s, stitched, program.code))
+        write(path .. ".bundle", bundle(s, stitched, program.code, enter))
         local rows, entry, regs, run = {}, program.entry or 0, program.regs, program
         for _ = 1, SLICES do
             write(path .. ".in", words(inputOf(run, entry, regs)))

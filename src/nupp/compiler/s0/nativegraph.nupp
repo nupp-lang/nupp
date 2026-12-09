@@ -971,6 +971,17 @@ local function lower(
                 end
                 yield nil
             end
+            case "enter" -> do
+                -- A tail call of the code at the address with the six handler
+                -- arguments in x0-x5, as a dispatch makes of its target.
+                assert(handler and unbound and template == nil, "S0 graph: entry requires an unbound handler")
+                local arguments = {}
+                for index = 1, 6 do
+                    arguments[index] = term.args[index + 1] + 1
+                end
+                emit("return_call_indirect", nil, term.args[1] + 1, nil, arguments, "i64", 0, nil)
+                yield nil
+            end
             case "return" -> do
                 assert(not handler, "S0 graph: scalar return requires leaf ABI")
                 if g.native.result == "nil" then
