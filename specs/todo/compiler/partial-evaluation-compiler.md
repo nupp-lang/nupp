@@ -323,7 +323,7 @@ which need records, closures or suspension, follow all of `pe-tiers`.
     - [ ] `numeric-loop-specialization` Specialize statically known numeric loops
       - Eliminate unreachable arms using checked facts and preserve overflow, zero-step diagnoses and exact numeric behavior.
     - [ ] `derived-aot` Self-build the compiler through the evaluator
-      - [ ] `derived-aot-routes` Move every remaining function to the evaluator (**PARALLEL**)
+      - [ ] `derived-aot-routes` Move every remaining function to the evaluator
         - [ ] `derived-aot-closures` Find the core function of every anonymous closure
           - `evaluate.ownerGraph` finds the core function of every function owner whose module has a core form, including anonymous and module-level closures, and the route summary records no `no core function` refusal.
           - Those functions agree with `functiongraph` and interpretation, and `nupp fixpoint` is byte-identical.
