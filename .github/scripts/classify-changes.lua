@@ -511,6 +511,42 @@ function classifier.forPullRequest(selection, macos)
     return selection
 end
 
+-- The jobs that need each platform's compiler build, which a trunk push still
+-- runs when the queue covered it: the build saves the trunk's caches.
+classifier.buildsFor = {
+    linux = {"docs-site", "fast-checks", "linux-integration", "gpu-linux", "proofs", "fixpoint"},
+    windows = {"windows-integration", "gpu-windows"},
+}
+
+--- Narrow a trunk push to what the merge queue did not already answer, in place.
+---
+--- The queue lands the commit it tested, so a trunk push of a commit whose
+--- queue run passed repeats every check on the same tree. It keeps what saves
+--- a trunk cache: the fast checks save the format and check cache, and the
+--- fixpoint restores the queue's receipt for this commit and saves it for the
+--- trunk. `selection.builds` names the platforms whose compiler build saves
+--- the trunk's compiler, its pieces and the legs' caches.
+classifier.queueCoveredJobs = {["fast-checks"] = true, fixpoint = true}
+function classifier.forQueueCovered(selection)
+    selection.builds = {}
+    for _, platform in ipairs({"linux", "windows"}) do
+        for _, name in ipairs(classifier.buildsFor[platform]) do
+            if selection.jobs[name] then
+                selection.builds[#selection.builds + 1] = platform
+                break
+            end
+        end
+    end
+    for _, name in ipairs(classifier.jobs) do
+        if selection.jobs[name] and not classifier.queueCoveredJobs[name] then
+            selection.jobs[name] = nil
+            selection.reasons[name] = "the merge queue's run of this commit passed it"
+        end
+    end
+
+    return selection
+end
+
 --- The selection as one JSON object, hand-encoded because this runs before any
 --- rock tree exists. Only booleans and short identifier-shaped strings are
 --- emitted, so the escaping this omits cannot arise.
@@ -563,6 +599,9 @@ if invokedDirectly then
     if os.getenv("NUPP_CI_PR_PROFILE") == "true" then
         classifier.forPullRequest(selection, macos == "full")
     end
+    if os.getenv("NUPP_CI_QUEUE_COVERED") == "true" then
+        classifier.forQueueCovered(selection)
+    end
     io.stdout:write(classifier.encode(selection), "\n")
     for _, name in ipairs(classifier.jobs) do
         local chosen = selection.jobs[name] and "true" or "false"
@@ -575,6 +614,7 @@ if invokedDirectly then
             handle:write(("%s=%s\n"):format(name, selection.jobs[name] and "true" or "false"))
         end
         handle:write("proof-names=", table.concat(selection.proofs, " "), "\n")
+        handle:write("queue-builds=", table.concat(selection.builds or {}, " "), "\n")
         handle:write("selection=", classifier.encode(selection), "\n")
         handle:close()
     end

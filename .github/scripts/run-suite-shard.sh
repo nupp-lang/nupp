@@ -118,7 +118,12 @@ if [ -n "$case_selection" ]; then
     while IFS= read -r id; do
         arguments+=("--case=$id")
     done <<< "$mine"
-    "${runner[@]}" --fresh --scope=all ${workers[@]+"${workers[@]}"} "${case_suites[@]}" "${arguments[@]}"
+    # Only the suites this shard has cases of: the runner loads every suite it
+    # is named before it checks the case IDs, and loading the rest again cost a
+    # shell-cases leg minutes for suites it runs nothing of.
+    # shellcheck disable=SC2207 # suite names hold no spaces or globs.
+    suites=($(printf '%s\n' "$mine" | sed 's|/.*||' | LC_ALL=C sort -u))
+    "${runner[@]}" --fresh --scope=all ${workers[@]+"${workers[@]}"} "${suites[@]}" "${arguments[@]}"
     exit
 fi
 
