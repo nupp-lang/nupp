@@ -63,12 +63,12 @@ and feedback times.
 
 - [ ] `ci-five-times` Cut the runner time every event waits on, keeping its coverage
   - [ ] `ci-five-times-changes` Make the changes that cut runner time (**PARALLEL**)
-    - [ ] `ci-queue-covered-push` Let a queue-covered trunk push skip the checks the queue ran
+    - [x] `ci-queue-covered-push` Let a queue-covered trunk push skip the checks the queue ran
       - A `core-dev` push whose commit has a successful `merge_group` run of `compiler.yml` runs only `classify`, the compiler builds, the fast checks, the fixpoint receipt check and `required-ci`.
       - After a queue-covered push, every cache and trunk artifact a later run restores from the trunk is still saved, or the PR names the run that saves it instead.
       - Every other push, the nightly run and a dispatch select the same jobs as before.
       - `cichangeclassifiertest` covers the narrowed selection and the workflow's lookup of the queue run.
-    - [ ] `ci-case-shard-listing` Start a case-sharded leg without listing every case suite again
+    - [x] `ci-case-shard-listing` Start a case-sharded leg without listing every case suite again
       - A case-sharded leg (`--case-shards=`) runs its first case within 90 seconds of its suite step starting.
       - The shards of one selection still run every case it lists exactly once between them.
     - [ ] `ci-slow-cases` Speed up the slowest suite cases
@@ -76,16 +76,17 @@ and feedback times.
       - A test is removed only when another test still covers its behavior, and the PR names that test for each one removed.
     - [ ] `ci-shared-leg-reliability` Keep `Linux arm64 / shared 1/4` from failing
       - In 30 consecutive completed runs of the leg on `core-dev` pushes, merge groups and ready PRs, none fails, or each failure has a fix for its cause.
-    - [ ] `ci-test-changed-suites` Let `scripts/test-changed` run only the suites a suite-only change can reach
-      - When every changed path is a suite file under `tests/`, `scripts/test-changed` runs those suites and each suite file that requires or loads one of them, and nothing else.
-      - Any other changed path keeps today's selection.
-      - `cichangeclassifiertest` covers a suite-only change, a suite another suite requires, and a change that also touches a helper.
-      - The PR gives `scripts/test-changed` wall times on this repository's Mac for one suite-only change, before and after.
-    - [ ] `ci-queue-suite-slices` Run only the reached suites in CI when a change touches only suite files
-      - When every path a pull request, merge group or trunk push changes is a suite file under `tests/`, each selected platform runs one leg of the suites `scripts/test-selection.lua` reaches, and no other lane.
-      - The nightly run and a dispatch run every lane, and any other changed path keeps the full lanes.
-      - `cichangeclassifiertest` covers the one-leg matrix and the workflow's hand-off of the suites.
-      - The PR gives the runner-minutes and wall time of a suite-only change's run against those of a full run.
+    - [ ] `ci-suite-selection` Select suites by what a change reaches, locally then in CI
+      - [ ] `ci-test-changed-suites` Let `scripts/test-changed` run only the suites a suite-only change can reach
+        - When every changed path is a suite file under `tests/`, `scripts/test-changed` runs those suites and each suite file that requires or loads one of them, and nothing else.
+        - Any other changed path keeps today's selection.
+        - `cichangeclassifiertest` covers a suite-only change, a suite another suite requires, and a change that also touches a helper.
+        - The PR gives `scripts/test-changed` wall times on this repository's Mac for one suite-only change, before and after.
+      - [ ] `ci-queue-suite-slices` Run only the reached suites in CI when a change touches only suite files
+        - When every path a pull request, merge group or trunk push changes is a suite file under `tests/`, each selected platform runs one leg of the suites `scripts/test-selection.lua` reaches, and no other lane.
+        - The nightly run and a dispatch run every lane, and any other changed path keeps the full lanes.
+        - `cichangeclassifiertest` covers the one-leg matrix and the workflow's hand-off of the suites.
+        - The PR gives the runner-minutes and wall time of a suite-only change's run against those of a full run.
   - [ ] `ci-five-times-measure` Measure each event's wall time before and after
     - `docs/evidence/ci-five-times/README.md` gives the mean and median `compiler.yml` wall time, run creation to last update, for `core-dev` pushes, `merge_group` runs and ready-PR runs, measured the same way on the runs before the changes and on at least 10 runs per event after them.
 - [ ] `ci-independent-followups` Advance independent CI reliability work (**PARALLEL**)
