@@ -884,10 +884,16 @@ function M.aSuiteOnlyChangeRunsItsSuitesInOneLegPerPlatform()
     local composer = dofile(".github/scripts/compose-integration-matrix.lua")
     for _, platform in ipairs(composer.platforms) do
         local legs = composer.changedSuites(platform, {"cichangeclassifiertest", "filestest"})
-        test.eq(#legs, 1)
-        test.eq(legs[1].kind, "lane")
-        test.eq(legs[1].select, "cichangeclassifiertest filestest")
-        test.eq(legs[1].name, platform.name .. " / changed suites")
+        local suites, gates = legs[#legs], 0
+        test.eq(suites.kind, "lane")
+        test.eq(suites.select, "cichangeclassifiertest filestest")
+        test.eq(suites.name, platform.name .. " / changed suites")
+        test.eq(suites.jobs, 1, "one worker, the lowest any lane sets")
+        for index = 1, #legs - 1 do
+            test.eq(legs[index].kind, "gates", "only the native gates run beside the suites")
+            gates = gates + 1
+        end
+        test.eq(gates, 1, platform.key .. " keeps its native gates for the external corpus")
     end
     local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
     local workflow = file:read("*a"):gsub("\r\n", "\n")

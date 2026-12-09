@@ -237,11 +237,19 @@ function composer.compose(platform, full, core)
     return entries
 end
 
---- The one leg of a platform when a change touches only suite files: those
---- suites and the suites that require them (`scripts/test-selection.lua`),
---- which is everything the change can reach.
+--- A platform's legs when a change touches only suite files: its native
+--- gates, which alone run the external corpus and measurement groups the
+--- lanes exclude, and one leg of the reached suites
+--- (`scripts/test-selection.lua`). That leg runs one worker, the lowest limit
+--- any lane sets for a heavy suite, since any of them may be among these.
 function composer.changedSuites(platform, suites)
-    return {{
+    local legs = {}
+    for _, entry in ipairs(composer.compose(platform, false, false)) do
+        if entry.kind == "gates" then
+            legs[#legs + 1] = entry
+        end
+    end
+    legs[#legs + 1] = {
         name = platform.name .. " / changed suites",
         id = platform.key .. "-changed-suites-1",
         timeout = platform.timeout,
@@ -250,9 +258,11 @@ function composer.changedSuites(platform, suites)
         shard = 1,
         shards = 1,
         batch = 0,
-        jobs = 0,
+        jobs = 1,
         target = platform.target,
-    }}
+    }
+
+    return legs
 end
 
 local FIELDS = {"name", "id", "timeout", "kind", "select", "shard", "shards", "batch", "jobs", "target"}
