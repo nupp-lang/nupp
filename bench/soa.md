@@ -17,3 +17,4 @@ Use `--variant` to select one representation, `--profile` to collect collapsed
 stacks for its measured callback, and `--json` for raw samples and compiler
 accounts. The compiler-lowered loop remains the representation decision this
 benchmark is intended to guard.
+
