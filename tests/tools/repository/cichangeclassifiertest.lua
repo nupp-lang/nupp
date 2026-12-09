@@ -878,6 +878,26 @@ function M.gatingTheRunnerSuiteDoesNotGateTheRestOfTheBenchSurface()
     )
 end
 
+-- A suite-only change runs its reached suites in one leg per platform, and
+-- the workflow hands the classify job's suites to the matrix.
+function M.aSuiteOnlyChangeRunsItsSuitesInOneLegPerPlatform()
+    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    for _, platform in ipairs(composer.platforms) do
+        local legs = composer.changedSuites(platform, {"cichangeclassifiertest", "filestest"})
+        test.eq(#legs, 1)
+        test.eq(legs[1].kind, "lane")
+        test.eq(legs[1].select, "cichangeclassifiertest filestest")
+        test.eq(legs[1].name, platform.name .. " / changed suites")
+    end
+    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
+    local workflow = file:read("*a"):gsub("\r\n", "\n")
+    file:close()
+    test(workflow:find("SELECTED_SUITES: ${{ steps.changed-suites.outputs.suites }}", 1, true),
+        "the matrix hears which suites a suite-only change reaches")
+    test(workflow:find("github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'", 1, true),
+        "the nightly run and a dispatch keep every lane")
+end
+
 function M.localBatchSelectionUsesTheCiSurfaceUnion()
     local localPolicy = dofile("scripts/test-selection.lua")
     test(localPolicy.select({"src/nupp/compiler/check/callexpr.nupp"}).all)

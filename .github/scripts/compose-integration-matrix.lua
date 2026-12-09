@@ -233,6 +233,24 @@ function composer.compose(platform, full, core)
     return entries
 end
 
+--- The one leg of a platform when a change touches only suite files: those
+--- suites and the suites that require them (`scripts/test-selection.lua`),
+--- which is everything the change can reach.
+function composer.changedSuites(platform, suites)
+    return {{
+        name = platform.name .. " / changed suites",
+        id = platform.key .. "-changed-suites-1",
+        timeout = platform.timeout,
+        kind = "lane",
+        select = table.concat(suites, " "),
+        shard = 1,
+        shards = 1,
+        batch = 0,
+        jobs = 0,
+        target = platform.target,
+    }}
+end
+
 local FIELDS = {"name", "id", "timeout", "kind", "select", "shard", "shards", "batch", "jobs", "target"}
 
 --- The matrix as JSON, hand-encoded for the reason the classifier's selection
@@ -270,12 +288,20 @@ if invokedDirectly then
         windows = selected.windows or os.getenv("SELECTED_WINDOWS_COMPILER") == "true",
     }
 
+    local suites = {}
+    for name in (os.getenv("SELECTED_SUITES") or ""):gmatch("[%w_]+") do
+        suites[#suites + 1] = name
+    end
+
     local output = os.getenv("GITHUB_OUTPUT")
     local handle = output and assert(io.open(output, "a"))
     for _, platform in ipairs(composer.platforms) do
-        local legs = selected[platform.key]
-            and composer.compose(platform, os.getenv("MACOS_FULL") == "true", os.getenv("SELECTED_CORE") == "true")
-            or {}
+        local legs = {}
+        if selected[platform.key] and #suites > 0 then
+            legs = composer.changedSuites(platform, suites)
+        elseif selected[platform.key] then
+            legs = composer.compose(platform, os.getenv("MACOS_FULL") == "true", os.getenv("SELECTED_CORE") == "true")
+        end
         local lines = (
             "%s-legs=%s\nbuild-%s=%s\n"
         ):format(platform.key, composer.encode(legs), platform.key, builds[platform.key] and "true" or "false")
