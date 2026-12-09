@@ -597,14 +597,23 @@ jobs:
         name: Collect the merge queue's new leg cache entries
         id: queue-leg-caches
         if: needs.classify.outputs.queue-run != ''
-        uses: actions/download-artifact@v4
         continue-on-error: true
-        with:
-          pattern: leg-caches-${{ runner.os == 'Windows' && 'windows' || 'linux' }}-*
-          run-id: ${{ needs.classify.outputs.queue-run }}
-          github-token: ${{ github.token }}
-          path: .nupp-cache/leg-caches
-          merge-multiple: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_RUN: ${{ needs.classify.outputs.queue-run }}
+          PLATFORM: ${{ runner.os == 'Windows' && 'windows' || 'linux' }}
+        # `gh run download` pages through the run's artifacts; download-artifact
+        # reads another run's first hundred only, and a merge group has 200.
+        run: |
+          set -euo pipefail
+          staged="$RUNNER_TEMP/queue-leg-caches"
+          gh run download "$QUEUE_RUN" --repo "$GITHUB_REPOSITORY" --pattern "leg-caches-$PLATFORM-*" --dir "$staged"
+          mkdir -p .nupp-cache/leg-caches
+          for artifact in "$staged"/*/; do
+            cp -R "$artifact." .nupp-cache/leg-caches/
+          done
+          echo "collected $(ls "$staged" | wc -l) leg cache artifacts"
 
       - &save-trunk-leg-caches
         name: Save the trunk's leg caches
@@ -1701,13 +1710,12 @@ jobs:
       # measured them, and its timings are what the trunk's history takes in.
       - name: Collect the merge queue's suite timing snapshots
         if: ${{ !cancelled() && needs.classify.outputs.queue-run != '' }}
-        uses: actions/download-artifact@v4
         continue-on-error: true
-        with:
-          pattern: suite-*
-          path: build/timing-artifacts
-          run-id: ${{ needs.classify.outputs.queue-run }}
-          github-token: ${{ github.token }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_RUN: ${{ needs.classify.outputs.queue-run }}
+        # Paged, as the leg caches are: a merge group has more than a hundred.
+        run: gh run download "$QUEUE_RUN" --repo "$GITHUB_REPOSITORY" --pattern 'suite-*' --dir build/timing-artifacts
 
       - name: Merge the platform timing histories
         continue-on-error: true
