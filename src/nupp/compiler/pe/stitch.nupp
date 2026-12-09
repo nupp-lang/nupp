@@ -17,10 +17,11 @@ do, so an exit has no register to write back: the window is already the
 interpreter's. Calls stay relocations until `place` puts the code at an
 address. Stitching is linear in the instructions stitched.
 
-D11 makes run-time stitching typed runtime code. Until the bridge publishes
-code (D12), this runs in the compiler process and its output runs through
-the bridge's bundle loader; it is written as flat word arrays so it ports
-without a change of algorithm.
+D11 makes run-time stitching typed runtime code. The bridge publishes code
+(D12, nupp.runtime.core.compiledcode), but until the runtime tiers up by
+itself this runs in the compiler process, and a running program installs
+its output; it is written as flat word arrays so it ports without a change
+of algorithm.
 ]]
 module nupp.compiler.pe.stitch
 
@@ -60,13 +61,26 @@ end
 --- arena frame the code needs. Every stitched instruction is an entry: a task
 --- the charge parked there resumes there (contracts 5.3), its code entered
 --- with the handler ABI's arguments a dispatch to that instruction passes.
+--- When `phases` is given, the processor seconds each pass took are added to
+--- it by name: `inspect` (reading the published templates), `layout`, `copy`
+--- (copying and filling the holes) and `exits` (the exits and branches).
 export function stitch(
     handles: {[integer]: any},
     code: string,
     first: integer,
     last: integer,
-    dispatchOffset: integer
+    dispatchOffset: integer,
+    phases: {[string]: number}?
 ): any
+    local recorded: {[string]: number} = phases or {}
+    local started: number = os.clock()
+
+    local function lap(pass: string): nil
+        local now: number = os.clock()
+        recorded[pass] = (recorded[pass] or 0) + now - started
+        started = now
+    end
+
     assert(
         first >= 0 and last >= first and (last + 1) * INSTRUCTION_BYTES <= #code,
         "stitch: instructions outside the code"
@@ -75,6 +89,7 @@ export function stitch(
     for op, handle in pairs(handles) do
         templates[op] = assert(loader.inspectCode(handle), "stitch: a template the loader did not publish")
     end
+    lap("inspect")
     local starts: {[integer]: integer} = {}
     local size: integer = 0
     for i = first, last do
@@ -84,6 +99,7 @@ export function stitch(
             size = size + (#t.words as integer)
         end
     end
+    lap("layout")
     local words: {integer} = {}
     local exitOrder: {integer} = {}
     local exitAt: {[integer]: integer} = {}
@@ -141,6 +157,7 @@ export function stitch(
     if starts[first] == nil then
         exit(first)
     end
+    lap("copy")
     -- One exit per pc the code leaves at: that pc, then the table dispatch.
     local exits: {any} = {}
     for _, index in ipairs(exitOrder) do
@@ -157,6 +174,7 @@ export function stitch(
         local at = p.word as integer
         words[at] = arm.b((dest + 1 - at) * 4)
     end
+    lap("exits")
 
     return {
         words = words,

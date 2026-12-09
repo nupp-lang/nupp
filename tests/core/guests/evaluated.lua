@@ -1,7 +1,7 @@
 -- Compiles a guest case's checked program with its entry module's functions
--- built by the partial evaluator (cases peRecords and peClosures) and every
--- other owner by the tagged profile, and answers the compiled program. Every
--- function owner of the entry module must be the evaluator's.
+-- built by the partial evaluator (case peRecords and the other pe cases) and
+-- every other owner by the tagged profile, and answers the compiled program.
+-- Every function owner of the entry module must be the evaluator's.
 local coreform = require("nupp.compiler.pe.coreform")
 local evaluate = require("nupp.compiler.pe.evaluate")
 local programgraph = require("nupp.compiler.vm.programgraph")

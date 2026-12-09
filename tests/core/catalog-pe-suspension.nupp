@@ -1,0 +1,81 @@
+module nupp.core.catalogpesuspension
+
+-- Coroutines built by the partial evaluator (pesuspensiontest): every
+-- function here is evaluated into its guest graph, and this module's
+-- initializer checks what they did. Each park leaves its logical frames as
+-- an uninlined run would, so a resume continues where it parked. Case
+-- peSuspensionLowered builds the same program through functiongraph alone,
+-- and both answer the same result.
+
+-- A generator: each resume runs the body to its next yield.
+local function squares(n: integer): function(): any
+    return coroutine.wrap(function(): nil
+        local i: integer = 1
+        while i <= n do
+            coroutine.yield(i * i)
+            i = i + 1
+        end
+    end)
+end
+
+local function drained(n: integer): integer
+    local next = squares(n)
+    local total: integer = 0
+    local left: integer = n
+    while left > 0 do
+        total = total + (next() as integer)
+        left = left - 1
+    end
+
+    return total
+end
+
+-- A yield inside a function the coroutine's body calls parks both frames;
+-- the value resumed with is what the yield answers.
+local function relay(x: integer): integer
+    local back = coroutine.yield(x + 1) as integer
+    return back * 2
+end
+
+local function pingpong(): integer
+    local co = coroutine.create(function(start: integer): integer
+        local a = relay(start)
+        local b = relay(a)
+        return a + b
+    end)
+    local _, first = coroutine.resume(co, 1)
+    local _, second = coroutine.resume(co, first * 10)
+    local ok, last = coroutine.resume(co, second * 10)
+    local status = coroutine.status(co)
+
+    return (ok and status == "dead") and last or -1
+end
+
+-- An error inside a coroutine ends it, and its resume answers false.
+local function failing(): string
+    local co = coroutine.create(function(): nil
+        coroutine.yield(1)
+        error("stopped", 0)
+    end)
+    local _, first = coroutine.resume(co)
+    local ok, problem = coroutine.resume(co)
+
+    return tostring(first) .. ":" .. tostring(ok) .. ":" .. tostring(problem) .. ":" .. coroutine.status(co)
+end
+
+-- Inside a coroutine `isyieldable` is true and `running` is not the main one.
+local function inside(): boolean
+    local co = coroutine.wrap(function(): boolean
+        local _, main = coroutine.running()
+        return coroutine.isyieldable() and not main
+    end)
+
+    return co() and not coroutine.isyieldable()
+end
+
+assert(drained(4) == 30, tostring(drained(4)))
+assert(pingpong() == 860, tostring(pingpong()))
+assert(failing() == "1:false:stopped:dead", failing())
+assert(inside())
+
+export const result = drained(3) + pingpong() + (failing() == "1:false:stopped:dead" and 1000 or 0)

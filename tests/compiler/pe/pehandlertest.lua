@@ -3,16 +3,13 @@
 -- function evaluated with the opcode known and the six handler arguments
 -- unknown, calling the runtime's own guest-value operations under the
 -- runtime's service closure. It verifies; for the handlers that call nothing
--- it is the graph the native build makes of the shipped handler
--- (nupp.runtime.core.guesthandlers) up to value numbering; and its generated C
--- leaves the frame window, the context, the calls it makes, its result and its
--- dispatch as the shipped handler's C does, on the same frames.
+-- it is the graph the native build made of the shipped handler it replaced
+-- (shippedhandlers.lua) up to value numbering; and its generated C leaves the
+-- frame window, the context, the calls it makes, its result and its dispatch
+-- as the shipped handler's C did, on the same frames.
 local test = require("assert")
 local paths = require("helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
-local nativegraph = require("nupp.compiler.vm.nativegraph")
-local cleanup = require("nupp.compiler.vm.nativecleanup")
-local lower = require("nupp.compiler.vm.lower")
 local service = require("nupp.compiler.vm.nativeservice")
 local guestbuild = require("nupp.core.guestbuild")
 local corebytecode = require("nupp.compiler.vm.corebytecode")
@@ -26,7 +23,39 @@ local SOURCE = paths.root .. "/src/"
 local DERIVED = {"Move", "Nil", "Not", "JmpIf", "JmpIfNot", "GetCell"}
 -- The handlers that call no runtime function, whose graphs match exactly.
 local STRAIGHT = {"Move", "Nil", "Not"}
-local HANDLERS = "nupp.runtime.core.guesthandlers"
+-- The shipped handlers of DERIVED, as the native build lowered them before
+-- the derived ones replaced them.
+local SHIPPED = dofile(paths.tests .. "/compiler/pe/shippedhandlers.lua")
+
+-- A value's text with tables by sorted key, functions and cycles left out:
+-- how shippedhandlers.lua records a call's service declaration.
+local function serialize(value, seen)
+    local kind = type(value)
+    if kind == "string" then
+        return string.format("%q", value)
+    elseif kind ~= "table" then
+        return kind == "function" and "fn" or tostring(value)
+    end
+    seen = seen or {}
+    if seen[value] then
+        return "cycle"
+    end
+    seen[value] = true
+    local keys = {}
+    for key in pairs(value) do
+        keys[#keys + 1] = key
+    end
+    table.sort(keys, function(a, b)
+        return tostring(a) < tostring(b)
+    end)
+    local parts = {}
+    for _, key in ipairs(keys) do
+        parts[#parts + 1] = tostring(key) .. "=" .. serialize(value[key], seen)
+    end
+    seen[value] = nil
+
+    return "{" .. table.concat(parts, ",") .. "}"
+end
 
 local function source(path)
     local file = assert(io.open(path, "rb"))
@@ -41,8 +70,8 @@ end
 
 local runtimeCache
 
--- The runtime's service closure as the native core build makes it: every
--- handler, the step function among them, a root with the handler ABI.
+-- The runtime's service closure as the native core build makes it: the step
+-- function a root with the handler ABI.
 local function runtime()
     if runtimeCache == nil then
         local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
@@ -81,33 +110,6 @@ local function derive(name)
     local s = step()
     local byte = type(name) == "number" and name or opcode(name)
     return handlers.derive(s.m, byte, runtime()).graph
-end
-
-local shippedCache
-
--- The shipped handlers as the native core build lowers them: the runtime's
--- service closure, every handler with the handler ABI, each one's graph issued
--- through the native frame and service contracts.
-local function shipped(name)
-    if shippedCache == nil then
-        local build = runtime()
-        shippedCache = {build = build, owners = {}, graphs = {}}
-        for _, owner in ipairs(service.owners(build.catalog)) do
-            if owner.scope.name == HANDLERS then
-                shippedCache.owners[owner.name] = owner
-            end
-        end
-    end
-    if shippedCache.graphs[name] == nil then
-        local owner = assert(shippedCache.owners[name], "no shipped handler " .. name)
-        owner.nativeABI = "handler"
-        local options = service.options(shippedCache.build.catalog, owner)
-        local profile = service.needsCleanup(service.signature(owner, options)) and cleanup.profile(nativegraph)
-            or nativegraph
-        shippedCache.graphs[name] = lower.functionGraph(owner, options, profile)
-    end
-
-    return shippedCache.graphs[name]
 end
 
 -- A graph's text up to the numbering of its values and blocks: blocks in the
@@ -237,9 +239,7 @@ end
 
 -- Move is the shipped handler's graph exactly, block parameters included.
 function M.derivedMoveIsTheShippedMove()
-    local derived, original = derive("Move"), shipped("Move")
-    graph.verify(original)
-    test.eq(canonical(derived, true), canonical(original, true))
+    test.eq(canonical(derive("Move"), true), SHIPPED.Move.exact)
 end
 
 -- Every derived handler that calls nothing makes the shipped handler's operations in
@@ -248,13 +248,11 @@ end
 -- threads every live binding (Not's branch).
 function M.straightHandlersAreTheShippedHandlersGraphs()
     for _, name in ipairs(STRAIGHT) do
-        local derived, original = derive(name), shipped(name)
+        local derived = derive(name)
         graph.verify(derived)
-        graph.verify(original)
         local mine, mineCarried = canonical(derived, false)
-        local theirs, theirsCarried = canonical(original, false)
-        test.eq(mine, theirs, name)
-        test(mineCarried <= theirsCarried, name .. " carries more block parameters")
+        test.eq(mine, SHIPPED[name].shape, name)
+        test(mineCarried <= SHIPPED[name].carried, name .. " carries more block parameters")
     end
 end
 
@@ -278,16 +276,9 @@ local function callees(g)
     return table.concat(found, " ")
 end
 
--- An opcode the step function has no arm for records the invalid
--- instruction and fails, as the Invalid handler does.
--- The dispatched handlers, by name: every exported handler of guesthandlers.
+-- The dispatched handlers, by name: every handler a runtime dispatches.
 local function dispatched()
-    local names = {}
-    for _, owner in ipairs(service.owners(runtime().catalog)) do
-        if owner.scope.name == HANDLERS and owner.nativeABI == "handler" then
-            names[#names + 1] = owner.name
-        end
-    end
+    local names = guestbuild.dispatchedHandlers()
     table.sort(names)
 
     return names
@@ -343,27 +334,47 @@ function M.everyDispatchedHandlerDerives()
     test(#failed == 0, table.concat(failed, "\n"))
 end
 
--- A derived handler verifies and calls the runtime operations the shipped one
--- calls, with the service declarations the shipped one's calls carry.
-function M.derivedHandlersCallTheRuntimesOperations()
-    for _, name in ipairs(DERIVED) do
-        local derived, original = derive(name), shipped(name)
-        graph.verify(derived)
-        test.eq(derived.native.abi, "handler", name)
-        test.eq(callees(derived), callees(original), name)
-        local signatures = {}
-        for _, block in ipairs(original.blocks) do
-            for at, op in ipairs(block.op) do
-                if op == "NativeLeafCall" then
-                    signatures[block.args[at][1].name] = block.args[at][1].service
-                end
+-- Each runtime takes a dispatched handler by name: the step function derived
+-- for that name's opcode, a core-only opcode's own id, and Invalid for a byte
+-- no arm takes. A name with no arm is refused.
+function M.everyDispatchedHandlerIsDerivedByName()
+    for _, name in ipairs(dispatched()) do
+        local byte = name == "Invalid" and unnamed() or opcode(name)
+        local g = handlers.dispatched(runtime(), name)
+        test.eq(canonical(g, true), canonical(derive(byte), true), name)
+        -- The native backends select a failure exit only as the service
+        -- issued it, with no evaluator metadata on it.
+        for _, block in ipairs(g.blocks) do
+            if block.term.kind == "nativeFail" then
+                local ok, problem = pcall(service.isFailure, g, block.term)
+                test(ok, name .. ": " .. tostring(problem))
             end
         end
+    end
+    local ok, problem = pcall(handlers.dispatched, runtime(), "NoSuchHandler")
+    test(not ok and tostring(problem):find("no arm for NoSuchHandler", 1, true), tostring(problem))
+end
+
+-- A derived handler verifies and calls the runtime operations the shipped one
+-- called, with the service declarations the shipped one's calls carried.
+function M.derivedHandlersCallTheRuntimesOperations()
+    for _, name in ipairs(DERIVED) do
+        local derived = derive(name)
+        graph.verify(derived)
+        test.eq(derived.native.abi, "handler", name)
+        local names, signatures = {}, {}
+        for _, call in ipairs(SHIPPED[name].calls) do
+            names[#names + 1] = call[1]
+            signatures[call[1]] = call[2]
+        end
+        test.eq(callees(derived), table.concat(names, " "), name)
         for _, block in ipairs(derived.blocks) do
             for at, op in ipairs(block.op) do
                 if op == "NativeLeafCall" then
                     local declaration = block.args[at][1]
-                    test(declaration.service ~= nil and declaration.service == signatures[declaration.name], name)
+                    local qualified = declaration.moduleName .. "." .. declaration.name
+                    test(declaration.service ~= nil, name)
+                    test.eq(serialize(declaration.service), signatures[qualified], name .. " " .. qualified)
                 end
             end
         end
@@ -555,7 +566,7 @@ function M.derivedHandlersRunThroughGeneratedCAsTheShippedOnesDo()
     local parts, derived, shippedNames, codes, declarations = {'#include "nuppcore.h"'}, {}, {}, {}, {}
     for _, name in ipairs(DERIVED) do
         parts[#parts + 1] = handlergraph.emit(derive(name), "derived_" .. name)
-        parts[#parts + 1] = handlergraph.emit(shipped(name), "shipped_" .. name)
+        parts[#parts + 1] = SHIPPED[name].c
         derived[#derived + 1] = "derived_" .. name
         shippedNames[#shippedNames + 1] = "shipped_" .. name
         codes[#codes + 1] = tostring(opcode(name))

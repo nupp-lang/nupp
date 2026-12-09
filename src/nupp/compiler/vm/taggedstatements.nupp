@@ -594,6 +594,16 @@ local function stepSign(ctx: any, stat: any, version: integer, unsigned: boolean
         -- An unsigned step is never negative; a zero one raises as it runs.
         return tonumber(constant.text) ~= 0 and 1 or nil
     end
+    -- A step the partial evaluator knows though no literal spells it: its
+    -- sign settles the direction, so the other direction's arms and the zero
+    -- test are never built. A zero or NaN one still raises as it runs.
+    local known = ctx.knownStep and ctx.knownStep(stat.step)
+    if (constant == nil or constant.kind ~= "int64" and constant.kind ~= "num") and type(known) == "number" then
+        if known ~= known or known == 0 then
+            return nil
+        end
+        return (unsigned or known > 0) and 1 or -1
+    end
     if constant == nil or constant.kind ~= "int64" and constant.kind ~= "num" then
         need(version >= 8, "numeric for step must be a numeric literal")
         need(unsigned or numericType(stat.step.inferredType), "numeric for step must be a number")
@@ -607,6 +617,15 @@ local function stepSign(ctx: any, stat: any, version: integer, unsigned: boolean
     need(value == value and value ~= 0, "'for' step is zero")
 
     return value > 0 and 1 or -1
+end
+
+-- Raises a numeric loop's zero-step error where `node` runs, ending the block.
+export function zeroStep(c: any, node: any): nil
+    local message = c.emit(node, "K", {pool(c, "str", "'for' step is zero")}, "tagged")
+    taggedvalues.landed(c, node, c.emit(node, "LibCall", {corelibrary.id("ERROR"), message}, "tagged"))
+    local none = c.emit(node, "Nil", {}, "tagged")
+    c.block.term = {kind = "return", value = none, edges = {}, pos = c.position(node)}
+    c.block = nil
 end
 
 -- Lua's integer mode depends on the initial value and the step, never the
@@ -786,13 +805,7 @@ export function numericFor(ctx: any, stat: any, version: integer): any
         end
         local zero = ctx.emit(stat, "K", {pool(ctx, "int64", "0")}, "tagged")
         local invalid = ctx.emit(stat, "Eq", {values[3], zero}, "tagged")
-        ctx.when(stat, invalid, function(c: any, node: any): nil
-            local message = c.emit(node, "K", {pool(c, "str", "'for' step is zero")}, "tagged")
-            taggedvalues.landed(c, node, c.emit(node, "LibCall", {corelibrary.id("ERROR"), message}, "tagged"))
-            local none = c.emit(node, "Nil", {}, "tagged")
-            c.block.term = {kind = "return", value = none, edges = {}, pos = c.position(node)}
-            c.block = nil
-        end)
+        ctx.when(stat, invalid, zeroStep)
         for index, handle in ipairs(held) do
             values[index] = ctx.readHeld(handle)
             ctx.release(handle)
