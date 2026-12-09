@@ -174,6 +174,35 @@ function M.branchRunsLeaveTheFullMatrixToTheQueue()
     end
 end
 
+-- A trunk push of a commit the merge queue passed keeps the fast checks and
+-- the builds that save the trunk's caches, and nothing the queue already ran.
+function M.aQueueCoveredPushKeepsOnlyWhatSavesTheTrunksCaches()
+    local paths = {"src/nupp/compiler/check/callexpr.nupp", "native/corebridge/tcp.c", "docs/index.md"}
+    local full = classifier().classify(paths)
+    local covered = classifier().forQueueCovered(classifier().classify(paths))
+    test(covered.jobs["fast-checks"], "the fast checks save the trunk's check cache")
+    test(covered.jobs.fixpoint, "the fixpoint saves the queue's receipt for the trunk")
+    for _, name in ipairs(classifier().jobs) do
+        if not classifier().queueCoveredJobs[name] then
+            test(not covered.jobs[name], name .. " was answered by the queue")
+            if full.jobs[name] then
+                test.eq(covered.reasons[name], "the merge queue's run of this commit passed it")
+            end
+        end
+    end
+    test.eq(table.concat(covered.builds, " "), "linux windows")
+    local docs = classifier().forQueueCovered(classifier().classify({"docs/index.md"}))
+    test.eq(table.concat(docs.builds, " "), "linux")
+
+    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
+    local workflow = file:read("*a"):gsub("\r\n", "\n")
+    file:close()
+    test(workflow:find("NUPP_CI_QUEUE_COVERED: ${{ steps.queue-run.outputs.url != '' }}", 1, true),
+        "the classifier hears when the queue covered the push")
+    test(workflow:find("-f event=merge_group -f head_sha=\"$HEAD_SHA\" -f status=success", 1, true),
+        "only a successful queue run of the same commit covers it")
+end
+
 function M.linuxOnlyDropsEveryNonLinuxJob()
     local selection = classifier().linuxOnly(classifier().classify({"src/nupp/compiler/check/callexpr.nupp"}))
     for _, name in ipairs({"macos-integration", "windows-integration", "gpu-windows"}) do

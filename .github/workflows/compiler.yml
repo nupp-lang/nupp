@@ -133,6 +133,7 @@ jobs:
       actions: read
     outputs:
       trunk-run: ${{ steps.changed.outputs.trunk-run }}
+      queue-run: ${{ steps.queue-run.outputs.id }}
       trunk-commits: ${{ steps.trunk-commits.outputs.commits }}
       pr-profile: ${{ env.NUPP_CI_PR_PROFILE }}
       timing-snapshot: ${{ steps.publish-timings.outcome == 'success' && github.run_attempt || '' }}
@@ -309,6 +310,32 @@ jobs:
           echo "--- changed paths ---"
           cat changed-paths.txt
 
+      # The merge queue lands the commit it tested, so a trunk push of a commit
+      # whose queue run passed would run the same checks on the same tree a
+      # second time: about half an hour on every runner the queue had just
+      # freed, once per landing. Its result stands for the push instead, which
+      # keeps the jobs that save the trunk's caches
+      # (`classifier.forQueueCovered`). The nightly run still runs everything.
+      - name: Find the merge queue's run of this commit
+        id: queue-run
+        if: >-
+          steps.changed.outputs.trunk-run == '' && github.event_name == 'push'
+          && (github.ref_name == 'main' || github.ref_name == 'core-dev'
+            || github.ref_name == github.event.repository.default_branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          found=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs" \
+            -f event=merge_group -f head_sha="$HEAD_SHA" -f status=success -F per_page=5 \
+            --jq '[.workflow_runs[] | select(.head_sha == env.HEAD_SHA and .conclusion == "success")] | (.[0] // empty) | "\(.id) \(.html_url)"') || found=''
+          if [ -n "$found" ]; then
+            url=${found#* }
+            echo "id=${found%% *}" >> "$GITHUB_OUTPUT"
+            echo "url=$url" >> "$GITHUB_OUTPUT"
+            echo "The merge queue's [run of this commit]($url) passed; this push keeps only the jobs that save the trunk's caches." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       # Off the default branch a build job may start only from a compiler the
       # default branch built from one of this commit's own ancestors
       # (`.github/actions/prepare`). These are the nearest of them, newest
@@ -381,6 +408,7 @@ jobs:
           NUPP_CI_LINUX_ONLY: >-
             ${{ vars.NUPP_LINUX_ONLY == 'true'
             && github.event_name != 'schedule' }}
+          NUPP_CI_QUEUE_COVERED: ${{ steps.queue-run.outputs.url != '' }}
         # NUPP_CI_PR_PROFILE, from the workflow's environment, narrows a pull
         # request or task branch to the Linux checks.
         run: luajit .github/scripts/classify-changes.lua < changed-paths.txt
@@ -413,7 +441,9 @@ jobs:
           SELECTED_MACOS_SMOKE: ${{ steps.classify.outputs.macos-smoke }}
           SELECTED_FAST_CHECKS: ${{ steps.classify.outputs.fast-checks }}
           SELECTED_WINDOWS: ${{ steps.classify.outputs.windows-integration }}
-          SELECTED_WINDOWS_COMPILER: ${{ steps.classify.outputs.gpu-windows }}
+          SELECTED_WINDOWS_COMPILER: >-
+            ${{ steps.classify.outputs.gpu-windows == 'true'
+            || contains(steps.classify.outputs.queue-builds, 'windows') }}
           MACOS_FULL: ${{ env.NUPP_CI_MACOS_MODE == 'full' }}
           # The core's regression legs: a change the classifier gives the
           # `core` surface, or one whose reach it cannot narrow.
@@ -422,7 +452,8 @@ jobs:
             || contains(steps.classify.outputs.selection, '"everything"')
             || contains(steps.classify.outputs.selection, '"unclassified"') }}
           SELECTED_LINUX_COMPILER: >-
-            ${{ steps.classify.outputs.fast-checks == 'true'
+            ${{ contains(steps.classify.outputs.queue-builds, 'linux')
+            || steps.classify.outputs.fast-checks == 'true'
             || steps.classify.outputs.docs-site == 'true'
             || steps.classify.outputs.gpu-linux == 'true'
             || steps.classify.outputs.proofs == 'true'
@@ -545,10 +576,44 @@ jobs:
           trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
 
       - name: Prepare Node.js for this platform's test jobs
-        if: needs.classify.outputs.linux-integration == 'true'
+        if: needs.classify.outputs.linux-integration == 'true' || needs.classify.outputs.queue-run != ''
         uses: ./.github/actions/test-node
         with:
           save: "true"
+
+      # A trunk push the merge queue covered runs no legs, so it takes the
+      # entries the queue's legs added and saves them for every ref to read.
+      - &restore-trunk-leg-caches
+        name: Restore the trunk's leg caches
+        if: needs.classify.outputs.queue-run != ''
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: .nupp-cache/leg-caches
+          key: leg-caches-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ github.sha }}
+          restore-keys: leg-caches-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-
+
+      - &collect-queue-leg-caches
+        name: Collect the merge queue's new leg cache entries
+        id: queue-leg-caches
+        if: needs.classify.outputs.queue-run != ''
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: leg-caches-${{ runner.os == 'Windows' && 'windows' || 'linux' }}-*
+          run-id: ${{ needs.classify.outputs.queue-run }}
+          github-token: ${{ github.token }}
+          path: .nupp-cache/leg-caches
+          merge-multiple: true
+
+      - &save-trunk-leg-caches
+        name: Save the trunk's leg caches
+        if: needs.classify.outputs.queue-run != '' && steps.queue-leg-caches.outcome == 'success'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: .nupp-cache/leg-caches
+          key: leg-caches-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ github.sha }}
 
   build-macos:
     name: Build the compiler / macOS arm64
@@ -659,10 +724,14 @@ jobs:
           trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
 
       - name: Prepare Node.js for this platform's test jobs
-        if: needs.classify.outputs.windows-integration == 'true'
+        if: needs.classify.outputs.windows-integration == 'true' || needs.classify.outputs.queue-run != ''
         uses: ./.github/actions/test-node
         with:
           save: "true"
+
+      - *restore-trunk-leg-caches
+      - *collect-queue-leg-caches
+      - *save-trunk-leg-caches
 
   # Formatting and the checker: what a change can get wrong without running.
   # The suites that used to follow them here are legs of the Linux platform
@@ -809,6 +878,36 @@ jobs:
           else
             rm -f build/test-runner/.nupp-test-times.json
           fi
+
+      # What the trunk's legs compiled: test modules the compiler bundle does
+      # not carry, which every leg otherwise compiles again before its first
+      # case (five minutes for the shell case suites), and fixture module
+      # pieces. Both stores key their own entries, so a stale one is a miss.
+      # The trunk's build jobs merge them from the merge queue's legs.
+      - name: Restore the trunk's leg caches
+        id: leg-caches
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: .nupp-cache/leg-caches
+          key: leg-caches-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ github.sha }}
+          restore-keys: leg-caches-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-
+
+      - name: Place the trunk's leg caches
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.cache/nupp/project-pieces" build/test-runner/.nupp-test-cache/modules .nupp-cache/leg-caches
+          if [ -d .nupp-cache/leg-caches/pieces ]; then
+            cp -R .nupp-cache/leg-caches/pieces/. "$HOME/.cache/nupp/project-pieces/"
+          fi
+          if [ -d .nupp-cache/leg-caches/modules ]; then
+            cp -R .nupp-cache/leg-caches/modules/. build/test-runner/.nupp-test-cache/modules/
+          fi
+          # Whatever this leg holds beyond these is what it adds to the trunk's.
+          # A list, not a timestamp: a store touches each entry it reuses.
+          (cd "$HOME/.cache/nupp/project-pieces" && find . -type f | LC_ALL=C sort) > "$RUNNER_TEMP/leg-pieces-placed"
+          (cd build/test-runner/.nupp-test-cache/modules && find . -type f | LC_ALL=C sort) > "$RUNNER_TEMP/leg-modules-placed"
 
       # Where a dying Windows worker leaves what it was holding: the library
       # each native case built and its phase trace. Both are written by the
@@ -1088,6 +1187,42 @@ jobs:
         with:
           path: ~/.cache/nupp/project-pieces
           key: ${{ steps.project-pieces.outputs.cache-primary-key }}
+
+      # The entries this leg added, for the trunk push of this commit to merge
+      # into the trunk's leg caches: a queue ref's own cache is readable only
+      # by that ref.
+      - name: Stage this leg's new cache entries
+        id: new-leg-caches
+        # Only the Linux and Windows builds collect them.
+        if: ${{ !cancelled() && github.event_name == 'merge_group' && runner.os != 'macOS' }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/leg-caches-out"
+          mkdir -p "$out"
+          stage() {
+            [ -d "$1" ] || return 0
+            (cd "$1" && find . -type f | LC_ALL=C sort) | LC_ALL=C comm -13 "$3" - | while IFS= read -r file; do
+              mkdir -p "$out/$2/$(dirname "$file")"
+              cp -p "$1/$file" "$out/$2/$file"
+            done
+          }
+          stage "$HOME/.cache/nupp/project-pieces" pieces "$RUNNER_TEMP/leg-pieces-placed"
+          stage build/test-runner/.nupp-test-cache/modules modules "$RUNNER_TEMP/leg-modules-placed"
+          if [ -n "$(find "$out" -type f -print -quit)" ]; then
+            echo "staged=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish this leg's new cache entries
+        if: ${{ !cancelled() && steps.new-leg-caches.outputs.staged == 'true' }}
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: leg-caches-${{ matrix.id }}
+          path: ${{ runner.temp }}/leg-caches-out
+          retention-days: 3
+          include-hidden-files: true
 
       # A run that stops making progress is cancelled by the job timeout with
       # nothing said about where it stood: every macOS leg from a7deafd88 on
@@ -1546,7 +1681,8 @@ jobs:
         if: >-
           !cancelled() && (needs.classify.outputs.linux-integration == 'true'
           || needs.classify.outputs.macos-integration == 'true'
-          || needs.classify.outputs.windows-integration == 'true')
+          || needs.classify.outputs.windows-integration == 'true'
+          || needs.classify.outputs.queue-run != '')
         uses: actions/cache/restore@v4
         with:
           path: build/ci-timings
@@ -1554,12 +1690,24 @@ jobs:
           restore-keys: nupp-suite-history-v1-
 
       - name: Collect the suite timing snapshots
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.classify.outputs.queue-run == '' }}
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           pattern: suite-*
           path: build/timing-artifacts
+
+      # A queue-covered trunk push ran no legs: the queue run of this commit
+      # measured them, and its timings are what the trunk's history takes in.
+      - name: Collect the merge queue's suite timing snapshots
+        if: ${{ !cancelled() && needs.classify.outputs.queue-run != '' }}
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: suite-*
+          path: build/timing-artifacts
+          run-id: ${{ needs.classify.outputs.queue-run }}
+          github-token: ${{ github.token }}
 
       - name: Merge the platform timing histories
         continue-on-error: true
@@ -1570,6 +1718,9 @@ jobs:
           compgen -G "build/timing-artifacts/suite-timings-*" >/dev/null || exit 0
           mkdir -p build/ci-timings
           baseline="build/timing-artifacts/suite-history-${{ needs.classify.outputs.timing-snapshot }}"
+          if [ -z "${{ needs.classify.outputs.timing-snapshot }}" ]; then
+            baseline=$(compgen -G "build/timing-artifacts/suite-history-*" | head -n 1 || true)
+          fi
           if [ "${{ steps.latest-suite-history.outputs.cache-matched-key }}" = "" ] && [ -d "$baseline" ]; then
             cp "$baseline/"*.json build/ci-timings/
           fi

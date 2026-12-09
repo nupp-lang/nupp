@@ -272,6 +272,8 @@ on `PATH` or uses the executable named by `CBMC`. See
   summarizes the run. A path no rule classifies selects the general jobs.
   A pull request or task-branch run keeps only the Linux checks; macOS,
   Windows and the fixpoint run in the merge queue on the commit it lands.
+  The trunk push of a commit whose queue run passed keeps only the compiler
+  builds, fast checks and fixpoint receipt that save the trunk's caches.
   The C proofs run only when a covered C source or header changes.
   `tests/tools/repository/cichangeclassifiertest.lua` and
   `.github/ci-coverage.json` hold the classifier, the workflow and the test
