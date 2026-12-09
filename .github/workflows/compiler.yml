@@ -951,10 +951,18 @@ jobs:
           if [ -d .nupp-cache/leg-caches/modules ]; then
             cp -R .nupp-cache/leg-caches/modules/. build/test-runner/.nupp-test-cache/modules/
           fi
+          # Where the runner keeps compiled modules off the native core: the
+          # checkout's own store. A Windows leg loading `petemplatetest` spent
+          # 309 s compiling into it cold and 40 s warm (run 48345226829).
+          mkdir -p build/cache/modules
+          if [ -d .nupp-cache/leg-caches/checkout-modules ]; then
+            cp -R .nupp-cache/leg-caches/checkout-modules/. build/cache/modules/
+          fi
           # Whatever this leg holds beyond these is what it adds to the trunk's.
           # A list, not a timestamp: a store touches each entry it reuses.
           (cd "$HOME/.cache/nupp/project-pieces" && find . -type f | LC_ALL=C sort) > "$RUNNER_TEMP/leg-pieces-placed"
           (cd build/test-runner/.nupp-test-cache/modules && find . -type f | LC_ALL=C sort) > "$RUNNER_TEMP/leg-modules-placed"
+          (cd build/cache/modules && find . -type f | LC_ALL=C sort) > "$RUNNER_TEMP/leg-checkout-modules-placed"
 
       # Where a dying Windows worker leaves what it was holding: the library
       # each native case built and its phase trace. Both are written by the
@@ -1257,6 +1265,7 @@ jobs:
           }
           stage "$HOME/.cache/nupp/project-pieces" pieces "$RUNNER_TEMP/leg-pieces-placed"
           stage build/test-runner/.nupp-test-cache/modules modules "$RUNNER_TEMP/leg-modules-placed"
+          stage build/cache/modules checkout-modules "$RUNNER_TEMP/leg-checkout-modules-placed"
           if [ -n "$(find "$out" -type f -print -quit)" ]; then
             echo "staged=true" >> "$GITHUB_OUTPUT"
           fi
