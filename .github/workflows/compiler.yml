@@ -309,6 +309,30 @@ jobs:
           echo "--- changed paths ---"
           cat changed-paths.txt
 
+      # The merge queue lands the commit it tested, so a trunk push of a commit
+      # whose queue run passed would run the same checks on the same tree a
+      # second time: about half an hour on every runner the queue had just
+      # freed, once per landing. Its result stands for the push instead, which
+      # keeps the compiler builds and fast checks that save the trunk's caches
+      # (`classifier.forQueueCovered`). The nightly run still runs everything.
+      - name: Find the merge queue's run of this commit
+        id: queue-run
+        if: >-
+          steps.changed.outputs.trunk-run == '' && github.event_name == 'push'
+          && (github.ref_name == 'main' || github.ref_name == 'core-dev'
+            || github.ref_name == github.event.repository.default_branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          url=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs" \
+            -f event=merge_group -f head_sha="$HEAD_SHA" -f status=success -F per_page=5 \
+            --jq '[.workflow_runs[] | select(.head_sha == env.HEAD_SHA and .conclusion == "success")] | first | .html_url // empty') || url=''
+          if [ -n "$url" ]; then
+            echo "url=$url" >> "$GITHUB_OUTPUT"
+            echo "The merge queue's [run of this commit]($url) passed; this push keeps only the builds and fast checks that save the trunk's caches." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       # Off the default branch a build job may start only from a compiler the
       # default branch built from one of this commit's own ancestors
       # (`.github/actions/prepare`). These are the nearest of them, newest
@@ -381,6 +405,7 @@ jobs:
           NUPP_CI_LINUX_ONLY: >-
             ${{ vars.NUPP_LINUX_ONLY == 'true'
             && github.event_name != 'schedule' }}
+          NUPP_CI_QUEUE_COVERED: ${{ steps.queue-run.outputs.url != '' }}
         # NUPP_CI_PR_PROFILE, from the workflow's environment, narrows a pull
         # request or task branch to the Linux checks.
         run: luajit .github/scripts/classify-changes.lua < changed-paths.txt
@@ -413,7 +438,9 @@ jobs:
           SELECTED_MACOS_SMOKE: ${{ steps.classify.outputs.macos-smoke }}
           SELECTED_FAST_CHECKS: ${{ steps.classify.outputs.fast-checks }}
           SELECTED_WINDOWS: ${{ steps.classify.outputs.windows-integration }}
-          SELECTED_WINDOWS_COMPILER: ${{ steps.classify.outputs.gpu-windows }}
+          SELECTED_WINDOWS_COMPILER: >-
+            ${{ steps.classify.outputs.gpu-windows == 'true'
+            || contains(steps.classify.outputs.queue-builds, 'windows') }}
           MACOS_FULL: ${{ env.NUPP_CI_MACOS_MODE == 'full' }}
           # The core's regression legs: a change the classifier gives the
           # `core` surface, or one whose reach it cannot narrow.
@@ -422,7 +449,8 @@ jobs:
             || contains(steps.classify.outputs.selection, '"everything"')
             || contains(steps.classify.outputs.selection, '"unclassified"') }}
           SELECTED_LINUX_COMPILER: >-
-            ${{ steps.classify.outputs.fast-checks == 'true'
+            ${{ contains(steps.classify.outputs.queue-builds, 'linux')
+            || steps.classify.outputs.fast-checks == 'true'
             || steps.classify.outputs.docs-site == 'true'
             || steps.classify.outputs.gpu-linux == 'true'
             || steps.classify.outputs.proofs == 'true'
