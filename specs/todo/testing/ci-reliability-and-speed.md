@@ -81,6 +81,11 @@ and feedback times.
       - Any other changed path keeps today's selection.
       - `cichangeclassifiertest` covers a suite-only change, a suite another suite requires, and a change that also touches a helper.
       - The PR gives `scripts/test-changed` wall times on this repository's Mac for one suite-only change, before and after.
+    - [ ] `ci-queue-suite-slices` Run only the reached suites in CI when a change touches only suite files
+      - When every path a pull request, merge group or trunk push changes is a suite file under `tests/`, each selected platform runs one leg of the suites `scripts/test-selection.lua` reaches, and no other lane.
+      - The nightly run and a dispatch run every lane, and any other changed path keeps the full lanes.
+      - `cichangeclassifiertest` covers the one-leg matrix and the workflow's hand-off of the suites.
+      - The PR gives the runner-minutes and wall time of a suite-only change's run against those of a full run.
   - [ ] `ci-five-times-measure` Measure each event's wall time before and after
     - `docs/evidence/ci-five-times/README.md` gives the mean and median `compiler.yml` wall time, run creation to last update, for `core-dev` pushes, `merge_group` runs and ready-PR runs, measured the same way on the runs before the changes and on at least 10 runs per event after them.
 - [ ] `ci-independent-followups` Advance independent CI reliability work (**PARALLEL**)
