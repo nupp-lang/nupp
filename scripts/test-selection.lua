@@ -1,9 +1,78 @@
 -- Repository policy only. The CI classifier remains the source of surfaces.
 local classifier = dofile(".github/scripts/classify-changes.lua")
 local M = {}
-function M.select(paths)
+
+local function suiteName(path)
+    return path:match("^tests/.*/([%w_]+test)%.lua$") or path:match("^tests/([%w_]+test)%.lua$")
+end
+
+-- The suite files of the checkout, by path, with their text.
+local function checkedOutSuites()
+    local suites = {}
+    local listing = io.popen("git ls-files -- tests")
+    for path in listing:lines() do
+        if suiteName(path) then
+            local file = io.open(path, "rb")
+            if file then
+                suites[path] = file:read("*a")
+                file:close()
+            end
+        end
+    end
+    listing:close()
+
+    return suites
+end
+
+--- The suites a change reaches when every path in it is a suite file: those
+--- suites and each suite that requires or loads one of them, transitively.
+--- Nil for any other change, or a suite file that is gone. `suites` maps each
+--- suite file of the checkout to its text; the checkout's when nil.
+function M.suitesReached(paths, suites)
+    for _, path in ipairs(paths) do
+        if not suiteName(path) then
+            return nil
+        end
+    end
+    suites = suites or checkedOutSuites()
+    local reached, order, pending = {}, {}, {}
+    for _, path in ipairs(paths) do
+        if suites[path] == nil then
+            return nil
+        end
+        if not reached[path] then
+            reached[path] = true
+            pending[#pending + 1] = path
+        end
+    end
+    while #pending > 0 do
+        local path = table.remove(pending)
+        order[#order + 1] = suiteName(path)
+        -- Required as `integration.reload.hotreloadtest`, loaded by its path.
+        local relative = path:gsub("^tests/", ""):gsub("%.lua$", "")
+        local module = relative:gsub("/", ".")
+        for other, text in pairs(suites) do
+            if not reached[other]
+                and (text:find('"' .. module .. '"', 1, true) or text:find(relative .. ".lua", 1, true))
+            then
+                reached[other] = true
+                pending[#pending + 1] = other
+            end
+        end
+    end
+    table.sort(order)
+
+    return order
+end
+
+function M.select(paths, suites)
     if #paths == 0 then
         return {groups = {}}
+    end
+    -- A suite file reaches only itself and the suites that require it.
+    local reached = M.suitesReached(paths, suites)
+    if reached then
+        return {groups = {}, suites = reached}
     end
     local selection = classifier.classify(paths)
     local surfaces = selection.surfaces
