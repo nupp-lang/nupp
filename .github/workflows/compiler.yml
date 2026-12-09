@@ -1512,7 +1512,14 @@ jobs:
 
       - name: Verify the self-hosting fixpoint
         if: steps.check-fixpoint-receipt.outputs.hit != 'true'
-        run: ./bin/nupp fixpoint
+        shell: bash
+        # A stage whose parallel workers fail still passes on the serial
+        # compiler, about fifteen minutes later, so the fallback is named.
+        run: |
+          ./bin/nupp fixpoint 2>&1 | tee "$RUNNER_TEMP/fixpoint.log"
+          if grep -q 'using the serial compiler after worker failure' "$RUNNER_TEMP/fixpoint.log"; then
+            echo "::warning title=Serial fixpoint stage::A fixpoint stage fell back to the serial compiler; see the step log."
+          fi
 
       - name: Record the verified fixpoint
         if: steps.check-fixpoint-receipt.outputs.hit != 'true' && steps.fixpoint-inputs.outputs.key != ''
