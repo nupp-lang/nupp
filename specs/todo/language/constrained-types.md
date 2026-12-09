@@ -1,5 +1,4 @@
 ---
-repo: nupp
 category: Language
 projected: true
 ---
