@@ -460,12 +460,17 @@ jobs:
             || steps.classify.outputs.fixpoint == 'true' }}
         run: luajit .github/scripts/compose-integration-matrix.lua
 
+      # A compiler the mini built carries the mini's checkout path, and the
+      # bench runner's `--against` side blanks NUPP_COMPILER_ROOT, so its
+      # children look for the prelude there (run 48345128236). A change the
+      # measurement group covers builds its compiler on a hosted runner.
       - name: Keep exact hosted compiler cache hits on the fast path
         id: mini-route
         if: >-
           github.event_name == 'pull_request' && github.event.pull_request.user.id == 190930 &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           vars.NUPP_MINI_COMPILER == 'true'
+          && !contains(steps.classify.outputs.selection, '"measurement"')
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
@@ -917,13 +922,6 @@ jobs:
         run: |
           if [ "$NUPP_CI_PR_PROFILE" = true ]; then
             echo "NUPP_TEST_BUILD=build/test-runner" >> "$GITHUB_ENV"
-          fi
-          # A compiler the mini built runs out of the mini's checkout path, and
-          # finds its prelude from where its modules were built unless told the
-          # checkout (`nupp.compiler.bundled`). Its children, such as the bench
-          # runner's, inherit this.
-          if [ -n "${NUPP_CI_HANDOFF_NAME:-}" ]; then
-            echo "NUPP_COMPILER_ROOT=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           fi
           mkdir -p build/test-runner
           history="build/ci-timings/$RUNNER_OS-$RUNNER_ARCH.json"
