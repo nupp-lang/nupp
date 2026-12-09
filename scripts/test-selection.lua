@@ -45,12 +45,18 @@ function M.suitesReached(paths, suites)
             pending[#pending + 1] = path
         end
     end
-    -- `cichangeclassifiertest` holds every suite file to `tests/groups.lua`,
-    -- which an added, renamed or removed suite can break.
-    local checker = "tests/tools/repository/cichangeclassifiertest.lua"
-    if suites[checker] ~= nil and not reached[checker] then
-        reached[checker] = true
-        pending[#pending + 1] = checker
+    -- These suites hold every suite file to the tree's own records, which an
+    -- added, renamed or removed suite can break: `cichangeclassifiertest` to
+    -- `tests/groups.lua`, and `testcachetest` to a package policy for its
+    -- directory.
+    for _, checker in ipairs({
+        "tests/tools/repository/cichangeclassifiertest.lua",
+        "tests/tools/test/testcachetest.lua",
+    }) do
+        if suites[checker] ~= nil and not reached[checker] then
+            reached[checker] = true
+            pending[#pending + 1] = checker
+        end
     end
     while #pending > 0 do
         local path = table.remove(pending)

@@ -919,12 +919,13 @@ function M.localBatchSelectionUsesTheCiSurfaceUnion()
             'require("compiler.interop.cheadertest")\nrequire("integration.reload.hotreloadtest")',
         ["tests/tools/loadtest.lua"] = 'dofile(paths.tests .. "/integration/reload/hotreloadguaranteetest.lua")',
         ["tests/tools/repository/cichangeclassifiertest.lua"] = "return {}",
+        ["tests/tools/test/testcachetest.lua"] = "return {}",
     }
     local one = localPolicy.select({"tests/stdlib/serde/serdetest.lua"}, suites)
     test(not one.all and #one.groups == 0)
-    test.eq(table.concat(one.suites, ","), "cichangeclassifiertest,serdetest")
+    test.eq(table.concat(one.suites, ","), "cichangeclassifiertest,serdetest,testcachetest")
     local required = localPolicy.select({"tests/integration/reload/hotreloadtest.lua"}, suites)
-    test.eq(table.concat(required.suites, ","), "cichangeclassifiertest,hotreloadguaranteetest,hotreloadtest,loadtest")
+    test.eq(table.concat(required.suites, ","), "cichangeclassifiertest,hotreloadguaranteetest,hotreloadtest,loadtest,testcachetest")
     test(localPolicy.select({"tests/stdlib/serde/serdetest.lua", "tests/helpers/paths.lua"}, suites).all)
     test(localPolicy.select({"tests/stdlib/serde/gonetest.lua"}, suites).all)
     local batch = localPolicy.select({"docs/learn/language/types.md", "src/nupp/compiler/check/callexpr.nupp"})
