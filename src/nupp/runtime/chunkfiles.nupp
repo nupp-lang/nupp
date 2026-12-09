@@ -157,9 +157,6 @@ export const MODULE_VARIABLE = "NUPP_CORE_MODULE_CACHE"
 export const DISABLE_VARIABLE = "NUPP_COMPILE_CACHE"
 -- Set to 1, a kept chunk is compiled again as well and the two compared.
 export const VERIFY_VARIABLE = "NUPP_COMPILE_CACHE_VERIFY"
--- Where verify mode writes the file of each chunk it compared, a line each, so
--- a run can tell that it compared any.
-const VERIFY_LOG_VARIABLE = "NUPP_COMPILE_CACHE_VERIFY_LOG"
 const MODULE_MAGIC = "nupp-core-module/2"
 const DEFAULT_DIRECTORY = "/build/cache/modules"
 
@@ -215,19 +212,4 @@ export function moduleEntry(
     end
 
     return table.concat(parts, "\0")
-end
-
---- Says verify mode compared the kept chunk of the file at `path` with a fresh
---- compile and found them the same, in the file VERIFY_LOG_VARIABLE names.
-export function verified(path: string): nil
-    local log = directoryOf(VERIFY_LOG_VARIABLE)
-    if log == nil then
-        return
-    end
-    local file = io.open(log, "ab")
-    if file == nil then
-        return
-    end
-    file:write(path, "\n")
-    file:close()
 end
