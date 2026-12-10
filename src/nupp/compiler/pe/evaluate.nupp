@@ -1404,7 +1404,11 @@ end
 local function guestBinding(ev: any, e: any): any
     local v = ev.m.vars[e.var]
     local value = ev.ctx.captures[v.definition]
-    if value == nil then
+    if value == nil and v.owner == nil and e.node ~= nil then
+        -- One the module binds without a capture, such as a foreign
+        -- function: read as the profile reads it, as `functiongraph` does.
+        return guestTyped(ev, guest.lower(ev, "constant", e.node, nil, nil), v.type)
+    elseif value == nil then
         return refuse(ev, e, "module binding " .. v.name .. " the function does not capture")
     end
 
@@ -1677,6 +1681,28 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     -- So is an ownership intrinsic's (`own.release`), which the profile
     -- lowers from the checked call with the arguments prepared here.
     local loads = node.runtimeLoader ~= nil or graph.coreLibraryCall(node) ~= nil or node.ownershipIntrinsic ~= nil
+    -- So is a binding the module holds that the core form does not declare,
+    -- such as a foreign function or a constructor, whose call the profile
+    -- makes as `functiongraph` does.
+    local callee = e.callee.kind == "var" and ev.m.vars[e.callee.var]
+    if not loads and callee and callee.held then
+        -- shortcut: a call the catalog records no site for, such as a
+        -- foreign struct's construction, is refused; build it once the
+        -- evaluator lowers foreign structs.
+        local site = ev.p.callByNode[node]
+        if site == nil then
+            return refuse(ev, e, "call of " .. callee.name .. ", which has no checked site")
+        end
+        -- So is the constructor of a record the core form does not declare,
+        -- which the profile composes with only through `functiongraph`.
+        if site.definition ~= nil
+            and ev.p.functionsByDefinition[site.definition] ~= nil
+            and ev.ctx.callee(node) == nil
+        then
+            return refuse(ev, e, "call of " .. callee.name .. "'s constructor")
+        end
+        loads = true
+    end
     if not loads and (e.callee.kind ~= "global" or LIBRARIES[e.callee.name]) then
         prepared[node.obj] = lift(ev, e, eval(ev, e.callee))
     end
