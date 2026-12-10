@@ -1,0 +1,57 @@
+module nupp.core.catalogpecleanupsfiles
+
+-- The owners the functions of catalog-pe-cleanups hold: files whose closing
+-- is logged, one digit per file, in the order they close, and one whose
+-- closing raises.
+
+local log: integer = 0
+
+--- The ids of the files closed since the last `reset`, in closing order.
+export function closed(): integer
+    return log
+end
+
+export function reset(): nil
+    log = 0
+end
+
+export record File is own.Closeable
+    id: integer
+
+    function close(takes self): nil
+        local state = @unsafe own.release(self)
+        log = log * 10 + state.id
+    end
+end
+
+export function open(id: integer): File
+    return File(id = id)
+end
+
+--- `id`, or an error when it is past 2.
+export function check(id: integer): integer
+    if id > 2 then
+        error("too big", 0)
+    end
+
+    return id
+end
+
+--- What a borrowed file says it is.
+export function idOf(borrows f: File): integer
+    return f.id
+end
+
+export record Faulty is own.Closeable
+    id: integer
+
+    function close(takes self): nil
+        local state = @unsafe own.release(self)
+        log = log * 10 + state.id
+        error("faulty", 0)
+    end
+end
+
+export function faulty(id: integer): Faulty
+    return Faulty(id = id)
+end

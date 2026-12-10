@@ -1,0 +1,107 @@
+module nupp.core.catalogpecleanups
+
+-- Owners released by the partial evaluator (pecleanupstest): every function
+-- here binds a file another module opens to a local of its body, or makes
+-- one a statement uses, and the evaluator releases each as the function
+-- returns, ends or fails, and as the statement ends. The initializer, lowered
+-- as any other, checks the order the files closed in. Case
+-- peCleanupsLowered builds the same program through functiongraph alone,
+-- and both answer the same result.
+const files = require("nupp.core.catalogpecleanupsfiles")
+
+-- Written by `ended`.
+local seen: integer = 0
+
+-- Released as the function returns.
+local function held(id: integer): integer
+    local f = files.open(id)
+    return f.id * 10
+end
+
+-- Released last first as the body ends.
+local function ended(id: integer): nil
+    local a = files.open(id)
+    local b = files.open(id + 1)
+    seen = a.id + b.id
+end
+
+-- Released on the failure edge of an error the function raises itself.
+local function raising(id: integer): integer
+    local f = files.open(id)
+    if id > 2 then
+        error("too big", 0)
+    end
+
+    return f.id
+end
+
+-- Released on the failure edge after a call that raises.
+local function failing(id: integer): integer
+    local f = files.open(id)
+    local g = files.open(id + 1)
+    local n = files.check(f.id + g.id)
+    return n
+end
+
+-- A fresh file a call borrows is its statement's temporary, released as the
+-- statement ends, before the next one runs.
+local function temporary(id: integer): integer
+    local n = files.idOf(files.open(id))
+    local first = files.closed()
+    local m = files.idOf(files.open(id + 1))
+    return n * 1000 + first * 100 + m * 10 + files.closed() % 10
+end
+
+-- An owner made before a loop is released after it, and the loop's calls
+-- each fail through its release.
+local function looping(id: integer): integer
+    local f = files.open(id)
+    local total: integer = 0
+    for i = 0, id - 5 do
+        total = total + files.check(i)
+    end
+
+    return total + f.id
+end
+
+-- A release that raises raises from the function's return.
+local function leaving(id: integer): integer
+    local f = files.faulty(id)
+    return f.id
+end
+
+local score = 0
+if held(1) == 10 and files.closed() == 1 then
+    score = score + 1
+end
+files.reset()
+ended(2)
+if seen == 5 and files.closed() == 32 then
+    score = score + 2
+end
+files.reset()
+local ok, problem = pcall(raising, 4)
+if not ok and problem == "too big" and files.closed() == 4 and raising(1) == 1 and files.closed() == 41 then
+    score = score + 4
+end
+files.reset()
+ok, problem = pcall(failing, 2)
+if not ok and problem == "too big" and files.closed() == 32 then
+    score = score + 8
+end
+files.reset()
+if temporary(5) == 5566 and files.closed() == 56 then
+    score = score + 16
+end
+files.reset()
+ok, problem = pcall(looping, 7)
+if ok and problem == 10 and files.closed() == 7 then
+    score = score + 32
+end
+files.reset()
+ok, problem = pcall(leaving, 9)
+if not ok and problem == "faulty" and files.closed() == 9 then
+    score = score + 64
+end
+
+export const result = score * 100 + seen
