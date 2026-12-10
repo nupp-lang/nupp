@@ -33,5 +33,7 @@ export const MODULE_ORDINAL: int64 = 112
 -- the service scope handlers make scoped calls with, and it holds the heap.
 export const SERVICE_SCOPE: int64 = 120
 -- The per-opcode code templates the bundle runtime carries for the baseline
--- stitcher (nupp.runtime.core.stitcher), or 0 where none are carried.
+-- stitcher (nupp.runtime.core.stitcher), or 0 where none are carried or
+-- tier-up found the JIT off (nupp.runtime.core.tiering): back edges count
+-- toward compiling only while it is not 0.
 export const TEMPLATES: int64 = 128

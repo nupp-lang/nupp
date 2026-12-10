@@ -1,0 +1,278 @@
+module nupp.runtime.core.tiering
+
+--[[
+Tier-up (partial-evaluation compiler, Decision 13; runtime contracts 5.3).
+The back edges of `Jmp`, `JmpIf` and `JmpIfNot` count per loop header, the
+instruction they branch to. When a header's count reaches THRESHOLD its
+function is compiled: the bundle runtime's templates (context.TEMPLATES) are
+stitched over its whole bytecode by nupp.runtime.core.stitcher into pages
+nupp.runtime.core.compiledcode maps, places and protects, owned by the
+frame's closure. The next back edge at a header with compiled code answers
+its entry, which the handler tail-calls with the frame (native.enter): the
+code runs on the frame windows and exits to the interpreter at a pc.
+
+Only the bundle runtime tiers up: it alone carries templates, and stitched
+code follows its owned backend's handler convention. The generated-C runtime
+leaves context.TEMPLATES 0, so its handlers never count or enter. Nothing
+compiles without NUPP_CORE_JIT=1: the first back edge asks the bridge, and
+where it refuses, each context's TEMPLATES is cleared so its back edges stop
+asking.
+
+The counters, the functions compiled and their entries live in one mapping
+made when the JIT is first found on (guestscope.Tiering), which the service
+scope's close unmaps with the code it published.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const os = require("nupp.runtime.vm.os")
+const context = require("nupp.runtime.core.context")
+const frames = require("nupp.runtime.core.frames")
+const guestscope = require("nupp.runtime.core.guestscope")
+const compiled = require("nupp.runtime.core.compiledcode")
+const stitcher = require("nupp.runtime.core.stitcher")
+
+--- The back edges a header takes before its function is compiled.
+export const THRESHOLD: uint64 = 64ULL
+
+--- Services.jit before the JIT is asked for, and once it is found off;
+--- otherwise it is the address of its guestscope.Tiering.
+export const UNASKED: uint64 = 0ULL
+
+export const OFF: uint64 = guestscope.JIT_OFF
+
+-- The headers, two words each: the header's address, and its count below
+-- THRESHOLD, DONE once its function has no code to enter there, or the
+-- entry. A power of two, probed linearly up to PROBES slots.
+const HEADERS: uint64 = 1024ULL
+const PROBES: uint64 = 16ULL
+const DONE: uint64 = THRESHOLD
+-- The functions, three words each: the bytecode's address, its code's
+-- address (REFUSED when it could not be compiled), and where its entries
+-- start among ENTRY_WORDS, one per instruction, each one more than the
+-- word of the code it is entered at, or 0.
+const FUNCTIONS: uint64 = 256ULL
+const REFUSED: uint64 = 1ULL
+const ENTRY_WORDS: uint64 = 65536ULL
+const INSTRUCTION_SHIFT: uint64 = 4ULL
+
+local function mappedBytes(): uint64
+    local tables = (HEADERS * 2ULL + FUNCTIONS * 3ULL + ENTRY_WORDS) * 8ULL
+
+    return native.sizeOf<guestscope.Tiering>() + native.sizeOf<stitcher.Request>() + tables
+end
+
+local function field(s: voidptr, name: int64): uint64
+    return native.load64(s, name)
+end
+
+-- The Tiering, made the first time the JIT is asked for, or OFF.
+local function start(services: voidptr): uint64
+    if not compiled.allowed() then
+        native.store64(services, native.fieldOffset<guestscope.Services>("jit"), OFF)
+        return OFF
+    end
+    local base = os.mapPages(mappedBytes())
+    if base == nil then
+        native.store64(services, native.fieldOffset<guestscope.Services>("jit"), OFF)
+        return OFF
+    end
+    local state = native.address(base as voidptr)
+    local s = native.pointer(state)
+    local request = state + native.sizeOf<guestscope.Tiering>()
+    local headers = request + native.sizeOf<stitcher.Request>()
+    local functions = headers + HEADERS * 16ULL
+    native.store64(s, native.fieldOffset<guestscope.Tiering>("compiled"), 0ULL)
+    native.store64(s, native.fieldOffset<guestscope.Tiering>("entered"), 0ULL)
+    native.store64(s, native.fieldOffset<guestscope.Tiering>("request"), request)
+    native.store64(s, native.fieldOffset<guestscope.Tiering>("headers"), headers)
+    native.store64(s, native.fieldOffset<guestscope.Tiering>("functions"), functions)
+    native.store64(s, native.fieldOffset<guestscope.Tiering>("entries"), functions + FUNCTIONS * 24ULL)
+    native.store64(s, native.fieldOffset<guestscope.Tiering>("entriesUsed"), 0ULL)
+    native.store64(services, native.fieldOffset<guestscope.Services>("jit"), state)
+    native.store64(services, native.fieldOffset<guestscope.Services>("jitbytes"), mappedBytes())
+
+    return state
+end
+
+-- The slot of header `pc`, claimed if it has none, or 0 when its probes are
+-- all taken.
+local function headerSlot(s: voidptr, pc: uint64): uint64
+    local headers = field(s, native.fieldOffset<guestscope.Tiering>("headers"))
+    local at = (pc >> INSTRUCTION_SHIFT) & (HEADERS - 1ULL)
+    local probe: uint64 = 0ULL
+    while probe < PROBES do
+        local slot = headers + ((at + probe) & (HEADERS - 1ULL)) * 16ULL
+        local key = native.load64(native.pointer(slot), 0)
+        if key == pc then
+            return slot
+        end
+        if key == 0ULL then
+            native.store64(native.pointer(slot), 0, pc)
+            return slot
+        end
+        probe = probe + 1ULL
+    end
+
+    return 0ULL
+end
+
+-- The record of the function whose bytecode is at `code`, claimed if it
+-- has none, or 0 when the table is full.
+local function functionRecord(s: voidptr, code: uint64): uint64
+    local functions = field(s, native.fieldOffset<guestscope.Tiering>("functions"))
+    local i: uint64 = 0ULL
+    while i < FUNCTIONS do
+        local record = functions + i * 24ULL
+        local key = native.load64(native.pointer(record), 0)
+        if key == code then
+            return record
+        end
+        if key == 0ULL then
+            native.store64(native.pointer(record), 0, code)
+            native.store64(native.pointer(record), 8, 0ULL)
+            return record
+        end
+        i = i + 1ULL
+    end
+
+    return 0ULL
+end
+
+-- Stitches the whole function `frame` runs into code mapped, placed and
+-- then protected (map, place, protect), and keeps its entries in `record`:
+-- leaves its code's address there, or REFUSED.
+local function compile(ctx: voidptr, frame: voidptr, s: voidptr, record: uint64): nil
+    local r = native.pointer(field(s, native.fieldOffset<guestscope.Tiering>("request")))
+    local held = native.pointer(record)
+    native.store64(held, 8, REFUSED)
+    local t = native.load64(ctx, context.TEMPLATES)
+    local codes = native.load64(
+        native.loadPointer(ctx, context.SERVICE_SCOPE),
+        native.fieldOffset<guestscope.Services>("codes")
+    )
+    local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
+    local count = native.load64(frame, native.fieldOffset<frames.Frame>("instructionCount"))
+    local used = field(s, native.fieldOffset<guestscope.Tiering>("entriesUsed"))
+    if codes == 0ULL or count == 0ULL or count > ENTRY_WORDS - used then
+        return
+    end
+    local last = count - 1ULL
+    local words = stitcher.codeBound(t, code, 0ULL, last)
+    local workWords = stitcher.workBound(t, code, 0ULL, last)
+    local number = compiled.reserve(
+        codes,
+        native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot")),
+        words * 4ULL
+    )
+    if number == 0ULL then
+        return
+    end
+    local base = compiled.entry(codes, number)
+    local work = os.mapPages(workWords * 8ULL)
+    if work == nil then
+        local _ = compiled.free(codes, number)
+        return
+    end
+    local workAt = native.address(work as voidptr)
+    native.store64(r, native.fieldOffset<stitcher.Request>("templates"), t)
+    native.store64(r, native.fieldOffset<stitcher.Request>("calleeBase"), t)
+    native.store64(r, native.fieldOffset<stitcher.Request>("code"), code)
+    native.store64(r, native.fieldOffset<stitcher.Request>("count"), count)
+    native.store64(r, native.fieldOffset<stitcher.Request>("first"), 0ULL)
+    native.store64(r, native.fieldOffset<stitcher.Request>("last"), last)
+    native.store64(r, native.fieldOffset<stitcher.Request>("dispatchOffset"), native.word(context.DISPATCH_TABLE))
+    native.store64(r, native.fieldOffset<stitcher.Request>("codeAt"), base)
+    native.store64(r, native.fieldOffset<stitcher.Request>("bytecodeAt"), code)
+    native.store64(r, native.fieldOffset<stitcher.Request>("out"), base)
+    native.store64(r, native.fieldOffset<stitcher.Request>("capacity"), words)
+    native.store64(r, native.fieldOffset<stitcher.Request>("work"), workAt)
+    native.store64(r, native.fieldOffset<stitcher.Request>("workWords"), workWords)
+    if stitcher.stitch(r) == 0ULL or compiled.publish(codes, number) ~= 1ULL then
+        local _ = compiled.free(codes, number)
+        os.unmapPages(work as voidptr, workWords * 8ULL)
+        return
+    end
+    local entries = field(s, native.fieldOffset<guestscope.Tiering>("entries")) + used * 8ULL
+    local i: uint64 = 0ULL
+    while i < count do
+        native.store64(
+            native.pointer(entries),
+            native.index(i * 8ULL),
+            native.load64(work as voidptr, native.index(i * 8ULL))
+        )
+        i = i + 1ULL
+    end
+    os.unmapPages(work as voidptr, workWords * 8ULL)
+    native.store64(s, native.fieldOffset<guestscope.Tiering>("entriesUsed"), used + count)
+    native.store64(
+        s,
+        native.fieldOffset<guestscope.Tiering>("compiled"),
+        field(s, native.fieldOffset<guestscope.Tiering>("compiled")) + 1ULL
+    )
+    native.store64(held, 8, base)
+    native.store64(held, 16, entries)
+end
+
+-- The entry of header `pc` in the code of the function `frame` runs, which
+-- is compiled first if it has not been: its address, or DONE.
+local function entryAt(ctx: voidptr, frame: voidptr, s: voidptr, pc: uint64): uint64
+    local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
+    local record = functionRecord(s, code)
+    if record == 0ULL then
+        return DONE
+    end
+    if native.load64(native.pointer(record), 8) == 0ULL then
+        compile(ctx, frame, s, record)
+    end
+    local base = native.load64(native.pointer(record), 8)
+    local index = (pc - code) >> INSTRUCTION_SHIFT
+    if base == REFUSED or index >= native.load64(frame, native.fieldOffset<frames.Frame>("instructionCount")) then
+        return DONE
+    end
+    local entry = native.load64(native.pointer(native.load64(native.pointer(record), 16)), native.index(index * 8ULL))
+    if entry == 0ULL then
+        return DONE
+    end
+
+    return base + (entry - 1ULL) * 4ULL
+end
+
+--- A back edge of `frame` to the loop header at `pc`, taken in a context
+--- that carries templates: answers the address of compiled code to enter
+--- there, or 0 to go on interpreting. The edge that trips the counter
+--- compiles the function; the next one enters it.
+export function backEdge(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    local state = native.load64(services, native.fieldOffset<guestscope.Services>("jit"))
+    if state == UNASKED then
+        state = start(services)
+    end
+    if state == OFF then
+        native.store64(ctx, context.TEMPLATES, 0ULL)
+        return 0ULL
+    end
+    local s = native.pointer(state)
+    local slot = headerSlot(s, native.address(pc))
+    if slot == 0ULL then
+        return 0ULL
+    end
+    local held = native.load64(native.pointer(slot), 8)
+    if held > DONE then
+        native.store64(
+            s,
+            native.fieldOffset<guestscope.Tiering>("entered"),
+            field(s, native.fieldOffset<guestscope.Tiering>("entered")) + 1ULL
+        )
+        return held
+    end
+    if held == DONE then
+        return 0ULL
+    end
+    held = held + 1ULL
+    if held == THRESHOLD then
+        held = entryAt(ctx, frame, s, native.address(pc))
+    end
+    native.store64(native.pointer(slot), 8, held)
+
+    return 0ULL
+end
