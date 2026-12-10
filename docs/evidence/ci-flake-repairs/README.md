@@ -13,7 +13,9 @@ cannot be fixed yet.
 | macOS `httpnativetest / shortReaderChunksUseTheWholeByteBoundedUploadWindow`: `HTTP request timed out` | 1 | Unconfirmed. The likely cause is that 20,000 one-byte reader calls ran past the client's 10-second deadline on a loaded three-core runner. | Not fixed. [#737](https://github.com/nupp-lang/nupp/issues/737) says why: it failed once, on hosted macOS, and its log has no upload timing. | None yet. #737 asks for the timing first. |
 
 The runner shutdowns, the `www.nasm.us` connection failures and the macOS
-deadline hits are interruptions, not nondeterministic failures. Their fixes
-are in the trunk reliability README: #393 and #706 for the shutdowns, the
-NASM archive cache from #313 for the connections, and the macOS leg deadlines
-in `ci-job-deadlines`.
+deadline hits are interruptions, not nondeterministic failures. #393 and #706
+stopped the shutdowns, and `ci-job-deadlines` raised the macOS leg deadlines.
+The trunk reliability README lists the NASM failures as not fixed. They
+predate #313, which keeps the pinned NASM archive in the Actions cache: both
+were on 2026-12-08 at 00:13 UTC, #313 was committed at 08:46, and no run
+since has failed to connect.
