@@ -171,8 +171,11 @@ fi
 filters=()
 for argument in "$@"; do
     case "$argument" in
+        # A named group or suite is the selection this shard took its share
+        # of; passed again, the runner would run all of it.
         --group=*) ;;
-        *) filters+=("$argument") ;;
+        --*) filters+=("$argument") ;;
+        *) ;;
     esac
 done
 
