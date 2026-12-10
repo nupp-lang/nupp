@@ -1506,13 +1506,101 @@ jobs:
             echo "Reused a byte-identical self-hosting proof for $KEY."
           fi
 
+      # Stage one's pieces are the pinned seed's lowering of each module, keyed
+      # by the seed and that module's own inputs, as a local `nupp fixpoint`
+      # reuses them. A core-dev push builds stage one alone into a store of its
+      # own and saves it, where every queue branch can read it; nothing from
+      # stages two and three, new compilers every time, goes with it. The
+      # nightly run and a dispatch start cold, as a fresh checkout does.
+      - name: Choose how stage one finds its pieces
+        id: seed-pieces-mode
+        shell: bash
+        run: |
+          case "${{ github.event_name }}:${{ github.ref_name }}" in
+            schedule:* | workflow_dispatch:*) mode=cold ;;
+            push:core-dev) mode=keep ;;
+            *) mode=read ;;
+          esac
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
       - name: Prepare the compiler
-        if: steps.check-fixpoint-receipt.outputs.hit != 'true'
+        if: steps.check-fixpoint-receipt.outputs.hit != 'true' || steps.seed-pieces-mode.outputs.mode == 'keep'
         uses: ./.github/actions/prepare
+
+      - name: Find the pinned seed
+        id: seed
+        if: >-
+          steps.seed-pieces-mode.outputs.mode != 'cold'
+          && (steps.check-fixpoint-receipt.outputs.hit != 'true' || steps.seed-pieces-mode.outputs.mode == 'keep')
+        shell: bash
+        run: |
+          pair=$(sh scripts/toolchain stage0-seed | tail -n 1)
+          echo "pair=$pair" >> "$GITHUB_OUTPUT"
+          echo "digest=$(basename "$pair")" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the seed's pieces
+        id: seed-pieces
+        if: steps.seed.outputs.digest != ''
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/fixpoint-seed-cache/pieces
+          key: nupp-fixpoint-seed-pieces-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.seed.outputs.digest }}-${{ github.sha }}
+          restore-keys: nupp-fixpoint-seed-pieces-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.seed.outputs.digest }}-
+
+      # The fixpoint's stage one, as runCore runs it, into the store saved below.
+      - name: Build stage one for the seed's pieces
+        id: seed-stage
+        if: steps.seed-pieces-mode.outputs.mode == 'keep' && steps.seed.outputs.digest != ''
+        # A failure here costs only the next queue run's head start; the
+        # fixpoint below, when it runs, reports it as its own.
+        continue-on-error: true
+        shell: bash
+        env:
+          PAIR: ${{ steps.seed.outputs.pair }}
+          NUPP_CACHE_HOME: ${{ runner.temp }}/fixpoint-seed-cache
+        run: |
+          NUPP_COMPILER_ROOT="$PWD" sh scripts/core-self-build core "$PAIR/runtime" "$PAIR/compiler.bundle" \
+            "$RUNNER_TEMP/fixpoint-seed-stage"
+
+      - name: Trim the seed's pieces
+        if: steps.seed-stage.outcome == 'success' && steps.seed-pieces.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          NUPP_CACHE_HOME: ${{ runner.temp }}/fixpoint-seed-cache
+          # The whole tree's pieces are about 115 MB. Older modules' pieces
+          # past the limit go, least recently used first.
+          NUPP_CACHE_LIMIT_MB: "512"
+        run: sh scripts/shared-cache sweep
+
+      - name: Save the seed's pieces
+        if: steps.seed-stage.outcome == 'success' && steps.seed-pieces.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/fixpoint-seed-cache/pieces
+          key: ${{ steps.seed-pieces.outputs.cache-primary-key }}
+
+      - name: Place the seed's pieces
+        if: steps.check-fixpoint-receipt.outputs.hit != 'true' && steps.seed.outputs.digest != ''
+        shell: bash
+        env:
+          SEED_PIECES: ${{ runner.temp }}/fixpoint-seed-cache/pieces
+        run: |
+          [ -d "$SEED_PIECES" ] || exit 0
+          mkdir -p "$HOME/.cache/nupp/pieces"
+          cp -R "$SEED_PIECES/." "$HOME/.cache/nupp/pieces/"
+          echo "placed $(find "$SEED_PIECES" -type f | wc -l) seed pieces"
 
       - name: Verify the self-hosting fixpoint
         if: steps.check-fixpoint-receipt.outputs.hit != 'true'
-        run: ./bin/nupp fixpoint
+        shell: bash
+        # A stage whose parallel workers fail still passes on the serial
+        # compiler, about fifteen minutes later, so the fallback is named.
+        run: |
+          ./bin/nupp fixpoint 2>&1 | tee "$RUNNER_TEMP/fixpoint.log"
+          if grep -q 'using the serial compiler after worker failure' "$RUNNER_TEMP/fixpoint.log"; then
+            echo "::warning title=Serial fixpoint stage::A fixpoint stage fell back to the serial compiler; see the step log."
+          fi
 
       - name: Record the verified fixpoint
         if: steps.check-fixpoint-receipt.outputs.hit != 'true' && steps.fixpoint-inputs.outputs.key != ''
