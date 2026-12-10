@@ -10,13 +10,16 @@ task deletes `functiongraph`'s handling of the constructs it moves.
 asks the evaluator for each function owner's guest graph, from the core form
 of the owner's module, and answers nil where the core form or the evaluator
 refuses, so `programgraph.ownerGraph` lowers that owner through
-`functiongraph` as before. A function that acquires cleanups is lowered by
-the tagged profile's cleanup variant, which the evaluator does not build yet.
+`functiongraph` as before. A function that acquires cleanups is built with
+the tagged profile's cleanup variant, by the evaluator when every cleanup
+construct it holds is one the evaluator releases (`cleanups`), and otherwise
+by `functiongraph`, the construct named first among its reasons.
 Either way the profile remembers the path the owner took, which the build
 reads back per owner (`taken`) and summarizes per program (`summary`).
 ]]
 module nupp.compiler.pe.route
 
+local cleanups = require("nupp.compiler.pe.cleanups")
 local coreform = require("nupp.compiler.pe.coreform")
 local cst = require("nupp.compiler.syntax.cst")
 local evaluate = require("nupp.compiler.pe.evaluate")
@@ -31,9 +34,6 @@ export const FUNCTIONGRAPH = "functiongraph"
 
 --- Bumped when the summary's shape or meaning changes.
 export const FORMAT = "nupp-evaluator-routes/2"
-
--- Why a function with cleanups is not the evaluator's.
-const CLEANUPS = "evaluate: unsupported function that acquires cleanups"
 
 -- A refusal as it is; any other error, which is the evaluator's own fault,
 -- with the evaluator's frames that raised it, innermost first, so the
@@ -115,22 +115,40 @@ export function profile(base: any): any
 
         return nil
     end
+    -- A function that acquires cleanups, built by the evaluator with the
+    -- tagged profile's cleanup variant, or else by `functiongraph` with it.
+    -- The cleanup construct the evaluator does not release comes first among
+    -- its reasons, whatever else refused it.
+    local variants: {[any]: any} = {}
+
+    local function cleanupGraph(p: any, owner: any): any
+        local g = out.ownerGraph(p, owner)
+        local why = g == nil and owner.kind == "function" and cleanups.refusal(p, owner) or nil
+        if why ~= nil then
+            local reasons: {string} = {why as string}
+            for _, other in ipairs(routes[owner]) do
+                if other ~= why then
+                    reasons[#reasons + 1] = other
+                end
+            end
+            routes[owner] = reasons
+        end
+
+        return g
+    end
+
     out.forOwner = function(p: any, owner: any): any
         local chosen = base.forOwner and base.forOwner(p, owner) or base
         if chosen == base then
             return out
         end
-        if owner.kind == "function" then
-            -- What else the core form refused in it counts too.
-            local reasons: {string} = {CLEANUPS}
-            local _, refused, problem = coreOf(p, owner.scope.name)
-            for _, why in ipairs(problem ~= nil and {problem as string} or refused[owner.body] or {}) do
-                reasons[#reasons + 1] = why
-            end
-            routes[owner] = reasons
+        local variant = variants[chosen]
+        if variant == nil then
+            variant = setmetatable({ownerGraph = cleanupGraph, routes = routes, unrouted = chosen}, {__index = chosen})
+            variants[chosen] = variant
         end
 
-        return chosen
+        return variant
     end
 
     return out
@@ -210,7 +228,7 @@ end
 local function kindOf(reason: string): string
     local plain = reason:gsub("^[^%s:]+:%d+: ", "")
     -- The evaluator names the function it refused in.
-    plain = plain:gsub(" in [^%s%[]+$", ""):gsub(" in [^%s%[]+ %[", " [")
+    plain = plain:gsub(" in <function %d+>", ""):gsub(" in [^%s%[]+$", ""):gsub(" in [^%s%[]+ %[", " [")
 
     return (plain:gsub(" at %d+:%d+", ""))
 end

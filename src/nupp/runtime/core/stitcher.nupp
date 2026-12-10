@@ -13,8 +13,9 @@ context (context.TEMPLATES), or 0 where no table is carried, as on x86-64.
 of code it wrote, or 0 when `last` is past the bytecode, its buffers are too
 small or the code cannot be placed where asked: an exit more than four
 gigabytes from its instruction, which it reaches by `adrp` and `add`. A call
-out of `bl` range goes through a veneer after the code, one per callee. The request's `frameBytes` then says how much
-arena frame the code spills in, as the compiler-side `stitch` answers it.
+out of `bl` range goes through a veneer after the code, one per callee. The
+request's `frameBytes` then says how much arena frame the code spills in,
+as the compiler-side `stitch` answers it.
 Afterwards the work buffer's first words, one per instruction stitched, hold
 one more than the word of the code that instruction is entered at, or 0 for
 an instruction no template covers.

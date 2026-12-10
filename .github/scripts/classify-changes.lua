@@ -75,6 +75,8 @@ local rules = {
     {"%.md$", {"docs"}, except = {"^specs/"}},
     -- Design specs are outside the documentation target's sources and pages.
     {"^specs/.*%.md$", {"specs"}},
+    -- `builtinwithouttest` reads this page, and it runs outside the docs group.
+    {"^docs/learn/projects/builtins%.md$", {"docs", "packaging"}},
     {"^about%.toml$", {"docs", "packaging"}},
     {"^scripts/build%-pages%.mjs$", {"docs"}},
     {"^scripts/docs%-serve%.mjs$", {"docs"}},
@@ -311,6 +313,21 @@ function classifier.surfacesOf(path)
     end
 
     return found
+end
+
+--- Whether every path is documentation or a design spec, and there is one.
+--- A merge queue entry whose own change is that runs only what those paths
+--- select: its tree's code is the entry ahead's, which runs its own checks.
+function classifier.docsOnly(paths)
+    for _, path in ipairs(paths) do
+        for surface in pairs(classifier.surfacesOf(path)) do
+            if surface ~= "docs" and surface ~= "specs" then
+                return false
+            end
+        end
+    end
+
+    return #paths > 0
 end
 
 local function select(jobs, name, why, reasons)

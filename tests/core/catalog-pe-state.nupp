@@ -1,0 +1,70 @@
+module nupp.core.catalogpestate
+
+-- Module state built by the partial evaluator (pemodulestatetest): every
+-- function here reads or writes a top-level local of this module, and this
+-- module's initializer, lowered as any other, checks what they did. Case
+-- peStateLowered builds the same program through functiongraph alone, and
+-- both answer the same result.
+
+-- Written by `bump` and read by `current`.
+local count: integer = 0
+
+-- Set by the initializer only after `scaled` is defined.
+local scale: integer = 1
+
+-- A table the module holds, which `remember` fills.
+local seen: {string} = {}
+
+-- A record the core form does not declare: its field has a default.
+local record Settings
+    step: integer = 2
+end
+
+-- A generic record, which the core form does not declare either.
+local record Box<T>
+    value: T
+end
+
+local function bump(by: integer): integer
+    count = count + by
+    return count
+end
+
+local function current(): integer
+    return count
+end
+
+local function scaled(x: integer): integer
+    return x * scale
+end
+
+local function remember(name: string): integer
+    seen[#seen + 1] = name
+    return #seen
+end
+
+local function stepped(x: integer): integer
+    return x + Settings().step
+end
+
+local function boxed(x: integer): integer
+    local box: Box<integer> = Box(value = x)
+    return box.value
+end
+
+-- A closure the initializer makes, which writes module state.
+local reset = function(): nil
+    count = 0
+end
+
+assert(bump(2) == 2 and bump(3) == 5 and current() == 5)
+scale = 3
+assert(scaled(2) == 6)
+assert(remember("a") == 1 and remember("b") == 2 and seen[2] == "b")
+assert(stepped(1) == 3)
+assert(boxed(7) == 7)
+local before = current()
+reset()
+assert(current() == 0)
+
+export const result = before * 1000 + scaled(4) * 100 + #seen * 10 + stepped(0) + boxed(1) + current()

@@ -50,13 +50,16 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local programgraph = require("nupp.compiler.vm.programgraph")
 
 --- A numbered variable. `owner` is the function whose frame holds it, or nil
---- for a module binding: a function, a record or a record method.
+--- for a module binding: a function, a record or a record method. `state`
+--- marks module state, and `held` a binding the module holds that the core
+--- form does not declare, such as a foreign function.
 export type Var = {
     name: string,
     definition: any,
     type: any,
     owner: integer?,
-    state: boolean?
+    state: boolean?,
+    held: boolean?
 }
 
 --- A desugared function. `params` are variable numbers; `effects` is the
@@ -254,7 +257,17 @@ local function name(st: any, node: any): any
         )
     end
     if definition and definition.filename == st.filename then
-        refuse(node, "read of module state " .. token.text)
+        -- A binding of this chunk nothing declared: one the module holds, such
+        -- as a record it does not declare or a foreign function, which a
+        -- function reads and writes as module state; or a local of a
+        -- function around this one whose construct was refused, a capture.
+        local owner: integer? = nil
+        if (definition.functionDepth or 0) > 0 then
+            owner = st.owner and st.functions[st.owner] and st.functions[st.owner].parent or 0
+        end
+        n = newVar(st, token.text, definition, token.inferredType or definition.type, owner)
+        st.vars[n].state, st.vars[n].held = owner == nil, owner == nil
+        return expressionNode(node, {kind = "var", var = n})
     end
 
     return expressionNode(node, {kind = "global", name = token.text})
@@ -644,7 +657,7 @@ local function locals(st: any, out: {any}, stat: any): nil
     for i, token in ipairs(stat.names) do
         vars[i] = declare(st, token)
     end
-    push(out, position(stat, {kind = "bind", vars = vars, values = values}))
+    push(out, position(stat, {kind = "bind", vars = vars, values = values, node = stat}))
 end
 
 local function conditional(st: any, out: {any}, stat: any): nil
@@ -869,7 +882,13 @@ end
 block = function(st: any, node: any): {any}
     local out: {any} = {}
     for _, stat in ipairs(node and node.stats or {}) do
+        local before = #out
         statement(st, out, stat)
+        -- The last statement a checked one became ends it, where a function
+        -- that owns values releases the statement's temporaries.
+        if #out > before then
+            out[#out].ends = true
+        end
     end
 
     return out

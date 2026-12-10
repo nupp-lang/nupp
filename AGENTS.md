@@ -164,7 +164,10 @@ truly needs a concerted followup, add a GitHub issue to track it.
 `scripts/test-changed [REF]` validates the union of the CI surfaces reached by
 commits since `REF` (default `origin/main`), staged, unstaged, and untracked
 files. It uses the CI classifier, runs each selected group once, and runs
-fixpoint when selected. `--list-suites` previews the selection; `--fresh`
+fixpoint when selected. When every changed path is an existing suite file under
+`tests/`, it runs those suites, the suites that require or load them, and the
+two suites that check suite records (`cichangeclassifiertest` and
+`testcachetest`). `--list-suites` previews the selection; `--fresh`
 forces execution instead of passing-result reuse. Markdown and CSS changes
 call for direct inspection. Compiler changes still select broadly.
 
@@ -337,7 +340,7 @@ from the sections above.
 
 - Read the skills from a checkout of
   [mtdowling/avoozl](https://github.com/mtdowling/avoozl), under `skill/`,
-  pinned to tag `v0.6.2` (commit `148c9f9c8`). Don't copy them into
+  pinned to tag `v0.6.5` (commit `416518319`). Don't copy them into
   `.agents/skills/`.
 - Task PRs land squashed through the merge queue: queue each with
   `gh pr merge N --repo nupp-lang/nupp --auto`. To take a moved `core-dev`,
