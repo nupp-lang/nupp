@@ -114,11 +114,11 @@ and feedback times.
       - Record 30 consecutive revisions and classify genuine assertion failures, interruptions, and nondeterministic failures.
     - [ ] `ci-flake-repairs` Repair the nondeterministic failures `ci-trunk-reliability` classified
       - Each nondeterministic failure that `ci-trunk-reliability` classified has a fix with a deterministic regression test for its cause, or a linked issue that says why it cannot be fixed yet.
-  - [ ] `ci-routing-and-coverage` Maintain change routing and required coverage
-    - [ ] `ci-routing-checks` Check documentation and classifier routing
-      - [ ] `ci-docs-routing` Keep docs-only routing focused
+  - [x] `ci-routing-and-coverage` Maintain change routing and required coverage
+    - [x] `ci-routing-checks` Check documentation and classifier routing
+      - [x] `ci-docs-routing` Keep docs-only routing focused
         - Verify docs-only changes avoid unrelated compiler, native, GPU and delivery provisioning.
-      - [ ] `ci-classifier-coverage` Maintain affected-surface classifier coverage
+      - [x] `ci-classifier-coverage` Maintain affected-surface classifier coverage
         - Exercise compiler, runtime, browser, GPU, packaging, toolchain, test-harness and workflow changes through the current classifier.
-    - [ ] `ci-platform-obligations` Verify retained platform and fixpoint obligations
+    - [x] `ci-platform-obligations` Verify retained platform and fixpoint obligations
       - `.github/ci-coverage.json` maps each classifier boundary (compiler sources, runtime, native C, toolchain and release packaging) to the platform and byte-identical fixpoint jobs it requires, and `.github/scripts/validate-ci-coverage.lua` fails when a boundary has no such job.
