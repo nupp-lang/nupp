@@ -98,13 +98,18 @@ mine=$({
         unit = cases == "" ? "suite" : "case"
         printf "shard %d of %d: about %.0f of %.0f %s-seconds (%d/%d %ss measured)\n",
             k, n, load[k] / 1000, sum / 1000, unit, m, count, unit > "/dev/stderr"
-    }' | LC_ALL=C sort)
+    }')
 count=$(printf '%s\n' "$mine" | grep -c . || true)
 echo "shard $shard of $shards: $count of $total suites"
 if [ "$count" -eq 0 ]; then
     exit 0
 fi
 
+# The shard's suites stay heaviest first, as they were dealt. A batch lasts at
+# least as long as its slowest suite, so in name order each of the Linux shell
+# lane's three batches waited on a long suite of its own: 13.0 minutes where
+# one set of workers took 7.5 (runs 48452433073 and 48448879459). Heaviest
+# first, the long suites share the first batch and the light ones fill in.
 if [ "$batch" -le 0 ]; then
     batch=$count
 fi
