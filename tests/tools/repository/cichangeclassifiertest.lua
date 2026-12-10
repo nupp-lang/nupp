@@ -321,7 +321,7 @@ function M.unrelatedSourcesStayOutsideTheSimdSurface()
         "src/nupp/text.nupp",
         "src/nupp/runtime/tasks.nupp",
         "src/nupp/compiler/check/callexpr.nupp",
-        "native/crates/http/src/lib.rs",
+        "native/sqlite/CMakeLists.txt",
         "tests/compiler/syntax/parsertest.lua",
         "bench/utf8simd/results/run.json",
         "bench/base64simd/compare.lua",
@@ -370,7 +370,7 @@ function M.prebuiltGpuProviderSelectsBothAdapters()
 end
 
 function M.nativeChangeSelectsEveryPlatform()
-    selects("native/nupp-native/src/http.rs", {
+    selects("native/yaml/CMakeLists.txt", {
         "fast-checks",
         "linux-integration",
         "macos-integration",

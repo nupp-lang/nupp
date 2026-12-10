@@ -2,7 +2,7 @@ module nupp.runtime.vm.heap
 
 --[[
 The guest heap's allocator (contracts 4.1, 4.3, 5.1): objects with the fixed
-32-byte header of `heap.rs`, allocated in place from size-classed chunks that
+32-byte header, allocated in place from size-classed chunks that
 never move, or on their own when they are large, over pages the glue maps.
 
 A chunk is 256 KiB aligned to itself, so an address finds its chunk by
@@ -31,7 +31,7 @@ const arena = require("nupp.runtime.vm.arena")
 const values = require("nupp.runtime.vm.values")
 const objecthash = require("nupp.runtime.vm.objecthash")
 
--- Object kinds, as the header byte compiled code reads (`heap.rs`).
+-- Object kinds, as the header byte compiled code reads.
 export const KIND_FREED: uint64 = 0
 export const KIND_STR: uint64 = 1
 export const KIND_TABLE: uint64 = 2
@@ -104,8 +104,8 @@ export const SEGMENT_BYTES: uint64 = 4096
 
 export const SEGMENT_WORDS: uint64 = 510
 
---- The fixed header (contracts 2.1): the same fields at the same offsets as
---- `heap.rs`'s `Header`, so a header is one memory with two readers.
+--- The fixed header (contracts 2.1): the fields compiled code and the
+--- runtime both read, at fixed offsets.
 export struct Header
     kind: uint8
     color: uint8
@@ -249,7 +249,7 @@ export struct ThreadBody
 end
 
 --- A chunk's first bytes: class, slot size, slot count and its index in
---- allocation order at `heap.rs`'s offsets, then how many of its slots have
+--- allocation order, then how many of its slots have
 --- ever been handed out.
 export struct ChunkHeader
     sizeClass: uint8
@@ -947,7 +947,7 @@ end
 
 -- ---- size classes --------------------------------------------------------------
 
---- The slot size of each class, as `heap.rs`'s `CLASSES`.
+--- The slot size of each class.
 export function classBytes(i: uint64): uint64
     @unsafe do
         if i < 7 then

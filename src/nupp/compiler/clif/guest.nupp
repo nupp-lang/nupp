@@ -3,7 +3,7 @@ module nupp.compiler.clif.guest
 --[[
 Guest bytecode lowered to Cranelift's textual IR: the JIT's emitter, written
 in Nupp and printed through the same SSA builder the native runtime core is
-compiled with (`nupp.compiler.clif.ssa`). The glue (`jit_glue.rs`) hands a
+compiled with (`nupp.compiler.clif.ssa`). The JIT glue hands a
 function here as text in the image's own dialect and gets back one CLIF
 function per guest function, a frame entry
 
@@ -62,7 +62,7 @@ export const ERROR = "0x7ffe000000000001"
 export const TAG_MASK = "0x7fff000000000000"
 export const PAYLOAD = "0x0000ffffffffffff"
 
---- The exit words above a pc, as `jit_glue.rs` numbers them.
+--- The exit words above a pc, as the JIT glue numbers them.
 export const EXIT_LEFT = "-1"
 
 export const EXIT_REENTER = "-2"

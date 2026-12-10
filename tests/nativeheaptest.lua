@@ -135,7 +135,7 @@ local function check(clif, cases)
     end
 end
 
--- `heap.rs`'s size classes, and the chunk and slot arithmetic over them.
+-- The heap's size classes, and the chunk and slot arithmetic over them.
 local CLASSES = {
     32,
     48,

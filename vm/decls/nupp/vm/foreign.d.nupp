@@ -1,4 +1,4 @@
---- The VM's native-library and C-call primitives (`foreign.rs`). Programs reach
+--- The VM's native-library and C-call primitives. Programs reach
 --- them through `cdef` declarations and `nupp.foreign`; a VM provider binds
 --- through them directly. Libraries, functions, pointers and callbacks are
 --- external resources: a checkpoint refuses them.

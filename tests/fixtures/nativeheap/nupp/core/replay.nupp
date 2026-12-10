@@ -1,6 +1,6 @@
 module nupp.core.replay
 
--- A heap trace recorded from the Rust heap (`heap_trace.rs`), replayed into
+-- A recorded heap trace, replayed into
 -- the Nupp allocator and collector from standard input. Every allocation is
 -- made again at its kind and size; at each of the Rust collector's
 -- snapshots the references that changed are written into the objects, the

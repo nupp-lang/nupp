@@ -183,10 +183,6 @@ static nupp_status later(const nupp_host *host, nupp_call *call, void *instance,
 }
 ```
 
-`native/crates/vm/tests/extension/counter.c` is the whole `demo.counter`
-module: resources saved through a checkpoint, retained callbacks and parked
-calls completed from its own threads.
-
 ## Building and loading it
 
 Build the module as a shared library with any C compiler; it needs only the
