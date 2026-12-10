@@ -189,7 +189,7 @@ def cold():
     final_native = ROOT / "build/vm-cli/link/native"
     require_same_bytes(output, final_native / "runtime.clif", "final linked core CLIF differs from the cold-build core")
     allocator_tests = matched_core_tests(final_native, normal_env)
-    project = ROOT / "native/crates/vm/tests/project"
+    project = ROOT / "tests/fixtures/vmproject"
     reference, compiled = OUT / "emitted-interpreted.image", OUT / "emitted-aot.image"
     reference.unlink(missing_ok=True)
     compiled.unlink(missing_ok=True)

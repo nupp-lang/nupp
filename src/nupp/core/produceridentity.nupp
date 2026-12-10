@@ -22,8 +22,8 @@ export function inventory(root: string): string
             "-z",
             "--",
             "src",
-            "native/crates/vm/lib",
-            "native/crates/vm/decls"
+            "vm/lib",
+            "vm/decls"
         },
         {cwd = root}
     )

@@ -7,8 +7,8 @@ const assert2 = require("assert")
 --- modules, extension declarations and entry. No bytecode: the runtime
 --- derives its instruction stream when it loads the image. The format is
 --- versioned and little-endian; every count is a 32-bit word, every id is
---- zero-based, and NONE is the all-ones word. `native/crates/vm/src/graph.rs`
---- is the decoder, and the two must move together.
+--- zero-based, and NONE is the all-ones word. The runtime's graph decoder and this writer
+--- must move together.
 local G = require("nupp.compiler.vm.graph")
 
 export const MAGIC = "NUPPGRAF"

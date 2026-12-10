@@ -4207,7 +4207,7 @@ function lower.emit(
 
     -- Keyed by module name where the environment names the VM's declarations,
     -- and by their path where it does not.
-    local coroutineCleanupSuffix = "/native/crates/vm/decls/nupp/vm/ownedCoroutine.d.nupp#__nuppCloseCoroutine"
+    local coroutineCleanupSuffix = "/vm/decls/nupp/vm/ownedCoroutine.d.nupp#__nuppCloseCoroutine"
 
     local function closesCoroutine(cleanup): boolean
         return cleanup.kind == "function"

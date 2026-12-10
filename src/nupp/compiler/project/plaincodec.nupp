@@ -5,7 +5,7 @@ native one.
 The VM publishes `__nupp_plain_codec`, which encodes a value graph in its own
 persistence format: a framed graph of strings, tables, integers and structural
 records whose edges are object numbers and whose immediates are the VM's value
-bits (`native/crates/vm/src/persist.rs`, `save_plain`/`load_plain`). The native
+bits (`save_plain`/`load_plain`). The native
 core has no such codec, so the compiler's stores (`nupp.compiler.project.store`)
 could not write and every command there started cold. This module speaks the
 same format, so a store either runtime wrote is one the other reads.
@@ -30,7 +30,7 @@ const CODE_DIGEST_BYTES = 32
 const LIMIT = 256 * 1024 * 1024
 const ITEMS = 4000000
 
--- Object kinds (`heap.rs`).
+-- Object kinds.
 const KIND_STR = 1
 const KIND_TABLE = 2
 const KIND_RECORD = 3
@@ -55,7 +55,7 @@ const STORAGE_FLOAT64 = 10
 const REF_BITS = 0
 const REF_OBJ = 1
 
--- The VM's value bits (`value.rs`): a quiet NaN, a tag in bits 48-50, and a
+-- The VM's value bits: a quiet NaN, a tag in bits 48-50, and a
 -- 48-bit payload.
 const QNAN = 0x7FF8000000000000ULL
 const TAG_SHIFT = 48ULL

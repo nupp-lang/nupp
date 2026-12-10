@@ -42,8 +42,8 @@ const SEARCH = {
     "tests/core/units",
     "tests/fixtures/nativeheap",
     "src",
-    "native/crates/vm/lib",
-    "native/crates/vm/decls"
+    "vm/lib",
+    "vm/decls"
 }
 const SUFFIXES = {".nupp", ".d.nupp", "/init.nupp", ".lua", "/init.lua"}
 -- What the selection reads besides what it requires: every compiler source,
@@ -51,7 +51,7 @@ const SUFFIXES = {".nupp", ".d.nupp", "/init.nupp", ".lua", "/init.lua"}
 -- declarations, and the units project's configuration.
 const COMPILER_SOURCES = "src/nupp/compiler"
 const VM_DECLARATIONS = "src/nupp/runtime/vm"
-const DATA_DIRECTORIES = {"src/nupp/compiler/decls", "src/nupp/runtime/vm", "native/crates/vm/decls"}
+const DATA_DIRECTORIES = {"src/nupp/compiler/decls", "src/nupp/runtime/vm", "vm/decls"}
 const UNITS_PROJECT = "tests/core/units/nupp.lua"
 
 local function readFile(path: string): string?
