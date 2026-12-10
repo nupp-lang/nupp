@@ -118,6 +118,10 @@ local function defaultOf(value: any): any
 end
 
 local function construct(f: any, e: any): any
+    -- A record this module holds but does not shape is module state.
+    if e.foreign and e.class ~= nil and e.class.kind == "var" then
+        read(f, e.class.var)
+    end
     local instance: any = {}
     for _, field in ipairs(e.fields) do
         if field.value ~= nil then
