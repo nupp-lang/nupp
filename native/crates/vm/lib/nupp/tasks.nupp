@@ -1,0 +1,7 @@
+module nupp.tasks
+
+local tasks: any = require("nupp.vm.taskScope")
+local core = require("nupp.vm.tasks")
+tasks.channel = core.channel
+
+export = tasks

@@ -1,0 +1,9 @@
+@!internal
+module nupp.vm.cryptobinding
+
+const {type EntropyProvider as Provider} = require("nupp.runtime.contracts")
+const binding = require("nupp.runtime.provider.osentropy")
+
+local provider: Provider = binding
+
+export = provider

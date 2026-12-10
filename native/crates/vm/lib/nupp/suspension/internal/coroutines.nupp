@@ -1,0 +1,54 @@
+@!internal
+module nupp.suspension.internal.coroutines
+
+local rawCoroutine = require("nupp.runtime.rawcoroutine")
+local rawCreate: function(any, ...: any): affine(thread) = rawCoroutine.create as any
+local coroutines = {}
+
+-- VM threads own their suspension state. A map view avoids retaining dead
+-- threads in a global table and carries the state through a checkpoint.
+function coroutines.localMap(name: string): any
+    local field = "_suspension_" .. name
+    return setmetatable({}, {
+        __index = function(_: any, thread: any): any
+            if thread == nil then
+                return nil
+            end
+            return rawget(thread, field)
+        end,
+        __newindex = function(_: any, thread: any, value: any): nil
+            rawset(thread, field, value)
+        end,
+    })
+end
+
+-- Resolve the current VM on every access. A worker copies the proxy without
+-- retaining the parent VM's backing state.
+function coroutines.localState(name: string, initialize: function(): any): any
+    local field = "\0nupp:local-state:" .. name
+
+    local function current(): any
+        local value = rawget(_G, field)
+        if value == nil then
+            value = initialize()
+            rawset(_G, field, value)
+        end
+
+        return value
+    end
+
+    return setmetatable({}, {
+        __index = function(_: any, key: any): any
+            return rawget(current(), key)
+        end,
+        __newindex = function(_: any, key: any, value: any): nil
+            rawset(current(), key, value)
+        end,
+    })
+end
+
+function coroutines.create(body: any, ...: any): thread
+    return @unsafe own.release(rawCreate(body, ...))
+end
+
+export = coroutines
