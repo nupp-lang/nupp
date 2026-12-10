@@ -70,6 +70,12 @@ local function both(id: integer): integer
     return f.id + twice
 end
 
+-- The file `assert` answers is the one it was given, which closes once.
+local function asserted(id: integer): integer
+    local f = assert(files.found(id))
+    return f.id
+end
+
 -- A release that raises raises from the function's return.
 local function leaving(id: integer): integer
     local f = files.faulty(id)
@@ -112,6 +118,10 @@ end
 files.reset()
 if both(2) == 6 and files.closed() == 2 then
     score = score + 128
+end
+files.reset()
+if asserted(3) == 3 and files.closed() == 3 then
+    score = score + 256
 end
 
 export const result = score * 100 + seen

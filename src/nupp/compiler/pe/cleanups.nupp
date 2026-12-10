@@ -352,11 +352,15 @@ export function bind(ev: any, stat: any, values: {integer}): nil
     for index in ipairs(stat.names) do
         local owner = functioncleanup.localOwner(stat, index)
         if owner then
-            -- A call whose results the names take was not made as one
-            -- value, so no temporary holds what it gives them.
             local source = exprs[index] and functioncleanup.source(exprs[index])
-            local key = source and freshOwner(source) and (source.statementOwner or source)
-            if key and ev.cleanups.byOwner[key] ~= nil then
+            if source and freshOwner(source) then
+                -- A call whose results the names take was made for them, not
+                -- as one value: its temporary starts here, taking over what
+                -- an `assert` it is was given.
+                local key = source.statementOwner or source
+                if ev.cleanups.byOwner[key] == nil then
+                    track(ev, source, values[index])
+                end
                 transfer(ev, key)
             end
             register(ev, stat, owner, owner.type, values[index], exprs[index] == nil)
