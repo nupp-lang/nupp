@@ -1450,7 +1450,9 @@ jobs:
   integration-macos:
     name: ${{ matrix.name }}
     needs: [classify, build-macos]
-    if: needs.classify.outputs.macos-integration == 'true'
+    # `build-macos` waits on `mini-macos`, which only a pull request runs. A
+    # plain condition counts that skip and skips every macOS leg of the nightly.
+    if: "!cancelled() && needs.build-macos.result == 'success' && needs.classify.outputs.macos-integration == 'true'"
     runs-on: macos-15
     timeout-minutes: ${{ matrix.timeout }}
     strategy:

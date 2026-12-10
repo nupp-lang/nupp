@@ -204,6 +204,68 @@ function validator.workflowShape(text)
     return jobs, order, steps
 end
 
+--- Jobs whose condition lets a skipped job's dependents run, while a job that
+--- needs them has a plain one. GitHub reads a plain condition as `success()`
+--- over every job upstream, so the skip that the first job stepped over still
+--- skips the second: the nightly ran no macOS leg after `build-macos` came to
+--- wait on `mini-macos`, which only a pull request runs.
+function validator.skippedAncestorProblems(text)
+    local needs, conditions, order = {}, {}, {}
+    local inJobs, current, readingIf = false, nil, false
+    for line in ((text:gsub("\r\n", "\n")) .. "\n"):gmatch("(.-)\n") do
+        if line:match("^jobs:%s*$") then
+            inJobs = true
+        elseif inJobs then
+            local id = line:match("^  ([%w%-_]+):%s*$")
+            if id then
+                current, readingIf = id, false
+                order[#order + 1] = id
+                needs[id], conditions[id] = {}, ""
+            elseif current then
+                local list = line:match("^    needs:%s*%[(.-)%]%s*$")
+                local single = line:match("^    needs:%s*([%w%-_]+)%s*$")
+                local condition = line:match("^    if:%s*(.-)%s*$")
+                if list then
+                    for name in list:gmatch("[%w%-_]+") do
+                        needs[current][#needs[current] + 1] = name
+                    end
+                elseif single then
+                    needs[current] = {single}
+                end
+                if condition then
+                    conditions[current] = condition
+                    readingIf = condition == ">-" or condition == ">" or condition == "|"
+                elseif readingIf and line:match("^      ") then
+                    conditions[current] = conditions[current] .. " " .. line
+                elseif line:match("^    %S") then
+                    readingIf = false
+                end
+            end
+        end
+    end
+
+    local function stepsOver(condition)
+        return condition:find("always()", 1, true) ~= nil
+            or condition:find("cancelled()", 1, true) ~= nil
+            or condition:find("failure()", 1, true) ~= nil
+    end
+
+    local problems = {}
+    for _, id in ipairs(order) do
+        if not stepsOver(conditions[id]) then
+            for _, need in ipairs(needs[id]) do
+                if conditions[need] and stepsOver(conditions[need]) then
+                    problems[#problems + 1] = (
+                        "job %q needs %q, which runs past a skipped job, but its own condition does not, so that skip skips it too"
+                    ):format(id, need)
+                end
+            end
+        end
+    end
+
+    return problems
+end
+
 --- Every disagreement between the four files, as a list of sentences. Empty
 --- means they agree. Returned rather than printed so the suite can assert on it
 --- in process, which is what keeps this check in the fast gate rather than
@@ -224,6 +286,9 @@ function validator.problems()
 
     local workflowJobs, jobOrder, stepsByJob = validator.workflowShape(workflowText)
     require_(#jobOrder > 0, "no jobs were found in " .. map.workflow)
+    for _, problem in ipairs(validator.skippedAncestorProblems(workflowText)) do
+        require_(false, problem)
+    end
 
     for id in pairs(map.jobs) do
         require_(workflowJobs[id], ("ci-coverage.json describes job %q, which the workflow does not define"):format(id))

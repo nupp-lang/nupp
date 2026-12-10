@@ -756,6 +756,31 @@ function M.theCoverageMapAgreesWithTheWorkflow()
     test(jobs > 0, "the workflow should define at least one job")
 end
 
+-- A job behind one that runs past a skip has to run past it too, or the skip
+-- reaches it anyway: the nightly's macOS legs were all skipped that way.
+function M.aJobBehindOneThatRunsPastASkipRunsPastItToo()
+    local validator = dofile(".github/scripts/validate-ci-coverage.lua")
+    local workflow = table.concat({
+        "jobs:",
+        "  mini:",
+        "    if: github.event_name == 'pull_request'",
+        "  build:",
+        "    needs: [mini]",
+        '    if: "!cancelled()"',
+        "  legs:",
+        "    needs: [build]",
+        "    if: needs.build.result == 'success'",
+        "  guarded:",
+        "    needs: build",
+        "    if: >-",
+        "      !cancelled() && needs.build.result == 'success'",
+        "",
+    }, "\n")
+    local problems = validator.skippedAncestorProblems(workflow)
+    test.eq(#problems, 1, table.concat(problems, "; "))
+    test((problems[1] or ""):find('"legs" needs "build"', 1, true) ~= nil, problems[1])
+end
+
 -- A group naming a suite that has been renamed fails at the point the group is
 -- finally used, on whichever platform reaches it first, which is as late as a
 -- rename can be found. Ask here instead. Globs are left alone: they track new
