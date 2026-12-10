@@ -45,10 +45,7 @@ local function nativeInteger(text: any, kind: string): nil
     if kind == "int32" or kind == "uint32" then
         assert(limbs[3] == 0 and limbs[4] == 0, "native constant exceeds 32 bits")
         if kind == "int32" then
-            assert(
-                low < 32768 or negative and low == 32768 and limbs[1] == 0,
-                "native constant exceeds int32"
-            )
+            assert(low < 32768 or negative and low == 32768 and limbs[1] == 0, "native constant exceeds int32")
         else
             assert(not negative, "native uint32 constant cannot be negative")
         end
