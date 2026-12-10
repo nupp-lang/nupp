@@ -930,6 +930,9 @@ end
 
 local function defineFunction(st: any, fn: any): any
     local body = fn.node
+    if body.kind == "shortfn" then
+        return refuse(body, "short function")
+    end
     if body.varargParam then
         refuse(body, "variadic function")
     end
@@ -1044,8 +1047,66 @@ local function declareRecordOrNot(st: any, stat: any, refused: {[any]: {string}}
     end
 end
 
+-- Numbers every function of chunk `root` the program holds as an owner that
+-- nothing numbered yet, outside compile-time syntax, into `found`: a function
+-- the module initializer makes, whose reads of module locals are module
+-- state, or one inside a construct a numbered function's body refused,
+-- nested in that function. Answers whether it numbered any. A function it
+-- numbers is read later, and numbers the functions its body makes then.
+local function declareUnnumbered(st: any, root: any, found: {[any]: boolean}): boolean
+    local numbered: {[any]: integer} = {}
+    for _, fn in ipairs(st.functions) do
+        numbered[fn.node] = fn.index
+    end
+    local added = false
+    local walk: any
+    walk = function(node: any, parent: integer?): nil
+        if type(node) ~= "table" or cst.isToken(node) then
+            return
+        end
+        local kind = node.kind
+        if kind == "comptimeExpr"
+            or kind == "satisfiesDecl"
+            or node.foreignAnnotation == true
+            or graph.erased(node)
+        then
+            return
+        end
+        local body = cst.FUNCTION_DECLARATIONS[kind] and (kind == "shortfn" and node or node.body) or nil
+        if body ~= nil and numbered[body] == nil then
+            local name = "<function>"
+            if kind == "funcStmt" then
+                name = memberName(node)
+            elseif node.name ~= nil and node.name.text ~= nil then
+                name = node.name.text
+            end
+            programgraph.implicitSelf(node, body)
+            local fn = {
+                index = #st.functions + 1,
+                name = name,
+                var = nil,
+                node = body,
+                nested = parent ~= nil,
+                parent = parent
+            }
+            st.functions[fn.index] = fn
+            found[fn], added = true, true
+            return
+        end
+        for _, child in ipairs(node) do
+            walk(child, body ~= nil and numbered[body] or parent)
+        end
+    end
+    walk(root, nil)
+
+    return added
+end
+
 --- The core form of a checked chunk's declarations, as above, and of every
---- function their bodies make, nested ones `nested` with their `parent`. A
+--- function their bodies make, nested ones `nested` with their `parent`, and
+--- of every other function the chunk holds (`declareUnnumbered`), which a
+--- refusal never raises for: it keeps a body that refuses, recorded in
+--- `refused` when given. A
 --- construct the core form lacks raises, unless `refused` is given: then a
 --- function whose body holds one keeps a body that refuses to be evaluated
 --- or interpreted, and `refused` maps its checked body to every refusal in
@@ -1078,9 +1139,18 @@ export function desugar(root: any, filename: string, refused: {[any]: {string}}?
             end
         end
     end
+    -- The functions numbered after the declarations' and theirs, which a
+    -- refusal never raises for.
+    local found: {[any]: boolean} = {}
     local functions: {any} = {}
-    for i, fn in ipairs(st.functions) do
-        if refused == nil then
+    local i: integer = 1
+    while i <= #st.functions or declareUnnumbered(st, root, found) do
+        local fn = st.functions[i]
+        -- What a function found later makes is found too.
+        if fn.parent ~= nil and found[st.functions[fn.parent]] then
+            found[fn] = true
+        end
+        if refused == nil and not found[fn] then
             functions[i] = defineFunction(st, fn)
         else
             local reasons: {string} = {}
@@ -1094,7 +1164,9 @@ export function desugar(root: any, filename: string, refused: {[any]: {string}}?
                 functions[i] = defined
             else
                 local why = reasons[1]
-                refused[fn.node] = reasons
+                if refused ~= nil then
+                    refused[fn.node] = reasons
+                end
                 functions[
                     i
                 ] = {
@@ -1111,10 +1183,11 @@ export function desugar(root: any, filename: string, refused: {[any]: {string}}?
                 }
             end
         end
+        i += 1
     end
     local byName: {[string]: any} = {}
-    for _, fn in ipairs(functions) do
-        if not fn.nested then
+    for at, fn in ipairs(functions) do
+        if not fn.nested and not found[st.functions[at]] then
             byName[fn.name] = fn
         end
     end
