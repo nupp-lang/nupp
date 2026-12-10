@@ -306,6 +306,7 @@ runs:
       shell: bash
       env:
         NUPP_CACHE_HOME: ${{ github.workspace }}/.nupp-cache/compiler-build
+        NUPP_NO_PRELUDE_CACHE: "1"
       run: |
         mkdir -p .nupp-cache/compiler-build
         # Rebootstrap if the restored pair cannot execute on this host.
