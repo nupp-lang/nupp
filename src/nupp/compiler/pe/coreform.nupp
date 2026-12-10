@@ -657,7 +657,7 @@ local function locals(st: any, out: {any}, stat: any): nil
     for i, token in ipairs(stat.names) do
         vars[i] = declare(st, token)
     end
-    push(out, position(stat, {kind = "bind", vars = vars, values = values}))
+    push(out, position(stat, {kind = "bind", vars = vars, values = values, node = stat}))
 end
 
 local function conditional(st: any, out: {any}, stat: any): nil
@@ -882,7 +882,13 @@ end
 block = function(st: any, node: any): {any}
     local out: {any} = {}
     for _, stat in ipairs(node and node.stats or {}) do
+        local before = #out
         statement(st, out, stat)
+        -- The last statement a checked one became ends it, where a function
+        -- that owns values releases the statement's temporaries.
+        if #out > before then
+            out[#out].ends = true
+        end
     end
 
     return out

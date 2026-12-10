@@ -31,7 +31,9 @@ module nupp.compiler.pe.evaluate
 
 local builder = require("nupp.compiler.pe.builder")
 local cache = require("nupp.compiler.pe.cache")
+local cleanups = require("nupp.compiler.pe.cleanups")
 local construction = require("nupp.compiler.vm.construction")
+local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local graph = require("nupp.compiler.vm.graph")
 local guest = require("nupp.compiler.pe.guest")
 local interpret = require("nupp.compiler.pe.interpret")
@@ -1627,6 +1629,16 @@ local function unobservable(fn: any): boolean
     return true
 end
 
+-- `value`, the result of call `node`, which owns its release until the place
+-- that receives it takes it, in a function that holds owners.
+local function owned(ev: any, node: any, value: any): any
+    if ev.cleanups ~= nil and value ~= nil then
+        cleanups.track(ev, node, value)
+    end
+
+    return value
+end
+
 -- The call `e`, computed when its callee is a function of the module that
 -- interpreting cannot betray and every argument is known, and otherwise
 -- lowered as the profile lowers it, for its value or, with `statement`, for
@@ -1651,10 +1663,16 @@ local function guestCall(ev: any, e: any, statement: boolean): any
             guest.lower(ev, "statementCall", node)
             return pack()
         end
-        return pack(guestTyped(ev, guest.lower(ev, "call", node, nil, nil), e.type))
+        return pack(guestTyped(ev, owned(ev, node, guest.lower(ev, "call", node, nil, nil)), e.type))
     end
     local args = evalList(ev, e.args)
-    if fn and allKnown(args) and unobservable(fn) and policy.working(ev.spend) then
+    -- A call that makes an owner is made, so its release runs when it does.
+    if fn
+        and allKnown(args)
+        and unobservable(fn)
+        and not functioncleanup.freshOwner(node)
+        and policy.working(ev.spend)
+    then
         local charges: {any} = {}
         -- A call that raises is made, so it raises when it runs, in order.
         local ran, ok, results = pcall(interpretWithin, ev, fn, values(args), charges)
@@ -1715,7 +1733,7 @@ local function guestCall(ev: any, e: any, statement: boolean): any
         return pack()
     end
 
-    return pack(guestTyped(ev, guest.lower(ev, "call", node, prepared, nil), e.type))
+    return pack(guestTyped(ev, owned(ev, node, guest.lower(ev, "call", node, prepared, nil)), e.type))
 end
 
 local function guestEval(ev: any, e: any): any
@@ -1744,11 +1762,12 @@ local function guestEval(ev: any, e: any): any
         return guestTyped(ev, guest.lower(ev, "fieldRead", checkedNode(ev, e, "dotIndex"), nil, nil), e.type)
     elseif kind == "new" then
         -- The profile lowers a construction from its `newExpr` wrapper.
-        local made = construction.of(checkedNode(ev, e, "call"))
+        local node = checkedNode(ev, e, "call")
+        local made = construction.of(node)
         if made == nil then
             return refuse(ev, e, "construction without its checked wrapper")
         end
-        return guestTyped(ev, guest.lower(ev, "construction", made, nil, nil), e.type)
+        return guestTyped(ev, owned(ev, node, guest.lower(ev, "construction", made, nil, nil)), e.type)
     elseif kind == "table" then
         return guestTyped(ev, guest.lower(ev, "tableConstructor", checkedNode(ev, e, "tableExpr"), nil, nil), e.type)
     elseif kind == "closure" then
@@ -2448,6 +2467,11 @@ local function returnFrom(ev: any, s: any): nil
         decide(ev, s.values[1] or {kind = "const", value = nil}, f.decision.yes, f.decision.no)
         return
     end
+    if ev.cleanups ~= nil then
+        -- The values are staged and the owners released before the return.
+        cleanups.ret(ev, s.node, false)
+        return
+    end
     if ev.tagged and s.node ~= nil then
         -- `return f()` gives every result the call gives, as the tagged
         -- profile's return lowers it.
@@ -2646,6 +2670,9 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
     local b = ev.b
     local scope = frame(ev).scope
     local mark = #scope
+    -- In a function that holds owners, how many it held as the checked
+    -- statement being run started, whose temporaries its end releases.
+    local open: integer? = nil
     for i = start or 1, #stats do
         if ev.signal ~= nil or not builder.reachable(b) then
             break
@@ -2654,11 +2681,23 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
         if s.line then
             builder.position(b, s.line, s.col)
         end
+        if ev.cleanups ~= nil and open == nil then
+            open = cleanups.depth(ev)
+        end
         local kind = s.kind
         if kind == "bind" then
             local values = ev.tagged and guestValues(ev, s.values, #s.vars) or evalList(ev, s.values)
             if not builder.reachable(b) then
                 break
+            end
+            if ev.cleanups ~= nil and s.node ~= nil and s.node.automaticOwners ~= nil then
+                -- A name that owns its value holds it from here.
+                local made: {integer} = {}
+                for j in ipairs(s.vars) do
+                    made[j] = lift(ev, s, values[j] or K(nil))
+                    values[j] = made[j]
+                end
+                cleanups.bind(ev, s.node, made)
             end
             for j, n in ipairs(s.vars) do
                 write(ev, s, varSlot(ev, n), values[j] or K(nil), true)
@@ -2707,6 +2746,14 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
         else
             refuse(ev, s, "statement " .. tostring(kind))
         end
+        if open ~= nil and s.ends then
+            cleanups.finishTemporaries(ev, open as integer, nil)
+            open = nil
+        end
+    end
+    if open ~= nil then
+        -- A statement cut short releases its temporaries where it stopped.
+        cleanups.finishTemporaries(ev, open as integer, nil)
     end
     for i = #scope, mark + 1, -1 do
         scope[i] = nil
@@ -2903,7 +2950,18 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
         return guestStorage(ev, key)
     end
     ev.guestCall, ev.guestStore = guestCall, guestStore
-    local g = guest.start(p, owner)
+    -- A function that acquires cleanups is lowered with the profile's cleanup
+    -- variant, when it holds no cleanup construct `cleanups` does not release.
+    local base = guest.profile(options.keepRecords)
+    local chosen = base.forOwner and base.forOwner(p, owner) or base
+    if chosen ~= base then
+        local why = cleanups.refusal(p, owner)
+        if why ~= nil then
+            error(why, 0)
+        end
+        ev.profile = chosen
+    end
+    local g = guest.start(p, owner, chosen)
     ev.g, ev.result = g, "tagged"
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
@@ -2924,6 +2982,9 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     ev.ctx = guest.context(ev, p, owner, function(node: any): integer
         return operand(ev, node)
     end)
+    if ev.profile ~= nil then
+        cleanups.start(ev, chosen)
+    end
     if fn.line then
         builder.position(b, fn.line, fn.col or 0)
     end
@@ -2933,7 +2994,9 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     end
     guest.lower(ev, "entryBindings", owner.node)
     exec(ev, fn.body)
-    if builder.reachable(b) then
+    if builder.reachable(b) and ev.cleanups ~= nil then
+        cleanups.ret(ev, owner.node, true)
+    elseif builder.reachable(b) then
         guest.ret(ev, {})
     end
     builder.finish(b)
@@ -2952,7 +3015,7 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
         end
     end
     graph.verify(g)
-    guest.profile(options.keepRecords).finish(ev.ctx)
+    chosen.finish(ev.ctx)
 
     return g
 end
@@ -3057,9 +3120,21 @@ export function programProfile(m: Module, options: any?, evaluated: any?): any
 
         return nil
     end
+    -- A function that acquires cleanups is the evaluator's too, built with
+    -- the cleanup variant, which lowers it when the evaluator refuses.
+    local variants: {[any]: any} = {}
     out.forOwner = function(p: any, owner: any): any
         local chosen = base.forOwner and base.forOwner(p, owner) or base
-        return chosen == base and out or chosen
+        if chosen == base then
+            return out
+        end
+        local variant = variants[chosen]
+        if variant == nil then
+            variant = setmetatable({ownerGraph = out.ownerGraph}, {__index = chosen})
+            variants[chosen] = variant
+        end
+
+        return variant
     end
 
     return out

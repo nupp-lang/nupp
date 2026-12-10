@@ -290,6 +290,18 @@ local CASES: {[string]: {
     peBranchesLowered = {fixture = "catalog-pe-branches", version = 8, compiler = "tests/core/guests/lowered.lua"},
     peState = {fixture = "catalog-pe-state", version = 8, compiler = "tests/core/guests/evaluated.lua"},
     peStateLowered = {fixture = "catalog-pe-state", version = 8, compiler = "tests/core/guests/lowered.lua"},
+    peCleanups = {
+        fixture = "catalog-pe-cleanups",
+        version = 8,
+        modules = {"catalog-pe-cleanups-files"},
+        compiler = "tests/core/guests/evaluated.lua"
+    },
+    peCleanupsLowered = {
+        fixture = "catalog-pe-cleanups",
+        version = 8,
+        modules = {"catalog-pe-cleanups-files"},
+        compiler = "tests/core/guests/lowered.lua"
+    },
     callsProtected = {fixture = "catalog-calls-protected", version = 8},
     protectedpacks = {fixture = "catalog-protected-packs", version = 8},
     compoundfloat = {fixture = "catalog-compound-float", version = 8},

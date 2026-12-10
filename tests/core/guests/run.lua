@@ -202,6 +202,11 @@ local CASES = {
     -- (pemodulestatetest).
     {"peState", 0x7FFF00000000184F},
     {"peStateLowered", 0x7FFF00000000184F},
+    -- Owners released at return, at the body's end and on error, owners of
+    -- a call's later results, and statement temporaries, built both ways
+    -- (pecleanupstest).
+    {"peCleanups", 0x7FFF000000018FA1},
+    {"peCleanupsLowered", 0x7FFF000000018FA1},
     {"callsProtected", 0x7FFF00001E76EFC7},
     {"protectedpacks", 0x7FFF000000000001},
     {"compoundfloat", 0x402F000000000000},
