@@ -878,6 +878,60 @@ function M.gatingTheRunnerSuiteDoesNotGateTheRestOfTheBenchSurface()
     )
 end
 
+-- A suite-only change runs its reached suites, dealt over legs by recorded
+-- time, beside the native gates and every shard of a case-dealt lane it
+-- reaches; a suite in a lane-owned group runs every lane.
+function M.aSuiteOnlyChangeRunsItsSuitesBesideTheGates()
+    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    local groups = dofile("tests/groups.lua")
+    for _, platform in ipairs(composer.platforms) do
+        local legs = composer.changedSuites(platform, {"cichangeclassifiertest", "filestest", "bundletest"}, groups)
+        local gates, slices, bundle, shards = 0, 0, 0, 0
+        for _, entry in ipairs(composer.compose(platform, false, false)) do
+            if entry.select == "--case-shards=bundletest" then
+                shards = shards + 1
+            end
+        end
+        for _, leg in ipairs(legs) do
+            if leg.kind == "gates" then
+                gates = gates + 1
+            elseif leg.select == "--case-shards=bundletest" then
+                bundle = bundle + 1
+            else
+                slices = slices + 1
+                test.eq(leg.jobs, 2)
+                test.eq(leg.shards, shards > 0 and 2 or 3)
+                test(not leg.select:find("bundletest", 1, true) or shards == 0, "a dealt suite leaves the slice")
+            end
+        end
+        test.eq(gates, 1, platform.key .. " keeps its native gates")
+        test.eq(bundle, shards, platform.key .. " keeps every bundletest shard")
+        test.eq(slices, shards > 0 and 2 or 3)
+        local many = {}
+        for index = 1, 40 do
+            many[index] = "suite" .. index .. "test"
+        end
+        test.eq(#composer.changedSuites(platform, many, groups) - gates, composer.SLICE_LEGS)
+        test.eq(composer.changedSuites(platform, {"corpustest"}, groups), nil, "the external corpus runs every lane")
+        test.eq(composer.changedSuites(platform, {"benchrunnertest"}, groups), nil, "measurements run every lane")
+    end
+    -- A slice leg's selection is suite names, which every shard deals alike;
+    -- the shard passes the runner only its share, never the names again.
+    local shardFile = assert(io.open(".github/scripts/run-suite-shard.sh", "rb"))
+    local shard = shardFile:read("*a")
+    shardFile:close()
+    local filter = shard:match("filters=%(%)\nfor argument in \"%$@\"; do\n(.-)\ndone")
+    test(filter and filter:find("--*) filters+=", 1, true) and filter:find("*) ;;", 1, true),
+        "run-suite-shard.sh keeps only options as filters")
+    local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
+    local workflow = file:read("*a"):gsub("\r\n", "\n")
+    file:close()
+    test(workflow:find("SELECTED_SUITES: ${{ steps.changed-suites.outputs.suites }}", 1, true),
+        "the matrix hears which suites a suite-only change reaches")
+    test(workflow:find("github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'", 1, true),
+        "the nightly run and a dispatch keep every lane")
+end
+
 function M.localBatchSelectionUsesTheCiSurfaceUnion()
     local localPolicy = dofile("scripts/test-selection.lua")
     test(localPolicy.select({"src/nupp/compiler/check/callexpr.nupp"}).all)
