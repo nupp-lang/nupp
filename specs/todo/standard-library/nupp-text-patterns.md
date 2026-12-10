@@ -12,8 +12,8 @@ compiled patterns. The [design](#design) describes the shared parser,
 matching contract and resource limits.
 
 1. **One facility.** Strings and compiled Pattern objects share one language,
-   one parser and one generated matcher written in Nupp. No regex, PEG, LPeg
-   or native matcher is added.
+   one parser and one generated matcher written in Nupp. No regex or native
+   matcher is added.
 2. **Lua compatible, extended by default.** Lua's pattern features keep their
    behavior; counts, alternatives, groups and named captures are added within
    Rust regex's feature ceiling. An exact Lua mode is available.
@@ -64,8 +64,8 @@ any remaining legacy main callers.
 
 ### Decisions
 
-1. Pattern is the shared text-matching facility. There is no separate PEG
-   grammar API, PEG VM, pattern-bytecode interpreter or native matching engine.
+1. Pattern is the shared text-matching facility. There is no separate
+   grammar API, pattern-bytecode interpreter or native matching engine.
 2. Plain strings and Pattern objects default to `extended=true`. The change to
    escaped opening braces is deliberate and covered by migration tests.
 3. Unicode is explicit and defaults off. Byte mode keeps Lua's classes, byte
@@ -130,7 +130,7 @@ Parse a block by its complete structure, never by substring guesses:
   Counts can quantify completed captures under explicit capture rules.
   Empty-match repetition terminates by defined rules.
 - Alternatives are leftmost-first, and a later failure can reconsider an
-  earlier choice; they are not PEG's committed choice. Captures are numbered in
+  earlier choice. Captures are numbered in
   source order, whichever alternative participates.
 
 Any further block prefix or escape needs a language decision and fixtures.
