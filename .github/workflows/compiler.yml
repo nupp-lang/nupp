@@ -366,6 +366,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.sha }}
         run: |
+          # A docs-only entry's queue run ran only what its own paths select
+          # (see "Name the changed paths"). When the queue landed it on top of
+          # code in the same push, that run holds none of the code's legs,
+          # timings or builds, so this push runs as an uncovered one does.
+          git diff --name-only --no-renames "$HEAD_SHA^1" "$HEAD_SHA" > own-paths.txt 2>/dev/null || : > own-paths.txt
+          narrowed=$(luajit -e '
+            local function read(name)
+              local paths = {}
+              for line in io.lines(name) do
+                if line ~= "" then paths[#paths + 1] = line end
+              end
+              return paths
+            end
+            local classifier = dofile(".github/scripts/classify-changes.lua")
+            io.write(classifier.docsOnly(read("own-paths.txt")) and not classifier.docsOnly(read("changed-paths.txt"))
+              and "yes" or "no")') || narrowed=no
+          if [ "$narrowed" = yes ]; then
+            echo "The merge queue ran only this commit's documentation; the code it landed with runs here." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           found=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs" \
             -f event=merge_group -f head_sha="$HEAD_SHA" -f status=success -F per_page=5 \
             --jq '[.workflow_runs[] | select(.head_sha == env.HEAD_SHA and .conclusion == "success")] | (.[0] // empty) | "\(.id) \(.html_url)"') || found=''
