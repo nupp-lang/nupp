@@ -35,17 +35,19 @@ const stitcher = require("nupp.runtime.core.stitcher")
 export const THRESHOLD: uint64 = 64ULL
 
 --- Services.jit before the JIT is asked for, and once it is found off;
---- otherwise it is the address of its guestscope.Tiering.
+--- otherwise it is the address of its guestscope.Tiering. They are
+--- guestscope.JIT_UNASKED and JIT_OFF, spelled out: the generated-C runtime
+--- emits a constant only from a literal.
 export const UNASKED: uint64 = 0ULL
 
-export const OFF: uint64 = guestscope.JIT_OFF
+export const OFF: uint64 = 1ULL
 
 -- The headers, two words each: the header's address, and its count below
--- THRESHOLD, DONE once its function has no code to enter there, or the
--- entry. A power of two, probed linearly up to PROBES slots.
+-- THRESHOLD, DONE (THRESHOLD) once its function has no code to enter
+-- there, or the entry. A power of two, probed linearly up to PROBES slots.
 const HEADERS: uint64 = 1024ULL
 const PROBES: uint64 = 16ULL
-const DONE: uint64 = THRESHOLD
+const DONE: uint64 = 64ULL
 -- The functions, three words each: the bytecode's address, its code's
 -- address (REFUSED when it could not be compiled), and where its entries
 -- start among ENTRY_WORDS, one per instruction, each one more than the
@@ -189,7 +191,7 @@ local function compile(ctx: voidptr, frame: voidptr, s: voidptr, record: uint64)
     native.store64(r, native.fieldOffset<stitcher.Request>("workWords"), workWords)
     if stitcher.stitch(r) == 0ULL or compiled.publish(codes, number) ~= 1ULL then
         local _ = compiled.free(codes, number)
-        os.unmapPages(work as voidptr, workWords * 8ULL)
+        os.unmapPages(native.pointer(workAt), workWords * 8ULL)
         return
     end
     local entries = field(s, native.fieldOffset<guestscope.Tiering>("entries")) + used * 8ULL
@@ -198,11 +200,11 @@ local function compile(ctx: voidptr, frame: voidptr, s: voidptr, record: uint64)
         native.store64(
             native.pointer(entries),
             native.index(i * 8ULL),
-            native.load64(work as voidptr, native.index(i * 8ULL))
+            native.load64(native.pointer(workAt), native.index(i * 8ULL))
         )
         i = i + 1ULL
     end
-    os.unmapPages(work as voidptr, workWords * 8ULL)
+    os.unmapPages(native.pointer(workAt), workWords * 8ULL)
     native.store64(s, native.fieldOffset<guestscope.Tiering>("entriesUsed"), used + count)
     native.store64(
         s,

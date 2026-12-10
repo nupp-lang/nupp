@@ -302,6 +302,9 @@ local CASES: {[string]: {
         modules = {"catalog-pe-cleanups-files"},
         compiler = "tests/core/guests/lowered.lua"
     },
+    -- A hot loop the bundle runtime tiers up under NUPP_CORE_JIT=1
+    -- (petieruptest).
+    peTierUp = {fixture = "catalog-pe-tierup", version = 8},
     callsProtected = {fixture = "catalog-calls-protected", version = 8},
     protectedpacks = {fixture = "catalog-protected-packs", version = 8},
     compoundfloat = {fixture = "catalog-compound-float", version = 8},

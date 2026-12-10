@@ -35,7 +35,10 @@ local UNLIMITED = -1
 local CALLEES = {
     ["nupp.runtime.core.guestops.charge"] = true,
     ["nupp.runtime.core.guestops.fail"] = true,
-    ["nupp.runtime.core.guestops.cellHeader"] = true
+    ["nupp.runtime.core.guestops.cellHeader"] = true,
+    -- Tier-up's counter, which Jmp, JmpIf and JmpIfNot call only where the
+    -- context carries templates: never here.
+    ["nupp.runtime.core.tiering.backEdge"] = true
 }
 -- The window's initial words: tagged values of each kind the opcodes test.
 local WORDS = {
@@ -444,6 +447,10 @@ local function image(s, stitched, code, enter)
     emit(arm.cmp_reg(64, 0, 9))
     emit(arm.csel(64, 0, 10, 31, 0))
     emit(arm.ret(30))
+    -- tiering.backEdge(ctx, frame, pc, scope): no code to enter.
+    symbols["nupp.runtime.core.tiering.backEdge"] = #w * 4
+    emit(arm.movz(64, 0, 0, 0))
+    emit(arm.ret(30))
     -- The exit handler: records one past the instruction it was given.
     local halt = #w * 4
     if enter then
@@ -638,6 +645,11 @@ void guestops_fail (void *ctx, void *frame, void *pc, uint64_t status, void *s) 
 
 uint64_t guestops_cellHeader (uint64_t value) {
   return value == CELL ? (uint64_t)(uintptr_t)cellHeaderBytes : 0;
+}
+
+uint64_t tiering_backEdge (void *ctx, void *frame, void *pc, void *s) {
+  (void)ctx; (void)frame; (void)pc; (void)s;
+  return 0;
 }
 
 static inline uint64_t ticks (void) {
