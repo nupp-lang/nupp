@@ -1,9 +1,10 @@
 module nupp.core.catalogpecleanups
 
 -- Owners released by the partial evaluator (pecleanupstest): every function
--- here binds a file another module opens to a local of its body, or makes
--- one a statement uses, and the evaluator releases each as the function
--- returns, ends or fails, and as the statement ends. The initializer, lowered
+-- here binds a file another module opens to a local, or makes one a
+-- statement uses, and the evaluator releases each as the function returns,
+-- ends or fails, as the statement ends, and as the scope that declares it
+-- ends or a `break` or `continue` leaves it. The initializer, lowered
 -- as any other, checks the order the files closed in. Case
 -- peCleanupsLowered builds the same program through functiongraph alone,
 -- and both answer the same result.
@@ -88,6 +89,85 @@ local function leaving(id: integer): integer
     return f.id
 end
 
+-- Each iteration's files close as it ends, at a `continue` and at a
+-- `break`, and a `do` block's as it ends, before the loop goes on.
+local function iterating(id: integer): integer
+    local total: integer = 0
+    for i = id, id + 5 do
+        local f = files.open(i)
+        if i == id + 1 then
+            continue
+        end
+        if i == id + 3 then
+            break
+        end
+        do
+            local g = files.open(i + 5)
+            total = total + g.id
+        end
+        total = total + f.id
+    end
+
+    return total
+end
+
+-- A `break` from an `if` arm closes the arm's file, then the iteration's;
+-- the file made before the loop closes as the function returns.
+local function whiling(id: integer, n: integer): integer
+    local f = files.open(id)
+    local i: integer = 0
+    while i < n do
+        i = i + 1
+        local g = files.open(i)
+        files.check(g.id)
+        if i == 2 then
+            local h = files.open(7)
+            i = h.id
+            break
+        end
+    end
+
+    return f.id
+end
+
+-- A `repeat` test reads the iteration's file, which closes after it.
+local function repeating(id: integer): integer
+    local n: integer = 0
+    repeat
+        local f = files.open(id + n)
+        n = n + 1
+    until f.id >= id + 1
+
+    return n
+end
+
+-- An arm's files close, last first, as the arm ends.
+local function branching(id: integer): integer
+    local n: integer = 0
+    if id > 5 then
+        local f = files.open(1)
+        n = f.id
+    elseif id > 2 then
+        local f = files.open(id)
+        n = f.id * 10
+        local g = files.open(id + 1)
+        n = n + g.id
+    end
+
+    return n + files.closed()
+end
+
+-- A call that raises in an iteration closes its file, then the function's.
+local function failingLoop(id: integer): integer
+    local f = files.open(id)
+    for i = id - 3, id - 1 do
+        local g = files.open(i)
+        files.check(g.id)
+    end
+
+    return f.id
+end
+
 local score = 0
 if held(1) == 10 and files.closed() == 1 then
     score = score + 1
@@ -132,6 +212,27 @@ end
 files.reset()
 if second(3) == 7 and files.closed() == 43 then
     score = score + 512
+end
+files.reset()
+if iterating(1) == 18 and files.closed() == 612834 then
+    score = score + 1024
+end
+files.reset()
+if whiling(9, 4) == 9 and files.closed() == 1729 then
+    score = score + 2048
+end
+files.reset()
+if repeating(3) == 2 and files.closed() == 34 then
+    score = score + 4096
+end
+files.reset()
+if branching(3) == 77 and files.closed() == 43 then
+    score = score + 8192
+end
+files.reset()
+ok, problem = pcall(failingLoop, 5)
+if not ok and problem == "too big" and files.closed() == 235 then
+    score = score + 16384
 end
 
 export const result = score * 100 + seen
