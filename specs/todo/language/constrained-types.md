@@ -49,8 +49,7 @@ until a release carrying them is pinned as stage zero.
 
 All three reduce to the same normalized nodes and the same fingerprint. The
 combinators are the core because they are the only form that composes under
-a const parameter. Grammar constraints use a separate construct (see
-[PEG constraints](#peg-constraints)).
+a const parameter.
 
 ### Admission rule
 
@@ -241,8 +240,8 @@ does not reject NaN.
 
 A failed `types.admit` uses Nupp's existing error mechanism, carrying the
 call location, the alias and the failed constraint. Inside one admission the
-order is base membership, then the predicate in normalized order, then any
-grammar recognizer, and a failed conjunct stops evaluation. An admission is
+order is base membership, then the predicate in normalized order, and a
+failed conjunct stops evaluation. An admission is
 an ordinary call: it adds a possible raise to the function that writes it.
 
 One checked obligation representation serves the core, compiled tiers and
@@ -279,30 +278,9 @@ end
 - Constraint changes reach exported type fingerprints, incremental
   dependencies, reflected descriptors, comptime caches and emitted artifacts.
 
-### PEG constraints
-
-A PEG match is a call into a materialized matcher, which the predicate
-subset refuses (`NUPP2122`). A grammar-constrained string type is its own
-construct that shares the admission model but not the representation:
-
-- The base is `string`, with Nupp's textual PEG grammar and byte semantics.
-- The match covers the whole string from byte 1. A compiled recognizer is
-  start-anchored and `isMatch` searches, so whole-value matching is the
-  anchored call on the validated canonical graph with an end assertion.
-- Only pure recognizer grammars are allowed: no captures, host callbacks,
-  external actions or `%name` factories.
-- The grammar is parsed and validated at compile time (`NUPP2417` at the
-  source). A recognizer is materialized once, only when runtime validation
-  is needed.
-- Implication means the same validated grammar and options. Known strings are
-  matched during checking within deterministic budgets, and an exceeded
-  budget is reported. Transformations, including concatenation, drop the
-  fact.
-- With a length constraint, the order is base, then length, then recognizer.
-
 ### Not in scope
 
-User-supplied predicates and proof plugins, automatic grammar implication,
+User-supplied predicates and proof plugins, grammar-constrained strings,
 Unicode character and grapheme lengths, mutable collection length
 invariants, floating-point and boxed wide ranges, native physical storage
 refinements, implicit higher-order conversion wrappers, `T[low..high]`
@@ -314,7 +292,7 @@ Each implementation task extends the existing annotation, type-level,
 comptime, effect, runtime and AOT suites, and new language documentation
 needs doctest coverage.
 
-- [ ] `refinement-independent-paths` Advance scalar and PEG refinements (**PARALLEL**)
+- [ ] `refinement-independent-paths` Advance scalar refinements
   - [ ] `scalar-refinement-delivery` Extend checked scalar refinement
     - [ ] `ct-scalar-foundations` Finish the predicate surface and admission positions (**PARALLEL**)
       - [ ] `ct-predicate-handle` Add the predicate handle and its combinators
@@ -349,10 +327,3 @@ needs doctest coverage.
         - Door: one-way: const parameters accept constrained alias domains such as `<const N: ShiftCount>`, which library signatures will rely on.
         - `<const N: ShiftCount>` accepts a proved constant and refuses an unknown or runtime-validated one.
         - Admission behavior matches across the native core, compiled tiers and browser lanes, and language and reference docs show constrained aliases with doctests.
-  - [ ] `ct-peg-refinement` Specify whole-value PEG refinement
-    - [ ] `ct-peg-design` Pin down how a grammar-constrained type is written
-      - Depends on spec: `landing-stage-2`
-      - The "PEG constraints" section of this spec gives the grammar-constrained string type's spelling and one example alias with a value it admits and one it refuses.
-    - [ ] `ct-peg-recognizer` Build the grammar-constrained string type
-      - Door: one-way: the grammar-constrained string type is a new type construct, spelled as `ct-peg-design` records, that user and library aliases will rely on.
-      - A grammar-constrained string type matches the whole value, refuses captures and callbacks, reports invalid grammars at compile time, materializes its recognizer once, and checks known strings within a reported budget.
