@@ -226,6 +226,23 @@ jobs:
                 base=$(git merge-base "$target" "$HEAD_SHA" 2>/dev/null || true)
                 ;;
             esac
+            # An entry whose own change, against the entry ahead of it, is
+            # documentation or specs alone has that entry's code, and that
+            # entry runs its own checks; if it fails, GitHub rebuilds this one
+            # without it. So this entry runs only what its own paths select.
+            if usable "$HEAD_SHA^1"; then
+              git diff --name-only --no-renames "$HEAD_SHA^1" "$HEAD_SHA" > own-paths.txt
+              docs=$(luajit -e '
+                local paths = {}
+                for line in io.lines("own-paths.txt") do
+                  if line ~= "" then paths[#paths + 1] = line end
+                end
+                io.write(dofile(".github/scripts/classify-changes.lua").docsOnly(paths) and "yes" or "no")') || docs=no
+              if [ "$docs" = yes ]; then
+                base=$(git rev-parse "$HEAD_SHA^1")
+                echo "This entry changes only documentation or specs; it runs what those select, and the entry ahead runs the rest." >> "$GITHUB_STEP_SUMMARY"
+              fi
+            fi
           elif [ "$EVENT" = push ] && [ "$trunk" = true ]; then
             # A trunk is compared against the last commit of its own that a
             # run of this workflow passed.

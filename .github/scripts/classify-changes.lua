@@ -313,6 +313,21 @@ function classifier.surfacesOf(path)
     return found
 end
 
+--- Whether every path is documentation or a design spec, and there is one.
+--- A merge queue entry whose own change is that runs only what those paths
+--- select: its tree's code is the entry ahead's, which runs its own checks.
+function classifier.docsOnly(paths)
+    for _, path in ipairs(paths) do
+        for surface in pairs(classifier.surfacesOf(path)) do
+            if surface ~= "docs" and surface ~= "specs" then
+                return false
+            end
+        end
+    end
+
+    return #paths > 0
+end
+
 local function select(jobs, name, why, reasons)
     if not jobs[name] then
         jobs[name], reasons[name] = true, why
