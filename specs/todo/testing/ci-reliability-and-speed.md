@@ -71,24 +71,24 @@ and feedback times.
     - [x] `ci-case-shard-listing` Start a case-sharded leg without listing every case suite again
       - A case-sharded leg (`--case-shards=`) runs its first case within 90 seconds of its suite step starting.
       - The shards of one selection still run every case it lists exactly once between them.
-    - [ ] `ci-slow-cases` Speed up the slowest suite cases
+    - [x] `ci-slow-cases` Speed up the slowest suite cases
       - Each of these cases, the ten slowest on either platform in the 2026-12-09 core-dev suite timings (Linux arm64 and Windows x64 seconds), takes at most half its listed time on each platform, or the PR names what bounds it: `bundleprovidertest/aBinarySelectsOneProviderForItsMixedNativeClosure` (269, 1358), `bundlescopetest/taskScopesOwnAndCancelWorkerTasks` (361, 1248), `builtinclosuretest/xmlIsCarriedOnlyWhereItIsReached` (466, 1242), `bundlebuffertest/bufferFreezeSelectsTheEngineAndFeedsReaders` (291, 1197), `bundleforktest/aSpawnedChildForkingOnAFullScopeDoesNotDeadlock` (325, 1119), `bundlelifetimetest/aLongLivedScopeListsOnlyTheWorkerTasksItStillOwes` (226, 1117), `bundlechanneltest/aStampedBinaryParksChannelWaitsWithoutBlockingSiblingTasks` (347, 1047), `bundletest/packagedCheckpointResumesACoroutineInAnotherProcess` (349, 1043), `bundletest/supervisedCoreRefusesAnOpenSocket` (98, 1017) and `bundletest/aFileCheckpointReopensWithoutTruncatingAndRefusesChangedContents` (213, 987).
       - A test is removed only when another test still covers its behavior, and the PR names that test for each one removed.
     - [ ] `ci-shared-leg-reliability` Keep `Linux arm64 / shared 1/4` from failing
       - In 30 consecutive completed runs of the leg on `core-dev` pushes, merge groups and ready PRs, none fails, or each failure has a fix for its cause.
     - [ ] `ci-suite-selection` Select suites by what a change reaches, locally then in CI
-      - [ ] `ci-test-changed-suites` Let `scripts/test-changed` run only the suites a suite-only change can reach
+      - [x] `ci-test-changed-suites` Let `scripts/test-changed` run only the suites a suite-only change can reach
         - When every changed path is a suite file under `tests/`, `scripts/test-changed` runs those suites and each suite file that requires or loads one of them, and nothing else.
         - Any other changed path keeps today's selection.
         - `cichangeclassifiertest` covers a suite-only change, a suite another suite requires, and a change that also touches a helper.
         - The PR gives `scripts/test-changed` wall times on this repository's Mac for one suite-only change, before and after.
       - [ ] `ci-queue-suite-slices` Run only the reached suites in CI when a change touches only suite files
-        - When every path a pull request, merge group or trunk push changes is a suite file under `tests/`, each selected platform runs one leg of the suites `scripts/test-selection.lua` reaches, and no other lane.
+        - When every path a pull request, merge group or trunk push changes is a suite file under `tests/`, each selected platform runs its native gates, every shard of each lane that deals a reached suite by case, and the other suites `scripts/test-selection.lua` reaches in legs dealt by recorded time, and no other lane.
         - The nightly run and a dispatch run every lane, and any other changed path keeps the full lanes.
-        - `cichangeclassifiertest` covers the one-leg matrix and the workflow's hand-off of the suites.
-        - The PR gives the runner-minutes and wall time of a suite-only change's run against those of a full run.
+        - `cichangeclassifiertest` covers that matrix and the workflow's hand-off of the suites.
   - [ ] `ci-five-times-measure` Measure each event's wall time before and after
     - `docs/evidence/ci-five-times/README.md` gives the mean and median `compiler.yml` wall time, run creation to last update, for `core-dev` pushes, `merge_group` runs and ready-PR runs, measured the same way on the runs before the changes and on at least 10 runs per event after them.
+    - The same file gives the runner-minutes and wall time of a suite-only change's run against those of a full run.
 - [ ] `ci-independent-followups` Advance independent CI reliability work (**PARALLEL**)
   - [ ] `ci-platform-cost-and-deadlines` Measure platform costs and tune healthy deadlines
     - [ ] `ci-independent-measurements` Measure platform baselines, cache, latency and resource costs (**PARALLEL**)
