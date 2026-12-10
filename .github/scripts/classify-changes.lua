@@ -75,6 +75,8 @@ local rules = {
     {"%.md$", {"docs"}, except = {"^specs/"}},
     -- Design specs are outside the documentation target's sources and pages.
     {"^specs/.*%.md$", {"specs"}},
+    -- `builtinwithouttest` reads this page, and it runs outside the docs group.
+    {"^docs/learn/projects/builtins%.md$", {"docs", "packaging"}},
     {"^about%.toml$", {"docs", "packaging"}},
     {"^scripts/build%-pages%.mjs$", {"docs"}},
     {"^scripts/docs%-serve%.mjs$", {"docs"}},

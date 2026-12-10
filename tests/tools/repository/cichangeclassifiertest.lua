@@ -764,6 +764,8 @@ function M.onlyDocumentationAndSpecsAreDocsOnly()
     test.eq(classifier.docsOnly({"specs/todo/testing/ci-reliability-and-speed.md", "src/nupp/compiler/check.nupp"}), false)
     test.eq(classifier.docsOnly({"README.md", "tests/tools/test/runnertest.lua"}), false)
     test.eq(classifier.docsOnly({}), false)
+    -- A page a suite outside the docs group reads is not documentation alone.
+    test.eq(classifier.docsOnly({"docs/learn/projects/builtins.md"}), false)
     local docs = classifier.classify({"specs/todo/testing/ci-reliability-and-speed.md"})
     test.eq(docs.jobs["linux-integration"], nil)
     test.eq(docs.jobs["windows-integration"], nil)
