@@ -1,21 +1,24 @@
 --[[
 The owners a function the partial evaluator builds holds, released as
 `functiongraph`'s cleanup protocol releases them (vm/functiongraph.nupp,
-`registerCleanup` to `cleanupReturn`), for the part of it this slice of
-specs/todo/compiler/partial-evaluation-compiler.md moves: a local of the
-function's own body that binds an affine value, and the temporaries a
-statement makes, which it releases when it ends. Each is an entry of what the
-function holds, its value and whether it is still live, and every path out of
-the function releases the live ones, last registered first: a return, falling
-off the end, and the failure edge after each call that may raise, which
-then raises what landed. The tagged profile's cleanup variant emits each
-release, status check and failure as it does for `functiongraph`.
+`registerCleanup` to `cleanupReturn`, `finishScope` and `loopTransfer`), for
+the part of it these slices of specs/todo/compiler/partial-evaluation-compiler.md
+move: a local that binds an affine value, and the temporaries a statement
+makes, which it releases when it ends. Each is an entry of what the function
+holds, its value and whether it is still live. The live ones a scope declared
+release, last registered first, where it ends (`close`): a block's end, an
+`if` arm's and each loop iteration's. Every path out of a scope releases the
+live ones it leaves: a `break` or `continue` those of the loop's iterations
+(`leave`), and a return, falling off the end and the failure edge after each
+call that may raise every one, the failure edge then raising what landed. The
+tagged profile's cleanup variant emits each release, status check and failure
+as it does for `functiongraph`.
 
 Whether an entry is live is known while the function is built, since every
-owner belongs to the function's own body and every temporary to one
-statement, so no release is tested for at run time. A release clears it on
-the path that releases, which then ends, and the paths built after it find
-it live again.
+owner belongs to the scope that declares it and every temporary to one
+statement, and every path into a place holds the same ones, so no release is
+tested for at run time. A release that leaves clears it on the path that
+leaves, which then ends, and the paths built after it find it live again.
 
 `refusal` names every other cleanup construct a function holds, which the
 evaluator refuses before it starts and `route` records.
@@ -64,10 +67,32 @@ local function modes(node: any): any
     return t and t.tag == "func" and t.paramPack and (t.paramPack.modes or {}) or nil
 end
 
--- What of checked `node` this slice does not release, or nil. `top` when it
--- is a statement of the function's own body, `conditional` when it is in an
--- expression only some paths evaluate.
-local function unsupported(node: any, top: boolean, conditional: boolean): string?
+const LOOPS: {[string]: boolean} = {whileStmt = true, repeatStmt = true, fornumStmt = true, forinStmt = true}
+
+-- Whether a `continue` in `node`, outside the loops and functions it holds,
+-- goes round the loop `node` is the body of.
+local function continues(node: any): boolean
+    if type(node) ~= "table" or cst.isToken(node) then
+        return false
+    end
+    local kind = node.kind
+    if kind == "continueStmt" then
+        return true
+    elseif LOOPS[kind] or kind == "funcbody" then
+        return false
+    end
+    for _, child in ipairs(kind == "block" and node.stats or node) do
+        if continues(child) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- What of checked `node` this slice does not release, or nil. `conditional`
+-- when it is in an expression only some paths evaluate.
+local function unsupported(node: any, conditional: boolean): string?
     local kind = node.kind
     if node.automaticOwnerReinit ~= nil then
         return "reinitialized owner"
@@ -131,12 +156,19 @@ local function unsupported(node: any, top: boolean, conditional: boolean): strin
             end
         end
     end
+    -- The until test reads the body's owners, which a `continue` that skips
+    -- some of them leaves live on only some of the paths into it.
+    if kind == "repeatStmt" and node.body and continues(node.body) then
+        for _, stat in ipairs(node.body.stats or {}) do
+            if stat.automaticOwners ~= nil then
+                return "continue in a repeat whose body declares an owner"
+            end
+        end
+    end
     -- A block lists the owners its statements declare.
     if node.automaticOwners ~= nil and kind ~= "block" then
-        if kind ~= "localStmt" or not top then
-            return "owner in a nested scope"
-        elseif node.syntheticLoopOwner then
-            return "loop owner"
+        if kind ~= "localStmt" then
+            return "owner of a " .. tostring(kind)
         end
         for index in pairs(node.automaticOwners) do
             local ok, owner = pcall(functioncleanup.localOwner, node, index)
@@ -160,12 +192,12 @@ export function refusal(p: any, owner: any): string?
     if top == nil or top.kind ~= "block" then
         return REFUSAL .. ": body that is not a block in " .. tostring(owner.name)
     end
-    local walk: function(any, boolean, boolean): string?
-    walk = function(node: any, isTop: boolean, conditional: boolean): string?
+    local walk: function(any, boolean): string?
+    walk = function(node: any, conditional: boolean): string?
         if type(node) ~= "table" or cst.isToken(node) then
             return nil
         end
-        local what = unsupported(node, isTop, conditional)
+        local what = unsupported(node, conditional)
         if what ~= nil then
             local token = cst.firstToken(node)
             local at = token and string.format(" at %d:%d", token.line, token.col) or ""
@@ -189,7 +221,7 @@ export function refusal(p: any, owner: any): string?
             inner = true
         end
         for _, child in ipairs(children) do
-            local why = walk(child, node == top, inner)
+            local why = walk(child, inner)
             if why ~= nil then
                 return why
             end
@@ -198,7 +230,7 @@ export function refusal(p: any, owner: any): string?
         return nil
     end
 
-    return walk(top, false, false)
+    return walk(top, false)
 end
 
 -- Registers `owner`, whose value `value` checked type `t` owns, made at
@@ -262,11 +294,12 @@ local function release(ev: any, entry: any, node: any, reason: string): boolean
     return true
 end
 
--- Releases every live entry, last first. True when one was released.
-local function unwind(ev: any, node: any, reason: string): boolean
+-- Releases every live entry past the first `mark`, last first. True when
+-- one was released.
+local function unwind(ev: any, node: any, reason: string, mark: integer?): boolean
     local entries = ev.cleanups.entries
     local released = false
-    for index = #entries, 1, -1 do
+    for index = #entries, (mark or 0) + 1, -1 do
         if release(ev, entries[index], node, reason) then
             released = true
         end
@@ -340,6 +373,36 @@ export function finishTemporaries(ev: any, mark: integer, node: any): nil
     if released and builder.reachable(ev.b) then
         settle(ev, node)
     end
+end
+
+--- Closes the scope that opened when `ev` held `mark` entries, where it
+--- ends: the live owners it declared release, last first, and are
+--- forgotten. Where its end is not reached they are only forgotten.
+export function close(ev: any, mark: integer, node: any): nil
+    local state = ev.cleanups
+    local entries = state.entries
+    local released = builder.reachable(ev.b) and unwind(ev, node, "scope", mark)
+    for index = #entries, mark + 1, -1 do
+        state.byOwner[entries[index].owner] = nil
+        entries[index] = nil
+    end
+    if released and builder.reachable(ev.b) then
+        settle(ev, node)
+    end
+end
+
+--- Leaves the scopes opened since `ev` held `mark` entries by `exit`, a
+--- `break` or `continue` (`breakStmt` or `continueStmt`), which `jump` then
+--- takes: the live owners they declared release on this path alone.
+export function leave(ev: any, mark: integer, node: any, exit: string, jump: function(): nil): nil
+    local saved = lives(ev)
+    if unwind(ev, node, exit, mark) then
+        settle(ev, node)
+    end
+    if builder.reachable(ev.b) then
+        jump()
+    end
+    relive(ev, saved)
 end
 
 --- `local` statement `stat` binds `values`, the graph values of its names:

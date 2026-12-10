@@ -197,10 +197,14 @@ function M.aQueueCoveredPushKeepsOnlyWhatSavesTheTrunksCaches()
     local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
     local workflow = file:read("*a"):gsub("\r\n", "\n")
     file:close()
-    test(workflow:find("NUPP_CI_QUEUE_COVERED: ${{ steps.queue-run.outputs.url != '' }}", 1, true),
-        "the classifier hears when the queue covered the push")
-    test(workflow:find("-f event=merge_group -f head_sha=\"$HEAD_SHA\" -f status=success", 1, true),
-        "only a successful queue run of the same commit covers it")
+    test(
+        workflow:find("NUPP_CI_QUEUE_COVERED: ${{ steps.queue-run.outputs.url != '' }}", 1, true),
+        "the classifier hears when the queue covered the push"
+    )
+    test(
+        workflow:find("-f event=merge_group -f head_sha=\"$HEAD_SHA\" -f status=success", 1, true),
+        "only a successful queue run of the same commit covers it"
+    )
 end
 
 function M.linuxOnlyDropsEveryNonLinuxJob()
@@ -761,7 +765,13 @@ end
 function M.onlyDocumentationAndSpecsAreDocsOnly()
     local classifier = dofile(".github/scripts/classify-changes.lua")
     test.eq(classifier.docsOnly({"specs/todo/testing/ci-reliability-and-speed.md", "docs/guide.md"}), true)
-    test.eq(classifier.docsOnly({"specs/todo/testing/ci-reliability-and-speed.md", "src/nupp/compiler/check.nupp"}), false)
+    test.eq(
+        classifier.docsOnly({
+            "specs/todo/testing/ci-reliability-and-speed.md",
+            "src/nupp/compiler/check.nupp"
+        }),
+        false
+    )
     test.eq(classifier.docsOnly({"README.md", "tests/tools/test/runnertest.lua"}), false)
     test.eq(classifier.docsOnly({}), false)
     -- A page a suite outside the docs group reads is not documentation alone.
@@ -770,6 +780,125 @@ function M.onlyDocumentationAndSpecsAreDocsOnly()
     test.eq(docs.jobs["linux-integration"], nil)
     test.eq(docs.jobs["windows-integration"], nil)
     test.eq(docs.jobs.fixpoint, nil)
+end
+
+-- Documentation and specs reach no compiler, native, GPU or delivery job, in
+-- the full selection and in each profile that narrows it. A page the docs site
+-- builds needs only the Linux compiler build, and a spec nothing at all.
+function M.documentationAndSpecsProvisionNoCompilerNativeGpuOrDeliveryJob()
+    local ci = classifier()
+    local changes = {
+        {"docs/learn/language/types.md"},
+        {"README.md", "AGENTS.md"},
+        {"specs/todo/testing/ci-reliability-and-speed.md"},
+        {"docs/evidence/ci-five-times/README.md", "specs/todo/testing/ci-reliability-and-speed.md"},
+    }
+    for _, paths in ipairs(changes) do
+        local name = table.concat(paths, " ")
+        test(ci.docsOnly(paths), name .. " should be documentation alone")
+        local profiles = {
+            ["the full selection"] = ci.classify(paths),
+            ["a pull request"] = ci.forPullRequest(ci.classify(paths), false),
+            ["a queue-covered push"] = ci.forQueueCovered(ci.classify(paths)),
+        }
+        for profile, selection in pairs(profiles) do
+            for job in pairs(selection.jobs) do
+                test(job == "docs-site", ("%s selects %s under %s"):format(name, job, profile))
+            end
+        end
+        local covered = profiles["a queue-covered push"]
+        test.eq(table.concat(covered.builds, " "), ci.classify(paths).jobs["docs-site"] and "linux" or "")
+    end
+end
+
+-- One representative of each kind of change the plan names, with the jobs it
+-- has to select and the ones it has no way to reach.
+function M.eachKindOfChangeSelectsExactlyWhatCanObserveIt()
+    local suites = {"fast-checks", "linux-integration"}
+    local kinds = {
+        compiler = {
+            "src/nupp/compiler/check/callexpr.nupp",
+            {"fixpoint", "gpu-linux", "gpu-windows"},
+            {"docs-site", "no-rust"}
+        },
+        runtime = {
+            "src/nupp/runtime/scheduler.nupp",
+            {"fixpoint", "gpu-linux", "gpu-windows"},
+            {"docs-site", "no-rust"}
+        },
+        browser = {
+            "runtime/wasm/loader.mjs",
+            {"fixpoint", "windows-integration", "gpu-linux", "gpu-windows"},
+            {"docs-site", "no-rust"}
+        },
+        gpu = {"src/nupp/gpu/kernel.nupp", {"gpu-linux", "gpu-windows"}, {"docs-site", "no-rust"}},
+        packaging = {"templates/app/main.nupp", {}, {"fixpoint", "gpu-linux", "gpu-windows", "no-rust"}},
+        toolchain = {
+            "scripts/toolchain.pins",
+            {"fixpoint", "windows-integration", "macos-integration", "gpu-linux", "gpu-windows", "no-rust"},
+            {}
+        },
+        harness = {
+            "tests/tools/test/runnertest.lua",
+            {},
+            {"fixpoint", "gpu-linux", "gpu-windows", "docs-site", "no-rust"}
+        },
+        workflow = {
+            ".github/workflows/compiler.yml",
+            {"fixpoint", "macos-integration", "gpu-linux", "gpu-windows"},
+            {}
+        },
+    }
+    for kind, entry in pairs(kinds) do
+        local path, also, never = entry[1], entry[2], entry[3]
+        local jobs = jobsFor(path)
+        for _, name in ipairs(suites) do
+            test(jobs[name], ("%s change %s should select %s"):format(kind, path, name))
+        end
+        for _, name in ipairs(also) do
+            test(jobs[name], ("%s change %s should select %s"):format(kind, path, name))
+        end
+        for _, name in ipairs(never) do
+            test(not jobs[name], ("%s change %s should not select %s"):format(kind, path, name))
+        end
+    end
+end
+
+-- Each classifier boundary names the platform and fixpoint jobs it requires,
+-- and the validator refuses a boundary that has none.
+function M.theValidatorRefusesABoundaryWithoutTheJobsItNeeds()
+    local validator = dofile(".github/scripts/validate-ci-coverage.lua")
+    local ci = classifier()
+    local claimed = {["windows-integration"] = "integration-windows", fixpoint = "fixpoint"}
+    local path = "src/nupp/compiler/check/callexpr.nupp"
+    test.eq(
+        #validator.boundaryProblems(
+            {compiler = {path = path, requires = {"windows-integration", "fixpoint"}}},
+            ci,
+            claimed
+        ),
+        0
+    )
+    local none = validator.boundaryProblems({compiler = {path = path, requires = {}}}, ci, claimed)
+    test.eq(#none, 1)
+    test(none[1]:find("requires no platform or fixpoint job", 1, true), none[1])
+    local unselected = validator.boundaryProblems(
+        {docs = {path = "docs/index.md", requires = {"fixpoint"}}},
+        ci,
+        claimed
+    )
+    test.eq(#unselected, 1)
+    test(unselected[1]:find("does not select", 1, true), unselected[1])
+    local unclaimed = validator.boundaryProblems({compiler = {path = path, requires = {"fixpoint"}}}, ci, {})
+    test.eq(#unclaimed, 1)
+    test(unclaimed[1]:find("no job in ci-coverage.json provides", 1, true), unclaimed[1])
+    -- Every boundary the map names, and the five the plan lists, are present.
+    local file = assert(io.open(".github/ci-coverage.json", "rb"))
+    local text = file:read("*a")
+    file:close()
+    for _, name in ipairs({"compiler sources", "runtime", "native C", "toolchain", "release packaging"}) do
+        test(text:find('"' .. name .. '": {', 1, true), name .. " should be a boundary in ci-coverage.json")
+    end
 end
 
 -- A group naming a suite that has been renamed fails at the point the group is
@@ -937,15 +1066,21 @@ function M.aSuiteOnlyChangeRunsItsSuitesBesideTheGates()
     local shard = shardFile:read("*a")
     shardFile:close()
     local filter = shard:match("filters=%(%)\nfor argument in \"%$@\"; do\n(.-)\ndone")
-    test(filter and filter:find("--*) filters+=", 1, true) and filter:find("*) ;;", 1, true),
-        "run-suite-shard.sh keeps only options as filters")
+    test(
+        filter and filter:find("--*) filters+=", 1, true) and filter:find("*) ;;", 1, true),
+        "run-suite-shard.sh keeps only options as filters"
+    )
     local file = assert(io.open(".github/workflows/compiler.yml", "rb"))
     local workflow = file:read("*a"):gsub("\r\n", "\n")
     file:close()
-    test(workflow:find("SELECTED_SUITES: ${{ steps.changed-suites.outputs.suites }}", 1, true),
-        "the matrix hears which suites a suite-only change reaches")
-    test(workflow:find("github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'", 1, true),
-        "the nightly run and a dispatch keep every lane")
+    test(
+        workflow:find("SELECTED_SUITES: ${{ steps.changed-suites.outputs.suites }}", 1, true),
+        "the matrix hears which suites a suite-only change reaches"
+    )
+    test(
+        workflow:find("github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'", 1, true),
+        "the nightly run and a dispatch keep every lane"
+    )
 end
 
 function M.localBatchSelectionUsesTheCiSurfaceUnion()
@@ -959,8 +1094,9 @@ function M.localBatchSelectionUsesTheCiSurfaceUnion()
         ["tests/stdlib/serde/serdetest.lua"] = "return {}",
         ["tests/integration/reload/hotreloadtest.lua"] = "return {}",
         ["tests/compiler/interop/cheadertest.lua"] = "return {}",
-        ["tests/integration/reload/hotreloadguaranteetest.lua"] =
-            'require("compiler.interop.cheadertest")\nrequire("integration.reload.hotreloadtest")',
+        [
+            "tests/integration/reload/hotreloadguaranteetest.lua"
+        ] = 'require("compiler.interop.cheadertest")\nrequire("integration.reload.hotreloadtest")',
         ["tests/tools/loadtest.lua"] = 'dofile(paths.tests .. "/integration/reload/hotreloadguaranteetest.lua")',
         ["tests/tools/repository/cichangeclassifiertest.lua"] = "return {}",
         ["tests/tools/test/testcachetest.lua"] = "return {}",
@@ -969,7 +1105,10 @@ function M.localBatchSelectionUsesTheCiSurfaceUnion()
     test(not one.all and #one.groups == 0)
     test.eq(table.concat(one.suites, ","), "cichangeclassifiertest,serdetest,testcachetest")
     local required = localPolicy.select({"tests/integration/reload/hotreloadtest.lua"}, suites)
-    test.eq(table.concat(required.suites, ","), "cichangeclassifiertest,hotreloadguaranteetest,hotreloadtest,loadtest,testcachetest")
+    test.eq(
+        table.concat(required.suites, ","),
+        "cichangeclassifiertest,hotreloadguaranteetest,hotreloadtest,loadtest,testcachetest"
+    )
     test(localPolicy.select({"tests/stdlib/serde/serdetest.lua", "tests/helpers/paths.lua"}, suites).all)
     test(localPolicy.select({"tests/stdlib/serde/gonetest.lua"}, suites).all)
     -- A `.nupp` suite is a suite file too, required by its module name.
