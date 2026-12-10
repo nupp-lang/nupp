@@ -6,6 +6,8 @@
 -- `functiongraph` builds that function. The core runs a fixture built both
 -- ways (tests/core/guests/run.lua, cases peCleanups and peCleanupsLowered)
 -- and holds both to one result, which records the order the owners closed in.
+-- The owner `assert` answers is the fixture's alone (`asserted`), since the
+-- program here has no library to bind `assert` to.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -96,6 +98,16 @@ local function known(): integer
     return f.id
 end
 
+-- An owner made before a loop, whose calls fail through its release.
+local function looping(id: integer): integer
+    local f = open(id)
+    local total: integer = 0
+    for i = 0, id do
+        total = total + check(i)
+    end
+    return total + f.id
+end
+
 -- An owner of a nested scope, which a later slice releases.
 local function nested(id: integer): integer
     if id > 0 then
@@ -106,7 +118,7 @@ local function nested(id: integer): integer
 end
 
 local r = reopen(5)
-export const result = held(1) + failing(1) + temporary(2) + both(3) + known() + nested(1) + r.id
+export const result = held(1) + failing(1) + temporary(2) + both(3) + known() + nested(1) + looping(1) + r.id
 ended(4)
 ]]
 
@@ -190,7 +202,7 @@ end
 
 function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
     local taken = routes()
-    for _, key in ipairs({"held", "ended", "failing", "temporary", "both", "known"}) do
+    for _, key in ipairs({"held", "ended", "failing", "temporary", "both", "known", "looping"}) do
         test.eq(taken[key], true, key .. ": " .. shown(taken[key]))
     end
 end
@@ -219,7 +231,7 @@ end
 -- at run time the owners it already knows are not live.
 function M.everyPathOutReleases()
     local evaluated, functiongraph = byName(routed), byName(lowered)
-    for name, least in pairs({held = 2, ended = 1, failing = 2, temporary = 1, both = 1, known = 1}) do
+    for name, least in pairs({held = 2, ended = 1, failing = 2, temporary = 1, both = 1, known = 1, looping = 2}) do
         local destroys = count(evaluated[name], "Destroy")
         assert(destroys >= least, name .. " destroys " .. destroys)
         assert(destroys <= count(functiongraph[name], "Destroy"), name .. " destroys more than functiongraph")

@@ -228,7 +228,7 @@ end
 local function kindOf(reason: string): string
     local plain = reason:gsub("^[^%s:]+:%d+: ", "")
     -- The evaluator names the function it refused in.
-    plain = plain:gsub(" in [^%s%[]+$", ""):gsub(" in [^%s%[]+ %[", " [")
+    plain = plain:gsub(" in <function %d+>", ""):gsub(" in [^%s%[]+$", ""):gsub(" in [^%s%[]+ %[", " [")
 
     return (plain:gsub(" at %d+:%d+", ""))
 end
