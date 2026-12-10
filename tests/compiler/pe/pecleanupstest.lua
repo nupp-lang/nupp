@@ -1,8 +1,9 @@
--- Owners released by the partial evaluator: a function whose body's locals
--- bind affine values, or whose statements make owning temporaries, is built
--- by the evaluator with the tagged profile's cleanup variant, which releases
--- each owner as the function returns, ends or fails and each temporary as its
--- statement ends. Every other cleanup construct is refused by name, and
+-- Owners released by the partial evaluator: a function whose locals bind
+-- affine values, or whose statements make owning temporaries, is built by
+-- the evaluator with the tagged profile's cleanup variant, which releases
+-- each owner as the function returns, ends or fails, as its scope ends or a
+-- break or continue leaves it, and each temporary as its statement ends.
+-- Every other cleanup construct is refused by name, and
 -- `functiongraph` builds that function. The core runs a fixture built both
 -- ways (tests/core/guests/run.lua, cases peCleanups and peCleanupsLowered)
 -- and holds both to one result, which records the order the owners closed in.
@@ -118,7 +119,7 @@ local function looping(id: integer): integer
     return total + f.id
 end
 
--- An owner of a nested scope, which a later slice releases.
+-- An owner of an arm, released as the function returns from it.
 local function nested(id: integer): integer
     if id > 0 then
         local f = open(id)
@@ -127,8 +128,94 @@ local function nested(id: integer): integer
     return 0
 end
 
+-- An owner of an arm, released as the arm ends.
+local function arm(id: integer): integer
+    local n: integer = 0
+    if id > 0 then
+        local f = open(id)
+        n = f.id
+    end
+    return n
+end
+
+-- An owner of a do block, released as the block ends.
+local function block(id: integer): integer
+    local n: integer = 0
+    do
+        local f = open(id)
+        n = f.id
+    end
+    return n
+end
+
+-- Owners of each iteration, released at a continue, at a break and as the
+-- iteration ends, of a counted loop and of a while loop.
+local function counted(id: integer): integer
+    local total: integer = 0
+    for i = 1, id do
+        local f = open(i)
+        if i == 2 then
+            continue
+        end
+        if i == 3 then
+            break
+        end
+        total = total + f.id
+    end
+    return total
+end
+
+local function whiling(id: integer): integer
+    local i: integer = 0
+    local total: integer = 0
+    while i < id do
+        i = i + 1
+        local f = open(i)
+        if i == 2 then
+            continue
+        end
+        if i == 3 then
+            break
+        end
+        total = total + f.id
+    end
+    return total
+end
+
+-- A repeat body that opens with a do block whose first statement leaves
+-- the loop: the block's owner is released as the block ends (the core
+-- fixture's leadblock checks when).
+local function leadblock(id: integer): integer
+    local n: integer = id
+    repeat
+        do
+            if n > 3 then
+                break
+            end
+            local f = open(n)
+            n = f.id + 1
+        end
+        n = n + closed
+    until closed > 5
+    return n
+end
+
+-- A repeat test reads the body's owner, and a continue goes to it: refused.
+local function skipping(id: integer): integer
+    local n: integer = 0
+    repeat
+        local f = open(id)
+        n = n + 1
+        if n == 1 then
+            continue
+        end
+    until f.id > n
+    return n
+end
+
 local r = reopen(5)
-export const result = held(1) + failing(1) + temporary(2) + both(3) + second(4) + known() + nested(1) + looping(1) + r.id
+export const result = held(1) + failing(1) + temporary(2) + both(3) + second(4) + known() + nested(1) + looping(1)
+    + arm(1) + block(1) + counted(3) + whiling(3) + skipping(3) + leadblock(1) + r.id
 ended(4)
 ]]
 
@@ -212,14 +299,30 @@ end
 
 function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
     local taken = routes()
-    for _, key in ipairs({"held", "ended", "failing", "temporary", "both", "second", "known", "looping"}) do
+    for _, key in ipairs({
+        "held",
+        "ended",
+        "failing",
+        "temporary",
+        "both",
+        "second",
+        "known",
+        "looping",
+        "nested",
+        "arm",
+        "block",
+        "counted",
+        "whiling",
+        "leadblock"
+    }) do
         test.eq(taken[key], true, key .. ": " .. shown(taken[key]))
     end
 end
 
 function M.otherCleanupConstructsAreRefusedByName()
     local taken = routes()
-    for key, what in pairs({reopen = "returned owner", nested = "owner in a nested scope"}) do
+    local skips = "continue in a repeat whose body declares an owner"
+    for key, what in pairs({reopen = "returned owner", skipping = skips}) do
         local reasons = taken[key]
         test.eq(type(reasons), "table", key .. ": " .. shown(reasons))
         local first = reasons[1]
@@ -232,7 +335,7 @@ function M.otherCleanupConstructsAreRefusedByName()
         kinds[entry.reason] = entry.count
     end
     test.eq(kinds[cleanups.REFUSAL .. ": returned owner"], 1, "reopen")
-    test.eq(kinds[cleanups.REFUSAL .. ": owner in a nested scope"], 1, "nested")
+    test.eq(kinds[cleanups.REFUSAL .. ": " .. skips], 1, "skipping")
     test.eq(kinds[cleanups.REFUSAL], nil, "no function is refused for acquiring cleanups alone")
 end
 
@@ -255,7 +358,17 @@ local PATHS = {
     second = 2,
     known = 1,
     -- f on the failure edge of the loop's check and on return.
-    looping = 1 + 1
+    looping = 1 + 1,
+    -- f on the arm's return.
+    nested = 1,
+    -- f as the arm ends, and as the block ends.
+    arm = 1,
+    block = 1,
+    -- f at the continue, at the break and as the iteration ends.
+    counted = 3,
+    whiling = 3,
+    -- f as the block ends.
+    leadblock = 1
 }
 
 function M.everyPathOutReleases()
