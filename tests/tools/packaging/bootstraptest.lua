@@ -325,6 +325,19 @@ local function packagedSeed(library)
     return dir, seed, install, repacked, runtime
 end
 
+-- On Windows the seed install copies its staged directory to a probe it runs.
+-- MSYS takes `runtime` to name `runtime.exe` once that exists, and GNU cp
+-- walks a directory in inode order, so a copy made after `runtime.exe` exists
+-- failed with "File exists" in some runs and not others. The probe copy has
+-- to come before either directory gains `runtime.exe`, whatever the host.
+function M.theSeedProbeIsCopiedBeforeRuntimeExeExists()
+    local script = assert(readFile(ROOT .. "/scripts/toolchain"))
+    local body = assert(script:match("\ncore_seed_install%(%) {\n(.-)\n}\n"), "core_seed_install is gone")
+    local probe = assert(body:find('cp -RP "$seed_staged/." "$seed_probe/"', 1, true), "the probe copy is gone")
+    local first = assert(body:find("/runtime.exe", 1, true), "runtime.exe is no longer made")
+    assert(probe < first, "the probe is copied after runtime.exe exists")
+end
+
 function M.aPackagedCoreSeedKeepsItsLibraryAlias()
     if package.config:sub(1, 1) == "\\" then
         require("assert").suite.skip("symbolic link creation is not available on this test host")

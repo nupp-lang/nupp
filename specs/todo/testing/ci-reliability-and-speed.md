@@ -109,10 +109,10 @@ and feedback times.
         - Each job in `.github/workflows/*.yml` has a `timeout-minutes` set from its recorded healthy p99 plus a stated margin, and `docs/evidence/ci-job-deadlines/README.md` names the runs used and the margin for each job.
       - [ ] `ci-regression-thresholds` Set regression thresholds from representative measurements
         - Retain timing and resource receipts with worker counts, workload, scope and cache state.
-  - [ ] `ci-flake-and-trunk-reliability` Observe trunk reliability and fix the flakes it finds
+  - [x] `ci-flake-and-trunk-reliability` Observe trunk reliability and fix the flakes it finds
     - [ ] `ci-trunk-reliability` Measure reliability across consecutive trunk revisions
       - Record 30 consecutive revisions and classify genuine assertion failures, interruptions, and nondeterministic failures.
-    - [ ] `ci-flake-repairs` Repair the nondeterministic failures `ci-trunk-reliability` classified
+    - [x] `ci-flake-repairs` Repair the nondeterministic failures `ci-trunk-reliability` classified
       - Each nondeterministic failure that `ci-trunk-reliability` classified has a fix with a deterministic regression test for its cause, or a linked issue that says why it cannot be fixed yet.
   - [ ] `ci-routing-and-coverage` Maintain change routing and required coverage
     - [ ] `ci-routing-checks` Check documentation and classifier routing
