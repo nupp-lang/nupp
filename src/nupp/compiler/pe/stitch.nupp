@@ -10,18 +10,19 @@ its holes:
   continues at, when that instruction is stitched, or to an exit;
 - each exit, one per pc the code leaves at, sets `x0` to that pc and
   dispatches through the context's table to the interpreter's handler, so
-  the interpreter resumes there with the frame the code left.
+  the interpreter resumes there with the frame the code left;
+- each dynamic continuation with a branch to one dispatch through the table
+  at the pc already in `x0`, after the exits.
 
 A stitched function keeps every slot in its frame window, as the handlers
 do, so an exit has no register to write back: the window is already the
 interpreter's. Calls stay relocations until `place` puts the code at an
 address. Stitching is linear in the instructions stitched.
 
-D11 makes run-time stitching typed runtime code. The bridge publishes code
-(D12, nupp.runtime.core.compiledcode), but until the runtime tiers up by
-itself this runs in the compiler process, and a running program installs
-its output; it is written as flat word arrays so it ports without a change
-of algorithm.
+D11 makes run-time stitching typed runtime code: nupp.runtime.core.stitcher
+does what `stitch` and `place` do together, from the templates the bundle
+runtime carries, and makes the same words. This one runs in the compiler
+process, where the tests stitch, and is what that one is held to.
 ]]
 module nupp.compiler.pe.stitch
 
@@ -37,6 +38,9 @@ const CONTEXT = 4
 const TARGET = 16
 const OPCODE = 17
 
+-- How far a `bl` reaches either way, in bytes.
+const BL_RANGE = 1 << 27
+
 -- Operand `spec` of the instruction at byte `at` of `code`.
 local function operand(code: string, at: integer, spec: any): integer
     local width, offset = spec.width as integer, spec.offset as integer
@@ -50,6 +54,14 @@ local function operand(code: string, at: integer, spec: any): integer
     end
 
     return value
+end
+
+-- Appends a dispatch through the context's table at the pc in `x0`.
+local function dispatch(words: {integer}, dispatchOffset: integer): nil
+    words[#words + 1] = arm.ldr(8, TARGET, CONTEXT, dispatchOffset)
+    words[#words + 1] = arm.ldr(1, OPCODE, 0, 0)
+    words[#words + 1] = arm.memory64(false, TARGET, TARGET, OPCODE)
+    words[#words + 1] = codetemplate.BR_X16
 end
 
 --- Stitches instructions `first` to `last`, numbered from 0, of bytecode
@@ -105,6 +117,7 @@ export function stitch(
     local exitAt: {[integer]: integer} = {}
     local calls: {any} = {}
     local pending: {any} = {}
+    local dynamic: {integer} = {}
     local frameBytes: integer = 0
 
     local function exit(index: integer): nil
@@ -138,16 +151,20 @@ export function stitch(
                 end
             end
             for _, c in ipairs(t.continuations) do
-                local byte: integer = i * INSTRUCTION_BYTES + (c.c as integer)
-                for k, m in pairs(c.terms) do
-                    byte = byte + (m as integer) * values[k as integer]
+                if c.dynamic then
+                    dynamic[#dynamic + 1] = base + (c.word as integer)
+                else
+                    local byte: integer = i * INSTRUCTION_BYTES + (c.c as integer)
+                    for k, m in pairs(c.terms) do
+                        byte = byte + (m as integer) * values[k as integer]
+                    end
+                    assert(byte % INSTRUCTION_BYTES == 0, "stitch: a continuation between instructions")
+                    local target = byte // INSTRUCTION_BYTES
+                    if starts[target] == nil then
+                        exit(target)
+                    end
+                    pending[#pending + 1] = {word = base + (c.word as integer), target = target}
                 end
-                assert(byte % INSTRUCTION_BYTES == 0, "stitch: a continuation between instructions")
-                local target = byte // INSTRUCTION_BYTES
-                if starts[target] == nil then
-                    exit(target)
-                end
-                pending[#pending + 1] = {word = base + (c.word as integer), target = target}
             end
             for _, call in ipairs(t.calls) do
                 calls[#calls + 1] = {word = base + (call.word as integer), name = call.name}
@@ -164,15 +181,20 @@ export function stitch(
         exitAt[index] = #words
         exits[#exits + 1] = {word = #words + 1, index = index}
         words[#words + 1] = arm.adr(0, 0)
-        words[#words + 1] = arm.ldr(8, TARGET, CONTEXT, dispatchOffset)
-        words[#words + 1] = arm.ldr(1, OPCODE, 0, 0)
-        words[#words + 1] = arm.memory64(false, TARGET, TARGET, OPCODE)
-        words[#words + 1] = codetemplate.BR_X16
+        dispatch(words, dispatchOffset)
     end
     for _, p in ipairs(pending) do
         local dest = (starts[p.target] or exitAt[p.target]) as integer
         local at = p.word as integer
         words[at] = arm.b((dest + 1 - at) * 4)
+    end
+    -- One dispatch for every dynamic continuation, at the pc it left in x0.
+    if #dynamic > 0 then
+        local stub = #words
+        dispatch(words, dispatchOffset)
+        for _, at in ipairs(dynamic) do
+            words[at] = arm.b((stub + 1 - at) * 4)
+        end
     end
     lap("exits")
 
@@ -188,8 +210,11 @@ end
 
 --- The words of stitched code `s` placed at byte `codeAt` of a region whose
 --- instruction 0 is at byte `bytecodeAt`, its calls bound to the byte offsets
---- `symbols` names. Exits reach their pc by `adr`, so the instructions are
---- within a megabyte of the code.
+--- `symbols` names. A callee out of `bl` range is called through a veneer
+--- after the code, one per callee in the order the calls first need it,
+--- which loads its address into `x16` and branches there, so the region
+--- holds up to five words more per callee. Exits reach their pc by `adr`,
+--- so the instructions are within a megabyte of the code.
 export function place(s: any, codeAt: integer, bytecodeAt: integer, symbols: {[string]: integer}): {integer}
     local words: {integer} = {}
     for i, word in ipairs(s.words) do
@@ -199,10 +224,25 @@ export function place(s: any, codeAt: integer, bytecodeAt: integer, symbols: {[s
         local at, index = e.word as integer, e.index as integer
         words[at] = arm.adr(0, bytecodeAt + index * INSTRUCTION_BYTES - (codeAt + (at - 1) * 4))
     end
+    local veneers: {[string]: integer} = {}
     for _, c in ipairs(s.calls) do
         local target = assert(symbols[c.name], "stitch: an unbound callee " .. c.name)
         local at = c.word as integer
-        words[at] = arm.bl(target - (codeAt + (at - 1) * 4))
+        local site = codeAt + (at - 1) * 4
+        if target - site < -BL_RANGE or target - site >= BL_RANGE then
+            local veneer = veneers[c.name]
+            if veneer == nil then
+                veneer = #words
+                veneers[c.name] = veneer
+                words[#words + 1] = arm.movz(64, TARGET, target & 0xffff, 0)
+                for half = 1, 3 do
+                    words[#words + 1] = arm.movk(64, TARGET, (target >> (half * 16)) & 0xffff, half)
+                end
+                words[#words + 1] = codetemplate.BR_X16
+            end
+            target = codeAt + veneer * 4
+        end
+        words[at] = arm.bl(target - site)
     end
 
     return words

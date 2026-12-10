@@ -373,9 +373,13 @@ local function checkCodeHoles(t: any, claimed: {[integer]: string}): nil
     for _, c in ipairs(t.continuations) do
         need(type(c) == "table" and integer(c.word, 1, #words), "a continuation outside the code")
         need(words[c.word] == codetemplate.BR_X16 and claimed[c.word] == nil, "a continuation that is not its branch")
-        need(integer(c.c, -(1 << 40), 1 << 40) and type(c.terms) == "table", "a continuation's pc")
-        for k, m in pairs(c.terms) do
-            need(integer(k, 1, #t.operands) and integer(m, -(1 << 20), 1 << 20), "a continuation's pc")
+        if c.dynamic ~= nil then
+            need(c.dynamic == true and c.c == nil and c.terms == nil, "a continuation's pc")
+        else
+            need(integer(c.c, -(1 << 31), (1 << 31) - 1) and type(c.terms) == "table", "a continuation's pc")
+            for k, m in pairs(c.terms) do
+                need(integer(k, 1, #t.operands) and integer(m, -(1 << 20), 1 << 20), "a continuation's pc")
+            end
         end
         claimed[c.word] = "continuation"
     end
