@@ -92,6 +92,16 @@ local function both(id: integer): integer
     return f.id + twice
 end
 
+local function two(id: integer): File, File
+    return File(id = id), File(id = id + 1)
+end
+
+-- The owner of a call's second result, which no temporary held.
+local function second(id: integer): integer
+    local f, g = two(id)
+    return f.id + g.id
+end
+
 -- Known arguments, and a call that makes an owner.
 local function known(): integer
     local f = open(3)
@@ -118,7 +128,7 @@ local function nested(id: integer): integer
 end
 
 local r = reopen(5)
-export const result = held(1) + failing(1) + temporary(2) + both(3) + known() + nested(1) + looping(1) + r.id
+export const result = held(1) + failing(1) + temporary(2) + both(3) + second(4) + known() + nested(1) + looping(1) + r.id
 ended(4)
 ]]
 
@@ -202,7 +212,7 @@ end
 
 function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
     local taken = routes()
-    for _, key in ipairs({"held", "ended", "failing", "temporary", "both", "known", "looping"}) do
+    for _, key in ipairs({"held", "ended", "failing", "temporary", "both", "second", "known", "looping"}) do
         test.eq(taken[key], true, key .. ": " .. shown(taken[key]))
     end
 end
@@ -226,14 +236,33 @@ function M.otherCleanupConstructsAreRefusedByName()
     test.eq(kinds[cleanups.REFUSAL], nil, "no function is refused for acquiring cleanups alone")
 end
 
--- Each path out releases what is live: the evaluator's graph destroys on its
--- return and on each failure edge, as functiongraph's does, which also tests
--- at run time the owners it already knows are not live.
+-- Each path out releases what is live there, once: the evaluator's graph
+-- destroys each owner on every return and failure edge it is live on, and
+-- nothing else. functiongraph, which also tests at run time the owners it
+-- already knows are not live, destroys at least as often.
+local PATHS = {
+    -- f on the failure edge of the second open; f and g on return.
+    held = 1 + 2,
+    -- f as the body ends.
+    ended = 1,
+    -- f on check's failure edge and on return.
+    failing = 1 + 1,
+    -- The temporary on idOf's failure edge and as its statement ends.
+    temporary = 1 + 1,
+    -- f on return.
+    both = 1,
+    -- f and g, the call's second result, on return.
+    second = 2,
+    known = 1,
+    -- f on the failure edge of the loop's check and on return.
+    looping = 1 + 1
+}
+
 function M.everyPathOutReleases()
     local evaluated, functiongraph = byName(routed), byName(lowered)
-    for name, least in pairs({held = 2, ended = 1, failing = 2, temporary = 1, both = 1, known = 1, looping = 2}) do
+    for name, paths in pairs(PATHS) do
         local destroys = count(evaluated[name], "Destroy")
-        assert(destroys >= least, name .. " destroys " .. destroys)
+        test.eq(destroys, paths, name)
         assert(destroys <= count(functiongraph[name], "Destroy"), name .. " destroys more than functiongraph")
     end
 end

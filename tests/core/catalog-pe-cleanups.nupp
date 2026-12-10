@@ -70,6 +70,12 @@ local function both(id: integer): integer
     return f.id + twice
 end
 
+-- The owner of a call's second result, released before the first.
+local function second(id: integer): integer
+    local f, g = files.two(id)
+    return f.id + g.id
+end
+
 -- The file `assert` answers is the one it was given, which closes once.
 local function asserted(id: integer): integer
     local f = assert(files.found(id))
@@ -122,6 +128,10 @@ end
 files.reset()
 if asserted(3) == 3 and files.closed() == 3 then
     score = score + 256
+end
+files.reset()
+if second(3) == 7 and files.closed() == 43 then
+    score = score + 512
 end
 
 export const result = score * 100 + seen

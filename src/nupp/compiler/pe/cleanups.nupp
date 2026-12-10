@@ -23,6 +23,7 @@ evaluator refuses before it starts and `route` records.
 module nupp.compiler.pe.cleanups
 
 local builder = require("nupp.compiler.pe.builder")
+local construction = require("nupp.compiler.vm.construction")
 local cst = require("nupp.compiler.syntax.cst")
 local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local graph = require("nupp.compiler.vm.graph")
@@ -298,9 +299,9 @@ local function fail(ev: any, node: any): nil
     relive(ev, saved)
 end
 
---- After a call or a release that may raise, whose `success` says whether
---- an error landed: the failure edge where one did; `value` goes on.
-export function afterCall(ev: any, node: any, value: integer?, success: integer): integer?
+-- After a call or a release that may raise, whose `success` says whether
+-- an error landed: the failure edge where one did; `value` goes on.
+local function afterCall(ev: any, node: any, value: integer?, success: integer): integer?
     local b = ev.b
     local sel = builder.select(b, success)
     builder.arm(b, sel, 2)
@@ -349,6 +350,13 @@ export function bind(ev: any, stat: any, values: {integer}): nil
         return
     end
     local exprs = stat.exprs or {}
+    -- A last call gives the names past it its later results, which they own
+    -- from the start, as `functiongraph`'s `spreadCall` reads it.
+    local last = exprs[#exprs]
+    local spread = #stat.names > #exprs
+        and last ~= nil
+        and (last.kind == "call" or last.kind == "methodCall" or last.kind == "safeCall" or last.kind == "vararg")
+        and not construction.bare(last)
     for index in ipairs(stat.names) do
         local owner = functioncleanup.localOwner(stat, index)
         if owner then
@@ -363,7 +371,7 @@ export function bind(ev: any, stat: any, values: {integer}): nil
                 end
                 transfer(ev, key)
             end
-            register(ev, stat, owner, owner.type, values[index], exprs[index] == nil)
+            register(ev, stat, owner, owner.type, values[index], exprs[index] == nil and not spread)
         end
     end
 end

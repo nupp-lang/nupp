@@ -42,6 +42,11 @@ export function paired(id: integer): File, integer
     return File(id = id), id * 2
 end
 
+--- Two files, `id` and the next.
+export function two(id: integer): File, File
+    return File(id = id), File(id = id + 1)
+end
+
 --- A file, or nil and why not, as `io.open` answers.
 export function found(id: integer): File?, string?
     if id > 8 then
