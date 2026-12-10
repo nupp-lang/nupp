@@ -1,7 +1,7 @@
 # Nupp specs
 
 A spec is a Markdown plan whose `## Tasks` list becomes GitHub issues. The
-[Avoozl skills](https://github.com/mtdowling/avoozl/tree/v0.6.2/skill) turn
+[Avoozl skills](https://github.com/mtdowling/avoozl/tree/v0.6.5/skill) turn
 each spec into issues and work them through pull requests into `core-dev`.
 
 ```markdown
@@ -29,7 +29,7 @@ core compiler and the work that cuts build and CI time land first.
 ## Format
 
 A spec uses the list form that the
-[spec-to-issues](https://github.com/mtdowling/avoozl/blob/v0.6.2/skill/spec-to-issues/SKILL.md#read-a-list-form-spec)
+[spec-to-issues](https://github.com/mtdowling/avoozl/blob/v0.6.5/skill/spec-to-issues/SKILL.md#read-a-list-form-spec)
 skill reads. Each leaf task makes one issue, its plain bullets are its
 acceptance, and the list order says which task waits on which.
 
@@ -44,9 +44,9 @@ acceptance, and the list order says which task waits on which.
 
 A spec change goes through a spec PR into `core-dev`. The PR carries the
 issue graph comment from spec-to-issues and a review from
-[lens-review](https://github.com/mtdowling/avoozl/blob/v0.6.2/skill/lens-review/SKILL.md).
+[lens-review](https://github.com/mtdowling/avoozl/blob/v0.6.5/skill/lens-review/SKILL.md).
 After the merge, spec-to-issues creates or re-syncs the spec's issues under
 its parent issue, `Spec NAME`.
-[work-loop](https://github.com/mtdowling/avoozl/blob/v0.6.2/skill/work-loop/SKILL.md)
+[work-loop](https://github.com/mtdowling/avoozl/blob/v0.6.5/skill/work-loop/SKILL.md)
 sessions then claim the issues whose blockers have closed, as
 [AGENTS.md](../AGENTS.md#work-loop-sessions) says.
