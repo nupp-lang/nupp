@@ -36,16 +36,17 @@ local function nativeInteger(text: any, kind: string): nil
     for i = 1, #digits do
         local carry = tonumber(digits:sub(i, i), base) as number
         for j = 1, 4 do
-            local value = limbs[j] * base + carry
+            local value = (limbs[j] as number) * base + carry
             limbs[j], carry = value % 65536, math.floor(value / 65536)
         end
         assert(carry == 0, "native integer constant exceeds 64 bits")
     end
+    local low, high = limbs[2] as number, limbs[4] as number
     if kind == "int32" or kind == "uint32" then
         assert(limbs[3] == 0 and limbs[4] == 0, "native constant exceeds 32 bits")
         if kind == "int32" then
             assert(
-                limbs[2] < 32768 or negative and limbs[2] == 32768 and limbs[1] == 0,
+                low < 32768 or negative and low == 32768 and limbs[1] == 0,
                 "native constant exceeds int32"
             )
         else
@@ -53,7 +54,7 @@ local function nativeInteger(text: any, kind: string): nil
         end
     elseif kind == "int64" then
         assert(
-            limbs[4] < 32768 or (negative and limbs[4] == 32768 and limbs[1] == 0 and limbs[2] == 0 and limbs[3] == 0),
+            high < 32768 or (negative and high == 32768 and limbs[1] == 0 and limbs[2] == 0 and limbs[3] == 0),
             "native constant exceeds int64"
         )
     else
