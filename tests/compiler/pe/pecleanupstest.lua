@@ -45,13 +45,68 @@ local function open(id: integer): File
     return File(id = id)
 end
 
--- A returned owner, which a later slice releases.
+-- A returned owner, which passes to the caller.
 local function reopen(id: integer): File
     return open(id)
 end
 
 local function idOf(borrows f: File): integer
     return f.id
+end
+
+local function consume(takes f: File): integer
+    local n = f.id
+    f:close()
+    return n
+end
+
+-- A file that holds the file it is given.
+local record Holder is own.Closeable
+    inner: File
+
+    function close(takes self): nil
+        local state = @unsafe own.release(self)
+        closed = closed * 10 + state.inner.id
+    end
+end
+
+-- A local owner returned, after a call borrowed it.
+local function kept(id: integer): File
+    local f = open(id)
+    local n = idOf(f)
+    closed = n
+    return f
+end
+
+-- An owner moved to another local, which releases it.
+local function moved(id: integer): integer
+    local f = open(id)
+    local g = f
+    return g.id
+end
+
+-- An owner moved into a call, and a fresh one a call takes.
+local function given(id: integer): integer
+    local f = open(id)
+    local n = consume(f)
+    return n + consume(open(id + 1))
+end
+
+-- An owner moved into a call on one path only, released where it is
+-- still live.
+local function maybe(id: integer): integer
+    local f = open(id)
+    local n: integer = 0
+    if id > 1 then
+        n = consume(f)
+    end
+    return n
+end
+
+-- A record that takes the fresh file its field is given.
+local function wrapped(id: integer): integer
+    local h = Holder(inner = open(id))
+    return h.inner.id
 end
 
 local function check(id: integer): integer
@@ -214,8 +269,10 @@ local function skipping(id: integer): integer
 end
 
 local r = reopen(5)
+local k = kept(6)
 export const result = held(1) + failing(1) + temporary(2) + both(3) + second(4) + known() + nested(1) + looping(1)
-    + arm(1) + block(1) + counted(3) + whiling(3) + skipping(3) + leadblock(1) + r.id
+    + arm(1) + block(1) + counted(3) + whiling(3) + skipping(3) + leadblock(1) + r.id + k.id + moved(1) + given(1)
+    + maybe(1) + wrapped(1)
 ended(4)
 ]]
 
@@ -313,7 +370,13 @@ function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
         "block",
         "counted",
         "whiling",
-        "leadblock"
+        "leadblock",
+        "reopen",
+        "kept",
+        "moved",
+        "given",
+        "maybe",
+        "wrapped"
     }) do
         test.eq(taken[key], true, key .. ": " .. shown(taken[key]))
     end
@@ -322,7 +385,7 @@ end
 function M.otherCleanupConstructsAreRefusedByName()
     local taken = routes()
     local skips = "continue in a repeat whose body declares an owner"
-    for key, what in pairs({reopen = "returned owner", skipping = skips}) do
+    for key, what in pairs({skipping = skips}) do
         local reasons = taken[key]
         test.eq(type(reasons), "table", key .. ": " .. shown(reasons))
         local first = reasons[1]
@@ -334,7 +397,6 @@ function M.otherCleanupConstructsAreRefusedByName()
     for _, entry in ipairs(made.reasons) do
         kinds[entry.reason] = entry.count
     end
-    test.eq(kinds[cleanups.REFUSAL .. ": returned owner"], 1, "reopen")
     test.eq(kinds[cleanups.REFUSAL .. ": " .. skips], 1, "skipping")
     test.eq(kinds[cleanups.REFUSAL], nil, "no function is refused for acquiring cleanups alone")
 end
@@ -368,8 +430,36 @@ local PATHS = {
     counted = 3,
     whiling = 3,
     -- f as the block ends.
-    leadblock = 1
+    leadblock = 1,
+    -- The returned file is the caller's: none.
+    reopen = 0,
+    -- f on idOf's failure edge, and not on return.
+    kept = 1,
+    -- g on return; f, moved to g, never.
+    moved = 1,
+    -- Neither file: each is the call's that takes it, before any call can
+    -- fail.
+    given = 0,
+    -- f where the arm did not take it, as the function returns.
+    maybe = 1,
+    -- h on return; the construction takes the open's file before anything
+    -- can fail.
+    wrapped = 1
 }
+
+-- Where an owner is moved on some paths only, whether it is live there is
+-- a value of the graph that the release tests, as functiongraph's flag is.
+function M.ownerMovedOnSomePathsIsTestedWhereThePathsMeet()
+    local g = byName(routed).maybe
+    local branches = 0
+    for _, block in ipairs(g.blocks) do
+        if block.term.kind == "branch" then
+            branches = branches + 1
+        end
+    end
+    -- The arm's test, and the release's.
+    assert(branches >= 2, "maybe tests f's flag: " .. branches)
+end
 
 function M.everyPathOutReleases()
     local evaluated, functiongraph = byName(routed), byName(lowered)
