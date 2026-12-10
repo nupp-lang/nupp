@@ -28,7 +28,7 @@ end
 -- These suites own each fixture within its case. Dealing their cases
 -- together prevents the largest suites from setting the runtime of a shard.
 -- pesafepointtest, the heaviest shell suite, is dealt by case for the same
--- reason as guestartifactcallstest below: in `shell 1/3` its compiles ran
+-- reason as guestartifactcallstest below: in a Linux shell leg its compiles ran
 -- four at once until the Linux arm64 runner shut down.
 local SHELL_CASES = "benchprojectstest,referencetest,buildtest,bundlethreadtest,builtinyamltest,sqliteclosuretest,lsptest,"
     .. "pesafepointtest"
@@ -111,7 +111,9 @@ composer.platforms = {
             -- workers now lives through eight suites, two apiece; the lowest
             -- free memory was 6.4 GB with ten (run 48452433073). Batches cost
             -- time, each waiting on its slowest suite: three legs took up to
-            -- 13.7 minutes, so the lane has four.
+            -- 13.7 minutes, so the lane has four. The fourth leg is one more
+            -- job against the plan's 60 at once: a full run is 131 legs, Linux
+            -- 42, where it was 130 and 41.
             lane("shell", GROUPED, 4, 8, 0, false, SHELL_CASES),
             caseLeg("shell cases", SHELL_CASES, 6),
         },
