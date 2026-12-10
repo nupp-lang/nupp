@@ -129,7 +129,7 @@ jobs:
         shell: bash
         env:
           NUPP_FIXPOINT_RESUME: "1"
-          NUPP_FIXPOINT_STAGES: "1"
+          NUPP_FIXPOINT_STAGES: "2"
         run: |
           set +e
           ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds" 2>&1 | tee "$RUNNER_TEMP/fixpoint.log"
@@ -219,7 +219,7 @@ jobs:
         shell: bash
         env:
           NUPP_FIXPOINT_RESUME: "1"
-          NUPP_FIXPOINT_STAGES: "1"
+          NUPP_FIXPOINT_STAGES: "2"
         run: |
           set +e
           ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds" 2>&1 | tee "$RUNNER_TEMP/fixpoint.log"
@@ -309,7 +309,7 @@ jobs:
         shell: bash
         env:
           NUPP_FIXPOINT_RESUME: "1"
-          NUPP_FIXPOINT_STAGES: "1"
+          NUPP_FIXPOINT_STAGES: "2"
         run: |
           set +e
           ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds" 2>&1 | tee "$RUNNER_TEMP/fixpoint.log"
@@ -399,7 +399,7 @@ jobs:
         shell: bash
         env:
           NUPP_FIXPOINT_RESUME: "1"
-          NUPP_FIXPOINT_STAGES: "1"
+          NUPP_FIXPOINT_STAGES: "2"
         run: |
           set +e
           ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds" 2>&1 | tee "$RUNNER_TEMP/fixpoint.log"
@@ -489,7 +489,7 @@ jobs:
         shell: bash
         env:
           NUPP_FIXPOINT_RESUME: "1"
-          NUPP_FIXPOINT_STAGES: "1"
+          NUPP_FIXPOINT_STAGES: "2"
         run: |
           set +e
           ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds" 2>&1 | tee "$RUNNER_TEMP/fixpoint.log"
@@ -579,7 +579,7 @@ jobs:
         shell: bash
         env:
           NUPP_FIXPOINT_RESUME: "1"
-          NUPP_FIXPOINT_STAGES: "1"
+          NUPP_FIXPOINT_STAGES: "2"
         run: |
           set +e
           ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds" 2>&1 | tee "$RUNNER_TEMP/fixpoint.log"
@@ -669,7 +669,7 @@ jobs:
         shell: bash
         env:
           NUPP_FIXPOINT_RESUME: "1"
-          NUPP_FIXPOINT_STAGES: "1"
+          NUPP_FIXPOINT_STAGES: "2"
         run: |
           set +e
           ./bin/nupp fixpoint --runtime core --package-seed "$PWD/release/seeds" 2>&1 | tee "$RUNNER_TEMP/fixpoint.log"
