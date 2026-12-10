@@ -330,8 +330,15 @@ which need records, closures or suspension, follow all of `pe-tiers`.
         - [ ] `derived-aot-module-state` Read module state through the evaluator
           - Reads and writes of a module's own top-level locals lower through the evaluator and agree with `functiongraph` and interpretation, including state a module initializer sets after the reading function is defined.
           - The route summary records no `read of module state` refusal, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
+        - [ ] `derived-aot-cleanups-scope` Release owners at return and on error through the evaluator
+          - A local that binds a fresh affine value registers its owner, and the evaluator releases it on every path out of the function (return, falling off the end, and the failure edge after a raising call) and releases statement temporaries; calls that create cleanups are never inlined or run at build time.
+          - `route` sends a function with cleanups to the evaluator when these are its only cleanup constructs, and refuses any other by name; those functions release in the same order as `functiongraph` and interpretation, on return and on error.
+          - The `acquires cleanups` count goes down, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
+        - [ ] `derived-aot-cleanups-control` Release owners when control leaves a scope
+          - `break`, `continue`, the end of each loop iteration, nested block scopes, conditions that bind an owner and owners made inside an `if` branch release in the same order as `functiongraph` and interpretation.
+          - The refusals for those exits are gone, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
         - [ ] `derived-aot-cleanups` Build functions that acquire cleanups through the evaluator
-          - Functions that acquire cleanups, and intrinsics that take an argument's cleanup obligation, lower through the evaluator and release in the same order as `functiongraph` and interpretation, on error and on return.
+          - Returned owners, `drop`, moves into calls, intrinsics that take an argument's cleanup obligation, captures that take ownership, assignment over an owner and automatic re-initialization lower through the evaluator and release in the same order as `functiongraph` and interpretation, on error and on return.
           - The route summary records no `acquires cleanups` refusal, `route` no longer sends them to the tagged cleanup variant, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
         - [ ] `derived-aot-varargs` Compile varargs and multiple results through the evaluator
           - Variadic parameters, `...` expressions, the tagged `varargPack` hook and calls whose every result a list takes lower through the evaluator and agree with `functiongraph` and interpretation, including `select('#')` and trailing nils.
