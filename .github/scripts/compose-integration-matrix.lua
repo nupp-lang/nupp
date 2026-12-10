@@ -104,7 +104,12 @@ composer.platforms = {
                 jobs = 2
             },
             {kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 6, jobs = 2},
-            lane("shell", GROUPED, 3, 0, 0, false, SHELL_CASES),
+            -- A shell worker grows by about 400 MB a suite. Living through a
+            -- whole leg, about seven suites, its four workers held 15.4 of the
+            -- runner's 15.9 GB six minutes in (run 48448879459), the point at
+            -- which `shell 1/3` runners were shut down on 9 December. A set of
+            -- workers now lives through ten suites, about three apiece.
+            lane("shell", GROUPED, 3, 10, 0, false, SHELL_CASES),
             caseLeg("shell cases", SHELL_CASES, 6),
         },
     },
