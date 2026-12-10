@@ -137,15 +137,12 @@ local function unsupported(node: any, top: boolean, conditional: boolean): strin
         elseif node.syntheticLoopOwner then
             return "loop owner"
         end
-        local exprs = node.exprs or {}
         for index in pairs(node.automaticOwners) do
             local ok, owner = pcall(functioncleanup.localOwner, node, index)
             if not ok then
                 return tostring(owner)
             elseif owner.conditional then
                 return "conditional owner"
-            elseif index >= #exprs and #node.names > #exprs then
-                return "owner among a call's results"
             end
         end
     end
@@ -355,9 +352,12 @@ export function bind(ev: any, stat: any, values: {integer}): nil
     for index in ipairs(stat.names) do
         local owner = functioncleanup.localOwner(stat, index)
         if owner then
+            -- A call whose results the names take was not made as one
+            -- value, so no temporary holds what it gives them.
             local source = exprs[index] and functioncleanup.source(exprs[index])
-            if source and freshOwner(source) then
-                transfer(ev, source.statementOwner or source)
+            local key = source and freshOwner(source) and (source.statementOwner or source)
+            if key and ev.cleanups.byOwner[key] ~= nil then
+                transfer(ev, key)
             end
             register(ev, stat, owner, owner.type, values[index], exprs[index] == nil)
         end

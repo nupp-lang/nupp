@@ -80,6 +80,16 @@ local function temporary(id: integer): integer
     return n
 end
 
+local function paired(id: integer): File, integer
+    return File(id = id), id * 2
+end
+
+-- The owner of a call's first result.
+local function both(id: integer): integer
+    local f, twice = paired(id)
+    return f.id + twice
+end
+
 -- Known arguments, and a call that makes an owner.
 local function known(): integer
     local f = open(3)
@@ -96,7 +106,7 @@ local function nested(id: integer): integer
 end
 
 local r = reopen(5)
-export const result = held(1) + failing(1) + temporary(2) + known() + nested(1) + r.id
+export const result = held(1) + failing(1) + temporary(2) + both(3) + known() + nested(1) + r.id
 ended(4)
 ]]
 
@@ -180,7 +190,7 @@ end
 
 function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
     local taken = routes()
-    for _, key in ipairs({"held", "ended", "failing", "temporary", "known"}) do
+    for _, key in ipairs({"held", "ended", "failing", "temporary", "both", "known"}) do
         test.eq(taken[key], true, key .. ": " .. shown(taken[key]))
     end
 end
@@ -209,7 +219,7 @@ end
 -- at run time the owners it already knows are not live.
 function M.everyPathOutReleases()
     local evaluated, functiongraph = byName(routed), byName(lowered)
-    for name, least in pairs({held = 2, ended = 1, failing = 2, temporary = 1, known = 1}) do
+    for name, least in pairs({held = 2, ended = 1, failing = 2, temporary = 1, both = 1, known = 1}) do
         local destroys = count(evaluated[name], "Destroy")
         assert(destroys >= least, name .. " destroys " .. destroys)
         assert(destroys <= count(functiongraph[name], "Destroy"), name .. " destroys more than functiongraph")

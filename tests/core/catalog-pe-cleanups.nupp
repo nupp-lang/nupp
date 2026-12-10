@@ -64,6 +64,12 @@ local function looping(id: integer): integer
     return total + f.id
 end
 
+-- The owner of a call's first result.
+local function both(id: integer): integer
+    local f, twice = files.paired(id)
+    return f.id + twice
+end
+
 -- A release that raises raises from the function's return.
 local function leaving(id: integer): integer
     local f = files.faulty(id)
@@ -102,6 +108,10 @@ files.reset()
 ok, problem = pcall(leaving, 9)
 if not ok and problem == "faulty" and files.closed() == 9 then
     score = score + 64
+end
+files.reset()
+if both(2) == 6 and files.closed() == 2 then
+    score = score + 128
 end
 
 export const result = score * 100 + seen

@@ -37,6 +37,11 @@ export function check(id: integer): integer
     return id
 end
 
+--- A file, and its id doubled.
+export function paired(id: integer): File, integer
+    return File(id = id), id * 2
+end
+
 --- What a borrowed file says it is.
 export function idOf(borrows f: File): integer
     return f.id
