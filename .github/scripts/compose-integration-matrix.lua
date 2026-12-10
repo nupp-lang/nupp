@@ -108,8 +108,11 @@ composer.platforms = {
             -- whole leg, about seven suites, its four workers held 15.4 of the
             -- runner's 15.9 GB six minutes in (run 48448879459), the point at
             -- which `shell 1/3` runners were shut down on 9 December. A set of
-            -- workers now lives through ten suites, about three apiece.
-            lane("shell", GROUPED, 3, 10, 0, false, SHELL_CASES),
+            -- workers now lives through eight suites, two apiece; the lowest
+            -- free memory was 6.4 GB with ten (run 48452433073). Batches cost
+            -- time, each waiting on its slowest suite: three legs took up to
+            -- 13.7 minutes, so the lane has four.
+            lane("shell", GROUPED, 4, 8, 0, false, SHELL_CASES),
             caseLeg("shell cases", SHELL_CASES, 6),
         },
     },
