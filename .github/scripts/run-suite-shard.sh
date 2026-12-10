@@ -108,6 +108,39 @@ fi
 if [ "$batch" -le 0 ]; then
     batch=$count
 fi
+
+# A Linux runner that runs out of memory or disk is killed with "The runner
+# has received a shutdown signal" and leaves nothing behind that says which:
+# 11 of the merge queue's failed or cancelled runs from 6 to 9 December ended
+# that way on Linux arm64 `shared 1/4` and `shell 1/3`. The log is streamed as
+# it is written, so a line every 30 seconds survives the kill.
+sample_resources() {
+    # A sample that cannot be taken is skipped; it never stops the shard.
+    set +e +o pipefail
+    local start=$SECONDS lowest=""
+    while true; do
+        local available total swaptotal swapfree disk largest
+        available=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)
+        total=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)
+        swaptotal=$(awk '/^SwapTotal:/ { print int($2 / 1024) }' /proc/meminfo)
+        swapfree=$(awk '/^SwapFree:/ { print int($2 / 1024) }' /proc/meminfo)
+        disk=$(df -Pm . | awk 'NR == 2 { print $4 }')
+        largest=$(ps -eo rss=,comm= --sort=-rss | head -3 \
+            | awk '{ printf "%s%s %d MB", (NR > 1 ? ", " : ""), $2, $1 / 1024 }')
+        if [ -z "$lowest" ] || [ "$available" -lt "$lowest" ]; then
+            lowest=$available
+        fi
+        echo "resources +$((SECONDS - start))s: memory $available of $total MB available" \
+            "(lowest $lowest), swap $((swaptotal - swapfree)) of $swaptotal MB used," \
+            "disk $disk MB free; largest: $largest" >&2
+        sleep 30
+    done
+}
+if [ -n "${GITHUB_ACTIONS:-}" ] && [ "$(uname -s)" = Linux ]; then
+    sample_resources &
+    sampler=$!
+    trap 'kill "$sampler" 2> /dev/null || true' EXIT
+fi
 workers=()
 if [ "$jobs" -gt 0 ]; then
     workers=(--jobs="$jobs")
