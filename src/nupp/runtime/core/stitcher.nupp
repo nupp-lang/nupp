@@ -1,0 +1,486 @@
+module nupp.runtime.core.stitcher
+
+--[[
+The baseline stitcher in the running runtime (partial-evaluation compiler,
+Decision 11): it copies the per-opcode code templates the bundle runtime
+carries into one handler-ABI function and places it, as
+nupp.compiler.pe.stitch's `stitch` and `place` do in the compiler process,
+and makes the same words. The table is the one `codetemplate.pack` writes
+(that module documents it); the bundle's entry keeps its address in the
+context (context.TEMPLATES), or 0 where no table is carried, as on x86-64.
+
+`stitch` takes its request as a `Request` record and answers how many words
+of code it wrote, or 0 when `last` is past the bytecode, its buffers are too
+small or the code cannot be placed where asked: an exit more than a megabyte
+from its instruction. A call out of `bl` range goes through a veneer after
+the code, one per callee. The request's `frameBytes` then says how much
+arena frame the code spills in, as the compiler-side `stitch` answers it.
+Afterwards the work buffer's first words, one per instruction stitched, hold
+one more than the word of the code that instruction is entered at, or 0 for
+an instruction no template covers.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+
+--- What `stitch` is asked to do.
+export struct Request
+    -- The table, and the address its callee offsets count from.
+    templates: uint64
+    calleeBase: uint64
+    -- The bytecode and how many instructions it holds, the instructions
+    -- stitched, numbered from 0, and where the context keeps the dispatch
+    -- table.
+    code: uint64
+    count: uint64
+    first: uint64
+    last: uint64
+    dispatchOffset: uint64
+    -- Where the code and instruction 0 will be.
+    codeAt: uint64
+    bytecodeAt: uint64
+    -- The code's 32-bit words and the work buffer's 64-bit ones, and how
+    -- many each holds.
+    out: uint64
+    capacity: uint64
+    work: uint64
+    workWords: uint64
+    -- Written by `stitch`: the words of the instructions' code, which the
+    -- exits follow, and the arena frame the code spills in, the largest any
+    -- of its templates takes.
+    codeWords: uint64
+    frameBytes: uint64
+end
+
+-- The table format this module reads (codetemplate.TABLE_FORMAT).
+const FORMAT: uint64 = 1ULL
+
+-- The table's words before the opcodes' records, and before its callees.
+const RECORDS: uint64 = 2ULL
+const CALLEES: uint64 = 258ULL
+-- A record's counts, then the words each entry of its lists takes past the
+-- multipliers a continuation has.
+const COUNTS: uint64 = 6ULL
+const OPERAND_WORDS: uint64 = 3ULL
+const SITE_WORDS: uint64 = 3ULL
+const CONTINUATION_WORDS: uint64 = 3ULL
+const CALL_WORDS: uint64 = 2ULL
+const INSTRUCTION_BYTES: uint64 = 16ULL
+const INSTRUCTION_SHIFT: uint64 = 4ULL
+const BYTE_MASK: uint64 = 0xffULL
+const WORD_MASK: uint64 = 0xffffffffULL
+const SIGN: uint64 = 0x80000000ULL
+const WIDE: uint64 = 0x100000000ULL
+const HALF_MASK: uint64 = 0xffffULL
+const NEGATIVE: uint64 = 0x8000000000000000ULL
+-- Code that leaves: an exit's `adr` and dispatch, a dispatch alone, a veneer.
+const EXIT_WORDS: uint64 = 5ULL
+const DISPATCH_WORDS: uint64 = 4ULL
+const VENEER_WORDS: uint64 = 5ULL
+-- `movz` and `movk` (codetemplate.sequence), `b`, `bl` and `adr x0`.
+const MOVZ: uint64 = 0xd2800000ULL
+const MOVK: uint64 = 0xf2800000ULL
+const B: uint64 = 0x14000000ULL
+const BL: uint64 = 0x94000000ULL
+const ADR_X0: uint64 = 0x10000000ULL
+const BRANCH_MASK: uint64 = 0x3ffffffULL
+const ADR_LOW: uint64 = 3ULL
+const ADR_HIGH: uint64 = 0x7ffffULL
+const TARGET: uint64 = 16ULL
+-- `ldr x16, [x4, #offset]`, `ldrb w17, [x0]`, `ldr x16, [x16, x17, lsl #3]`
+-- and `br x16`: the dispatch through the context's table at the pc in x0.
+const LOAD_TABLE: uint64 = 0xf9400090ULL
+const LOAD_OPCODE: uint64 = 0x39400011ULL
+const LOAD_HANDLER: uint64 = 0xf8717a10ULL
+const BR_X16: uint64 = 0xd61f0200ULL
+-- How far a `bl` and an `adr` reach either way, in bytes.
+const BL_RANGE: uint64 = 0x8000000ULL
+const ADR_RANGE: uint64 = 0x100000ULL
+
+-- Word `at` of the table at `t`.
+local function word(t: uint64, at: uint64): uint64
+    return native.word(native.load32(native.pointer(t), native.index(at * 4ULL))) & WORD_MASK
+end
+
+-- A 32-bit two's complement word as a 64-bit one.
+local function signed(value: uint64): uint64
+    if value >= SIGN then
+        return value - WIDE
+    end
+
+    return value
+end
+
+-- Whether `delta`, two's complement, is in [-range, range).
+local function within(delta: uint64, range: uint64): boolean
+    return delta + range < range + range
+end
+
+local function put(out: uint64, at: uint64, value: uint64): nil
+    native.store32(native.pointer(out), native.index(at * 4ULL), native.index(value & WORD_MASK))
+end
+
+local function slot(work: uint64, at: uint64): uint64
+    return native.load64(native.pointer(work), native.index(at * 8ULL))
+end
+
+local function setSlot(work: uint64, at: uint64, value: uint64): nil
+    native.store64(native.pointer(work), native.index(at * 8ULL), value)
+end
+
+-- The record of the template of instruction `index`'s opcode, or 0.
+local function record(t: uint64, code: uint64, index: uint64): uint64
+    local op = native.word(native.load8(native.pointer(code), native.index(index * INSTRUCTION_BYTES))) & BYTE_MASK
+    return word(t, RECORDS + op)
+end
+
+-- Where record `rec`'s continuations start, and how many words each takes.
+local function continuationsAt(t: uint64, rec: uint64): uint64
+    return rec + COUNTS + word(t, rec) + word(t, rec + 2ULL) * OPERAND_WORDS + word(t, rec + 3ULL) * SITE_WORDS
+end
+
+local function continuationWords(t: uint64, rec: uint64): uint64
+    return CONTINUATION_WORDS + word(t, rec + 2ULL)
+end
+
+-- Operand `k`, from 0, of instruction `index`, as record `rec` reads it.
+local function operand(t: uint64, rec: uint64, code: uint64, index: uint64, k: uint64): uint64
+    local spec = rec + COUNTS + word(t, rec) + k * OPERAND_WORDS
+    local width = word(t, spec + 1ULL)
+    local base = index * INSTRUCTION_BYTES + word(t, spec)
+    local value: uint64 = 0ULL
+    local i = width
+    while i > 0ULL do
+        i = i - 1ULL
+        local byte = native.word(native.load8(native.pointer(code), native.index(base + i))) & BYTE_MASK
+        value = (value << 8ULL) | byte
+    end
+    local bits = width * 8ULL
+    if word(t, spec + 2ULL) ~= 0ULL and bits < 64ULL and value >= 1ULL << (bits - 1ULL) then
+        value = value - (1ULL << bits)
+    end
+
+    return value
+end
+
+-- The four words at `at` that fill `reg` with `value`.
+local function materialize(out: uint64, at: uint64, reg: uint64, value: uint64): nil
+    put(out, at, MOVZ | ((value & HALF_MASK) << 5ULL) | reg)
+    local half: uint64 = 1ULL
+    while half < 4ULL do
+        put(out, at + half, MOVK | (half << 21ULL) | (((value >> (half * 16ULL)) & HALF_MASK) << 5ULL) | reg)
+        half = half + 1ULL
+    end
+end
+
+local function dispatch(out: uint64, at: uint64, dispatchOffset: uint64): nil
+    put(out, at, LOAD_TABLE | ((dispatchOffset >> 3ULL) << 10ULL))
+    put(out, at + 1ULL, LOAD_OPCODE)
+    put(out, at + 2ULL, LOAD_HANDLER)
+    put(out, at + 3ULL, BR_X16)
+end
+
+-- The work buffer holds, per instruction stitched, its entry and then its
+-- exit's number, each one more than it is, or 0; per callee its veneer's
+-- word plus one, or 0; then each exit's instruction, in the order the code
+-- first leaves for them. Answers the number of the exit to `target`, made
+-- if it is the next, or 0 when the work buffer is full.
+local function exitNumber(r: voidptr, n: uint64, list: uint64, exits: uint64, target: uint64): uint64
+    local work = native.load64(r, native.fieldOffset<Request>("work"))
+    local at = target - native.load64(r, native.fieldOffset<Request>("first"))
+    if at < n then
+        local held = slot(work, n + at)
+        if held ~= 0ULL then
+            return held
+        end
+    else
+        -- An instruction outside the ones stitched: found among the exits.
+        local e: uint64 = 0ULL
+        while e < exits do
+            if slot(work, list + e) == target then
+                return e + 1ULL
+            end
+            e = e + 1ULL
+        end
+    end
+    if list + exits >= native.load64(r, native.fieldOffset<Request>("workWords")) then
+        return 0ULL
+    end
+    setSlot(work, list + exits, target)
+    if at < n then
+        setSlot(work, n + at, exits + 1ULL)
+    end
+
+    return exits + 1ULL
+end
+
+-- The branch of continuation `entry` of instruction `index`, whose code
+-- starts at word `base`, to the code it continues at or to its exit, the
+-- exits starting at word `size`: answers one more than the exits there are
+-- then, or 0 when the work buffer is full or the continuation lands
+-- between instructions.
+local function branch(
+    r: voidptr,
+    n: uint64,
+    list: uint64,
+    rec: uint64,
+    index: uint64,
+    entry: uint64,
+    base: uint64,
+    exits: uint64
+): uint64
+    local t = native.load64(r, native.fieldOffset<Request>("templates"))
+    local code = native.load64(r, native.fieldOffset<Request>("code"))
+    local work = native.load64(r, native.fieldOffset<Request>("work"))
+    local size = native.load64(r, native.fieldOffset<Request>("codeWords"))
+    local byte = index * INSTRUCTION_BYTES + signed(word(t, entry + 2ULL))
+    local operands = word(t, rec + 2ULL)
+    local k: uint64 = 0ULL
+    while k < operands do
+        local m = signed(word(t, entry + CONTINUATION_WORDS + k))
+        if m ~= 0ULL then
+            byte = byte + m * operand(t, rec, code, index, k)
+        end
+        k = k + 1ULL
+    end
+    if byte & (INSTRUCTION_BYTES - 1ULL) ~= 0ULL then
+        return 0ULL
+    end
+    -- The instruction it continues at, by an arithmetic shift.
+    local target = byte >> INSTRUCTION_SHIFT
+    if byte >= NEGATIVE then
+        target = 0ULL - ((0ULL - byte) >> INSTRUCTION_SHIFT)
+    end
+    local at = target - native.load64(r, native.fieldOffset<Request>("first"))
+    local dest: uint64 = 0ULL
+    if at < n and slot(work, at) ~= 0ULL then
+        dest = slot(work, at) - 1ULL
+    else
+        local number = exitNumber(r, n, list, exits, target)
+        if number == 0ULL then
+            return 0ULL
+        end
+        if number > exits then
+            exits = number
+        end
+        dest = size + (number - 1ULL) * EXIT_WORDS
+    end
+    local from = base + word(t, entry) - 1ULL
+    put(native.load64(r, native.fieldOffset<Request>("out")), from, B | ((dest - from) & BRANCH_MASK))
+
+    return exits + 1ULL
+end
+
+-- Copies each stitched instruction's template, fills its operands and
+-- branches its continuations that have a target: answers one more than the
+-- exits that makes, or 0 (as `branch`).
+local function copy(r: voidptr, n: uint64, list: uint64): uint64
+    local t = native.load64(r, native.fieldOffset<Request>("templates"))
+    local code = native.load64(r, native.fieldOffset<Request>("code"))
+    local out = native.load64(r, native.fieldOffset<Request>("out"))
+    local work = native.load64(r, native.fieldOffset<Request>("work"))
+    local first = native.load64(r, native.fieldOffset<Request>("first"))
+    local exits: uint64 = 0ULL
+    local i: uint64 = 0ULL
+    while i < n do
+        local index = first + i
+        local rec = record(t, code, index)
+        if rec ~= 0ULL then
+            local base = slot(work, i) - 1ULL
+            local count, sites = word(t, rec), word(t, rec + 3ULL)
+            local w: uint64 = 0ULL
+            while w < count do
+                put(out, base + w, word(t, rec + COUNTS + w))
+                w = w + 1ULL
+            end
+            local at = rec + COUNTS + count + word(t, rec + 2ULL) * OPERAND_WORDS
+            local s: uint64 = 0ULL
+            while s < sites do
+                local site = at + s * SITE_WORDS
+                local value = operand(t, rec, code, index, word(t, site + 2ULL) - 1ULL)
+                materialize(out, base + word(t, site) - 1ULL, word(t, site + 1ULL), value)
+                s = s + 1ULL
+            end
+            at = continuationsAt(t, rec)
+            local c: uint64 = 0ULL
+            while c < word(t, rec + 4ULL) do
+                local entry = at + c * continuationWords(t, rec)
+                if word(t, entry + 1ULL) == 0ULL then
+                    local made = branch(r, n, list, rec, index, entry, base, exits)
+                    if made == 0ULL then
+                        return 0ULL
+                    end
+                    exits = made - 1ULL
+                end
+                c = c + 1ULL
+            end
+        end
+        i = i + 1ULL
+    end
+    -- The code is entered at `first`, which an exit covers when no template
+    -- does.
+    if slot(work, 0ULL) == 0ULL then
+        local number = exitNumber(r, n, list, exits, first)
+        if number == 0ULL then
+            return 0ULL
+        end
+        if number > exits then
+            exits = number
+        end
+    end
+
+    return exits + 1ULL
+end
+
+-- Branches each dynamic continuation to the dispatch at `stub` and binds
+-- each call, through a veneer from word `total` on for a callee out of
+-- range: answers the words the code ends at, or 0 when `out` is full.
+local function bind(r: voidptr, n: uint64, stub: uint64, total: uint64): uint64
+    local t = native.load64(r, native.fieldOffset<Request>("templates"))
+    local code = native.load64(r, native.fieldOffset<Request>("code"))
+    local out = native.load64(r, native.fieldOffset<Request>("out"))
+    local work = native.load64(r, native.fieldOffset<Request>("work"))
+    local first = native.load64(r, native.fieldOffset<Request>("first"))
+    local codeAt = native.load64(r, native.fieldOffset<Request>("codeAt"))
+    local calleeBase = native.load64(r, native.fieldOffset<Request>("calleeBase"))
+    local capacity = native.load64(r, native.fieldOffset<Request>("capacity"))
+    local i: uint64 = 0ULL
+    while i < n do
+        local rec = record(t, code, first + i)
+        if rec ~= 0ULL then
+            local base = slot(work, i) - 1ULL
+            local continuations = word(t, rec + 4ULL)
+            local at = continuationsAt(t, rec)
+            local c: uint64 = 0ULL
+            while c < continuations do
+                local entry = at + c * continuationWords(t, rec)
+                if word(t, entry + 1ULL) ~= 0ULL then
+                    local from = base + word(t, entry) - 1ULL
+                    put(out, from, B | ((stub - from) & BRANCH_MASK))
+                end
+                c = c + 1ULL
+            end
+            at = at + continuations * continuationWords(t, rec)
+            local k: uint64 = 0ULL
+            while k < word(t, rec + 5ULL) do
+                local call = at + k * CALL_WORDS
+                local from = base + word(t, call) - 1ULL
+                local callee = word(t, call + 1ULL)
+                local target = calleeBase + signed(word(t, CALLEES + callee))
+                local site = codeAt + from * 4ULL
+                if not within(target - site, BL_RANGE) then
+                    local veneer = slot(work, n + n + callee)
+                    if veneer == 0ULL then
+                        if total + VENEER_WORDS > capacity then
+                            return 0ULL
+                        end
+                        materialize(out, total, TARGET, target)
+                        put(out, total + 4ULL, BR_X16)
+                        veneer = total + 1ULL
+                        setSlot(work, n + n + callee, veneer)
+                        total = total + VENEER_WORDS
+                    end
+                    target = codeAt + (veneer - 1ULL) * 4ULL
+                end
+                put(out, from, BL | (((target - site) >> 2ULL) & BRANCH_MASK))
+                k = k + 1ULL
+            end
+        end
+        i = i + 1ULL
+    end
+
+    return total
+end
+
+-- Whether any continuation of record `rec` is dynamic.
+local function dynamicIn(t: uint64, rec: uint64): boolean
+    local at = continuationsAt(t, rec)
+    local c: uint64 = 0ULL
+    while c < word(t, rec + 4ULL) do
+        if word(t, at + c * continuationWords(t, rec) + 1ULL) ~= 0ULL then
+            return true
+        end
+        c = c + 1ULL
+    end
+
+    return false
+end
+
+--- Stitches and places the instructions `r` names: answers the words of
+--- code written, or 0.
+export function stitch(r: voidptr): uint64
+    local t = native.load64(r, native.fieldOffset<Request>("templates"))
+    local code = native.load64(r, native.fieldOffset<Request>("code"))
+    local work = native.load64(r, native.fieldOffset<Request>("work"))
+    local first = native.load64(r, native.fieldOffset<Request>("first"))
+    local last = native.load64(r, native.fieldOffset<Request>("last"))
+    local capacity = native.load64(r, native.fieldOffset<Request>("capacity"))
+    local count = native.load64(r, native.fieldOffset<Request>("count"))
+    if t == 0ULL or word(t, 0ULL) ~= FORMAT or last < first or last >= count then
+        return 0ULL
+    end
+    local n = last - first + 1ULL
+    local list = n + n + word(t, 1ULL)
+    if list > native.load64(r, native.fieldOffset<Request>("workWords")) then
+        return 0ULL
+    end
+    local i: uint64 = 0ULL
+    while i < list do
+        setSlot(work, i, 0ULL)
+        i = i + 1ULL
+    end
+    -- Where each covered instruction's code starts.
+    local size: uint64 = 0ULL
+    local dynamic = false
+    local frameBytes: uint64 = 0ULL
+    i = 0ULL
+    while i < n do
+        local rec = record(t, code, first + i)
+        if rec ~= 0ULL then
+            setSlot(work, i, size + 1ULL)
+            size = size + word(t, rec)
+            if word(t, rec + 1ULL) > frameBytes then
+                frameBytes = word(t, rec + 1ULL)
+            end
+            if dynamicIn(t, rec) then
+                dynamic = true
+            end
+        end
+        i = i + 1ULL
+    end
+    if size > capacity then
+        return 0ULL
+    end
+    native.store64(r, native.fieldOffset<Request>("codeWords"), size)
+    native.store64(r, native.fieldOffset<Request>("frameBytes"), frameBytes)
+    local made = copy(r, n, list)
+    if made == 0ULL then
+        return 0ULL
+    end
+    local exits = made - 1ULL
+    local stub = size + exits * EXIT_WORDS
+    local total = stub + native.chooseWord(dynamic, DISPATCH_WORDS, 0ULL)
+    if total > capacity then
+        return 0ULL
+    end
+    -- The exits: each sets x0 to its instruction and dispatches there.
+    local out = native.load64(r, native.fieldOffset<Request>("out"))
+    local codeAt = native.load64(r, native.fieldOffset<Request>("codeAt"))
+    local bytecodeAt = native.load64(r, native.fieldOffset<Request>("bytecodeAt"))
+    local dispatchOffset = native.load64(r, native.fieldOffset<Request>("dispatchOffset"))
+    local e: uint64 = 0ULL
+    while e < exits do
+        local at = size + e * EXIT_WORDS
+        local offset = bytecodeAt + (slot(work, list + e) << INSTRUCTION_SHIFT) - (codeAt + at * 4ULL)
+        if not within(offset, ADR_RANGE) then
+            return 0ULL
+        end
+        put(out, at, ADR_X0 | ((offset & ADR_LOW) << 29ULL) | (((offset >> 2ULL) & ADR_HIGH) << 5ULL))
+        dispatch(out, at + 1ULL, dispatchOffset)
+        e = e + 1ULL
+    end
+    if dynamic then
+        dispatch(out, stub, dispatchOffset)
+    end
+
+    return bind(r, n, stub, total)
+end

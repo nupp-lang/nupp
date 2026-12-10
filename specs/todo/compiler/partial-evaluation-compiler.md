@@ -327,7 +327,7 @@ which need records, closures or suspension, follow all of `pe-tiers`.
         - [x] `derived-aot-closures` Find the core function of every anonymous closure
           - `evaluate.ownerGraph` finds the core function of every function owner whose module has a core form, including anonymous and module-level closures, and the route summary records no `no core function` refusal.
           - Those functions agree with `functiongraph` and interpretation, and `nupp fixpoint` is byte-identical.
-        - [ ] `derived-aot-module-state` Read module state through the evaluator
+        - [x] `derived-aot-module-state` Read module state through the evaluator
           - Reads and writes of a module's own top-level locals lower through the evaluator and agree with `functiongraph` and interpretation, including state a module initializer sets after the reading function is defined.
           - The route summary records no `read of module state` refusal, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
         - [ ] `derived-aot-cleanups-scope` Release owners at return and on error through the evaluator
@@ -389,9 +389,12 @@ which need records, closures or suspension, follow all of `pe-tiers`.
           - [x] `baseline-enter` Enter handler-ABI code at an address
             - A step-function intrinsic tail-calls handler-ABI code at an address, through the owned backend, cemit and the evaluator that derives handlers, with no native frame nested per entry (contracts 5.1, 6.1).
             - A test shows a handler entering stitched code at an address and the code exiting back to the interpreter at a pc.
-          - [ ] `baseline-runtime-templates` Stitch templates at run time
+          - [x] `baseline-runtime-templates` Stitch templates at run time
             - The bundle runtime carries the per-opcode templates evaluated at build time and a table of the runtime functions they call, ARM64 only, and typed runtime code under `src/nupp/runtime/core/` stitches and places them, with call veneers for callees out of `bl` range.
             - A `Jmp` template exists, and run-time stitching matches the compiler-process stitcher byte for byte on generated programs.
+          - [ ] `baseline-enter-seed` Publish a core seed whose builder lowers `native.enter` (**MANUAL**)
+            - Door: one-way: publishes the core seed release that `scripts/toolchain.pins` names.
+            - The `STAGE0_CORE_URL_*` lines in `scripts/toolchain.pins` name a core seed built from a `core-dev` with `native.enter`, and the core build compiles runtime code that calls it.
           - [ ] `baseline-tier` Tier up hot functions in the running runtime
             - Per-loop-header back-edge counters in `Jmp`, `JmpIf` and `JmpIfNot` request compilation behind `NUPP_CORE_JIT=1`, and the next back edge at a header with compiled code enters it, as contracts 5.3 describes, without the compiler process.
             - Frames, roots, exits and suspensions stay intact: a hot loop tiers up, agrees with the interpreter, and nothing compiles without the variable.
