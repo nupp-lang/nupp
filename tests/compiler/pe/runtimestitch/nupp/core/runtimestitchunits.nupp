@@ -11,13 +11,17 @@ module nupp.core.runtimestitchunits
 --   2-7        the first and last instruction, the dispatch table's offset,
 --              where the code and instruction 0 go, and the callees' base
 --   8          the words of code expected, 0 when the stitcher should refuse
+--   9          the arena frame bytes expected
+--   10-11      the code's and the work buffer's capacity in words, 0 for
+--              CAPACITY and WORK
 --   16 on      the table, the bytecode and the expected words, each padded
 --              to whole words
 --
 -- It answers 0 when every case made the expected code. Otherwise it answers
 -- for the first case that did not, numbered from 1, that number times CASE
--- plus one more than the first word that differs, or plus LENGTH and the
--- words it made when that differs.
+-- plus one more than the first word that differs, plus LENGTH and the words
+-- it made when that differs, or plus FRAME and the frame bytes it reported
+-- when those differ.
 const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.vm.arena")
 const stitcher = require("nupp.runtime.core.stitcher")
@@ -26,6 +30,7 @@ const HEAD_WORDS: uint64 = 16ULL
 const CAPACITY: uint64 = 65536ULL
 const WORK: uint64 = 65536ULL
 const LENGTH: uint64 = 1000000ULL
+const FRAME: uint64 = 2000000ULL
 const CASE: uint64 = 0x100000000ULL
 const WORD_MASK: uint64 = 0xffffffffULL
 
@@ -61,18 +66,24 @@ local function check(at: uint64, r: uint64, out: uint64, work: uint64): uint64
     set(r, native.fieldOffset<stitcher.Request>("templates"), tableAt)
     set(r, native.fieldOffset<stitcher.Request>("calleeBase"), word(at, 7ULL))
     set(r, native.fieldOffset<stitcher.Request>("code"), codeAt)
+    set(r, native.fieldOffset<stitcher.Request>("count"), word(at, 1ULL) // 16ULL)
     set(r, native.fieldOffset<stitcher.Request>("first"), word(at, 2ULL))
     set(r, native.fieldOffset<stitcher.Request>("last"), word(at, 3ULL))
     set(r, native.fieldOffset<stitcher.Request>("dispatchOffset"), word(at, 4ULL))
     set(r, native.fieldOffset<stitcher.Request>("codeAt"), word(at, 5ULL))
     set(r, native.fieldOffset<stitcher.Request>("bytecodeAt"), word(at, 6ULL))
     set(r, native.fieldOffset<stitcher.Request>("out"), out)
-    set(r, native.fieldOffset<stitcher.Request>("capacity"), CAPACITY)
+    local capacity, workWords = word(at, 10ULL), word(at, 11ULL)
+    set(r, native.fieldOffset<stitcher.Request>("capacity"), native.chooseWord(capacity == 0ULL, CAPACITY, capacity))
     set(r, native.fieldOffset<stitcher.Request>("work"), work)
-    set(r, native.fieldOffset<stitcher.Request>("workWords"), WORK)
+    set(r, native.fieldOffset<stitcher.Request>("workWords"), native.chooseWord(workWords == 0ULL, WORK, workWords))
     local made = stitcher.stitch(native.pointer(r))
     if made ~= word(at, 8ULL) then
         return LENGTH + made
+    end
+    local frameBytes = native.load64(native.pointer(r), native.fieldOffset<stitcher.Request>("frameBytes"))
+    if made ~= 0ULL and frameBytes ~= word(at, 9ULL) then
+        return FRAME + frameBytes
     end
     local i: uint64 = 0ULL
     while i < made do

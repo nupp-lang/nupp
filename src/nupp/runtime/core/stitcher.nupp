@@ -10,9 +10,11 @@ and makes the same words. The table is the one `codetemplate.pack` writes
 context (context.TEMPLATES), or 0 where no table is carried, as on x86-64.
 
 `stitch` takes its request as a `Request` record and answers how many words
-of code it wrote, or 0 when its buffers are too small or the code cannot be
-placed where asked: an exit more than a megabyte from its instruction. A
-call out of `bl` range goes through a veneer after the code, one per callee.
+of code it wrote, or 0 when `last` is past the bytecode, its buffers are too
+small or the code cannot be placed where asked: an exit more than a megabyte
+from its instruction. A call out of `bl` range goes through a veneer after
+the code, one per callee. The request's `frameBytes` then says how much
+arena frame the code spills in, as the compiler-side `stitch` answers it.
 Afterwards the work buffer's first words, one per instruction stitched, hold
 one more than the word of the code that instruction is entered at, or 0 for
 an instruction no template covers.
@@ -25,9 +27,11 @@ export struct Request
     -- The table, and the address its callee offsets count from.
     templates: uint64
     calleeBase: uint64
-    -- The bytecode, the instructions stitched, numbered from 0, and where
-    -- the context keeps the dispatch table.
+    -- The bytecode and how many instructions it holds, the instructions
+    -- stitched, numbered from 0, and where the context keeps the dispatch
+    -- table.
     code: uint64
+    count: uint64
     first: uint64
     last: uint64
     dispatchOffset: uint64
@@ -41,8 +45,10 @@ export struct Request
     work: uint64
     workWords: uint64
     -- Written by `stitch`: the words of the instructions' code, which the
-    -- exits follow.
+    -- exits follow, and the arena frame the code spills in, the largest any
+    -- of its templates takes.
     codeWords: uint64
+    frameBytes: uint64
 end
 
 -- The table format this module reads (codetemplate.TABLE_FORMAT).
@@ -408,7 +414,8 @@ export function stitch(r: voidptr): uint64
     local first = native.load64(r, native.fieldOffset<Request>("first"))
     local last = native.load64(r, native.fieldOffset<Request>("last"))
     local capacity = native.load64(r, native.fieldOffset<Request>("capacity"))
-    if t == 0ULL or word(t, 0ULL) ~= FORMAT or last < first then
+    local count = native.load64(r, native.fieldOffset<Request>("count"))
+    if t == 0ULL or word(t, 0ULL) ~= FORMAT or last < first or last >= count then
         return 0ULL
     end
     local n = last - first + 1ULL
@@ -424,12 +431,16 @@ export function stitch(r: voidptr): uint64
     -- Where each covered instruction's code starts.
     local size: uint64 = 0ULL
     local dynamic = false
+    local frameBytes: uint64 = 0ULL
     i = 0ULL
     while i < n do
         local rec = record(t, code, first + i)
         if rec ~= 0ULL then
             setSlot(work, i, size + 1ULL)
             size = size + word(t, rec)
+            if word(t, rec + 1ULL) > frameBytes then
+                frameBytes = word(t, rec + 1ULL)
+            end
             if dynamicIn(t, rec) then
                 dynamic = true
             end
@@ -440,6 +451,7 @@ export function stitch(r: voidptr): uint64
         return 0ULL
     end
     native.store64(r, native.fieldOffset<Request>("codeWords"), size)
+    native.store64(r, native.fieldOffset<Request>("frameBytes"), frameBytes)
     local made = copy(r, n, list)
     if made == 0ULL then
         return 0ULL

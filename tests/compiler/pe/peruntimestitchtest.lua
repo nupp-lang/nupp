@@ -9,6 +9,7 @@ local test = require("assert")
 local paths = require("helpers.paths")
 local runner = require("nupp.core.unitrunner")
 local sharedcache = require("nupp.core.sharedcache")
+local fs = require("nupp.compiler.fs")
 local guestbuild = require("nupp.core.guestbuild")
 local producer = require("nupp.core.guestprogramproducer")
 local arm = require("nupp.compiler.s0.arm64")
@@ -25,7 +26,7 @@ local SCRATCH = 1048576
 local TEMPLATED = {"Move", "Nil", "Not", "Jmp", "JmpIf", "JmpIfNot", "GetCell"}
 local HEAD_WORDS = 16
 -- runtimestitchunits.nupp's answer per case that differs.
-local CASE_UNIT, LENGTH = 1 << 32, 1000000
+local CASE_UNIT, LENGTH, FRAME = 1 << 32, 1000000, 2000000
 
 local held
 
@@ -154,8 +155,9 @@ end
 -- One case of the unit's input: `table_` with `code` stitched from `first`
 -- to `last`, placed at `codeAt` with instruction 0 at `bytecodeAt` and the
 -- callees counted from `calleeBase`, expected to make `expected` (nil when
--- the stitcher should refuse).
-local function case(table_, code, first, last, codeAt, bytecodeAt, calleeBase, expected)
+-- the stitcher should refuse) needing `frameBytes` of arena frame. `limits`,
+-- when given, is `{capacity, workWords}` for the stitcher's buffers.
+local function case(table_, code, first, last, codeAt, bytecodeAt, calleeBase, expected, frameBytes, limits)
     local head = {
         #table_,
         #code,
@@ -165,7 +167,10 @@ local function case(table_, code, first, last, codeAt, bytecodeAt, calleeBase, e
         codeAt,
         bytecodeAt,
         calleeBase,
-        #(expected or {})
+        #(expected or {}),
+        frameBytes or 0,
+        limits and limits[1] or 0,
+        limits and limits[2] or 0
     }
     for i = #head + 1, HEAD_WORDS do
         head[i] = 0
@@ -216,6 +221,9 @@ local function describe(value)
         return "the same code"
     end
     local c, detail = value // CASE_UNIT, value % CASE_UNIT
+    if detail >= FRAME then
+        return ("case %d reported %d frame bytes"):format(c, detail - FRAME)
+    end
     if detail >= LENGTH then
         return ("case %d made %d words"):format(c, detail - LENGTH)
     end
@@ -232,7 +240,7 @@ function M.runTimeStitchingMatchesTheCompilerProcessStitcher()
     local names = b.source.templates.callees
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p " .. quote(dir)))
+    assert(fs.mkdir(dir))
     local path = unit(dir)
     -- The bundle's own callee offsets, counted from where its table is, and
     -- the code placed near them, past `bl` range of all of them, and with
@@ -269,16 +277,49 @@ function M.runTimeStitchingMatchesTheCompilerProcessStitcher()
             end
             cases[
                 #cases + 1
-            ] = case(carriedTable, program.code, program.first, program.last, codeAt, bytecodeAt, calleeBase, placed)
+            ] = case(
+                carriedTable,
+                program.code,
+                program.first,
+                program.last,
+                codeAt,
+                bytecodeAt,
+                calleeBase,
+                placed,
+                s.frameBytes
+            )
         end
     end
     test(veneered > 0, "some calls go through veneers")
     test.eq(describe(answer(path, cases)), "the same code")
     -- An exit more than a megabyte from its instruction is refused.
     local program = programs(3, 1)[1]
-    local refused = case(table_, program.code, 0, #program.code // 16 - 1, 0x100000, 0x40000000, 0, nil)
-    test.eq(describe(answer(path, {refused})), "the same code")
-    os.execute("rm -rf " .. quote(dir))
+    local count = #program.code // 16
+    local refused = {case(table_, program.code, 0, count - 1, 0x100000, 0x40000000, 0, nil)}
+    -- So is a `last` past the bytecode, and buffers one word too small: the
+    -- code's, the work buffer's head, and its exit list with no room left.
+    local s = stitcher.stitch(b.handles, program.code, 0, count - 1, context.DISPATCH_TABLE)
+    test(#s.exits > 0, "the refused program leaves through an exit")
+    local near = {}
+    for i, name in ipairs(names) do
+        near[name] = table_[codetemplate.TABLE_CALLEES + i]
+    end
+    local placed = stitcher.place(s, 0x100000, 0x180000, near)
+    local head = 2 * count + #names
+    refused[#refused + 1] = case(table_, program.code, 0, count, 0x100000, 0x180000, 0, nil)
+    for _, limits in ipairs({{#placed - 1, 0}, {0, head - 1}, {0, head}}) do
+        refused[#refused + 1] = case(table_, program.code, 0, count - 1, 0x100000, 0x180000, 0, nil, 0, limits)
+    end
+    -- With room to spare, the same program makes its code.
+    refused[#refused + 1] = case(table_, program.code, 0, count - 1, 0x100000, 0x180000, 0, placed, s.frameBytes, {
+        #placed,
+        head + #s.exits
+    })
+    test.eq(describe(answer(path, refused)), "the same code")
+    for _, name in ipairs({"runtimestitch.bundle", "runtimestitch.bundle.in", "runtimestitch.bundle.out"}) do
+        os.remove(dir .. "/" .. name)
+    end
+    os.remove(dir)
 end
 
 return M
