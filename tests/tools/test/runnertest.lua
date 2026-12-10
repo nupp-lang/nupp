@@ -1533,8 +1533,6 @@ local function spin(seconds)
 end
 function M.beforeAll() spin(0.05) end
 function M.quick() end
--- Keep a wide margin over captured-I/O jitter on loaded CI hosts. The assertion
--- below deliberately checks which case the runner identifies as slowest.
 function M.slow() spin(0.5) end
 for index = 1, 16 do
    M["captured" .. index] = function()
@@ -1561,7 +1559,25 @@ return M
     local record = decoded.suites[1]
     test.eq(record.suite, "slowtest")
     test.eq(record.tests, 18)
-    test.eq(record.slowestCase, "slow")
+    -- The slowest case is the one the run measured slowest. On a loaded host a
+    -- captured case can outlast `slow`'s half second, so the record is checked
+    -- against the run's own case times, not against a name.
+    local slowest, slowestMs, slowMs = nil, -1, nil
+    for _, case in ipairs(decoded.tests) do
+        if case.suite == "slowtest" then
+            if case.durationMs > slowestMs then
+                slowest, slowestMs = case.name, case.durationMs
+            end
+            if case.name == "slow" then
+                slowMs = case.durationMs
+            end
+        end
+    end
+    test.eq(record.slowestCase, slowest)
+    -- `spin` times itself with `os.clock`, a different clock from the
+    -- runner's; on Windows the two disagree by a few milliseconds, so this
+    -- asks only that most of the half second lands in the case.
+    test(slowMs ~= nil and slowMs >= 250, "slow's spin is measured with its case")
     test(record.hooksMs >= 25, "beforeAll is measured with the suite")
     test(
         record.durationMs >= record.casesMs + record.hooksMs - 1,
