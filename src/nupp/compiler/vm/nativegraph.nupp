@@ -1315,6 +1315,16 @@ export function returnStatement(ctx: any, stat: any): nil
             end
             ctx.block.term = {kind = "dispatch", args = args, edges = {}, pos = ctx.position(stat)}
             ctx.block = nil
+        elseif moduleName == "nupp.runtime.vm.intrinsics" and name == "enter" then
+            -- The code's address, then the six handler arguments.
+            local kinds = {"voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr"}
+            signature(callsite, kinds, "uint64")
+            local args = ctx.operands(callsite.args.exprs, kinds)
+            if not args then
+                return
+            end
+            ctx.block.term = {kind = "enter", args = args, edges = {}, pos = ctx.position(stat)}
+            ctx.block = nil
         elseif moduleName == "nupp.runtime.vm.intrinsics" and name == "fail" then
             signature(callsite, {}, "uint64")
             ctx.block.term = {kind = "nativeFail", edges = {}, pos = ctx.position(stat)}

@@ -167,7 +167,12 @@ local function resolve(
         end
     end
 
-    return {words = words, offsets = offsets, frames = frames, callBytes = maximum}
+    local named: {[string]: integer} = {}
+    for _, name in ipairs(names) do
+        named[name] = locations[functions[name]] as integer
+    end
+
+    return {words = words, offsets = offsets, frames = frames, callBytes = maximum, named = named}
 end
 
 -- Legacy mechanical code remains supported. An original issued Code cannot

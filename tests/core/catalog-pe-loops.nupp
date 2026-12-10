@@ -1,0 +1,197 @@
+module nupp.core.catalogpeloops
+
+-- Numeric and generic loops over values not known until run time, built by
+-- the partial evaluator (peloopstest): the tagged profile settles each
+-- loop's mode, direction and end tests, or how it iterates, and the
+-- evaluator builds the loop around them.
+-- Case peLoopsLowered builds the same program through functiongraph alone,
+-- and both answer the same result.
+
+-- An ascending integer loop.
+local function sum(n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + i
+    end
+
+    return total
+end
+
+-- A descending one, with a step written negative.
+local function countdown(n: integer): integer
+    local out: integer = 0
+    for i = n, 1, -1 do
+        out = out * 10 + i
+    end
+
+    return out
+end
+
+-- A float loop, whose counter stays a float.
+local function halves(n: number): number
+    local total: number = 0.0
+    for x = 0.5, n, 0.5 do
+        total = total + x
+    end
+
+    return total
+end
+
+-- `continue` advances the counter and `break` leaves.
+local function odd(n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        if i % 2 == 0 then
+            continue
+        end
+        if i > 7 then
+            break
+        end
+        total = total + i
+    end
+
+    return total
+end
+
+-- Each iteration's variable is its own: closures made in the loop keep it.
+local function kept(n: integer): integer
+    local fs: {function(): integer} = {}
+    for i = 1, n do
+        fs[#fs + 1] = function(): integer
+            return i
+        end
+    end
+    local total: integer = 0
+    for j = 1, #fs do
+        total = total * 10 + fs[j]()
+    end
+
+    return total
+end
+
+-- An integer counter stops before it would wrap past the maximum.
+local function edge(from: integer): integer
+    local count: integer = 0
+    for _ = from, math.maxinteger do
+        count = count + 1
+    end
+
+    return count
+end
+
+-- A loop whose limit is below its start runs no iteration.
+local function none(n: integer): integer
+    local count: integer = 0
+    for _ = n, n - 1 do
+        count = count + 1
+    end
+
+    return count
+end
+
+-- Steps no literal spells, which the evaluator knows: each loop is built
+-- for its one direction, with no zero-step test.
+local function strided(n: integer): integer
+    local by: integer = 3
+    local total: integer = 0
+    for i = 1, n, by do
+        total = total * 10 + i
+    end
+
+    return total
+end
+
+local function falling(n: integer): integer
+    local by: integer = 0 - 2
+    local out: integer = 0
+    for i = n, 1, by do
+        out = out * 10 + i
+    end
+
+    return out
+end
+
+-- A known step still stops its counter before it would wrap.
+local function leaping(from: integer): integer
+    local by: integer = 2
+    local count: integer = 0
+    for _ = from, math.maxinteger, by do
+        count = count + 1
+    end
+
+    return count
+end
+
+-- A known zero step raises as the loop starts.
+local function stalled(n: integer): integer
+    local by: integer = 0
+    local count: integer = 0
+    for _ = 1, n, by do
+        count = count + 1
+    end
+
+    return count
+end
+
+-- `ipairs` counts from 1 while the element is present.
+local function listed(items: {integer}): integer
+    local total: integer = 0
+    for i, v in ipairs(items) do
+        total = total + i * v
+    end
+
+    return total
+end
+
+-- `pairs` visits every entry once.
+local function keyed(entries: {[string]: integer}): integer
+    local total: integer = 0
+    for k, v in pairs(entries) do
+        total = total + #k * v
+    end
+
+    return total
+end
+
+-- Any other iterator is called each step until its first result is nil.
+local function upto(n: integer): (function(any, integer): integer?, any, integer)
+    return function(_: any, i: integer): integer?
+        if i >= n then
+            return nil
+        end
+        return i + 1
+    end, nil, 0
+end
+
+local function iterated(n: integer): integer
+    local total: integer = 0
+    for i in upto(n) do
+        if i == 2 then
+            continue
+        end
+        total = total * 10 + i
+    end
+
+    return total
+end
+
+assert(sum(10) == 55)
+assert(countdown(4) == 4321)
+assert(halves(2.0) == 5.0)
+assert(odd(20) == 16)
+assert(kept(3) == 123)
+assert(edge(math.maxinteger - 2) == 3)
+assert(none(5) == 0)
+assert(listed({5, 6, 7}) == 38)
+assert(keyed({a = 1, bb = 2, ccc = 3}) == 14)
+assert(iterated(4) == 134, tostring(iterated(4)))
+assert(strided(10) == 1480)
+assert(falling(7) == 7531)
+assert(leaping(math.maxinteger - 3) == 2)
+local stopped, problem = pcall(stalled, 3)
+assert(not stopped and tostring(problem):find("'for' step is zero", 1, true) ~= nil, tostring(problem))
+
+export const result = sum(100) + countdown(3) + odd(9) + kept(4) + edge(math.maxinteger) + none(1) + listed({
+    1,
+    2
+}) + keyed({x = 9}) + iterated(3)

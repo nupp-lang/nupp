@@ -188,7 +188,11 @@ Five layers. Each knows nothing about the ones beside it.
     `Jmp` request compilation and the frame driver enters compiled code.
     A stitched function uses the handler ABI, reads its operands from the
     frame windows, and exits by writing live slots and returning the exit pc
-    to the handler.
+    to the handler. The counter may take the derived `Jmp`, `JmpIf` and
+    `JmpIfNot` handlers past `residual-graphs`' gate of one instruction over
+    the shipped handler. Only the counter's own instructions are exempt, and
+    they are measured and reported. Every other handler, and every other
+    instruction of those three, keeps the gate.
 14. **Derived handlers switch over one opcode at a time.** `__core-c` emits a
     handler from its derived graph when the step function covers its opcode,
     and from source otherwise, under the same name and dispatch slot. The
@@ -319,6 +323,25 @@ which need records, closures or suspension, follow all of `pe-tiers`.
     - [ ] `numeric-loop-specialization` Specialize statically known numeric loops
       - Eliminate unreachable arms using checked facts and preserve overflow, zero-step diagnoses and exact numeric behavior.
     - [ ] `derived-aot` Self-build the compiler through the evaluator
+      - [ ] `derived-aot-routes` Move every remaining function to the evaluator
+        - [ ] `derived-aot-closures` Find the core function of every anonymous closure
+          - `evaluate.ownerGraph` finds the core function of every function owner whose module has a core form, including anonymous and module-level closures, and the route summary records no `no core function` refusal.
+          - Those functions agree with `functiongraph` and interpretation, and `nupp fixpoint` is byte-identical.
+        - [ ] `derived-aot-module-state` Read module state through the evaluator
+          - Reads and writes of a module's own top-level locals lower through the evaluator and agree with `functiongraph` and interpretation, including state a module initializer sets after the reading function is defined.
+          - The route summary records no `read of module state` refusal, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
+        - [ ] `derived-aot-cleanups` Build functions that acquire cleanups through the evaluator
+          - Functions that acquire cleanups, and intrinsics that take an argument's cleanup obligation, lower through the evaluator and release in the same order as `functiongraph` and interpretation, on error and on return.
+          - The route summary records no `acquires cleanups` refusal, `route` no longer sends them to the tagged cleanup variant, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
+        - [ ] `derived-aot-varargs` Compile varargs and multiple results through the evaluator
+          - Variadic parameters, `...` expressions, the tagged `varargPack` hook and calls whose every result a list takes lower through the evaluator and agree with `functiongraph` and interpretation, including `select('#')` and trailing nils.
+          - The route summary records none of those refusals, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
+        - [ ] `derived-aot-tagged-hooks` Lower the remaining tagged profile hooks through the evaluator
+          - The tagged `loop`, `select`, `write`, `when`, `trackTemporary` and `afterCall` hooks lower through the evaluator and agree with `functiongraph` and interpretation.
+          - The route summary records no `tagged lowering through` refusal.
+        - [ ] `derived-aot-syntax` Compile the remaining statements and expressions through the evaluator
+          - Module expressions, binops outside their checked binop, pragmas, switch expressions, binding conditions, assignment to globals, `goto`, local type aliases, local function statements, `~>>` and unsigned 64-bit literals lower through the evaluator and agree with `functiongraph` and interpretation.
+          - The route summary records none of those refusals, and the evaluator's graphs pass every gate `route.refusal` checks, so no function falls back for a require-site mismatch, an unresolved value or an evaluator error.
       - [ ] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph`
         - Every function lowers through the evaluator, and `functiongraph` is deleted.
         - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
@@ -355,9 +378,17 @@ which need records, closures or suspension, follow all of `pe-tiers`.
         - [x] `baseline-publish` Publish compiled code at run time
           - A bridge export maps, write-protects, flushes and frees compiled code, the JIT is opt-in with the no-JIT gate as the default, and compiled code has an arena owner the collector traces.
           - A test installs, runs and frees stitched code inside a running program.
-        - [ ] `baseline-tier` Tier up hot functions in the running runtime
-          - Per-construct templates are evaluated at build time and stitched at run time, with frames, roots, exits and suspensions intact.
-          - Back-edge counters in the interpreter request compilation and the frame driver enters stitched code, as contracts 5.3 describes, without the compiler process.
+        - [ ] `baseline-tiering` Tier up hot functions in the running runtime
+          - [ ] `baseline-enter` Enter handler-ABI code at an address
+            - A step-function intrinsic tail-calls handler-ABI code at an address, through the owned backend, cemit and the evaluator that derives handlers, with no native frame nested per entry (contracts 5.1, 6.1).
+            - A test shows a handler entering stitched code at an address and the code exiting back to the interpreter at a pc.
+          - [ ] `baseline-runtime-templates` Stitch templates at run time
+            - The bundle runtime carries the per-opcode templates evaluated at build time and a table of the runtime functions they call, ARM64 only, and typed runtime code under `src/nupp/runtime/core/` stitches and places them, with call veneers for callees out of `bl` range.
+            - A `Jmp` template exists, and run-time stitching matches the compiler-process stitcher byte for byte on generated programs.
+          - [ ] `baseline-tier` Tier up hot functions in the running runtime
+            - Per-loop-header back-edge counters in `Jmp`, `JmpIf` and `JmpIfNot` request compilation behind `NUPP_CORE_JIT=1`, and the next back edge at a header with compiled code enters it, as contracts 5.3 describes, without the compiler process.
+            - Frames, roots, exits and suspensions stay intact: a hot loop tiers up, agrees with the interpreter, and nothing compiles without the variable.
+            - The counter's instructions in the derived `Jmp`, `JmpIf` and `JmpIfNot` handlers are measured and reported, and may exceed `residual-graphs`' one-instruction gate as Decision 13 allows; every other handler keeps the gate.
         - [ ] `typed-hot-code` Compile typed hot code with guards and exits
           - Measure guards and uncommon exits using representative shapes and fallback paths.
           - Typed hot functions compile with guards whose failure exits to the interpreter at the same pc, and agree with interpretation on the shape and fallback corpus.

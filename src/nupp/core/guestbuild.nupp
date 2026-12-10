@@ -27,6 +27,10 @@ local executable = require("nupp.compiler.vm.coregraphexecutable")
 local corepiece = require("nupp.compiler.vm.corepiece")
 local corelink = require("nupp.compiler.vm.corelink")
 local route = require("nupp.compiler.pe.route")
+local stepHandlers = require("nupp.compiler.pe.handlers")
+local codetemplate = require("nupp.compiler.pe.codetemplate")
+local templateloader = require("nupp.compiler.pe.templateloader")
+local corebytecode = require("nupp.compiler.vm.corebytecode")
 local piecestore = require("nupp.core.piecestore")
 local keptcatalog = require("nupp.core.keptcatalog")
 local kernelcompiler = require("nupp.core.kernelcompiler")
@@ -264,6 +268,26 @@ local CASES: {[string]: {
     peRecords = {fixture = "catalog-pe-records", version = 8, compiler = "tests/core/guests/evaluated.lua"},
     peClosures = {fixture = "catalog-pe-closures", version = 8, compiler = "tests/core/guests/evaluated.lua"},
     peClosuresLowered = {fixture = "catalog-pe-closures", version = 8, compiler = "tests/core/guests/lowered.lua"},
+    peLoops = {fixture = "catalog-pe-loops", version = 8, compiler = "tests/core/guests/evaluated.lua"},
+    peLoopsLowered = {fixture = "catalog-pe-loops", version = 8, compiler = "tests/core/guests/lowered.lua"},
+    peSuspension = {fixture = "catalog-pe-suspension", version = 8, compiler = "tests/core/guests/evaluated.lua"},
+    peSuspensionLowered = {fixture = "catalog-pe-suspension", version = 8, compiler = "tests/core/guests/lowered.lua"},
+    peCasts = {
+        fixture = "catalog-pe-casts",
+        version = 8,
+        modules = {"catalog-pe-casts-shapes"},
+        compiler = "tests/core/guests/evaluated.lua"
+    },
+    peCastsLowered = {
+        fixture = "catalog-pe-casts",
+        version = 8,
+        modules = {"catalog-pe-casts-shapes"},
+        compiler = "tests/core/guests/lowered.lua"
+    },
+    peGlobals = {fixture = "catalog-pe-globals", version = 8, compiler = "tests/core/guests/evaluated.lua"},
+    peGlobalsLowered = {fixture = "catalog-pe-globals", version = 8, compiler = "tests/core/guests/lowered.lua"},
+    peBranches = {fixture = "catalog-pe-branches", version = 8, compiler = "tests/core/guests/evaluated.lua"},
+    peBranchesLowered = {fixture = "catalog-pe-branches", version = 8, compiler = "tests/core/guests/lowered.lua"},
     callsProtected = {fixture = "catalog-calls-protected", version = 8},
     protectedpacks = {fixture = "catalog-protected-packs", version = 8},
     compoundfloat = {fixture = "catalog-compound-float", version = 8},
@@ -681,7 +705,6 @@ local RUNTIME = {
     "guestcatalog",
     "guestentry",
     "guestops",
-    "guesthandlers",
     "gueststep",
     "integerrecipe",
     "guestscope",
@@ -699,10 +722,18 @@ local sessions: {[string]: any} = {}
 -- depend on the mode or the audit, and nothing downstream changes it.
 local programs: {[string]: any} = {}
 
+--- Every handler a runtime dispatches, by name: each is derived from the
+--- step function (nupp.compiler.pe.handlers.dispatched), and every one is
+--- built, so one selection serves every profile version.
+export function dispatchedHandlers(): {string}
+    return handlerNames("modulePair", 8)
+end
+
 -- What the guest runtime is built from, under source root `root`: its
 -- modules (fixtures), the functions it is entered at (roots), and which of
--- those are dispatch handlers. The bundle's runtime and the C runtime
--- (nupp.compiler.cemit) are both built from these.
+-- those take the handler ABI. The bundle's runtime and the C runtime
+-- (nupp.compiler.cemit) are both built from these, with the dispatched
+-- handlers derived from the step function.
 export function runtimeUnits(root: string, audited: boolean): (any, any, any)
     local fixtures = {}
     for _, name in ipairs(RUNTIME) do
@@ -710,14 +741,8 @@ export function runtimeUnits(root: string, audited: boolean): (any, any, any)
             #fixtures + 1
         ] = {moduleName = "nupp.runtime.core." .. name, path = root .. "/src/nupp/runtime/core/" .. name .. ".nupp"}
     end
-    -- Every handler is built, so one selection serves every profile version.
-    local all = handlerNames("modulePair", 8)
     local roots, handlers = {}, {}
-    for _, name in ipairs(all) do
-        roots[#roots + 1] = {"nupp.runtime.core.guesthandlers", name}
-        handlers["nupp.runtime.core.guesthandlers." .. name] = true
-    end
-    -- The step function the derived handlers are issued as graphs of
+    -- The step function the dispatched handlers are issued as graphs of
     -- (nupp.compiler.pe.handlers): a handler, so its calls are in the closure.
     roots[#roots + 1] = {STEP_MODULE, "step"}
     handlers[STEP_MODULE .. ".step"] = true
@@ -742,6 +767,36 @@ export function runtimeUnits(root: string, audited: boolean): (any, any, any)
     end
 
     return fixtures, roots, handlers
+end
+
+-- The opcodes whose code templates the bundle runtime carries for the
+-- baseline stitcher (nupp.runtime.core.stitcher).
+const TEMPLATED: {string} = {"Move", "Nil", "Not", "Jmp", "JmpIf", "JmpIfNot", "GetCell"}
+
+-- The code templates of the opcodes the bundle runtime stitches, built from
+-- the step function of checked runtime `units` (codetemplate.build) and
+-- checked by the template loader against the functions `linked` names:
+-- `{words, callees, templates}`, the table `codetemplate.pack` makes of
+-- them, its callees' names, and the checked templates by opcode.
+local function runtimeTemplates(units: any, linked: {[string]: any}): any
+    local callees: {[string]: boolean} = {}
+    for name in pairs(linked) do
+        callees[name] = true
+    end
+    local checked: {[integer]: any} = {}
+    for _, name in ipairs(TEMPLATED) do
+        local opcode = corebytecode.describe(name).id as integer
+        local built = codetemplate.build(stepHandlers.dispatched(units, name), opcode, "template_" .. name)
+        checked[opcode] = templateloader.inspectCode(
+            templateloader.loadCode(built, {
+                opcode = opcode,
+                callees = callees
+            })
+        )
+    end
+    local words, names = codetemplate.pack(checked)
+
+    return {words = words, callees = names, templates = checked}
 end
 
 local function runtimeScopes(units: any, audited: boolean): any
@@ -816,7 +871,8 @@ local function runtime(mode: string, cacheDirectory: string?, audited: boolean):
             phases[#phases + 1] = {name = name, seconds = os.clock() - started}
             progress(("guest runtime %s %ds\n"):format(name, os.time() - began))
         end,
-        units.session.module("nupp.runtime.core.context")
+        units.session.module("nupp.runtime.core.context"),
+        dispatchedHandlers()
     )
     local names, metrics = {}, {}
     for name in pairs(chosen.codes) do
@@ -839,6 +895,7 @@ local function runtime(mode: string, cacheDirectory: string?, audited: boolean):
     held = {
         codes = chosen.codes,
         owners = chosen.owners,
+        templates = runtimeTemplates(units, chosen.codes),
         scopes = runtimeScopes(units, audited),
         timings = phases,
         metrics = metrics,
@@ -2974,6 +3031,7 @@ export function projectGuest(
         scopes = held.scopes,
         raises = held.raises,
         chunks = {},
+        templates = held.templates,
     }
 end
 
@@ -3072,6 +3130,7 @@ export function guest(
         selected = held.codes,
         scopes = held.scopes,
         executable = cached,
+        templates = held.templates,
         handlers = handlerNames(caseName, case.version),
         caseName = caseName,
         audited = audited == true,

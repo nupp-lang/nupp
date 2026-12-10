@@ -1294,11 +1294,14 @@ function M.rawFrameAliasesCannotBypassInvalidationOrCreateOwnership()
         end,
         "invalidated frame alias"
     )
-    for _, transfer in ipairs({"helper", "tail"}) do
+    for _, transfer in ipairs({"helper", "tail", "enter"}) do
         local escaped, b = fresh()
         local pointer = G.emitNative(escaped, b, "PointerOffset", {3, constant(escaped, b, "0")}, "voidptr")
         invalidatingHelper(escaped, b, "collect")
-        if transfer == "helper" then
+        if transfer == "enter" then
+            -- The entered code's address is the alias.
+            b.term = {kind = "enter", args = {pointer, 1, 2, 3, 4, 5, 6}, edges = {}}
+        elseif transfer == "helper" then
             G.emitNative(escaped, b, "NativeHelperCall", {
                 {
                     moduleName = "nupp.runtime.vm.helpers",
@@ -1406,6 +1409,21 @@ function M.loopRecoveryGetsNewValidCapabilitiesOnEveryNormalReturn()
     G.verify(g);
     G.prune(g);
     G.verify(g)
+end
+
+-- Only a handler enters code at an address (native.enter): a support
+-- function dispatches but does not enter.
+function M.onlyHandlersEnterCode()
+    local kinds = {"voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr"}
+    local g = G.newNative(kinds, "uint64", "support")
+    local b = G.block(g)
+    b.term = {kind = "enter", args = {1, 2, 3, 4, 5, 6, 7}, edges = {}}
+    rejects(
+        function()
+            G.verify(g)
+        end,
+        "invalid native dispatch"
+    )
 end
 
 return M

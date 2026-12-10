@@ -5,7 +5,9 @@ local selector = require("nupp.compiler.s0.select")
 local linker = require("nupp.core.link")
 local nativeos = require("nupp.compiler.vm.nativeos")
 local guestlayout = require("nupp.core.guestlayout")
+local handlers = require("nupp.compiler.pe.handlers")
 local context = require("nupp.runtime.core.context")
+local codetemplate = require("nupp.compiler.pe.codetemplate")
 
 -- PACKET_WORKER in native/corebridge/main.c.
 local PACKET_WORKER_OFFSET: integer = 96
@@ -56,7 +58,8 @@ export function build(source: any, selected: {[string]: any}, capacity: integer?
             tostring(executable.instanceCapacity),
             tostring(executable.frameDepth),
             tostring(plan.maximumFrame),
-            tostring(workerOrdinal)
+            tostring(workerOrdinal),
+            tostring(source.templates)
         },
         "\0"
     )
@@ -65,7 +68,7 @@ export function build(source: any, selected: {[string]: any}, capacity: integer?
     end
     local roots, functions, rootNames = {}, {}, {}
     for _, name in ipairs(source.handlers) do
-        rootNames[#rootNames + 1] = "nupp.runtime.core.guesthandlers." .. name
+        rootNames[#rootNames + 1] = handlers.qualified(name)
     end
     local startIndex, completeIndex = #rootNames + 1, #rootNames + 2
     rootNames[
@@ -184,6 +187,7 @@ export function build(source: any, selected: {[string]: any}, capacity: integer?
     local recoverCalls: {integer} = {}
     local siteCalls: {integer} = {}
     local traceAddresses: {integer} = {}
+    local templateAddresses: {integer} = {}
     local allocationDispatch = layouts.Services.offsets.allocationDispatch
     emit(arm.ldr(8, 0, 31, 168))
     emit(arm.ldr(8, 27, 0, 40))
@@ -239,6 +243,11 @@ export function build(source: any, selected: {[string]: any}, capacity: integer?
         offset(21, 27, dispatchOffset);
         offset(23, 27, spillOffset)
         emit(arm.str(8, 21, 19, context.DISPATCH_TABLE))
+        if source.templates then
+            templateAddresses[#templateAddresses + 1] = #words + 1
+            emit(arm.adr(16, 0))
+            emit(arm.str(8, 16, 19, context.TEMPLATES))
+        end
         emit(arm.str(8, 31, 19, context.CANCELLED));
         emit(arm.str(8, 31, 19, context.STATUS))
         emit(arm.str(8, 31, 19, context.ERROR_PC));
@@ -495,9 +504,28 @@ export function build(source: any, selected: {[string]: any}, capacity: integer?
     for _, at in ipairs(traceAddresses) do
         words[at] = arm.adr(12, (traceEntry - at) * 4)
     end
+    -- The templates the baseline stitcher reads (nupp.runtime.core.stitcher),
+    -- after the entry's code, their callees' offsets filled in once linked.
+    local templatesAt: integer? = nil
+    if source.templates then
+        templatesAt = #words
+        for _, word in ipairs(source.templates.words) do
+            emit(word)
+        end
+        for _, at in ipairs(templateAddresses) do
+            words[at] = arm.adr(16, ((templatesAt as integer) + 1 - at) * 4)
+        end
+    end
 
     local linked = linker.assembleTrusted(words, roots, functions, scratchBytes - spillOffset)
     assert(linked.callBytes == extent)
+    if templatesAt then
+        local at = templatesAt as integer
+        for index, name in ipairs(source.templates.callees) do
+            local target = assert(linked.named[name], "guest templates call an unlinked function: " .. name)
+            linked.words[at + codetemplate.TABLE_CALLEES + index] = (target - at * 4) & 0xffffffff
+        end
+    end
     for index, call in ipairs(servicesCalls) do
         local target = linked.offsets[servicesIndex + index - 1] as integer
         linked.words[call] = arm.bl(target - (call - 1) * 4)
@@ -537,6 +565,7 @@ export function build(source: any, selected: {[string]: any}, capacity: integer?
         worldOffset = worldOffset,
         bindingOffset = bindingOffset,
         dispatchOffset = dispatchOffset,
+        templatesAt = templatesAt,
         layouts = layouts,
         entry = 0
     }

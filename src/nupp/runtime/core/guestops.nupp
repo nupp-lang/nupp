@@ -163,7 +163,7 @@ end
 -- frames are made from admitted catalog rows (frames.prepareFixed), which
 -- set bodyOwner to the record, and every pc comes from a checked branch or
 -- a frame's resume point. The handlers make this check inline
--- (guesthandlers).
+-- (the step function, nupp.runtime.core.gueststep).
 export function current(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     local s = native.loadPointer(ctx, context.STATE)
     if native.load64(s, native.fieldOffset<frames.State>("active")) ~= native.address(frame) then
@@ -823,7 +823,7 @@ export function finish(ctx: voidptr, frame: voidptr, value: uint64): uint64
 end
 
 -- The handler at `pc` has already checked its frame (current). The handlers
--- make this check inline (guesthandlers); it stays as the rule they follow.
+-- make this check inline (gueststep); it stays as the rule they follow.
 export function branch(ctx: voidptr, frame: voidptr, pc: voidptr, displacement: int64): uint64
     local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
     local count = native.load64(frame, native.fieldOffset<frames.Frame>("instructionCount"))

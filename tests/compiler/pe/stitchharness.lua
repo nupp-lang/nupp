@@ -1,18 +1,16 @@
 -- The bridge and interpreter harness the baseline stitching tests share:
 -- the derived templates, generated programs, a bundle running stitched code
 -- through the bridge's bundle loader, and the shipped interpreter's handlers
--- run as generated C over the same programs. Both sides call the same
--- stand-ins for the runtime operations the handlers call, and both run a
--- program in slices when it has one: each run after the first resumes where
--- the charge parked the task, with the window it left.
+-- run as the generated C they had (shippedhandlers.lua) over the same
+-- programs. Both sides call the same stand-ins for the runtime operations the
+-- handlers call, and both run a program in slices when it has one: each run
+-- after the first resumes where the charge parked the task, with the window
+-- it left.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("helpers.fragment")
 local environment = require("nupp.compiler.project.env")
 local paths = require("helpers.paths")
-local nativegraph = require("nupp.compiler.vm.nativegraph")
-local cleanup = require("nupp.compiler.vm.nativecleanup")
-local lower = require("nupp.compiler.vm.lower")
 local service = require("nupp.compiler.vm.nativeservice")
 local guestbuild = require("nupp.core.guestbuild")
 local transport = require("nupp.core.transportbundle")
@@ -28,7 +26,7 @@ local stitcher = require("nupp.compiler.pe.stitch")
 local H = {}
 
 local DERIVED = {"Move", "Nil", "Not", "JmpIf", "JmpIfNot", "GetCell"}
-local HANDLERS = "nupp.runtime.core.guesthandlers"
+local SHIPPED = dofile(paths.tests .. "/compiler/pe/shippedhandlers.lua")
 local SOURCE = paths.root .. "/src/"
 local env = environment.new(paths.root, {cache = false, config = {include = {"src"}}})
 local CELL = 0xfffc000000004000
@@ -75,12 +73,20 @@ end
 local state
 
 -- The step function, the runtime's service closure, the derived graphs and
--- their templates: one build's work, shared by every test here.
-local function built()
+-- their templates: one build's work, shared by every test here. A `handler`
+-- fixture ({moduleName, path, include}) joins the build with its `step` a
+-- handler root.
+local function built(handler)
     if state then
+        assert(state.handler == handler, "one build per suite")
         return state
     end
     local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
+    if handler then
+        fixtures[#fixtures + 1] = handler
+        roots[#roots + 1] = {handler.moduleName, "step"}
+        handlerRoots[handler.moduleName .. ".step"] = true
+    end
     local build = service.buildUnits(fixtures, roots, handlerRoots)
     local closure = service.closure(build.catalog)
     -- The step function's core form, from the tree the runtime's session
@@ -93,19 +99,27 @@ local function built()
             constants[name] = coreform.exportedConstants(tree.root)
         end
     end
-    local templates, handles = {}, {}
+    local templates, handles, graphs, phases = {}, {}, {}, {}
     for _, name in ipairs(DERIVED) do
         local code = opcode(name)
-        templates[code] = codetemplate.build(handlers.derive(m, code, build).graph, code, "template_" .. name)
+        local started = os.clock()
+        graphs[code] = handlers.derive(m, code, build).graph
+        phases[code] = {derive = os.clock() - started}
+        templates[code] = codetemplate.build(graphs[code], code, "template_" .. name, phases[code])
+        started = os.clock()
         handles[code] = loader.loadCode(templates[code], {opcode = code, callees = CALLEES})
+        phases[code].load = os.clock() - started
     end
     local heap = build.session.module("nupp.runtime.vm.heap").checkedExports.types.Header
     local context = constants["nupp.runtime.core.context"]
     state = {
+        handler = handler,
         build = build,
         constants = constants,
         templates = templates,
         handles = handles,
+        graphs = graphs,
+        phases = phases,
         dispatch = context.DISPATCH_TABLE.value,
         serviceScope = context.SERVICE_SCOPE.value,
         scopeError = closure.layout.offsets.error,
@@ -235,7 +249,12 @@ end
 
 -- Scratch layout of a bridge run.
 local CTX, TABLE, SCOPE, FRAME, HEADER, BODY, VARS = 0x1000, 0x2000, 0x3000, 0x4000, 0x5000, 0x5800, 0x6000
-local QUANTUM, CHARGES, FAILS, EXIT, CELLVALUE = VARS, VARS + 8, VARS + 16, VARS + 24, VARS + 32
+local QUANTUM, CHARGES, FAILS, EXIT, CELLVALUE, TICKS = VARS, VARS + 8, VARS + 16, VARS + 24, VARS + 32, VARS + 40
+-- An entering run's integer window, the stack pointer it calls with, and how
+-- far below it the exit handler ran.
+local INTS, CALL_SP, DEPTH = VARS + 48, VARS + 56, VARS + 64
+-- `isb`, and `mrs` of the virtual counter and its frequency, register zero.
+local ISB, MRS_CNTVCT, MRS_CNTFRQ = 0xd5033fdf, 0xd53be040, 0xd53be000
 local SPILL, SCRATCH = 0x10000, 0x100000
 local INPUT_WORDS = 13
 -- The statuses guestops.charge leaves (nupp.runtime.core.context).
@@ -259,11 +278,20 @@ local function constant(words, rd, value)
     end
 end
 
--- A bundle running `stitched` once over `program`'s instructions: a C-boundary
--- entry that lays out the frame, context, dispatch table and service scope,
--- the stitched function, an exit handler every opcode dispatches to, the
--- runtime operations the templates call, and the instructions.
-local function bundle(s, stitched, code)
+-- The code running `stitched` once over `program`'s instructions: a C-boundary
+-- entry (x0 a bundle packet, x1 the output) that lays out the frame, context,
+-- dispatch table and service scope in the packet's scratch, the stitched
+-- function, an exit handler every opcode dispatches to, the runtime
+-- operations the templates call, and the instructions. It reaches all of it
+-- relative to itself, so it runs wherever it is put.
+--
+-- With `enter`, the words of a handler that enters the code at the address in
+-- its integer window's first word (native.enter), the entry calls that
+-- handler with the stitched code's address there instead of calling the code,
+-- and the output's word after the counter's frequency is how far the exit
+-- handler's stack pointer is below the entry's call: zero when the handler
+-- entered the code without a native frame of its own.
+local function image(s, stitched, code, enter)
     local w = {}
 
     local function emit(word)
@@ -323,7 +351,25 @@ local function bundle(s, stitched, code)
     emit(arm.movz(64, 3, 0x20, 0))
     addOffset(w, 4, 19, CTX)
     addOffset(w, 5, 19, FRAME)
+    local enterAdr
+    if enter then
+        emit(arm.str(8, 12, 19, INTS))
+        addOffset(w, 2, 19, INTS)
+        emit(arm.add_imm(64, 9, 31, 0, 0))
+        emit(arm.str(8, 9, 19, CALL_SP))
+        enterAdr = emit(0)
+    end
+    -- The counter before and after, isb ordering each read (`mrs xN,
+    -- cntvct_el0`), and its frequency.
+    emit(ISB)
+    emit(MRS_CNTVCT | 9)
+    emit(arm.str(8, 9, 19, TICKS))
     emit(arm.blr(12))
+    emit(ISB)
+    emit(MRS_CNTVCT | 9)
+    emit(arm.ldr(8, 10, 19, TICKS))
+    emit(arm.sub_reg(64, 9, 9, 10, 0))
+    emit(arm.str(8, 9, 19, TICKS))
     -- Outputs, in FIELDS order.
     emit(arm.ldr(8, 16, 31, 160))
     emit(arm.str(8, 0, 16, 0))
@@ -334,6 +380,14 @@ local function bundle(s, stitched, code)
     for i = 0, 7 do
         emit(arm.ldr(8, 9, 19, FRAME + 32 + i * 8))
         emit(arm.str(8, 9, 16, (8 + i) * 8))
+    end
+    emit(arm.ldr(8, 9, 19, TICKS))
+    emit(arm.str(8, 9, 16, #FIELDS * 8))
+    emit(MRS_CNTFRQ | 9)
+    emit(arm.str(8, 9, 16, (#FIELDS + 1) * 8))
+    if enter then
+        emit(arm.ldr(8, 9, 19, DEPTH))
+        emit(arm.str(8, 9, 16, (#FIELDS + 2) * 8))
     end
     -- Where the charge parked the task: one past its instruction, or zero.
     emit(arm.ldr(8, 9, 19, QUANTUM))
@@ -392,6 +446,12 @@ local function bundle(s, stitched, code)
     emit(arm.ret(30))
     -- The exit handler: records one past the instruction it was given.
     local halt = #w * 4
+    if enter then
+        emit(arm.ldr(8, 10, 19, CALL_SP))
+        emit(arm.add_imm(64, 11, 31, 0, 0))
+        emit(arm.sub_reg(64, 10, 10, 11, 0))
+        emit(arm.str(8, 10, 19, DEPTH))
+    end
     local bytecodeAdr = emit(0)
     emit(arm.sub_reg(64, 9, 0, 9, 0))
     emit(arm.ubfm(64, 9, 9, 4, 63))
@@ -399,6 +459,12 @@ local function bundle(s, stitched, code)
     emit(arm.str(8, 9, 19, EXIT))
     emit(arm.movz(64, 0, 7, 0))
     emit(arm.ret(30))
+    if enter then
+        w[enterAdr] = arm.adr(12, #w * 4 - (enterAdr - 1) * 4)
+        for _, word in ipairs(enter) do
+            emit(word)
+        end
+    end
     while #w % 4 ~= 0 do
         emit(arm.brk(0))
     end
@@ -437,14 +503,13 @@ local function bundle(s, stitched, code)
         bytes[i] = string.char(word & 255, (word >> 8) & 255, (word >> 16) & 255, (word >> 24) & 255)
     end
 
-    return transport.encode(
-        "aarch64",
-        0,
-        table.concat(bytes) .. code .. table.concat(entries),
-        string.rep("\0", 8),
-        SCRATCH,
-        #FIELDS
-    )
+    return table.concat(bytes) .. code .. table.concat(entries)
+end
+
+-- That code as a bundle the bridge's loader runs.
+local function bundle(s, stitched, code, enter)
+    local outputs = #FIELDS + (enter and 3 or 2)
+    return transport.encode("aarch64", 0, image(s, stitched, code, enter), string.rep("\0", 8), SCRATCH, outputs)
 end
 
 local function words(values)
@@ -532,27 +597,6 @@ local function runStitched(s, programs, dir)
     return results
 end
 
-local shippedGraphs = {}
-
-local function shipped(s, name)
-    if shippedGraphs[name] == nil then
-        local owner
-        for _, candidate in ipairs(service.owners(s.build.catalog)) do
-            if candidate.scope.name == HANDLERS and candidate.name == name then
-                owner = candidate
-            end
-        end
-        assert(owner, "no shipped handler " .. name)
-        owner.nativeABI = "handler"
-        local options = service.options(s.build.catalog, owner)
-        local profile = service.needsCleanup(service.signature(owner, options)) and cleanup.profile(nativegraph)
-            or nativegraph
-        shippedGraphs[name] = lower.functionGraph(owner, options, profile)
-    end
-
-    return shippedGraphs[name]
-end
-
 local ORACLE = [==[
 #include <stdio.h>
 #include <string.h>
@@ -596,6 +640,18 @@ uint64_t guestops_cellHeader (uint64_t value) {
   return value == CELL ? (uint64_t)(uintptr_t)cellHeaderBytes : 0;
 }
 
+static inline uint64_t ticks (void) {
+  uint64_t t;
+  __asm__ volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(t));
+  return t;
+}
+
+static inline uint64_t frequency (void) {
+  uint64_t f;
+  __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+  return f;
+}
+
 static NUPP_HANDLER uint64_t recorder (void *pc, void *regs, void *ints, void *floats, void *ctx, void *frame) {
   (void)regs; (void)ints; (void)floats; (void)ctx; (void)frame;
   exitAt = (uint64_t)(((const uint8_t *)pc - codeBase) / 16) + 1;
@@ -612,7 +668,7 @@ int main (void) {
     for (int i = 0; i < 256; i++) {
       table[i] = recorder;
     }
-    TABLE
+    setups[p](table);
     uint64_t *regs = frame + 4;
     for (int i = 0; i < 8; i++) {
       regs[i] = g->input[5 + i];
@@ -633,14 +689,18 @@ int main (void) {
       charges = fails = exitAt = 0;
       quantum = 0;
       const uint8_t *at = g->code + entry * 16;
+      uint64_t before = ticks();
       uint64_t result = table[*at]((void *)at, regs, (void *)0x10, (void *)0x20, context, frame);
-      uint64_t out[17] = {result, context[0], context[1], context[2], scope[SCOPE_ERROR / 8], exitAt, charges, fails};
+      uint64_t elapsed = ticks() - before;
+      uint64_t out[19] = {result, context[0], context[1], context[2], scope[SCOPE_ERROR / 8], exitAt, charges, fails};
       for (int i = 0; i < 8; i++) {
         out[8 + i] = regs[i];
       }
       out[16] = quantum ? (uint64_t)((quantum - g->code) / 16) + 1 : 0;
-      for (int i = 0; i < 17; i++) {
-        printf("0x%llx%c", (unsigned long long)out[i], i == 16 ? '\n' : ' ');
+      out[17] = elapsed;
+      out[18] = frequency();
+      for (int i = 0; i < 19; i++) {
+        printf("0x%llx%c", (unsigned long long)out[i], i == 18 ? '\n' : ' ');
       }
       if (!g->slice || context[2] != QUANTUM_STATUS) {
         break;
@@ -655,29 +715,112 @@ int main (void) {
 }
 ]==]
 
--- Each program run by the shipped interpreter's handlers, as generated C,
--- threaded through a dispatch table whose other entries record the exit.
-local function runInterpreted(s, programs, dir)
-    local parts, declarations, entries = {'#include "nuppcore.h"'}, {}, {}
-    for _, name in ipairs(DERIVED) do
-        parts[#parts + 1] = handlergraph.emit(shipped(s, name), "shipped_" .. name)
+-- Derived handler graph `g` with each instruction read replaced by what the
+-- instruction at byte `at` of `code` holds there: that instruction's handler,
+-- specialized, as generated C would compile it. The rest of the graph is
+-- shared with `g`, so its declarations keep their identity.
+local function specialized(g, code, at)
+    local defs = {}
+    for _, b in ipairs(g.blocks) do
+        for i, v in ipairs(b.dst) do
+            if v ~= 0 then
+                defs[v] = {b, i}
+            end
+        end
+    end
+    local out = {}
+    for k, v in pairs(g) do
+        out[k] = v
+    end
+    out.blocks = {}
+    for bi, b in ipairs(g.blocks) do
+        local copy = {}
+        for k, v in pairs(b) do
+            copy[k] = v
+        end
+        copy.op, copy.args = {}, {}
+        for i, op in ipairs(b.op) do
+            copy.op[i], copy.args[i] = op, b.args[i]
+            if op == "ProgramLoad" then
+                local d = assert(defs[b.args[i][2]], "an instruction read at an unknown offset")
+                local offset = math.tointeger(tonumber(d[1].args[d[2]][1]))
+                local access = b.args[i][3]
+                local value = 0
+                for byte = access.width - 1, 0, -1 do
+                    value = value << 8 | code:byte(at + offset + byte + 1)
+                end
+                local bits = access.width * 8
+                if (access.kind == "int32" or access.signed == true) and bits < 64 and value >= 1 << (bits - 1) then
+                    value = value - (1 << bits)
+                end
+                copy.op[i], copy.args[i] = "NativeConstant", {tostring(value)}
+            end
+        end
+        out.blocks[bi] = copy
+    end
+
+    return out
+end
+
+-- Each program run by the shipped interpreter's handlers, as the generated C
+-- they had when the derived ones replaced them (shippedhandlers.lua), threaded
+-- through a dispatch table whose other entries record the exit.
+-- With `perInstruction`, each instruction instead runs its own derived
+-- handler specialized to it, dispatched by the instruction's number in
+-- place of its opcode: generated C for the code the stitcher makes.
+local function runInterpreted(s, programs, dir, perInstruction)
+    local parts, declarations, setups = {'#include "nuppcore.h"'}, {}, {}
+
+    local function declare(name)
         declarations[
             #declarations + 1
-        ] = "NUPP_HANDLER uint64_t shipped_" .. name .. " (void *, void *, void *, void *, void *, void *);"
-        entries[#entries + 1] = ("table[%d] = shipped_%s;"):format(opcode(name), name)
+        ] = "NUPP_HANDLER uint64_t " .. name .. " (void *, void *, void *, void *, void *, void *);"
+    end
+
+    local shippedEntries = {}
+    for _, name in ipairs(DERIVED) do
+        if not perInstruction then
+            parts[#parts + 1] = SHIPPED[name].c
+            declare("shipped_" .. name)
+        end
+        shippedEntries[#shippedEntries + 1] = ("table[%d] = shipped_%s;"):format(opcode(name), name)
+    end
+    local codes = {}
+    for p, program in ipairs(programs) do
+        local entries, code = {}, program.code
+        if perInstruction then
+            local bytes = {}
+            for i = 0, #code // 16 - 1 do
+                local op = code:byte(i * 16 + 1)
+                bytes[#bytes + 1] = string.char(i) .. code:sub(i * 16 + 2, i * 16 + 16)
+                if s.graphs[op] then
+                    local name = ("ins_%d_%d"):format(p, i)
+                    parts[#parts + 1] = handlergraph.emit(specialized(s.graphs[op], code, i * 16), name)
+                    declare(name)
+                    entries[#entries + 1] = ("table[%d] = %s;"):format(i, name)
+                end
+            end
+            code = table.concat(bytes)
+        else
+            entries = shippedEntries
+        end
+        codes[p] = code
+        setups[
+            #setups + 1
+        ] = ("static void setup_%d (nupp_handler *table) {\n  %s\n}"):format(p, table.concat(entries, "\n  "))
     end
     write(dir .. "/handlers.c", table.concat(parts, "\n"))
     local rows = {
         "typedef struct { uint64_t input[13]; uint64_t slice, entry; uint8_t code[512]; } Program;",
         "static const Program programs[] = {"
     }
-    for _, program in ipairs(programs) do
+    for p, program in ipairs(programs) do
         local input, bytes = {}, {}
         for i, v in ipairs(inputOf(program)) do
             input[i] = ("0x%xULL"):format(v)
         end
-        for i = 1, #program.code do
-            bytes[i] = tostring(program.code:byte(i))
+        for i = 1, #codes[p] do
+            bytes[i] = tostring(codes[p]:byte(i))
         end
         rows[
             #rows + 1
@@ -689,6 +832,12 @@ local function runInterpreted(s, programs, dir)
         ) .. "ULL, " .. tostring(program.entry or 0) .. "ULL, {" .. table.concat(bytes, ", ") .. "}},"
     end
     rows[#rows + 1] = "};"
+    rows[#rows + 1] = table.concat(setups, "\n")
+    local names = {}
+    for p = 1, #programs do
+        names[p] = "setup_" .. p
+    end
+    rows[#rows + 1] = "static void (*const setups[])(nupp_handler *) = {" .. table.concat(names, ", ") .. "};"
     local main = ORACLE:gsub("DECLARATIONS", function()
         return table.concat(
             declarations,
@@ -710,13 +859,11 @@ local function runInterpreted(s, programs, dir)
         ):format(CANCELLED_STATUS, QUANTUM_STATUS, SLICES)
     end):gsub("PROGRAMS", function()
         return table.concat(rows, "\n")
-    end):gsub("TABLE", function()
-        return table.concat(entries, "\n    ")
     end)
     write(dir .. "/main.c", main)
     local status, text = shellRun(
         (
-            "clang -std=c11 -O1 -w -I%s %s %s -o %s"
+            "clang -std=c11 -O2 -w -I%s %s %s -o %s"
         ):format(
             quote(paths.root .. "/native/corec"),
             quote(dir .. "/handlers.c"),
@@ -751,5 +898,7 @@ end
 H.DERIVED, H.CALLEES, H.FIELDS, H.HALT, H.QUANTUM_STATUS = DERIVED, CALLEES, FIELDS, HALT, QUANTUM_STATUS
 H.built, H.opcode, H.encode, H.generate, H.quote = built, opcode, encode, generate, quote
 H.runStitched, H.runInterpreted, H.arm64 = runStitched, runInterpreted, arm64
+H.image, H.bundle, H.inputOf, H.words, H.unwords, H.bridge = image, bundle, inputOf, words, unwords, bridge
+H.shellRun, H.write, H.source, H.SCRATCH = shellRun, write, source, SCRATCH
 
 return H
