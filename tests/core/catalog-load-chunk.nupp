@@ -32,8 +32,7 @@ export const result = function(callback: any, n: integer): any
         end,
         pick = function(key: any): any
             local left, right = "left", "right"
-            local slots: {any} = {left, right}
-            return slots[key]
+            return ({left, right})[key]
         end
     }
 end

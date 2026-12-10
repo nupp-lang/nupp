@@ -460,12 +460,17 @@ jobs:
             || steps.classify.outputs.fixpoint == 'true' }}
         run: luajit .github/scripts/compose-integration-matrix.lua
 
+      # A compiler the mini built carries the mini's checkout path, and the
+      # bench runner's `--against` side blanks NUPP_COMPILER_ROOT, so its
+      # children look for the prelude there (run 48345128236). A change the
+      # measurement group covers builds its compiler on a hosted runner.
       - name: Keep exact hosted compiler cache hits on the fast path
         id: mini-route
         if: >-
           github.event_name == 'pull_request' && github.event.pull_request.user.id == 190930 &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           vars.NUPP_MINI_COMPILER == 'true'
+          && !contains(steps.classify.outputs.selection, '"measurement"')
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
@@ -615,6 +620,40 @@ jobs:
           done
           echo "collected $(ls "$staged" | wc -l) leg cache artifacts"
 
+      # One sealing key for every leg's kept chunks, in a cache of its own
+      # whose name no compiler change moves: a kept chunk is reused only under
+      # the key it was sealed with (`corechunk.nupp`, userKey), and each home
+      # makes its own. Made once, by the first covered trunk push that finds
+      # none; only core-dev saves it, as it saves the chunks.
+      - &restore-leg-key
+        name: Restore the legs' sealing key
+        id: leg-key
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: .nupp-cache/leg-key
+          key: leg-cache-key-v1-${{ runner.os }}-${{ runner.arch }}
+
+      - &make-leg-key
+        name: Make the legs' sealing key
+        if: needs.classify.outputs.queue-run != '' && steps.leg-key.outputs.cache-hit != 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p .nupp-cache/leg-key
+          python3 -c 'import os, sys; sys.stdout.buffer.write(os.urandom(32))' > .nupp-cache/leg-key/compile-cache.key \
+            || python -c 'import os, sys; sys.stdout.buffer.write(os.urandom(32))' > .nupp-cache/leg-key/compile-cache.key
+          test "$(wc -c < .nupp-cache/leg-key/compile-cache.key)" -eq 32
+
+      - &save-leg-key
+        name: Save the legs' sealing key
+        if: needs.classify.outputs.queue-run != '' && steps.leg-key.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: .nupp-cache/leg-key
+          key: leg-cache-key-v1-${{ runner.os }}-${{ runner.arch }}
+
       - &save-trunk-leg-caches
         name: Save the trunk's leg caches
         if: needs.classify.outputs.queue-run != '' && steps.queue-leg-caches.outcome == 'success'
@@ -740,6 +779,9 @@ jobs:
 
       - *restore-trunk-leg-caches
       - *collect-queue-leg-caches
+      - *restore-leg-key
+      - *make-leg-key
+      - *save-leg-key
       - *save-trunk-leg-caches
 
   # Formatting and the checker: what a change can get wrong without running.
@@ -940,6 +982,8 @@ jobs:
           key: leg-caches-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ github.sha }}
           restore-keys: leg-caches-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-
 
+      - *restore-leg-key
+
       - name: Place the trunk's leg caches
         shell: bash
         run: |
@@ -951,10 +995,27 @@ jobs:
           if [ -d .nupp-cache/leg-caches/modules ]; then
             cp -R .nupp-cache/leg-caches/modules/. build/test-runner/.nupp-test-cache/modules/
           fi
-          # Whatever this leg holds beyond these is what it adds to the trunk's.
-          # A list, not a timestamp: a store touches each entry it reuses.
-          (cd "$HOME/.cache/nupp/project-pieces" && find . -type f | LC_ALL=C sort) > "$RUNNER_TEMP/leg-pieces-placed"
-          (cd build/test-runner/.nupp-test-cache/modules && find . -type f | LC_ALL=C sort) > "$RUNNER_TEMP/leg-modules-placed"
+          # Where the runner keeps compiled modules off the native core: the
+          # checkout's own store. A Windows leg loading `petemplatetest` spent
+          # 309 s compiling into it cold and 40 s warm on one runner (run 48345226829).
+          mkdir -p build/cache/modules
+          if [ -d .nupp-cache/leg-caches/checkout-modules ]; then
+            cp -R .nupp-cache/leg-caches/checkout-modules/. build/cache/modules/
+          fi
+          # The trunk's sealing key, so this leg's chunks are sealed as every
+          # other leg's are (the build jobs' "Make the legs' sealing key").
+          if [ -s .nupp-cache/leg-key/compile-cache.key ]; then
+            mkdir -p "$HOME/.cache/nupp"
+            cp .nupp-cache/leg-key/compile-cache.key "$HOME/.cache/nupp/compile-cache.key"
+          fi
+          # Whatever this leg holds beyond these, or holds changed, is what it
+          # adds to the trunk's: an entry recompiled under the trunk's key keeps
+          # its file name. Checksums, not timestamps: a store touches each entry
+          # it reuses.
+          listing() { (cd "$1" && find . -type f -exec cksum {} + | LC_ALL=C sort -k3); }
+          listing "$HOME/.cache/nupp/project-pieces" > "$RUNNER_TEMP/leg-pieces-placed"
+          listing build/test-runner/.nupp-test-cache/modules > "$RUNNER_TEMP/leg-modules-placed"
+          listing build/cache/modules > "$RUNNER_TEMP/leg-checkout-modules-placed"
 
       # Where a dying Windows worker leaves what it was holding: the library
       # each native case built and its phase trace. Both are written by the
@@ -1250,13 +1311,15 @@ jobs:
           mkdir -p "$out"
           stage() {
             [ -d "$1" ] || return 0
-            (cd "$1" && find . -type f | LC_ALL=C sort) | LC_ALL=C comm -13 "$3" - | while IFS= read -r file; do
+            (cd "$1" && find . -type f -exec cksum {} + | LC_ALL=C sort -k3) | LC_ALL=C sort | LC_ALL=C comm -13 <(LC_ALL=C sort "$3") - \
+              | cut -d' ' -f3- | while IFS= read -r file; do
               mkdir -p "$out/$2/$(dirname "$file")"
               cp -p "$1/$file" "$out/$2/$file"
             done
           }
           stage "$HOME/.cache/nupp/project-pieces" pieces "$RUNNER_TEMP/leg-pieces-placed"
           stage build/test-runner/.nupp-test-cache/modules modules "$RUNNER_TEMP/leg-modules-placed"
+          stage build/cache/modules checkout-modules "$RUNNER_TEMP/leg-checkout-modules-placed"
           if [ -n "$(find "$out" -type f -print -quit)" ]; then
             echo "staged=true" >> "$GITHUB_OUTPUT"
           fi

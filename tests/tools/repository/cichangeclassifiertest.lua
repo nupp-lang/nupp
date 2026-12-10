@@ -883,7 +883,29 @@ function M.localBatchSelectionUsesTheCiSurfaceUnion()
     test(localPolicy.select({"src/nupp/compiler/check/callexpr.nupp"}).all)
     test(localPolicy.select({"some/new/place"}).all)
     test(localPolicy.select({"some/new/style.css"}).all)
-    test(localPolicy.select({"tests/stdlib/serde/serdetest.lua"}).all)
+    -- A suite-only change runs those suites and the suites that require or
+    -- load them; anything else beside it keeps the broad run.
+    local suites = {
+        ["tests/stdlib/serde/serdetest.lua"] = "return {}",
+        ["tests/integration/reload/hotreloadtest.lua"] = "return {}",
+        ["tests/compiler/interop/cheadertest.lua"] = "return {}",
+        ["tests/integration/reload/hotreloadguaranteetest.lua"] =
+            'require("compiler.interop.cheadertest")\nrequire("integration.reload.hotreloadtest")',
+        ["tests/tools/loadtest.lua"] = 'dofile(paths.tests .. "/integration/reload/hotreloadguaranteetest.lua")',
+        ["tests/tools/repository/cichangeclassifiertest.lua"] = "return {}",
+        ["tests/tools/test/testcachetest.lua"] = "return {}",
+    }
+    local one = localPolicy.select({"tests/stdlib/serde/serdetest.lua"}, suites)
+    test(not one.all and #one.groups == 0)
+    test.eq(table.concat(one.suites, ","), "cichangeclassifiertest,serdetest,testcachetest")
+    local required = localPolicy.select({"tests/integration/reload/hotreloadtest.lua"}, suites)
+    test.eq(table.concat(required.suites, ","), "cichangeclassifiertest,hotreloadguaranteetest,hotreloadtest,loadtest,testcachetest")
+    test(localPolicy.select({"tests/stdlib/serde/serdetest.lua", "tests/helpers/paths.lua"}, suites).all)
+    test(localPolicy.select({"tests/stdlib/serde/gonetest.lua"}, suites).all)
+    -- A `.nupp` suite is a suite file too, required by its module name.
+    suites["tests/integration/runtime/handlerordertest.nupp"] = "return {}"
+    local typed = localPolicy.select({"tests/integration/runtime/handlerordertest.nupp"}, suites)
+    test.eq(table.concat(typed.suites, ","), "cichangeclassifiertest,handlerordertest,testcachetest")
     local batch = localPolicy.select({"docs/learn/language/types.md", "src/nupp/compiler/check/callexpr.nupp"})
     test(batch.all and batch.fixpoint)
     local prose = localPolicy.select({"docs/learn/language/types.md", "src/nupp/tools/doc/theme.css"})
