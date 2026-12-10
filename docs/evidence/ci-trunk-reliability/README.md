@@ -71,7 +71,7 @@ on a rerun. Nondeterministic failures: the same commit can pass and fail.
 | Genuine | `unzip: command not found` on Windows legs | 2 | push and queue, 2026-12-09 | #673, which unpacks NASM with Windows `tar` |
 | Unclassified | The log is no longer served for `Windows x64 / bundle cases 2/8` in the queue run of 2026-12-10 02:36. The `shared 1/4` queue run of 2026-12-08 12:33 has none either and is counted with the shutdowns by its leg and time | 1 | queue | |
 
-A run counts once per cause. Runs and job counts differ: one failed run can
+A run counts once per cause. The class counts add to 51 because run 48446558825 failed on two causes (the seed copy and `reportsWhereTheTimeWent`); there are 50 failed runs. Runs and job counts differ: one failed run can
 fail many legs.
 
 ## The `Linux arm64 / shared 1/4` leg
@@ -85,7 +85,7 @@ the window, 226 runs, with its event, ref and job id.
 | After the last failure, to 2026-12-10 18:39 | 124 | 0 |
 
 The 124 runs after the last failure are 56 ready pull request runs, 55 merge
-groups, 11 `core-dev` pushes and 2 nightly runs. The last 122 of them are the
+groups, 11 `core-dev` pushes and 2 nightly runs. The 122 that are not nightly are the
 events the task counts, and all passed, so 30 consecutive completed runs of
 the leg pass with a wide margin. Each of the 12 earlier failures was a runner
 shutdown, and #393 dealt the two memory-heavy suites by case.

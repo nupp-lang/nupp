@@ -87,9 +87,9 @@ are the only suite-only runs after #695 merged.
 | Run | Jobs | Runner-minutes | Wall minutes |
 | --- | ---: | ---: | ---: |
 | [#712 queue run](https://github.com/nupp-lang/nupp/actions/runs/48557124360) | 118 | 769 | 20.8 |
-| Full queue runs after #695, median of 8 | 120 | 1064 | 48.5 |
+| Full queue runs after #695, median of 8 | 121 | 1064 | 48.5 |
 | [#712 pull request run](https://github.com/nupp-lang/nupp/actions/runs/48542276821) | 46 | 275 | 12.6 |
-| Ordinary pull request runs after #695, median of 13 | 47 | 314 | 24.5 |
+| Ordinary pull request runs after #695, median of 13 | 48 | 314 | 24.5 |
 
 In the queue the suite-only run used 28% fewer runner-minutes and finished in
 43% of the wall time. The pull request run finished in half the wall time and
@@ -99,7 +99,7 @@ once more suite-only changes have gone through the queue.
 ## Does it reach five times?
 
 No. Against the 2026-12-07 to 2026-12-09 runs, median wall time fell 3.2 times
-for a push, 1.7 times for a full queue run and 2 times for an ordinary pull
+for a push, 2.1 times for a full queue run and 2 times for an ordinary pull
 request run. Runner-minutes of a full queue run fell 1.1 times. The queue run
-is bound by its Windows legs, which finish a median 46 minutes in. See
+is bound by its Windows legs, which finish a median 48 minutes in. See
 [../ci-feedback](../ci-feedback/README.md) for where the time goes.
