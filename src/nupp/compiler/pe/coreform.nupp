@@ -18,7 +18,8 @@ What it removes from the surface syntax:
 - A method call becomes an ordinary call with its receiver evaluated once and
   passed first, to the record method the checker resolved or, failing that,
   to the receiver's member of that name.
-- `do` blocks flatten, since variables are numbered rather than scoped.
+- `do` blocks flatten, since variables are numbered rather than scoped; the
+  first and last statements of one mark where its scope opens and closes.
 
 Each expression and each `store` keeps the checked node it came from, for a
 tier that emits through a lowering profile's catalog facts.
@@ -854,13 +855,29 @@ local function statement(st: any, out: {any}, stat: any): nil
         push(out, position(stat, {kind = "loop", body = body, step = {}}))
     elseif kind == "repeatStmt" then
         local body = block(st, stat.body)
-        push(out, position(stat, {kind = "loop", body = body, step = {exitWhen(expression(st, stat.cond), true)}}))
+        -- Its test is in the body's scope, which closes after it.
+        push(
+            out,
+            position(stat, {
+                kind = "loop",
+                body = body,
+                step = {exitWhen(expression(st, stat.cond), true)},
+                repeats = true
+            })
+        )
     elseif kind == "fornumStmt" then
         numericFor(st, out, stat)
     elseif kind == "forinStmt" then
         genericFor(st, out, stat)
     elseif kind == "doStmt" then
-        for _, s in ipairs(block(st, stat.body)) do
+        local body = block(st, stat.body)
+        -- The block's scope opens at its first statement and closes after
+        -- its last, where a function that owns values releases its owners.
+        if #body > 0 then
+            body[1].opens = (body[1].opens or 0) + 1
+            body[#body].closes = (body[#body].closes or 0) + 1
+        end
+        for _, s in ipairs(body) do
             push(out, s)
         end
     elseif kind == "localFuncStmt" then

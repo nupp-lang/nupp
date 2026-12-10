@@ -786,6 +786,25 @@ local eval: any
 local evalList: any
 local exec: any
 
+-- Where a scope opens in a function that holds owners: how many it holds.
+local function opened(ev: any): integer?
+    return ev.cleanups ~= nil and cleanups.depth(ev) or nil
+end
+
+-- Where the scope `opened` gave `mark` ends: the owners it declared release.
+local function closed(ev: any, mark: integer?): nil
+    if mark ~= nil then
+        cleanups.close(ev, mark as integer, nil)
+    end
+end
+
+-- `stats` from `start`, as a scope of their own: an `if` arm.
+local function scope(ev: any, stats: {any}, start: integer?): nil
+    local mark = opened(ev)
+    exec(ev, stats, start)
+    closed(ev, mark)
+end
+
 local function pack(...: any): any
     return {n = select("#", ...), ...}
 end
@@ -2137,13 +2156,22 @@ local function runStatic(ev: any, s: any): boolean
     loops[#loops + 1] = {static = true}
     local finished = false
     while true do
+        -- Each iteration is a scope, which a `repeat` test is in.
+        local mark = opened(ev)
         exec(ev, s.body)
         if ev.signal == BREAK or not builder.reachable(ev.b) then
+            closed(ev, mark)
             finished = true
             break
         end
+        if not s.repeats then
+            closed(ev, mark)
+        end
         ev.signal = nil
         exec(ev, s.step)
+        if s.repeats then
+            closed(ev, mark)
+        end
         if ev.signal == BREAK or not builder.reachable(ev.b) then
             finished = true
             break
@@ -2188,11 +2216,12 @@ local function unroll(ev: any, s: any): (boolean, any)
     local b = ev.b
     local leading = leadingTest(ev, s)
     local exit = builder.label(b)
-    if leading == nil or ev.spend.profile.unroll == 0 then
+    -- A `repeat` test reads owners its iteration's scope holds until after it.
+    if leading == nil or ev.spend.profile.unroll == 0 or s.repeats and ev.cleanups ~= nil then
         return false, exit
     end
     local loops = frame(ev).loops
-    local top: any = {unrolled = true, exit = exit, next = nil}
+    local top: any = {unrolled = true, exit = exit, next = nil, depth = opened(ev)}
     loops[#loops + 1] = top
     local finished = false
     local iterations: integer = 0
@@ -2211,7 +2240,7 @@ local function unroll(ev: any, s: any): (boolean, any)
         end
         top.next = builder.label(b)
         local mark = #ev.undo
-        exec(ev, s.body, 2)
+        scope(ev, s.body, 2)
         builder.jump(b, top.next)
         builder.place(b, top.next)
         forget(ev, mark)
@@ -2252,7 +2281,9 @@ local function loop(ev: any, s: any): nil
     end
     local lp = builder.loop(b, loopWrites(ev, s))
     local loops = frame(ev).loops
-    loops[#loops + 1] = {lp = lp}
+    -- Each iteration is a scope, which a `repeat` test is in.
+    local iteration = opened(ev)
+    loops[#loops + 1] = {lp = lp, depth = iteration}
     local mark = #ev.undo
     local start = 1
     local leading = leadingTest(ev, s)
@@ -2276,9 +2307,15 @@ local function loop(ev: any, s: any): nil
         end
     end
     exec(ev, s.body, start)
+    if not s.repeats then
+        closed(ev, iteration)
+    end
     if lp.continuing ~= 0 or builder.reachable(b) then
         builder.continuing(b, lp)
         exec(ev, s.step)
+    end
+    if s.repeats then
+        closed(ev, iteration)
     end
     safepoint(ev, "backedge", false)
     forget(ev, mark)
@@ -2343,12 +2380,14 @@ end
 local function plannedBody(ev: any, s: any, lp: any, latch: any): nil
     local b = ev.b
     local loops = frame(ev).loops
-    loops[#loops + 1] = {lp = lp}
+    local iteration = opened(ev)
+    loops[#loops + 1] = {lp = lp, depth = iteration}
     local scope = frame(ev).scope
     -- The loop's names, bound just before, leave scope with the loop: a
     -- later safepoint must not read a counter the loop may never have set.
     local mark, undo = #scope - #s.names, #ev.undo
     exec(ev, s.desugared[2].body, s.from)
+    closed(ev, iteration)
     if lp.continuing ~= 0 or builder.reachable(b) then
         builder.continuing(b, lp)
         latch()
@@ -2589,7 +2628,7 @@ local function conditional(ev: any, s: any): nil
                 -- What an arm learns, such as a nested `if` that leaves, holds
                 -- only in that arm: the join below takes the other arm too.
                 local mark = #ev.undo
-                exec(ev, which == 1 and s.yes or s.no)
+                scope(ev, which == 1 and s.yes or s.no)
                 builder.jump(b, after)
                 forget(ev, mark)
             end
@@ -2599,7 +2638,7 @@ local function conditional(ev: any, s: any): nil
     end
     local test = truth(ev, s, eval(ev, s.test))
     if isKnown(test) then
-        exec(ev, test.value and s.yes or s.no)
+        scope(ev, test.value and s.yes or s.no)
         return
     end
     local loops = frame(ev).loops
@@ -2611,7 +2650,7 @@ local function conditional(ev: any, s: any): nil
         if #arm > 0 then
             builder.arm(b, sel, which)
             local mark = assume(ev, test, which == 1)
-            exec(ev, arm)
+            scope(ev, arm)
             continues[which] = builder.reachable(b)
             forget(ev, mark)
         end
@@ -2631,13 +2670,26 @@ local function leave(ev: any, s: any, signal: integer): nil
     if top == nil then
         refuse(ev, s, s.kind .. " outside a loop")
     elseif top.static then
+        -- Each scope it leaves releases its owners as its run ends.
         ev.signal = signal
-    elseif top.unrolled then
-        builder.jump(ev.b, signal == BREAK and top.exit or top.next)
-    elseif signal == BREAK then
-        builder.breakLoop(ev.b, top.lp)
+        return
+    end
+
+    local function jump(): nil
+        if top.unrolled then
+            builder.jump(ev.b, signal == BREAK and top.exit or top.next)
+        elseif signal == BREAK then
+            builder.breakLoop(ev.b, top.lp)
+        else
+            builder.continueLoop(ev.b, top.lp)
+        end
+    end
+
+    if top.depth ~= nil then
+        -- The owners of the scopes it leaves release on its path alone.
+        cleanups.leave(ev, top.depth, nil, signal == BREAK and "breakStmt" or "continueStmt", jump)
     else
-        builder.continueLoop(ev.b, top.lp)
+        jump()
     end
 end
 
@@ -2673,6 +2725,21 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
     -- In a function that holds owners, how many it held as the checked
     -- statement being run started, whose temporaries its end releases.
     local open: integer? = nil
+    -- Where each `do` block open here started, innermost last.
+    local blocks: {integer} = {}
+    -- A loop's leading test, run before the body, may be the first statement
+    -- of a `do` block the body opens with: the block's scope opens with the
+    -- body even so.
+    if ev.cleanups ~= nil then
+        for i = 1, (start or 1) - 1 do
+            for _ = 1, stats[i].opens or 0 do
+                blocks[#blocks + 1] = cleanups.depth(ev)
+            end
+            for _ = 1, stats[i].closes or 0 do
+                closed(ev, table.remove(blocks))
+            end
+        end
+    end
     for i = start or 1, #stats do
         if ev.signal ~= nil or not builder.reachable(b) then
             break
@@ -2683,6 +2750,11 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
         end
         if ev.cleanups ~= nil and open == nil then
             open = cleanups.depth(ev)
+        end
+        if ev.cleanups ~= nil then
+            for _ = 1, s.opens or 0 do
+                blocks[#blocks + 1] = cleanups.depth(ev)
+            end
         end
         local kind = s.kind
         if kind == "bind" then
@@ -2750,10 +2822,17 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             cleanups.finishTemporaries(ev, open as integer, nil)
             open = nil
         end
+        for _ = 1, s.closes or 0 do
+            closed(ev, table.remove(blocks))
+        end
     end
     if open ~= nil then
         -- A statement cut short releases its temporaries where it stopped.
         cleanups.finishTemporaries(ev, open as integer, nil)
+    end
+    -- And the blocks it stood in end there.
+    for index = #blocks, 1, -1 do
+        closed(ev, blocks[index])
     end
     for i = #scope, mark + 1, -1 do
         scope[i] = nil
