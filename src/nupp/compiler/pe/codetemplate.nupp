@@ -12,7 +12,10 @@ ARM64 with holes where the instruction it runs on is not yet known:
   into a branch to the code of the instruction it continues at, or to an exit
   into the interpreter. The pc the handler would dispatch to is recorded as a
   linear form in the instruction's own pc and its operands, so the stitcher
-  computes the target without running the handler;
+  computes the target without running the handler. A dispatch to a pc that
+  is no such form, such as `Jmp` resuming the frame a finalizer starts, is
+  dynamic: the stitcher sends it through the dispatch table at the pc in
+  `x0`, as the handler would;
 - a relocation for each call of a runtime function, bound by name.
 
 The handler ABI is unchanged, so a stitched instruction's code enters and
@@ -30,8 +33,21 @@ A template carries:
   the register they fill (one hole may be materialized more than once);
 - `continuations`, per dispatch `{word, c, terms}`: its `br x16`, and the pc
   it dispatches to as the instruction's pc plus `c` plus `terms[k]` times
-  operand `k`;
+  operand `k`; or `{word, dynamic = true}` for a dynamic one;
 - `calls`, per call `{word, name}`: a `bl` the stitcher binds to `name`.
+
+`pack` writes checked templates as the table the bundle runtime carries and
+nupp.runtime.core.stitcher reads, in 32-bit words numbered from 0:
+
+- `TABLE_FORMAT`, then the number of callees;
+- per opcode 0 to 255, the word its template's record starts at, or 0;
+- per callee, the byte offset of its code from the table's first word, as
+  the link fills it in;
+- the records: the counts of words, frame bytes, operands, sites,
+  continuations and calls; the words; per operand its offset, width and
+  whether it is signed; per site its word, register and operand; per
+  continuation its word, 1 when dynamic, `c` and the multiplier of every
+  operand; and per call its word and callee. Words count from 1, as above.
 
 x86-64 would carry the same holes as `mov r64, imm64` and `jmp rel32`; its
 templates wait on the owned backend's x86-64 stage.
@@ -62,6 +78,12 @@ export const BL = 0x94000000
 
 --- The most holes of one kind a template may have.
 export const HOLES = 255
+
+--- The format of the table `pack` writes (nupp.runtime.core.stitcher).
+export const TABLE_FORMAT = 1
+
+--- The word of a packed table its callee table starts at.
+export const TABLE_CALLEES = 2 + 256
 
 --- The marker of hole `k` of kind `halves`.
 export function marker(halves: {integer}, k: integer): integer
@@ -361,10 +383,10 @@ export function build(g: any, opcode: integer, name: string, phases: {[string]: 
     for bi, b in ipairs(g.blocks) do
         if b.term.kind == "dispatch" then
             local f = linear(g, defs, preds, holes, b.term.args[1], 0)
-            assert(f ~= nil and f.base == 1, "codetemplate: a continuation not relative to the pc")
+            assert(f == nil or f.base == 1, "codetemplate: a continuation not relative to the pc")
             local j = #continuations + 1
             assert(j <= HOLES, "codetemplate: too many continuations")
-            continuations[j] = {c = f.c, terms = f.terms}
+            continuations[j] = f and {c = f.c, terms = f.terms} or {dynamic = true}
             literals[bi] = string.format("0x%x", marker(CONTINUATION, j))
         end
     end
@@ -396,4 +418,78 @@ export function build(g: any, opcode: integer, name: string, phases: {[string]: 
         continuations = continuations,
         calls = calls
     }
+end
+
+-- `value` as a 32-bit word of a packed table.
+local function packed(value: integer): integer
+    assert(value >= -(1 << 31) and value < 1 << 32, "codetemplate: a value too wide for a packed table")
+    return value & 0xffffffff
+end
+
+--- The table the bundle runtime carries for the checked templates `templates`
+--- (`templateloader.inspectCode` answers each), by opcode: its words, with
+--- every callee's offset 0 for the link to fill in, and the callees' names
+--- in the order the table numbers them.
+export function pack(templates: {[integer]: any}): ({integer}, {string})
+    local names: {string} = {}
+    local seen: {[string]: boolean} = {}
+    for _, t in pairs(templates) do
+        for _, call in ipairs(t.calls) do
+            if not seen[call.name] then
+                seen[call.name] = true
+                names[#names + 1] = call.name
+            end
+        end
+    end
+    table.sort(names)
+    local number: {[string]: integer} = {}
+    for i, name in ipairs(names) do
+        number[name] = i - 1
+    end
+    local words: {integer} = {TABLE_FORMAT, #names}
+    for _ = 0, 255 + #names do
+        words[#words + 1] = 0
+    end
+
+    local function put(value: integer): nil
+        words[#words + 1] = packed(value)
+    end
+
+    for op = 0, 255 do
+        local t = templates[op]
+        if t ~= nil then
+            assert(t.opcode == op, "codetemplate: a template packed under another opcode")
+            words[3 + op] = #words
+            for _, count in ipairs({#t.words, t.frameBytes, #t.operands, #t.sites, #t.continuations, #t.calls}) do
+                put(count)
+            end
+            for _, word in ipairs(t.words) do
+                put(word)
+            end
+            for _, o in ipairs(t.operands) do
+                put(o.offset)
+                put(o.width)
+                put(o.signed and 1 or 0)
+            end
+            for _, site in ipairs(t.sites) do
+                put(site.word)
+                put(site.rd)
+                put(site.operand)
+            end
+            for _, c in ipairs(t.continuations) do
+                put(c.word)
+                put(c.dynamic and 1 or 0)
+                put(c.c or 0)
+                for k = 1, #t.operands do
+                    put(c.terms and c.terms[k] or 0)
+                end
+            end
+            for _, call in ipairs(t.calls) do
+                put(call.word)
+                put(number[call.name] as integer)
+            end
+        end
+    end
+
+    return words, names
 end

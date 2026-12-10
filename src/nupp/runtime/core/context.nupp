@@ -15,7 +15,7 @@ export const GUEST_ERROR_STATUS: uint64 = 6ULL
 export const QUANTUM_STATUS: uint64 = 7ULL
 
 -- The entry owns this mapped extent; dispatch remains immutable while active.
-export const SIZE: int64 = 128
+export const SIZE: int64 = 136
 export const DISPATCH_TABLE: int64 = 40
 
 -- These fields belong to the closed catalog entry. Diagnostic entries leave
@@ -32,3 +32,6 @@ export const MODULE_ORDINAL: int64 = 112
 -- The entry's guestscope.Services, shared by every module: its first field is
 -- the service scope handlers make scoped calls with, and it holds the heap.
 export const SERVICE_SCOPE: int64 = 120
+-- The per-opcode code templates the bundle runtime carries for the baseline
+-- stitcher (nupp.runtime.core.stitcher), or 0 where none are carried.
+export const TEMPLATES: int64 = 128
