@@ -329,13 +329,13 @@ which need records, closures or suspension, follow all of `pe-tiers`.
           - Those functions agree with `functiongraph` and interpretation, and `nupp fixpoint` is byte-identical.
         - [ ] `derived-aot-module-state` Read module state through the evaluator
           - Reads and writes of a module's own top-level locals lower through the evaluator and agree with `functiongraph` and interpretation, including state a module initializer sets after the reading function is defined.
-          - The route summary records no `read of module state` refusal, and `functiongraph`'s handling of it is deleted.
+          - The route summary records no `read of module state` refusal, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
         - [ ] `derived-aot-cleanups` Build functions that acquire cleanups through the evaluator
           - Functions that acquire cleanups, and intrinsics that take an argument's cleanup obligation, lower through the evaluator and release in the same order as `functiongraph` and interpretation, on error and on return.
-          - The route summary records no `acquires cleanups` refusal, `route` no longer sends them to the tagged cleanup variant, and `functiongraph`'s cleanup handling is deleted.
+          - The route summary records no `acquires cleanups` refusal, `route` no longer sends them to the tagged cleanup variant, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
         - [ ] `derived-aot-varargs` Compile varargs and multiple results through the evaluator
           - Variadic parameters, `...` expressions, the tagged `varargPack` hook and calls whose every result a list takes lower through the evaluator and agree with `functiongraph` and interpretation, including `select('#')` and trailing nils.
-          - The route summary records none of those refusals, and `functiongraph`'s handling of them is deleted.
+          - The route summary records none of those refusals, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
         - [ ] `derived-aot-tagged-hooks` Lower the remaining tagged profile hooks through the evaluator
           - The tagged `loop`, `select`, `write`, `when`, `trackTemporary` and `afterCall` hooks lower through the evaluator and agree with `functiongraph` and interpretation.
           - The route summary records no `tagged lowering through` refusal.

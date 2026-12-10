@@ -240,6 +240,84 @@ function composer.compose(platform, full, core)
     return entries
 end
 
+-- Whether suite `name` is one of the entries of a `tests/groups.lua` group:
+-- a name, or a `*` glob over names.
+local function inGroup(entries, name)
+    for _, entry in ipairs(entries or {}) do
+        local pattern = "^" .. entry:gsub("%*", ".*") .. "$"
+        if name:match(pattern) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- The legs a suite-only change runs, dealt by measured time: at most this
+-- many.
+composer.SLICE_LEGS = 16
+
+--- A platform's legs when a change touches only suite files, or nil when it
+--- must run every lane. A reached suite in a group the lanes leave to their
+--- own legs (the external corpus, measurements, the native runtime, the
+--- worker channels, Windows' preflight) runs every lane. Otherwise the
+--- platform runs its native gates; every shard of each lane that deals a
+--- reached suite by case, since those suites are too long for one leg
+--- (Windows `bundletest` is two hours of cases); and the other reached suites
+--- in up to `SLICE_LEGS` legs that `run-suite-shard.sh` deals by recorded
+--- time, two workers each as the heavy lanes run, so no leg holds more than
+--- the longest suite does in a full run.
+function composer.changedSuites(platform, suites, groups)
+    for _, name in ipairs(suites) do
+        for group in (GROUPED .. ",windows-preflight"):gmatch("[^,]+") do
+            if inGroup(groups[group], name) then
+                return nil
+            end
+        end
+    end
+    local reached = {}
+    for _, name in ipairs(suites) do
+        reached[name] = true
+    end
+    local legs, dealt = {}, {}
+    for _, entry in ipairs(composer.compose(platform, false, false)) do
+        local cases = entry.select:match("^%-%-case%-shards=(.+)$")
+        local deals = false
+        for name in (cases or ""):gmatch("[^,]+") do
+            deals = deals or reached[name] == true
+        end
+        if entry.kind == "gates" or deals then
+            legs[#legs + 1] = entry
+            for name in (cases or ""):gmatch("[^,]+") do
+                dealt[name] = true
+            end
+        end
+    end
+    local rest = {}
+    for _, name in ipairs(suites) do
+        if not dealt[name] then
+            rest[#rest + 1] = name
+        end
+    end
+    local shards = math.min(#rest, composer.SLICE_LEGS)
+    for shard = 1, shards do
+        legs[#legs + 1] = {
+            name = ("%s / changed suites %d/%d"):format(platform.name, shard, shards),
+            id = ("%s-changed-suites-%d"):format(platform.key, shard),
+            timeout = platform.timeout,
+            kind = "lane",
+            select = table.concat(rest, " "),
+            shard = shard,
+            shards = shards,
+            batch = 0,
+            jobs = 2,
+            target = platform.target,
+        }
+    end
+
+    return legs
+end
+
 local FIELDS = {"name", "id", "timeout", "kind", "select", "shard", "shards", "batch", "jobs", "target"}
 
 --- The matrix as JSON, hand-encoded for the reason the classifier's selection
@@ -277,12 +355,20 @@ if invokedDirectly then
         windows = selected.windows or os.getenv("SELECTED_WINDOWS_COMPILER") == "true",
     }
 
+    local suites = {}
+    for name in (os.getenv("SELECTED_SUITES") or ""):gmatch("[%w_]+") do
+        suites[#suites + 1] = name
+    end
+    local groups = #suites > 0 and dofile("tests/groups.lua") or {}
+
     local output = os.getenv("GITHUB_OUTPUT")
     local handle = output and assert(io.open(output, "a"))
     for _, platform in ipairs(composer.platforms) do
-        local legs = selected[platform.key]
-            and composer.compose(platform, os.getenv("MACOS_FULL") == "true", os.getenv("SELECTED_CORE") == "true")
-            or {}
+        local legs = {}
+        if selected[platform.key] then
+            legs = #suites > 0 and composer.changedSuites(platform, suites, groups)
+                or composer.compose(platform, os.getenv("MACOS_FULL") == "true", os.getenv("SELECTED_CORE") == "true")
+        end
         local lines = (
             "%s-legs=%s\nbuild-%s=%s\n"
         ):format(platform.key, composer.encode(legs), platform.key, builds[platform.key] and "true" or "false")
