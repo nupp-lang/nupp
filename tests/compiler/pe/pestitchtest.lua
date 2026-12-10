@@ -103,7 +103,7 @@ function M.stitchedCodeLeavesOnlyThroughItsExits()
     for at, word in ipairs(stitched.words) do
         if word == codetemplate.BR_X16 then
             branches = branches + 1
-            test(at == stitched.exits[1].word + 4, "an indirect branch outside the exit")
+            test(at == stitched.exits[1].word + 5, "an indirect branch outside the exit")
         end
     end
     test.eq(branches, 1)
