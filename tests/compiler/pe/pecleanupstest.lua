@@ -2,7 +2,8 @@
 -- affine values, or whose statements make owning temporaries, is built by
 -- the evaluator with the tagged profile's cleanup variant, which releases
 -- each owner as the function returns, ends or fails, as its scope ends or a
--- break or continue leaves it, and each temporary as its statement ends. Every other cleanup construct is refused by name, and
+-- break or continue leaves it, and each temporary as its statement ends.
+-- Every other cleanup construct is refused by name, and
 -- `functiongraph` builds that function. The core runs a fixture built both
 -- ways (tests/core/guests/run.lua, cases peCleanups and peCleanupsLowered)
 -- and holds both to one result, which records the order the owners closed in.
@@ -181,6 +182,24 @@ local function whiling(id: integer): integer
     return total
 end
 
+-- A repeat body that opens with a do block whose first statement leaves
+-- the loop: the block's owner is released as the block ends (the core
+-- fixture's leadblock checks when).
+local function leadblock(id: integer): integer
+    local n: integer = id
+    repeat
+        do
+            if n > 3 then
+                break
+            end
+            local f = open(n)
+            n = f.id + 1
+        end
+        n = n + closed
+    until closed > 5
+    return n
+end
+
 -- A repeat test reads the body's owner, and a continue goes to it: refused.
 local function skipping(id: integer): integer
     local n: integer = 0
@@ -196,7 +215,7 @@ end
 
 local r = reopen(5)
 export const result = held(1) + failing(1) + temporary(2) + both(3) + second(4) + known() + nested(1) + looping(1)
-    + arm(1) + block(1) + counted(3) + whiling(3) + skipping(3) + r.id
+    + arm(1) + block(1) + counted(3) + whiling(3) + skipping(3) + leadblock(1) + r.id
 ended(4)
 ]]
 
@@ -293,7 +312,8 @@ function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
         "arm",
         "block",
         "counted",
-        "whiling"
+        "whiling",
+        "leadblock"
     }) do
         test.eq(taken[key], true, key .. ": " .. shown(taken[key]))
     end
@@ -346,7 +366,9 @@ local PATHS = {
     block = 1,
     -- f at the continue, at the break and as the iteration ends.
     counted = 3,
-    whiling = 3
+    whiling = 3,
+    -- f as the block ends.
+    leadblock = 1
 }
 
 function M.everyPathOutReleases()

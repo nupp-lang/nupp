@@ -157,6 +157,63 @@ local function branching(id: integer): integer
     return n + files.closed()
 end
 
+-- A `repeat` body that opens with a `do` block, whose first statement leaves
+-- the loop: the block's file closes as the block ends, before the rest of
+-- the iteration and its `until` test read what closed.
+local function leadblock(id: integer): integer
+    local n: integer = id
+    repeat
+        do
+            if n > 3 then
+                break
+            end
+            local f = files.open(n)
+            n = f.id + 1
+        end
+        n = n + files.closed()
+    until files.closed() > 5
+
+    return n
+end
+
+-- The same with a block nested at the head of another.
+local function leadnested(id: integer): integer
+    local n: integer = id
+    repeat
+        do
+            do
+                if n > 3 then
+                    break
+                end
+                local f = files.open(n)
+                n = f.id + 1
+            end
+            local g = files.open(n + 4)
+            n = n + g.id
+        end
+        n = n + files.closed() % 10
+    until files.closed() > 100
+
+    return n
+end
+
+-- A `while` body that opens with such a block.
+local function whilelead(id: integer): integer
+    local n: integer = id
+    while n < 9 do
+        do
+            if n > 3 then
+                break
+            end
+            local f = files.open(n)
+            n = f.id + 2
+        end
+        n = n + files.closed() % 10
+    end
+
+    return n
+end
+
 -- A call that raises in an iteration closes its file, then the function's.
 local function failingLoop(id: integer): integer
     local f = files.open(id)
@@ -233,6 +290,18 @@ files.reset()
 ok, problem = pcall(failingLoop, 5)
 if not ok and problem == "too big" and files.closed() == 235 then
     score = score + 16384
+end
+files.reset()
+if leadblock(1) == 17 and files.closed() == 13 then
+    score = score + 32768
+end
+files.reset()
+if leadnested(1) == 14 and files.closed() == 16 then
+    score = score + 65536
+end
+files.reset()
+if whilelead(1) == 4 and files.closed() == 1 then
+    score = score + 131072
 end
 
 export const result = score * 100 + seen

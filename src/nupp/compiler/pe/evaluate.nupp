@@ -2727,6 +2727,19 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
     local open: integer? = nil
     -- Where each `do` block open here started, innermost last.
     local blocks: {integer} = {}
+    -- A loop's leading test, run before the body, may be the first statement
+    -- of a `do` block the body opens with: the block's scope opens with the
+    -- body even so.
+    if ev.cleanups ~= nil then
+        for i = 1, (start or 1) - 1 do
+            for _ = 1, stats[i].opens or 0 do
+                blocks[#blocks + 1] = cleanups.depth(ev)
+            end
+            for _ = 1, stats[i].closes or 0 do
+                closed(ev, table.remove(blocks))
+            end
+        end
+    end
     for i = start or 1, #stats do
         if ev.signal ~= nil or not builder.reachable(b) then
             break

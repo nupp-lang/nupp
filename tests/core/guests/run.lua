@@ -206,8 +206,8 @@ local CASES = {
     -- a call's later results, statement temporaries, and owners of nested
     -- scopes released at their ends, at break and at continue, built both
     -- ways (pecleanupstest).
-    {"peCleanups", 0x7FFF00000031FFA1},
-    {"peCleanupsLowered", 0x7FFF00000031FFA1},
+    {"peCleanups", 0x7FFF0000018FFFA1},
+    {"peCleanupsLowered", 0x7FFF0000018FFFA1},
     {"callsProtected", 0x7FFF00001E76EFC7},
     {"protectedpacks", 0x7FFF000000000001},
     {"compoundfloat", 0x402F000000000000},
