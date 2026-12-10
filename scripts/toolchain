@@ -520,19 +520,28 @@ core_seed_install() {
     [ -z "$(find "$seed_staged" -mindepth 1 ! -type f ! -path "$seed_staged/lib" ! -path "$seed_staged/notices")" ] \
         || die "the core seed archive holds entries that are not regular files"
     core_seed_verify "$seed_staged" || die "the core seed's files are not the ones its manifest names for this host"
-    # Windows starts a program by its .exe name, which `runtime` then names to
-    # the shell and to CreateProcess alike; the verified bytes are the same.
-    case "$(sh "$ROOT/scripts/host-machine")" in
-        MINGW* | MSYS* | CYGWIN*) cp "$seed_staged/runtime" "$seed_staged/runtime.exe" ;;
-    esac
     seed_run="$seed_staged"
     if [ "$PLATFORM" = windows ]; then
         # The loader can keep a directory busy after running an executable
         # from it. Run a copy and publish the verified, untouched directory.
+        # Copy it before `runtime.exe` exists. GNU cp orders a directory by
+        # inode number, so it may copy `runtime.exe` first; MSYS then takes
+        # `runtime` to name that file, and the copy of `runtime` fails with
+        # "File exists".
         seed_probe=$(mktemp -d "$CACHE/core-seed/.probe.XXXXXXXX")
         cp -RP "$seed_staged/." "$seed_probe/"
         seed_run="$seed_probe"
     fi
+    # Windows starts a program by its .exe name, which `runtime` then names to
+    # the shell and to CreateProcess alike; the verified bytes are the same.
+    case "$(sh "$ROOT/scripts/host-machine")" in
+        MINGW* | MSYS* | CYGWIN*)
+            cp "$seed_staged/runtime" "$seed_staged/runtime.exe"
+            if [ -n "$seed_probe" ]; then
+                cp "$seed_probe/runtime" "$seed_probe/runtime.exe"
+            fi
+            ;;
+    esac
     core_seed_runs "$seed_run" || die "the core seed does not run on this host"
     printf 'done\n' > "$seed_staged/.complete"
     if [ "$PLATFORM" = windows ]; then
