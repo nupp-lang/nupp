@@ -45,8 +45,8 @@ export struct Request
     codeWords: uint64
 end
 
---- The table format this module reads (codetemplate.TABLE_FORMAT).
-export const FORMAT: uint64 = 1ULL
+-- The table format this module reads (codetemplate.TABLE_FORMAT).
+const FORMAT: uint64 = 1ULL
 
 -- The table's words before the opcodes' records, and before its callees.
 const RECORDS: uint64 = 2ULL

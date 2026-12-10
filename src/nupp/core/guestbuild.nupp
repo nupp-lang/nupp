@@ -773,12 +773,12 @@ end
 -- baseline stitcher (nupp.runtime.core.stitcher).
 const TEMPLATED: {string} = {"Move", "Nil", "Not", "Jmp", "JmpIf", "JmpIfNot", "GetCell"}
 
---- The code templates of the opcodes the bundle runtime stitches, built
---- from the step function of checked runtime `units` (codetemplate.build)
---- and checked by the template loader against the functions `linked` names:
---- `{words, callees, templates}`, the table `codetemplate.pack` makes of
---- them, its callees' names, and the checked templates by opcode.
-export function runtimeTemplates(units: any, linked: {[string]: any}): any
+-- The code templates of the opcodes the bundle runtime stitches, built from
+-- the step function of checked runtime `units` (codetemplate.build) and
+-- checked by the template loader against the functions `linked` names:
+-- `{words, callees, templates}`, the table `codetemplate.pack` makes of
+-- them, its callees' names, and the checked templates by opcode.
+local function runtimeTemplates(units: any, linked: {[string]: any}): any
     local callees: {[string]: boolean} = {}
     for name in pairs(linked) do
         callees[name] = true

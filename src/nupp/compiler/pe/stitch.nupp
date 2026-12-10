@@ -21,8 +21,8 @@ address. Stitching is linear in the instructions stitched.
 
 D11 makes run-time stitching typed runtime code: nupp.runtime.core.stitcher
 does what `stitch` and `place` do together, from the templates the bundle
-runtime carries, and makes the same words. This one runs in the compiler
-process, where the tests stitch, and is what that one is held to.
+runtime carries, and is held to making the same words as this one, which
+runs in the compiler process.
 ]]
 module nupp.compiler.pe.stitch
 
