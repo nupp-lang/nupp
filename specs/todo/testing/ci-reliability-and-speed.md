@@ -105,7 +105,7 @@ and feedback times.
       - [x] `ci-queue-delay` Keep normal queue delay below five minutes at p95
         - Report superseded runs separately and preserve results for revisions that still require validation.
     - [ ] `ci-measured-limits` Set workflow deadlines and regression thresholds (**PARALLEL**)
-      - [ ] `ci-job-deadlines` Set and verify job deadlines from healthy runs
+      - [x] `ci-job-deadlines` Set and verify job deadlines from healthy runs
         - Each job in `.github/workflows/*.yml` has a `timeout-minutes` set from its recorded healthy p99 plus a stated margin, and `docs/evidence/ci-job-deadlines/README.md` names the runs used and the margin for each job.
       - [ ] `ci-regression-thresholds` Set regression thresholds from representative measurements
         - Retain timing and resource receipts with worker counts, workload, scope and cache state.
