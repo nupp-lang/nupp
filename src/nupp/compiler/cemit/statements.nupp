@@ -246,10 +246,11 @@ local function returnStmt(w: any, s: any): nil
         line(w, "return;")
         return
     end
-    -- A handler's transfers: dispatch, failure, and a tail call of another handler.
+    -- A handler's transfers: dispatch, entry, failure, and a tail call of another
+    -- handler.
     if w.handler and e.kind == "call" then
         local moduleName, name = expressions.member(e.obj)
-        if moduleName == INTRINSICS and name == "dispatch" then
+        if moduleName == INTRINSICS and (name == "dispatch" or name == "enter") then
             line(w, "NUPP_MUSTTAIL return " .. text(expr(w, e)) .. ";")
             return
         elseif moduleName == INTRINSICS and name == "fail" then

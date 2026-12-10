@@ -247,4 +247,9 @@ static inline void slots_writeValue (void *frame, void *window, int64_t slot,
       (ctx), NUPP_DISPATCH_TABLE))[*(const uint8_t *)(pc)](                    \
       (pc), (regs), (ints), (floats), (ctx), (frame)))
 
+/* The handler-ABI code at an address (native.enter): code that follows this
+   runtime's handler convention, as the dispatch table's handlers do. */
+#define NUPP_ENTER(address, pc, regs, ints, floats, ctx, frame)                \
+  (((nupp_handler)(address))((pc), (regs), (ints), (floats), (ctx), (frame)))
+
 #endif

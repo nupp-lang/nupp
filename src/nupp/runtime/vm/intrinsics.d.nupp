@@ -60,6 +60,21 @@ local record Native
         context: voidptr,
         frame: voidptr
     ): uint64
+    -- A handler's tail call of handler-ABI code at `address`, which takes
+    -- the six handler arguments as a dispatch passes them: no native frame
+    -- is left behind. The code follows the convention of the runtime that
+    -- enters it. The owned backend branches to it with them in x0-x5, the
+    -- convention stitched code is built for; generated C tail-calls it as a
+    -- `nupp_handler`, `preserve_none` where the C compiler has it.
+    enter: function(
+        address: voidptr,
+        pc: voidptr,
+        regs: voidptr,
+        ints: voidptr,
+        floats: voidptr,
+        context: voidptr,
+        frame: voidptr
+    ): uint64
     helper: function(context: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, frame: voidptr): nil
 end
 return Native

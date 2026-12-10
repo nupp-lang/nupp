@@ -313,8 +313,15 @@ export function verify(g: any): nil
                 assert(not aliases[value] or state.caps[value], "native tail uses an invalidated frame alias")
             end
         end
-        if check and b.term.kind == "dispatch" then
+        if check and (b.term.kind == "dispatch" or b.term.kind == "enter") then
+            -- An entry passes the six handler arguments after the code's
+            -- address, under the same identities a dispatch keeps.
             local args = b.term.args
+            if b.term.kind == "enter" then
+                local address = args[1]
+                assert(not aliases[address] or state.caps[address], "native entry uses an invalidated frame alias")
+                args = table.move(args, 2, 7, 1, {})
+            end
             assert(args[5] == context, "native dispatch changes frame/window/context identity")
             local owner = single(args[6])
             assert(
