@@ -756,6 +756,22 @@ function M.theCoverageMapAgreesWithTheWorkflow()
     test(jobs > 0, "the workflow should define at least one job")
 end
 
+-- A merge queue entry runs only what its own paths select when they are all
+-- documentation or specs; anything else, or nothing, keeps the whole diff.
+function M.onlyDocumentationAndSpecsAreDocsOnly()
+    local classifier = dofile(".github/scripts/classify-changes.lua")
+    test.eq(classifier.docsOnly({"specs/todo/testing/ci-reliability-and-speed.md", "docs/guide.md"}), true)
+    test.eq(classifier.docsOnly({"specs/todo/testing/ci-reliability-and-speed.md", "src/nupp/compiler/check.nupp"}), false)
+    test.eq(classifier.docsOnly({"README.md", "tests/tools/test/runnertest.lua"}), false)
+    test.eq(classifier.docsOnly({}), false)
+    -- A page a suite outside the docs group reads is not documentation alone.
+    test.eq(classifier.docsOnly({"docs/learn/projects/builtins.md"}), false)
+    local docs = classifier.classify({"specs/todo/testing/ci-reliability-and-speed.md"})
+    test.eq(docs.jobs["linux-integration"], nil)
+    test.eq(docs.jobs["windows-integration"], nil)
+    test.eq(docs.jobs.fixpoint, nil)
+end
+
 -- A group naming a suite that has been renamed fails at the point the group is
 -- finally used, on whichever platform reaches it first, which is as late as a
 -- rename can be found. Ask here instead. Globs are left alone: they track new
