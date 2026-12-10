@@ -197,6 +197,11 @@ local CASES = {
     -- lane extrema test them.
     {"peBranches", 0x7FFF000000000007},
     {"peBranchesLowered", 0x7FFF000000000007},
+    -- Module state, records the core form does not declare and state the
+    -- initializer sets after its reader is defined, built both ways
+    -- (pemodulestatetest).
+    {"peState", 0x7FFF00000000184F},
+    {"peStateLowered", 0x7FFF00000000184F},
     {"callsProtected", 0x7FFF00001E76EFC7},
     {"protectedpacks", 0x7FFF000000000001},
     {"compoundfloat", 0x402F000000000000},
