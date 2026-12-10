@@ -29,8 +29,10 @@ function M.templatesHaveTheirHoles()
         end
     end
     test.eq(#s.templates[opcode("Move")].continuations, 1)
-    test.eq(#s.templates[opcode("JmpIf")].continuations, 2)
-    test.eq(#s.templates[opcode("JmpIf")].calls, 1)
+    -- Its fallthrough, its branch, and the header tier-up enters, which in
+    -- stitched code continues there; the charge, and tier-up's counter.
+    test.eq(#s.templates[opcode("JmpIf")].continuations, 3)
+    test.eq(#s.templates[opcode("JmpIf")].calls, 2)
     test.eq(#s.templates[opcode("GetCell")].calls, 2)
 end
 
