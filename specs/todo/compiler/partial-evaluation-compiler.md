@@ -314,17 +314,17 @@ which need records, closures or suspension, follow all of `pe-tiers`.
     - [x] `pe-compile-closures-errors` Compile closures, errors and cleanup through the evaluator
       - Closures, captures, `error`, `pcall`, `defer` and metamethod dispatch lower through the evaluator and agree with `functiongraph` and interpretation, including error order.
       - Functions using them route through the evaluator in the real build whenever their other constructs are supported, and `functiongraph`'s handling of a construct is deleted once no function using it still falls back.
-    - [ ] `pe-compile-casts` Compile casts and parameter modes through the evaluator
+    - [x] `pe-compile-casts` Compile casts and parameter modes through the evaluator
       - Casts, parameter modes, implicit method receivers and records declared in other modules lower through the evaluator and agree with `functiongraph` and interpretation.
       - Functions using them route through the evaluator in the real build whenever their other constructs are supported, and `functiongraph`'s handling of a construct is deleted once no function using it still falls back.
-    - [ ] `pe-compile-suspension` Compile suspension and coroutines through the evaluator
+    - [x] `pe-compile-suspension` Compile suspension and coroutines through the evaluator
       - Parks, resumes and coroutines lower through the evaluator, and a park inside inlined code materializes every logical frame first.
       - Functions using them route through the evaluator in the real build whenever their other constructs are supported, and `functiongraph`'s handling of a construct is deleted once no function using it still falls back.
-    - [ ] `numeric-loop-specialization` Specialize statically known numeric loops
+    - [x] `numeric-loop-specialization` Specialize statically known numeric loops
       - Eliminate unreachable arms using checked facts and preserve overflow, zero-step diagnoses and exact numeric behavior.
     - [ ] `derived-aot` Self-build the compiler through the evaluator
       - [ ] `derived-aot-routes` Move every remaining function to the evaluator
-        - [ ] `derived-aot-closures` Find the core function of every anonymous closure
+        - [x] `derived-aot-closures` Find the core function of every anonymous closure
           - `evaluate.ownerGraph` finds the core function of every function owner whose module has a core form, including anonymous and module-level closures, and the route summary records no `no core function` refusal.
           - Those functions agree with `functiongraph` and interpretation, and `nupp fixpoint` is byte-identical.
         - [ ] `derived-aot-module-state` Read module state through the evaluator
@@ -369,10 +369,10 @@ which need records, closures or suspension, follow all of `pe-tiers`.
         - [x] `residual-graphs` Replace the shipped handlers with derived ones
           - Every dispatched handler comes from the step function, issued through the native frame and service contracts, and `__core-c` emits it under the shipped name.
           - Derived handlers replace the shipped ones in the generated runtime, the full suite passes, and the derived handlers compile to no more instructions in total than the shipped ones, with none more than one instruction over its shipped handler.
-        - [ ] `pe-core-seed` Publish a core seed that builds without the shipped handlers (**MANUAL**)
+        - [x] `pe-core-seed` Publish a core seed that builds without the shipped handlers (**MANUAL**)
           - Door: one-way: publishes the core seed release that `scripts/toolchain.pins` names.
           - The `STAGE0_CORE_URL_*` lines in `scripts/toolchain.pins` name a core seed whose first stage builds without `src/nupp/runtime/core/guesthandlers.nupp`.
-        - [ ] `residual-shipped-handlers` Delete the shipped handlers
+        - [x] `residual-shipped-handlers` Delete the shipped handlers
           - Derived handlers are no slower than the shipped ones on `bench/vm/workloads.bench.nupp`, run with the paired `--against` protocol (`--forks 12 --margin 2`) on the reference Mac with the target, host and settings recorded, and the shipped handler bodies are deleted.
       - [ ] `pe-baseline-track` Build the baseline JIT
         - [x] `baseline-stitch` Stitch per-opcode templates into compiled functions
@@ -386,7 +386,7 @@ which need records, closures or suspension, follow all of `pe-tiers`.
           - A bridge export maps, write-protects, flushes and frees compiled code, the JIT is opt-in with the no-JIT gate as the default, and compiled code has an arena owner the collector traces.
           - A test installs, runs and frees stitched code inside a running program.
         - [ ] `baseline-tiering` Tier up hot functions in the running runtime
-          - [ ] `baseline-enter` Enter handler-ABI code at an address
+          - [x] `baseline-enter` Enter handler-ABI code at an address
             - A step-function intrinsic tail-calls handler-ABI code at an address, through the owned backend, cemit and the evaluator that derives handlers, with no native frame nested per entry (contracts 5.1, 6.1).
             - A test shows a handler entering stitched code at an address and the code exiting back to the interpreter at a pc.
           - [ ] `baseline-runtime-templates` Stitch templates at run time
