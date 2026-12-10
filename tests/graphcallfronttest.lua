@@ -781,6 +781,18 @@ function M.dynamicStringReadsCarryCanonicalLibrary()
     end
 end
 
+function M.indexingFreshTableOnlyScansItsContentsAndKey()
+    local function needsLibrary(source)
+        local parsed = parser.parse(source, "=table-index.nupp")
+        assert(#parsed.errors == 0)
+        return graph.mayTakeLibraryValue(parsed.root)
+    end
+
+    assert(not needsLibrary("local i = 1; return ({10, 20})[i]"))
+    assert(needsLibrary("return ({string.sub})[1]"))
+    assert(needsLibrary("local s = 'a'; return ({1})[s:byte()]"))
+end
+
 function M.privateStringMetatableCallUsesCanonicalId()
     local catalog = checked(
         [[local calls = require("nupp.runtime.hostcalls")

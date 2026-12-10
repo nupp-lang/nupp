@@ -68,15 +68,22 @@ local function operands(rules: any, args: any, kinds: {string}): {any}
     return out
 end
 
--- The handler's transfers: to the next instruction's handler, or out.
-local dispatch = primitive(function(rules: any, args: any): any
-    local kinds: {string} = {}
-    for i = 1, HANDLER_ARGUMENTS do
-        kinds[i] = "voidptr"
-    end
+-- The handler's transfers: to the next instruction's handler, to the
+-- handler-ABI code at an address (`enter`, the address before the handler
+-- arguments), or out.
+local function transfer(kind: string, count: integer): any
+    return primitive(function(rules: any, args: any): any
+        local kinds: {string} = {}
+        for i = 1, count do
+            kinds[i] = "voidptr"
+        end
 
-    return pack({transfer = {kind = "dispatch", args = operands(rules, args, kinds)}})
-end)
+        return pack({transfer = {kind = kind, args = operands(rules, args, kinds)}})
+    end)
+end
+
+local dispatch = transfer("dispatch", HANDLER_ARGUMENTS)
+local enter = transfer("enter", HANDLER_ARGUMENTS + 1)
 
 local fail = primitive(function(rules: any, args: any): any
     operands(rules, args, {})
@@ -198,6 +205,8 @@ local function externals(d: any): any
             end)
         elseif e.module == INTRINSICS and e.name == "dispatch" then
             return dispatch
+        elseif e.module == INTRINSICS and e.name == "enter" then
+            return enter
         elseif e.module == INTRINSICS and e.name == "fail" then
             return fail
         end
