@@ -1,7 +1,7 @@
 # The seed.9 stage-zero pin transition
 
 The first stage-zero pin to move after the
-[cheap-to-change](../../../specs/todo/testing/cheap-to-change.md) spec was
+[cheap-to-change](../../../specs/done/testing/cheap-to-change.md) spec was
 written pinned the five native core hosts to
 [`v0.0.15-core-seed.9`](https://github.com/nupp-lang/nupp/releases/tag/v0.0.15-core-seed.9).
 Its builder lowers `native.enter`. This file times it from the first seed
