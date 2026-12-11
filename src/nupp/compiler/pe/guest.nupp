@@ -226,7 +226,16 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     ctx.knownStep = function(node: any): any
         return ev.knownSteps and ev.knownSteps[node]
     end
-    for _, name in ipairs({"varargPack", "when", "trackTemporary", "afterCall", "loop"}) do
+    -- The pack of extra arguments of a variadic function: its parameter
+    -- after the fixed ones, which every block reads.
+    ctx.varargPack = function(): integer
+        if ev.pack == nil then
+            return refuse("`...` outside a variadic function")
+        end
+
+        return ev.pack
+    end
+    for _, name in ipairs({"when", "trackTemporary", "afterCall", "loop"}) do
         ctx[name] = function(...: any): any
             return refuse("tagged lowering through " .. name)
         end

@@ -31,17 +31,17 @@ checked type, an expression the type the checker inferred for it, and a
 function and a call the effect summary of the body they run.
 
 Expressions are `const`, `var`, `global`, `unop`, `binop`, `cond`, `let`,
-`call`, `prim`, `index`, `new`, `table`, `cast`, `test`, `module` and
-`member`. A module
+`call`, `prim`, `index`, `new`, `table`, `cast`, `test`, `module`,
+`member` and `vararg`, a variadic function's extra arguments. A module
 `const` bound to a number reads as that `const`, and one bound to a `require`
 as a `module`; a member of a `module` is a `member`, carrying the checked
 declaration it names, which the evaluator asks the ABI it is bound to about.
 A `closure` makes nested function `fn`, whose reads of variables another
 function holds are its captures. Statements are `bind`, `set`, `store`,
 `eval`, `if`, `loop`, `break`, `continue`, `return` and `function`, which
-binds `var` to a closure of `fn`. A `call` or
-`prim` that ends an expression list supplies all its results, as in Lua,
-unless it is `single`, as a parenthesized call is.
+binds `var` to a closure of `fn`. A `call`,
+`prim` or `vararg` that ends an expression list supplies all its results, as
+in Lua, unless it is `single`, as a parenthesized one is.
 ]]
 module nupp.compiler.pe.coreform
 
@@ -65,11 +65,14 @@ export type Var = {
 
 --- A desugared function. `params` are variable numbers; `effects` is the
 --- checker's effect summary of the body and `signature` its function type.
+--- `vararg`, in a variadic function, is its last parameter: the checked
+--- `node` and, for a named one, the `var` its table binds.
 export type Function = {
     index: integer,
     name: string,
     var: integer?,
     params: {integer},
+    vararg: any?,
     modes: {[integer]: string},
     generic: boolean,
     body: {any},
@@ -488,12 +491,13 @@ expression = function(st: any, node: any): any
         return expressionNode(node, {kind = "const", value = false})
     elseif kind == "name" then
         return name(st, node)
+    elseif kind == "vararg" then
+        -- `...`: the extra arguments of the variadic function running.
+        return expressionNode(node, {kind = "vararg"})
     elseif kind == "paren" then
         -- Parentheses keep one value of a call.
         local inner = expression(st, node.expr)
-        if inner.kind == "call" then
-            inner.single = true
-        end
+        inner.single = true
         return inner
     elseif kind == "binop" then
         return binary(st, node)
@@ -970,18 +974,18 @@ local function defineFunction(st: any, fn: any): any
     if body.kind == "shortfn" then
         return refuse(body, "short function")
     end
-    if body.varargParam then
-        refuse(body, "variadic function")
-    end
     st.owner = fn.index
     local params: {integer} = {}
     -- Each parameter's ownership mode, `takes`, `borrows` or `exclusive`: a
     -- fact the checker settled, which a tagged graph passes the value for.
     local modes: {[integer]: string} = {}
+    -- The pack of extra arguments, after the fixed parameters; a named one
+    -- (`...items`) binds its table to a variable as well.
+    local vararg: any = nil
     -- A method's implicit `self` comes first, as the owner's graph takes it.
     for i, param in ipairs(graph.parameters(body)) do
         if param.vararg then
-            refuse(param, "variadic parameter")
+            vararg = {node = param, var = param.name and declare(st, param.name) or nil}
         elseif param.constTok then
             refuse(param, "const parameter")
         else
@@ -997,6 +1001,7 @@ local function defineFunction(st: any, fn: any): any
         name = fn.name,
         var = fn.var,
         params = params,
+        vararg = vararg,
         modes = modes,
         -- Type parameters, which a tagged graph erases.
         generic = body.generics ~= nil,

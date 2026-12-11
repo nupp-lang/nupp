@@ -211,6 +211,11 @@ local CASES = {
     -- both ways (pecleanupstest).
     {"peCleanups", 0x7FFF63FFFFFFFFA1},
     {"peCleanupsLowered", 0x7FFF63FFFFFFFFA1},
+    -- Variadic functions, `...`, the pack spread into calls, returns,
+    -- tables and bindings, and lists that take every result of a call,
+    -- built both ways (pevarargstest).
+    {"peVarargs", 0x7FFF002F093C7820},
+    {"peVarargsLowered", 0x7FFF002F093C7820},
     -- A hot loop, interpreted here; petieruptest tiers it up.
     {"peTierUp", 0x7FFF000000263928},
     {"callsProtected", 0x7FFF00001E76EFC7},
