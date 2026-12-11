@@ -124,18 +124,13 @@ dependencies = {
       kind = "c",
       sources = { "native/fast.c" },
       bindings = { header = "native/include/fast.h" }
-   },
-   codec = {
-      kind = "cargo",
-      manifest = "native/codec/Cargo.toml",
-      library = "codec"
    }
 }
 ```
 
-Each kind has its own keys: see [C dependencies](#c-dependencies), [Rust
-dependencies](#rust-dependencies), [rock dependencies](#rock-dependencies),
-and [type dependencies](#type-dependencies). Dependency acquisition and usage are
+Each kind has its own keys: see [C dependencies](#c-dependencies),
+[rock dependencies](#rock-dependencies), and
+[type dependencies](#type-dependencies). Dependency acquisition and usage are
 separate: target dependencies ship with the target, `compileDependencies` are visible
 only while compiling, and a dependency selected by `generators.*.using` is a host
 tool. See [code generators](code-generators.md) for build-time generation.
@@ -222,9 +217,8 @@ it does not. A program that reaches none of them is stamped onto the plain
 runtime. A program with vector code gets a runtime of its own instead, with its
 image compiled ahead of time into it.
 
-Those runtimes are built from the compiler's Rust sources by
-`scripts/toolchain`, so building a binary needs a Nupp source checkout and a
-Rust toolchain. A compiler with no checkout behind it refuses:
+Those runtimes are built by `scripts/toolchain`, so building a binary needs a
+Nupp source checkout. A compiler with no checkout behind it refuses:
 
 ```text
 nupp: the VM program runtime needs compiler source; use a source checkout
@@ -279,7 +273,7 @@ one. A target nothing describes refuses nothing.
 
 ### Native artifacts
 
-A C or Rust dependency's shared library is built under `outDir/lib`, and a
+A C dependency's shared library is built under `outDir/lib`, and a
 binary that uses one gets a copy beside it, since the binding names the library
 relative to what loads it. Ship those files with the binary. See
 [distribution.md](../../reference/distribution.md#limits) for what a stamped
@@ -741,46 +735,6 @@ safely](../runtime/c-interop/index.md#header-only-functions) for a complete head
 bridge emission, inspection output, ownership refinements, and the
 supported boundary.
 
-## Rust dependencies
-
-`kind = "cargo"` delegates package resolution and locking to Cargo. The
-provider builds a `cdylib` into an isolated target directory and copies the
-platform library into `outDir/lib`. `Cargo.lock` is enforced by default;
-`locked = false` is available for newly created projects, and `offline = true`
-passes Cargo's offline policy through. `target`, `profile`, and `features`
-are part of the dependency cache key.
-
-When `bindings.cbindgen` is enabled, the provider runs cbindgen in the crate
-directory before passing its header through `import-c`. `command` can override
-the `cbindgen` executable, for example when a project pins a wrapper around a
-particular cbindgen release.
-
-The header describes the ABI, not ownership. A Rust `Box<T>` becomes a raw
-pointer in cbindgen output, so name its policy explicitly when the caller owns
-it. `returns` maps a constructor to its cleanup function and `takes` marks the
-parameter positions that cleanup consumes:
-
-```lua
-bindings = {
-   cbindgen = true,
-   ownership = {
-      returns = { codec_create = "codec_destroy" },
-      takes = { codec_destroy = { 1 } }
-   }
-}
-```
-
-The generated binding represents `codec_create` as
-`affine(Codec*, codec_destroy)`. This changes checking and lexical cleanup, not
-the C ABI. An ownership mapping also asserts the returned pointer is non-null:
-that is correct for `Box<T>`, but not for a nullable factory. See
-[ownership.md](../runtime/ownership/borrowing.md#c-interop) for what the checker then
-enforces at the boundary.
-
-The copy in `outDir/lib` is named the way a C dependency's library is, so a
-generated binding says `@lib/libtiny_rust.dylib` and a copied or moved output
-tree still finds it. A binary carries it beside itself for the same reason.
-
 ## Rock dependencies
 
 `kind = "luarocks"` installs a Lua library with LuaRocks. Nothing is built and
@@ -894,31 +848,26 @@ anything only the build itself uses.
 A self-hosted compiler cannot compile its own sources until some other compiler
 has, so `selfHost` says where that other one comes from. `selfHost.bootstrap`
 names a command, run from the project root, whose last line of output is the
-path of the stage-zero compiler image; `selfHost.target` is the target that
+directory of the stage-zero seed; `selfHost.target` is the target that
 rebuilds the compiler.
 
-`nupp fixpoint` runs the command, then lowers the compiler's root image three
-times: the stage-zero image lowers stage one, stage one lowers stage two, and
-stage two lowers stage three. Stages two and three must be byte identical.
+`nupp fixpoint` runs the command, then builds the compiler three times: the
+seed builds stage one, stage one builds stage two, and stage two builds stage
+three. Stages two and three must be byte identical.
 
 Three stages rather than two, because the first one is not a claim about
-anything. Stage zero is a different compiler -- an earlier release, on purpose
--- so stage one is these sources as that compiler lowers them. Stage two is the
-first image lowered by code the current sources describe, and stage three is
+anything. The seed is a different compiler -- an earlier build, on purpose --
+so stage one is these sources as that compiler builds them. Stage two is the
+first compiler built by code the current sources describe, and stage three is
 stage two doing it again. Their being identical says the compiler is a fixed
 point of itself rather than of whatever happened to build it.
 
-`nupp fixpoint --emit-stage0 PATH` also writes the verified image, which is the
-artifact a release publishes for the next checkout to start from. Nothing reads
-it back: a stage zero is meant to differ from the compiler in the tree, and
-nothing compares the two.
-
-This repository's `selfHost.bootstrap` is `scripts/toolchain stage0-image`,
-which fetches the image of the release pinned in `scripts/toolchain.pins` and
-verifies it against the digest committed beside it. The cost of that is two
-rules on these sources: they may only use language features the pinned image
-already understands, and the runtime must keep loading its format. A feature
-reaches them a release later.
+This repository's `selfHost.bootstrap` is `scripts/toolchain stage0-seed`,
+which fetches the core seed pinned in `scripts/toolchain.pins` and verifies it
+against the digest committed beside it. The cost of that is two rules on these
+sources: they may only use language features the pinned seed already
+understands, and the runtime must keep loading its format. A feature reaches
+them after a seed that understands it is pinned.
 
 The build system's own implementation lives under the internal
 `nupp.tools.build.*` namespace in `src/nupp/tools/build/`, with `project`

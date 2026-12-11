@@ -112,7 +112,7 @@ smithy/
 ### D1 Project dependencies
 
 Add a dependency kind instead of a new top-level key. That puts Nupp
-projects beside the existing C, Cargo and LuaRocks dependency kinds and
+projects beside the existing C and LuaRocks dependency kinds and
 works without a workspace. The dependency's key is the name the project
 uses for it in diagnostics and on the command line. Its `path` is relative
 to the declaring manifest.

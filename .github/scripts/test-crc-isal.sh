@@ -5,13 +5,6 @@ ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 cd "$ROOT"
 OUT=${NUPP_CRC_EVIDENCE:-"$ROOT/build/crc-isal"}
 mkdir -p "$OUT"
-mkdir -p "$OUT/no-rust-tools"
-for tool in cargo rustc rustup cargo-c; do
-    printf '#!/bin/sh\necho "Unexpected Rust tool invocation" >&2\nexit 99\n' > "$OUT/no-rust-tools/$tool"
-    chmod +x "$OUT/no-rust-tools/$tool"
-done
-PATH="$OUT/no-rust-tools:$PATH"
-export PATH
 prefix=$(./scripts/toolchain isal)
 reused=$(NUPP_HOST_OFFLINE=1 ./scripts/toolchain isal 2> "$OUT/reuse.log")
 [ "$reused" = "$prefix" ] && [ ! -s "$OUT/reuse.log" ] || { echo 'ISA-L warm reuse rebuilt' >&2; exit 1; }

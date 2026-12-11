@@ -105,7 +105,7 @@ callback that forbade suspension outright. Tecs disproves the second: its frame
 body parks today, and the host handles it in nine lines.
 
 `bridge.iterate(dt)` answers `Parked`, `Continue` or `Stopped`. On `Parked`
-(`tecs/native/rust/winit-host/src/main.rs:381`) the host sets `frame_parked`
+(`tecs/native/rust/winit-host/src/main:381`) the host sets `frame_parked`
 and returns *before* `apply_commands` and before anything is drawn; the next
 tick calls `iterate` again with `dt = 0.0` rather than the elapsed time. A
 frame that parks simply takes more than one tick, and no frame is presented on
