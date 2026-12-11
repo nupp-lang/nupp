@@ -372,6 +372,69 @@ function M.test_survey()
         out[#out + 1] = name .. " inlined: " .. summary(graphs[opcode(name)])
         out[#out + 1] = "  template: " .. #s.templates[opcode(name)].words .. " words"
     end
+    -- Which of the opcodes real modules compile to have a handler the step
+    -- function yields: the counts are of graphstage, s0.select and
+    -- s0.allocate's bytecode.
+    local handlers = require("nupp.compiler.pe.handlers")
+    local used = {
+        {"Move", 9417},
+        {"K", 4031},
+        {"GetCell", 2997},
+        {"GetField", 2272},
+        {"PadResults", 1593},
+        {"GetIdx", 1511},
+        {"CallDyn", 1344},
+        {"GetSlot", 1155},
+        {"Eq", 1112},
+        {"IUnbox", 904},
+        {"IBox", 824},
+        {"CallK", 767},
+        {"Lt", 751},
+        {"Nil", 614},
+        {"SetIdx", 601},
+        {"FUnbox", 594},
+        {"FBox", 594},
+        {"IK", 558},
+        {"Le", 513},
+        {"TagCheckNum", 477},
+        {"IAdd", 462},
+        {"IMov", 455},
+        {"NewTableN", 390},
+        {"SetField", 371},
+        {"Len", 370},
+        {"NewCell", 368},
+        {"SetSlot", 324},
+        {"Ne", 316},
+        {"Add", 215},
+        {"ISub", 208},
+        {"SetIdxI", 201},
+        {"NewClosure", 176},
+        {"GetIdxI", 138},
+        {"Not", 122},
+        {"SetCell", 115},
+        {"NewRecord", 83}
+    }
+    local total, derived = 0, 0
+    out[#out + 1] = "\nopcode coverage:"
+    for _, entry in ipairs(used) do
+        local name, count = entry[1], entry[2]
+        total = total + count
+        local okCode, code = pcall(opcode, name)
+        local ok, result = false, "no such opcode"
+        if okCode then
+            ok, result = pcall(function()
+                return handlers.derive(s.step, code, s.build).graph
+            end)
+        end
+        if ok then
+            derived = derived + count
+            out[#out + 1] = ("  %-12s %5d  derives: %s"):format(name, count, summary(result))
+        else
+            out[#out + 1] = ("  %-12s %5d  FAILS: %s"):format(name, count, tostring(result):sub(1, 160))
+        end
+    end
+    out[#out + 1] = ("  derived %d of %d instructions (%.0f%%)\n"):format(derived, total, derived * 100 / total)
+    harness.write(paths.root .. "/build/pe-graphstage-coverage.txt", table.concat(out, "\n") .. "\n")
     local code = encode({{op = opcode("Add"), a = 1, b = 1, c = 2}, {op = HALT}})
     local g = graphstage.compose(graphs, code, 0, 1, {speculate = true, promote = false})
     out[#out + 1] = "add speculating: " .. summary(g)
