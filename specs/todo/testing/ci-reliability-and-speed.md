@@ -89,7 +89,7 @@ and feedback times.
   - [x] `ci-five-times-measure` Measure each event's wall time before and after
     - `docs/evidence/ci-five-times/README.md` gives the mean and median `compiler.yml` wall time, run creation to last update, for `core-dev` pushes, `merge_group` runs and ready-PR runs, measured the same way on the runs before the changes and on at least 10 runs per event after them.
     - The same file gives the runner-minutes and wall time of a suite-only change's run against those of a full run.
-- [ ] `ci-independent-followups` Advance independent CI reliability work (**PARALLEL**)
+- [x] `ci-independent-followups` Advance independent CI reliability work (**PARALLEL**)
   - [x] `ci-platform-cost-and-deadlines` Measure platform costs and tune healthy deadlines
     - [x] `ci-independent-measurements` Measure platform baselines, cache, latency and resource costs (**PARALLEL**)
       - [x] `ci-native-baselines` Measure native CI baselines by platform
