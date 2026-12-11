@@ -52,6 +52,11 @@ export record Holder is own.Closeable
     end
 end
 
+--- Logs a file's id as if it closed.
+export function mark(borrows f: File): nil
+    log = log * 10 + f.id
+end
+
 --- `id`, or an error when it is past 2.
 export function check(id: integer): integer
     if id > 2 then

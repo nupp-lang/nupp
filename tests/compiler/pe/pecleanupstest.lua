@@ -117,6 +117,40 @@ local function check(id: integer): integer
     return id
 end
 
+local record Faulty is own.Closeable
+    id: integer
+
+    function close(takes self): nil
+        local state = @unsafe own.release(self)
+        closed = closed * 10 + state.id
+        error("faulty", 0)
+    end
+end
+
+local function verify(borrows f: File): nil
+    check(f.id)
+end
+
+local function mark(borrows f: File): nil
+    closed = closed * 10 + f.id
+end
+
+-- An owner own.attemptall takes, which ends with its steps.
+local function attempted(id: integer): integer
+    local g = open(id + 5)
+    local f = open(id)
+    own.attemptall(f, verify, mark)
+    return g.id
+end
+
+-- An owner returned while another raises as it is released.
+local function retained(id: integer): File
+    local f = open(id)
+    local b = Faulty(id = id + 1)
+    closed = b.id
+    return f
+end
+
 local function held(id: integer): integer
     local f = open(id)
     local g = open(id + 1)
@@ -320,7 +354,8 @@ local r = reopen(5)
 local k = kept(6)
 export const result = held(1) + failing(1) + temporary(2) + both(3) + second(4) + known() + nested(1) + looping(1)
     + arm(1) + block(1) + counted(3) + whiling(3) + skipping(3) + leadblock(1) + r.id + k.id + moved(1) + given(1)
-    + maybe(1) + wrapped(1) + dropped(1) + dropping(1) + droppedFresh(1) + refilled(1) + handed(1) + lent(1)
+    + maybe(1) + wrapped(1) + dropped(1) + dropping(1) + droppedFresh(1) + refilled(1) + handed(1) + lent(1) + attempted(1)
+local t = retained(1)
 ended(4)
 ]]
 
@@ -430,7 +465,9 @@ function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
         "droppedFresh",
         "refilled",
         "handed",
-        "lent"
+        "lent",
+        "attempted",
+        "retained"
     }) do
         test.eq(taken[key], true, key .. ": " .. shown(taken[key]))
     end
@@ -445,7 +482,7 @@ function M.releasesAreTheEvaluators()
             test.eq(taken, true, tostring(key) .. ": " .. shown(taken))
         end
     end
-    test.eq(closes, 2, "File's close and Holder's")
+    test.eq(closes, 3, "File's close, Holder's and Faulty's")
 end
 
 function M.otherCleanupConstructsAreRefusedByName()
@@ -523,7 +560,13 @@ local PATHS = {
     -- g's file, on return.
     handed = 1 + 1 + 1,
     -- f on idOf's failure edge and on return.
-    lent = 1 + 1
+    lent = 1 + 1,
+    -- g on the failure edges of f's open, of each protected step and of the
+    -- attempt raising again, and on return; f is the attempt's before
+    -- anything can fail.
+    attempted = 5,
+    -- b on return; f on b's release's failure edge.
+    retained = 2
 }
 
 -- Where an owner is moved on some paths only, whether it is live there is
