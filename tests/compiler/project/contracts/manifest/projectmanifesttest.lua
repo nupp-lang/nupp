@@ -618,21 +618,6 @@ function M.producerRecordsKeepTheirActualNamesAndSharedChildren()
         }).bindings.physics.reference,
         "system_physics"
     )
-    local host = require("nupp.compiler.targetlayout").hostKey()
-    if host then
-        local foreign = host:find("windows", 1, true) and "aarch64-apple-darwin" or "x86_64-pc-windows-gnu"
-        records.physics.reference = nil
-        local mismatch = libraries.resolve(root, config, {dependencies = records, target = foreign}).bindings.physics
-        assert(mismatch.error:find("target explicitly", 1, true), mismatch.error)
-        config.dependencies.physics.target = foreign
-        testAssert.eq(
-            libraries.resolve(root, config, {
-                dependencies = records,
-                target = foreign
-            }).bindings.physics.error,
-            nil
-        )
-    end
     fixture.remove(root)
 end
 

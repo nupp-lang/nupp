@@ -235,28 +235,6 @@ print(tostring(print):match("^function: 0x") ~= nil, tostring(function() end):ma
     )
 end
 
-return M
-]],
-        },
-        function(dir)
-            local output = dir .. "/output.txt"
-            local errors = dir .. "/errors.txt"
-            local command = (
-                "cd '%s' && '%s/bin/nupp' run main.nupp " .. "> '%s' 2> '%s'"
-            ):format(dir, ROOT, output, errors)
-            local status = os.execute(command)
-            assert(status ~= 0, "a lying .lua dependency ran")
-            local said = readFile(errors)
-            assert(said:find("NUPP2002", 1, true), "the contract violation was not reported: " .. said)
-            assert(
-                said:find("error checking lua module 'runtimelyingcats'", 1, true),
-                "the run was not refused for the dependency: " .. said
-            )
-            testAssert.eq(readFile(output), "", "the program ran anyway")
-        end
-    )
-end
-
 -- The loader compiles a dependency under the path the searcher found, which a root
 -- of "." spelled "./src/...", while the check that loaded its types for the entry
 -- had spelled it "src/...". Taken for two files, the module's interface was

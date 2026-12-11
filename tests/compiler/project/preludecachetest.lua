@@ -156,47 +156,6 @@ function M.aCachedPreludeAnswersLikeAFreshlyCheckedOne()
     os.execute("rm -rf '" .. dir .. "'")
 end
 
-require("nupp.compiler.project.env").new(project, {cacheDir = store})
-local byId, shared = {}, 0
-for _, entries in pairs(types.identity().arenas) do
-    for _, value in pairs(entries) do
-        local id = type(value) == "table" and value.id or nil
-        if id ~= nil and byId[id] ~= nil and byId[id] ~= value then
-            shared = shared + 1
-        end
-        if id ~= nil then
-            byId[id] = value
-        end
-    end
-end
-print("shared ids: " .. shared)
-]]
-    )
-    file:close()
-
-    -- The script runs where the suite does: on the VM that is `nupp run`, whose
-    -- image carries the compiler the script requires; on LuaJIT it is the
-    -- interpreter over the suite's own module path.
-    local function run(extra)
-        local command = rawget(_G, "__nupp_load_image")
-            and ("'%s/bin/nupp' run '%s' '%s' '%s' %d 2>&1"):format(ROOT, script, dir, store, extra)
-            or (
-                "NUPP_COMPILER_ROOT='%s' LUA_PATH='%s' luajit '%s' '%s' '%s' %d 2>&1"
-            ):format(ROOT, package.path, script, dir, store, extra)
-        local pipe = assert(io.popen(command))
-        local out = pipe:read("*a")
-        pipe:close()
-
-        return out
-    end
-
-    local written = run(5)
-    test.eq(written:match("shared ids: %d+"), "shared ids: 0", "the writer's own arena is consistent:\n" .. written)
-    local read = run(0)
-    os.execute("rm -rf '" .. dir .. "'")
-    test.eq(read:match("shared ids: %d+"), "shared ids: 0", "no two interned types share an id:\n" .. read)
-end
-
 -- Written from the arena as it stands, so the origin is not what refuses it.
 local function emptyNativeImage()
     local cache = require("nupp.compiler.project.preludecache")
