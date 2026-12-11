@@ -104,8 +104,10 @@ on alongside stage 1. Gating that track would make the stage 1 gate block
 
 These waits come from the specs themselves, and the stages keep them:
 
-- `patterns-optimization` and `patterns-timing` in nupp-text-patterns name
-  partial-evaluation-compiler, since they measure the derived tiers.
+- `patterns-static-specialization`, `patterns-dynamic-specialization`,
+  `patterns-optimization` and `patterns-timing` in nupp-text-patterns name
+  partial-evaluation-compiler, since compiled patterns are the matcher
+  specialized by its evaluator.
 - `escape-guarded-exit-ready` in nupp-allocation-elimination needs
   `typed-hot-code` from partial-evaluation-compiler. `Depends on spec:` can
   only name a whole spec, so the stage 1 gate covers this wait by waiting on
