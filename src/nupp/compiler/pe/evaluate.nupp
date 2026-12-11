@@ -2108,6 +2108,9 @@ local function loopWrites(ev: any, s: any): any
             out[slot.presence] = true
         end
     end
+    if ev.cleanups ~= nil then
+        cleanups.loopWrites(ev, out)
+    end
 
     return out
 end
@@ -3062,7 +3065,7 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
         return operand(ev, node)
     end)
     if ev.profile ~= nil then
-        cleanups.start(ev, chosen)
+        cleanups.start(ev, chosen, owner)
     end
     if fn.line then
         builder.position(b, fn.line, fn.col or 0)
