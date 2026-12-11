@@ -62,8 +62,21 @@ const PURE: {
     INot = true,
     IShl = true,
     IShrU = true,
-    NativeIMul = true
+    NativeIMul = true,
+    NativeLoad = true,
+    NativeFCmp = true,
+    NativeFloatBits = true,
+    NativeFloatFromBits = true,
+    NativeIntToFloat = true,
+    FAdd = true,
+    FSub = true,
+    FMul = true,
+    FDiv = true
 }
+
+-- Pure operations whose result depends on memory, so that two of them
+-- are not one value.
+const READS: {[string]: boolean} = {NativeLoad = true, FrameSlotRead = true, ProgramLoad = true}
 
 local classes = graphsignatures.classes
 local parsed = graphsignatures.parsed
@@ -549,10 +562,148 @@ local function merge(g: any): nil
     g.blocks = kept
 end
 
+-- Makes each pure operation of a block that repeats an earlier one of the
+-- same block, operands and all, read the earlier one's result.
+local function number(g: any): nil
+    for _, b in ipairs(g.blocks) do
+        local alias: any = {}
+        local seen: {[string]: integer} = {}
+
+        local function map(v: integer): integer
+            return alias[v] or v
+        end
+
+        for at, op in ipairs(b.op) do
+            local args = mapped(op, b.args[at], map)
+            b.args[at] = args
+            local dst = b.dst[at]
+            if dst ~= 0 and PURE[op] and not READS[op] then
+                local parts: {string} = {op, g.exactTypes[dst]}
+                local plain = true
+                for _, a in ipairs(args) do
+                    plain = plain and type(a) ~= "table"
+                    parts[#parts + 1] = tostring(a)
+                end
+                local key = table.concat(parts, " ")
+                if plain and seen[key] ~= nil then
+                    alias[dst] = seen[key]
+                elseif plain then
+                    seen[key] = dst
+                end
+            end
+        end
+        local term = b.term
+        if term.value then
+            term.value = map(term.value)
+        end
+        if term.args then
+            term.args = mappedList(term.args, map)
+        end
+        for _, e in ipairs(term.edges or {}) do
+            e.args = mappedList(e.args, map)
+        end
+    end
+end
+
+-- Sends each edge into a block that only computes and branches, where
+-- what the edge passes decides the branch, to where the branch would go.
+-- A branch's own condition is known along each of its edges.
+local function thread(g: any): nil
+    local defs = definitions(g)
+
+    local function knownIn(bi: integer, v: integer): integer?
+        local d = defs[v]
+        if d == nil or d.at == nil or d.block ~= bi then
+            return nil
+        end
+        local b = g.blocks[bi]
+        if b.op[d.at] == "NativeBoolean" then
+            return b.args[d.at][1] and 1 or 0
+        elseif b.op[d.at] == "NativeConstant" then
+            return math.tointeger(tonumber(b.args[d.at][1]))
+        end
+
+        return nil
+    end
+
+    for bi, b in ipairs(g.blocks) do
+        for ei, e in ipairs(b.term.edges or {}) do
+            local implied: integer? = nil
+            if b.term.kind == "branch" then
+                implied = ei == 1 and 1 or 0
+            end
+            -- A few hops: one threaded edge may reach another such block.
+            for _ = 1, 4 do
+                local target = g.blocks[e.target]
+                local term = target.term
+                if e.target == bi or term.kind ~= "branch" then
+                    break
+                end
+                local lat: any = {}
+                local passed: any = {}
+                for i, p in ipairs(target.params) do
+                    local v = e.args[i]
+                    local k = knownIn(bi, v)
+                    if k == nil and implied ~= nil and v == b.term.value then
+                        k = implied
+                    end
+                    lat[p] = k ~= nil and {k = k} or UNKNOWN
+                    passed[p] = v
+                end
+                local pure = true
+                for at, op in ipairs(target.op) do
+                    pure = pure and PURE[op] and not READS[op]
+                    if pure then
+                        lat[target.dst[at]] = rule(g, op, target.args[at], lat, "", 0)
+                    end
+                end
+                local k = pure and known(lat[term.value]) or nil
+                if k == nil then
+                    break
+                end
+                local to = term.edges[k ~= 0 and 1 or 2]
+                -- What the edge then passes: what it passed, or a value the
+                -- target computed that is known.
+                local wanted: {any} = {}
+                local can = true
+                for i, v in ipairs(to.args) do
+                    if passed[v] ~= nil or v <= PARAMS then
+                        wanted[i] = {value = passed[v] or v}
+                    elseif known(lat[v]) ~= nil then
+                        wanted[i] = {k = known(lat[v]), kind = g.exactTypes[v]}
+                    else
+                        can = false
+                    end
+                end
+                if not can then
+                    break
+                end
+                local args: {integer} = {}
+                for i, w in ipairs(wanted) do
+                    if w.value ~= nil then
+                        args[i] = w.value
+                    else
+                        args[i] = constant(g, b, w.k, w.kind)
+                        defs[args[i]] = {block = bi, at = #b.op}
+                    end
+                end
+                e.target, e.args = to.target, args
+                -- The condition says nothing of the new target's.
+                implied = nil
+            end
+        end
+    end
+end
+
 --- Removes from `g` every block parameter all of whose incoming values are
 --- one value, every pure instruction nothing reads, and every parameter
 --- nothing reads. The entry block is block 1 and has no parameters.
 export function clean(g: any): nil
+    for _ = 1, 3 do
+        merge(g)
+        number(g)
+        thread(g)
+    end
     merge(g)
     -- Parameters that only ever hold one value are that value.
     local alias: any = {}
@@ -592,9 +743,26 @@ export function clean(g: any): nil
                         only = v
                     end
                 end
+                -- A parameter every edge gives the value it gives an earlier
+                -- parameter is that parameter.
+                local twin: integer? = nil
+                for q = 1, p - 1 do
+                    local same = incoming[bi] ~= nil
+                    for _, e in ipairs(incoming[bi] or {}) do
+                        same = same and resolve(e.args[p]) == resolve(e.args[q])
+                    end
+                    if same then
+                        twin = b.params[q]
+                        break
+                    end
+                end
+                if twin ~= nil and not (trivial and only ~= nil and (only as integer) <= PARAMS) then
+                    trivial, only = true, twin
+                end
                 -- A block reads another's value only as a parameter, so only
-                -- a parameter of the function stands in for one.
-                if trivial and only ~= nil and (only as integer) <= PARAMS then
+                -- a parameter of the function, or of the block, stands in
+                -- for one.
+                if trivial and only ~= nil and ((only as integer) <= PARAMS or only == twin) then
                     alias[param] = only
                     table.remove(b.params, p)
                     for _, e in ipairs(incoming[bi]) do

@@ -158,7 +158,8 @@ derived handler graph with the instruction known, and:
 - speculates: a branch edge that leads only to code that calls the runtime
   or fails, taken before the instruction has had an effect, becomes an exit
   that has the interpreter run the instruction;
-- merges straight-line blocks.
+- merges straight-line blocks, numbers values within a block, threads a
+  branch whose condition an edge decides, and drops loads nothing reads.
 
 No rule names a guest opcode. It has one entry, no recovery records beyond
 the written-back window, assumes a call leaves the window alone, and takes
@@ -175,22 +176,28 @@ better backend gets from the same graph.
 
 | loop | bytecodes | interpreter | stitched | graph stage | speculating | speculating, clang | interpreter / speculating |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| toggle | 3 | 3.29 | 4.22 | 2.28 | 2.08 | 1.15 | 1.58 |
-| moves | 8 | 4.56 | 4.40 | 1.33 | 1.40 | 1.02 | 3.26 |
-| branchy | 5 | 2.61 | 2.89 | 1.43 | 1.37 | 1.24 | 1.91 |
-| sum | 3 | 2.99 | 6.33 | 4.76 | 4.87 | 1.86 | 0.61 |
-| sums | 5 | 5.92 | 11.39 | 9.09 | 8.98 | 3.14 | 0.66 |
-| cells | 4 | 2.60 | 3.35 | 2.72 | 2.72 | 1.15 | 0.96 |
+| toggle | 3 | 3.28 | 4.21 | 2.11 | 2.08 | 1.16 | 1.58 |
+| moves | 8 | 4.59 | 4.40 | 1.30 | 1.28 | 1.02 | 3.60 |
+| branchy | 5 | 2.61 | 2.89 | 1.34 | 1.36 | 1.28 | 1.92 |
+| sum | 3 | 2.98 | 6.30 | 4.60 | 4.34 | 2.14 | 0.69 |
+| sums | 5 | 6.03 | 11.39 | 8.34 | 7.66 | 4.06 | 0.79 |
+| cells | 4 | 2.60 | 3.35 | 2.72 | 2.72 | 1.13 | 0.96 |
 
 What it shows:
 
 - The graph is right and the owned backend is the limit. Under clang the
-  composed graph beats the interpreter on every loop, by 1.6 to 4.5 times.
+  composed graph beats the interpreter on every loop, by 1.4 to 4.5 times.
   Under the owned backend it wins where a loop moves values and loses on
-  arithmetic, where it is 2.6 to 2.9 times slower than clang on the same
-  graph. The backend's code quality gates the graph stage and comes before
+  arithmetic, where it is 1.9 to 2 times slower than clang on the same graph. The backend's code quality gates the graph stage and comes before
   speculation in the order of work.
-- It beats the stitched code on every loop, by 1.2 to 3.3 times.
+- It beats the stitched code on every loop, by 1.2 to 3.4 times.
+- The disassembly of `sum` names the backend's part: a comparison is made a
+  value and tested again in place of a fused compare and branch, a
+  constant is built at each use, and a known slot index is not folded into
+  the address. The graph's part is what crosses blocks: a tag test on a
+  slot the loop never writes is not hoisted, and the same test repeats in
+  later blocks. The passes within a block moved `sum` from 0.61 to 0.69 of
+  the interpreter's speed, no further.
 - An arithmetic handler does its work in a call (`guestarith.arithmetic`),
   so nothing improves until the helper's graph is inlined. With it inlined
   and the operation known, an `Add` keeps the integer and float paths and
@@ -204,11 +211,9 @@ What it shows:
   every iteration. A call needs an effect summary.
 - Carrying a known value across a block parameter mattered: without it no
   slot index was known past a block boundary and promotion did not apply.
-- Compiling costs 9 to 14 ms for the small loops and 190 to 460 ms for the
-  arithmetic ones, with the compiler running as bytecode. Register
+- Compiling costs 8 to 11 ms for the small loops and 190 to 440 ms for the arithmetic ones, with the compiler running as bytecode. Register
   allocation is most of it and grows faster than the code: it was five
-  times worse before blocks were merged. The graph stage itself is 1.5 to
-  65 ms.
+  times worse before blocks were merged. The graph stage itself is 3 to 150 ms.
 
 ### Decisions
 
