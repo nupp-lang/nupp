@@ -1118,9 +1118,7 @@ local function validateManifest(config: Config): boolean?, string?
             end
             for _, child in ipairs(library.dependencies or {}) do
                 local dependency: any = dependencies[child]
-                if config.libraries[child] == nil
-                    and not (type(dependency) == "table" and dependency.kind == "c")
-                then
+                if config.libraries[child] == nil and not (type(dependency) == "table" and dependency.kind == "c") then
                     return nil, label .. ".dependencies references unknown native library " .. child
                 end
             end

@@ -204,7 +204,9 @@ local function run(options: any): integer
     elseif runtime == "core" then
         code = coreFixpoint(values, config, asJson, result, diagnostics)
     else
-        diagnostics[#diagnostics + 1] = report(asJson, "NUPP0004", "nupp: the fixpoint runs on the core; pin a core seed")
+        diagnostics[
+            #diagnostics + 1
+        ] = report(asJson, "NUPP0004", "nupp: the fixpoint runs on the core; pin a core seed")
         code = 1
     end
     if asJson then
