@@ -540,6 +540,21 @@ if input == nil then
     }) > 0)
     assert(refusals(sleeper, 4, {"a task or scope waits on a timer"}) > 0)
     const expected = drive(coroutine.create(game))
+    -- For several quanta here the last pause falls inside the scope's close,
+    -- a call its Destroy made, which no callsite records: the last capture
+    -- of each quantum loads and runs on to the same answer.
+    for quantum = 40, 60 do
+        local thread = coroutine.create(game)
+        local last: string? = nil
+        while true do
+            local status = snapshot.stepThread(thread, quantum)
+            if status[1] == 1 then
+                break
+            end
+            last = snapshot.saveThread(thread)
+        end
+        assert(drive(snapshot.loadThread(assert(last))) == expected)
+    end
     progress.count = 0
     local original = coroutine.create(game)
     local captures: {string} = {}
