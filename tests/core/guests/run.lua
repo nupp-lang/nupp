@@ -887,7 +887,7 @@ local SOURCES = {
 }
 -- Lua text a case loads with `load`, compiled here as that text named so,
 -- kept under the text's own digest.
-local TEXT_SOURCES = {testrunner = {{"tests/cache.lua", "nupp:test-cache"}}}
+local TEXT_SOURCES = {testrunner = {{"tests/cache.lua", "nupp:test-cache"}, {"tests/deal.lua", "nupp:test-deal"}}}
 -- The program arguments a case is run with, after the bridge's own.
 -- The bench entry measures one case, writes its record as JSON on standard
 -- output, and writes the record file it always writes nowhere.

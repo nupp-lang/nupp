@@ -189,7 +189,10 @@ function M.nativeCompilerResourcesCarryTheCliTestHarness()
             local path = type(resource) == "table" and resource.source or resource
             found[path] = true
         end
-        assert(found["tests/run.lua"] and found["tests/cache.lua"], name .. " omits the CLI test harness")
+        assert(
+            found["tests/run.lua"] and found["tests/cache.lua"] and found["tests/deal.lua"],
+            name .. " omits the CLI test harness"
+        )
     end
 end
 
