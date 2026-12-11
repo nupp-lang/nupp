@@ -8,6 +8,8 @@
 -- `functiongraph` builds that function. The core runs a fixture built both
 -- ways (tests/core/guests/run.lua, cases peCleanups and peCleanupsLowered)
 -- and holds both to one result, which records the order the owners closed in.
+-- Closures that take what they capture, adopted owners, fields taken out
+-- of a record and owners a protected call answers are the evaluator's too.
 -- The owner `assert` answers is the fixture's alone (`asserted`), since the
 -- program here has no library to bind `assert` to.
 local test = require("assert")
@@ -290,7 +292,8 @@ local function leadblock(id: integer): integer
     return n
 end
 
--- A repeat test reads the body's owner, and a continue goes to it: refused.
+-- A repeat test reads the body's owner, and a continue goes to it, past
+-- an owner the body declares after it.
 local function skipping(id: integer): integer
     local n: integer = 0
     repeat
@@ -299,8 +302,94 @@ local function skipping(id: integer): integer
         if n == 1 then
             continue
         end
+        local g = open(id + 1)
+        n = n + g.id - id - 1
     until f.id > n
     return n
+end
+
+-- An owner refilled in an assignment among several, by its own value.
+local function several(id: integer): integer
+    local f = open(id)
+    local n = consume(f)
+    f, n = open(id + 1), n + 1
+    return n + f.id
+end
+
+-- One refilled by a call that gives every target a result.
+local function spread(id: integer): integer
+    local f = open(id)
+    local n = consume(f)
+    f, n = paired(id + 1)
+    return n + f.id
+end
+
+-- Files an iterator hands out, one an iteration.
+local function files(n: integer): (function(any, integer): (integer?, File?), any, integer)
+    return function(_: any, i: integer): (integer?, File?)
+        if i >= n then
+            return nil, nil
+        end
+        return i + 1, open(i + 1)
+    end, nil, 0
+end
+
+-- Each released as its iteration ends, at the break and on check's
+-- failure edge.
+local function iterated(id: integer): integer
+    local total: integer = 0
+    for i, f in files(id) do
+        if i > 2 then
+            break
+        end
+        if f ~= nil then
+            total = total + check(f.id)
+        end
+    end
+    return total
+end
+
+-- Tokens a cleanup function releases, which a table built for a taking
+-- call holds: the callee takes them with it.
+local record Token
+    n: integer
+end
+
+local function spend(takes token: Token): nil
+    closed = closed * 10 + token.n
+end
+
+local type Held = affine(Token, spend)
+
+local function hold(n: integer): Held
+    return @unsafe own.adopt<Held>(Token(n = n))
+end
+
+local function consumeall(takes hs: {Token}): integer
+    local n: integer = 0
+    for _, h in ipairs(hs) do
+        n = n * 10 + h.n
+    end
+    return n
+end
+
+-- A named owner and a fresh one, handed in a table to a taking call.
+local function bundled(id: integer): integer
+    local h = hold(id)
+    return consumeall({h, hold(id + 1)})
+end
+
+-- The first of a table's fresh owners, released where making the second
+-- raises.
+local function bundling(id: integer): integer
+    return consumeall({hold(id), hold(check(id))})
+end
+
+-- An or-exit in a function that holds an owner: refused.
+local function exiting(id: integer?): integer?
+    local f = open(1)
+    local n = id or return
+    return n + f.id
 end
 
 -- An owner dropped, released at the drop and not again.
@@ -350,11 +439,86 @@ local function lent(id: integer): integer
     return idOf(own.borrow(f))
 end
 
+-- A closure that takes the file it captures, which closes as it runs.
+local function captured(id: integer): integer
+    local f = open(id)
+    local run = function(): integer takes (f)
+        return consume(f)
+    end
+    return run()
+end
+
+-- One that never runs, which closes the file as it is released.
+local function uncalled(id: integer): integer
+    local f = open(id)
+    local run = function(): integer takes (f)
+        return consume(f)
+    end
+    return id
+end
+
+-- A file made an owner again from what it was released into.
+local function adopted(id: integer): integer
+    local raw = @unsafe own.release(open(id))
+    local f = @unsafe own.adopt<File>(raw)
+    return f.id
+end
+
+-- A box whose file may be taken out of it, which then closes without it.
+local record Box is own.Closeable
+    inner: File?
+    id: integer
+
+    function close(takes self): nil
+        local inner = self.inner
+        self.inner = nil
+        if inner ~= nil then
+            consume(inner)
+        end
+        local state = @unsafe own.release(self)
+        closed = closed * 10 + state.id
+    end
+end
+
+-- The box's file taken out into a local, which a call then takes.
+local function unboxed(id: integer): integer
+    local b = Box(inner = open(id), id = id + 1)
+    local f = b.inner
+    local n: integer = 0
+    if f ~= nil then
+        n = consume(f)
+    end
+    return n + b.id
+end
+
+-- The box's file taken out by a call, and the box given another.
+local function reboxed(id: integer): integer
+    local b = Box(inner = open(id), id = id + 1)
+    if b.inner == nil then
+        return 0
+    end
+    local n = consume(b.inner)
+    b.inner = open(id + 2)
+    return n + b.id
+end
+
+-- A file a protected call answers, owned only where the call succeeded.
+local function answered(id: integer): integer
+    local ok, f = pcall(open, id)
+    if ok then
+        return f.id
+    end
+    return 0
+end
+
 local r = reopen(5)
 local k = kept(6)
 export const result = held(1) + failing(1) + temporary(2) + both(3) + second(4) + known() + nested(1) + looping(1)
     + arm(1) + block(1) + counted(3) + whiling(3) + skipping(3) + leadblock(1) + r.id + k.id + moved(1) + given(1)
-    + maybe(1) + wrapped(1) + dropped(1) + dropping(1) + droppedFresh(1) + refilled(1) + handed(1) + lent(1) + attempted(1)
+    + maybe(1) + wrapped(1) + dropped(1) + dropping(1) + droppedFresh(1) + refilled(1) + handed(1) + lent(1)
+    + captured(1) + uncalled(1) + adopted(1) + unboxed(1) + reboxed(1) + answered(1) + attempted(1)
+    + several(1) + spread(1) + iterated(4) + (exiting(1) ?? 0)
+    + bundled(1) + bundling(1)
 local t = retained(1)
 ended(4)
 ]]
@@ -453,6 +617,7 @@ function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
         "block",
         "counted",
         "whiling",
+        "skipping",
         "leadblock",
         "reopen",
         "kept",
@@ -464,12 +629,30 @@ function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
         "dropping",
         "droppedFresh",
         "refilled",
+        "several",
+        "spread",
+        "iterated",
+        "bundled",
+        "bundling",
         "handed",
         "lent",
+        "captured",
+        "uncalled",
+        "adopted",
+        "unboxed",
+        "reboxed",
+        "answered",
         "attempted",
         "retained"
     }) do
         test.eq(taken[key], true, key .. ": " .. shown(taken[key]))
+    end
+    -- So are the closures, those that take what they capture included.
+    for key, route in pairs(taken) do
+        -- The module's initializer has no route.
+        if key ~= "exiting" and route ~= false then
+            test.eq(route, true, tostring(key) .. ": " .. shown(route))
+        end
     end
 end
 
@@ -482,26 +665,27 @@ function M.releasesAreTheEvaluators()
             test.eq(taken, true, tostring(key) .. ": " .. shown(taken))
         end
     end
-    test.eq(closes, 3, "File's close, Holder's and Faulty's")
+    test.eq(closes, 4, "File's close, Holder's, Box's and Faulty's")
 end
 
-function M.otherCleanupConstructsAreRefusedByName()
-    local taken = routes()
-    local skips = "continue in a repeat whose body declares an owner"
-    for key, what in pairs({skipping = skips}) do
-        local reasons = taken[key]
-        test.eq(type(reasons), "table", key .. ": " .. shown(reasons))
-        local first = reasons[1]
-        assert(first:find(cleanups.REFUSAL .. ": " .. what, 1, true), key .. ": " .. first)
-    end
-    -- The summary counts each construct as its own kind.
+-- A function the evaluator refuses is built by `functiongraph` with the
+-- cleanup variant still, so its owners release as they did.
+function M.refusedFunctionsReleaseThroughFunctiongraph()
+    local routedExiting = byName(routed).exiting
+    test.eq(count(routedExiting, "Destroy"), count(byName(lowered).exiting, "Destroy"), "exiting")
+    assert(count(routedExiting, "Destroy") > 0, "exiting releases f")
+end
+
+-- Only the or-exit is refused, by name, and no function for acquiring
+-- cleanups.
+function M.onlyOrExitsAreRefused()
+    local reasons = routes().exiting
+    test.eq(type(reasons), "table", "exiting: " .. shown(reasons))
+    assert(reasons[1]:find("orExitExpr", 1, true), "exiting: " .. reasons[1])
     local made = route.summary(NAME, {piece})
-    local kinds = {}
     for _, entry in ipairs(made.reasons) do
-        kinds[entry.reason] = entry.count
+        assert(not entry.reason:find(cleanups.REFUSAL, 1, true), entry.reason)
     end
-    test.eq(kinds[cleanups.REFUSAL .. ": " .. skips], 1, "skipping")
-    test.eq(kinds[cleanups.REFUSAL], nil, "no function is refused for acquiring cleanups alone")
 end
 
 -- Each path out releases what is live there, once: the evaluator's graph
@@ -532,6 +716,10 @@ local PATHS = {
     -- f at the continue, at the break and as the iteration ends.
     counted = 3,
     whiling = 3,
+    -- f on g's open's failure edge; then g, tested since the continue
+    -- skipped it, and f as the iteration ends after the test, on the path
+    -- that leaves and on the one that goes round.
+    skipping = 1 + 2 + 2,
     -- f as the block ends.
     leadblock = 1,
     -- The returned file is the caller's: none.
@@ -556,11 +744,36 @@ local PATHS = {
     droppedFresh = 1,
     -- f's new file on return; the first, consume's, never.
     refilled = 1,
+    -- The same, refilled among several targets.
+    several = 1,
+    -- f's new file, the call's, on return.
+    spread = 1,
+    -- f as the iteration ends, at the break and on check's failure edge.
+    iterated = 3,
+    -- h on the failure edge of the second hold; then neither, the call's.
+    bundled = 1,
+    -- The first hold's token on check's failure edge and on the second
+    -- hold's.
+    bundling = 1 + 1,
     -- g on the second open's failure edge and on consume's; then f, given
     -- g's file, on return.
     handed = 1 + 1 + 1,
     -- f on idOf's failure edge and on return.
     lent = 1 + 1,
+    -- f on the failure edge of the call that makes run, before run takes
+    -- it; run, which its own call takes, never.
+    captured = 1,
+    -- f on the failure edge of the call that makes run, and run on return.
+    uncalled = 1 + 1,
+    -- f on return.
+    adopted = 1,
+    -- b on consume's failure edge and on return; f, nil wherever the arm
+    -- did not take it, holds nothing to release.
+    unboxed = 1 + 1,
+    -- b on the early return, consume's and the open's failure edges and return.
+    reboxed = 1 + 1 + 1 + 1,
+    -- f, live where the call succeeded, on each return.
+    answered = 1 + 1,
     -- g on the failure edges of f's open, of each protected step and of the
     -- attempt raising again, and on return; f is the attempt's before
     -- anything can fail.

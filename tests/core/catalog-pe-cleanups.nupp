@@ -6,10 +6,12 @@ module nupp.core.catalogpecleanups
 -- ends or fails, as the statement ends, and as the scope that declares it
 -- ends or a `break` or `continue` leaves it, except a file it returns, moves
 -- or gives a call that takes it, and a file it drops, which closes at the
--- drop. A file refilled closes as its new value. The initializer, lowered
--- as any other, checks the order the files closed in. Case
--- peCleanupsLowered builds the same program through functiongraph alone,
--- and both answer the same result.
+-- drop. A file refilled closes as its new value. A file a closure takes is
+-- the closure's, a file taken out of a box is no longer the box's, and a
+-- protected call's file is owned only where the call succeeded. The
+-- initializer, lowered as any other, checks the order the files closed in.
+-- Case peCleanupsLowered builds the same program through functiongraph
+-- alone, and both answer the same result.
 const files = require("nupp.core.catalogpecleanupsfiles")
 
 -- Written by `ended`.
@@ -138,6 +140,25 @@ local function repeating(id: integer): integer
     repeat
         local f = files.open(id + n)
         n = n + 1
+    until f.id >= id + 1
+
+    return n
+end
+
+-- A `continue` in a `repeat` goes to its test, which reads the file the
+-- iteration opened before it. The file the body opens after it was never
+-- opened on that path, so only the first closes after the test there; on
+-- the other path both close, last first.
+local function skipping(id: integer): integer
+    local n: integer = 0
+    repeat
+        local f = files.open(id + n)
+        n = n + 1
+        if n == 1 then
+            continue
+        end
+        local g = files.open(id + 5)
+        n = n + g.id - id - 5
     until f.id >= id + 1
 
     return n
@@ -325,6 +346,92 @@ local function refilled(id: integer): integer
     return n * 100 + m * 10 + f.id
 end
 
+-- A file refilled in an assignment among several closes as its new value.
+local function several(id: integer): integer
+    local f = files.open(id)
+    local n = files.consume(f)
+    f, n = files.open(id + 1), n + 1
+
+    return n * 10 + f.id
+end
+
+-- A file refilled from a call's results, spread over the targets, closes
+-- as the call's file.
+local function respread(id: integer): integer
+    local f = files.open(id)
+    local n = files.consume(f)
+    f, n = files.paired(id + 1)
+
+    return n * 10 + f.id
+end
+
+-- Files an iterator hands out, one an iteration.
+local function opening(n: integer): (function(any, integer): (integer?, files.File?), any, integer)
+    return function(_: any, i: integer): (integer?, files.File?)
+        if i >= n then
+            return nil, nil
+        end
+
+        return i + 1, files.open(i + 1)
+    end, nil, 0
+end
+
+-- Each file the loop is handed closes as its iteration ends, at a `break`,
+-- and as an error leaves the loop.
+local function iterated(id: integer, stop: integer): integer
+    local total: integer = 0
+    for i, f in opening(id) do
+        if i > stop then
+            break
+        end
+        if f ~= nil then
+            total = total * 10 + files.check(f.id)
+        end
+    end
+
+    return total
+end
+
+-- Tokens a cleanup function releases, which a table built for a taking
+-- call holds: the callee takes them with it, so they are not released.
+local record Token
+    n: integer
+end
+
+-- The tokens released, one digit each, in release order.
+local spent: integer = 0
+
+local function spend(takes token: Token): nil
+    spent = spent * 10 + token.n
+end
+
+local type Held = affine(Token, spend)
+
+local function hold(n: integer): Held
+    return @unsafe own.adopt<Held>(Token(n = n))
+end
+
+local function consumeall(takes hs: {Token}): integer
+    local n: integer = 0
+    for _, h in ipairs(hs) do
+        n = n * 10 + h.n
+    end
+
+    return n
+end
+
+-- A named owner and a fresh one, handed in a table to a taking call.
+local function bundled(id: integer): integer
+    local h = hold(id)
+    return consumeall({h, hold(id + 1)})
+end
+
+-- The first of a table's fresh owners is released where making the second
+-- raises.
+local function bundling(id: integer): integer
+    return consumeall({hold(id), hold(files.check(id))})
+end
+
 -- A file refilled in each iteration closes as the last one's.
 local function cycling(id: integer): integer
     local f = files.open(id)
@@ -340,6 +447,82 @@ end
 local function lent(id: integer): integer
     local f = files.open(id)
     return files.idOf(own.borrow(f))
+end
+
+-- A closure that takes the file it captures closes it as it runs; one that
+-- never runs closes it as the closure is released.
+local function captured(id: integer): integer
+    local f = files.open(id)
+    local run = function(): integer takes (f)
+        return files.consume(f)
+    end
+    local g = files.open(id + 1)
+    local skipped = function(): integer takes (g)
+        return files.consume(g)
+    end
+
+    return run() * 10 + files.closed()
+end
+
+-- A file made an owner again from what it was released into closes as the
+-- function returns.
+local function adopted(id: integer): integer
+    local raw = @unsafe own.release(files.open(id))
+    local f = @unsafe own.adopt<files.File>(raw)
+    return f.id * 10 + files.closed()
+end
+
+-- A box whose file may be taken out of it, which then closes without it.
+local record Box is own.Closeable
+    inner: files.File?
+    id: integer
+
+    function close(takes self): nil
+        local inner = self.inner
+        self.inner = nil
+        if inner ~= nil then
+            files.consume(inner)
+        end
+        local state = @unsafe own.release(self)
+        files.consume(files.open(state.id))
+    end
+end
+
+-- The box's file taken out into a local, which a call then takes, before
+-- the box closes.
+local function unboxed(id: integer): integer
+    local b = Box(inner = files.open(id), id = id + 1)
+    local f = b.inner
+    local n: integer = 0
+    if f ~= nil then
+        n = files.consume(f)
+    end
+
+    return n * 10 + b.id
+end
+
+-- The box's file taken out by a call and the box given another, which it
+-- closes.
+local function reboxed(id: integer): integer
+    local b = Box(inner = files.open(id), id = id + 1)
+    if b.inner == nil then
+        return 0
+    end
+    local n = files.consume(b.inner)
+    b.inner = files.open(id + 2)
+
+    return n * 100 + b.id * 10 + files.closed()
+end
+
+-- A file a protected call answers is owned only where the call succeeded,
+-- and closes as the function returns.
+local function answered(id: integer): integer
+    local ok, f = pcall(files.open, id)
+    if ok then
+        return f.id * 10 + files.closed()
+    end
+
+    return 0
 end
 
 -- An `own.attemptall` step that raises when the file is past 2.
@@ -515,14 +698,58 @@ if lent(5) == 5 and files.closed() == 5 then
     score = score + 536870912
 end
 files.reset()
+if captured(1) == 11 and files.closed() == 12 then
+    score = score + 1073741824
+end
+files.reset()
+if adopted(2) == 20 and files.closed() == 2 then
+    score = score + 2147483648
+end
+files.reset()
+if unboxed(1) == 12 and files.closed() == 12 then
+    score = score + 4294967296
+end
+files.reset()
+if reboxed(1) == 121 and files.closed() == 132 then
+    score = score + 8589934592
+end
+files.reset()
+if answered(4) == 40 and files.closed() == 4 then
+    score = score + 17179869184
+end
+files.reset()
 ok, problem = pcall(attempted, 3)
 if not ok and problem == "too big" and files.closed() == 38 and attempted(1) == 6 and files.closed() == 3816 then
-    score = score + 1073741824
+    score = score + 34359738368
 end
 files.reset()
 ok, problem = pcall(retained, 3)
 if not ok and problem == "faulty" and files.closed() == 43 then
-    score = score + 2147483648
+    score = score + 68719476736
+end
+files.reset()
+if skipping(1) == 2 and files.closed() == 162 then
+    score = score + 137438953472
+end
+files.reset()
+if several(1) == 22 and files.closed() == 12 then
+    score = score + 274877906944
+end
+-- The last bit the result holds: past it, the score times 100 needs a
+-- 48th bit, which the tagged result does not have.
+files.reset()
+local respreads = respread(1) == 42 and files.closed() == 12
+files.reset()
+local looped = iterated(5, 2) == 12 and files.closed() == 123
+files.reset()
+ok, problem = pcall(iterated, 5, 9)
+local spread = not ok and problem == "too big" and files.closed() == 123
+files.reset()
+local bundles = bundled(1) == 12 and spent == 0
+ok, problem = pcall(bundling, 3)
+bundles = bundles and not ok and problem == "too big" and spent == 3
+if respreads and looped and spread and bundles then
+    score = score + 549755813888
 end
 seen = 5
 

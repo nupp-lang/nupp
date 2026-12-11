@@ -2248,13 +2248,32 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
                     if target.discard then
                         -- `_ = value`: the value was evaluated; nothing keeps it.
                     elseif target.key then
-                        local written = stat.exprs[index]
+                        local fromResults = spread ~= nil and index >= #stat.exprs
+                        local written = fromResults and stat.exprs[#stat.exprs] or stat.exprs[index]
+                        local reinit = fromResults and cleanupEnabled and written.automaticOwnerReinit
+                        local refilled = reinit and not reinit.field and reinit.owner.entry
+                        local here = refilled and refilled.definition == target.key
+                        if here then
+                            -- A call spread over the targets was not evaluated as
+                            -- an expression, so no temporary owns the result the
+                            -- moved owner takes: it is live again, holding it. The
+                            -- call names one such owner; another is refused below.
+                            local entry = need(
+                                cleanupOwners[reinit.owner],
+                                "reinitialization lacks a registered checked owner"
+                            )
+                            bindings[entry.live] = flag(stat, true)
+                            bindings[entry.value] = ctx.readHeld(values[index])
+                        end
                         writeBinding(
                             stat,
                             target.key,
                             ctx.readHeld(values[index]),
                             -- An emptied owner may be set back to nil.
-                            written ~= nil and (written.automaticOwnerReinit ~= nil or written.kind == "nilExpr")
+                            fromResults and here
+                            or not fromResults
+                            and written ~= nil
+                            and (written.automaticOwnerReinit ~= nil or written.kind == "nilExpr")
                         )
                     else
                         context()
