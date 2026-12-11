@@ -22,11 +22,10 @@ packs wait on two routes that don't exist yet:
 - **A Wasm emitter.** The Wasm packs need a compiler route that emits
   Wasm modules with and without SIMD.
 
-The owned backend sits in stage 2 of the
-[landing order](../planning/rewrite-nupp.md#landing-order), so this spec is
-in stage 3, and its first task waits on
-[landing-stage-2](../planning/landing-stage-2.md). Neither route has a task
-issue to link, so the spec's parent issue keeps `hold` until both land.
+Neither route has a task in any spec yet, so this spec is in stage 3 of the
+[landing order](../planning/rewrite-nupp.md#landing-order), and its first
+task waits on [landing-stage-2](../planning/landing-stage-2.md). With no task
+issue to link, the spec's parent issue keeps `hold` until both routes land.
 
 ### The packs
 
