@@ -12,8 +12,9 @@ of the owner's module, and answers nil where the core form or the evaluator
 refuses, so `programgraph.ownerGraph` lowers that owner through
 `functiongraph` as before. A function that acquires cleanups is built with
 the tagged profile's cleanup variant, by the evaluator or, where it refuses,
-by `functiongraph`. Either way the profile remembers the path the owner took, which the build
-reads back per owner (`taken`) and summarizes per program (`summary`).
+by `functiongraph`. Either way the profile remembers the path the owner
+took, which the build reads back per owner (`taken`) and summarizes per
+program (`summary`).
 ]]
 module nupp.compiler.pe.route
 
