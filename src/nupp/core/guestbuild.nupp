@@ -310,6 +310,18 @@ local CASES: {[string]: {
         modules = {"catalog-pe-syntax-checks"},
         compiler = "tests/core/guests/lowered.lua"
     },
+    peOrExits = {
+        fixture = "catalog-pe-or-exits",
+        version = 8,
+        modules = {"catalog-pe-cleanups-files"},
+        compiler = "tests/core/guests/evaluated.lua"
+    },
+    peOrExitsLowered = {
+        fixture = "catalog-pe-or-exits",
+        version = 8,
+        modules = {"catalog-pe-cleanups-files"},
+        compiler = "tests/core/guests/lowered.lua"
+    },
     peCleanups = {
         fixture = "catalog-pe-cleanups",
         version = 8,

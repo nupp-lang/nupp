@@ -130,8 +130,6 @@ local function unsupported(node: any, conditional: boolean): string?
         return "closure that owns, bound by a " .. tostring(kind)
     elseif node.ownershipIntrinsic ~= nil and not INTRINSICS[node.ownershipIntrinsic] then
         return "ownership intrinsic " .. tostring(node.ownershipIntrinsic)
-    elseif kind == "orExitExpr" then
-        return "or-exit"
     elseif kind == "assignStmt" or kind == "compoundAssign" then
         -- An owner is assigned what reinitializes it, or nil once moved.
         local targets = node.targets or {node.target}

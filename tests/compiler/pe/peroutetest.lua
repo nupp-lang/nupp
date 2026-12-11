@@ -64,7 +64,7 @@ local function bump(): integer
     return counter
 end
 
--- An unsigned numeric loop and a goto to its label, constructs the core
+-- An unsigned numeric loop and a goto to a label ending no loop, constructs the core
 -- form lacks, each reported.
 local function widen(value: any): integer
     local n: integer = 0
@@ -157,7 +157,7 @@ function M.theRestFallBackWithTheirReason()
     test.eq(type(reasons), "table")
     local all = table.concat(reasons, "; ")
     assert(#reasons >= 2, all)
-    assert(all:find("statement gotoStmt", 1, true), all)
+    assert(all:find("goto other than to the end of its loop", 1, true), all)
     assert(all:find("unsigned numeric for", 1, true), all)
 end
 

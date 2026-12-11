@@ -130,9 +130,9 @@ local function tally(words: {string}): integer
                 if #word > 3 then
                     seen = seen + 1
                     yield nil
-                else
-                    yield nil
                 end
+                seen = seen + 10
+                yield nil
             end
         end
     end
@@ -219,7 +219,7 @@ assert(leadingZeros(0x00F0000000000000ULL) == 8)
 assert(named(1, false) == "one" and named(3, false) == "few" and named(4, true) == "FOUR")
 assert(named(4, false) == "four" and named(5, false) == "five" and named(9, false) == "many")
 assert(sign("minus") == -1 and sign("plus") == 1 and sign("zero") == nil)
-assert(tally({"skip", "double", "ab", "abcd"}) == 3)
+assert(tally({"skip", "double", "ab", "abcd"}) == 13)
 assert(described("x") == "text x" and described(4) == "number 5" and described(true) == "other")
 assert(lookup({a = 2}, "a") == 20 and lookup({fallback = 7}, "b") == 7 and lookup({}, "c") == -1)
 assert(discard({1, 2, 3}) == 6)

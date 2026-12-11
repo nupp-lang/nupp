@@ -711,6 +711,50 @@ local function yieldsLast(stats: {any}, last: boolean): boolean
     return true
 end
 
+-- Whether every path through `stats` leaves it: by a yield, return, break
+-- or continue.
+local function leaves(stats: {any}): boolean
+    local last = stats[#stats]
+    if last == nil then
+        return false
+    elseif last.yields or last.kind == "return" or last.kind == "break" or last.kind == "continue" then
+        return true
+    end
+
+    return last.kind == "if" and leaves(last.yes) and leaves(last.no)
+end
+
+-- `stats`, a `do` arm's statements, with what follows an `if` one arm of
+-- which always leaves moved into its other arm, so every `yield` ends the
+-- arm: `if c then yield a end; B; yield b` runs as
+-- `if c then yield a else B; yield b end`. A block scope that closes in
+-- what would move is left as it is.
+local function settleYields(stats: {any}): {any}
+    for i, s in ipairs(stats) do
+        if s.kind == "if" then
+            s.yes, s.no = settleYields(s.yes), settleYields(s.no)
+            local stays = leaves(s.yes) and "no" or leaves(s.no) and "yes" or nil
+            local balance: integer = 0
+            for j = i + 1, #stats do
+                balance = balance + ((stats[j].opens or 0) as integer) - ((stats[j].closes or 0) as integer)
+            end
+            if stays ~= nil and i < #stats and balance == 0 and not s.closes then
+                local rest: {any} = {}
+                for j = i + 1, #stats do
+                    rest[#rest + 1] = stats[j]
+                    stats[j] = nil
+                end
+                for _, r in ipairs(settleYields(rest)) do
+                    push(s[stays], r)
+                end
+                break
+            end
+        end
+    end
+
+    return stats
+end
+
 -- `switch` node `node` as statements, its value given to `deliver(out, e)`:
 -- the selector bound once, then each arm as an `if` on its match and its
 -- guard, its statements and its value, and the `else` arm, or nil, last.
@@ -735,7 +779,7 @@ local function switchStatements(st: any, out: {any}, node: any, deliver: any): n
         end
         local outer = st.deliver
         st.deliver = deliver
-        body = block(st, statements)
+        body = settleYields(block(st, statements))
         st.deliver = outer
         if not yieldsLast(body, true) then
             refuse(a, "yield before the end of a switch arm")
@@ -788,6 +832,44 @@ local function onlySwitch(exprs: {any}?): any
     return e ~= nil and e.kind == "switchExpr" and e or nil
 end
 
+-- The value of `node`, the first expression a statement evaluates, with an
+-- or-exit's test and exit made statements before it: `e or return` binds
+-- the operand's results, leaves with them where the first is falsy, and is
+-- the first; a protected call's (`pcall(f) or return`) tests its status,
+-- leaves with nil and the error, and is its second result. `break` and
+-- `continue` leave the loop instead.
+local function exitValue(st: any, out: {any}, node: any): any
+    if node.kind ~= "orExitExpr" then
+        return expression(st, node)
+    end
+    local protected = node.orExitProtected == true
+    local width: integer = protected and 2 or node.exitKind == "return" and node.orExitWidth or 1
+    local operand = expression(st, node.operand)
+    local temps: {integer} = {}
+    for i = 1, width do
+        temps[i] = temp(st, i == 1 and operand.type or nil)
+    end
+    push(out, position(node, {kind = "bind", vars = temps, values = {operand}, node = node}))
+    local exit: any = nil
+    if node.exitKind == "return" then
+        -- What the return gives, prepared for the profile's staged return
+        -- in a function that holds owners.
+        local values: {any} = {}
+        local staged: {any} = {}
+        for i = 1, width do
+            values[i] = protected and i == 1 and const(nil) or var(temps[i])
+            staged[i] = {kind = "paren", expr = {kind = "nilExpr"}}
+        end
+        local checked = {kind = "returnStmt", exprs = staged, node.exitToken}
+        exit = position(node.exitToken, {kind = "return", values = values, node = checked, staged = staged})
+    else
+        exit = position(node.exitToken, {kind = node.exitKind})
+    end
+    push(out, position(node, {kind = "if", test = var(temps[1]), yes = {}, no = {exit}}))
+
+    return var(temps[protected and 2 or 1], node.inferredType)
+end
+
 -- `switch` node `node` as statements whose value variable `r` holds after.
 local function switchInto(st: any, out: {any}, node: any): integer
     local r = temp(st, node.inferredType)
@@ -813,7 +895,9 @@ local function locals(st: any, out: {any}, stat: any): nil
     end
     local values: {any} = {}
     for i, node in ipairs(stat.exprs or {}) do
-        values[i] = expression(st, node)
+        -- The first value is evaluated first, so an or-exit's test and exit
+        -- may run before the statement.
+        values[i] = i == 1 and exitValue(st, out, node) or expression(st, node)
     end
     local vars: {integer} = {}
     for i, token in ipairs(stat.names) do
@@ -1018,6 +1102,15 @@ local function statement(st: any, out: {any}, stat: any): nil
         local target = place(st, out, stat.targets[1], true)
         local chosen = onlySwitch(stat.exprs)
         write(out, target, var(switchInto(st, out, chosen), chosen.inferredType))
+    elseif kind == "assignStmt"
+        and not stat.isConst
+        and #stat.targets == 1
+        and #stat.exprs == 1
+        and stat.exprs[1].kind == "orExitExpr"
+    then
+        -- `x = e or return`: the target's place, the or-exit, the write.
+        local target = place(st, out, stat.targets[1], true)
+        write(out, target, exitValue(st, out, stat.exprs[1]))
     elseif kind == "assignStmt" then
         if stat.isConst then
             refuse(stat, "const field declaration")
@@ -1037,6 +1130,9 @@ local function statement(st: any, out: {any}, stat: any): nil
         out[#out].yields = true
     elseif kind == "compoundAssign" then
         compound(st, out, stat)
+    elseif kind == "callStmt" and stat.expr.kind == "orExitExpr" then
+        -- `f() or return` run for its exit alone.
+        exitValue(st, out, stat.expr)
     elseif kind == "callStmt" then
         push(out, position(stat, {kind = "eval", value = expression(st, stat.expr)}))
     elseif kind == "returnStmt" then

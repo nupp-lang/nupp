@@ -49,6 +49,11 @@ const CONTINUE = 2
 -- Library tables whose members fold: `math.maxinteger` is a known integer.
 const LIBRARIES: {[string]: boolean} = {math = true}
 
+-- The core expressions whose value a guest graph knows only as it runs.
+const OPAQUE: {
+    [string]: boolean
+} = {member = true, module = true, table = true, new = true, closure = true, test = true, vararg = true}
+
 local ARITHMETIC: {[string]: string} = {["+"] = "IAdd", ["-"] = "ISub", ["*"] = "NativeIMul"}
 local FLOAT_ARITHMETIC: {[string]: string} = {["+"] = "FAdd", ["-"] = "FSub", ["*"] = "FMul", ["/"] = "FDiv"}
 local BITWISE: {[string]: string} = {["&"] = "IAnd", ["|"] = "IOr", ["~"] = "IXor", ["<<"] = "IShl", [">>"] = "IShrU"}
@@ -1615,6 +1620,12 @@ local function guestIndex(ev: any, e: any): any
         -- `functiongraph` reads it.
         return guestTyped(ev, guest.lower(ev, "fieldRead", checked, nil, nil), e.type)
     end
+    local requires = ev.p.requireByNode or {}
+    if checked ~= nil and checked.kind == "dotIndex" and (requires[checked] or requires[checked.obj]) then
+        -- A path the catalog requires a module for (`math.huge`) is read
+        -- as the profile reads it, its require at its checked site.
+        return guestTyped(ev, guest.lower(ev, "fieldRead", checked, nil, nil), e.type)
+    end
     local object = eval(ev, e.object)
     if isKnown(object) and type(object.value) == "table" then
         local key = eval(ev, e.key)
@@ -1764,6 +1775,14 @@ local function guestCall(ev: any, e: any, statement: boolean): any
         end
         return pack(guestTyped(ev, owned(ev, node, guest.lower(ev, "call", node, nil, nil)), e.type))
     end
+    -- A callee that is a path (`m.f`, `math.i32.wrap`) is read before the
+    -- arguments, as Lua reads it, so the requires it makes come in the
+    -- order of their checked sites, as `functiongraph` places them.
+    local library = node.runtimeLoader ~= nil or graph.coreLibraryCall(node) ~= nil or node.ownershipIntrinsic ~= nil
+    local early: any = nil
+    if not library and (e.callee.kind == "index" or e.callee.kind == "member") then
+        early = lift(ev, e, eval(ev, e.callee))
+    end
     -- Otherwise each argument is one value: a last call giving several
     -- gives its first, as the arguments fill the callee's parameters.
     local args = singles(ev, e.args)
@@ -1799,7 +1818,9 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     -- So is a loader's, whose call is the require.
     -- So is an ownership intrinsic's (`own.release`), which the profile
     -- lowers from the checked call with the arguments prepared here.
-    local loads = node.runtimeLoader ~= nil or graph.coreLibraryCall(node) ~= nil or node.ownershipIntrinsic ~= nil
+    -- So is a module a constant requires (`assert2(...)`), which the profile
+    -- reads by its name.
+    local loads = library or e.callee.kind == "module"
     -- So is a binding the module holds that the core form does not declare,
     -- such as a foreign function or a constructor, whose call the profile
     -- makes as `functiongraph` does.
@@ -1823,7 +1844,7 @@ local function guestCall(ev: any, e: any, statement: boolean): any
         loads = true
     end
     if not loads and (e.callee.kind ~= "global" or LIBRARIES[e.callee.name]) then
-        prepared[node.obj] = lift(ev, e, eval(ev, e.callee))
+        prepared[node.obj] = early or lift(ev, e, eval(ev, e.callee))
     end
     if fn then
         local frame: any = {fn = fn.index, vars = {}}
@@ -2041,10 +2062,16 @@ local function loopFacts(ev: any, s: any): any
     local writes: {[integer]: boolean} = {}
     local callees: {[any]: boolean} = {}
     local unknownCallee = false
+    -- Whether the loop reads what a guest graph knows only as it runs: a
+    -- module member or global, a table it makes, a type test or `...`.
+    local opaque = false
     local expression: any
     local statements: any
     expression = function(e: any): nil
         local kind = e.kind
+        if OPAQUE[kind] or kind == "global" and not LIBRARIES[e.name] then
+            opaque = true
+        end
         if kind == "var" then
             reads[e.var] = true
         elseif kind == "unop" or kind == "cast" or kind == "test" then
@@ -2081,6 +2108,10 @@ local function loopFacts(ev: any, s: any): any
                 local fn = e.callee.kind == "var" and ev.facts.functionOf[e.callee.var]
                 if fn then
                     callees[fn] = true
+                    -- A call a guest graph makes rather than runs now.
+                    if ev.tagged and not unobservable(fn) then
+                        opaque = true
+                    end
                 else
                     unknownCallee = true
                 end
@@ -2137,10 +2168,13 @@ local function loopFacts(ev: any, s: any): any
     for n in pairs(reads) do
         if not binds[n] and ev.m.vars[n].owner ~= nil then
             outside[#outside + 1] = n
+        elseif ev.m.vars[n].owner == nil and not ev.facts.functionOf[n] then
+            -- Module state, which a function reads as it runs.
+            opaque = true
         end
     end
     table.sort(outside)
-    cached = {outside = outside, writes = writes, callees = callees, unknownCallee = unknownCallee}
+    cached = {outside = outside, writes = writes, callees = callees, unknownCallee = unknownCallee, opaque = opaque}
     ev.loopFacts[s] = cached
 
     return cached
@@ -2229,7 +2263,13 @@ end
 -- Whether every variable a loop reads from outside it is known, so the loop
 -- computes entirely at evaluation time.
 local function static(ev: any, s: any): boolean
-    for _, n in ipairs(loopFacts(ev, s).outside) do
+    local facts = loopFacts(ev, s)
+    -- In a guest graph a call of what the module does not declare, and
+    -- whatever else it knows only as it runs, gives tests no input decides.
+    if ev.tagged and (facts.unknownCallee or facts.opaque) then
+        return false
+    end
+    for _, n in ipairs(facts.outside) do
         -- A capture is a cell or value the function's entry read: unknown.
         if ev.tagged and captured(ev, n) then
             return false
@@ -2648,7 +2688,15 @@ local function returnFrom(ev: any, s: any): nil
     end
     if ev.cleanups ~= nil then
         -- The values are staged and the owners released before the return.
+        -- An or-exit's return stages the values the core form computed.
+        local staged = s.staged or {}
+        for i, node in ipairs(staged) do
+            ev.prepared[node] = lift(ev, s, eval(ev, s.values[i]))
+        end
         cleanups.ret(ev, s.node, false)
+        for _, node in ipairs(staged) do
+            ev.prepared[node] = nil
+        end
         return
     end
     if ev.tagged and s.node ~= nil then

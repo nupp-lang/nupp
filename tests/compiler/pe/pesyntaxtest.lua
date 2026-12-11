@@ -20,6 +20,7 @@ local interpret = require("nupp.compiler.pe.interpret")
 local evaluate = require("nupp.compiler.pe.evaluate")
 local numeric = require("nupp.compiler.pe.numeric")
 local tagged = require("nupp.compiler.vm.taggedprofile")
+local corepiece = require("nupp.compiler.vm.corepiece")
 local M = {}
 
 local NAME = "nupp.core.catalogpesyntax"
@@ -109,6 +110,24 @@ function M.everyFunctionOwnerIsBuiltByTheEvaluator()
     assert(functions >= 8, "the fixture's functions: " .. functions)
 end
 
+-- As the real build makes the module's piece, every function's graph is
+-- the evaluator's and passes the gates functiongraph's does.
+function M.everyFunctionPassesTheBuildsGates()
+    local piece
+    for _, made in ipairs(corepiece.compile(recordfactory.describe(checked(), NAME), tagged.forVersion(corepiece.VERSION))) do
+        if made.module.name == NAME then
+            piece = made
+        end
+    end
+    assert(piece, "the module's piece")
+    for at, owner in ipairs(piece.owners) do
+        local route = piece.routes[at]
+        if route ~= false then
+            test.eq(route, true, tostring(owner.key) .. ": " .. (type(route) == "table" and table.concat(route, "; ") or tostring(route)))
+        end
+    end
+end
+
 function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
     for _, g in ipairs(built.graphs) do
         graph.verify(g)
@@ -173,7 +192,7 @@ function M.interpretationAnswersTheFixture()
     test.eq(run("named", 9, false), "many")
     test.eq(run("sign", "minus"), -1)
     test.eq(run("sign", "zero"), nil)
-    test.eq(run("tally", {"skip", "double", "ab", "abcd"}), 3)
+    test.eq(run("tally", {"skip", "double", "ab", "abcd"}), 13)
     test.eq(run("lookup", {a = 2}, "a"), 20)
     test.eq(run("lookup", {fallback = 7}, "b"), 7)
     test.eq(run("lookup", {}, "c"), -1)
