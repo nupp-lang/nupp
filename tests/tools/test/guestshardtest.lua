@@ -1,4 +1,5 @@
 local planner = dofile("tests/core/guests/shardplan.lua")
+local deal = dofile("tests/deal.lua")
 
 local function names(count)
     local result = {}
@@ -97,5 +98,39 @@ return {
         assert(signature(a) == signature(b))
         assert(cost[selected[1]] == 100 and audited.absent == true)
         coverage(selected, a)
+    end,
+    theDealPutsTheLongestFirstIntoTheEmptiestBin = function()
+        local where, loads = deal.deal(
+            {{name = "b", cost = 5}, {name = "a", cost = 5}, {name = "c", cost = 9}, {name = "d", cost = 1},},
+            2
+        )
+        -- c fills bin 1; the tied a and b go in name order, both to bin 2 while
+        -- it is lighter; then d to bin 1, the lighter.
+        assert(where.c == 1 and where.a == 2 and where.b == 2 and where.d == 1)
+        assert(loads[1] == 10 and loads[2] == 10)
+        local started = deal.deal({{name = "x", cost = 1}}, 2, {5})
+        assert(started.x == 2, "a starting load counts")
+    end,
+    ciLegsDealUnmeasuredNamesAtTheMedian = function()
+        local lines = {
+            "time slow 9000",
+            "time mid 3000",
+            "time quick 1000",
+            "time gone 50000",
+            "time zero 0",
+            "name quick",
+            "name slow",
+            "name mid",
+            "name zero\r",
+            "name new",
+        }
+        -- new and zero cost the median of slow, mid and quick: 3000.
+        local first, summary = deal.shard(lines, 1, 2, "suite")
+        local second = deal.shard(lines, 2, 2, "suite")
+        assert(table.concat(first, ",") == "quick,slow", table.concat(first, ","))
+        assert(table.concat(second, ",") == "mid,zero,new", table.concat(second, ","))
+        assert(summary == "shard 1 of 2: about 10 of 19 suite-seconds (3/5 suites measured)", summary)
+        local none = deal.shard({"name a", "name b"}, 1, 1, "case")
+        assert(table.concat(none, ",") == "a,b")
     end,
 }
