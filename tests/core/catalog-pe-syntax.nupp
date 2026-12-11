@@ -203,6 +203,27 @@ local function odds(limit: integer): integer
     return total
 end
 
+-- A known local read past an inner loop inside an outer one.
+local function runs(text: string): (integer?, string?)
+    local failed = "empty run"
+    local at: integer = 1
+    local total: integer = 0
+    while at <= #text do
+        local count: integer = 0
+        while count < 4 and at <= #text and text:byte(at) ~= 32 do
+            at = at + 1
+            count = count + 1
+        end
+        if count == 0 then
+            return nil, failed
+        end
+        total = total + count
+        at = at + 1
+    end
+
+    return total, nil
+end
+
 -- An arithmetic shift keeps the sign.
 local function halved(x: integer, by: integer): integer
     return x ~>> by
@@ -225,6 +246,9 @@ assert(lookup({a = 2}, "a") == 20 and lookup({fallback = 7}, "b") == 7 and looku
 assert(discard({1, 2, 3}) == 6)
 assert(reassigned(4) == 12)
 assert(odds(7) == 16)
+local counted, none = runs("ab cd")
+local empty, why = runs("a  b")
+assert(counted == 4 and none == nil and empty == nil and why == "empty run")
 assert(crcStep(1) == 1996959894)
 assert(crcStep(0x55) == 453092731)
 assert(squares(3) == 90)

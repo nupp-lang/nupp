@@ -1429,6 +1429,10 @@ local function operand(ev: any, node: any): integer
     end
     if e == nil then
         return refuse(ev, nil, "operand " .. tostring(inner.kind) .. " outside the core form")
+    elseif ev.tagged and e.kind == "global" then
+        -- A library the profile reads (`math` of `math.huge`), as it reads
+        -- a constant: no guest value holds the library's table.
+        return guest.lower(ev, "constant", inner, nil, nil)
     end
 
     return lift(ev, e, eval(ev, e))

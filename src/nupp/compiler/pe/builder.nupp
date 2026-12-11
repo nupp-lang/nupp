@@ -427,7 +427,9 @@ export function read(s: any, var: integer): any
     else
         where = open(s)
     end
-    local value = readIn(s, where, var)
+    -- A parameter already removed for another stands for that one, which
+    -- the use marks instead.
+    local value = resolve(s, readIn(s, where, var))
     local phi = not known(value) and s.phiOf[value] or nil
     if phi then
         phi.escaped = true
