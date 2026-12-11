@@ -74,7 +74,7 @@ jobs:
           && ',{"runner":"macos-15","target":"aarch64-apple-darwin"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin"}'
           || '')) }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/c-assembler
@@ -197,7 +197,7 @@ jobs:
   windows-arm64:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: windows-11-arm
-    timeout-minutes: 60
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
       - name: Provision MSYS2's clangarm64 toolchain

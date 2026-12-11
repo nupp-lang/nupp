@@ -90,8 +90,8 @@ and feedback times.
     - `docs/evidence/ci-five-times/README.md` gives the mean and median `compiler.yml` wall time, run creation to last update, for `core-dev` pushes, `merge_group` runs and ready-PR runs, measured the same way on the runs before the changes and on at least 10 runs per event after them.
     - The same file gives the runner-minutes and wall time of a suite-only change's run against those of a full run.
 - [ ] `ci-independent-followups` Advance independent CI reliability work (**PARALLEL**)
-  - [ ] `ci-platform-cost-and-deadlines` Measure platform costs and tune healthy deadlines
-    - [ ] `ci-independent-measurements` Measure platform baselines, cache, latency and resource costs (**PARALLEL**)
+  - [x] `ci-platform-cost-and-deadlines` Measure platform costs and tune healthy deadlines
+    - [x] `ci-independent-measurements` Measure platform baselines, cache, latency and resource costs (**PARALLEL**)
       - [x] `ci-native-baselines` Measure native CI baselines by platform
         - Record the required workflow and the expensive supplemental jobs on representative revisions with source, cache state, queue time and suite timing.
       - [x] `ci-cache-costs` Measure cache transfer and reuse costs
@@ -104,21 +104,21 @@ and feedback times.
         - Compare the required workflow with the 175-runner-minute target, excluding independently scheduled measurements.
       - [x] `ci-queue-delay` Keep normal queue delay below five minutes at p95
         - Report superseded runs separately and preserve results for revisions that still require validation.
-    - [ ] `ci-measured-limits` Set workflow deadlines and regression thresholds (**PARALLEL**)
-      - [ ] `ci-job-deadlines` Set and verify job deadlines from healthy runs
+    - [x] `ci-measured-limits` Set workflow deadlines and regression thresholds (**PARALLEL**)
+      - [x] `ci-job-deadlines` Set and verify job deadlines from healthy runs
         - Each job in `.github/workflows/*.yml` has a `timeout-minutes` set from its recorded healthy p99 plus a stated margin, and `docs/evidence/ci-job-deadlines/README.md` names the runs used and the margin for each job.
-      - [ ] `ci-regression-thresholds` Set regression thresholds from representative measurements
+      - [x] `ci-regression-thresholds` Set regression thresholds from representative measurements
         - Retain timing and resource receipts with worker counts, workload, scope and cache state.
-  - [ ] `ci-flake-and-trunk-reliability` Observe trunk reliability and fix the flakes it finds
+  - [x] `ci-flake-and-trunk-reliability` Observe trunk reliability and fix the flakes it finds
     - [x] `ci-trunk-reliability` Measure reliability across consecutive trunk revisions
       - Record 30 consecutive revisions and classify genuine assertion failures, interruptions, and nondeterministic failures.
-    - [ ] `ci-flake-repairs` Repair the nondeterministic failures `ci-trunk-reliability` classified
+    - [x] `ci-flake-repairs` Repair the nondeterministic failures `ci-trunk-reliability` classified
       - Each nondeterministic failure that `ci-trunk-reliability` classified has a fix with a deterministic regression test for its cause, or a linked issue that says why it cannot be fixed yet.
-  - [ ] `ci-routing-and-coverage` Maintain change routing and required coverage
-    - [ ] `ci-routing-checks` Check documentation and classifier routing
-      - [ ] `ci-docs-routing` Keep docs-only routing focused
+  - [x] `ci-routing-and-coverage` Maintain change routing and required coverage
+    - [x] `ci-routing-checks` Check documentation and classifier routing
+      - [x] `ci-docs-routing` Keep docs-only routing focused
         - Verify docs-only changes avoid unrelated compiler, native, GPU and delivery provisioning.
-      - [ ] `ci-classifier-coverage` Maintain affected-surface classifier coverage
+      - [x] `ci-classifier-coverage` Maintain affected-surface classifier coverage
         - Exercise compiler, runtime, browser, GPU, packaging, toolchain, test-harness and workflow changes through the current classifier.
-    - [ ] `ci-platform-obligations` Verify retained platform and fixpoint obligations
+    - [x] `ci-platform-obligations` Verify retained platform and fixpoint obligations
       - `.github/ci-coverage.json` maps each classifier boundary (compiler sources, runtime, native C, toolchain and release packaging) to the platform and byte-identical fixpoint jobs it requires, and `.github/scripts/validate-ci-coverage.lua` fails when a boundary has no such job.
