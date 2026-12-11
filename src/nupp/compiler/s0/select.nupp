@@ -583,8 +583,22 @@ local function prepare(
                             local index, scale = mul[4], mul[5]
                             local definition = colDefinitions[scale]
                             if definition > 0 and colOp[definition] == ICONST and colImm[definition] == 8 then
-                                recipe = op == STORE and {IMUL, 0, 0, colArgs[first], mul[6], index}
-                                    or {IMUL, 0, 0, mul[6], index}
+                                -- A small literal index is an offset: no
+                                -- template hole is one (codetemplate).
+                                local literal = colDefinitions[index]
+                                local known = literal > 0
+                                    and colOp[literal] == ICONST
+                                    and colImm[literal] >= 0
+                                    and colImm[literal] < 4096
+                                if known then
+                                    local offset = colImm[literal] * 8
+                                    recipe = op == STORE and {IADD, offset, 0, colArgs[first], mul[6]}
+                                        or {IADD, offset, 0, mul[6]}
+                                    omitted[literal] = uses[index] == 1 or omitted[literal] == true
+                                else
+                                    recipe = op == STORE and {IMUL, 0, 0, colArgs[first], mul[6], index}
+                                        or {IMUL, 0, 0, mul[6], index}
+                                end
                                 omitted[definition] = uses[scale] == 1 or omitted[definition] == true
                             end
                         elseif amount ~= nil then
