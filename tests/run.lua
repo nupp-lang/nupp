@@ -3232,7 +3232,6 @@ local SHELLING = {
     projectfixpointtest = true,
     projectaottest = true,
     projectclinktest = true,
-    projectcargotest = true,
     projectgeneratortest = true,
     projectfilesystemtest = true,
     projectrocktest = true,

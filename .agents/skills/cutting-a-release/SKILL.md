@@ -1,6 +1,6 @@
 ---
 name: cutting-a-release
-description: How to cut, publish and recover a Nupp release, and how to move native bootstrap pins in `scripts/bootstrap-seeds.json` afterwards. Use this whenever the work involves tagging, publishing, version numbers, `nupp --version`, the release workflow, a failed or stuck release run, GitHub release assets, `scripts/bootstrap-seeds.json`, or letting the compiler's own sources use a language feature they currently cannot. Reach for it even when the request sounds small, like "tag v0.1.0", "why did the release fail", "bump the bootstrap pin", or "publish a build" -- the ordering constraints here are not guessable and each wrong attempt burns a version number permanently.
+description: How to cut, publish and recover a Nupp release, and how to move the core seed pins in `scripts/toolchain.pins` afterwards. Use this whenever the work involves tagging, publishing, version numbers, `nupp --version`, the release workflow, a failed or stuck release run, GitHub release assets, `STAGE0_CORE_*` pins, or letting the compiler's own sources use a language feature they currently cannot. Reach for it even when the request sounds small, like "tag v0.1.0", "why did the release fail", "bump the bootstrap pin", or "publish a build" -- the ordering constraints here are not guessable and each wrong attempt burns a version number permanently.
 ---
 
 # Cutting a Nupp release
@@ -72,33 +72,11 @@ convention exists to prevent.
 **Consider moving the stage-zero pin.** This is a separate decision, described
 below.
 
-## Moving the stage-zero pin
+## Moving the core seed pins
 
-Use `scripts/advance-stage0 TOPIC` from a clean committed native checkout. It
-emits a three-stage fixpoint image, chooses the next immutable experimental tag,
-publishes with `--prerelease --latest=false`, runs the native seed refresh, checks
-all three host receipts and archive members, then runs fixpoint from the
-published pair before committing only `scripts/bootstrap-seeds.json`. It never
-pushes the source or pin commit. The source must already be on an experimental
-remote branch before publication. Use `--version X.Y.Z` when changing the tag's
-version base; otherwise it comes from the current native pin URLs.
-
-`--prepare-only` stops before publication. `--publish-only` publishes and verifies
-the image, prints the exact owner dispatch command, and stops before dispatch.
-Use it when this session cannot dispatch the workflow; do not retry a denied
-action through the helper. After the owner runs the printed command, continue
-with `scripts/advance-stage0 --resume RECEIPT --run RUN_ID`. Resuming checks the
-same source, saved pins, image bytes, release target and successful workflow
-before any pin change. Keep the receipt and logs under `build/stage0/TAG/`.
-Archive them with the pin-move evidence before removing the worktree.
-
-Never use a Lua bundle or the legacy sentinel pins to update this native route.
-Publish an accepting predecessor before compiler sources adopt the feature it
-accepts; a helper cannot make an older seed understand those sources.
-
-A checkout bootstraps from the published runtime and compiler image paired in
-`scripts/bootstrap-seeds.json`. Each entry under `hosts` names one archive URL
-and its `sha256`, plus `runtimeSha256` and `imageSha256` for its members:
+A checkout bootstraps from a core seed: a compiler bundle and the C runtime it
+runs on, one archive per host. `scripts/toolchain.pins` names each archive's
+URL and SHA-256 in its `STAGE0_CORE_URL_*` and `STAGE0_CORE_SHA256_*` entries:
 
 ```sh
 ./scripts/toolchain stage0-seed
@@ -106,24 +84,24 @@ and its `sha256`, plus `runtimeSha256` and `imageSha256` for its members:
 ```
 
 Compiler sources, the standard library and `nupp.lua` may use only language
-features and manifest keys that the pinned image understands. Keep the pinned
-runtime compatible with that image's format and provider symbols.
+features and manifest keys that the pinned seed understands. Publish an
+accepting seed before compiler sources adopt the feature it accepts.
 
-Publish the accepting compiler image before adopting new features in compiler
-sources. Repackage it with each host's existing pinned runtime through
-`.github/workflows/refresh-native-bootstrap-seed.yml`, then verify the published
-archives and their members. Update every affected host entry's URL and three
-digests in `scripts/bootstrap-seeds.json`; retain each `runtimeSha256` when the
-runtime is unchanged. Publishing a standalone `.image.gz` does not move this pin.
+To move the pins:
+
+1. Push a branch that builds the seed: the release workflow's per-host jobs
+   run the three-stage fixpoint, package `nupp-core-seed-HOST-REVISION.tar.gz`
+   and upload it as a run artifact once a cold bootstrap from the archive
+   reproduces stage three.
+2. Download each host's archive from the run, write its `.sha256` file, and
+   publish them as a pre-release named `vX.Y.Z-core-seed.N` with
+   `gh release create --prerelease`.
+3. Change each host's URL and SHA-256 in `scripts/toolchain.pins` in one
+   commit, and run `./bin/nupp fixpoint` from the published archives before
+   queuing it.
 
 The `STAGE0_IMAGE_*` entries in `scripts/toolchain.pins` are legacy sentinels;
-they do not select the active cold-bootstrap pair. Do not replace the package
-manifest with those entries or rebuild a runtime just to change the image.
-
-Run the source-only `./bin/nupp fixpoint` from the actual published pair before
-committing the pin. It lowers three compiler stages and compares their outputs.
-Use `--emit-stage0` only when producing an image for publication. Running the
-source-only acceptance check does not produce or publish a release asset.
+they do not select the cold-bootstrap seed.
 
 ## Experimental pre-releases
 

@@ -94,21 +94,6 @@ function M.theFacadeSharesTheApplicationColorPolicy()
     end)
 end
 
-function M.embeddedHostsGetAnEmptyArgumentTable()
-    local previousArgs, previousModule = rawget(_G, "arg"), package.loaded["io.cli"]
-    rawset(_G, "arg", nil)
-    package.loaded["io.cli"] = nil
-    local ok, problem = pcall(function()
-        local cli = require("io.cli")
-        test.eq(type(cli.args), "table")
-        test.eq(next(cli.args), nil)
-        test.eq(rawget(_G, "arg"), nil, "loading CLI helpers must not create a global")
-    end)
-    rawset(_G, "arg", previousArgs)
-    package.loaded["io.cli"] = previousModule
-    assert(ok, problem)
-end
-
 function M.bareArgIsNotACheckedGlobal()
     local parser = require("nupp.compiler.syntax.parser")
     local checker = require("helpers.fragment")
@@ -124,59 +109,6 @@ function M.bareArgIsNotACheckedGlobal()
             or diagnostic.code == "NUPP2105" and diagnostic.msg:find('unknown variable "arg"', 1, true) ~= nil
     end
     test(refused, "bare arg must not expose the CLI library or raw argv")
-end
-
-function M.theTypedFacadeKeepsProvidersAliasesAndShadowing()
-    local parser = require("nupp.compiler.syntax.parser")
-    local checker = require("helpers.fragment")
-    local program = require("program")
-    local loadImage = assert(rawget(_G, "__nupp_load_image"))
-    local environment = require("nupp.compiler.project.env").new(".")
-    local runtime = require("nupp.compiler.runtime")
-
-    local function compile(path, env, name, source)
-        if source == nil then
-            local file = assert(io.open(path, "rb"))
-            source = file:read("*a")
-            file:close()
-        end
-        local parsed = parser.parse(source, path)
-        if #parsed.errors > 0 then
-            return nil, parsed.errors[1].msg
-        end
-        local diags = checker.check(parsed, path, env)
-        if #diags > 0 then
-            return nil, diags[1].msg
-        end
-        local ok, image = pcall(program.image, parsed, name, path)
-        if not ok then
-            return nil, tostring(image)
-        end
-
-        return image
-    end
-
-    local removeLoader = runtime.install(environment, compile, nil, nil, function(image)
-        return loadImage(image)
-    end)
-    local ok, problem = pcall(function()
-        local code, reason = compile("tests/fixtures/argfacade.nupp", environment)
-        test(code, reason)
-        assert(loadImage(code))()
-        local acceptingSource = [[
-local cli = require("io.cli")
-
-@cli(preserveunknown = true)
-@derive(cli.arguments)
-local record Forwarded
-    @cli(arity = "optionalattached", constant = "")
-    profile: string?
-    @cli(constantaliases = {json = "json"})
-    format: "text" | "json" = "text"
-    @cli(arity = "attachedonly")
-    output: string?
-    @cli(remainder = true)
-    arguments: {string} = {}
 end
 
 local value, problem = cli.parse(Forwarded, {"--json", "--profile=fast", "--output=out", "--other", "value"})

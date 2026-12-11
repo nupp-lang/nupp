@@ -124,18 +124,13 @@ dependencies = {
       kind = "c",
       sources = { "native/fast.c" },
       bindings = { header = "native/include/fast.h" }
-   },
-   codec = {
-      kind = "cargo",
-      manifest = "native/codec/Cargo.toml",
-      library = "codec"
    }
 }
 ```
 
-Each kind has its own keys: see [C dependencies](#c-dependencies), [Rust
-dependencies](#rust-dependencies), [rock dependencies](#rock-dependencies),
-and [type dependencies](#type-dependencies). Dependency acquisition and usage are
+Each kind has its own keys: see [C dependencies](#c-dependencies),
+[rock dependencies](#rock-dependencies), and
+[type dependencies](#type-dependencies). Dependency acquisition and usage are
 separate: target dependencies ship with the target, `compileDependencies` are visible
 only while compiling, and a dependency selected by `generators.*.using` is a host
 tool. See [code generators](code-generators.md) for build-time generation.
@@ -222,9 +217,8 @@ it does not. A program that reaches none of them is stamped onto the plain
 runtime. A program with vector code gets a runtime of its own instead, with its
 image compiled ahead of time into it.
 
-Those runtimes are built from the compiler's Rust sources by
-`scripts/toolchain`, so building a binary needs a Nupp source checkout and a
-Rust toolchain. A compiler with no checkout behind it refuses:
+Those runtimes are built by `scripts/toolchain`, so building a binary needs a
+Nupp source checkout. A compiler with no checkout behind it refuses:
 
 ```text
 nupp: the VM program runtime needs compiler source; use a source checkout
@@ -279,7 +273,7 @@ one. A target nothing describes refuses nothing.
 
 ### Native artifacts
 
-A C or Rust dependency's shared library is built under `outDir/lib`, and a
+A C dependency's shared library is built under `outDir/lib`, and a
 binary that uses one gets a copy beside it, since the binding names the library
 relative to what loads it. Ship those files with the binary. See
 [distribution.md](../../reference/distribution.md#limits) for what a stamped
@@ -740,46 +734,6 @@ target may consume it. See [Calling C
 safely](../runtime/c-interop/index.md#header-only-functions) for a complete header,
 bridge emission, inspection output, ownership refinements, and the
 supported boundary.
-
-## Rust dependencies
-
-`kind = "cargo"` delegates package resolution and locking to Cargo. The
-provider builds a `cdylib` into an isolated target directory and copies the
-platform library into `outDir/lib`. `Cargo.lock` is enforced by default;
-`locked = false` is available for newly created projects, and `offline = true`
-passes Cargo's offline policy through. `target`, `profile`, and `features`
-are part of the dependency cache key.
-
-When `bindings.cbindgen` is enabled, the provider runs cbindgen in the crate
-directory before passing its header through `import-c`. `command` can override
-the `cbindgen` executable, for example when a project pins a wrapper around a
-particular cbindgen release.
-
-The header describes the ABI, not ownership. A Rust `Box<T>` becomes a raw
-pointer in cbindgen output, so name its policy explicitly when the caller owns
-it. `returns` maps a constructor to its cleanup function and `takes` marks the
-parameter positions that cleanup consumes:
-
-```lua
-bindings = {
-   cbindgen = true,
-   ownership = {
-      returns = { codec_create = "codec_destroy" },
-      takes = { codec_destroy = { 1 } }
-   }
-}
-```
-
-The generated binding represents `codec_create` as
-`affine(Codec*, codec_destroy)`. This changes checking and lexical cleanup, not
-the C ABI. An ownership mapping also asserts the returned pointer is non-null:
-that is correct for `Box<T>`, but not for a nullable factory. See
-[ownership.md](../runtime/ownership/borrowing.md#c-interop) for what the checker then
-enforces at the boundary.
-
-The copy in `outDir/lib` is named the way a C dependency's library is, so a
-generated binding says `@lib/libtiny_rust.dylib` and a copied or moved output
-tree still finds it. A binary carries it beside itself for the same reason.
 
 ## Rock dependencies
 

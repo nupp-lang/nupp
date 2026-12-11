@@ -44,7 +44,7 @@ SWEEP_INTERVAL_SECONDS=600
 # The build key's own format: bumped when what it covers changes.
 BUILD_KEY_FORMAT=vm-build/1
 # What a compiler build reads, as `scripts/vm-cli` fingerprints it.
-BUILD_INPUTS="src templates native vm runtime scripts bin nupp.lua tests/run.lua Cargo.toml Cargo.lock rust-toolchain.toml .cargo"
+BUILD_INPUTS="src templates native vm runtime scripts bin nupp.lua tests/run.lua"
 
 usage() {
     sed -n '2,11p' "$0" | sed 's/^# //' >&2
@@ -191,8 +191,8 @@ tree_digest() {
 }
 
 # Every input a compiler build reads, by content: the files `scripts/vm-cli`
-# fingerprints, the compiler doing the build, the AOT job count, the machine and
-# the Rust flags. Two builds with one key make the same compiler, whichever
+# fingerprints, the compiler doing the build, the AOT job count and the machine.
+# Two builds with one key make the same compiler, whichever
 # checkout they run in.
 build_key() {
     root=$1
@@ -203,7 +203,6 @@ build_key() {
     contents=$(tree_digest "$root" $BUILD_INPUTS) || return 1
     {
         printf '%s\n%s\n%s\n%s\n%s\n' "$BUILD_KEY_FORMAT" "$generation" "$jobs" "$(uname -sm)" "$contents"
-        printf 'RUSTFLAGS=%s\nCARGO_ENCODED_RUSTFLAGS=%s\n' "${RUSTFLAGS:-}" "${CARGO_ENCODED_RUSTFLAGS:-}"
     } | sha256
 }
 

@@ -52,23 +52,6 @@ local function exists(path)
     return true
 end
 
---- Skips a case that needs a Rust toolchain when the machine has none.
----
---- A cargo dependency is built by cargo, and a machine without one cannot say
---- whether the code that drives it is right. Reported as a skip with the reason,
---- the same way a case needing a C compiler or the HTTP provider is: a run that
---- silently passed would claim coverage it does not have.
-local function requireCargo()
-    local probe = io.popen("command -v cargo 2>/dev/null")
-    local found = probe and probe:read("*l") or nil
-    if probe then
-        probe:close()
-    end
-    if found == nil or found == "" then
-        require("assert").suite.skip("cargo is unavailable")
-    end
-end
-
 local function tempProject(files)
     local dir = os.tmpname()
     os.remove(dir)
@@ -245,7 +228,6 @@ return {
     read = read,
     contentCacheDir = contentCacheDir,
     exists = exists,
-    requireCargo = requireCargo,
     tempProject = tempProject,
     remove = remove,
     elsewhere = elsewhere,

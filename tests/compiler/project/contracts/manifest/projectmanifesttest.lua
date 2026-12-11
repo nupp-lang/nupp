@@ -369,7 +369,7 @@ function M.retiredManifestKeysFailAsUnknownKeys()
     )
     reject(
         'return {include = {"src"}, dependencies = {native = {kind = "rust"}}}\n',
-        'kind must be "c", "cargo", "luarocks", or "types"'
+        'kind must be "c", "luarocks", or "types"'
     )
     reject(
         'return {include = {"src"}, build = {targets = {site = {kind = "docs", sources = {"src"}, all = true}}}}\n',
@@ -590,7 +590,7 @@ function M.producerRecordsKeepTheirActualNamesAndSharedChildren()
     })
     local config = {
         dependencies = {
-            physics = {kind = "cargo", library = "different", dependencies = {"child", "static"}},
+            physics = {kind = "c", library = "different", dependencies = {"child", "static"}},
             child = {kind = "c"},
             static = {kind = "c"},
         }
@@ -644,7 +644,7 @@ function M.projectResolutionReadsCompletedNativeDependencyRecords()
             dependencies = {physics = {usage = "target", output = fs.absolute(root .. "/native/custom.so")},}
         })
     )
-    local binding = libraries.resolve(root, {dependencies = {physics = {kind = "cargo"}}}).bindings.physics
+    local binding = libraries.resolve(root, {dependencies = {physics = {kind = "c"}}}).bindings.physics
     testAssert.eq(binding.reference, fs.absolute(root .. "/native/custom.so"))
     fixture.remove(root)
 end

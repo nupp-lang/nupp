@@ -191,62 +191,6 @@ function M.aCopiedTestBuildIsReusedInItsNewCheckoutAndLeavesTheOldOne()
     assert(ok, why)
 end
 
-function M.completedTestBuildRefreshesNativeInputsAndRejectsChangesDuringBuild()
-    local dir = tempProject({
-        [
-            "nupp.lua"
-        ] = [[return {include={"src"}, build={kind="binary", stub="nupp", outDir="out",
-            output="out/tests", entries={"main"}}}]],
-        ["src/main.lua"] = "return 17\n",
-    })
-    local stage = require("nupp.tools.build.testbuild")
-    local original, version, calls, during = stage.refresh, "first", 0, false
-    stage.refresh = function(...)
-        calls = calls + 1
-        local available = select(2, ...)
-        assert(
-            type(available) == "table" and available[dir .. "/out/.nupp-vm-program.payload"] == true,
-            "native refresh receives the compiled runtime closure on cold and reused builds"
-        )
-        local host, why = original(...)
-        if not host then
-            return nil, why
-        end
-        local path = dir .. "/out/lib/native-fixture-" .. version
-        fixture.write(path, read(host))
-        if during then
-            fixture.write(dir .. "/src/main.lua", "return 19\n")
-        end
-
-        return path
-    end
-
-    local function build(coverage)
-        local produced = {}
-        testAssert.eq(project.build(dir, {testBuild = true, coverage = coverage, produced = produced}), 0)
-        return produced
-    end
-
-    local ok, why = pcall(function()
-        assert(not build().testBuildReused)
-        local before = calls
-        assert(build().testBuildReused)
-        testAssert.eq(calls, before + 1, "a hit still refreshes the native toolchain")
-        version = "second"
-        assert(not build().testBuildReused)
-        assert(build().testBuildReused)
-        assert(not build(true).testBuildReused, "coverage executes its own build")
-        during = true
-        assert(not build().testBuildReused)
-        during = false
-        assert(not build().testBuildReused, "a changed in-flight input cannot publish a cache entry")
-        assert(build().testBuildReused)
-    end)
-    stage.refresh = original
-    remove(dir)
-    assert(ok, why)
-end
-
 function M.testBuildReuseSurvivesSeparateCliProcessesAndToolCallIds()
     local dir = tempProject({
         [

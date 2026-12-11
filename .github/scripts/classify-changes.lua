@@ -2,8 +2,7 @@
 --
 -- Returns, for a list of changed paths, the jobs that can observe their effects.
 -- An unclassified path selects the general jobs because its reach is unknown.
--- The C proofs require an explicit match to a covered C input, and the no-Rust
--- lane one to what a clean machine's bootstrap runs through.
+-- The C proofs require an explicit match to a covered C input.
 --
 -- Plain Lua 5.1 with no dependencies, because this runs in the cheap gate before any
 -- toolchain is provisioned, and because
@@ -216,12 +215,9 @@ local rules = {
         }
     },
 
-    -- What a clean machine's setup, build and packaging run through, and what
-    -- could bring a Rust toolchain back into them: the no-Rust lane
-    -- (scripts/test-no-rust) proves these still need none. The launcher stays
-    -- `everything` as well, as it was while no rule claimed it.
+    -- What a clean machine's setup, build and packaging run through. The
+    -- launcher stays `everything` as well, as it was while no rule claimed it.
     {"^bin/", {"bootstrap", "everything"}},
-    {"^scripts/test%-no%-rust$", {"bootstrap"}},
     {"^scripts/toolchain", {"bootstrap"}},
     {"^scripts/core%-cli$", {"bootstrap"}},
     {"^scripts/core%-overlay", {"bootstrap"}},
@@ -233,11 +229,6 @@ local rules = {
     {"^scripts/c%-libraries/", {"bootstrap"}},
     {"^src/nupp/tools/build/package%.nupp$", {"bootstrap"}},
     {"^src/nupp/core/guestbuild%.nupp$", {"bootstrap"}},
-    {"^tests/norusttoolchaintest%.nupp$", {"bootstrap"}},
-    {"^Cargo%.toml$", {"bootstrap"}},
-    {"^Cargo%.lock$", {"bootstrap"}},
-    {"^rust%-toolchain%.toml$", {"bootstrap"}},
-    {"^%.cargo/", {"bootstrap"}},
 
     -- Avoozl reads this for task coordination. The compiler matrix only
     -- consumes the source and CI files reached by the tasks it queues.
@@ -271,10 +262,6 @@ local rules = {
     {"^scripts/toolchain", {"everything"}},
     {"^scripts/", {"everything"}, {["scripts/wgpu-native"] = true, ["scripts/wgpu-native.pins.json"] = true}},
     {"^nupp%.lua$", {"everything"}},
-    {"^Cargo%.toml$", {"everything"}},
-    {"^Cargo%.lock$", {"everything"}},
-    {"^rust%-toolchain%.toml$", {"everything"}},
-    {"^%.cargo/", {"everything"}},
 }
 
 -- Every job `required-ci` can wait on. Adding one here without adding it to the
@@ -292,7 +279,6 @@ classifier.jobs = {
     "gpu-windows",
     "fixpoint",
     "proofs",
-    "no-rust",
 }
 
 --- Which surfaces a path belongs to, and `unclassified` when no rule claims it.
@@ -364,9 +350,8 @@ function classifier.classify(paths)
 
     local function everything(why)
         for _, name in ipairs(classifier.jobs) do
-            -- Proofs require a matching C path even on an otherwise full run,
-            -- and the no-Rust lane a bootstrap path or no diff at all.
-            if name ~= "proofs" and name ~= "no-rust" and name ~= "macos-smoke" then
+            -- Proofs require a matching C path even on an otherwise full run.
+            if name ~= "proofs" and name ~= "macos-smoke" then
                 select(jobs, name, why, reasons)
             end
         end
@@ -397,15 +382,6 @@ function classifier.classify(paths)
 
     if surfaces.docs then
         select(jobs, "docs-site", "documentation or site sources changed", reasons)
-    end
-
-    -- A clean macOS ARM64 machine, cold: two hours of a runner, so only for what
-    -- its bootstrap, build and packaging run through, and for a run with no
-    -- diff to narrow (the nightly backstop, a dispatch, a tag).
-    if surfaces.bootstrap then
-        select(jobs, "no-rust", "the bootstrap, toolchain or packaging changed", reasons)
-    elseif #paths == 0 then
-        select(jobs, "no-rust", "a run with no diff to narrow", reasons)
     end
 
     -- Every source change gets the fast checker and the in-process suites. That
@@ -454,7 +430,7 @@ function classifier.classify(paths)
 end
 
 -- The jobs that provision a macOS or Windows runner.
-classifier.nonLinuxJobs = {"macos-integration", "macos-smoke", "windows-integration", "gpu-windows", "no-rust"}
+classifier.nonLinuxJobs = {"macos-integration", "macos-smoke", "windows-integration", "gpu-windows"}
 
 --- Drop the macOS and Windows jobs from a selection, in place.
 ---
@@ -472,13 +448,13 @@ function classifier.linuxOnly(selection)
     return selection
 end
 
---- Nightly and requested full runs keep the macOS suite and cold bootstrap.
+--- Nightly and requested full runs keep the macOS suite.
 --- A merge candidate can run a native smoke test on the compiler build runner.
 function classifier.withoutMacos(selection)
-    for _, name in ipairs({"macos-integration", "macos-smoke", "no-rust"}) do
+    for _, name in ipairs({"macos-integration", "macos-smoke"}) do
         if selection.jobs[name] then
             selection.jobs[name] = nil
-            selection.reasons[name] = "the full macOS suite and cold bootstrap run nightly and on request"
+            selection.reasons[name] = "the full macOS suite runs nightly and on request"
         end
     end
 
@@ -518,7 +494,7 @@ function classifier.forPullRequest(selection, macos)
         kept[name] = true
     end
     if macos then
-        kept["macos-integration"], kept["no-rust"] = true, true
+        kept["macos-integration"] = true
     end
     for _, name in ipairs(classifier.jobs) do
         if selection.jobs[name] and not kept[name] then

@@ -57,8 +57,7 @@ during upstream's fixed-size registry/extension construction itself.
 sh .github/scripts/test-markdown.sh
 ```
 
-Provisioning builds C sources with CMake, without Cargo, rustc, rustup, cargo-c
-or Python. The installed artifact includes matched headers, upstream static
+Provisioning builds C sources with CMake, without Python. The installed artifact includes matched headers, upstream static
 archives, `nupp_markdown`, the upstream notice, `identity` and `files.sha256`.
 The shared cross-worktree cache verifies source, toolchain, configuration,
 extension sources and every installed header, library, executable and notice

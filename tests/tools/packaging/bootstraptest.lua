@@ -693,11 +693,9 @@ function M.aFlippedHostsStageZeroIsNeverTheVmSeed()
     pins = pins:gsub("\n(STAGE0_CORE_URL_[%w_]+)=[^\n]*", "\n%1=")
     pins = pins:gsub("\n(STAGE0_CORE_SHA256_[%w_]+)=[^\n]*", "\n%1=")
     plant("scripts/toolchain.pins", pins)
-    plant("scripts/bootstrap-seed", "open('" .. dir .. "/vm-seed-fetched', 'w').close()\n")
     local out, ok = capture(("%s '%s/scripts/toolchain' stage0-seed 2>&1"):format(env, dir))
     assert(not ok, "a flipped host with no core seed pinned found a stage zero: " .. out)
     assert(out:find("no core seed is pinned", 1, true), out)
-    assert(readFile(dir .. "/vm-seed-fetched") == nil, "a flipped host fetched the VM seed")
     os.execute("rm -rf '" .. dir .. "'")
 end
 

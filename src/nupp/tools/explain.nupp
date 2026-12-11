@@ -181,8 +181,8 @@ local ENTRIES: {any} = {
         code = "NUPP0004",
         summary = "A tool the command depends on failed",
         rule = "Some commands hand part of their work to another program or "
-        .. "component: LuaRocks installs a dependency, Cargo builds a native "
-        .. "provider, a C preprocessor reads a "
+        .. "component: LuaRocks installs a dependency, a C "
+        .. "preprocessor reads a "
         .. "header, a stage compiler rebuilds the compiler. When that step fails, "
         .. "the message carries what it said. The source may be fine; what failed "
         .. "is the step.",

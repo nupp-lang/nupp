@@ -54,11 +54,9 @@ YAMLTESTSUITE_URL='https://codeload.github.com/yaml/yaml-test-suite/tar.gz/refs/
 YAMLTESTSUITE_MARKER=229Q/in.yaml
 
 # A standalone release image for tools that explicitly request stage0-image.
-# Cold compiler builds use the matching runtime/image execution seed pinned in
-# scripts/bootstrap-seeds.json (`scripts/vm-cli build`), then run new images on
-# that same verified runtime. Building a Rust execution loop from these sources
-# is not a bootstrap fallback. Compiler sources may use a language feature only
-# after the selected execution seed understands it.
+# Cold compiler builds use the core seed pinned in the STAGE0_CORE_* entries
+# below. Compiler sources may use a language feature only after the selected
+# seed understands it.
 #
 # The digest is of the decompressed image, not of the `.gz` the release
 # publishes. Two gzips given identical input write different bytes, so pinning
