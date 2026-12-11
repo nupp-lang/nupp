@@ -87,6 +87,122 @@ local function squares(scale: integer): integer
     return total
 end
 
+-- A switch of static cases, one of several values, one guarded, one a
+-- block that yields, and its else.
+local function named(code: integer, loud: boolean): string
+    local text = switch code do
+        case 1 -> "one"
+        case 2, 3 -> "few"
+        case 4 where loud -> "FOUR"
+        case 4 -> "four"
+        case 5 -> do
+            local parts: {string} = {"fi", "ve"}
+            yield table.concat(parts)
+        end
+        else -> "many"
+    end
+
+    return text
+end
+
+-- A switch whose value is returned.
+local function sign(word: string): integer?
+    return switch word do
+        case "minus" -> -1
+        case "plus" -> 1
+        else -> nil
+    end
+end
+
+-- A switch run for its arms alone, which count what they see.
+local function tally(words: {string}): integer
+    local seen: integer = 0
+    for _, word in ipairs(words) do
+        local _ = switch word do
+            case "skip" -> do
+                yield nil
+            end
+            case "double" -> do
+                seen = seen + 2
+                yield nil
+            end
+            else -> do
+                if #word > 3 then
+                    seen = seen + 1
+                    yield nil
+                else
+                    yield nil
+                end
+            end
+        end
+    end
+
+    return seen
+end
+
+-- A switch over a value's type, naming it.
+local function described(value: any): string
+    return switch value do
+        case is string as text -> "text " .. text
+        case is integer as n -> "number " .. tostring(n + 1)
+        else -> "other"
+    end
+end
+
+-- A binding condition, taken when the value is not nil.
+local function lookup(table: {[string]: integer}, key: string): integer
+    if found = table[key] then
+        return found * 10
+    elseif other = table["fallback"] then
+        return other
+    end
+
+    return -1
+end
+
+-- Results thrown away through `_`.
+local function discard(values: {integer}): integer
+    local total: integer = 0
+
+    local function add(n: integer): (integer, integer)
+        total = total + n
+        return total, n
+    end
+
+    for _, n in ipairs(values) do
+        _ = add(n)
+        _, _ = add(0)
+    end
+
+    return total
+end
+
+-- `function f()` assigning a local declared before it.
+local function reassigned(n: integer): integer
+    local step: function(integer): integer = function(x: integer): integer
+        return x
+    end
+    function step(x: integer): integer
+        return x * 3
+    end
+
+    return step(n)
+end
+
+-- `goto continue` to the label ending its loop.
+local function odds(limit: integer): integer
+    local total: integer = 0
+    for i = 1, limit do
+        if i % 2 == 0 then
+            goto continue
+        end
+        total = total + i
+        ::continue::
+    end
+
+    return total
+end
+
 -- An arithmetic shift keeps the sign.
 local function halved(x: integer, by: integer): integer
     return x ~>> by
@@ -100,6 +216,15 @@ assert(shortened(5) == 11)
 assert(leadingZeros(1ULL) == 63)
 assert(leadingZeros(0ULL) == 64)
 assert(leadingZeros(0x00F0000000000000ULL) == 8)
+assert(named(1, false) == "one" and named(3, false) == "few" and named(4, true) == "FOUR")
+assert(named(4, false) == "four" and named(5, false) == "five" and named(9, false) == "many")
+assert(sign("minus") == -1 and sign("plus") == 1 and sign("zero") == nil)
+assert(tally({"skip", "double", "ab", "abcd"}) == 3)
+assert(described("x") == "text x" and described(4) == "number 5" and described(true) == "other")
+assert(lookup({a = 2}, "a") == 20 and lookup({fallback = 7}, "b") == 7 and lookup({}, "c") == -1)
+assert(discard({1, 2, 3}) == 6)
+assert(reassigned(4) == 12)
+assert(odds(7) == 16)
 assert(crcStep(1) == 1996959894)
 assert(crcStep(0x55) == 453092731)
 assert(squares(3) == 90)

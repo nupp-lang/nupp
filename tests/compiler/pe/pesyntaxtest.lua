@@ -54,13 +54,13 @@ local function checked()
 end
 
 local inputs = checked()
+-- The catalog makes a switch's type tests, which the core form reads, so
+-- the program is described first.
+local described = recordfactory.describe(inputs, NAME)
 local refused = {}
 local core = coreform.desugar(inputs[2].parsed.root, PATH, refused)
 local evaluated = {}
-local built = program.compile(
-    recordfactory.describe(inputs, NAME),
-    evaluate.programProfile(core, {module = NAME, path = PATH}, evaluated)
-)
+local built = program.compile(described, evaluate.programProfile(core, {module = NAME, path = PATH}, evaluated))
 local lowered = program.compile(recordfactory.describe(checked(), NAME), tagged.forVersion(8))
 
 -- The graphs of the fixture's functions by name.
@@ -166,6 +166,37 @@ function M.interpretationAnswersTheFixture()
     test.eq(run("halved", -16, 2), -4)
     test.eq(run("crcStep", 1), 1996959894)
     test.eq(run("squares", 3), 90)
+    test.eq(run("named", 1, false), "one")
+    test.eq(run("named", 3, false), "few")
+    test.eq(run("named", 4, true), "FOUR")
+    test.eq(run("named", 4, false), "four")
+    test.eq(run("named", 9, false), "many")
+    test.eq(run("sign", "minus"), -1)
+    test.eq(run("sign", "zero"), nil)
+    test.eq(run("tally", {"skip", "double", "ab", "abcd"}), 3)
+    test.eq(run("lookup", {a = 2}, "a"), 20)
+    test.eq(run("lookup", {fallback = 7}, "b"), 7)
+    test.eq(run("lookup", {}, "c"), -1)
+    test.eq(run("discard", {1, 2, 3}), 6)
+    test.eq(run("reassigned", 4), 12)
+    test.eq(run("odds", 7), 16)
+end
+
+-- A global a plain chunk's function assigns is stored as the profile
+-- stores one, and an interpretation that is not at build time writes it.
+function M.globalsAreStored()
+    local source = "local function put(v)\n    peSyntaxGlobal = v\nend\n"
+    local parsed = parser.parse(source, "globals.lua")
+    local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
+    checker.check(parsed, "globals.lua", env, {moduleName = "globals", strict = false})
+    local stored = coreform.desugar(parsed.root, "globals.lua")
+    local body = stored.functions[1].body
+    test.eq(body[1].kind, "store")
+    test.eq(body[1].global, true)
+    test.eq(body[1].name, "peSyntaxGlobal")
+    interpret.run(stored, "put", table.pack(7))
+    test.eq(rawget(_G, "peSyntaxGlobal"), 7)
+    rawset(_G, "peSyntaxGlobal", nil)
 end
 
 return M

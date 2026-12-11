@@ -251,6 +251,19 @@ end
 local expression: any
 local block: any
 
+-- A loop's body. A label that ends it is where `goto` to it continues the
+-- loop, which is the one goto the core form reads.
+local function loopBlock(st: any, body: any): {any}
+    local stats = body and body.stats or {}
+    local last = stats[#stats]
+    local outer = st.loopLabel
+    st.loopLabel = last ~= nil and last.kind == "labelStmt" and last.name and last.name.text or false
+    local out = block(st, body)
+    st.loopLabel = outer
+
+    return out
+end
+
 local function expressions(st: any, nodes: {any}?): {any}
     local out: {any} = {}
     for i, node in ipairs(nodes or {}) do
@@ -678,9 +691,125 @@ local function compound(st: any, out: {any}, stat: any): nil
     write(out, target, operation)
 end
 
+-- Whether `yields`, the statements a `do` arm became, give their value only
+-- where the arm ends: a `yield` is the last statement of the arm or of an
+-- `if` arm that is, and none is in a loop.
+local function yieldsLast(stats: {any}, last: boolean): boolean
+    for i, s in ipairs(stats) do
+        local tail = last and i == #stats
+        if s.yields and not tail then
+            return false
+        elseif s.kind == "if" and not (yieldsLast(s.yes, tail) and yieldsLast(s.no, tail)) then
+            return false
+        elseif (s.kind == "loop" or s.kind == "fornum" or s.kind == "forin")
+            and not yieldsLast(s.body or {}, false)
+        then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- `switch` node `node` as statements, its value given to `deliver(out, e)`:
+-- the selector bound once, then each arm as an `if` on its match and its
+-- guard, its statements and its value, and the `else` arm, or nil, last.
+-- A static case matches by `==`, as the tagged profile's `switchCase` does,
+-- and a type case by the checked `is` test the catalog made for it, binding
+-- the selector to its name.
+local function switchStatements(st: any, out: {any}, node: any, deliver: any): nil
+    local subjectType = node.selector.inferredType
+    local t = temp(st, subjectType)
+    push(out, position(node, {kind = "bind", vars = {t}, values = {expression(st, node.selector)}, node = node}))
+    local subject = var(t, subjectType)
+
+    local function arm(a: any): {any}
+        local body: {any} = {}
+        -- A `do` arm is a block whose `yield` gives the value.
+        local statements = a.body or a.expr ~= nil and a.expr.kind == "doExpr" and a.expr.body or nil
+        if statements == nil and a.expr ~= nil then
+            deliver(body, expression(st, a.expr))
+            return body
+        elseif statements == nil then
+            refuse(a, "switch arm without a value")
+        end
+        local outer = st.deliver
+        st.deliver = deliver
+        body = block(st, statements)
+        st.deliver = outer
+        if not yieldsLast(body, true) then
+            refuse(a, "yield before the end of a switch arm")
+        end
+
+        return body
+    end
+
+    -- Each case's test and statements, in source order, then the chain.
+    local tests: {any} = {}
+    local arms: {any} = {}
+    for i, a in ipairs(node.cases) do
+        local test: any = nil
+        if a.patternKind == "type" then
+            if a.coreTypeTest == nil or #(a.fields or {}) > 0 then
+                refuse(a, "switch type pattern with fields")
+            end
+            test = expressionNode(a.coreTypeTest, {kind = "test", operand = subject})
+            if a.binding ~= nil then
+                local n = declare(st, a.binding)
+                test = {kind = "let", var = n, value = subject, body = test, type = test.type}
+            end
+        else
+            for _, value in ipairs(a.values) do
+                local match = position(value, {kind = "binop", op = "==", lhs = subject, rhs = expression(st, value)})
+                match.switchCase, match.node = value, node
+                test = test == nil and match or {kind = "cond", test = test, yes = const(true), no = match}
+            end
+        end
+        if a.guard ~= nil then
+            test = {kind = "cond", test = test, yes = expression(st, a.guard.expr), no = const(false)}
+        end
+        tests[i], arms[i] = test, arm(a)
+    end
+    local rest: {any} = {}
+    if node.elseCase ~= nil then
+        rest = arm(node.elseCase)
+    else
+        deliver(rest, const(nil))
+    end
+    for i = #tests, 1, -1 do
+        rest = {position(node.cases[i], {kind = "if", test = tests[i], yes = arms[i], no = rest})}
+    end
+    push(out, rest[1])
+end
+
+-- The `switch` an expression list of one value is, or nil.
+local function onlySwitch(exprs: {any}?): any
+    local e = exprs ~= nil and #exprs == 1 and exprs[1] or nil
+    return e ~= nil and e.kind == "switchExpr" and e or nil
+end
+
+-- `switch` node `node` as statements whose value variable `r` holds after.
+local function switchInto(st: any, out: {any}, node: any): integer
+    local r = temp(st, node.inferredType)
+    push(out, {kind = "bind", vars = {r}, values = {const(nil)}})
+    switchStatements(st, out, node, function(body: {any}, value: any): nil
+        push(body, {kind = "set", var = r, value = value})
+    end)
+
+    return r
+end
+
 local function locals(st: any, out: {any}, stat: any): nil
     if stat.pattern or (stat.attribs and #stat.attribs > 0) then
         refuse(stat, "local binding pattern or attribute")
+    end
+    local chosen = onlySwitch(stat.exprs)
+    if chosen ~= nil and #stat.names == 1 then
+        -- `local x = switch ... end`: the switch, then the binding of its value.
+        local r = switchInto(st, out, chosen)
+        local n = declare(st, stat.names[1])
+        push(out, position(stat, {kind = "bind", vars = {n}, values = {var(r, chosen.inferredType)}, node = stat}))
+        return
     end
     local values: {any} = {}
     for i, node in ipairs(stat.exprs or {}) do
@@ -698,18 +827,40 @@ local function conditional(st: any, out: {any}, stat: any): nil
     for i = #stat.clauses, 1, -1 do
         local clause = stat.clauses[i]
         if clause.binding then
-            refuse(clause, "binding condition")
+            -- `if x = e then`: `x` bound to `e`, the arm taken when it is not
+            -- nil, as the tagged profile's `bindingCondition` tests it.
+            local value = expression(st, clause.cond)
+            local n = declare(st, clause.binding)
+            local t = st.vars[n].type
+            local absent = {kind = "binop", op = "==", lhs = var(n, t), rhs = const(nil)}
+            local test = {kind = "unop", op = "not", operand = absent}
+            rest = {
+                position(clause, {
+                    kind = "bind",
+                    vars = {n},
+                    values = {value}
+                }),
+                position(clause, {
+                    kind = "if",
+                    test = test,
+                    yes = block(st, clause.body),
+                    no = rest
+                })
+            }
+        else
+            rest = {
+                position(clause, {
+                    kind = "if",
+                    test = expression(st, clause.cond),
+                    yes = block(st, clause.body),
+                    no = rest
+                })
+            }
         end
-        rest = {
-            position(clause, {
-                kind = "if",
-                test = expression(st, clause.cond),
-                yes = block(st, clause.body),
-                no = rest
-            })
-        }
     end
-    push(out, rest[1])
+    for _, s in ipairs(rest) do
+        push(out, s)
+    end
 end
 
 local function exitWhen(test: any, exits: boolean): any
@@ -749,7 +900,7 @@ local function numericFor(st: any, out: {any}, stat: any): nil
     local prep = position(stat, {kind = "prim", op = "fornumprep", args = controls})
     local counter = declare(st, stat.var)
     local loopBody = {exitWhen(isNil(i, t), true), {kind = "bind", vars = {counter}, values = {var(i, t)}}}
-    for _, s in ipairs(block(st, stat.body)) do
+    for _, s in ipairs(loopBlock(st, stat.body)) do
         loopBody[#loopBody + 1] = s
     end
     local next = {kind = "prim", op = "fornumnext", args = {var(i, t), var(limit, stop.type), var(by, step.type)}}
@@ -799,7 +950,7 @@ local function genericFor(st: any, out: {any}, stat: any): nil
         exitWhen(isNil(names[1], first.type), true),
         {kind = "set", var = c, value = var(names[1], first.type)}
     }
-    for _, s2 in ipairs(block(st, stat.body)) do
+    for _, s2 in ipairs(loopBlock(st, stat.body)) do
         loopBody[#loopBody + 1] = s2
     end
     local desugared = {
@@ -862,11 +1013,28 @@ local function statement(st: any, out: {any}, stat: any): nil
     local kind = stat.kind
     if kind == "localStmt" then
         locals(st, out, stat)
+    elseif kind == "assignStmt" and not stat.isConst and #stat.targets == 1 and onlySwitch(stat.exprs) then
+        -- `x = switch ... end`: the target's place, the switch, the write.
+        local target = place(st, out, stat.targets[1], true)
+        local chosen = onlySwitch(stat.exprs)
+        write(out, target, var(switchInto(st, out, chosen), chosen.inferredType))
     elseif kind == "assignStmt" then
         if stat.isConst then
             refuse(stat, "const field declaration")
         end
         assignment(st, out, stat)
+    elseif kind == "returnStmt" and onlySwitch(stat.exprs) then
+        -- `return switch ... end`: each arm returns its value.
+        switchStatements(st, out, onlySwitch(stat.exprs), function(body: {any}, value: any): nil
+            value.single = true
+            push(body, position(stat, {kind = "return", values = {value}}))
+        end)
+    elseif kind == "yieldStmt" then
+        if st.deliver == nil then
+            refuse(stat, "yield outside a switch arm")
+        end
+        st.deliver(out, stat.value and expression(st, stat.value) or const(nil))
+        out[#out].yields = true
     elseif kind == "compoundAssign" then
         compound(st, out, stat)
     elseif kind == "callStmt" then
@@ -881,12 +1049,12 @@ local function statement(st: any, out: {any}, stat: any): nil
         conditional(st, out, stat)
     elseif kind == "whileStmt" then
         local body = {exitWhen(expression(st, stat.cond), false)}
-        for _, s in ipairs(block(st, stat.body)) do
+        for _, s in ipairs(loopBlock(st, stat.body)) do
             body[#body + 1] = s
         end
         push(out, position(stat, {kind = "loop", body = body, step = {}}))
     elseif kind == "repeatStmt" then
-        local body = block(st, stat.body)
+        local body = loopBlock(st, stat.body)
         -- Its test is in the body's scope, which closes after it.
         push(
             out,
@@ -938,6 +1106,15 @@ local function statement(st: any, out: {any}, stat: any): nil
         statement(st, out, stat.stat)
     elseif kind == "typeAlias" then
         -- A local type alias declares a type only.
+        return
+    elseif kind == "gotoStmt" then
+        -- `goto continue` to the label ending the loop it stands in.
+        if not (stat.name and st.loopLabel and stat.name.text == st.loopLabel) then
+            refuse(stat, "goto other than to the end of its loop")
+        end
+        push(out, position(stat, {kind = "continue"}))
+    elseif kind == "labelStmt" then
+        -- A label marks a place; only a goto moves control.
         return
     elseif kind == "breakStmt" then
         push(out, position(stat, {kind = "break"}))
@@ -1028,6 +1205,7 @@ end
 local function defineFunction(st: any, fn: any): any
     local body = fn.node
     st.owner = fn.index
+    st.loopLabel, st.deliver = nil, nil
     local params: {integer} = {}
     -- Each parameter's ownership mode, `takes`, `borrows` or `exclusive`: a
     -- fact the checker settled, which a tagged graph passes the value for.

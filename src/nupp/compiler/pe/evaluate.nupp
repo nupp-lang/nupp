@@ -1562,7 +1562,12 @@ local function guestMadeBinary(ev: any, e: any): any
             return folded
         end
     end
-    if e.op == "==" and isKnown(b) and b.value == nil then
+    if e.switchCase ~= nil then
+        -- A switch's static case, matched as the profile's `switchCase`
+        -- matches the selector.
+        local subject = lift(ev, e, a)
+        return guest.lower(ev, "switchCase", e.switchCase, {[e.switchCase] = lift(ev, e, b)}, subject, "tagged")
+    elseif e.op == "==" and isKnown(b) and b.value == nil then
         return guest.lower(ev, "isNil", nil, nil, lift(ev, e, a))
     end
 
