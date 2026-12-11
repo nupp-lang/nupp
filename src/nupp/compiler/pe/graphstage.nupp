@@ -1180,6 +1180,337 @@ local function malformed(g: any): string?
     return nil
 end
 
+-- The blocks of `g` in reverse postorder from the entry, and the edges into
+-- each block as `{from = block, edge = edge}`.
+local function flow(g: any): any
+    local incoming: any = {}
+    local order: {integer} = {}
+    local seen: {[integer]: boolean} = {[1] = true}
+    -- An explicit stack: a block and the next of its edges to follow.
+    local stack: {any} = {{block = 1, next = 1}}
+    while #stack > 0 do
+        local top = stack[#stack]
+        local edges = g.blocks[top.block].term.edges or {}
+        if top.next > #edges then
+            order[#order + 1] = top.block
+            stack[#stack] = nil
+        else
+            local e = edges[top.next]
+            top.next = top.next + 1
+            local list = incoming[e.target] or {}
+            list[#list + 1] = {from = top.block, edge = e}
+            incoming[e.target] = list
+            if not seen[e.target] then
+                seen[e.target] = true
+                stack[#stack + 1] = {block = e.target, next = 1}
+            end
+        end
+    end
+    local rpo: {integer} = {}
+    local position: {[integer]: integer} = {}
+    for i = #order, 1, -1 do
+        rpo[#rpo + 1] = order[i]
+        position[order[i]] = #rpo
+    end
+    -- Each block's immediate dominator (Cooper, Harvey and Kennedy).
+    local idom: {[integer]: integer} = {[1] = 1}
+    local changed = true
+    while changed do
+        changed = false
+        for i = 2, #rpo do
+            local bi = rpo[i]
+            local best: integer? = nil
+            for _, from in ipairs(incoming[bi] or {}) do
+                local p: integer = from.from
+                if idom[p] ~= nil then
+                    if best == nil then
+                        best = p
+                    else
+                        local a, b = p, best as integer
+                        while a ~= b do
+                            while position[a] > position[b] do
+                                a = idom[a]
+                            end
+                            while position[b] > position[a] do
+                                b = idom[b]
+                            end
+                        end
+                        best = a
+                    end
+                end
+            end
+            if best ~= nil and idom[bi] ~= best then
+                idom[bi] = best as integer
+                changed = true
+            end
+        end
+    end
+
+    return {incoming = incoming, rpo = rpo, idom = idom}
+end
+
+-- The value each block parameter of `g` is, where every edge gives it one
+-- value: a parameter a loop only passes round is the value that entered
+-- the loop. Found optimistically, a parameter taken for whatever reaches it
+-- until two values do; each parameter falls at most to itself, so it ends.
+local function origins(g: any, cfg: any): any
+    local defs = definitions(g)
+    local origin: any = {}
+    local changed = true
+    local rounds = 0
+    while changed do
+        changed = false
+        rounds = rounds + 1
+        if rounds > 64 then
+            return {}
+        end
+        for _, bi in ipairs(cfg.rpo) do
+            for p, param in ipairs(g.blocks[bi].params) do
+                if origin[param] ~= param then
+                    local only: integer? = nil
+                    local several = false
+                    for _, from in ipairs(cfg.incoming[bi] or {}) do
+                        local v: integer = from.edge.args[p]
+                        local d = defs[v]
+                        local o: integer? = v
+                        if v > PARAMS and d ~= nil and d.param ~= nil then
+                            o = origin[v]
+                        end
+                        if o ~= nil and o ~= param then
+                            several = several or only ~= nil and only ~= o
+                            only = o
+                        end
+                    end
+                    local now: integer? = several and param or only
+                    if now ~= origin[param] then
+                        origin[param] = now
+                        changed = true
+                    end
+                end
+            end
+        end
+    end
+
+    return origin
+end
+
+-- A number for every value of `g`, the same for two values that are equal
+-- whenever both exist: a block parameter has the number of the value it is
+-- (`origins`), and a pure operation that reads no memory has the number of
+-- the first with its operands' numbers, in reverse postorder.
+local function numbering(g: any, cfg: any): any
+    local origin = origins(g, cfg)
+    local vn: any = {}
+    local exprs: {[string]: integer} = {}
+    for _, bi in ipairs(cfg.rpo) do
+        local b = g.blocks[bi]
+        for _, param in ipairs(b.params) do
+            local o: integer? = origin[param]
+            if o == nil or o == param then
+                vn[param] = param
+            else
+                vn[param] = (o as integer) <= PARAMS and o or vn[o] or param
+            end
+        end
+        for at, op in ipairs(b.op) do
+            local dst = b.dst[at]
+            if dst ~= 0 then
+                local n = dst
+                if PURE[op] and not READS[op] then
+                    local sig = parsed[op]
+                    local parts: {string} = {op, g.exactTypes[dst]}
+                    local plain = true
+                    for i, a in ipairs(b.args[at]) do
+                        plain = plain and type(a) ~= "table"
+                        if type(a) == "number" and valueOperand(sig, i) then
+                            parts[#parts + 1] = "v" .. tostring(a <= PARAMS and a or vn[a] or a)
+                        else
+                            parts[#parts + 1] = tostring(a)
+                        end
+                    end
+                    if plain then
+                        local key = table.concat(parts, " ")
+                        exprs[key] = exprs[key] or dst
+                        n = exprs[key]
+                    end
+                end
+                vn[dst] = n
+            end
+        end
+    end
+
+    return vn
+end
+
+-- The most instructions of a loop `peel` copies.
+const PEEL_LIMIT = 600
+
+-- Copies the first loop of `g` once before itself, so that the loop is
+-- entered from its own first iteration: what that iteration tested of a
+-- value the loop does not change, `decide` then finds decided in the loop.
+-- A block reads only its own values and parameters, so a copy of a block
+-- needs new names for those and nothing else.
+local function peel(g: any, analyses: any): integer
+    local cfg = analyses.get("flow")
+
+    local function dominates(h: integer, bi: integer): boolean
+        while bi ~= h and bi ~= 1 do
+            bi = cfg.idom[bi]
+        end
+
+        return bi == h
+    end
+
+    local header: integer? = nil
+    local body: {[integer]: boolean} = {}
+    for _, bi in ipairs(cfg.rpo) do
+        if header == nil and bi ~= 1 then
+            local work: {integer} = {}
+            for _, from in ipairs(cfg.incoming[bi] or {}) do
+                if dominates(bi, from.from) then
+                    work[#work + 1] = from.from
+                end
+            end
+            if #work > 0 then
+                header = bi
+                body[bi] = true
+                while #work > 0 do
+                    local at = table.remove(work) as integer
+                    if not body[at] then
+                        body[at] = true
+                        for _, from in ipairs(cfg.incoming[at] or {}) do
+                            work[#work + 1] = from.from
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if header == nil then
+        return 0
+    end
+    local size = 0
+    local list: {integer} = {}
+    for bi in ipairs(g.blocks) do
+        if body[bi] then
+            list[#list + 1] = bi
+            size = size + #g.blocks[bi].op + 1
+        end
+    end
+    if size > PEEL_LIMIT then
+        return 0
+    end
+    local ids: any = {}
+
+    local function map(v: integer): integer
+        return ids[v] or v
+    end
+
+    local copy: {[integer]: integer} = {}
+    for _, bi in ipairs(list) do
+        local b = g.blocks[bi]
+        local nb = graph.block(g)
+        copy[bi] = #g.blocks
+        for _, p in ipairs(b.params) do
+            ids[p] = graph.nativeValue(g, g.exactTypes[p])
+            nb.params[#nb.params + 1] = ids[p]
+        end
+        for _, dst in ipairs(b.dst) do
+            if dst ~= 0 then
+                ids[dst] = graph.nativeValue(g, g.exactTypes[dst])
+            end
+        end
+    end
+    for _, bi in ipairs(list) do
+        local b = g.blocks[bi]
+        local nb = g.blocks[copy[bi]]
+        for at, op in ipairs(b.op) do
+            append(nb, op, b.dst[at] ~= 0 and ids[b.dst[at]] or 0, mapped(op, b.args[at], map))
+        end
+        local term = shallow(b.term)
+        term.pos = 0
+        if term.value then
+            term.value = map(term.value)
+        end
+        if term.args then
+            term.args = mappedList(term.args, map)
+        end
+        if term.edges then
+            local edges: {any} = {}
+            for i, e in ipairs(term.edges) do
+                -- The copy's way round is into the loop itself.
+                local to: integer = e.target
+                if body[to] and to ~= header then
+                    to = copy[to] as integer
+                end
+                edges[i] = {target = to, args = mappedList(e.args, map)}
+            end
+            term.edges = edges
+        end
+        nb.term = term
+    end
+    -- What entered the loop enters the copy.
+    for bi, b in ipairs(g.blocks) do
+        if not body[bi] and bi <= #g.blocks - #list then
+            for _, e in ipairs(b.term.edges or {}) do
+                if e.target == header then
+                    e.target = copy[header as integer]
+                end
+            end
+        end
+    end
+
+    return #list
+end
+
+-- Makes a jump of each branch on a value an earlier branch decided: one
+-- whose block is reached only by way of one edge of a branch on an equal
+-- value (`numbering`).
+local function decide(g: any, analyses: any): integer
+    local cfg = analyses.get("flow")
+    local vn = numbering(g, cfg)
+    -- What each block knows on entry: `[number] = edge` of a branch on it,
+    -- for a block only that edge enters.
+    local facts: any = {}
+    for bi, b in ipairs(g.blocks) do
+        local term = b.term
+        if term.kind == "branch" and term.edges[1].target ~= term.edges[2].target then
+            local n = vn[term.value] or term.value
+            for which, e in ipairs(term.edges) do
+                local into = cfg.incoming[e.target]
+                if into ~= nil and #into == 1 and e.target ~= bi then
+                    facts[e.target] = {number = n, which = which}
+                end
+            end
+        end
+    end
+    local changes: integer = 0
+    for _, bi in ipairs(cfg.rpo) do
+        local term = g.blocks[bi].term
+        if term.kind == "branch" then
+            local n = vn[term.value] or term.value
+            local at = bi
+            local which: integer? = nil
+            while which == nil do
+                local fact = facts[at]
+                if fact ~= nil and fact.number == n then
+                    which = fact.which
+                end
+                if at == 1 then
+                    break
+                end
+                at = cfg.idom[at]
+            end
+            if which ~= nil then
+                term.kind, term.value, term.edges = "jump", nil, {term.edges[which as integer]}
+                changes = changes + 1
+            end
+        end
+    end
+
+    return changes
+end
+
 --- The graph stage's passes by name (nupp.compiler.pe.graphpasses).
 export const PASSES: any = {
     promote = {
@@ -1192,16 +1523,21 @@ export const PASSES: any = {
     number = {name = "number", run = number},
     unnegate = {name = "unnegate", run = unnegate},
     thread = {name = "thread", run = thread},
+    decide = {name = "decide", run = decide},
+    peel = {name = "peel", run = peel},
     parameters = {name = "parameters", run = parameters},
     prune = {name = "prune", run = prune}
 }
 
 -- What a pass may ask of the manager's cache.
-const ANALYSES: any = {definitions = definitions}
+const ANALYSES: any = {definitions = definitions, flow = flow}
 
 -- Leaves a graph without what nothing reads. Every pipeline ends so: the
 -- backend takes no parameter that is one value.
 const TIDY: any = {name = "tidy", passes = {"merge", "parameters", "prune"}, required = true}
+
+-- The passes that feed each other, to a fixed point.
+const SIMPLIFY: any = {name = "simplify", passes = {"merge", "number", "unnegate", "thread", "decide"}, rounds = 4}
 
 --- The pipelines a caller chooses between. `quick` is for code that must be
 --- ready soon: the window promoted and nothing else looked for. `full`
@@ -1210,7 +1546,9 @@ export const PIPELINES: any = {
     quick = {{name = "promote", passes = {"promote"}, required = true}, TIDY},
     full = {
         {name = "promote", passes = {"promote"}, required = true},
-        {name = "simplify", passes = {"merge", "number", "unnegate", "thread"}, rounds = 3},
+        SIMPLIFY,
+        {name = "peel", passes = {"peel"}},
+        SIMPLIFY,
         TIDY
     }
 }

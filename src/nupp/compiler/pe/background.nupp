@@ -1,0 +1,156 @@
+--[[
+Compiling off the running task, as a prototype
+(specs/todo/compiler/partial-evaluation-compiler.md, "Graph stage").
+
+A compile is a function of data: the bytecode, the handler graphs of its
+opcodes and the options in, the code's words out. `request` writes the first
+as a string and `compile` answers the second as one, so a worker lane, whose
+state shares nothing with the task that asked, can run it:
+
+    local task = scope:work(background.request(...), background.compile)
+    -- the interpreter keeps running the bytecode
+    local code = background.result(task:await())
+
+Nothing here publishes the code or enters it: the task that asked does.
+]]
+module nupp.compiler.pe.background
+
+local graphstage = require("nupp.compiler.pe.graphstage")
+local codetemplate = require("nupp.compiler.pe.codetemplate")
+local templateloader = require("nupp.compiler.pe.templateloader")
+local stitch = require("nupp.compiler.pe.stitch")
+
+-- Plain data as a string: nil, booleans, numbers, strings and tables of
+-- them, with no table reached twice on one path.
+local function write(out: {string}, value: any, open: any): nil
+    local kind = type(value)
+    if kind == "nil" then
+        out[#out + 1] = "z"
+    elseif kind == "boolean" then
+        out[#out + 1] = value and "t" or "f"
+    elseif kind == "number" and math.type(value) == "integer" then
+        out[#out + 1] = "i" .. tostring(value) .. ";"
+    elseif kind == "number" then
+        out[#out + 1] = "d" .. string.format("%a", value) .. ";"
+    elseif kind == "string" then
+        out[#out + 1] = "s" .. tostring(#value) .. ":"
+        out[#out + 1] = value
+    elseif kind == "table" then
+        assert(not open[value], "background: cyclic data")
+        open[value] = true
+        local count = 0
+        for _ in pairs(value) do
+            count = count + 1
+        end
+        out[#out + 1] = "{" .. tostring(count) .. ";"
+        for k, v in pairs(value) do
+            write(out, k, open)
+            write(out, v, open)
+        end
+        open[value] = nil
+    else
+        error("background: " .. kind .. " is not data", 0)
+    end
+end
+
+--- `value`, plain data, as a string `decode` reads.
+export function encode(value: any): string
+    local out: {string} = {}
+    write(out, value, {})
+
+    return table.concat(out)
+end
+
+--- The data `encode` wrote as `text`.
+export function decode(text: string): any
+    local at = 1
+
+    local function upto(mark: string): string
+        local stop = assert(string.find(text, mark, at, true), "background: truncated data")
+        local piece = string.sub(text, at, stop - 1)
+        at = stop + 1
+
+        return piece
+    end
+
+    local function read(): any
+        local tag = string.sub(text, at, at)
+        at = at + 1
+        if tag == "z" then
+            return nil
+        elseif tag == "t" or tag == "f" then
+            return tag == "t"
+        elseif tag == "i" then
+            return math.tointeger(tonumber(upto(";")))
+        elseif tag == "d" then
+            return tonumber(upto(";"))
+        elseif tag == "s" then
+            local size = math.tointeger(tonumber(upto(":"))) as integer
+            local piece = string.sub(text, at, at + size - 1)
+            at = at + size
+
+            return piece
+        end
+        assert(tag == "{", "background: unknown data")
+        local out: any = {}
+        for _ = 1, math.tointeger(tonumber(upto(";"))) as integer do
+            local k = read()
+            out[k] = read()
+        end
+
+        return out
+    end
+
+    return read()
+end
+
+--- The request to compile instructions `first` to `last` of `code` as
+--- `graphstage.compose` does, given `graphs`, then through the owned backend
+--- with `callees` the functions its code may call and `dispatch` where the
+--- context holds the dispatch table. `options` are `compose`'s, but for
+--- `inline`, which is a function.
+export function request(
+    graphs: {[integer]: any},
+    code: string,
+    first: integer,
+    last: integer,
+    options: any,
+    callees: any,
+    dispatch: integer
+): string
+    -- Only the graphs of the opcodes the instructions name.
+    local needed: {[integer]: any} = {}
+    for at = first, last do
+        local op = string.byte(code, at * graphstage.INSTRUCTION_BYTES + 1)
+        needed[op] = graphs[op]
+    end
+
+    return encode({
+        graphs = needed,
+        code = code,
+        first = first,
+        last = last,
+        options = options or {},
+        callees = callees,
+        dispatch = dispatch
+    })
+end
+
+--- Compiles `request`'s instructions and answers `{code, report}` encoded:
+--- what `stitch.stitch` answers for the one composed instruction, and the
+--- pass manager's report. A worker lane runs this; so can the task itself.
+export function compile(text: string): string
+    local r = decode(text)
+    local g, report = graphstage.compose(r.graphs, r.code, r.first, r.last, r.options)
+    local op = string.byte(r.code, r.first * graphstage.INSTRUCTION_BYTES + 1)
+    local template = codetemplate.build(g, op, "whole")
+    local handle = templateloader.loadCode(template, {opcode = op, callees = r.callees})
+    local stitched = stitch.stitch({[op] = handle}, r.code, r.first, r.first, r.dispatch)
+
+    return encode({code = stitched, report = report})
+end
+
+--- What `compile` answered, decoded.
+export function result(text: string): any
+    return decode(text)
+end
