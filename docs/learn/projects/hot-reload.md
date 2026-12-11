@@ -220,6 +220,5 @@ source does.
 
 The guarantees on this page are indexed to executable compiler-session, runtime,
 and standalone-command cases in
-`tests/integration/reload/hotreloadguaranteetest.lua`, and the runtime's half
-to `native/crates/vm/tests/hot_patch.rs`. The standalone cases edit a required
+`tests/integration/reload/hotreloadguaranteetest.lua`. The standalone cases edit a required
 module inside `nupp run --watch` processes.

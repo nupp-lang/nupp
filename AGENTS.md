@@ -68,10 +68,6 @@ and turns the formatting hook on:
 ./scripts/worktree example-task /private/tmp/nupp-example-task origin/core-dev
 ```
 
-When `sccache` is installed, `bin/nupp`, `scripts/toolchain` and
-`scripts/vm-cli` set `RUSTC_WRAPPER=sccache`, so parallel worktrees compile each
-Rust dependency once; set it yourself for direct `cargo` commands.
-
 Use task-specific branch and directory names. Never replace an existing
 cache path; inspect it instead. Run subsequent Nupp commands from the task
 worktree. Removing the completed worktree removes its local seeded caches, not

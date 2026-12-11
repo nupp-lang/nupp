@@ -10,7 +10,7 @@ again and matches its functions to the running ones by identity: lexical
 parent, name, and position among same-named siblings. The patch it prepares is
 that image behind a map the runtime's `vm.hotPatch` reads, so a matched
 function keeps its id and every closure, method and direct call takes the new
-body on its next call (`native/crates/vm/src/hotpatch.rs`).
+body on its next call.
 ]]
 module nupp.tools.hotsession
 

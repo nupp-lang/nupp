@@ -44,7 +44,7 @@ SWEEP_INTERVAL_SECONDS=600
 # The build key's own format: bumped when what it covers changes.
 BUILD_KEY_FORMAT=vm-build/1
 # What a compiler build reads, as `scripts/vm-cli` fingerprints it.
-BUILD_INPUTS="src templates native runtime scripts bin nupp.lua tests/run.lua Cargo.toml Cargo.lock rust-toolchain.toml .cargo"
+BUILD_INPUTS="src templates native vm runtime scripts bin nupp.lua tests/run.lua Cargo.toml Cargo.lock rust-toolchain.toml .cargo"
 
 usage() {
     sed -n '2,11p' "$0" | sed 's/^# //' >&2
