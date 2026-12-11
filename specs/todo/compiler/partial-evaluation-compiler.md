@@ -343,9 +343,9 @@ which need records, closures or suspension, follow all of `pe-tiers`.
         - [ ] `derived-aot-cleanups-drop` Drop, release and reassign owners through the evaluator
           - `drop`, the `release`, `borrow`, `borrowFrom` and `manage` ownership intrinsics, assignment over an owner and automatic re-initialization lower through the evaluator and release in the same order as `functiongraph` and interpretation, on error and on return.
           - The refusals for those constructs are gone, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
-        - [ ] `derived-aot-cleanups` Build every function that acquires cleanups through the evaluator
+        - [ ] `derived-aot-cleanups` Build every function that acquires cleanups, but for or-exits, through the evaluator
           - Captures that take ownership, closures that own, affine aggregates, partly moved owners, conditional owners and owning temporaries in a condition lower through the evaluator and release in the same order as `functiongraph` and interpretation, on error and on return.
-          - The route summary records no `acquires cleanups` refusal, `route.forOwner`'s cleanup variant and `cleanupGraph` are gone, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
+          - The route summary records no `acquires cleanups` refusal but for or-exits, `cleanupGraph` is gone, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
         - [ ] `derived-aot-varargs` Compile varargs and multiple results through the evaluator
           - Variadic parameters, `...` expressions, the tagged `varargPack` hook and calls whose every result a list takes lower through the evaluator and agree with `functiongraph` and interpretation, including `select('#')` and trailing nils.
           - The route summary records none of those refusals, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
@@ -354,7 +354,7 @@ which need records, closures or suspension, follow all of `pe-tiers`.
           - The route summary records no `tagged lowering through` refusal.
         - [ ] `derived-aot-syntax` Compile the remaining statements and expressions through the evaluator
           - Module expressions, or-exits (including those that release owners), binops outside their checked binop, pragmas, switch expressions, binding conditions, assignment to globals, `goto`, local type aliases, local function statements, `~>>` and unsigned 64-bit literals lower through the evaluator and agree with `functiongraph` and interpretation.
-          - The route summary records none of those refusals, and the evaluator's graphs pass every gate `route.refusal` checks, so no function falls back for a require-site mismatch, an unresolved value or an evaluator error.
+          - The route summary records none of those refusals and no `acquires cleanups` refusal, `route.forOwner`'s cleanup variant is gone, and the evaluator's graphs pass every gate `route.refusal` checks, so no function falls back for a require-site mismatch, an unresolved value or an evaluator error.
       - [ ] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph`
         - Every function lowers through the evaluator, and `functiongraph` is deleted.
         - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
