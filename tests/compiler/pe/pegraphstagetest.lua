@@ -5,8 +5,10 @@
 -- interpreter's handlers leave.
 --
 -- `NUPP_PE_MEASURE=1 ./bin/nupp test pegraphstagetest` also measures the
--- loops pemeasuretest measures, five ways, and writes
--- build/pe-graphstage-measure.md. Run it alone on a quiet machine.
+-- loops pemeasuretest measures and two of integer arithmetic, eight ways,
+-- and writes build/pe-graphstage-measure.md. Run it alone on a quiet
+-- machine. `NUPP_PE_SURVEY=1` writes what the arithmetic handlers hold to
+-- build/pe-graphstage-survey.txt.
 local test = require("assert")
 local paths = require("helpers.paths")
 local codetemplate = require("nupp.compiler.pe.codetemplate")
@@ -23,6 +25,7 @@ local ITERATIONS = FULL and 10000000 or 1000
 local ROUNDS = FULL and 5 or 1
 local COMPILES = FULL and 20 or 1
 local REPORT = paths.root .. "/build/pe-graphstage-measure.md"
+local INT = 0x7fff000000000000
 local TRUE, FALSE, CELL = 0x7ffb000000000000, 0x7ffa000000000000, 0xfffc000000004000
 
 local function scratch()
@@ -54,7 +57,7 @@ local function compiled(s, program, options, phases)
     end
     local op = program.code:byte(1)
     local template = codetemplate.build(g, op, "whole", phases)
-    local handle = loader.loadCode(template, {opcode = op, callees = harness.CALLEES})
+    local handle = loader.loadCode(template, {opcode = op, callees = s.callees or harness.CALLEES})
     local stitched = stitcher.stitch({[op] = handle}, program.code, 0, 0, s.dispatch)
     stitched.graph = g
 
@@ -88,6 +91,7 @@ function M.test_generated_programs_agree_with_the_interpreter()
     local programs = harness.generate(20261211, FULL and 300 or 60)
     agree(s, programs, nil, "promoted")
     agree(s, programs, {promote = false}, "in memory")
+    agree(s, programs, {speculate = true}, "speculating")
 end
 
 local function workloads()
@@ -119,6 +123,26 @@ local function workloads()
             }
         },
         {
+            name = "sum",
+            regs = {TRUE, INT, INT | 1, FALSE, INT | (1 << 40), INT, 0, 0},
+            body = {
+                {op = opcode("Add"), a = 1, b = 1, c = 2},
+                {op = opcode("Lt"), a = 3, b = 1, c = 4},
+                {op = jmpIf, a = 3, d = -3}
+            }
+        },
+        {
+            name = "sums",
+            regs = {TRUE, INT, INT | 1, FALSE, INT | (1 << 40), INT, INT | 3, 0},
+            body = {
+                {op = opcode("Add"), a = 1, b = 1, c = 2},
+                {op = opcode("Add"), a = 5, b = 5, c = 2},
+                {op = opcode("Add"), a = 6, b = 6, c = 5},
+                {op = opcode("Lt"), a = 3, b = 1, c = 4},
+                {op = jmpIf, a = 3, d = -5}
+            }
+        },
+        {
             name = "cells",
             body = {
                 {op = getCell, a = 3, b = 5},
@@ -142,7 +166,7 @@ local function program(w)
         remaining = ITERATIONS,
         cancelled = 0,
         status = 0,
-        regs = {TRUE, FALSE, 0, 0, 0, CELL, 0, 0}
+        regs = w.regs or {TRUE, FALSE, 0, 0, 0, CELL, 0, 0}
     }
 end
 
@@ -189,18 +213,134 @@ local function show(g)
     return table.concat(out, "\n")
 end
 
-function M.test_dump()
-    if not os.getenv("NUPP_PE_DUMP") then
+-- The leaf graph of the runtime function a call's declaration names, for
+-- the modules whose functions the graph stage inlines.
+local INLINED = {
+    ["nupp.runtime.core.guestarith"] = true,
+    ["nupp.runtime.core.coreintegers"] = true,
+    ["nupp.runtime.core.guestops"] = false
+}
+local ARITHMETIC = {"Add", "Lt"}
+
+local function resolver(s)
+    local nativegraph = require("nupp.compiler.vm.nativegraph")
+    local service = require("nupp.compiler.vm.nativeservice")
+    local made = {}
+    return function(declaration)
+        local key = tostring(declaration.moduleName) .. "." .. tostring(declaration.name)
+        if made[key] == nil then
+            made[key] = false
+            if INLINED[declaration.moduleName] then
+                local module = s.build.session.module(declaration.moduleName)
+                local owner = module.exports[declaration.name] or module.functions[declaration.name]
+                local ok, g = pcall(function()
+                    return nativegraph.compile(owner, service.options(s.build.catalog, owner))
+                end)
+                made[key] = ok and g or false
+                if not ok then
+                    io.stderr:write("no graph of " .. key .. ": " .. tostring(g) .. "\n")
+                end
+            end
+        end
+
+        return made[key] or nil
+    end
+end
+
+local function summary(g)
+    local m = graphstage.measure(g)
+    local calls, ops = {}, {}
+    for _, b in ipairs(g.blocks) do
+        for at, op in ipairs(b.op) do
+            ops[op] = (ops[op] or 0) + 1
+            if op == "NativeLeafCall" or op == "NativeHelperCall" then
+                local d = b.args[at][1]
+                local callee = tostring(d.moduleName) .. "." .. tostring(d.name)
+                calls[callee] = (calls[callee] or 0) + 1
+            end
+        end
+    end
+    local names, kinds = {}, {}
+    for k, v in pairs(calls) do
+        names[#names + 1] = k .. " x" .. v
+    end
+    for k, v in pairs(ops) do
+        kinds[#kinds + 1] = k .. " x" .. v
+    end
+    table.sort(names)
+    table.sort(kinds)
+
+    return (
+        "%d blocks, %d instructions, %d slot reads, %d slot writes, %d exits\n  calls: %s\n  ops: %s"
+    ):format(
+        m.blocks,
+        m.instructions,
+        m.slotReads,
+        m.slotWrites,
+        m.exits,
+        table.concat(names, ", "),
+        table.concat(kinds, ", ")
+    )
+end
+
+-- The build with the arithmetic opcodes' handlers added, their helpers
+-- inlined, and every runtime function they still call answering zero: the
+-- loops here stay on immediate integers, which call none.
+local function extended()
+    local s = harness.built()
+    if s.resolve then
+        return s
+    end
+    local handlers = require("nupp.compiler.pe.handlers")
+    s.resolve = resolver(s)
+    local callees = {}
+    for k in pairs(harness.CALLEES) do
+        callees[k] = true
+    end
+    for _, name in ipairs(ARITHMETIC) do
+        local code = opcode(name)
+        local g = graphstage.inline(handlers.derive(s.step, code, s.build).graph, s.resolve)
+        s.graphs[code] = g
+        for _, b in ipairs(g.blocks) do
+            for at, op in ipairs(b.op) do
+                if op == "NativeLeafCall" then
+                    local d = b.args[at][1]
+                    local callee = d.moduleName .. "." .. d.name
+                    if not harness.CALLEES[callee] then
+                        harness.EXTRA.callees[callee] = true
+                    end
+                    callees[callee] = true
+                end
+            end
+        end
+        harness.EXTRA.opcodes[#harness.EXTRA.opcodes + 1] = {name = name, code = code}
+    end
+    s.callees = callees
+    for _, name in ipairs(ARITHMETIC) do
+        local code = opcode(name)
+        s.templates[code] = codetemplate.build(s.graphs[code], code, "template_" .. name)
+        s.handles[code] = loader.loadCode(s.templates[code], {opcode = code, callees = callees})
+    end
+
+    return s
+end
+
+function M.test_survey()
+    if not os.getenv("NUPP_PE_SURVEY") then
         return
     end
-    local s = harness.built()
+    local s = extended()
     local out = {}
-    for _, w in ipairs(workloads()) do
-        local p = program(w)
-        out[#out + 1] = "== " .. w.name .. " in memory\n" .. show(composed(s, p, {promote = false}))
-        out[#out + 1] = "== " .. w.name .. " promoted\n" .. show(composed(s, p))
+    local graphs = s.graphs
+    for _, name in ipairs(ARITHMETIC) do
+        out[#out + 1] = name .. " inlined: " .. summary(graphs[opcode(name)])
+        out[#out + 1] = "  template: " .. #s.templates[opcode(name)].words .. " words"
     end
-    harness.write(paths.root .. "/build/pe-graphstage-dump.txt", table.concat(out, "\n") .. "\n")
+    local code = encode({{op = opcode("Add"), a = 1, b = 1, c = 2}, {op = HALT}})
+    local g = graphstage.compose(graphs, code, 0, 1, {speculate = true, promote = false})
+    out[#out + 1] = "add speculating: " .. summary(g)
+    out[#out + 1] = show(g)
+    harness.write(paths.root .. "/build/pe-graphstage-survey.txt", table.concat(out, "\n") .. "\n")
 end
 
 local function median(values)
@@ -222,7 +362,7 @@ function M.test_measure()
     if not harness.arm64() then
         return
     end
-    local s = harness.built()
+    local s = extended()
     local ws = workloads()
     local programs = {}
     for i, w in ipairs(ws) do
@@ -258,7 +398,8 @@ function M.test_measure()
                     })
                 )
             },
-            {"composed, window promoted", graphstage.measure(composed(s, programs[i]))}
+            {"composed, window promoted", graphstage.measure(composed(s, programs[i]))},
+            {"composed, speculating", graphstage.measure(composed(s, programs[i], {speculate = true}))}
         }
         for _, row in ipairs(rows) do
             local m = row[2]
@@ -281,14 +422,14 @@ function M.test_measure()
         phases[i] = {}
         local made
         for _ = 1, COMPILES do
-            made = compiled(s, programs[i], nil, phases[i])
+            made = compiled(s, programs[i], {speculate = true}, phases[i])
         end
         words[i] = #made.words
         stitchedWords[i] = #stitcher.stitch(s.handles, programs[i].code, 0, #w.body, s.dispatch).words
     end
     out[#out + 1] = "\n## Compile time\n"
     out[#out + 1] = "Milliseconds of processor time per loop by pass, the compiler running as bytecode."
-    out[#out + 1] = "Compose is the graph stage; the rest is the owned backend.\n"
+    out[#out + 1] = "Compose is the graph stage, speculating; the rest is the owned backend.\n"
     local PASSES = {"compose", "holes", "verify", "lower", "allocate", "select", "locate"}
     out[#out + 1] = "| loop | words | stitched words | " .. table.concat(PASSES, " | ") .. " | us per word |"
     out[#out + 1] = "|" .. string.rep(" --- |", #PASSES + 4)
@@ -345,6 +486,22 @@ function M.test_measure()
                     return composed(s, p)
                 end)
             end
+        },
+        {
+            "graph stage, speculating, owned backend",
+            function(dir)
+                return harness.runStitched(s, programs, dir, function(p)
+                    return compiled(s, p, {speculate = true})
+                end)
+            end
+        },
+        {
+            "graph stage, speculating, clang",
+            function(dir)
+                return harness.runInterpreted(s, programs, dir, function(p)
+                    return composed(s, p, {speculate = true})
+                end)
+            end
         }
     }
     local samples = {}
@@ -379,6 +536,7 @@ function M.test_measure()
         header[#header + 1] = kind[1]
     end
     header[#header + 1] = "interpreter / graph stage"
+    header[#header + 1] = "interpreter / speculating"
     out[#out + 1] = "| " .. table.concat(header, " | ") .. " |"
     out[#out + 1] = "|" .. string.rep(" --- |", #header)
     for i, w in ipairs(ws) do
@@ -388,6 +546,7 @@ function M.test_measure()
             row[#row + 1] = ("%.2f"):format(ns[k])
         end
         row[#row + 1] = ("%.2f"):format(ns[1] / ns[4])
+        row[#row + 1] = ("%.2f"):format(ns[1] / ns[7])
         out[#out + 1] = "| " .. table.concat(row, " | ") .. " |"
     end
     local _, machine = harness.shellRun("sysctl -n machdep.cpu.brand_string; uname -sm")

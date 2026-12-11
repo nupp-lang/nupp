@@ -146,46 +146,69 @@ which is the inlining and folding a C compiler supplied.
 ### Graph-stage evidence
 
 A prototype (`nupp.compiler.pe.graphstage`, 2026-12-11) composes a run of
-bytecode into one handler-ABI native graph: it evaluates each instruction's
-derived handler graph with the instruction known, turns a dispatch to a pc
-inside the run into a jump, and promotes the value window's slots to SSA
-values, written back before a call and before an exit. It has one entry, no
-recovery records beyond the written-back window, and assumes a call leaves
-the window alone. The owned backend lowers the graph unchanged, as one
-template. `pegraphstagetest` holds it to the shipped handlers on generated
-programs, with and without promotion.
+bytecode into one handler-ABI native graph. It evaluates each instruction's
+derived handler graph with the instruction known, and:
 
-Nanoseconds per iteration on the four loops of `pemeasuretest`, 10,000,000
-iterations, median of 5, Apple M5 Pro. The interpreter is the shipped
-handlers as generated C under `clang -O2`; "clang" is the composed graph
-through `cemit.handlergraph`, as a bound on what a better backend gets from
-the same graph.
+- turns a dispatch to a pc inside the run into a jump;
+- inlines the leaf graphs of the runtime helpers a handler calls
+  (`guestarith`, `coreintegers`), so that an operation the instruction fixes
+  folds through them;
+- promotes the value window's slots to SSA values, written back before a
+  call and before an exit;
+- speculates: a branch edge that leads only to code that calls the runtime
+  or fails, taken before the instruction has had an effect, becomes an exit
+  that has the interpreter run the instruction;
+- merges straight-line blocks.
 
-| loop | bytecodes | interpreter | stitched | graph stage | graph stage, window in memory | graph stage, clang | interpreter / graph stage |
+No rule names a guest opcode. It has one entry, no recovery records beyond
+the written-back window, assumes a call leaves the window alone, and takes
+"calls the runtime" as its only profile. The owned backend lowers the graph
+unchanged, as one template. `pegraphstagetest` holds it to the shipped
+handlers on generated programs.
+
+Nanoseconds per iteration, 10,000,000 iterations, median of 5, Apple M5 Pro.
+The first three loops and `cells` are `pemeasuretest`'s; `sum` and `sums` are
+integer `Add`, `Lt` and `JmpIf`. The interpreter is the handlers as generated
+C under `clang -O2`, with the arithmetic helpers inlined for `sum` and
+`sums`. "clang" is the composed graph through `cemit.handlergraph`: what a
+better backend gets from the same graph.
+
+| loop | bytecodes | interpreter | stitched | graph stage | speculating | speculating, clang | interpreter / speculating |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| toggle | 3 | 2.94 | 4.20 | 2.19 | 2.29 | 1.12 | 1.34 |
-| moves | 8 | 4.61 | 4.40 | 1.28 | 3.00 | 0.99 | 3.61 |
-| branchy | 5 | 2.60 | 2.88 | 1.46 | 2.54 | 1.21 | 1.78 |
-| cells | 4 | 2.67 | 3.35 | 2.72 | 2.02 | 1.34 | 0.98 |
+| toggle | 3 | 3.29 | 4.22 | 2.28 | 2.08 | 1.15 | 1.58 |
+| moves | 8 | 4.56 | 4.40 | 1.33 | 1.40 | 1.02 | 3.26 |
+| branchy | 5 | 2.61 | 2.89 | 1.43 | 1.37 | 1.24 | 1.91 |
+| sum | 3 | 2.99 | 6.33 | 4.76 | 4.87 | 1.86 | 0.61 |
+| sums | 5 | 5.92 | 11.39 | 9.09 | 8.98 | 3.14 | 0.66 |
+| cells | 4 | 2.60 | 3.35 | 2.72 | 2.72 | 1.15 | 0.96 |
 
 What it shows:
 
-- The graph stage with the owned backend beats the interpreter on three
-  loops and the stitched code on all four. Stitched code beat the
-  interpreter on one.
-- Promotion is most of it where a loop moves values (`moves`, `branchy`) and
-  a loss on `cells`, whose call to `cellHeader` every iteration makes the
-  window be written back every iteration. A call needs an effect summary
-  saying whether it reads the window, which is a fact of the rules above.
+- The graph is right and the owned backend is the limit. Under clang the
+  composed graph beats the interpreter on every loop, by 1.6 to 4.5 times.
+  Under the owned backend it wins where a loop moves values and loses on
+  arithmetic, where it is 2.6 to 2.9 times slower than clang on the same
+  graph. The backend's code quality gates the graph stage and comes before
+  speculation in the order of work.
+- It beats the stitched code on every loop, by 1.2 to 3.3 times.
+- An arithmetic handler does its work in a call (`guestarith.arithmetic`),
+  so nothing improves until the helper's graph is inlined. With it inlined
+  and the operation known, an `Add` keeps the integer and float paths and
+  drops modulo.
+- Speculating on calls removes every runtime call from an `Add` (20 exits
+  become 6) and nearly halves the code, yet does not change its speed under
+  the owned backend. What remains is tag tests on values of unknown type: a
+  type fact, from the checker or a profile, is what removes them.
+- Promotion is most of the gain where a loop moves values and a loss on
+  `cells`, whose call to `cellHeader` every iteration writes the window back
+  every iteration. A call needs an effect summary.
 - Carrying a known value across a block parameter mattered: without it no
   slot index was known past a block boundary and promotion did not apply.
-- The same graph under clang is 1.2 to 2 times faster again. That is the
-  owned backend's code, not the graph: every block still passes each
-  promoted slot as a parameter, and nothing merges blocks.
-- Compiling costs 9 to 18 ms a loop with the compiler running as bytecode,
-  60 to 130 microseconds a word, most of it in register allocation, which
-  grows with the block parameters promotion adds. The graph stage itself is
-  1.4 to 2.2 ms. The code is 134 to 187 words against 173 to 306 stitched.
+- Compiling costs 9 to 14 ms for the small loops and 190 to 460 ms for the
+  arithmetic ones, with the compiler running as bytecode. Register
+  allocation is most of it and grows faster than the code: it was five
+  times worse before blocks were merged. The graph stage itself is 1.5 to
+  65 ms.
 
 ### Decisions
 

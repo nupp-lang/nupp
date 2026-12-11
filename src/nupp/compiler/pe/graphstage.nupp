@@ -292,6 +292,109 @@ local function evaluate(h: any, code: string, base: integer, pc: integer): (any,
     return lat, runs, taken
 end
 
+-- Operations that change what the interpreter would find.
+const EFFECTS: {
+    [string]: boolean
+} = {FrameSlotWrite = true, NativeStore = true, NativeLeafCall = true, NativeHelperCall = true}
+
+-- The branch edges of handler graph `h`, evaluated to `runs` and `taken`,
+-- to leave by: `[block][edge]` is true where the edge leads only to code
+-- that calls the runtime or fails, the branch's other edge does not, and
+-- nothing on the way to the branch has had an effect, so the interpreter
+-- can run the instruction from its start instead. A call is the mark of a
+-- path the handler's author kept out of line; a profile would say it of
+-- the paths a program does not take.
+local function coldEdges(h: any, runs: any, taken: any): any
+    local function successors(bi: integer): {any}
+        local term = h.blocks[bi].term
+        if term.kind ~= "jump" and term.kind ~= "branch" then
+            return {}
+        elseif taken[bi] ~= nil then
+            return {term.edges[taken[bi]]}
+        end
+
+        return term.edges
+    end
+
+    local effect: any = {}
+    local hot: any = {}
+    for bi, b in ipairs(h.blocks) do
+        if runs[bi] then
+            local calls = false
+            for _, op in ipairs(b.op) do
+                effect[bi] = effect[bi] or EFFECTS[op] == true
+                calls = calls or op == "NativeLeafCall" or op == "NativeHelperCall"
+            end
+            local kind = b.term.kind
+            if calls or kind ~= "dispatch" and kind ~= "enter" and kind ~= "jump" and kind ~= "branch" then
+                hot[bi] = false
+            elseif kind == "dispatch" or kind == "enter" then
+                hot[bi] = true
+            end
+        end
+    end
+    -- A block is hot when some way from it reaches the next instruction
+    -- with no call.
+    local changed = true
+    while changed do
+        changed = false
+        for bi in ipairs(h.blocks) do
+            if runs[bi] and hot[bi] == nil then
+                for _, e in ipairs(successors(bi)) do
+                    if hot[e.target] == true then
+                        hot[bi] = true
+                        changed = true
+                    end
+                end
+            end
+        end
+    end
+    -- Whether an effect may have happened by a block's end, not counting
+    -- the ways that leave: each edge found cold can clear the blocks after
+    -- it, so this repeats until it finds none.
+    local cold: any = {}
+    local found = true
+    while found do
+        found = false
+        local reached: any = {[1] = true}
+        local dirty: any = {}
+        changed = true
+        while changed do
+            changed = false
+            for bi in ipairs(h.blocks) do
+                if reached[bi] then
+                    local now = dirty[bi] or effect[bi]
+                    for ei, e in ipairs(successors(bi)) do
+                        local leaves = cold[bi] and cold[bi][taken[bi] == nil and ei or taken[bi]]
+                        if not leaves then
+                            if not reached[e.target] then
+                                reached[e.target] = true
+                                changed = true
+                            end
+                            if now and not dirty[e.target] then
+                                dirty[e.target] = true
+                                changed = true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        for bi, b in ipairs(h.blocks) do
+            local open = reached[bi] and cold[bi] == nil and not dirty[bi] and not effect[bi]
+            if open and b.term.kind == "branch" and taken[bi] == nil then
+                local first, second = hot[b.term.edges[1].target] == true, hot[b.term.edges[2].target] == true
+                if first ~= second then
+                    cold[bi] = {[1] = not first, [2] = not second}
+                    found = true
+                end
+            end
+        end
+    end
+
+    return cold
+end
+
 local function append(b: any, op: string, dst: integer, args: any): nil
     local at = #b.op + 1
     b.op[at], b.dst[at], b.args[at], b.pos[at], b.cert[at] = op, dst, args, 0, 0
@@ -374,10 +477,83 @@ local function termValues(term: any): {integer}
     return out
 end
 
+-- Joins each block of `g` to the block it jumps to when nothing else goes
+-- there, whose parameters are then the jump's arguments, and drops the
+-- blocks nothing reaches. Block 1 stays the entry.
+local function merge(g: any): nil
+    local incoming: {[integer]: integer} = {}
+    local reached: {[integer]: boolean} = {[1] = true}
+    local work: {integer} = {1}
+    while #work > 0 do
+        local bi = table.remove(work) as integer
+        for _, e in ipairs(g.blocks[bi].term.edges or {}) do
+            incoming[e.target] = (incoming[e.target] or 0) + 1
+            if not reached[e.target] then
+                reached[e.target] = true
+                work[#work + 1] = e.target
+            end
+        end
+    end
+    local gone: {[integer]: boolean} = {}
+    for bi, a in ipairs(g.blocks) do
+        while reached[bi] and not gone[bi] and a.term.kind == "jump" do
+            local e = a.term.edges[1]
+            local b = g.blocks[e.target]
+            if e.target == bi or e.target == 1 or incoming[e.target] ~= 1 then
+                break
+            end
+            local alias: any = {}
+            for i, p in ipairs(b.params) do
+                alias[p] = e.args[i]
+            end
+
+            local function map(v: integer): integer
+                return alias[v] or v
+            end
+
+            for at, op in ipairs(b.op) do
+                append(a, op, b.dst[at], mapped(op, b.args[at], map))
+            end
+            local term = shallow(b.term)
+            if term.value then
+                term.value = map(term.value)
+            end
+            if term.args then
+                term.args = mappedList(term.args, map)
+            end
+            if term.edges then
+                local edges: {any} = {}
+                for i, each in ipairs(term.edges) do
+                    edges[i] = {target = each.target, args = mappedList(each.args, map)}
+                end
+                term.edges = edges
+            end
+            a.term = term
+            gone[e.target] = true
+        end
+    end
+    local kept: {any} = {}
+    local renumbered: {[integer]: integer} = {}
+    for bi, b in ipairs(g.blocks) do
+        if reached[bi] and not gone[bi] then
+            kept[#kept + 1] = b
+            renumbered[bi] = #kept
+            b.id = #kept
+        end
+    end
+    for _, b in ipairs(kept) do
+        for _, e in ipairs(b.term.edges or {}) do
+            e.target = renumbered[e.target]
+        end
+    end
+    g.blocks = kept
+end
+
 --- Removes from `g` every block parameter all of whose incoming values are
 --- one value, every pure instruction nothing reads, and every parameter
 --- nothing reads. The entry block is block 1 and has no parameters.
 export function clean(g: any): nil
+    merge(g)
     -- Parameters that only ever hold one value are that value.
     local alias: any = {}
 
@@ -532,7 +708,8 @@ end
 --- each read at a known slot becomes the value the slot holds, each write a
 --- new value for it, and the window is written back before every call and
 --- every exit, only the slots that may have been written since the last.
---- Answers false, leaving `g` alone, when a slot is not known. The entry
+--- A read or write of a slot that is not known is left as it is, with the
+--- window written back before it and read again after a write. The entry
 --- block is block 1, has no parameters and no edge reaches it.
 export function promote(g: any): boolean
     local defs = definitions(g)
@@ -550,31 +727,47 @@ export function promote(g: any): boolean
         return math.tointeger(tonumber(b.args[d.at][1]))
     end
 
+    -- The slot of the value window instruction `at` of `b` reads or writes,
+    -- or true when it reads or writes one that is not known.
+    local function access(b: any, at: integer): (integer?, boolean)
+        local op = b.op[at]
+        if op ~= "FrameSlotRead" and op ~= "FrameSlotWrite" then
+            return nil, false
+        end
+        local args = b.args[at]
+        if args[op == "FrameSlotRead" and 4 or 5].class ~= "v" then
+            return nil, false
+        end
+        local slot = slotOf(args[3])
+        if slot == nil or args[2] ~= WINDOW or args[1] ~= PARAMS then
+            return nil, true
+        end
+
+        return slot, false
+    end
+
+    -- Found before any instruction moves.
+    local slotAt: any = {}
+    local unknownAt: any = {}
     local seen: {[integer]: boolean} = {}
     local slots: {integer} = {}
-    local frame: integer? = nil
+    local frame: integer = PARAMS
     local readContract: any = nil
     local writeContract: any = nil
-    for _, b in ipairs(g.blocks) do
+    for bi, b in ipairs(g.blocks) do
+        slotAt[bi], unknownAt[bi] = {}, {}
         for at, op in ipairs(b.op) do
-            if op == "FrameSlotRead" or op == "FrameSlotWrite" then
-                local args = b.args[at]
-                local contract = args[op == "FrameSlotRead" and 4 or 5]
-                if contract.class == "v" then
-                    local slot = slotOf(args[3])
-                    if slot == nil or args[2] ~= WINDOW or args[1] > PARAMS or frame ~= nil and frame ~= args[1] then
-                        return false
-                    end
-                    frame = args[1]
-                    if op == "FrameSlotRead" then
-                        readContract = contract
-                    else
-                        writeContract = contract
-                    end
-                    if not seen[slot as integer] then
-                        seen[slot as integer] = true
-                        slots[#slots + 1] = slot as integer
-                    end
+            local slot, unknown = access(b, at)
+            slotAt[bi][at], unknownAt[bi][at] = slot, unknown
+            if slot ~= nil then
+                if op == "FrameSlotRead" then
+                    readContract = b.args[at][4]
+                else
+                    writeContract = b.args[at][5]
+                end
+                if not seen[slot as integer] then
+                    seen[slot as integer] = true
+                    slots[#slots + 1] = slot as integer
                 end
             end
         end
@@ -602,27 +795,6 @@ export function promote(g: any): boolean
         return op == "NativeLeafCall" or op == "NativeHelperCall"
     end
 
-    local function window(b: any, at: integer): integer?
-        local op = b.op[at]
-        if op ~= "FrameSlotRead" and op ~= "FrameSlotWrite" then
-            return nil
-        end
-        local args = b.args[at]
-        if args[op == "FrameSlotRead" and 4 or 5].class ~= "v" then
-            return nil
-        end
-
-        return slotOf(args[3])
-    end
-
-    -- The slot each instruction reads or writes, found before any moves.
-    local slotAt: any = {}
-    for bi, b in ipairs(g.blocks) do
-        slotAt[bi] = {}
-        for at in ipairs(b.op) do
-            slotAt[bi][at] = window(b, at)
-        end
-    end
     -- The slots that may have been written since the window was last
     -- written back, at each block's start.
     local dirtyIn: any = {}
@@ -638,7 +810,7 @@ export function promote(g: any): boolean
                 local slot = slotAt[bi][at]
                 if slot ~= nil and op == "FrameSlotWrite" then
                     dirty[slot] = true
-                elseif calls(op) then
+                elseif calls(op) or unknownAt[bi][at] then
                     dirty = {}
                 end
             end
@@ -704,10 +876,19 @@ export function promote(g: any): boolean
                 current[slot] = resolve(argss[at][4])
                 dirty[slot] = true
             else
-                if calls(op) then
+                if calls(op) or unknownAt[bi][at] then
                     writeBack()
                 end
                 append(b, op, dsts[at], mapped(op, argss[at], resolve))
+                if unknownAt[bi][at] and op == "FrameSlotWrite" then
+                    -- Any slot may have been written: read them again.
+                    for _, each in ipairs(slots) do
+                        local index = constant(g, b, each, "int64")
+                        local id = graph.nativeValue(g, readContract.kind)
+                        append(b, "FrameSlotRead", id, {frame, WINDOW, index, readContract})
+                        current[each] = id
+                    end
+                end
             end
         end
         local term = b.term
@@ -735,8 +916,9 @@ end
 -- `g` with its values numbered again, so that every value is defined.
 local function compact(g: any): any
     local out = graph.newNative(g.native.params, g.native.result, g.native.abi)
+    out.source = g.source
     local ids: any = {}
-    for v = 1, PARAMS do
+    for v = 1, #g.native.params do
         ids[v] = v
     end
 
@@ -766,6 +948,7 @@ local function compact(g: any): any
             append(nb, op, b.dst[at] ~= 0 and ids[b.dst[at]] or 0, mapped(op, b.args[at], map))
         end
         local term = shallow(b.term)
+        term.pos = 0
         if term.value then
             term.value = map(term.value)
         end
@@ -783,6 +966,207 @@ local function compact(g: any): any
     end
 
     return out
+end
+
+-- Whether leaf graph `c` can stand in place of a call of it: every way out
+-- of it is a return.
+local function inlinable(c: any): boolean
+    if c.native == nil or c.native.abi ~= "leaf" or #c.blocks[1].params > 0 then
+        return false
+    end
+    for _, b in ipairs(c.blocks) do
+        local kind = b.term.kind
+        if kind ~= "return" and kind ~= "jump" and kind ~= "branch" then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- Replaces the call at instruction `at` of block `b` of `g` by leaf graph
+-- `c`'s blocks. The rest of `b` becomes a block of its own, which takes the
+-- result and what it reads of `b` as parameters; a block reads another's
+-- values only so, so each copied block carries those and the arguments.
+local function splice(g: any, b: any, at: integer, c: any): nil
+    local ops, dsts, argss, term = b.op, b.dst, b.args, b.term
+    local count = #c.native.params
+    local before: {[integer]: boolean} = {}
+    for _, p in ipairs(b.params) do
+        before[p] = true
+    end
+    for i = 1, at - 1 do
+        if dsts[i] ~= 0 then
+            before[dsts[i]] = true
+        end
+    end
+    local live: {integer} = {}
+    local seen: {[integer]: boolean} = {}
+
+    local function use(v: integer): nil
+        if before[v] and not seen[v] then
+            seen[v] = true
+            live[#live + 1] = v
+        end
+    end
+
+    for i = at + 1, #ops do
+        local sig = parsed[ops[i]]
+        for j, a in ipairs(argss[i]) do
+            if type(a) == "number" and valueOperand(sig, j) then
+                use(a)
+            end
+        end
+    end
+    for _, v in ipairs(termValues(term)) do
+        use(v)
+    end
+    for _, e in ipairs(term.edges or {}) do
+        for _, v in ipairs(e.args) do
+            use(v)
+        end
+    end
+    -- The rest of the block.
+    local rest = graph.block(g)
+    local renamed: any = {}
+    if dsts[at] ~= 0 then
+        rest.params[1] = dsts[at]
+    end
+    for _, v in ipairs(live) do
+        renamed[v] = graph.nativeValue(g, g.exactTypes[v])
+        rest.params[#rest.params + 1] = renamed[v]
+    end
+
+    local function after(v: integer): integer
+        return renamed[v] or v
+    end
+
+    for i = at + 1, #ops do
+        append(rest, ops[i], dsts[i], mapped(ops[i], argss[i], after))
+    end
+    local moved = shallow(term)
+    moved.pos = 0
+    if moved.value then
+        moved.value = after(moved.value)
+    end
+    if moved.args then
+        moved.args = mappedList(moved.args, after)
+    end
+    if moved.edges then
+        local edges: {any} = {}
+        for i, e in ipairs(moved.edges) do
+            edges[i] = {target = e.target, args = mappedList(e.args, after)}
+        end
+        moved.edges = edges
+    end
+    rest.term = moved
+    -- The callee's blocks.
+    local blocks: {any} = {}
+    local ids: any = {}
+    for ci, cb in ipairs(c.blocks) do
+        local nb = graph.block(g)
+        blocks[ci] = nb
+        for _, p in ipairs(cb.params) do
+            ids[p] = graph.nativeValue(g, c.exactTypes[p])
+            nb.params[#nb.params + 1] = ids[p]
+        end
+        for _, d in ipairs(cb.dst) do
+            if d ~= 0 then
+                ids[d] = graph.nativeValue(g, c.exactTypes[d])
+            end
+        end
+    end
+    for ci, cb in ipairs(c.blocks) do
+        local nb = blocks[ci]
+        local carried: {integer} = {}
+        for p = 1, count do
+            carried[p] = graph.nativeValue(g, c.exactTypes[p])
+            nb.params[#nb.params + 1] = carried[p]
+        end
+        for i, v in ipairs(live) do
+            carried[count + i] = graph.nativeValue(g, g.exactTypes[v])
+            nb.params[#nb.params + 1] = carried[count + i]
+        end
+
+        local function map(v: integer): integer
+            if v <= count then
+                return carried[v]
+            end
+
+            return ids[v]
+        end
+
+        for i, op in ipairs(cb.op) do
+            local args = mapped(op, cb.args[i], map)
+            if op == "NativeLoad" or op == "NativeStore" then
+                -- Memory is read as the caller's ABI reads it.
+                local at = op == "NativeStore" and 4 or 3
+                local contract: any = shallow(args[at])
+                contract.source = g.native.abi == "leaf" and "borrowed" or "live"
+                args[at] = contract
+            end
+            append(nb, op, cb.dst[i] ~= 0 and ids[cb.dst[i]] or 0, args)
+        end
+        local ct = cb.term
+        if ct.kind == "return" then
+            local args: {integer} = {}
+            if dsts[at] ~= 0 then
+                args[1] = map(ct.value)
+            end
+            for i = 1, #live do
+                args[#args + 1] = carried[count + i]
+            end
+            nb.term = {kind = "jump", edges = {{target = rest.id, args = args}}, pos = 0}
+        else
+            local edges: {any} = {}
+            for i, e in ipairs(ct.edges) do
+                local args = mappedList(e.args, map)
+                for _, v in ipairs(carried) do
+                    args[#args + 1] = v
+                end
+                edges[i] = {target = blocks[e.target].id, args = args}
+            end
+            nb.term = {kind = ct.kind, value = ct.value and map(ct.value) or nil, edges = edges, pos = 0}
+        end
+    end
+    -- The block up to the call, which enters the callee.
+    local enter: {integer} = {}
+    for i = 2, count + 1 do
+        enter[#enter + 1] = argss[at][i]
+    end
+    for _, v in ipairs(live) do
+        enter[#enter + 1] = v
+    end
+    b.op, b.dst, b.args, b.pos, b.cert = {}, {}, {}, {}, {}
+    for i = 1, at - 1 do
+        append(b, ops[i], dsts[i], argss[i])
+    end
+    b.term = {kind = "jump", edges = {{target = blocks[1].id, args = enter}}, pos = 0}
+end
+
+--- A copy of native graph `h` in which each call `resolve` answers a leaf
+--- graph for, given the call's declaration, is that graph's blocks, the
+--- calls they make included, up to `limit` calls.
+export function inline(h: any, resolve: any, limit: integer?): any
+    local g = compact(h)
+    local budget: integer = limit or 64
+    local bi = 1
+    while bi <= #g.blocks do
+        local b = g.blocks[bi]
+        for at, op in ipairs(b.op) do
+            if op == "NativeLeafCall" and budget > 0 then
+                local callee = resolve(b.args[at][1])
+                if callee ~= nil and inlinable(callee) then
+                    budget = budget - 1
+                    splice(g, b, at, callee)
+                    break
+                end
+            end
+        end
+        bi = bi + 1
+    end
+
+    return g
 end
 
 --- What a graph holds: its blocks, its instructions, and how many of them
@@ -823,7 +1207,9 @@ end
 --- handler ABI's arguments a dispatch to it passes. `graphs` holds the
 --- derived handler graph of each opcode that has one; an instruction
 --- without one, or outside the run, is an exit: a dispatch to its pc.
---- `options.promote = false` leaves the value window in memory.
+--- `options.promote = false` leaves the value window in memory,
+--- `options.inline` is `inline`'s resolver for the handlers' calls, and
+--- `options.speculate` leaves by the edges `coldEdges` finds.
 export function compose(graphs: {[integer]: any}, code: string, first: integer, last: integer, options: any?): any
     assert(
         first >= 0 and last >= first and (last + 1) * INSTRUCTION_BYTES <= #code,
@@ -834,6 +1220,8 @@ export function compose(graphs: {[integer]: any}, code: string, first: integer, 
         "graphstage: the first instruction has no handler graph"
     )
     local g = graph.newNative(model.native.params, model.native.result, model.native.abi)
+    -- The code is the step function's, as each handler is.
+    g.source = model.source
     local base = first * INSTRUCTION_BYTES
     local entry = graph.block(g)
     local entries: {[integer]: integer} = {}
@@ -853,12 +1241,48 @@ export function compose(graphs: {[integer]: any}, code: string, first: integer, 
         return i >= first and i <= last and graphs[string.byte(code, i * INSTRUCTION_BYTES + 1)] ~= nil
     end
 
+    -- Each opcode's handler graph, with the helpers it calls inlined.
+    local prepared: {[integer]: any} = {}
+
+    local function handler(opcode: integer): any
+        if prepared[opcode] == nil then
+            local h = graphs[opcode]
+            if options ~= nil and options.inline ~= nil then
+                h = inline(h, options.inline)
+            end
+            prepared[opcode] = h
+        end
+
+        return prepared[opcode]
+    end
+
     entry.term = {kind = "jump", edges = {{target = entryOf(first), args = {}}}, pos = 0}
     while #pending > 0 do
         local i = table.remove(pending) as integer
-        local h = graphs[string.byte(code, i * INSTRUCTION_BYTES + 1)]
+        local h = handler(string.byte(code, i * INSTRUCTION_BYTES + 1) as integer)
         local pc = (i - first) * INSTRUCTION_BYTES
         local lat, runs, taken = evaluate(h, code, base, pc)
+        local cold: any = {}
+        if options ~= nil and options.speculate then
+            cold = coldEdges(h, runs, taken)
+            -- What still runs once the cold edges leave.
+            local reached: any = {[1] = true}
+            local work: {integer} = {1}
+            while #work > 0 do
+                local bi = table.remove(work) as integer
+                local term = h.blocks[bi].term
+                if term.kind == "jump" or term.kind == "branch" then
+                    for ei, e in ipairs(term.edges) do
+                        local follows = (taken[bi] == nil or taken[bi] == ei) and not (cold[bi] and cold[bi][ei])
+                        if follows and not reached[e.target] then
+                            reached[e.target] = true
+                            work[#work + 1] = e.target
+                        end
+                    end
+                end
+            end
+            runs = reached
+        end
         local blocks: {[integer]: any} = {[1] = g.blocks[entries[i]]}
         for bi in ipairs(h.blocks) do
             if runs[bi] and bi > 1 then
@@ -936,7 +1360,14 @@ export function compose(graphs: {[integer]: any}, code: string, first: integer, 
                 if kind == "jump" or kind == "branch" then
                     local edges: {any} = {}
                     for ei, e in ipairs(hb.term.edges) do
-                        if taken[bi] == nil or taken[bi] == ei then
+                        if cold[bi] and cold[bi][ei] then
+                            -- Leave: the interpreter runs this instruction.
+                            local leave = graph.block(g)
+                            current = leave
+                            leave.term = {kind = "dispatch", args = {map(PC), 2, 3, 4, 5, 6}, edges = {}, pos = 0}
+                            current = b
+                            edges[#edges + 1] = {target = leave.id, args = {}}
+                        elseif taken[bi] == nil or taken[bi] == ei then
                             edges[#edges + 1] = {target = blocks[e.target].id, args = mappedList(e.args, map)}
                         end
                     end

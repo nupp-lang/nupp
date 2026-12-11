@@ -40,6 +40,11 @@ local CALLEES = {
     -- context carries templates: never here.
     ["nupp.runtime.core.tiering.backEdge"] = true
 }
+-- What a suite adds to the six derived opcodes: `callees`, by name, which
+-- answer zero in both runs, and `opcodes`, each a {name, code} whose handler
+-- graph is in the build's `graphs` and whose generated C the interpreter
+-- runs.
+local EXTRA = {callees = {}, opcodes = {}}
 -- The window's initial words: tagged values of each kind the opcodes test.
 local WORDS = {
     0x7ff9000000000000,
@@ -118,6 +123,7 @@ local function built(handler)
     state = {
         handler = handler,
         build = build,
+        step = m,
         constants = constants,
         templates = templates,
         handles = handles,
@@ -144,7 +150,7 @@ local function encode(program)
             ins.op,
             ins.a or 0,
             ins.b or 0,
-            0,
+            ins.c or 0,
             d & 255,
             (d >> 8) & 255,
             (d >> 16) & 255,
@@ -451,6 +457,13 @@ local function image(s, stitched, code, enter)
     symbols["nupp.runtime.core.tiering.backEdge"] = #w * 4
     emit(arm.movz(64, 0, 0, 0))
     emit(arm.ret(30))
+    -- A suite's extra callees: zero.
+    local zero = #w * 4
+    emit(arm.movz(64, 0, 0, 0))
+    emit(arm.ret(30))
+    for name in pairs(EXTRA.callees) do
+        symbols[name] = zero
+    end
     -- The exit handler: records one past the instruction it was given.
     local halt = #w * 4
     if enter then
@@ -619,6 +632,7 @@ static uint64_t charges, fails, exitAt;
 static const uint8_t *quantum;
 static const uint8_t *codeBase;
 
+STUBS
 uint64_t guestops_charge (void *ctx, void *frame, void *pc, void *s) {
   (void)frame;
   uint64_t *words = ctx;
@@ -802,6 +816,13 @@ local function runInterpreted(s, programs, dir, perInstruction)
         end
         shippedEntries[#shippedEntries + 1] = ("table[%d] = shipped_%s;"):format(opcode(name), name)
     end
+    for _, extra in ipairs(EXTRA.opcodes) do
+        if not perInstruction then
+            parts[#parts + 1] = handlergraph.emit(s.graphs[extra.code], "derived_" .. extra.name)
+            declare("derived_" .. extra.name)
+        end
+        shippedEntries[#shippedEntries + 1] = ("table[%d] = derived_%s;"):format(extra.code, extra.name)
+    end
     local codes = {}
     for p, program in ipairs(programs) do
         local entries, code = {}, program.code
@@ -880,6 +901,15 @@ local function runInterpreted(s, programs, dir, perInstruction)
         ) .. (
             "#define CANCELLED_STATUS %d\n#define QUANTUM_STATUS %d\n#define SLICES %d\n"
         ):format(CANCELLED_STATUS, QUANTUM_STATUS, SLICES)
+    end):gsub("STUBS", function()
+        local stubs = {}
+        for name in pairs(EXTRA.callees) do
+            local module, fn = name:match("([%w_]+)%.([%w_]+)$")
+            stubs[#stubs + 1] = ("uint64_t %s_%s (void) { return 0; }"):format(module, fn)
+        end
+        table.sort(stubs)
+
+        return table.concat(stubs, "\n")
     end):gsub("PROGRAMS", function()
         return table.concat(rows, "\n")
     end)
@@ -918,6 +948,7 @@ local function arm64()
     return machine:match("arm64") or machine:match("aarch64")
 end
 
+H.EXTRA = EXTRA
 H.DERIVED, H.CALLEES, H.FIELDS, H.HALT, H.QUANTUM_STATUS = DERIVED, CALLEES, FIELDS, HALT, QUANTUM_STATUS
 H.built, H.opcode, H.encode, H.generate, H.quote = built, opcode, encode, generate, quote
 H.runStitched, H.runInterpreted, H.arm64 = runStitched, runInterpreted, arm64
