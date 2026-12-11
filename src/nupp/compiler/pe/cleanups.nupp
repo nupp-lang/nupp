@@ -760,17 +760,6 @@ export function start(ev: any, profile: any, owner: any): nil
             take(ev, node, owner)
         end
     end
-    -- `yes` where `condition` holds, `no` where it does not.
-    ctx.select = function(_: any, condition: integer, yes: integer, no: integer): integer
-        local chosen = builder.temp(b)
-        builder.write(b, chosen, no)
-        local sel = builder.select(b, condition)
-        builder.arm(b, sel, 1)
-        builder.write(b, chosen, yes)
-        builder.join(b, sel)
-
-        return builder.read(b, chosen)
-    end
     -- An intrinsic that takes its argument (`own.attemptall(v, ...)`, a
     -- record field that takes its initializer): v's obligation passes to
     -- what the intrinsic makes.
