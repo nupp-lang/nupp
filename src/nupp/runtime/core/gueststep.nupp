@@ -65,6 +65,7 @@ const coreuserdata = require("nupp.runtime.core.coreuserdata")
 const guestgc = require("nupp.runtime.core.guestgc")
 const setoperations = require("nupp.runtime.setoperations")
 const guestsetops = require("nupp.runtime.core.guestsetops")
+const tiering = require("nupp.runtime.core.tiering")
 
 -- The opcodes derived here, as nupp.compiler.vm.opcodes numbers them.
 export const K = 0
@@ -398,6 +399,16 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                     return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
                 end
             end
+            -- The back edge counts toward compiling its loop, and enters the
+            -- code compiled at its header (tiering): only where the context
+            -- carries templates.
+            if native.load64(ctx, context.TEMPLATES) ~= 0ULL then
+                local header = target(pc, displacement)
+                local code = tiering.backEdge(ctx, frame, header)
+                if code ~= 0ULL then
+                    return native.enter(native.pointer(code), header, regs, ints, floats, ctx, frame)
+                end
+            end
         end
 
         return native.dispatch(target(pc, displacement), regs, ints, floats, ctx, frame)
@@ -551,9 +562,17 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             return native.dispatch(following(pc), regs, ints, floats, ctx, frame)
         end
         local displacement = program.readSigned32(pc, 4)
-        -- A backward branch is a loop's back edge, which charges.
+        -- A backward branch is a loop's back edge, which charges, counts and
+        -- enters compiled code as Jmp's does.
         if displacement < 0 and pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
             return native.fail()
+        end
+        if displacement < 0 and native.load64(ctx, context.TEMPLATES) ~= 0ULL then
+            local header = target(pc, displacement)
+            local code = tiering.backEdge(ctx, frame, header)
+            if code ~= 0ULL then
+                return native.enter(native.pointer(code), header, regs, ints, floats, ctx, frame)
+            end
         end
 
         return native.dispatch(target(pc, displacement), regs, ints, floats, ctx, frame)

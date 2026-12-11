@@ -938,6 +938,16 @@ export function compile(fn: any, options: any): any
                         end
                         block.term = {kind = "dispatch", args = args, edges = {}, pos = position(stat)}
                         block = nil
+                    elseif moduleName == "nupp.runtime.vm.intrinsics" and name == "enter" then
+                        -- The code's address, then the six handler arguments.
+                        local kinds = {"voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr"}
+                        signature(call, kinds, "uint64")
+                        local args = {}
+                        for index, argument in ipairs(call.args.exprs) do
+                            args[index] = expression(argument, "voidptr")
+                        end
+                        block.term = {kind = "enter", args = args, edges = {}, pos = position(stat)}
+                        block = nil
                     elseif moduleName == "nupp.runtime.vm.intrinsics" and name == "fail" then
                         signature(call, {}, "uint64")
                         block.term = {kind = "nativeFail", edges = {}, pos = position(stat)}

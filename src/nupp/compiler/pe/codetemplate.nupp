@@ -8,7 +8,8 @@ ARM64 with holes where the instruction it runs on is not yet known:
 - an operand hole for each read of the instruction (`program.readByte` and
   its kin), a `movz`/`movk` sequence materializing a marker the stitcher
   overwrites with the operand's value: a slot index or a displacement;
-- a continuation hole for each `dispatch`, the `br x16` the stitcher turns
+- a continuation hole for each `dispatch`, and each `enter`, which in
+  stitched code continues at its pc as a dispatch would: the `br x16` the stitcher turns
   into a branch to the code of the instruction it continues at, or to an exit
   into the interpreter. The pc the handler would dispatch to is recorded as a
   linear form in the instruction's own pc and its operands, so the stitcher
@@ -375,6 +376,13 @@ export function build(g: any, opcode: integer, name: string, phases: {[string]: 
     end
 
     g = unissued(g)
+    -- Stitched code is already the code an `enter` would reach: entering
+    -- compiled code at a pc continues there, as a dispatch to it does.
+    for _, b in ipairs(g.blocks) do
+        if b.term.kind == "enter" then
+            b.term = {kind = "dispatch", args = table.move(b.term.args, 2, 7, 1, {}), edges = {}, pos = b.term.pos}
+        end
+    end
     local defs = definitions(g)
     local holes, operands = operandHoles(g, defs)
     local preds = incoming(g)

@@ -209,6 +209,8 @@ local CASES = {
     -- built both ways (pecleanupstest).
     {"peCleanups", 0x7FFF0018FFFFFFA1},
     {"peCleanupsLowered", 0x7FFF0018FFFFFFA1},
+    -- A hot loop, interpreted here; petieruptest tiers it up.
+    {"peTierUp", 0x7FFF000000263928},
     {"callsProtected", 0x7FFF00001E76EFC7},
     {"protectedpacks", 0x7FFF000000000001},
     {"compoundfloat", 0x402F000000000000},

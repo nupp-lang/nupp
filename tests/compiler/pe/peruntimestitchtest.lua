@@ -292,18 +292,25 @@ function M.runTimeStitchingMatchesTheCompilerProcessStitcher()
     end
     test(veneered > 0, "some calls go through veneers")
     test.eq(describe(answer(path, cases)), "the same code")
-    -- An exit more than a megabyte from its instruction is refused.
+    -- An exit reaches its instruction four gigabytes either way, so code a
+    -- gigabyte from its bytecode, as run-time code may be mapped, is made the
+    -- same, and code farther is refused.
     local program = programs(3, 1)[1]
     local count = #program.code // 16
-    local refused = {case(table_, program.code, 0, count - 1, 0x100000, 0x40000000, 0, nil)}
-    -- So is a `last` past the bytecode, and buffers one word too small: the
-    -- code's, the work buffer's head, and its exit list with no room left.
     local s = stitcher.stitch(b.handles, program.code, 0, count - 1, context.DISPATCH_TABLE)
-    test(#s.exits > 0, "the refused program leaves through an exit")
+    test(#s.exits > 0, "the program leaves through an exit")
     local near = {}
     for i, name in ipairs(names) do
         near[name] = table_[codetemplate.TABLE_CALLEES + i]
     end
+    local far = stitcher.place(s, 0x100000, 0x40000000, near)
+    local refused = {
+        case(table_, program.code, 0, count - 1, 0x100000, 0x40000000, 0, far, s.frameBytes),
+        case(table_, program.code, 0, count - 1, 0x100000, 0x140000000, 0, nil)
+    }
+    -- A `last` past the bytecode is refused, and so are buffers one word too
+    -- small: the code's, the work buffer's head, and its exit list with no
+    -- room left.
     local placed = stitcher.place(s, 0x100000, 0x180000, near)
     local head = 2 * count + #names
     refused[#refused + 1] = case(table_, program.code, 0, count, 0x100000, 0x180000, 0, nil)

@@ -152,7 +152,8 @@ local function stitchRow(s, w, p)
         stitcher.place(stitched, 4096, 4096 + #stitched.words * 4, {
             ["nupp.runtime.core.guestops.charge"] = 0,
             ["nupp.runtime.core.guestops.fail"] = 0,
-            ["nupp.runtime.core.guestops.cellHeader"] = 0
+            ["nupp.runtime.core.guestops.cellHeader"] = 0,
+            ["nupp.runtime.core.tiering.backEdge"] = 0
         })
         phases.place = (phases.place or 0) + os.clock() - started
     end
@@ -278,7 +279,8 @@ function M.deadWordsAreTheContinuationMarkers()
     local w = workloads()[1]
     local p = program(w)
     local _, size = stitchRow(s, w, p)
-    test.eq(size.dead, 4 * (1 + 1 + 2), "Not and Move one continuation each, JmpIf two")
+    -- JmpIf's third continues at the header tier-up would enter.
+    test.eq(size.dead, 4 * (1 + 1 + 3), "Not and Move one continuation each, JmpIf three")
     test(size.fallthrough >= 2, "Not and Move fall through to the next instruction")
     for _, name in ipairs(DERIVED) do
         local t = s.templates[opcode(name)]
