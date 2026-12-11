@@ -2775,6 +2775,8 @@ local function guestValues(ev: any, exprs: {any}, count: integer): any
     for j, value in ipairs(results or {}) do
         out[#exprs - 1 + j] = value
     end
+    -- The last call was not evaluated as an expression.
+    out.spread = node
 
     return out
 end
@@ -2842,6 +2844,13 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
                     values[j] = made[j]
                 end
                 cleanups.bind(ev, s.node, made)
+            elseif ev.cleanups ~= nil and s.node ~= nil and s.node.kind == "assignStmt" and values.spread ~= nil then
+                -- A moved owner the call's results refill holds its result.
+                local j = cleanups.refilledFromResults(ev, s.node, values.spread)
+                if j ~= nil then
+                    values[j] = lift(ev, s, values[j] or K(nil))
+                    cleanups.refillFromResults(ev, values.spread, values[j])
+                end
             end
             for j, n in ipairs(s.vars) do
                 write(ev, s, varSlot(ev, n), values[j] or K(nil), true)

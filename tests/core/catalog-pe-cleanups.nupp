@@ -355,6 +355,43 @@ local function several(id: integer): integer
     return n * 10 + f.id
 end
 
+-- A file refilled from a call's results, spread over the targets, closes
+-- as the call's file.
+local function respread(id: integer): integer
+    local f = files.open(id)
+    local n = files.consume(f)
+    f, n = files.paired(id + 1)
+
+    return n * 10 + f.id
+end
+
+-- Files an iterator hands out, one an iteration.
+local function opening(n: integer): (function(any, integer): (integer?, files.File?), any, integer)
+    return function(_: any, i: integer): (integer?, files.File?)
+        if i >= n then
+            return nil, nil
+        end
+
+        return i + 1, files.open(i + 1)
+    end, nil, 0
+end
+
+-- Each file the loop is handed closes as its iteration ends, at a `break`,
+-- and as an error leaves the loop.
+local function iterated(id: integer, stop: integer): integer
+    local total: integer = 0
+    for i, f in opening(id) do
+        if i > stop then
+            break
+        end
+        if f ~= nil then
+            total = total * 10 + files.check(f.id)
+        end
+    end
+
+    return total
+end
+
 -- A file refilled in each iteration closes as the last one's.
 local function cycling(id: integer): integer
     local f = files.open(id)
@@ -657,6 +694,17 @@ end
 files.reset()
 if several(1) == 22 and files.closed() == 12 then
     score = score + 274877906944
+end
+-- The last bit the result holds: past it, the score times 100 needs a
+-- 48th bit, which the tagged result does not have.
+files.reset()
+local respreads = respread(1) == 42 and files.closed() == 12
+files.reset()
+local looped = iterated(5, 2) == 12 and files.closed() == 123
+files.reset()
+ok, problem = pcall(iterated, 5, 9)
+if respreads and looped and not ok and problem == "too big" and files.closed() == 123 then
+    score = score + 549755813888
 end
 seen = 5
 

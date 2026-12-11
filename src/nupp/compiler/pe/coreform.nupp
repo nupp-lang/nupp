@@ -621,7 +621,8 @@ local function assignment(st: any, out: {any}, stat: any): nil
     for i, node in ipairs(stat.exprs) do
         values[i] = expression(st, node)
     end
-    push(out, {kind = "bind", vars = temps, values = values})
+    -- An owner a call's spread results refill is its target's.
+    push(out, {kind = "bind", vars = temps, values = values, node = stat})
     for i, target in ipairs(targets) do
         write(out, target, var(temps[i], target.type))
     end

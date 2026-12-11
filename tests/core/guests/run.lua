@@ -209,8 +209,8 @@ local CASES = {
     -- lent and refilled, owners closures take, adopted owners, fields
     -- taken out of a record and owners a protected call answers, built
     -- both ways (pecleanupstest).
-    {"peCleanups", 0x7FFF31FFFFFFFFA1},
-    {"peCleanupsLowered", 0x7FFF31FFFFFFFFA1},
+    {"peCleanups", 0x7FFF63FFFFFFFFA1},
+    {"peCleanupsLowered", 0x7FFF63FFFFFFFFA1},
     -- A hot loop, interpreted here; petieruptest tiers it up.
     {"peTierUp", 0x7FFF000000263928},
     {"callsProtected", 0x7FFF00001E76EFC7},

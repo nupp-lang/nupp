@@ -116,15 +116,26 @@ local function unsupported(node: any, conditional: boolean): string?
         -- own value, once, where values and targets pair up.
         local targets = node.targets or {node.target}
         local exprs = node.exprs or {}
+        -- A last call spread over the targets past it refills one of them,
+        -- the owner the call names.
+        local last = exprs[#exprs]
+        local spreads = #targets > #exprs and last ~= nil and (last.kind == "call" or last.kind == "methodCall")
         local assigned: {[any]: boolean} = {}
+        local fromResults = false
         for index, target in ipairs(targets) do
             local definition = target.kind == "name" and target.token and target.token.definition
             if definition and definition.type and definition.type.tag == "affine" then
-                local written = exprs[index]
-                if kind == "compoundAssign" or #targets ~= #exprs or assigned[definition] then
+                local spread = spreads and index >= #exprs
+                local written = spread and last or exprs[index]
+                if kind == "compoundAssign"
+                    or #targets ~= #exprs and not spreads
+                    or assigned[definition]
+                    or spread and fromResults
+                then
                     return "assignment over an owner among several"
                 end
                 assigned[definition] = true
+                fromResults = fromResults or spread
                 if written.automaticOwnerReinit == nil and written.kind ~= "nilExpr" then
                     return "assignment over an owner"
                 end
@@ -476,6 +487,47 @@ export function reinitialize(ev: any, node: any, value: integer): nil
     builder.write(b, entry.flag, {known = true, value = true})
 end
 
+--- The index of the target of assignment `stat` that a moved owner is, which
+--- the results of call `node`, spread over the targets from its own index on,
+--- refill; nil when none is.
+export function refilledFromResults(ev: any, stat: any, node: any): integer?
+    local owner = ev.cleanups.reinits[node]
+    local exprs = stat.exprs or {}
+    if not owner or exprs[#exprs] ~= node then
+        return nil
+    end
+    for index = #exprs, #stat.targets do
+        local target = stat.targets[index]
+        if target.kind == "name" and target.token and target.token.definition == owner.entry.definition then
+            return index
+        end
+    end
+
+    return nil
+end
+
+--- `value`, a result of call `node`, which was not evaluated as an
+--- expression, reinitializes the moved owner `refilledFromResults` names:
+--- it is live again and holds `value`. A fresh first result's temporary, if
+--- one holds it, hands it over.
+export function refillFromResults(ev: any, node: any, value: integer): nil
+    local b = ev.b
+    if not builder.reachable(b) then
+        return
+    end
+    local state = ev.cleanups
+    local key = node.statementOwner or node
+    if freshOwner(node) and state.byOwner[key] ~= nil then
+        transfer(ev, key)
+    end
+    local entry = state.byOwner[state.reinits[node]]
+    if entry == nil then
+        error(REFUSAL .. ": a reinitialization of an owner the function does not hold", 0)
+    end
+    builder.write(b, entry.value, value)
+    builder.write(b, entry.flag, {known = true, value = true})
+end
+
 --- Releases the temporaries a statement made since `mark`, where it ends,
 --- and forgets them.
 export function finishTemporaries(ev: any, mark: integer, node: any): nil
@@ -582,7 +634,10 @@ export function bind(ev: any, stat: any, values: {integer}): nil
             end
         elseif owner then
             local source = exprs[index] and functioncleanup.source(exprs[index])
-            if source and source.automaticOwnerMove then
+            if stat.syntheticLoopOwner then
+                -- A loop's hidden name was never an owner: what the iterator
+                -- answered passes to the written one.
+            elseif source and source.automaticOwnerMove then
                 take(ev, stat, source.automaticOwnerMove)
             elseif source and freshOwner(source) then
                 -- A call whose results the names take was made for them, not
