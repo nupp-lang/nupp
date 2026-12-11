@@ -605,6 +605,33 @@ local function number(g: any): nil
     end
 end
 
+-- A branch on whether a boolean is false is a branch on the boolean, its
+-- edges exchanged.
+local function unnegate(g: any): nil
+    for _, b in ipairs(g.blocks) do
+        local term = b.term
+        local at: integer? = nil
+        for i, v in ipairs(b.dst) do
+            if term.kind == "branch" and v == term.value and b.op[i] == "NativeICmp" then
+                at = i
+            end
+        end
+        if at ~= nil then
+            local args = b.args[at as integer]
+            local falsehood = false
+            for i, v in ipairs(b.dst) do
+                falsehood = falsehood or v == args[2] and b.op[i] == "NativeBoolean" and b.args[i][1] == false
+            end
+            if falsehood and g.exactTypes[args[1]] == "boolean" and (args[3] == "==" or args[3] == "~=") then
+                term.value = args[1]
+                if args[3] == "==" then
+                    term.edges[1], term.edges[2] = term.edges[2], term.edges[1]
+                end
+            end
+        end
+    end
+end
+
 -- Sends each edge into a block that only computes and branches, where
 -- what the edge passes decides the branch, to where the branch would go.
 -- A branch's own condition is known along each of its edges.
@@ -702,6 +729,7 @@ export function clean(g: any): nil
     for _ = 1, 3 do
         merge(g)
         number(g)
+        unnegate(g)
         thread(g)
     end
     merge(g)

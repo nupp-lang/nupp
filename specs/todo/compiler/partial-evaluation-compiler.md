@@ -176,12 +176,12 @@ better backend gets from the same graph.
 
 | loop | bytecodes | interpreter | stitched | graph stage | speculating | speculating, clang | interpreter / speculating |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| toggle | 3 | 3.28 | 4.21 | 2.11 | 2.08 | 1.16 | 1.58 |
-| moves | 8 | 4.59 | 4.40 | 1.30 | 1.28 | 1.02 | 3.60 |
-| branchy | 5 | 2.61 | 2.89 | 1.34 | 1.36 | 1.28 | 1.92 |
-| sum | 3 | 2.98 | 6.30 | 4.60 | 4.34 | 2.14 | 0.69 |
-| sums | 5 | 6.03 | 11.39 | 8.34 | 7.66 | 4.06 | 0.79 |
-| cells | 4 | 2.60 | 3.35 | 2.72 | 2.72 | 1.13 | 0.96 |
+| toggle | 3 | 2.43 | 3.47 | 1.24 | 1.18 | 0.77 | 2.07 |
+| moves | 8 | 4.49 | 4.49 | 1.26 | 1.32 | 0.77 | 3.40 |
+| branchy | 5 | 2.63 | 3.17 | 1.42 | 1.37 | 1.01 | 1.92 |
+| sum | 3 | 3.06 | 5.91 | 4.12 | 3.81 | 1.86 | 0.80 |
+| sums | 5 | 6.06 | 11.27 | 8.07 | 7.06 | 3.83 | 0.86 |
+| cells | 4 | 2.65 | 3.79 | 2.70 | 2.82 | 1.07 | 0.94 |
 
 What it shows:
 
@@ -197,7 +197,9 @@ What it shows:
   the address. The graph's part is what crosses blocks: a tag test on a
   slot the loop never writes is not hoisted, and the same test repeats in
   later blocks. The passes within a block moved `sum` from 0.61 to 0.69 of
-  the interpreter's speed, no further.
+  the interpreter's speed. Selecting a compare with its select or shared
+  branch, and a mask test in place, moved it to 0.80 and `toggle` from
+  1.58 to 2.07.
 - An arithmetic handler does its work in a call (`guestarith.arithmetic`),
   so nothing improves until the helper's graph is inlined. With it inlined
   and the operation known, an `Add` keeps the integer and float paths and

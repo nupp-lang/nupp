@@ -843,6 +843,60 @@ block3():
             end
         },
         {
+            -- A select reads its comparison's flags, and a mask compared
+            -- with zero is tested in place: neither is made a value.
+            name = "selectflags",
+            text = [[
+function %extend(i64) -> i64 tail {
+block0(v0: i64):
+    v1 = iconst.i64 0x800000000000
+    v2 = band v0, v1
+    v3 = iconst.i64 0
+    v4 = icmp ne v2, v3
+    v5 = iconst.i64 -281474976710656
+    v6 = bor v0, v5
+    v7 = select v4, v6, v0
+    return v7
+}
+]],
+            runs = {
+                {args = {0x800000000001}, result = -0x7fffffffffff},
+                {args = {0x7fffffffffff}, result = 0x7fffffffffff}
+            },
+            check = function(codes)
+                assert(inspect.count(codes, "extend", inspect.isConditionalSet) == 0, "the select's test is a value")
+                assert(#inspect.words(codes, "extend") <= 5, "the mask is not tested in place")
+            end
+        },
+        {
+            -- A branch on a comparison something else reads too still
+            -- branches on its flags.
+            name = "sharedflags",
+            text = [[
+function %shared(i64, i64) -> i64 tail {
+block0(v0: i64, v1: i64):
+    v2 = icmp ult v0, v1
+    brif v2, block1(v2), block2(v2)
+block1(v3: i8):
+    v4 = uextend.i64 v3
+    v5 = iconst.i64 10
+    v6 = iadd v4, v5
+    return v6
+block2(v7: i8):
+    v8 = uextend.i64 v7
+    return v8
+}
+]],
+            runs = {{args = {1, 2}, result = 11}, {args = {2, 1}, result = 0}},
+            check = function(codes)
+                -- cmp wN, #0
+                local again = inspect.count(codes, "shared", function(word)
+                    return word & 0xfffffc1f == 0x7100001f
+                end)
+                assert(again == 0, "the branch compares again")
+            end
+        },
+        {
             -- An indirect target loaded for its call alone is loaded into x16.
             name = "dispatch",
             text = [[

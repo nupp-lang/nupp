@@ -114,6 +114,11 @@ function arm64.and_imm(bits: integer, rd: integer, rn: integer, n: integer, immr
     return r2(width(bits) | 0x12000000 | logical(bits, n, immr, imms), rd, rn)
 end
 
+-- TST: the flags of `rn` under a logical immediate, with no result.
+function arm64.tst_imm(bits: integer, rn: integer, n: integer, immr: integer, imms: integer): integer
+    return r2(width(bits) | 0x72000000 | logical(bits, n, immr, imms), 31, rn)
+end
+
 function arm64.orr_imm(bits: integer, rd: integer, rn: integer, n: integer, immr: integer, imms: integer): integer
     return r2(width(bits) | 0x32000000 | logical(bits, n, immr, imms), rd, rn)
 end
