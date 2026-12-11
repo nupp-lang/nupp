@@ -190,7 +190,7 @@ local function survey(m: Module): any
             local callee = e.callee.kind == "var" and functionOf[e.callee.var]
             local rets = callee and callee.signature and callee.signature.rets
             return not (rets and rets[1] and not nullableType(rets[1]))
-        elseif kind == "prim" or kind == "index" or kind == "global" then
+        elseif kind == "prim" or kind == "index" or kind == "global" or kind == "vararg" then
             return true
         end
 
@@ -1186,6 +1186,10 @@ local function call(ev: any, e: any, decision: any?): any
             return knownList(results)
         end
     end
+    if fn.vararg ~= nil then
+        -- A native graph has no pack of extra arguments to pass or read.
+        refuse(ev, e, "call of variadic " .. fn.name .. " in a native graph")
+    end
     builder.position(ev.b, e.line or 0, e.col or 0)
     policy.emitted(ev.spend, builder.emitted(ev.b))
     local how = policy.call(ev.spend, {
@@ -1668,6 +1672,29 @@ local function owned(ev: any, node: any, value: any): any
     return value
 end
 
+-- Whether `e`, ending a list, gives the list every value it has in a guest
+-- graph: `...`, or a call giving other than one result, unless
+-- parenthesized. The tagged profile lowers such a list from its checked node.
+local function spreadsAll(e: any): boolean
+    local node = e ~= nil and not e.single and e.node or nil
+    if node == nil then
+        return false
+    end
+
+    return e.kind == "vararg" or (node.kind == "call" or node.kind == "methodCall") and graph.expandsResults(node)
+end
+
+-- One value of each expression of `exprs`, as arguments that fill the
+-- parameters of the function they are passed to are given.
+local function singles(ev: any, exprs: {any}): any
+    local out: any = {n = #exprs}
+    for i, e in ipairs(exprs) do
+        out[i] = eval(ev, e)
+    end
+
+    return out
+end
+
 -- The call `e`, computed when its callee is a function of the module that
 -- interpreting cannot betray and every argument is known, and otherwise
 -- lowered as the profile lowers it, for its value or, with `statement`, for
@@ -1694,7 +1721,9 @@ local function guestCall(ev: any, e: any, statement: boolean): any
         end
         return pack(guestTyped(ev, owned(ev, node, guest.lower(ev, "call", node, nil, nil)), e.type))
     end
-    local args = evalList(ev, e.args)
+    -- Otherwise each argument is one value: a last call giving several
+    -- gives its first, as the arguments fill the callee's parameters.
+    local args = singles(ev, e.args)
     -- A call that makes an owner is made, so its release runs when it does.
     if fn
         and allKnown(args)
@@ -1785,6 +1814,9 @@ local function guestEval(ev: any, e: any): any
         return results.n > 0 and results[1] or K(nil)
     elseif kind == "index" then
         return guestIndex(ev, e)
+    elseif kind == "vararg" then
+        -- `...` as one value: the first of the pack.
+        return guest.lower(ev, "vararg", e.node, nil, nil)
     elseif kind == "member" then
         -- A member of a module a constant requires, read as the profile
         -- reads a qualified path: the require, then the member in it.
@@ -1927,12 +1959,11 @@ end
 evalList = function(ev: any, exprs: {any}): any
     local out: any = {n = #exprs}
     for i, e in ipairs(exprs) do
-        -- A guest call gives the profile's one result, so a list may not
-        -- end in one whose every result it takes, as `local _, n =
-        -- s:gsub(p, r)` and `return f()` do when the call gives other than
-        -- one.
-        local node = ev.tagged and i == #exprs and not e.single and e.node or nil
-        if node ~= nil and (node.kind == "call" or node.kind == "methodCall") and graph.expandsResults(node) then
+        -- A guest call gives the profile's one result, so a list ending in
+        -- one whose every result it takes, or in `...`, is the profile's to
+        -- lower: a binding's (`guestValues`), a return's (`returnFrom`) or
+        -- a call's (`guestCall`).
+        if ev.tagged and i == #exprs and spreadsAll(e) then
             refuse(ev, e, "call whose every result a list takes")
         end
         if i == #exprs and (e.kind == "call" and not e.single or e.kind == "prim") then
@@ -2546,11 +2577,9 @@ local function returnFrom(ev: any, s: any): nil
         return
     end
     if ev.tagged and s.node ~= nil then
-        -- `return f()` gives every result the call gives, as the tagged
-        -- profile's return lowers it.
-        local last = s.values[#s.values]
-        local node = last ~= nil and not last.single and last.node or nil
-        if node ~= nil and (node.kind == "call" or node.kind == "methodCall") and graph.expandsResults(node) then
+        -- `return f()` gives every result the call gives, and `return ...`
+        -- the whole pack, as the tagged profile's return lowers them.
+        if spreadsAll(s.values[#s.values]) then
             guest.lower(ev, "returnStatement", s.node)
             return
         end
@@ -2732,19 +2761,15 @@ end
 -- as the tagged profile's `callResults` lowers `local ok, err = pcall(f)`.
 local function guestValues(ev: any, exprs: {any}, count: integer): any
     local last = exprs[#exprs]
-    local node = last ~= nil and not last.single and last.node or nil
-    if node == nil
-        or #exprs > count
-        or node.kind ~= "call" and node.kind ~= "methodCall"
-        or not graph.expandsResults(node)
-    then
+    if not spreadsAll(last) or #exprs > count then
         return evalList(ev, exprs)
     end
     local out: any = {n = count}
     for i = 1, #exprs - 1 do
         out[i] = eval(ev, exprs[i])
     end
-    local results = guest.lower(ev, "callResults", node, nil, count - #exprs + 1)
+    -- `local a, b = ...` reads the pack, as the profile's `callResults` does.
+    local results = guest.lower(ev, "callResults", last.node, nil, count - #exprs + 1)
     for j, value in ipairs(results or {}) do
         out[#exprs - 1 + j] = value
     end
@@ -2931,6 +2956,8 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
     -- fixed.
     if fn.generic then
         refuse(ev, fn, "generic function in a native graph")
+    elseif fn.vararg ~= nil then
+        refuse(ev, fn, "variadic function in a native graph")
     end
     for _, mode in pairs(fn.modes or {}) do
         if mode ~= "borrows" then
@@ -3105,7 +3132,18 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
         write(ev, fn, varSlot(ev, n), guestTyped(ev, i, m.vars[n].type), true)
         bindScope(ev, n)
     end
+    if fn.vararg ~= nil then
+        -- The pack of extra arguments is the parameter after the fixed ones,
+        -- which the profile reads `...` from (`guest.context`'s `varargPack`).
+        ev.pack = #fn.params + 1
+    end
     guest.lower(ev, "entryBindings", owner.node)
+    local named = fn.vararg and fn.vararg.var
+    if named ~= nil then
+        -- `...items` binds the pack's table on entry, as `functiongraph` does.
+        write(ev, fn, varSlot(ev, named), guest.lower(ev, "namedVararg", fn.vararg.node), true)
+        bindScope(ev, named)
+    end
     exec(ev, fn.body)
     if builder.reachable(b) and ev.cleanups ~= nil then
         cleanups.ret(ev, owner.node, true)
