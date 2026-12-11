@@ -205,9 +205,10 @@ local CASES = {
     -- Owners released at return, at the body's end and on error, owners of
     -- a call's later results, statement temporaries, and owners of nested
     -- scopes released at their ends, at break and at continue, and owners
-    -- returned, moved and taken, built both ways (pecleanupstest).
-    {"peCleanups", 0x7FFF0000C7FFFFA1},
-    {"peCleanupsLowered", 0x7FFF0000C7FFFFA1},
+    -- returned, moved, taken and taken by own.attemptall, built both ways
+    -- (pecleanupstest).
+    {"peCleanups", 0x7FFF00031FFFFFA1},
+    {"peCleanupsLowered", 0x7FFF00031FFFFFA1},
     -- A hot loop, interpreted here; petieruptest tiers it up.
     {"peTierUp", 0x7FFF000000263928},
     {"callsProtected", 0x7FFF00001E76EFC7},

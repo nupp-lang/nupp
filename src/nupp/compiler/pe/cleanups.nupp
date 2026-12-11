@@ -106,7 +106,8 @@ local function unsupported(node: any, conditional: boolean): string?
         return "affine aggregate"
     elseif node.affineInitializer then
         return "closure that owns"
-    elseif node.ownershipIntrinsic ~= nil then
+    elseif node.ownershipIntrinsic ~= nil and node.ownershipIntrinsic ~= "attemptAll" then
+        -- `own.attemptall(v, ...)` takes v through `ctx.takeArgument`.
         return "ownership intrinsic " .. tostring(node.ownershipIntrinsic)
     elseif node.automaticOwnerMove ~= nil and node.automaticOwnerMove.field ~= nil then
         return "move of an owner's field"
