@@ -337,10 +337,10 @@ which need records, closures or suspension, follow all of `pe-tiers`.
         - [x] `derived-aot-cleanups-control` Release owners when control leaves a scope
           - `break`, `continue`, the end of each loop iteration, nested block scopes, conditions that bind an owner and owners made inside an `if` branch release in the same order as `functiongraph` and interpretation.
           - The refusals for those exits are gone, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
-        - [ ] `derived-aot-cleanups-transfer` Return and move owners through the evaluator
+        - [x] `derived-aot-cleanups-transfer` Return and move owners through the evaluator
           - Returned owners, moves of an owner, moves into calls, fresh owners a call or a taking method's receiver takes, and intrinsics that take an argument's cleanup obligation (`ctx.takeArgument`) pass the obligation on through the evaluator; an owner moved on some paths only keeps a live flag the evaluator folds where it is known and joins where paths meet; they release in the same order as `functiongraph` and interpretation, on error and on return.
           - The refusals for those constructs are gone, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
-        - [ ] `derived-aot-cleanups-drop` Drop, release and reassign owners through the evaluator
+        - [x] `derived-aot-cleanups-drop` Drop, release and reassign owners through the evaluator
           - `drop`, the `release`, `borrow`, `borrowFrom` and `manage` ownership intrinsics, assignment over an owner and automatic re-initialization lower through the evaluator and release in the same order as `functiongraph` and interpretation, on error and on return.
           - The refusals for those constructs are gone, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
         - [ ] `derived-aot-cleanups` Build every function that acquires cleanups, but for or-exits, through the evaluator
@@ -352,9 +352,21 @@ which need records, closures or suspension, follow all of `pe-tiers`.
         - [ ] `derived-aot-tagged-hooks` Lower the remaining tagged profile hooks through the evaluator
           - The tagged `loop`, `select`, `write`, `when`, `trackTemporary` and `afterCall` hooks lower through the evaluator and agree with `functiongraph` and interpretation.
           - The route summary records no `tagged lowering through` refusal.
-        - [ ] `derived-aot-syntax` Compile the remaining statements and expressions through the evaluator
-          - Module expressions, or-exits (including those that release owners), binops outside their checked binop, pragmas, switch expressions, binding conditions, assignment to globals, `goto`, local type aliases, local function statements, `~>>` and unsigned 64-bit literals lower through the evaluator and agree with `functiongraph` and interpretation.
-          - The route summary records none of those refusals and no `acquires cleanups` refusal, `route.forOwner`'s cleanup variant is gone, and the evaluator's graphs pass every gate `route.refusal` checks, so no function falls back for a require-site mismatch, an unresolved value or an evaluator error.
+        - [ ] `derived-aot-syntax-names` Lower module values, pragmas and small syntax through the evaluator
+          - Module expressions, pragmas, local type aliases, short functions, unsigned 64-bit literals and `~>>` lower through the evaluator and agree with `functiongraph` and interpretation.
+          - The route summary records none of those refusals, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
+        - [ ] `derived-aot-syntax-binops` Lower the binops the core form makes through the evaluator
+          - Binops with no checked binop of their own, such as loop steps and compound assignments without a checked operation, lower through the evaluator and agree with `functiongraph` and interpretation.
+          - The route summary records no `binop outside its checked binop` refusal, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
+        - [ ] `derived-aot-syntax-statements` Lower switch expressions, binding conditions, global writes, function statements and goto through the evaluator
+          - Switch expressions, binding conditions, assignment to globals, local function statements, `goto` and labels lower through the evaluator and agree with `functiongraph` and interpretation.
+          - The route summary records none of those refusals, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
+        - [ ] `derived-aot-syntax-or-exits` Lower or-exits through the evaluator
+          - Or-exits, including those that release owners, lower through the evaluator and release in the same order as `functiongraph` and interpretation, on error and on return, shown by tests that build them both ways.
+          - The route summary records no or-exit or `acquires cleanups` refusal, `route.forOwner`'s cleanup variant is gone, and `nupp fixpoint` is byte-identical.
+        - [ ] `derived-aot-syntax` Pass every gate `route.refusal` checks
+          - The evaluator's graphs place each Require at its checked site, resolve every lexical and external value, and raise no evaluator error, so no function falls back for a require-site mismatch, an unresolved value or an evaluator error.
+          - Fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
       - [ ] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph`
         - Every function lowers through the evaluator, and `functiongraph` is deleted.
         - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
