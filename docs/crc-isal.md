@@ -58,8 +58,7 @@ CPU support first. A test with a reduced signed-length limit exercises bounded
 chunking without a multi-gigabyte allocation. A short C benchmark covers 16 B,
 4 KiB and 1 MiB buffers; these timings exclude Nupp/VM overhead.
 
-The five-target pinned-C workflow blocks Cargo, rustc, rustup and cargo-c
-while checking this path. Each platform must pass on its own; baseline C
+Each platform must pass on its own; baseline C
 vectors alone prove neither SIMD nor platform acceptance. The Nupp hash-stream
 tests check actual public routing, including state transfer.
 

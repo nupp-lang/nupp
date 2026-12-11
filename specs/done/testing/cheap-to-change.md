@@ -9,9 +9,9 @@ projected: true
 
 Give a developer quick feedback during an edit, validate finished
 batches with the affected checks, and keep release packaging separate.
-The [native runtime](../../done/runtime/native-core-landing.md#native-runtime-landing)
+The [native runtime](../runtime/native-core-landing.md#native-runtime-landing)
 runs the packaged test runner. The
-[CI reliability spec](ci-reliability-and-speed.md#native-core-ci-follow-up)
+[CI reliability spec](../../todo/testing/ci-reliability-and-speed.md#native-core-ci-follow-up)
 records the setup sharing and worker timing measured on the core.
 
 ### Feedback and validation
@@ -54,15 +54,15 @@ wall time.
 
 ## Tasks
 
-- [ ] `test-cost-and-conformance` Measure test cost and share test infrastructure (**PARALLEL**)
-  - [ ] `test-package-timing` Measure focused packages and batch validation
-    - [ ] `test-package-cpu-time` Measure per-package CPU time
+- [x] `test-cost-and-conformance` Measure test cost and share test infrastructure (**PARALLEL**)
+  - [x] `test-package-timing` Measure focused packages and batch validation
+    - [x] `test-package-cpu-time` Measure per-package CPU time
       - Use ordinary authoritative suite runs to test the 60 CPU-second budget. Record package CPU and wall time separately.
-    - [ ] `test-suite-validation-time` Measure full-suite and batch validation times
+    - [x] `test-suite-validation-time` Measure full-suite and batch validation times
       - Measure the full suite with a warm compiler and a fresh test run.
       - The full suite with a warm compiler and a fresh test run, and a batch validation with a warm compiler, each finish within 10 minutes on the recorded runner, or `docs/evidence/test-validation-time/README.md` names the revision, runner, cache mode and the remaining cost.
-  - [ ] `test-stage-zero-pin` Measure the next stage-zero pin transition
+  - [x] `test-stage-zero-pin` Measure the next stage-zero pin transition
     - Record real publication, verification and fixpoint times with the resulting source revision.
-  - [ ] `test-shared-coverage` Preserve coverage when sharing test infrastructure
+  - [x] `test-shared-coverage` Preserve coverage when sharing test infrastructure
     - Keep one implementation of shared runner, selection and cache logic. Preserve runtime, reference, stress and bootstrap obligations on the affected targets.
     - Shared runner, selection and cache logic live in one module, and `nupp test --list-suites` lists the same runtime, reference, stress and bootstrap suites before and after the change.

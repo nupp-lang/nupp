@@ -2572,7 +2572,11 @@ local shardCacheRoot = buildRoot .. "/.nupp-test-cache"
 -- NUPP_TEST_MODULE_CACHE=0 keeps nothing.
 do
     local handed = rawget(_G, "__NUPP_TEST_HOST_CALLS")
-    if engine == "core" and type(handed) == "table" and handed.setenv and os.getenv("NUPP_CORE_MODULE_CACHE") == nil then
+    if engine == "core"
+        and type(handed) == "table"
+        and handed.setenv
+        and os.getenv("NUPP_CORE_MODULE_CACHE") == nil
+    then
         if os.getenv("NUPP_TEST_MODULE_CACHE") == "0" then
             handed.setenv("NUPP_COMPILE_CACHE", "0", 1)
         else
@@ -2810,13 +2814,28 @@ local function recordedCaseTimings(suite)
     return type(per) == "table" and per or {}
 end
 
+local loadedDeal
+
+--- The shared deal by recorded time (`tests/deal.lua`), read beside the runner
+--- or from what the compiler carries, as the result cache is.
+local function dealModule()
+    if not loadedDeal then
+        local source = require("nupp.compiler.fs").readFile(dir .. "/deal.lua")
+            or require("nupp.compiler.bundled").source("/nupp/test/deal.lua")
+        loadedDeal = assert(loadstring(assert(source, "nupp: the test runner carries no deal"), "@nupp:test-deal"))()
+    end
+
+    return loadedDeal
+end
+
 --- Which slice each case of a suite belongs to.
 ---
 --- Position was the rule -- case `n` went to slice `n % count` -- and position
 --- says nothing about cost. `lsptest` ran cases from a tenth of a second to two
 --- minutes, so every slice of it was a coin toss and the run's floor was
 --- whichever one drew the worst. Longest-first into the emptiest slice is the
---- same makespan heuristic the shards themselves use, one level further down.
+--- same deal the shards themselves use (`tests/deal.lua`), one level further
+--- down.
 ---
 --- Both ends compute this from the same file: the parent, to know what a slice
 --- will actually cost before it packs one, and the child, to know which cases
@@ -2833,30 +2852,18 @@ local function sliceAssignment(cases, costs, count)
         counted = counted + 1
     end
     local average = counted > 0 and known / counted or 1
-    local order = {}
+    local items = {}
     for _, name in ipairs(cases) do
-        order[#order + 1] = {name = name, cost = tonumber(costs[name]) or average}
+        items[#items + 1] = {name = name, cost = tonumber(costs[name]) or average}
     end
-    table.sort(order, function(a, b)
-        if a.cost ~= b.cost then
-            return a.cost > b.cost
-        end
-
-        return a.name < b.name
-    end)
+    -- Slices count from 0, the deal's bins from 1.
+    local bins, loads = dealModule().deal(items, count)
     local filled, where = {}, {}
     for index = 0, count - 1 do
-        filled[index] = 0
+        filled[index] = loads[index + 1]
     end
-    for _, item in ipairs(order) do
-        local into = 0
-        for index = 0, count - 1 do
-            if filled[index] < filled[into] then
-                into = index
-            end
-        end
-        filled[into] = filled[into] + item.cost
-        where[item.name] = into
+    for name, bin in pairs(bins) do
+        where[name] = bin - 1
     end
 
     return where, filled
@@ -3232,7 +3239,6 @@ local SHELLING = {
     projectfixpointtest = true,
     projectaottest = true,
     projectclinktest = true,
-    projectcargotest = true,
     projectgeneratortest = true,
     projectfilesystemtest = true,
     projectrocktest = true,

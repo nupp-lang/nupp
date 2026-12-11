@@ -42,7 +42,7 @@ These facts on `core-dev` shape the decisions:
   needs an error of its own, because a module that fails to resolve would
   otherwise pass quietly.
 - Manifest failures are reported as `NUPP0002` with a message.
-  `dependencies.NAME.kind` accepts only `c`, `cargo`, `luarocks` and
+  `dependencies.NAME.kind` accepts only `c`, `luarocks` and
   `types`. Any other kind is a `NUPP0002`.
 - Two files that derive the same module name each report `NUPP1002`
   (`incremental.nupp`, `projectRegistrations`).
@@ -62,7 +62,7 @@ names a directory that holds a `nupp.lua`.
   `dependencies` entries of kind `project` come with it, but its
   `test.dependencies` don't.
 - Each project in the closure is checked under its own manifest: its own
-  include roots, lints, strictness and target. A project's `c`, `cargo`
+  include roots, lints, strictness and target. A project's `c`
   and `luarocks` dependencies stay its own. A binary or bundle target of a
   dependent includes them, along with the closure's compiled modules.
 
@@ -618,7 +618,7 @@ become `nupp test --member NAME` at the root.
 ## Shipping under the stage-zero pin (R9)
 
 The pinned image's manifest validator has closed key lists, and it accepts
-only the dependency kinds `c`, `cargo`, `luarocks` and `types`. A manifest
+only the dependency kinds `c`, `luarocks` and `types`. A manifest
 with `workspace`, `test.dependencies`, `test.helpers` or
 `kind = "project"` therefore fails under that image with `NUPP0002`
 before anything is compiled. The shipping rules:
@@ -643,7 +643,7 @@ No compatibility shim is needed: an older compiler that meets a new key
 already fails with a clear message.
 
 ```text
-nupp.lua: error: NUPP0002: dependencies.model.kind must be "c", "cargo", "luarocks", or "types"
+nupp.lua: error: NUPP0002: dependencies.model.kind must be "c", "luarocks", or "types"
 ```
 
 ## Examples in the spec

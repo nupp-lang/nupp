@@ -16,7 +16,7 @@ On 2026-12-02 the owner accepted `nr-combined-acceptance`, called
 `combined-acceptance` in this spec, for
 [`e0b815c24bc79777a6c373be17a758d300dd89b2`](https://github.com/nupp-lang/nupp/commit/e0b815c24bc79777a6c373be17a758d300dd89b2).
 That revision landed on `core-dev`. Generated C is the default on the five
-supported bootstrap targets. The Rust executor, Cargo workspace and
+supported bootstrap targets. The Rust executor and the
 Cranelift/CLIF paths were removed.
 
 - macOS ARM64 passed 3,048 shared, 1,039 shell, 1,424 isolated and both

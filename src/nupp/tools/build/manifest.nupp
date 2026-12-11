@@ -98,7 +98,7 @@ export type Resource = {
 --- what a rock takes have nothing else in common, and each provider in
 --- `nupp.tools.build.deps` reads its own.
 export type Dependency = {
-    --- "c", "cargo", "luarocks" or "types".
+    --- "c", "luarocks" or "types".
     kind: string?,
 
     dependencies: {string}?,
@@ -443,28 +443,6 @@ local SELF_HOST_KEYS = {"target", "bootstrap", "binary"}
 -- A dependency's keys are its provider's, and the providers have almost nothing in
 -- common: what a C build takes and what a rock takes overlap in `path` and nothing
 -- else. So each kind is closed against what its own provider reads.
-local CARGO_KEYS = {
-    "kind",
-    "dependencies",
-    "manifest",
-    "path",
-    "cargo",
-    "target",
-    "targetDir",
-    "profile",
-    "library",
-    "artifactPath",
-    "features",
-    "locked",
-    "offline",
-    "output",
-    "load",
-    "header",
-    "bindings",
-    "cc",
-    "cppflags"
-}
-
 local DEPENDENCY_KEYS: {
     [string]: {string}
 } = {
@@ -489,7 +467,6 @@ local DEPENDENCY_KEYS: {
         "header",
         "bindings"
     },
-    cargo = CARGO_KEYS,
     luarocks = {
         "kind",
         "dependencies",
@@ -508,8 +485,8 @@ local DEPENDENCY_KEYS: {
     types = {"kind", "format", "source", "path"},
 }
 
--- The generated FFI binding a C or Cargo dependency asks for by naming a header.
-local BINDING_KEYS = {"header", "library", "output", "bridge", "macros", "cbindgen", "command", "ownership"}
+-- The generated FFI binding a C dependency asks for by naming a header.
+local BINDING_KEYS = {"header", "library", "output", "bridge", "macros", "ownership"}
 local NATIVE_ARTIFACT_KEYS = {"path", "sha256", "size"}
 local NATIVE_ARTIFACT_SET_KEYS = {"shared", "static"}
 
@@ -1141,9 +1118,7 @@ local function validateManifest(config: Config): boolean?, string?
             end
             for _, child in ipairs(library.dependencies or {}) do
                 local dependency: any = dependencies[child]
-                if config.libraries[child] == nil
-                    and not (type(dependency) == "table" and (dependency.kind == "c" or dependency.kind == "cargo"))
-                then
+                if config.libraries[child] == nil and not (type(dependency) == "table" and dependency.kind == "c") then
                     return nil, label .. ".dependencies references unknown native library " .. child
                 end
             end
@@ -1157,8 +1132,8 @@ local function validateManifest(config: Config): boolean?, string?
             return nil, "dependencies." .. name .. " must be a table"
         end
         local kind = dep.kind or ""
-        if kind ~= "c" and kind ~= "cargo" and kind ~= "luarocks" and kind ~= "types" then
-            return nil, "dependencies." .. name .. ".kind must be \"c\", \"cargo\", \"luarocks\", or \"types\""
+        if kind ~= "c" and kind ~= "luarocks" and kind ~= "types" then
+            return nil, "dependencies." .. name .. ".kind must be \"c\", \"luarocks\", or \"types\""
         end
         valid, err = validateKeys(dep, DEPENDENCY_KEYS[kind], "dependencies." .. name)
         if not valid then
@@ -1174,14 +1149,6 @@ local function validateManifest(config: Config): boolean?, string?
             end
             if dep.bindings.bridge ~= nil and type(dep.bindings.bridge) ~= "boolean" then
                 return nil, "dependencies." .. name .. ".bindings.bridge must be a boolean"
-            end
-            if dep.bindings.cbindgen ~= nil and type(dep.bindings.cbindgen) ~= "boolean" then
-                return nil, "dependencies." .. name .. ".bindings.cbindgen must be a boolean"
-            end
-            if dep.bindings.command ~= nil
-                and (type(dep.bindings.command) ~= "string" or dep.bindings.command == "")
-            then
-                return nil, "dependencies." .. name .. ".bindings.command must be a non-empty string"
             end
             valid, err = validateOwnership(dep.bindings.ownership, "dependencies." .. name .. ".bindings.ownership")
             if not valid then

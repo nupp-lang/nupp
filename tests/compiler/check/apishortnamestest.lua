@@ -95,51 +95,6 @@ local function decode(source: string, nullValue: any): any
 end
 ]]
 
-function M.lowercaseBuilderFunctionsAndLenKeepRuntimeValues()
-    local before
-    for _, future in ipairs({false, true}) do
-        local env, implementation
-        if future then
-            env, implementation = futureModule("serde.valuebuilder", "src/serde/valuebuilder.nupp", function(source)
-                return (source:gsub("export const ([%w_]+)", function(name)
-                    return "export const " .. (name == "length" and "len" or name:lower())
-                end))
-            end)
-        else
-            env = envMod.new(ROOT)
-        end
-        local source = future and BUILDER:gsub("builder%.([%w_]+)", function(name)
-            return "builder." .. (name == "length" and "len" or name:lower())
-        end) or BUILDER
-        local parsed = checked(source .. '\nreturn decode("7", {}) as {number}', env)
-        local loaded, preload = package.loaded["serde.valuebuilder"], package.preload["serde.valuebuilder"]
-        local ok, actual = pcall(function()
-            if implementation then
-                local image = assert(
-                    compile.image(
-                        ROOT .. "/src/serde/valuebuilder.nupp",
-                        env,
-                        "serde.valuebuilder",
-                        nil,
-                        implementation
-                    )
-                )
-                package.loaded["serde.valuebuilder"] = nil
-                package.preload["serde.valuebuilder"] = assert(assert(loadImage, "a VM image loader")(image))
-            end
-
-            return program.run(parsed, "short-names", "short-names.nupp")
-        end)
-        package.loaded["serde.valuebuilder"], package.preload["serde.valuebuilder"] = loaded, preload
-        assert(ok, actual)
-        test.deepeq(actual, {7})
-        if before then
-            test.deepeq(actual, before, "public names changed the retained VM implementation's results")
-        end
-        before = actual
-    end
-end
-
 function M.shortNamesOnOrdinaryLocalTablesRemainOrdinaryCalls()
     local source = [[
 local soa = {alloc = function(): number return 2 end}

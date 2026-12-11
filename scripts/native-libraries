@@ -38,7 +38,7 @@ case "$(sh "$ROOT/scripts/host-machine")" in
 esac
 # A launcher's environment is not a build input. Xcode's python3 exports its
 # SDK path and /usr/local search paths into every child, so a library
-# provisioned under it (scripts/bootstrap-seed) compiled against other headers
+# provisioned under it compiled against other headers
 # and took another key than the same pin provisioned from a shell. The search
 # paths are dropped, and the SDK is keyed by what it resolves to: SDKROOT
 # naming the SDK xcrun selects anyway is no SDKROOT at all.

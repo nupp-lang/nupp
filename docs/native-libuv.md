@@ -1,7 +1,6 @@
 # Pinned libuv C SDK
 
-`scripts/toolchain libuv` prints the verified SDK prefix without invoking
-Cargo, rustc, rustup or cargo-c. It uses the same source/artifact cache as
+`scripts/toolchain libuv` prints the verified SDK prefix. It uses the same source/artifact cache as
 the other pinned C libraries. `NUPP_NATIVE_JOBS` bounds build concurrency;
 `NUPP_TOOLCHAIN_DIR`, `NUPP_HOST_SOURCE_DIR` and `NUPP_HOST_OFFLINE=1`
 select a shared cache and offline archives. Cross-target requests refuse
