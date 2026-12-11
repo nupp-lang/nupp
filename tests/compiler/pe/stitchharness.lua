@@ -309,7 +309,12 @@ end
 -- and the output's word after the counter's frequency is how far the exit
 -- handler's stack pointer is below the entry's call: zero when the handler
 -- entered the code without a native frame of its own.
-local function image(s, stitched, code, enter)
+--
+-- With `fallback` ({stitched, entry}), `stitched` is compiled code entered
+-- only at instruction `entry`, on a run that starts there, and every
+-- dispatch goes to `fallback.stitched`, the instructions stitched one by
+-- one: the interpreter compiled code leaves to.
+local function image(s, stitched, code, enter, fallback)
     local w = {}
 
     local function emit(word)
@@ -362,6 +367,12 @@ local function image(s, stitched, code, enter)
     emit(arm.memory64(false, 11, 10, 9))
     local baseAdr = emit(0)
     emit(arm.add_reg(64, 12, 12, 11, 0))
+    local compiledAdr
+    if fallback then
+        emit(arm.cmp_imm(64, 9, fallback.entry, 0))
+        emit(arm.b_cond(1, 2 * 4))
+        compiledAdr = emit(0)
+    end
     local entryAdr = emit(0)
     emit(arm.add_reg(64, 0, 0, 9, 4))
     addOffset(w, 1, 19, FRAME + 32)
@@ -498,12 +509,22 @@ local function image(s, stitched, code, enter)
         emit(arm.brk(0))
     end
     local codeAt = #w * 4
-    local bytecodeAt = codeAt + #stitched.words * 4
+    local fallbackAt = codeAt + #stitched.words * 4
+    local bytecodeAt = fallbackAt + (fallback and #fallback.stitched.words * 4 or 0)
     while bytecodeAt % 16 ~= 0 do
         bytecodeAt = bytecodeAt + 4
     end
     for _, word in ipairs(stitcher.place(stitched, codeAt, bytecodeAt, symbols)) do
         emit(word)
+    end
+    local dispatched, dispatchedAt = stitched, codeAt
+    if fallback then
+        dispatched, dispatchedAt = fallback.stitched, fallbackAt
+        for _, word in ipairs(stitcher.place(fallback.stitched, fallbackAt, bytecodeAt, symbols)) do
+            emit(word)
+        end
+        local at = codeAt + assert(stitched.entries[fallback.entry], "no compiled entry") * 4
+        w[compiledAdr] = arm.adr(12, at - (compiledAdr - 1) * 4)
     end
     while #w * 4 < bytecodeAt do
         emit(arm.brk(0))
@@ -514,7 +535,7 @@ local function image(s, stitched, code, enter)
     local tableAt = bytecodeAt + #code
     local entries = {}
     for i = 0, count - 1 do
-        local offset = stitched.entries[i] and codeAt + stitched.entries[i] * 4 or halt
+        local offset = dispatched.entries[i] and dispatchedAt + dispatched.entries[i] * 4 or halt
         local b = {}
         for at = 0, 7 do
             b[at + 1] = string.char((offset >> (at * 8)) & 255)
@@ -536,9 +557,10 @@ local function image(s, stitched, code, enter)
 end
 
 -- That code as a bundle the bridge's loader runs.
-local function bundle(s, stitched, code, enter)
+local function bundle(s, stitched, code, enter, fallback)
     local outputs = #FIELDS + (enter and 3 or 2)
-    return transport.encode("aarch64", 0, image(s, stitched, code, enter), string.rep("\0", 8), SCRATCH, outputs)
+    local made = image(s, stitched, code, enter, fallback)
+    return transport.encode("aarch64", 0, made, string.rep("\0", 8), SCRATCH, outputs)
 end
 
 local function words(values)
@@ -602,8 +624,13 @@ local function runStitched(s, programs, dir, make)
     for p, program in ipairs(programs) do
         local last = #program.code // 16 - 1
         local stitched = make and make(program) or stitcher.stitch(s.handles, program.code, 0, last, s.dispatch)
+        -- Compiled code leaves to the instructions stitched one by one.
+        local fallback = make
+            and stitched.entries[program.entry or 0]
+            and {stitched = stitcher.stitch(s.handles, program.code, 0, last, s.dispatch), entry = program.entry or 0}
+            or nil
         local path = dir .. "/p" .. p
-        write(path .. ".bundle", bundle(s, stitched, program.code))
+        write(path .. ".bundle", bundle(s, stitched, program.code, nil, fallback))
         local rows, entry, regs, run = {}, program.entry or 0, program.regs, program
         for _ = 1, SLICES do
             write(path .. ".in", words(inputOf(run, entry, regs)))

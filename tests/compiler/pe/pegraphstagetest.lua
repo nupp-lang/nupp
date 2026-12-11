@@ -473,6 +473,41 @@ function M.test_survey()
     harness.write(paths.root .. "/build/pe-graphstage-survey.txt", table.concat(out, "\n") .. "\n")
 end
 
+--- Speculating code that meets what it did not expect leaves to the
+--- interpreter, which runs that instruction from its start: the arithmetic
+--- loops with a float operand, from the first iteration, and with a sum
+--- that outgrows an integer partway through, end as the interpreter ends them.
+function M.test_speculation_leaves_to_the_interpreter()
+    if not harness.arm64() then
+        return
+    end
+    local s = extended()
+    local programs = {}
+    for _, w in ipairs(workloads()) do
+        if w.name == "sum" or w.name == "sums" then
+            -- Floats where the loop adds and compares. (What is no number
+            -- at all reaches runtime functions this harness only stubs.)
+            for _, unexpected in ipairs({0x3ff8000000000000, 0x4059000000000000}) do
+                for _, slot in ipairs({3, 5}) do
+                    local p = program(w)
+                    p.remaining = 1000
+                    p.regs = table.move(p.regs, 1, #p.regs, 1, {})
+                    p.regs[slot] = unexpected
+                    programs[#programs + 1] = p
+                end
+            end
+            -- A sum that outgrows an immediate integer after some iterations.
+            local p = program(w)
+            p.remaining = 1000
+            p.regs = table.move(p.regs, 1, #p.regs, 1, {})
+            p.regs[3] = INT | (1 << 46)
+            programs[#programs + 1] = p
+        end
+    end
+    agree(s, programs, {speculate = true}, "leaving")
+    agree(s, programs, nil, "not speculating")
+end
+
 -- `NUPP_PE_DISASSEMBLE=1` writes the `sum` loop (or `NUPP_PE_LOOP`), speculating, as
 -- the owned backend's words and as generated C, for a disassembler and clang.
 function M.test_disassemble()
