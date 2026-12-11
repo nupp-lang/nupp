@@ -73,7 +73,7 @@ def main():
     receipt = {"schemaVersion": 1, "target": wgpu.host_target(), "backend": env.get("WGPU_BACKEND"),
                "wgpuVersion": pins["version"], "archiveSha256": pins["targets"][wgpu.host_target()]["sha256"],
                **execution, "productionCWrapper": False,
-               "rustCompilation": False, "exitCode": result.returncode, "phases": times}
+               "exitCode": result.returncode, "phases": times}
     args.receipt.write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt))
     return result.returncode

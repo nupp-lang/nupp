@@ -7,14 +7,6 @@ cd "$ROOT"
 OUT=${NUPP_LIBUV_EVIDENCE:-"$ROOT/build/libuv"}
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd)
-# Guard the whole consumer path, including CMake's configure/build steps.
-mkdir -p "$OUT/no-rust-tools"
-for tool in cargo rustc rustup cargo-c; do
-    printf '#!/bin/sh\necho "Unexpected Rust tool invocation" >&2\nexit 99\n' > "$OUT/no-rust-tools/$tool"
-    chmod +x "$OUT/no-rust-tools/$tool"
-done
-PATH="$OUT/no-rust-tools:$PATH"
-export PATH
 began=$(date +%s)
 prefix=$(./scripts/toolchain libuv)
 provision=$(( $(date +%s) - began ))

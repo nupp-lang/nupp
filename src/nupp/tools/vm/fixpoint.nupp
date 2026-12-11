@@ -1,51 +1,16 @@
 module nupp.tools.vm.fixpoint
 
---[[
-The self-hosting claim for the VM-hosted compiler: the root CLI image, emitted
-from these sources, emits itself byte for byte.
-
-Three stages. Stage one is these sources lowered by the pinned stage zero that
-`selfHost.bootstrap` names, or by the default execution seed when the project
-names none, so it says nothing yet; stage two is the first image
-lowered by the code these sources describe, and stage three is stage two doing
-it again. Two and three must be identical. Starting from the pin is what proves
-a cold checkout, which has nothing else, can build these sources.
-
-Each stage runs on the verified seed runtime, with matching-image AOT disabled.
-The machine-only build tool never executes a compiler image.
-]]
-
 local fs = require("nupp.compiler.fs")
 local hash = require("nupp.compiler.hash")
 local process = require("nupp.compiler.process")
-local vmProject = require("nupp.tools.vm.project")
-
---- What a run found.
-export type Result = {
-    --- Whether stages two and three agree.
-    ok: boolean,
-
-    --- The verified image, kept when they do.
-    image: string?,
-
-    --- Its digest.
-    digest: string?,
-
-    --- Why it failed, in one phrase.
-    reason: string?
-}
-
-local function failed(reason: string): Result
-    return {ok = false, reason = reason}
-end
 
 --- The seed formats, by the runtime each executes on.
-const SEED_FORMATS: {[string]: string} = {["nupp-bootstrap-seed-1"] = "vm", ["nupp-core-seed-1"] = "core"}
+const SEED_FORMATS: {[string]: string} = {["nupp-core-seed-1"] = "core"}
 
 --- Which runtime the seed pair at `pair` executes on, by its manifest.
 ---
 --- @param pair the seed's directory
---- @return "vm" or "core", or nil when the manifest names neither
+--- @return "core", or nil when the manifest names no known seed format
 export function seedRuntime(pair: string): string?
     local manifest = fs.readFile(fs.join(pair, "manifest.json"))
     if manifest == nil then
@@ -87,142 +52,30 @@ export function stageZero(root: string, bootstrap: string): string?, string?
     return path, nil
 end
 
---- Verifies the VM compiler from `root`'s sources, keeping the stages under
---- `outDir`. `say` reports progress.
----
---- @param root the checkout
---- @param outDir where the stages are written
---- @param say receives one line per stage
---- @param bootstrap the manifest's `selfHost.bootstrap`, which names the seed
---- @return what the run found
-export function run(root: string, outDir: string, say: function(line: string): nil, bootstrap: string?): Result
-    local pair, problem = stageZero(root, bootstrap or "sh scripts/toolchain stage0-seed")
-    if pair == nil then
-        return failed(tostring(problem))
-    end
-    -- Once the pin selects a core seed there is no VM seed to start from, and
-    -- none is fetched in its place.
-    if seedRuntime(pair as string) == "core" then
-        return failed("the pinned stage zero is a core seed; run nupp fixpoint --runtime core")
-    end
-    local checked = process.capture({"python3", fs.join(root, "scripts/bootstrap-seed"), "verify", pair as string})
-    if checked ~= 0 then
-        return failed("the bootstrap execution seed failed verification")
-    end
-    local seed = fs.join(pair as string, "compiler.image")
-    fs.mkdir(outDir)
-    local previous = seed as string
-    local stages: {string} = {}
-    for index = 1, 3 do
-        local stage = fs.join(outDir, "stage" .. index .. ".image")
-        os.remove(stage)
-        -- The seed by its whole path, since which image started is the claim.
-        say(("stage %d: %s lowers %s"):format(index, index == 1 and previous or fs.basename(previous), root))
-        local command: {
-            string
-        } = {
-            "python3",
-            fs.join(root, "scripts/bootstrap-seed"),
-            "run",
-            pair as string,
-            "run",
-            previous,
-            "nupp.tools.vm.project",
-            "emit",
-            root,
-            "nupp.tools.vm.root",
-            vmProject.ROOT_EXTRAS,
-            "--output",
-            stage
-        }
-        if index == 1 then
-            command = {
-                "python3",
-                fs.join(root, "scripts/bootstrap-seed"),
-                "run",
-                pair as string,
-                "exec",
-                previous,
-                "nupp.tools.vm.root",
-                "run",
-                fs.join(root, "scripts/bootstrap-compiler.lua"),
-                "emit",
-                root,
-                stage,
-                vmProject.ROOT_EXTRAS
-            }
-        end
-        local status = process.run(
-            command,
-            -- From the sources alone: no stage replays what an earlier emit kept.
-            {
-                cwd = root,
-                env = {
-                    NUPP_COMPILER_ROOT = root,
-                    NUPP_VM_EMIT_CACHE = "",
-                    NO_JIT = "1",
-                    NO_AOT = "1",
-                    SIMD_INTERPRET = "1"
-                }
-            }
-        )
-        if status ~= 0 or not fs.exists(stage) then
-            return failed(("stage %d did not build"):format(index))
-        end
-        stages[index] = stage
-        previous = stage
-    end
-    local second = fs.readFile(stages[2])
-    local third = fs.readFile(stages[3])
-    if second == nil or third == nil or second ~= third then
-        return failed("stages two and three differ")
-    end
-    local image = fs.join(outDir, "root.image")
-    local written = fs.writeFile(image, third as string)
-    if not written then
-        return failed("cannot write " .. image)
-    end
-    for _, stage in ipairs(stages) do
-        os.remove(stage)
-    end
-
-    return {ok = true, image = image, digest = hash.digest(third as string)}
-end
-
 --[[
 The same claim on the native core, `nupp fixpoint --runtime core`: the compiler
 built from these sources, running on the core, emits itself byte for byte --
 its compiler and every runtime output the build writes beside it.
 
-Stage one is built by the pinned seed: the VM execution seed until the flip,
-the core seed after it. Stages two and three are each the previous stage's
-compiler running on the core runtime, never on the Rust VM. Each stage writes
+Stage one is built by the pinned core seed. Stages two and three are each the
+previous stage's compiler running on the core runtime. Each stage writes
 into a directory of its own, and two and three must agree over everything in
 it, not only the compiler: a runtime output that differs is a failed fixpoint
 named by its path. Stage three is not run when stage two already rebuilt stage
 one byte for byte: stage one's compiler, on the core, then emits itself, which
 is the claim, and stage three could only repeat it.
-
-Rust VM refusal is by construction rather than by trust: a core stage runs
-with every variable a compiler or `bin/nupp` would start the VM by pointing at
-a shim that records the attempt and fails, so a stage that reached for the VM
-is refused after it, however it got there.
 ]]
 
 --- The first bytes of every core bundle (native/corebridge/main.c).
 const CORE_BUNDLE_MAGIC = "NUPPCORE"
 
 --- What the C bridge says when it is run with nothing to run, which is how a
---- runtime is known to be the core's rather than the VM's.
+--- runtime is known to be the core's.
 const CORE_USAGE = "usage: nupp-core BUNDLE INPUT OUTPUT"
-
---- What the Rust VM shim exits with.
-const VM_REFUSED_STATUS = 97
 
 --- How a core fixpoint builds its stages.
 export type CoreRecipe = {
-    --- What stage one runs on: "core" for a core seed, "vm" for the pinned VM
-    --- execution seed, which only stage one may run on.
+    --- What stage one runs on: "core" for a core seed.
     seedRuntime: string,
 
     --- Builds stage one into `directory` with the pinned seed, with `env` added
@@ -248,7 +101,7 @@ export type Stage = {
     --- 1, 2 or 3.
     index: integer,
 
-    --- "core" or "vm".
+    --- "core".
     runtime: string,
 
     --- The runtime that executed it, where the driver chose one.
@@ -296,7 +149,7 @@ local function removeTree(path: string): nil
 end
 
 --- Whether `path` is the core's C bridge: run with nothing to run, it says so
---- in its own words, which no VM runtime does.
+--- in its own words.
 export function coreRuntime(path: string): boolean
     local status, output = process.capture({path})
 
@@ -409,38 +262,6 @@ local function stageRecord(
     }
 end
 
---- The shim a core stage finds wherever it would start the Rust VM, and the
---- log it leaves when one does.
-local function vmShim(outDir: string): ({[string]: string}, string)
-    local directory = fs.join(outDir, "vm-refused")
-    fs.mkdir(directory)
-    local log = fs.join(directory, "attempts.log")
-    os.remove(log)
-    local runtime = fs.join(directory, "nupp-vm")
-    local script = {
-        "#!/bin/sh",
-        "printf '%s\\n' \"$0 $*\" >> " .. process.quote(log),
-        "echo 'nupp: a core fixpoint stage may not run on the Rust VM' >&2",
-        "exit " .. VM_REFUSED_STATUS,
-        ""
-    }
-    assert(fs.writeFile(runtime, table.concat(script, "\n")))
-    process.run({"chmod", "755", runtime})
-    local image = fs.join(directory, "compiler.image")
-    assert(fs.writeFile(image, "not a compiler: the core fixpoint refuses the Rust VM\n"))
-
-    return {NUPP_VM_BINARY = runtime, NUPP_VM_CLI_IMAGE = image, NUPP_VM_AUTO_REBUILD = "0"}, log
-end
-
-local function ranOnVm(log: string): string?
-    local attempts = fs.readFile(log)
-    if attempts == nil or attempts == "" then
-        return nil
-    end
-
-    return (attempts as string):match("^([^\n]*)")
-end
-
 --- Verifies the compiler from `root`'s sources on the native core, keeping the
 --- stages under `outDir` (stage1, stage2, stage3).
 ---
@@ -457,32 +278,21 @@ export function runCore(root: string, outDir: string, say: function(line: string
             return coreFailed(problem as string, stages)
         end
     end
-    if recipe.seedRuntime ~= "core" and recipe.seedRuntime ~= "vm" then
+    if recipe.seedRuntime ~= "core" then
         return coreFailed("the pinned seed runs on no runtime the fixpoint knows", stages)
     end
     if not coreRuntime(recipe.runtime) then
         return coreFailed("stages two and three would not run on the core: " .. recipe.runtime, stages)
     end
     fs.mkdir(outDir)
-    local refused, log = vmShim(outDir)
     local env: {[string]: string} = {NUPP_COMPILER_ROOT = root}
-    for name, value in pairs(refused) do
-        env[name] = value
-    end
-    -- Stage one runs on the pinned seed. A VM seed is the Rust VM by design,
-    -- and the only stage that may be; a core seed is held to the core like the
-    -- stages after it.
     local first = fs.join(outDir, "stage1")
     removeTree(first)
     fs.mkdir(first)
     say(("stage 1: the pinned %s seed builds %s"):format(recipe.seedRuntime, root))
-    local problem = recipe.seed(first, recipe.seedRuntime == "core" and env or {NUPP_COMPILER_ROOT = root})
+    local problem = recipe.seed(first, env)
     if problem ~= nil then
         return coreFailed(problem as string, stages)
-    end
-    local vm = ranOnVm(log)
-    if vm ~= nil then
-        return coreFailed("stage 1 ran on the Rust VM: " .. tostring(vm), stages)
     end
     local previous = fs.join(first, recipe.compiler)
     if not coreBundle(previous) then
@@ -512,10 +322,6 @@ export function runCore(root: string, outDir: string, say: function(line: string
         local executor = stageRuntime(fs.dirname(previous), recipe.runtime)
         say(("stage %d: stage %d's compiler builds %s on the core"):format(index, index - 1, root))
         local status = process.run(recipe.command(executor, previous, directory), {cwd = root, env = env})
-        vm = ranOnVm(log)
-        if vm ~= nil then
-            return coreFailed(("stage %d ran on the Rust VM: %s"):format(index, tostring(vm)), stages)
-        end
         if status ~= 0 then
             return coreFailed(("stage %d did not build (status %d)"):format(index, status), stages)
         end

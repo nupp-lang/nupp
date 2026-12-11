@@ -1,7 +1,7 @@
 --[[
 Building what a project depends on but did not write.
 
-A dependency is fetched if it is remote, built if it is C or Rust, installed if
+A dependency is fetched if it is remote, built if it is C, installed if
 it is a rock, and then described to the checker as a typed module so that
 calling into it is checked like anything else. What the providers hand back
 differs with what they produce -- a shared library and a binding from the native
@@ -23,18 +23,12 @@ local normalize, join = fs.normalize, fs.join
 local dirname, basename = fs.dirname, fs.basename
 local readFile, writeFile = fs.readFile, fs.writeFile
 local exists, mkdir = fs.exists, fs.mkdir
-local copyFile, listFiles = fs.copyFile, fs.listFiles
+local listFiles = fs.listFiles
 local stable = require("nupp.compiler.stable")
 local ccompiler = require("nupp.compiler.cinterop.ccompiler")
 local hashFiles = fingerprint.hashFiles
 
 local deps = {}
-
--- This decodes cargo's artifact messages, which are another program's output rather
--- than something written here, so what is accepted is stated instead of inherited. The
--- fields read out are names and paths and nothing carries an array metatable; a line
--- offering `NaN` where a number belongs is not a message cargo wrote, and a scan that
--- skips it finds the real one further down.
 
 -- Named by module path rather than required: the manifest's shape is all this needs
 -- from it, and a type costs nothing at run time where a require would have loaded the
@@ -188,7 +182,7 @@ end
 
 -- What a dependency's children contribute to a link that reaches through it:
 -- each child's own link outputs, or its single output when it recorded no link
--- set (a Cargo crate's cdylib), and then its link flags. One reading for the
+-- set, and then its link flags. One reading for the
 -- three linkers that ask, so a prebuilt archive's readers link the same children
 -- a source-built one's do.
 local function appendChildLinkInputs(dep, childResults, outputs, flags)
@@ -222,8 +216,7 @@ local function pkgConfigWords(argv, packages, label)
 end
 
 -- `binding` is the dependency's own configuration unless the caller has a
--- resolved copy to hand in, the way `buildCargo` does with the header cbindgen
--- wrote; the manifest's table is never written to.
+-- resolved copy to hand in; the manifest's table is never written to.
 local function generateBinding(root, outDir, name, dep, base, libraryPath, extraCppflags, bindingCc, binding)
     binding = binding or bindingConfig(dep)
     if not binding or not binding.header then
@@ -687,113 +680,6 @@ local function buildTypes(root, _, name, dep)
     return {key = hash.digest(stable(dep) .. "\0" .. hashFiles(files)), typesRoot = typesRoot}
 end
 
-local function cargoSourceFiles(crateDir)
-    local files = {}
-    for _, path in ipairs(listFiles(crateDir)) do
-        if path:match("%.rs$") or basename(path) == "Cargo.toml" or basename(path) == "Cargo.lock" then
-            files[#files + 1] = path
-        end
-    end
-
-    return files
-end
-
-local function buildCargo(root, outDir, name, dep, previous)
-    local manifest = join(root, dep.manifest or join(dep.path or name, "Cargo.toml"))
-    local crateDir = dirname(manifest)
-    local cargo = dep.cargo or "cargo"
-    local _, version = process.capture({cargo, "--version"})
-    local key = hash.digest(stable(dep) .. "\0" .. hashFiles(cargoSourceFiles(crateDir)) .. "\0" .. version)
-    local targetDir = join(root, dep.targetDir or join(outDir, "cargo/" .. name))
-    local profile = dep.profile or "release"
-    local crateName = (dep.library or name):gsub("%-", "_")
-    local targetPart = dep.target and (dep.target .. "/") or ""
-    local artifact = dep.artifactPath or join(targetDir, targetPart .. profile .. "/" .. sharedLibraryName(crateName))
-    local output = join(root, dep.output or join(outDir, "lib/" .. sharedLibraryName(crateName)))
-    if not previous or previous.key ~= key or not exists(output) then
-        local argv = {cargo, "build", "--manifest-path", manifest, "--target-dir", targetDir}
-        if profile == "release" then
-            argv[#argv + 1] = "--release"
-        elseif profile ~= "debug" then
-            argv[#argv + 1] = "--profile";
-            argv[#argv + 1] = profile
-        end
-        if dep.target then
-            argv[#argv + 1] = "--target";
-            argv[#argv + 1] = dep.target
-        end
-        if dep.locked ~= false then
-            argv[#argv + 1] = "--locked"
-        end
-        if dep.offline then
-            argv[#argv + 1] = "--offline"
-        end
-        if #(dep.features or {}) > 0 then
-            argv[#argv + 1] = "--features"
-            argv[#argv + 1] = table.concat(dep.features, ",")
-        end
-        argv[#argv + 1] = "--message-format=json-render-diagnostics"
-        local cargoCode, cargoOutput = process.capture(argv, {cwd = root})
-        if cargoCode ~= 0 then
-            io.stderr:write(cargoOutput)
-            return nil, "Cargo build failed for " .. name
-        end
-        if not dep.artifactPath then
-            for line in cargoOutput:gmatch("[^\r\n]+") do
-                local message = json.decodevalue(line, json.NULL)
-                if type(message) == "table"
-                    and message.reason == "compiler-artifact"
-                    and message.target
-                    and message.target.name:gsub("%-", "_") == crateName
-                then
-                    for _, filename in ipairs(message.filenames or {}) do
-                        if filename:match("%.so$") or filename:match("%.dylib$") or filename:match("%.dll$") then
-                            artifact = filename
-                        end
-                    end
-                end
-            end
-        end
-        if not exists(artifact) then
-            return nil, "Cargo artifact not found: " .. artifact
-        end
-        local ok, err = copyFile(artifact, output)
-        if not ok then
-            return nil, err
-        end
-    end
-    local binding = bindingConfig(dep)
-    if binding and binding.cbindgen then
-        local header = binding.header or join(outDir, "generated/" .. name .. ".h")
-        header = join(root, header)
-        mkdir(dirname(header))
-        local argv = {binding.command or "cbindgen", "--output", header}
-        if process.run(argv, {cwd = crateDir}) ~= 0 then
-            return nil, "cbindgen failed for " .. name
-        end
-        -- Resolved on a copy: `dep.bindings` is the manifest's table, shared with
-        -- every other reader of the configuration, and a build is not an edit to it.
-        local resolved = {}
-        for field, value in pairs(binding) do
-            resolved[field] = value
-        end
-        resolved.header = header
-        binding = resolved
-    end
-    -- A Cargo crate's cdylib is copied into the same `lib/` a C dependency's
-    -- library is built into, so it travels with the build the same way and is
-    -- named the same way. Worked out here rather than read back out of the
-    -- binding, for the same reason as in `buildC`: the record has to report what
-    -- the binding wrote.
-    local reference = binding and (binding.library or dep.load or libraryReference(root, outDir, output)) or nil
-    local generated, bindingErr = generateBinding(root, outDir, name, dep, crateDir, reference, nil, nil, binding)
-    if bindingErr then
-        return nil, bindingErr
-    end
-
-    return {key = key, output = output, binding = generated, reference = reference}
-end
-
 --[[
 Rocks are not built into anything. They are installed, into a tree that belongs
 to the project rather than to whoever is logged in, and what the provider hands
@@ -1115,7 +1001,7 @@ local function rockModules(root: string, config: Config, target: Target?): {deps
     return selected
 end
 
-local PROVIDERS = {c = buildC, cargo = buildCargo, luarocks = buildRock, types = buildTypes}
+local PROVIDERS = {c = buildC, luarocks = buildRock, types = buildTypes}
 
 -- The target is passed rather than read off the config for the one caller that has no
 -- build to hang it on: `nupp doc` renders straight from the manifest, and the docs

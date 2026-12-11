@@ -103,12 +103,6 @@ jobs:
             # Git also ships link.exe; OpenSSL must call the MSVC linker.
             export PATH="$(cygpath -u "$NUPP_NATIVE_MSVC_BIN"):$(cygpath -u "$NUPP_NATIVE_PERL_BIN"):$PATH"
           fi
-          mkdir -p build/no-rust-tools
-          for tool in cargo rustc rustup cargo-c; do
-            printf '#!/bin/sh\necho "Unexpected Rust tool invocation" >&2\nexit 99\n' > "build/no-rust-tools/$tool"
-            chmod +x "build/no-rust-tools/$tool"
-          done
-          export PATH="$PWD/build/no-rust-tools:$PATH"
           sh .github/scripts/test-c-libraries.sh
           if [ "$RUNNER_OS" = Windows ]; then
             sh scripts/native-libraries libffi libyaml
@@ -171,12 +165,6 @@ jobs:
           NUPP_NATIVE_TARGET: ${{ matrix.target }}
           NUPP_TOOLCHAIN_DIR: ${{ github.workspace }}/.nupp-c-library-cache
         run: |
-          mkdir -p build/no-rust-tools
-          for tool in cargo rustc rustup cargo-c; do
-            printf '#!/bin/sh\necho "Unexpected Rust tool invocation" >&2\nexit 99\n' > "build/no-rust-tools/$tool"
-            chmod +x "build/no-rust-tools/$tool"
-          done
-          export PATH="$PWD/build/no-rust-tools:$PATH"
           sh scripts/test-libffi
       - if: env.SAVE_CACHE == 'true' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -226,12 +214,6 @@ jobs:
           NUPP_TOOLCHAIN_DIR: ${{ github.workspace }}/.nupp-c-library-cache
           NUPP_NATIVE_JOBS: '4'
         run: |
-          mkdir -p build/no-rust-tools
-          for tool in cargo rustc rustup cargo-c; do
-            printf '#!/bin/sh\necho "Unexpected Rust tool invocation" >&2\nexit 99\n' > "build/no-rust-tools/$tool"
-            chmod +x "build/no-rust-tools/$tool"
-          done
-          export PATH="$PWD/build/no-rust-tools:$PATH"
           [ "$(sh scripts/host-machine | cut -d: -f2)" = aarch64 ] || { echo 'host is not ARM64' >&2; exit 1; }
           [ "$(sh scripts/stage0-runtime --host)" = aarch64-pc-windows-gnullvm ]
           sh scripts/native-libraries zlib libuv openssl libcurl libffi isal cmark libyaml sqlite

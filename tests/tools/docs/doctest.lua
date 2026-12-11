@@ -95,17 +95,6 @@ function M.checkoutMarkdownCopiesTheExactBytes()
     assert(render("Term\n: definition\n\na\0b") == "<dl>\n<dt>Term</dt>\n<dd>definition</dd>\n</dl>\n<p>a\0b</p>\n")
 end
 
-function M.htmlSiteNeedsTheCheckoutRenderer()
-    local dir = tempProject({["main.nupp"] = SOURCE})
-    for _, kind in ipairs({"site", "both"}) do
-        local result = nupp(dir, "doc --kind " .. kind .. " -o site main.nupp", true, {NUPP_MARKDOWN_LIBRARY = ""})
-        assert(result:find("HTML site generation is unavailable", 1, true), result)
-        assert(result:find("rc=1", 1, true), result)
-        assert(not io.open(dir .. "/site/index.html", "rb"))
-    end
-    os.execute("rm -rf '" .. dir .. "'")
-end
-
 local function renderMarkdownItem(out, item)
     out[#out + 1] = require("nupp.tools.doc.html").markdownHtml(
         require("nupp.tools.doc.markdown").items({
