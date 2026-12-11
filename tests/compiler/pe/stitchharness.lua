@@ -572,13 +572,14 @@ end
 -- Each program stitched whole and run on the bridge from its first
 -- instruction. A program with a `slice` runs again, from where the charge
 -- parked it with the window it left, on a fresh slice, until it does not
--- park: the answer is one row per run.
-local function runStitched(s, programs, dir)
+-- park: the answer is one row per run. `make`, when given, answers the
+-- stitched code of a program in place of the stitcher.
+local function runStitched(s, programs, dir, make)
     local tool = bridge()
     local results = {}
     for p, program in ipairs(programs) do
         local last = #program.code // 16 - 1
-        local stitched = stitcher.stitch(s.handles, program.code, 0, last, s.dispatch)
+        local stitched = make and make(program) or stitcher.stitch(s.handles, program.code, 0, last, s.dispatch)
         local path = dir .. "/p" .. p
         write(path .. ".bundle", bundle(s, stitched, program.code))
         local rows, entry, regs, run = {}, program.entry or 0, program.regs, program
@@ -780,7 +781,11 @@ end
 -- With `perInstruction`, each instruction instead runs its own derived
 -- handler specialized to it, dispatched by the instruction's number in
 -- place of its opcode: generated C for the code the stitcher makes.
+-- With `perInstruction` a function, it answers one handler graph for the
+-- whole program (or nil), which runs as instruction 0's handler: generated C
+-- for a program compiled as one function.
 local function runInterpreted(s, programs, dir, perInstruction)
+    local whole = type(perInstruction) == "function" and perInstruction
     local parts, declarations, setups = {'#include "nuppcore.h"'}, {}, {}
 
     local function declare(name)
@@ -805,7 +810,13 @@ local function runInterpreted(s, programs, dir, perInstruction)
             for i = 0, #code // 16 - 1 do
                 local op = code:byte(i * 16 + 1)
                 bytes[#bytes + 1] = string.char(i) .. code:sub(i * 16 + 2, i * 16 + 16)
-                if s.graphs[op] then
+                local composed = whole and i == 0 and whole(program)
+                if composed then
+                    local name = ("whole_%d"):format(p)
+                    parts[#parts + 1] = handlergraph.emit(composed, name)
+                    declare(name)
+                    entries[#entries + 1] = ("table[0] = %s;"):format(name)
+                elseif not whole and s.graphs[op] then
                     local name = ("ins_%d_%d"):format(p, i)
                     parts[#parts + 1] = handlergraph.emit(specialized(s.graphs[op], code, i * 16), name)
                     declare(name)
