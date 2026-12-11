@@ -221,6 +221,11 @@ local CASES = {
     -- ways (petaggedhookstest).
     {"peTaggedHooks", 0x7FFF000009A5617E},
     {"peTaggedHooksLowered", 0x7FFF000009A5617E},
+    -- Required modules read as values, pragmas, local type aliases, short
+    -- functions, unsigned 64-bit literals and `~>>`, built both ways
+    -- (pesyntaxtest).
+    {"peSyntax", 0x7FFF0045EE5930DE},
+    {"peSyntaxLowered", 0x7FFF0045EE5930DE},
     -- A hot loop, interpreted here; petieruptest tiers it up.
     {"peTierUp", 0x7FFF000000263928},
     {"callsProtected", 0x7FFF00001E76EFC7},

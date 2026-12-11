@@ -1,0 +1,121 @@
+module nupp.core.catalogpesyntax
+
+-- The statements and expressions the partial evaluator compiles last
+-- (pesyntaxtest): required modules read as values, pragmas, local type
+-- aliases, short functions, unsigned 64-bit literals and `~>>`. The
+-- initializer, lowered as any other, checks each answer. Case
+-- peSyntaxLowered builds the same program through functiongraph alone, and
+-- both answer the same result.
+
+const checks = require("nupp.core.catalogpesyntaxchecks")
+
+-- A required module held as a value, and its member called through it.
+local function checked(value: integer): integer
+    local held = checks
+
+    return held.doubled(value)
+end
+
+-- A pragma scoping a block, and one scoping a statement.
+local function pragmas(a: integer, b: integer): integer
+    local total: integer = 0
+    @unsafe do
+        total = a + b
+    end
+    @unsafe local doubled = total * 2
+
+    return doubled
+end
+
+-- A local type alias declares a type only.
+local function aliased(x: integer): integer
+    local type Count = integer
+    local n: Count = x + 1
+
+    return n
+end
+
+-- Short functions, called and passed on.
+local function shortened(x: integer): integer
+    local twice = |v: integer| -> v * 2
+    local add = |a: integer, b: integer| -> a + b
+
+    return add(twice(x), 1)
+end
+
+-- The leading zeros of a word, probed from its top bit down.
+local function leadingZeros(a: uint64): integer
+    if a == 0ULL then
+        return 64
+    end
+    local count: integer = 0
+    local probe: uint64 = 9223372036854775808ULL
+    while (a & probe) == 0ULL do
+        probe = probe >> 1ULL
+        count = count + 1
+    end
+
+    return count
+end
+
+-- A CRC step: a loop of known bounds over an unknown value, whose exit
+-- test the core form makes.
+local function crcStep(seed: integer): integer
+    local c = seed
+    for _ = 1, 8 do
+        if c & 1 == 1 then
+            c = 0xEDB88320 ~ (c >> 1)
+        else
+            c = c >> 1
+        end
+    end
+
+    return c
+end
+
+-- The squares of a known range summed over a table built as it goes.
+local function squares(scale: integer): integer
+    local values: {integer} = {}
+    for index = 1, 4 do
+        values[#values + 1] = index * index * scale
+    end
+    local total: integer = 0
+    for index = 4, 1, -1 do
+        total = total + values[index]
+    end
+
+    return total
+end
+
+-- An arithmetic shift keeps the sign.
+local function halved(x: integer, by: integer): integer
+    return x ~>> by
+end
+
+assert(checked(4) == 8)
+assert(not pcall(checked, 0))
+assert(pragmas(2, 3) == 10)
+assert(aliased(4) == 5)
+assert(shortened(5) == 11)
+assert(leadingZeros(1ULL) == 63)
+assert(leadingZeros(0ULL) == 64)
+assert(leadingZeros(0x00F0000000000000ULL) == 8)
+assert(crcStep(1) == 1996959894)
+assert(crcStep(0x55) == 453092731)
+assert(squares(3) == 90)
+assert(halved(-16, 2) == -4)
+assert(halved(16, 2) == 4)
+assert(halved(-1, 63) == -1)
+
+export const result = checked(
+    3
+) + pragmas(
+    1,
+    1
+) * 10 + aliased(
+    9
+) * 100 + shortened(
+    2
+) * 1000 + leadingZeros(
+    255ULL
+) * 10000 + (halved(-64, 3) + 9) * 1000000 + crcStep(7) % 1000 * 10000000 + squares(1) * 10000000000

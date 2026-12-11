@@ -1,0 +1,10 @@
+module nupp.core.catalogpesyntaxchecks
+
+-- A module another module requires and reads as a value
+-- (catalog-pe-syntax).
+
+--- `value` doubled, which must be positive.
+export function doubled(value: integer): integer
+    assert(value > 0, "positive")
+    return value * 2
+end

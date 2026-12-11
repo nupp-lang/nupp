@@ -60,10 +60,17 @@ local record Counter
     end
 end
 
--- A short function, which the core form refuses in `shorten`.
+-- A closure inside an unsigned numeric for, which the core form refuses in
+-- `shorten`.
 local function shorten(): integer
-    local f = |a: integer| -> a + 1
-    return f(1)
+    local total: integer = 0
+    for _ = 1ULL, 2ULL do
+        local f = function(a: integer): integer
+            return a + 1
+        end
+        total = f(total)
+    end
+    return total
 end
 
 export const result = ops.double(1) + ops.nest(2) + triple(3) + adder(1)(2) + Counter():bump() + Counter.zero()
@@ -141,13 +148,13 @@ function M.closuresAreTheEvaluators()
 end
 
 -- A function inside a construct the core form refuses has a core function
--- still, which says why the evaluator does not build it.
+-- still, which the evaluator builds, and the function around it says why
+-- the evaluator does not build it.
 function M.aFunctionInARefusedConstructSaysWhy()
     local taken = routes()
-    local short = show(taken["shorten/<function>"])
-    assert(short:find("unsupported short function", 1, true), short)
+    test.eq(taken["shorten/<function>"], true, show(taken["shorten/<function>"]))
     local outer = show(taken.shorten)
-    assert(outer:find("unsupported expression shortfn", 1, true), outer)
+    assert(outer:find("unsupported unsigned numeric for", 1, true), outer)
 end
 
 return M

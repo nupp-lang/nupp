@@ -122,7 +122,8 @@ local BINARY: {
     ["|"] = true,
     ["~"] = true,
     ["<<"] = true,
-    [">>"] = true
+    [">>"] = true,
+    ["~>>"] = true
 }
 
 local UNARY: {[string]: boolean} = {["-"] = true, ["not"] = true, ["#"] = true, ["~"] = true}
@@ -165,12 +166,26 @@ local function expressionNode(node: any, out: any): any
     return position(node, out)
 end
 
+-- The largest unsigned 64-bit word, in decimal.
+const UINT64_MAX = "18446744073709551615"
+
 -- A number literal's value. An unsigned one is its 64-bit word as a host
--- integer, so it must be written in hexadecimal or fit in an int64.
+-- integer, wrapped past the int64 range when written in decimal.
 local function number(node: any): any
     local text = node.token.text:gsub("_", "")
     local unsigned = text:match("[Uu][Ll][Ll]$") ~= nil
-    local value = tonumber((text:gsub("[Uu]?[Ll][Ll]$", "")))
+    local digits = text:gsub("[Uu]?[Ll][Ll]$", "")
+    local value = tonumber(digits)
+    if unsigned and math.type(value) ~= "integer" and digits:match("^%d+$") then
+        digits = digits:gsub("^0+(%d)", "%1")
+        if #digits < #UINT64_MAX or #digits == #UINT64_MAX and digits <= UINT64_MAX then
+            local word = 0
+            for digit in digits:gmatch("%d") do
+                word = word * 10 + (tonumber(digit) as integer)
+            end
+            value = word
+        end
+    end
     if value == nil or unsigned and math.type(value) ~= "integer" then
         refuse(node, "number literal " .. text)
     end
@@ -476,6 +491,10 @@ expression = function(st: any, node: any): any
         -- A closure over the variables it reads, made by the tagged profile.
         local index = nested(st, node.body, "<function>", nil)
         return expressionNode(node, {kind = "closure", fn = index})
+    elseif kind == "shortfn" then
+        -- `|x| -> e`: a closure whose checked body is the expression node.
+        local index = nested(st, node, "<function>", nil)
+        return expressionNode(node, {kind = "closure", fn = index})
     end
     if kind == "number" then
         return expressionNode(node, {kind = "const", value = number(node)})
@@ -569,8 +588,13 @@ local function place(st: any, out: {any}, node: any, stable: boolean): any
     local kind = node.kind
     if kind == "name" then
         local target = name(st, node)
-        if target.kind ~= "var" then
-            refuse(node, "assignment to global " .. node.token.text)
+        if target.kind == "global" and node.token.text == "_" then
+            -- `_ = v` evaluates `v` and keeps nothing.
+            return {kind = "discard", type = node.inferredType}
+        elseif target.kind == "global" then
+            return {kind = "global", name = target.name, type = node.inferredType, node = node}
+        elseif target.kind ~= "var" then
+            refuse(node, "assignment to " .. tostring(target.kind) .. " " .. node.token.text)
         end
         return target
     end
@@ -601,6 +625,10 @@ end
 local function write(out: {any}, target: any, value: any): nil
     if target.kind == "var" then
         push(out, {kind = "set", var = target.var, value = value})
+    elseif target.kind == "discard" then
+        push(out, {kind = "eval", value = value})
+    elseif target.kind == "global" then
+        push(out, {kind = "store", global = true, name = target.name, value = value, node = target.node})
     else
         push(out, {kind = "store", object = target.object, key = target.key, value = value, node = target.node})
     end
@@ -891,6 +919,26 @@ local function statement(st: any, out: {any}, stat: any): nil
         push(out, position(stat, {kind = "function", var = n, fn = index, node = stat}))
     elseif kind == "funcStmt" and stat.name.base and #stat.name > 1 then
         memberFunction(st, out, stat)
+    elseif kind == "funcStmt" and stat.name.base then
+        -- `function f()` naming a local declared before it assigns that
+        -- local, which closures made since may already hold.
+        local target = name(st, {kind = "name", token = stat.name.base, inferredType = stat.name.base.inferredType})
+        if target.kind ~= "var" then
+            refuse(stat, "function statement of a global")
+        end
+        local index = nested(st, stat.body, stat.name.base.text, nil)
+        push(out, position(stat, {kind = "function", var = target.var, fn = index, node = stat, assigns = true}))
+    elseif kind == "pragmaStmt" then
+        -- `@unsafe do ... end` and the like: the profile checks the pragma,
+        -- which emits nothing, and the statement it scopes runs as written.
+        if stat.stat == nil then
+            refuse(stat, "pragma without a statement")
+        end
+        push(out, position(stat, {kind = "pragma", node = stat}))
+        statement(st, out, stat.stat)
+    elseif kind == "typeAlias" then
+        -- A local type alias declares a type only.
+        return
     elseif kind == "breakStmt" then
         push(out, position(stat, {kind = "break"}))
     elseif kind == "continueStmt" then
@@ -968,11 +1016,17 @@ local function declareRecord(st: any, decl: any): nil
     st.records[n] = shape
 end
 
+-- `|x| -> e` answers every value of `e`, as `return e` does: the return of
+-- the checked return statement `functiongraph` makes of it.
+local function shortBody(st: any, body: any): {any}
+    local node = {kind = "returnStmt", exprs = {body.expr}, body.expr}
+    local values = {expression(st, body.expr)}
+
+    return {position(body.expr, {kind = "return", values = values, node = node, ends = true})}
+end
+
 local function defineFunction(st: any, fn: any): any
     local body = fn.node
-    if body.kind == "shortfn" then
-        return refuse(body, "short function")
-    end
     st.owner = fn.index
     local params: {integer} = {}
     -- Each parameter's ownership mode, `takes`, `borrows` or `exclusive`: a
@@ -1004,7 +1058,7 @@ local function defineFunction(st: any, fn: any): any
         modes = modes,
         -- Type parameters, which a tagged graph erases.
         generic = body.generics ~= nil,
-        body = block(st, body.body),
+        body = body.kind == "shortfn" and body.expr ~= nil and shortBody(st, body) or block(st, body.body),
         signature = body.signatureType,
         effects = body.effectSummary,
         -- The checked body, which names the function's owner.

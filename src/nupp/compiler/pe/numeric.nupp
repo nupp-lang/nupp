@@ -153,6 +153,17 @@ local BINARY: any = {
     end,
     [">>"] = function(a: any, b: any): any
         return a >> b
+    end,
+    -- The arithmetic shift: by the count's low six bits, filling with the
+    -- sign bit, as the runtime's `SAR` shifts.
+    ["~>>"] = function(a: any, b: any): any
+        local count = (b & 63) as integer
+        local result = (a >> count) as integer
+        if count ~= 0 and (a as integer) < 0 then
+            result = result | (-1 << (64 - count))
+        end
+
+        return result
     end
 }
 

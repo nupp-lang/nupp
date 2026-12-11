@@ -298,6 +298,18 @@ local CASES: {[string]: {
         version = 8,
         compiler = "tests/core/guests/lowered.lua"
     },
+    peSyntax = {
+        fixture = "catalog-pe-syntax",
+        version = 8,
+        modules = {"catalog-pe-syntax-checks"},
+        compiler = "tests/core/guests/evaluated.lua"
+    },
+    peSyntaxLowered = {
+        fixture = "catalog-pe-syntax",
+        version = 8,
+        modules = {"catalog-pe-syntax-checks"},
+        compiler = "tests/core/guests/lowered.lua"
+    },
     peCleanups = {
         fixture = "catalog-pe-cleanups",
         version = 8,
