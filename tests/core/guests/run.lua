@@ -209,8 +209,8 @@ local CASES = {
     -- lent and refilled, owners closures take, adopted owners, fields
     -- taken out of a record and owners a protected call answers, built
     -- both ways (pecleanupstest).
-    {"peCleanups", 0x7FFF0C7FFFFFFFA1},
-    {"peCleanupsLowered", 0x7FFF0C7FFFFFFFA1},
+    {"peCleanups", 0x7FFF63FFFFFFFFA1},
+    {"peCleanupsLowered", 0x7FFF63FFFFFFFFA1},
     -- Variadic functions, `...`, the pack spread into calls, returns,
     -- tables and bindings, and lists that take every result of a call,
     -- built both ways (pevarargstest).

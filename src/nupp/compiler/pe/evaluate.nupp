@@ -2348,7 +2348,11 @@ local function loop(ev: any, s: any): nil
     local loops = frame(ev).loops
     -- Each iteration is a scope, which a `repeat` test is in.
     local iteration = opened(ev)
-    loops[#loops + 1] = {lp = lp, depth = iteration}
+    local top: any = {lp = lp, depth = iteration}
+    if s.repeats and iteration ~= nil then
+        top.body, top.skips = s.body, {}
+    end
+    loops[#loops + 1] = top
     local mark = #ev.undo
     local start = 1
     local leading = leadingTest(ev, s)
@@ -2374,6 +2378,18 @@ local function loop(ev: any, s: any): nil
     exec(ev, s.body, start)
     if not s.repeats then
         closed(ev, iteration)
+    end
+    if top.skips ~= nil and #top.skips > 0 then
+        if builder.reachable(b) then
+            builder.continueLoop(b, lp)
+        end
+        for _, skip in ipairs(top.skips) do
+            builder.place(b, skip.label)
+            if builder.reachable(b) then
+                cleanups.skipped(ev, skip.kept, nil)
+                builder.continueLoop(b, lp)
+            end
+        end
     end
     if lp.continuing ~= 0 or builder.reachable(b) then
         builder.continuing(b, lp)
@@ -2748,7 +2764,18 @@ local function leave(ev: any, s: any, signal: integer): nil
         end
     end
 
-    if top.depth ~= nil then
+    if signal == CONTINUE and top.skips ~= nil then
+        -- A `repeat`'s test reads the body's own owners, which close after
+        -- it: only the scopes this leaves inside the body release here. The
+        -- path waits at a label until the body is built, when the owners
+        -- declared after it are known.
+        local kept = top.bodyDepth as integer
+        local label = builder.label(ev.b)
+        cleanups.leave(ev, kept, nil, "continueStmt", function(): nil
+            builder.jump(ev.b, label)
+            top.skips[#top.skips + 1] = {label = label, kept = kept}
+        end)
+    elseif top.depth ~= nil then
         -- The owners of the scopes it leaves release on its path alone.
         cleanups.leave(ev, top.depth, nil, signal == BREAK and "breakStmt" or "continueStmt", jump)
     else
@@ -2773,6 +2800,10 @@ local function guestValues(ev: any, exprs: {any}, count: integer): any
     for j, value in ipairs(results or {}) do
         out[#exprs - 1 + j] = value
     end
+    -- The last call was not evaluated as an expression.
+    if last.node.kind == "call" or last.node.kind == "methodCall" then
+        out.spread = last.node
+    end
 
     return out
 end
@@ -2781,6 +2812,12 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
     local b = ev.b
     local scope = frame(ev).scope
     local mark = #scope
+    -- The `repeat` whose body these are, in a function that holds owners.
+    local loops = frame(ev).loops
+    local repeating = loops[#loops]
+    if repeating ~= nil and repeating.body ~= stats then
+        repeating = nil
+    end
     -- In a function that holds owners, how many it held as the checked
     -- statement being run started, whose temporaries its end releases.
     local open: integer? = nil
@@ -2809,6 +2846,11 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
         end
         if ev.cleanups ~= nil and open == nil then
             open = cleanups.depth(ev)
+            -- Owners declared before a statement of the body itself, outside
+            -- any `do` block in it, are the body's own.
+            if repeating ~= nil and #blocks == 0 then
+                repeating.bodyDepth = open
+            end
         end
         if ev.cleanups ~= nil then
             for _ = 1, s.opens or 0 do
@@ -2829,6 +2871,13 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
                     values[j] = made[j]
                 end
                 cleanups.bind(ev, s.node, made)
+            elseif ev.cleanups ~= nil and s.node ~= nil and s.node.kind == "assignStmt" and values.spread ~= nil then
+                -- A moved owner the call's results refill holds its result.
+                local j = cleanups.refilledFromResults(ev, s.node, values.spread)
+                if j ~= nil then
+                    values[j] = lift(ev, s, values[j] or K(nil))
+                    cleanups.refillFromResults(ev, values.spread, values[j])
+                end
             end
             for j, n in ipairs(s.vars) do
                 write(ev, s, varSlot(ev, n), values[j] or K(nil), true)
