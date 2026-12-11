@@ -80,7 +80,9 @@ const LOOPS: {[string]: boolean} = {whileStmt = true, repeatStmt = true, fornumS
 -- `release` takes its argument's obligation, `manage` gives it to the cell it
 -- makes, and a borrow passes its value by.
 -- `own.attemptall(v, ...)` takes v through `ctx.takeArgument`.
-const INTRINSICS: {[string]: boolean} = {drop = true, release = true, borrow = true, borrowFrom = true, manage = true, attemptAll = true}
+const INTRINSICS: {
+    [string]: boolean
+} = {drop = true, release = true, borrow = true, borrowFrom = true, manage = true, attemptAll = true}
 
 -- What an owner is reinitialized from: a fresh result or another owner,
 -- which hands it its obligation.
