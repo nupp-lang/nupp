@@ -343,6 +343,33 @@ function M.test_survey()
     harness.write(paths.root .. "/build/pe-graphstage-survey.txt", table.concat(out, "\n") .. "\n")
 end
 
+-- `NUPP_PE_DISASSEMBLE=1` writes the `sum` loop, speculating, as the owned
+-- backend's words and as generated C, for a disassembler and clang.
+function M.test_disassemble()
+    if not os.getenv("NUPP_PE_DISASSEMBLE") then
+        return
+    end
+    local handlergraph = require("nupp.compiler.cemit.handlergraph")
+    local s = extended()
+    for _, w in ipairs(workloads()) do
+        if w.name == "sum" then
+            local p = program(w)
+            local g = composed(s, p, {speculate = true})
+            local template = codetemplate.build(g, p.code:byte(1), "whole")
+            local lines = {".text", ".globl _whole", "_whole:"}
+            for _, word in ipairs(template.words) do
+                lines[#lines + 1] = ("  .long 0x%08x"):format(word)
+            end
+            harness.write(paths.root .. "/build/pe-sum-owned.s", table.concat(lines, "\n") .. "\n")
+            harness.write(
+                paths.root .. "/build/pe-sum.c",
+                '#include "nuppcore.h"\n' .. handlergraph.emit(g, "whole") .. "\n"
+            )
+            harness.write(paths.root .. "/build/pe-sum-graph.txt", show(g) .. "\n")
+        end
+    end
+end
+
 local function median(values)
     table.sort(values)
     return values[(#values + 1) // 2]
