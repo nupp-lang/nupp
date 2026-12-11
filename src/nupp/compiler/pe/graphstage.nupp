@@ -311,6 +311,37 @@ const EFFECTS: {
     [string]: boolean
 } = {FrameSlotWrite = true, NativeStore = true, NativeLeafCall = true, NativeHelperCall = true}
 
+--- What calling leaf graph `callee` can do to memory: "reads" when it has
+--- no store, no frame write and no call of its own, nil when it may write.
+--- A call that only reads leaves the frame and everything known of it as
+--- it was.
+export function summarize(callee: any): string?
+    for _, b in ipairs(callee.blocks) do
+        for _, op in ipairs(b.op) do
+            if EFFECTS[op] then
+                return nil
+            end
+        end
+        local kind = b.term.kind
+        if kind ~= "jump" and kind ~= "branch" and kind ~= "return" then
+            return nil
+        end
+    end
+
+    return "reads"
+end
+
+-- Whether instruction `at` of block `b` is a call that may write memory,
+-- given `effects`, the summary of each callee by its qualified name.
+local function writingCall(op: string, args: any, effects: any?): boolean
+    if op ~= "NativeLeafCall" and op ~= "NativeHelperCall" then
+        return false
+    end
+    local d = args[1]
+
+    return effects == nil or effects[tostring(d.moduleName) .. "." .. tostring(d.name)] ~= "reads"
+end
+
 -- The branch edges of handler graph `h`, evaluated to `runs` and `taken`,
 -- to leave by: `[block][edge]` is true where the edge leads only to code
 -- that calls the runtime or fails, the branch's other edge does not, and
@@ -337,6 +368,8 @@ local function coldEdges(h: any, runs: any, taken: any): any
             local calls = false
             for _, op in ipairs(b.op) do
                 effect[bi] = effect[bi] or EFFECTS[op] == true
+                -- Any call, one that only reads included: it marks where
+                -- the path was kept out of line, not what it writes.
                 calls = calls or op == "NativeLeafCall" or op == "NativeHelperCall"
             end
             local kind = b.term.kind
@@ -1006,8 +1039,21 @@ export function promote(g: any): boolean
         return term.kind ~= "jump" and term.kind ~= "branch"
     end
 
-    local function calls(op: string): boolean
-        return op == "NativeLeafCall" or op == "NativeHelperCall"
+    -- Whether a call must find the window in memory: every call but one
+    -- that only reads and is not handed the frame.
+    local function flushes(op: string, args: any): boolean
+        if op ~= "NativeLeafCall" and op ~= "NativeHelperCall" then
+            return false
+        elseif writingCall(op, args, g.effects) then
+            return true
+        end
+        for i = 2, #args do
+            if args[i] == frame then
+                return true
+            end
+        end
+
+        return false
     end
 
     -- The slots that may have been written since the window was last
@@ -1025,7 +1071,7 @@ export function promote(g: any): boolean
                 local slot = slotAt[bi][at]
                 if slot ~= nil and op == "FrameSlotWrite" then
                     dirty[slot] = true
-                elseif calls(op) or unknownAt[bi][at] then
+                elseif flushes(op, b.args[at]) or unknownAt[bi][at] then
                     dirty = {}
                 end
             end
@@ -1091,7 +1137,7 @@ export function promote(g: any): boolean
                 current[slot] = resolve(argss[at][4])
                 dirty[slot] = true
             else
-                if calls(op) or unknownAt[bi][at] then
+                if flushes(op, argss[at]) or unknownAt[bi][at] then
                     writeBack()
                 end
                 append(b, op, dsts[at], mapped(op, argss[at], resolve))
@@ -1956,6 +2002,7 @@ export function compose(
     local g = graph.newNative(model.native.params, model.native.result, model.native.abi)
     -- The code is the step function's, as each handler is.
     g.source = model.source
+    g.effects = options ~= nil and options.effects or nil
     local base = origin * INSTRUCTION_BYTES
     local entry = graph.block(g)
     local entries: {[integer]: integer} = {}

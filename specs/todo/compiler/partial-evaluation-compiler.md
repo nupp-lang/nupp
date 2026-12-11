@@ -203,6 +203,13 @@ graph for each entry, holding what that entry reaches (`compose`'s
 in agrees with the interpreter entered there. Entry at a pc with no graph
 is the interpreter's.
 
+A runtime function a handler calls has an effect summary made from its
+own graph (`graphstage.summarize`): one with no store and no call of its
+own only reads, and a call of it leaves promoted slots where they are. Nine
+of the 21 functions these handlers call only read. A call still marks a
+path kept out of line whatever it writes, so summaries do not change which
+edges speculation leaves by.
+
 The graph stage's optimizations run under a pass manager
 (`nupp.compiler.pe.graphpasses`): a pass is a named function that answers
 how many changes it made, a pipeline is stages of pass names run to a fixed

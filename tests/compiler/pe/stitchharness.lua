@@ -245,10 +245,19 @@ local FIELDS = {
     "quantum"
 }
 
+-- Runs `command`, or stops it and everything it started after
+-- `LIMIT_SECONDS`: generated code that is wrong may never finish.
+local LIMIT_SECONDS = 600
+local LIMITED = "perl -e '$p = fork; if (!$p) { setpgrp(0, 0); exec \"/bin/sh\", \"-c\", $ARGV[1] } "
+    .. "$SIG{ALRM} = sub { kill -9, $p; print \"stopped after $ARGV[0] seconds\\n\"; exit 124 }; "
+    .. "alarm $ARGV[0]; waitpid $p, 0; exit($? >> 8)' "
+
 local function shellRun(command)
+    command = LIMITED .. LIMIT_SECONDS .. " '" .. command:gsub("'", "'\\''") .. "'"
     local pipe = assert(io.popen(command .. " 2>&1; echo __exit__:$?"))
     local output = pipe:read("a")
     pipe:close()
+
     return tonumber(output:match("__exit__:(%d+)%s*$")), (output:gsub("__exit__:%d+%s*$", ""))
 end
 

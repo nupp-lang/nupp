@@ -44,7 +44,7 @@ local function composed(s, program, options, timed)
     if not s.graphs[program.code:byte((program.entry or 0) * 16 + 1)] then
         return nil
     end
-    local with = {check = not timed, entry = program.entry}
+    local with = {check = not timed, entry = program.entry, effects = s.effects}
     for k, v in pairs(options or {}) do
         with[k] = v
     end
@@ -283,6 +283,35 @@ local function resolver(s)
     end
 end
 
+-- What each runtime function the handler graphs call can do to memory, by
+-- its qualified name, from its own leaf graph (`graphstage.summarize`).
+local function effects(s)
+    local nativegraph = require("nupp.compiler.vm.nativegraph")
+    local service = require("nupp.compiler.vm.nativeservice")
+    local out = {}
+    for _, g in pairs(s.graphs) do
+        for _, b in ipairs(g.blocks) do
+            for at, op in ipairs(b.op) do
+                local d = op == "NativeLeafCall" and b.args[at][1]
+                local key = d and tostring(d.moduleName) .. "." .. tostring(d.name)
+                if key and out[key] == nil then
+                    out[key] = false
+                    local ok, callee = pcall(function()
+                        local module = s.build.session.module(d.moduleName)
+                        local owner = module.exports[d.name] or module.functions[d.name]
+                        return nativegraph.compile(owner, service.options(s.build.catalog, owner))
+                    end)
+                    if ok then
+                        out[key] = graphstage.summarize(callee) or false
+                    end
+                end
+            end
+        end
+    end
+
+    return out
+end
+
 local function summary(g)
     local m = graphstage.measure(g)
     local calls, ops = {}, {}
@@ -352,6 +381,7 @@ local function extended()
         harness.EXTRA.opcodes[#harness.EXTRA.opcodes + 1] = {name = name, code = code}
     end
     s.callees = callees
+    s.effects = effects(s)
     for _, name in ipairs(ARITHMETIC) do
         local code = opcode(name)
         s.templates[code] = codetemplate.build(s.graphs[code], code, "template_" .. name)
@@ -570,6 +600,13 @@ function M.test_measure()
         row[#row + 1] = ("%.1f"):format(total * 1e6 / words[i])
         out[#out + 1] = "| " .. table.concat(row, " | ") .. " |"
     end
+    out[#out + 1] = "\n## Runtime calls that only read\n"
+    local names = {}
+    for name, effect in pairs(s.effects) do
+        names[#names + 1] = "- `" .. name .. "`: " .. (effect or "may write")
+    end
+    table.sort(names)
+    out[#out + 1] = table.concat(names, "\n")
     out[#out + 1] = "\n## Graph stage passes\n"
     out[#out + 1] = "The full pipeline over each loop, speculating: each pass's runs, changes and milliseconds."
     out[#out + 1] = "Quick is the instructions the `quick` pipeline leaves, full what the full one does.\n"
