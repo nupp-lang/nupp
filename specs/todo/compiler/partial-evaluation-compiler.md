@@ -190,10 +190,12 @@ These took `sum` from 0.80 to 0.99 of the interpreter's speed and `sums`
 from 0.86 to 1.13. Peeling the arithmetic loops doubled their code for no
 gain, so it is bounded by size.
 
-A compile is data in and data out, so a worker lane runs it
-(`nupp.compiler.pe.background`): the code is word for word what the asking
-task would have compiled, and that task is held 4 to 42 ms, the time to
-write the request, in place of 38 to 700 ms.
+A compile is data in and data out, so a worker runs it
+(`nupp.compiler.pe.backgroundservice`): one long-lived worker is sent the
+handler graphs once and then a kilobyte per request. Its code is word for
+word what the asking task would have compiled, and sending a request holds
+that task under a tenth of a millisecond, in place of 24 to 480 ms. Nothing
+yet publishes the code into the running program.
 
 The graph stage's optimizations run under a pass manager
 (`nupp.compiler.pe.graphpasses`): a pass is a named function that answers

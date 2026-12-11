@@ -7,7 +7,7 @@ opcodes and the options in, the code's words out. `request` writes the first
 as a string and `compile` answers the second as one, so a worker lane, whose
 state shares nothing with the task that asked, can run it:
 
-    local task = scope:work(background.request(...), background.compile)
+    local task = scope:work(background.request("handlers", nil, ...), background.compile)
     -- the interpreter keeps running the bytecode
     local code = background.result(task:await())
 
@@ -105,12 +105,15 @@ export function decode(text: string): any
 end
 
 --- The request to compile instructions `first` to `last` of `code` as
---- `graphstage.compose` does, given `graphs`, then through the owned backend
---- with `callees` the functions its code may call and `dispatch` where the
---- context holds the dispatch table. `options` are `compose`'s, but for
---- `inline`, which is a function.
+--- `graphstage.compose` does, then through the owned backend with `callees`
+--- the functions its code may call and `dispatch` where the context holds
+--- the dispatch table. `options` are `compose`'s, but for `inline`, which is
+--- a function. `graphs` are the handler graphs, kept by the state that
+--- compiles under `key`; a request without them names graphs a state may
+--- already keep, and is answered `{missing = true}` by one that does not.
 export function request(
-    graphs: {[integer]: any},
+    key: string,
+    graphs: {[integer]: any}?,
     code: string,
     first: integer,
     last: integer,
@@ -118,15 +121,9 @@ export function request(
     callees: any,
     dispatch: integer
 ): string
-    -- Only the graphs of the opcodes the instructions name.
-    local needed: {[integer]: any} = {}
-    for at = first, last do
-        local op = string.byte(code, at * graphstage.INSTRUCTION_BYTES + 1)
-        needed[op] = graphs[op]
-    end
-
     return encode({
-        graphs = needed,
+        key = key,
+        graphs = graphs,
         code = code,
         first = first,
         last = last,
@@ -136,12 +133,22 @@ export function request(
     })
 end
 
+-- The handler graphs this state was sent, by key.
+local kept: {[string]: any} = {}
+
 --- Compiles `request`'s instructions and answers `{code, report}` encoded:
 --- what `stitch.stitch` answers for the one composed instruction, and the
 --- pass manager's report. A worker lane runs this; so can the task itself.
 export function compile(text: string): string
     local r = decode(text)
-    local g, report = graphstage.compose(r.graphs, r.code, r.first, r.last, r.options)
+    if r.graphs ~= nil then
+        kept[r.key] = r.graphs
+    end
+    local graphs = kept[r.key]
+    if graphs == nil then
+        return encode({missing = true})
+    end
+    local g, report = graphstage.compose(graphs, r.code, r.first, r.last, r.options)
     local op = string.byte(r.code, r.first * graphstage.INSTRUCTION_BYTES + 1)
     local template = codetemplate.build(g, op, "whole")
     local handle = templateloader.loadCode(template, {opcode = op, callees = r.callees})
