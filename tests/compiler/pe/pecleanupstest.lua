@@ -349,6 +349,42 @@ local function iterated(id: integer): integer
     return total
 end
 
+-- Tokens a cleanup function releases, which a table built for a taking
+-- call holds: the callee takes them with it.
+local record Token
+    n: integer
+end
+
+local function spend(takes token: Token): nil
+    closed = closed * 10 + token.n
+end
+
+local type Held = affine(Token, spend)
+
+local function hold(n: integer): Held
+    return @unsafe own.adopt<Held>(Token(n = n))
+end
+
+local function consumeall(takes hs: {Token}): integer
+    local n: integer = 0
+    for _, h in ipairs(hs) do
+        n = n * 10 + h.n
+    end
+    return n
+end
+
+-- A named owner and a fresh one, handed in a table to a taking call.
+local function bundled(id: integer): integer
+    local h = hold(id)
+    return consumeall({h, hold(id + 1)})
+end
+
+-- The first of a table's fresh owners, released where making the second
+-- raises.
+local function bundling(id: integer): integer
+    return consumeall({hold(id), hold(check(id))})
+end
+
 -- An or-exit in a function that holds an owner: refused.
 local function exiting(id: integer?): integer?
     local f = open(1)
@@ -482,6 +518,7 @@ export const result = held(1) + failing(1) + temporary(2) + both(3) + second(4) 
     + maybe(1) + wrapped(1) + dropped(1) + dropping(1) + droppedFresh(1) + refilled(1) + handed(1) + lent(1)
     + captured(1) + uncalled(1) + adopted(1) + unboxed(1) + reboxed(1) + answered(1) + attempted(1)
     + several(1) + spread(1) + iterated(4) + (exiting(1) ?? 0)
+    + bundled(1) + bundling(1)
 local t = retained(1)
 ended(4)
 ]]
@@ -595,6 +632,8 @@ function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
         "several",
         "spread",
         "iterated",
+        "bundled",
+        "bundling",
         "handed",
         "lent",
         "captured",
@@ -711,6 +750,11 @@ local PATHS = {
     spread = 1,
     -- f as the iteration ends, at the break and on check's failure edge.
     iterated = 3,
+    -- h on the failure edge of the second hold; then neither, the call's.
+    bundled = 1,
+    -- The first hold's token on check's failure edge and on the second
+    -- hold's.
+    bundling = 1 + 1,
     -- g on the second open's failure edge and on consume's; then f, given
     -- g's file, on return.
     handed = 1 + 1 + 1,

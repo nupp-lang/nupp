@@ -158,6 +158,12 @@ local function unsupported(node: any, conditional: boolean): string?
                 elseif modes(node) == nil and node.ownershipIntrinsic == nil then
                     return "owning argument to a call with no closed signature"
                 end
+            elseif source and source.kind == "tableExpr" and source.affineAggregate then
+                -- Its owners pass to the callee only where the callee takes it.
+                local taken = modes(node)
+                if taken == nil or taken[index] ~= "takes" then
+                    return "affine aggregate a call does not take"
+                end
             end
         end
     end
@@ -785,6 +791,9 @@ export function start(ev: any, profile: any, owner: any): nil
             elseif source and source.kind == "tableExpr" and source.affineAggregate then
                 -- A table built to be taken holds its owners: the callee
                 -- takes the fresh ones with it, as it takes the moved ones.
+                if not taken or taken[index] ~= "takes" then
+                    error(REFUSAL .. ": affine aggregate a call does not take", 0)
+                end
                 for _, field in ipairs(source.fields or {}) do
                     local value = functioncleanup.source(field.value)
                     if value and freshOwner(value) and state.byOwner[value.statementOwner or value] ~= nil then

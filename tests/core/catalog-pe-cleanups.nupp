@@ -392,6 +392,46 @@ local function iterated(id: integer, stop: integer): integer
     return total
 end
 
+-- Tokens a cleanup function releases, which a table built for a taking
+-- call holds: the callee takes them with it, so they are not released.
+local record Token
+    n: integer
+end
+
+-- The tokens released, one digit each, in release order.
+local spent: integer = 0
+
+local function spend(takes token: Token): nil
+    spent = spent * 10 + token.n
+end
+
+local type Held = affine(Token, spend)
+
+local function hold(n: integer): Held
+    return @unsafe own.adopt<Held>(Token(n = n))
+end
+
+local function consumeall(takes hs: {Token}): integer
+    local n: integer = 0
+    for _, h in ipairs(hs) do
+        n = n * 10 + h.n
+    end
+
+    return n
+end
+
+-- A named owner and a fresh one, handed in a table to a taking call.
+local function bundled(id: integer): integer
+    local h = hold(id)
+    return consumeall({h, hold(id + 1)})
+end
+
+-- The first of a table's fresh owners is released where making the second
+-- raises.
+local function bundling(id: integer): integer
+    return consumeall({hold(id), hold(files.check(id))})
+end
+
 -- A file refilled in each iteration closes as the last one's.
 local function cycling(id: integer): integer
     local f = files.open(id)
@@ -703,7 +743,12 @@ files.reset()
 local looped = iterated(5, 2) == 12 and files.closed() == 123
 files.reset()
 ok, problem = pcall(iterated, 5, 9)
-if respreads and looped and not ok and problem == "too big" and files.closed() == 123 then
+local spread = not ok and problem == "too big" and files.closed() == 123
+files.reset()
+local bundles = bundled(1) == 12 and spent == 0
+ok, problem = pcall(bundling, 3)
+bundles = bundles and not ok and problem == "too big" and spent == 3
+if respreads and looped and spread and bundles then
     score = score + 549755813888
 end
 seen = 5
