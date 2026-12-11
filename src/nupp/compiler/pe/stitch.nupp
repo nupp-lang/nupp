@@ -41,6 +41,19 @@ const OPCODE = 17
 -- How far a `bl` reaches either way, in bytes.
 const BL_RANGE = 1 << 27
 
+-- `adrp x0` and `add x0, x0`: an exit's two words reach a pc four
+-- gigabytes either way, by its page and its offset in the page.
+const ADRP_X0 = 0x90000000
+const PAGES = 1 << 20
+
+-- The four words at `at` of `words` that set `rd` to `value`.
+local function materialize(words: {integer}, at: integer, rd: integer, value: integer): nil
+    words[at] = arm.movz(64, rd, value & 0xffff, 0)
+    for half = 1, 3 do
+        words[at + half] = arm.movk(64, rd, (value >> (half * 16)) & 0xffff, half)
+    end
+end
+
 -- Operand `spec` of the instruction at byte `at` of `code`.
 local function operand(code: string, at: integer, spec: any): integer
     local width, offset = spec.width as integer, spec.offset as integer
@@ -144,11 +157,7 @@ export function stitch(
             end
             for _, site in ipairs(t.sites) do
                 local v = values[site.operand as integer]
-                local at, rd = base + (site.word as integer), site.rd as integer
-                words[at] = arm.movz(64, rd, v & 0xffff, 0)
-                for half = 1, 3 do
-                    words[at + half] = arm.movk(64, rd, (v >> (half * 16)) & 0xffff, half)
-                end
+                materialize(words, base + (site.word as integer), site.rd as integer, v)
             end
             for _, c in ipairs(t.continuations) do
                 if c.dynamic then
@@ -180,7 +189,8 @@ export function stitch(
     for _, index in ipairs(exitOrder) do
         exitAt[index] = #words
         exits[#exits + 1] = {word = #words + 1, index = index}
-        words[#words + 1] = arm.adr(0, 0)
+        words[#words + 1] = ADRP_X0
+        words[#words + 1] = arm.add_imm(64, 0, 0, 0, 0)
         dispatch(words, dispatchOffset)
     end
     for _, p in ipairs(pending) do
@@ -213,8 +223,10 @@ end
 --- `symbols` names. A callee out of `bl` range is called through a veneer
 --- after the code, one per callee in the order the calls first need it,
 --- which loads its address into `x16` and branches there, so the region
---- holds up to five words more per callee. Exits reach their pc by `adr`,
---- so the instructions are within a megabyte of the code.
+--- holds up to five words more per callee. Exits reach their pc by `adrp`
+--- and `add`, so the instructions are within four gigabytes of the code and
+--- the region keeps its offsets within a page: run-time code is mapped far
+--- from its bytecode.
 export function place(s: any, codeAt: integer, bytecodeAt: integer, symbols: {[string]: integer}): {integer}
     local words: {integer} = {}
     for i, word in ipairs(s.words) do
@@ -222,7 +234,11 @@ export function place(s: any, codeAt: integer, bytecodeAt: integer, symbols: {[s
     end
     for _, e in ipairs(s.exits) do
         local at, index = e.word as integer, e.index as integer
-        words[at] = arm.adr(0, bytecodeAt + index * INSTRUCTION_BYTES - (codeAt + (at - 1) * 4))
+        local pc = bytecodeAt + index * INSTRUCTION_BYTES
+        local pages = (pc >> 12) - ((codeAt + (at - 1) * 4) >> 12)
+        assert(pages >= -PAGES and pages < PAGES, "stitch: an exit more than four gigabytes from its pc")
+        words[at] = ADRP_X0 | ((pages & 3) << 29) | (((pages >> 2) & 0x7ffff) << 5)
+        words[at + 1] = arm.add_imm(64, 0, 0, pc & 0xfff, 0)
     end
     local veneers: {[string]: integer} = {}
     for _, c in ipairs(s.calls) do
@@ -234,10 +250,7 @@ export function place(s: any, codeAt: integer, bytecodeAt: integer, symbols: {[s
             if veneer == nil then
                 veneer = #words
                 veneers[c.name] = veneer
-                words[#words + 1] = arm.movz(64, TARGET, target & 0xffff, 0)
-                for half = 1, 3 do
-                    words[#words + 1] = arm.movk(64, TARGET, (target >> (half * 16)) & 0xffff, half)
-                end
+                materialize(words, #words + 1, TARGET, target)
                 words[#words + 1] = codetemplate.BR_X16
             end
             target = codeAt + veneer * 4

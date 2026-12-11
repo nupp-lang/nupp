@@ -186,7 +186,7 @@ function M.frozenProducerKeepsProgramEditsAndRejectsBuilderChanges()
                 "git -C " .. quote(
                     root
                 )
-                .. " ls-files --cached --others --exclude-standard -z -- src native/crates/vm/lib native/crates/vm/decls"
+                .. " ls-files --cached --others --exclude-standard -z -- src vm/lib vm/decls"
             )
         )
         local paths = {}

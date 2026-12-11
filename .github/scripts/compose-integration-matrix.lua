@@ -44,6 +44,15 @@ local function caseLeg(title, suites, shards)
     return {kind = "lane", title = title, select = "--case-shards=" .. suites, shards = shards, jobs = 1}
 end
 
+--- A leg with its own deadline in minutes. Each deadline is twice the leg's
+--- healthy p99, and at least five minutes past its longest healthy run,
+--- rounded up to five (docs/evidence/ci-job-deadlines/README.md).
+local function deadline(minutes, leg)
+    leg.timeout = minutes
+
+    return leg
+end
+
 --- A lane's legs. `shards` is how many jobs the lane is dealt across; `batch`
 --- bounds how many suites one set of workers lives through (0: all of them),
 --- which is what bounds memory in the shared lane (#115); `jobs` is the worker
@@ -73,7 +82,8 @@ composer.platforms = {
         variable = "SELECTED_LINUX",
         name = "Linux arm64",
         target = "aarch64-unknown-linux-gnu",
-        timeout = 90,
+        -- The longest leg deadline, for the legs a suite-only change deals.
+        timeout = 60,
         -- A leg's time is its suites' work over its workers: the runner slices a
         -- heavy suite's cases between them, so no one suite is the floor below
         -- the ten minutes of the longest single case. Sized from the timings of
@@ -81,15 +91,15 @@ composer.platforms = {
         -- The native core ran one worker each when it ran only on macOS; two fit
         -- in this runner's memory, as four shared-lane workers do.
         legs = {
-            {kind = "gates", title = "native gates"},
-            {kind = "native-core", title = "native core", select = "--group=native-runtime", shards = 4, jobs = 2},
+            deadline(60, {kind = "gates", title = "native gates"}),
+            deadline(15, {kind = "native-core", title = "native core", select = "--group=native-runtime", shards = 4, jobs = 2}),
             -- No core guest legs yet: on this runner every guest the sanitized
             -- subset ran failed, and the full shards were stopped at forty
             -- minutes by the runner's shutdown signal (19 November). A `core`
             -- leg here, as on macOS below, is all it takes once the core runs.
-            {kind = "lane", title = "worker channels", select = "--group=awaits-core", shards = 2, jobs = 1},
-            lane("shared", GROUPED, 4, 32, 0, false, SHARED_CASES),
-            caseLeg("shared cases", SHARED_CASES, 7),
+            deadline(20, {kind = "lane", title = "worker channels", select = "--group=awaits-core", shards = 2, jobs = 1}),
+            deadline(35, lane("shared", GROUPED, 4, 32, 0, false, SHARED_CASES)),
+            deadline(25, caseLeg("shared cases", SHARED_CASES, 7)),
             -- The delivery suite builds native bundles inside each worker.
             -- A runner shut down when four builds from that suite ran together.
             -- A pull request's run is its slowest Linux leg. This lane was
@@ -101,9 +111,10 @@ composer.platforms = {
                 title = "isolated",
                 select = "--lane=isolated --exclude-group=" .. GROUPED .. " --exclude=bundletest",
                 shards = 8,
-                jobs = 2
+                jobs = 2,
+                timeout = 25
             },
-            {kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 6, jobs = 2},
+            deadline(25, {kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 6, jobs = 2}),
             -- A shell worker grows by about 400 MB a suite. Living through a
             -- whole leg, about seven suites, its four workers held 15.4 of the
             -- runner's 15.9 GB six minutes in (run 48448879459), the point at
@@ -114,8 +125,8 @@ composer.platforms = {
             -- 13.7 minutes, so the lane has four. The fourth leg is one more
             -- job against the plan's 60 at once: a full run is 131 legs, Linux
             -- 42, where it was 130 and 41.
-            lane("shell", GROUPED, 4, 8, 0, false, SHELL_CASES),
-            caseLeg("shell cases", SHELL_CASES, 6),
+            deadline(30, lane("shell", GROUPED, 4, 8, 0, false, SHELL_CASES)),
+            deadline(35, caseLeg("shell cases", SHELL_CASES, 6)),
         },
     },
     {
@@ -129,12 +140,15 @@ composer.platforms = {
         -- so a sixth leg waits for a runner; the shell lane is still split in
         -- two, because as one leg it ran past the timeout (17 November), and
         -- its second half starts as soon as the short native gates leg ends.
-        timeout = 150,
+        -- Fewer than ten healthy runs of any macOS leg are recorded, too few
+        -- to show a tail, so a deadline only rises from its earlier value: the
+        -- shell legs ran 148 minutes against 150 and one was stopped there.
+        timeout = 300,
         -- The full macOS lanes run nightly or on request. The merge queue's
         -- smoke test runs on the compiler build runner, outside this matrix.
         legs = {
-            {kind = "gates", title = "native gates"},
-            {kind = "native-core", title = "native core", select = "--group=native-runtime", jobs = 1},
+            deadline(150, {kind = "gates", title = "native gates"}),
+            deadline(150, {kind = "native-core", title = "native core", select = "--group=native-runtime", jobs = 1}),
             -- The core's own guests and units on the core, held to their
             -- inventoried baseline (tests/core/guests/acceptance.nupp --ci),
             -- in slices: run only when the selection names the `core` surface
@@ -161,10 +175,10 @@ composer.platforms = {
             },
             -- The worker-channel suites run on the core in a leg of their
             -- own, as on the VM platforms, whenever the lanes run.
-            {kind = "lane", title = "worker channels", select = "--group=awaits-core", jobs = 1, fullOnly = true},
-            lane("shared", GROUPED, 1, 15, nil, true),
-            lane("isolated", GROUPED, 1, nil, nil, true),
-            lane("shell", GROUPED, 2, 0, 2, true),
+            deadline(150, {kind = "lane", title = "worker channels", select = "--group=awaits-core", jobs = 1, fullOnly = true}),
+            deadline(150, lane("shared", GROUPED, 1, 15, nil, true)),
+            deadline(275, lane("isolated", GROUPED, 1, nil, nil, true)),
+            deadline(300, lane("shell", GROUPED, 2, 0, 2, true)),
         },
     },
     {
@@ -172,42 +186,45 @@ composer.platforms = {
         variable = "SELECTED_WINDOWS",
         name = "Windows x64",
         target = "x86_64-pc-windows-gnu",
-        timeout = 120,
+        -- The longest leg deadline, for the legs a suite-only change deals.
+        timeout = 65,
         -- The native core waits on the object's unwind and stack-walking
         -- behavior here, and these legs wait on an ARM64 Windows toolchain,
         -- seed and C libraries to move to ARM64 runners (#134).
         legs = {
             -- A single Windows LSP suite can occupy a shell worker for 17 minutes.
             -- Deal its independent cases into the existing case jobs.
-            lane("shell", GROUPED .. ",windows-preflight", 8, 0, 2, false, WINDOWS_SHELL_CASES),
-            caseLeg("shell cases", WINDOWS_SHELL_CASES, 7),
-            {kind = "gates", title = "native gates"},
+            deadline(30, lane("shell", GROUPED .. ",windows-preflight", 8, 0, 2, false, WINDOWS_SHELL_CASES)),
+            deadline(65, caseLeg("shell cases", WINDOWS_SHELL_CASES, 7)),
+            deadline(50, {kind = "gates", title = "native gates"}),
             {
                 kind = "lane",
                 title = "native preflight",
                 select = "--group=windows-preflight --exclude=runnertest",
                 shards = 2,
-                jobs = 2
+                jobs = 2,
+                timeout = 15
             },
-            {kind = "lane", title = "runner", select = "--case-shards=runnertest", shards = 2, jobs = 2},
-            {kind = "lane", title = "worker channels", select = "--group=awaits-core", shards = 2, jobs = 1},
+            deadline(15, {kind = "lane", title = "runner", select = "--case-shards=runnertest", shards = 2, jobs = 2}),
+            deadline(45, {kind = "lane", title = "worker channels", select = "--group=awaits-core", shards = 2, jobs = 1}),
             -- A changed compiler took 37 minutes to build on this runner.
             -- The three lanes then took 102, 79 and 79 runner-minutes. Deal
             -- those suites across jobs targeting 15-18 minutes of work each.
             -- In merge group 48328177264 the shared, shared case, isolated and
             -- shell legs ran up to 16.5, 17.2, 13.5 and 11.7 minutes; these
             -- counts bring each near ten, the longest single case.
-            lane("shared", GROUPED .. ",windows-preflight", 18, 32, 0, false, SHARED_CASES),
-            caseLeg("shared cases", SHARED_CASES, 12),
+            deadline(35, lane("shared", GROUPED .. ",windows-preflight", 18, 32, 0, false, SHARED_CASES)),
+            deadline(35, caseLeg("shared cases", SHARED_CASES, 12)),
             {
                 kind = "lane",
                 title = "isolated",
                 select = "--lane=isolated --exclude-group=" .. GROUPED .. ",windows-preflight --exclude=bundletest",
-                shards = 10
+                shards = 10,
+                timeout = 30
             },
             -- The isolated bundle suite once occupied two workers for over
             -- an hour. Its cases each own their fixtures and can run apart.
-            {kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 8, jobs = 2},
+            deadline(60, {kind = "lane", title = "bundle cases", select = "--case-shards=bundletest", shards = 8, jobs = 2}),
         },
     },
 }

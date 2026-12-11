@@ -591,7 +591,7 @@ for _, relative in ipairs({
 }) do
     RESOURCES[
         #RESOURCES + 1
-    ] = {source = "native/crates/vm/decls/" .. relative, output = "nupp/compiler/vmdecls/" .. relative,}
+    ] = {source = "vm/decls/" .. relative, output = "nupp/compiler/vmdecls/" .. relative,}
 end
 
 -- The test runner's source set: all of src but the native core. The core's

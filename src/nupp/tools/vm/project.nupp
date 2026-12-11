@@ -89,11 +89,11 @@ function project.resolve(env: table, compilerRoot: string, name: string, soft: b
         -- Its source identity remains nupp.tasks for checker call rules.
         return compilerRoot .. "/src/nupp/tasks.nupp"
     elseif name == "simd" then
-        return compilerRoot .. "/native/crates/vm/lib/nupp/vm/simdbinding.nupp"
+        return compilerRoot .. "/vm/lib/nupp/vm/simdbinding.nupp"
     elseif name == "nupp.generator" then
-        return compilerRoot .. "/native/crates/vm/lib/nupp/generator.nupp"
+        return compilerRoot .. "/vm/lib/nupp/generator.nupp"
     elseif name == "nupp.tasks" then
-        return compilerRoot .. "/native/crates/vm/lib/nupp/tasks.nupp"
+        return compilerRoot .. "/vm/lib/nupp/tasks.nupp"
     end
     if HOST_MODULES[name] or name:find("^nupp%.runtime%.browser%.") then
         return nil
@@ -167,8 +167,8 @@ local function emitProject(
 
     -- These declare the modules this VM host supplies, and hold the VM's own
     -- implementations the tree does not.
-    table.insert(assert(env.roots), 1, compilerRoot .. "/native/crates/vm/lib")
-    table.insert(assert(env.roots), 1, compilerRoot .. "/native/crates/vm/decls")
+    table.insert(assert(env.roots), 1, compilerRoot .. "/vm/lib")
+    table.insert(assert(env.roots), 1, compilerRoot .. "/vm/decls")
     -- A separate project still executes the compiler-carried library sources.
     -- Keep project roots first so an explicitly supplied module wins. They are
     -- the library a LuaJIT build finds by name, not the project's own files, so
@@ -603,7 +603,7 @@ end
 ---
 --- The providers after nativeprocess are what `resolve` takes as soft
 --- dependencies. The pinned stage zero takes a soft provider only from
---- native/crates/vm/lib, where they lived until they replaced their LuaJIT
+--- vm/lib, where they lived until they replaced their LuaJIT
 --- twins in src, so they are named outright until the pin moves past
 --- v0.0.15-vm.2. So is `nupp.runtime.standardos`, which the compiler's
 --- `os.info` and `os.monotonic` reach as builtin extension members: the

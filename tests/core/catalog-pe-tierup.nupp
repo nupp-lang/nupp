@@ -1,0 +1,26 @@
+module nupp.core.catalogpetierup
+
+-- A loop hot enough to tier up (petieruptest): its header is a `Not`, which
+-- the bundle runtime carries a template for, so with NUPP_CORE_JIT=1 its back
+-- edge enters stitched code that runs the `Not` and leaves for the rest of
+-- the body. Without the variable it runs in the interpreter alone, to the
+-- same result. Each turn allocates, so a collection at every allocation runs
+-- while the code is published.
+local function spin(n: integer): integer
+    local flag = true
+    local flips: integer = 0
+    local count: integer = 0
+    local last: {integer} = {}
+    repeat
+        flag = not flag
+        if flag then
+            flips = flips + 1
+        end
+        count = count + 1
+        last = {count}
+    until count == n
+
+    return flips * 1000 + last[1]
+end
+
+export = spin(5000)

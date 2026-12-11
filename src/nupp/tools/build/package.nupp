@@ -188,7 +188,7 @@ local function programKey(
         parts[#parts + 1] = name .. "=" .. tostring((modules[name] as any).sourceHash)
     end
     for _, directory in ipairs({"lib", "decls"}) do
-        local files = fs.listFiles(compilerRoot .. "/native/crates/vm/" .. directory)
+        local files = fs.listFiles(compilerRoot .. "/vm/" .. directory)
         table.sort(files)
         for _, path in ipairs(files) do
             parts[#parts + 1] = path .. "=" .. digest(fs.readFile(path) or "")
@@ -838,7 +838,7 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
         end
         -- The catalog writer checks its layout against the sources of this
         -- runtime. A distributed compiler needs the same inputs as a checkout.
-        for _, relative in ipairs({"src", "templates", "native/crates/vm/decls", "native/crates/vm/lib"}) do
+        for _, relative in ipairs({"src", "templates", "vm/decls", "vm/lib"}) do
             local directory = join(root, relative)
             for _, source in ipairs(fs.listFiles(directory)) do
                 local name = source:sub(#directory + 2):gsub("\\", "/")

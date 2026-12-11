@@ -181,7 +181,7 @@ end
 
 -- A chain built while collection interleaves one small step with every
 -- allocation, the oracle at each cycle's end and tombstones for the freed:
--- `heap.rs`'s interleaved test. Every seventh node also takes a fresh leaf.
+-- the interleaved test. Every seventh node also takes a fresh leaf.
 local function interleaved(count: uint64): int64
     @unsafe do
         do

@@ -36,7 +36,7 @@ Each spec with tasks has its own parent issue and lands in the stage the
 | [shared-incremental-compiler](../compiler/shared-incremental-compiler.md#design) | 1 | Self-build baseline, faster cold and incremental builds, and the shared compiler pilots. |
 | [edge-keyed-compile-cache](../compiler/edge-keyed-compile-cache.md#design) | 1 | Check records and core module chunks kept by what each check read. |
 | [ci-reliability-and-speed](../testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
-| [cheap-to-change](../testing/cheap-to-change.md#design) | 1 | Test cost budgets, shared test infrastructure and the SIMD and Wasm packs. |
+| [cheap-to-change](../testing/cheap-to-change.md#design) | 1 | Test cost budgets and shared test infrastructure. |
 | [landing-stage-1](landing-stage-1.md#design) | 1 | One task that waits on all of stage 1. Stage 2's first tasks wait on it. |
 | [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | 2 | Accepted flip, current architecture and runtime follow-ups. |
 | [core-design-values](../runtime/core-design-values.md#design) | 2 | Value representation. |
@@ -58,6 +58,7 @@ Each spec with tasks has its own parent issue and lands in the stage the
 | [parallel-game-storage](../runtime/parallel-game-storage.md#design) | 3 | Checked partitions and VM-free jobs on the core's worker lanes. |
 | [copy-reduction](../performance/copy-reduction.md#design) | 3 | Fewer copies on the native byte paths. |
 | [graphics-surface](../graphics/graphics-surface/graphics-surface.md) | 3 | Native graphics command transport. |
+| [simd-and-wasm-packs](../testing/simd-and-wasm-packs.md#design) | 3 | SIMD and Wasm conformance packs, once the owned backend selects SIMD and a Wasm emitter exists. |
 | [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md#design-direction) | 3 | Project dependencies and workspace manifests. |
 
 These design records have no tasks of their own. The spec that owns their
@@ -84,7 +85,7 @@ side by side.
 | --- | --- | --- |
 | 1 | partial-evaluation-compiler, single-ir-cfg, shared-incremental-compiler, edge-keyed-compile-cache, ci-reliability-and-speed, cheap-to-change | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
 | 2 | nupp-native-runtime, core-design-values, core-design-frames-and-calls, core-design-collector, nupp-allocation-elimination | These contracts verify or tune what stage 1 builds: loader-derived bytecode, admission, frame layouts, the owned backend and exit recovery. |
-| 3 | The fifteen language, library, concurrency, graphics and tooling specs | None of stage 1 or 2 waits on them. |
+| 3 | The sixteen language, library, concurrency, graphics, tooling and test pack specs | None of stage 1 or 2 waits on them. |
 
 The rollout tasks below are release work, so they start now in any stage.
 `rewrite-nupp-runtime` waits on `nupp-native-runtime`.
@@ -104,8 +105,11 @@ on alongside stage 1. Gating that track would make the stage 1 gate block
 
 These waits come from the specs themselves, and the stages keep them:
 
-- `patterns-optimization` and `patterns-timing` in nupp-text-patterns name
-  partial-evaluation-compiler, since they measure the derived tiers.
+- `patterns-static-specialization`, `patterns-dynamic-templates`,
+  `patterns-dynamic-specialization`, `patterns-optimization` and
+  `patterns-timing` in nupp-text-patterns name
+  partial-evaluation-compiler, since compiled patterns are the matcher
+  specialized by its evaluator.
 - `escape-guarded-exit-ready` in nupp-allocation-elimination needs
   `typed-hot-code` from partial-evaluation-compiler. `Depends on spec:` can
   only name a whole spec, so the stage 1 gate covers this wait by waiting on
@@ -142,7 +146,7 @@ graph TD
     core_design_values ~~~ core_design_frames_and_calls
   end
   spec_landing_stage_2[["spec landing-stage-2"]]
-  subgraph stage3["Stage 3: language, library, graphics and tooling"]
+  subgraph stage3["Stage 3: language, library, graphics, tooling and test packs"]
     subgraph language["Language"]
       constrained_types["constrained-types"]
       associated_types_adoption["associated-types-adoption"]
@@ -168,10 +172,11 @@ graph TD
       workers_and_channels ~~~ task_queues_and_progress
       parallel_game_storage ~~~ copy_reduction
     end
-    subgraph tools["Graphics and tooling"]
+    subgraph tools["Graphics, tooling and test packs"]
       graphics_surface["graphics-surface"]
       nupp_workspaces["nupp-workspaces"]
-      graphics_surface ~~~ nupp_workspaces
+      simd_and_wasm_packs["simd-and-wasm-packs"]
+      graphics_surface ~~~ nupp_workspaces ~~~ simd_and_wasm_packs
     end
     language ~~~ concurrency
     library ~~~ tools

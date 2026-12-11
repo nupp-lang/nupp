@@ -99,7 +99,7 @@ maps. No presence bits or managed fields are added to C structs.
 A managed reference can target a standalone object, a physical array
 element or an embedded field. Interior references retain their owner;
 `p.next = arr[i]` is admitted in v1. Existing VM storage views
-(`storage.rs:1046`, `make_view`) provide a path without collector lookup
+(`make_view`) provide a path without collector lookup
 of an object header from an interior address.
 
 Rooting does not authorize access after an explicit arena reset, resource
@@ -237,8 +237,7 @@ release retention; only the declared release operation does. Retention
 must cover every foreign use. It does not make a managed struct's layout
 C-compatible: the exposed storage must independently satisfy the ABI.
 
-Keep VM pointer-field ephemeron rooting (`storage.rs:20`, `write_pointer`
-at `:1377`). Test it with the target reachable only through the holder,
+Keep VM pointer-field ephemeron rooting (`write_pointer`). Test it with the target reachable only through the holder,
 separately from testing that a retained handle outlives its holder. The
 VM behavior is not evidence that LuaJIT raw pointers retain targets.
 
@@ -272,8 +271,8 @@ representation before claiming bootstrap support.
 The VM must implement built-in struct identity consistently in comparison,
 key hashing and collision checks, across the interpreter, JIT, AOT and
 typed/untyped paths. Existing storage views already carry owner and offset
-(`storage.rs:990`, `make_view` at `:1046`); the current raw `Value` hash
-(`value.rs:31`) cannot by itself identify different wrappers as one key.
+(`make_view`); the current raw `Value` hash
+cannot by itself identify different wrappers as one key.
 Use shared identity primitives for insertion, lookup, deletion, raw access,
 iteration and restoration. Keep the stored key as a usable struct reference,
 not an exposed integer hash or synthetic owner/offset tuple.

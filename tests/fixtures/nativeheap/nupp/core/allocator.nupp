@@ -1,6 +1,6 @@
 module nupp.core.allocator
 
--- The allocator alone (`nupp.runtime.vm.heap`): the header at `heap.rs`'s
+-- The allocator alone (`nupp.runtime.vm.heap`): the header at its
 -- offsets, size classes, chunks touched as they are used, large objects on
 -- mappings of their own, the live-slot check the root walk relies on, reuse
 -- through the free lists, tombstones under quarantine, and the accounting.
@@ -11,7 +11,7 @@ const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")
 const os = require("nupp.runtime.vm.os")
 
--- One header written through its fields and read back at `heap.rs`'s byte
+-- One header written through its fields and read back at its byte
 -- offsets: the number of fields that disagree.
 local function headerLayout(): int64
     @unsafe do

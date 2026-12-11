@@ -179,6 +179,8 @@ local rules = {
     {"^src/nupp/compiler/vm/nativeframecontract%.nupp$", {"macos-platform"}},
     {"^src/nupp/compiler/vm/nativeservice%.nupp$", {"macos-platform"}},
     {"^native/", {"native", "macos-platform"}, except = {"^native/proofs/"}},
+    -- The VM's declarations and modules, which the compiler carries.
+    {"^vm/", {"native", "macos-platform"}},
     {"^runtime/wasm/", {"browser"}},
     {"^runtime/", {"native"}},
     {"^runtime/", {"macos-platform"}, except = {"^runtime/wasm/"}},

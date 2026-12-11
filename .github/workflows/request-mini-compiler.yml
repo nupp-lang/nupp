@@ -9,7 +9,7 @@ permissions: {}
 jobs:
   request:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     permissions:
       actions: write
       contents: read

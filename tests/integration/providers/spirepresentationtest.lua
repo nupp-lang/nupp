@@ -59,7 +59,7 @@ end
 function M.nativeAllocationConsumersUseCanonicalProviderOperations()
     local environment = require("nupp.compiler.project.env")
     local root = assert(environment.compilerRoot())
-    local path = root .. "/native/crates/vm/tests/storage-consumers-input.nupp"
+    local path = root .. "/tests/fixtures/storage-consumers-input.nupp"
     local source = assert(require("nupp.compiler.fs").readFile(path))
     local parsed = require("nupp.compiler.syntax.parser").parse(source, path)
     testAssert.eq(#parsed.errors, 0)

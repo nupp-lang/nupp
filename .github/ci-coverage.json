@@ -22,6 +22,35 @@
     ],
     "selections": ["docs-site", "fast-checks", "linux-integration", "gpu-linux", "proofs"]
   },
+  "boundaries": {
+    "comment": [
+      "The classifier boundaries whose change can differ between platforms or",
+      "break the compiler's byte-identical rebuild of itself. `path` is a",
+      "representative file and `requires` the classifier selections that must",
+      "cover it: the Windows and macOS suites, and `fixpoint`. The validator",
+      "fails when one is empty, unselected for its path, or provided by no job."
+    ],
+    "compiler sources": {
+      "path": "src/nupp/compiler/check/callexpr.nupp",
+      "requires": ["windows-integration", "fixpoint"]
+    },
+    "runtime": {
+      "path": "src/nupp/runtime/scheduler.nupp",
+      "requires": ["windows-integration", "fixpoint"]
+    },
+    "native C": {
+      "path": "native/corebridge/tcp.c",
+      "requires": ["windows-integration", "fixpoint"]
+    },
+    "toolchain": {
+      "path": "scripts/toolchain.pins",
+      "requires": ["windows-integration", "macos-integration", "fixpoint", "no-rust"]
+    },
+    "release packaging": {
+      "path": "src/nupp/tools/build/package.nupp",
+      "requires": ["windows-integration", "fixpoint", "no-rust"]
+    }
+  },
   "jobs": {
     "classify": {
       "platforms": ["linux"],
