@@ -205,51 +205,6 @@ it provides another module, or any declared function is missing or registered
 under another type. Only then does it call the library's `init`. The library
 stays loaded while the VM that loaded it lives; each VM loads a module once.
 
-## Embedding the VM
-
-`nupp_vm::embed::Vm` is one isolated runtime for a Rust application. Load the
-images a project compiles to, register native modules with their
-declarations, and call the program's exports:
-
-```rust
-use nupp_vm::embed::{Arg, Module, Vm};
-
-let mut vm = Vm::new();
-vm.load_image(&image)?;
-vm.register(Module::load("libcounter.so".as_ref())?, include_str!("demo/counter.d.nupp"))?;
-
-let sum = vm.export("demo.main", "sum")?;
-let out = vm.call(&sum, &[Arg::Integer(2), Arg::Integer(3)])?;
-```
-
-`Module::load` opens a library and reads its entry point; an application that
-links the description in itself passes it to `Module::from_descriptor` with
-whatever keeps it valid. Registration is refused, naming the function and both
-types, when a declared function is missing or registered under another type:
-
-```text
-demo.counter.add is declared function(number, number): number, but the extension registers function(int64, int64): int64
-```
-
-`Vm::call` runs a function to its end on the caller's stack, so nothing it
-calls may park. A task can: `Vm::spawn` starts one, `Vm::run_ready` runs what is
-ready, and `Vm::run` drives the scheduler until a given task ends, sleeping
-until the next timer and blocking for host completions when nothing else can
-move.
-
-```rust
-let fetch = vm.export("demo.main", "fetch")?;
-let task = vm.spawn(&fetch, &[Arg::from("olleh")])?;
-let results = vm.run(task)?; // "hello", completed from another thread
-```
-
-Values come out as `Out`: scalars and strings by value, anything else as a
-`Root`. A root keeps its value alive across calls and collections until
-`Vm::release`; `Vm::read` reads it and `Arg::Root` passes it back in.
-
-The `embed_host` example in the VM crate does all of this with
-`counter.c`, then saves the VM and restores it into a second one.
-
 ## Checkpoints
 
 A checkpoint saves a module's resources through their types' `save` hooks and
@@ -260,8 +215,7 @@ checkpoint cannot save resource Scratch of demo.unsaved: the type has no save ho
 ```
 
 Restoring binds each module before its resources: an extension's library is
-loaded and checked again, and an embedder passes its modules to
-`Vm::restore`. A module's own state outside resources is not saved, so keep
+loaded and checked again. A module's own state outside resources is not saved, so keep
 what a program would miss in resources. Roots and retained handles end with
 the VM that made them, and a pending host request blocks a checkpoint until it
 completes.

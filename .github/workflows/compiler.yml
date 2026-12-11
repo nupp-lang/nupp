@@ -537,7 +537,7 @@ jobs:
           PINS: ${{ hashFiles('scripts/toolchain.pins') }}
           # Match the compiler inputs in .github/actions/prepare.
           INPUTS: >-
-            ${{ hashFiles('src/**', 'templates/**', 'native/**', 'runtime/**', 'scripts/**', 'bin/**',
+            ${{ hashFiles('src/**', 'templates/**', 'native/**', 'vm/**', 'runtime/**', 'scripts/**', 'bin/**',
             'nupp.lua', 'notices/**', 'tests/run.lua') }}
         run: bash .github/scripts/route-mini-compiler.sh
 
@@ -1219,7 +1219,7 @@ jobs:
           path: ~/.cache/nupp/programs
           key: >-
             nupp-guest-selections-v1-${{ matrix.id }}-${{
-            hashFiles('.nupp/core-cli/current', 'src/**', 'native/**', 'nupp.lua',
+            hashFiles('.nupp/core-cli/current', 'src/**', 'native/**', 'vm/**', 'nupp.lua',
             'tests/core/**', 'tests/fixtures/nativeheap/**') }}
 
       # The bridge's own C under AddressSanitizer and UndefinedBehaviorSanitizer:
