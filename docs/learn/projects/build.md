@@ -848,31 +848,26 @@ anything only the build itself uses.
 A self-hosted compiler cannot compile its own sources until some other compiler
 has, so `selfHost` says where that other one comes from. `selfHost.bootstrap`
 names a command, run from the project root, whose last line of output is the
-path of the stage-zero compiler image; `selfHost.target` is the target that
+directory of the stage-zero seed; `selfHost.target` is the target that
 rebuilds the compiler.
 
-`nupp fixpoint` runs the command, then lowers the compiler's root image three
-times: the stage-zero image lowers stage one, stage one lowers stage two, and
-stage two lowers stage three. Stages two and three must be byte identical.
+`nupp fixpoint` runs the command, then builds the compiler three times: the
+seed builds stage one, stage one builds stage two, and stage two builds stage
+three. Stages two and three must be byte identical.
 
 Three stages rather than two, because the first one is not a claim about
-anything. Stage zero is a different compiler -- an earlier release, on purpose
--- so stage one is these sources as that compiler lowers them. Stage two is the
-first image lowered by code the current sources describe, and stage three is
+anything. The seed is a different compiler -- an earlier build, on purpose --
+so stage one is these sources as that compiler builds them. Stage two is the
+first compiler built by code the current sources describe, and stage three is
 stage two doing it again. Their being identical says the compiler is a fixed
 point of itself rather than of whatever happened to build it.
 
-`nupp fixpoint --emit-stage0 PATH` also writes the verified image, which is the
-artifact a release publishes for the next checkout to start from. Nothing reads
-it back: a stage zero is meant to differ from the compiler in the tree, and
-nothing compares the two.
-
-This repository's `selfHost.bootstrap` is `scripts/toolchain stage0-image`,
-which fetches the image of the release pinned in `scripts/toolchain.pins` and
-verifies it against the digest committed beside it. The cost of that is two
-rules on these sources: they may only use language features the pinned image
-already understands, and the runtime must keep loading its format. A feature
-reaches them a release later.
+This repository's `selfHost.bootstrap` is `scripts/toolchain stage0-seed`,
+which fetches the core seed pinned in `scripts/toolchain.pins` and verifies it
+against the digest committed beside it. The cost of that is two rules on these
+sources: they may only use language features the pinned seed already
+understands, and the runtime must keep loading its format. A feature reaches
+them after a seed that understands it is pinned.
 
 The build system's own implementation lives under the internal
 `nupp.tools.build.*` namespace in `src/nupp/tools/build/`, with `project`

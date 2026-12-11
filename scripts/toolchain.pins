@@ -61,8 +61,8 @@ YAMLTESTSUITE_MARKER=229Q/in.yaml
 # The digest is of the decompressed image, not of the `.gz` the release
 # publishes. Two gzips given identical input write different bytes, so pinning
 # the compressed form would pin whichever gzip cut the release; the digest of
-# the image the runtime actually loads is reproducible from the tag by anyone
-# who runs `nupp fixpoint --emit-stage0` there. `scripts/toolchain stage0-image`
+# the image the runtime actually loads is reproducible from the tag.
+# `scripts/toolchain stage0-image`
 # verifies it after decompressing and before installing, and an offline builder
 # may supply either spelling.
 STAGE0_IMAGE_TAG=v0.0.15-native-api-seed.6

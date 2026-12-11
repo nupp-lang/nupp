@@ -23,13 +23,9 @@ local REPORT_SCHEMA = {
             description = "Which claim was checked: the compiler compiling "
             .. "itself from stage zero, or the packaged binary stamping another."
         },
-        target = {
-            type = "string",
-            description = "The runtime the compiler was verified on: vm, or core for the native core."
-        },
+        target = {type = "string", description = "The runtime the compiler was verified on: core, the native core."},
         seedArchive = {type = "string", description = "The core seed archive --package-seed wrote, if any."},
         seedSha256 = {type = "string", description = "That archive's SHA-256 digest."},
-        emittedStage0 = {type = "string", description = "Where the stage-zero image was written, if anywhere."},
         bytes = {type = "integer", description = "The size of the verified binary, for --binary."},
         reason = {type = "string", description = "Why it failed, in one phrase. Absent when ok is true."},
     },
@@ -43,24 +39,6 @@ local function report(asJson: boolean, code: string, message: string): any
     end
 
     return require("nupp.tools.cli.report").runDiagnostic(code, message)
-end
-
--- The runtime this host's pinned stage zero runs on (scripts/stage0-runtime),
--- which is what a bare `nupp fixpoint` verifies: vm until the pins flip the
--- host to the core. A compiler running on the core verifies the core whatever
--- the pins say, since the VM's fixpoint needs the VM to run on.
-local function pinnedRuntime(root: string): string
-    if not rawget(_G, "__nupp_load_image") then
-        return "core"
-    end
-    local fs = require("nupp.compiler.fs")
-    local script = fs.join(root, "scripts/stage0-runtime")
-    if not fs.exists(script) then
-        return "vm"
-    end
-    local status, output = require("nupp.compiler.process").capture({"sh", script})
-
-    return status == 0 and tostring(output):match("^core") ~= nil and "core" or "vm"
 end
 
 -- `nupp fixpoint --runtime core`: three stages, the last two built by the
@@ -168,18 +146,8 @@ local function run(options: any): integer
         return usageError("unexpected argument " .. positional[1])
     end
     local values = options
-    if values.binary and values.emitStage0 then
-        return usageError("--binary verifies the packaged binary and composes no stage zero")
-    end
-    local runtime = values.runtime or pinnedRuntime(".")
     if values.runtime == "core" and values.binary then
         return usageError("--binary verifies the packaged binary, on no particular runtime")
-    end
-    if runtime == "core" and not values.binary and values.emitStage0 then
-        return usageError("--emit-stage0 writes a VM image; --package-seed packages the core's stage zero")
-    end
-    if runtime ~= "core" and values.packageSeed then
-        return usageError("--package-seed packages a core seed, which --runtime core verifies")
     end
     local asJson = values.format == "json"
     local project = require("nupp.tools.build.project")
@@ -201,13 +169,8 @@ local function run(options: any): integer
     elseif config.selfHost == nil then
         diagnostics[#diagnostics + 1] = report(asJson, "NUPP0003", "nupp: this project declares no selfHost compiler")
         code = 1
-    elseif runtime == "core" then
-        code = coreFixpoint(values, config, asJson, result, diagnostics)
     else
-        diagnostics[
-            #diagnostics + 1
-        ] = report(asJson, "NUPP0004", "nupp: the fixpoint runs on the core; pin a core seed")
-        code = 1
+        code = coreFixpoint(values, config, asJson, result, diagnostics)
     end
     if asJson then
         local report = require("nupp.tools.cli.report")
@@ -226,17 +189,12 @@ end
 ---
 ---     nupp fixpoint
 ---     nupp fixpoint --binary
----     nupp fixpoint --emit-stage0 build/stage0/nupp.image
 ---     nupp fixpoint --runtime core --package-seed build/seed
 @cli("fixpoint")
 @derive(cliModule.command)
 local record Fixpoint
-    --- Write the verified stage-zero image here.
-    @cli(value = "PATH")
-    emitStage0: string?
-
-    --- The runtime stages two and three run on; the pinned stage zero's by default.
-    @cli(value = "RUNTIME", choices = {"vm", "core"})
+    --- The runtime stages two and three run on: the native core.
+    @cli(value = "RUNTIME", choices = {"core"})
     runtime: string?
 
     --- Package the verified core compiler and runtime pair as a seed archive in

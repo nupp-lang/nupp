@@ -76,10 +76,8 @@ local rules = {
     {"^specs/.*%.md$", {"specs"}},
     -- `builtinwithouttest` reads this page, and it runs outside the docs group.
     {"^docs/learn/projects/builtins%.md$", {"docs", "packaging"}},
-    {"^about%.toml$", {"docs", "packaging"}},
     {"^scripts/build%-pages%.mjs$", {"docs"}},
     {"^scripts/docs%-serve%.mjs$", {"docs"}},
-    {"^scripts/rust%-dependency%-notices", {"docs", "packaging"}},
 
     {"^src/nupp/compiler/aot/", {"compiler", "aot", "browser"}},
     {"^src/nupp/tools/build/project%.nupp$", {"compiler"}},

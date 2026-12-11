@@ -38,21 +38,20 @@ conflict does not on its own meet that bar.
 ### The stage-zero compiler
 
 The compiler is written in Nupp, so the first build of a checkout is done by
-another compiler: the root CLI image of the release named by
-`STAGE0_IMAGE_TAG` in `scripts/toolchain.pins`, fetched and verified against the
-digest beside it by `scripts/toolchain stage0-image` and cached once per
-machine. Nothing about it is committed. `bin/nupp` asks for it only when the
-checkout has no VM compiler, and lowers these sources with it into one
-(`scripts/vm-cli build`).
+another compiler: the core seed for this host named by the `STAGE0_CORE_*`
+entries in `scripts/toolchain.pins`, fetched and verified against the digest
+beside it by `scripts/toolchain stage0-seed` and cached once per machine.
+Nothing about it is committed. `bin/nupp` asks for it only when the checkout
+has no core compiler, and builds these sources with it into one
+(`scripts/core-cli build`).
 
 That imposes two rules. **`src/`, the standard library and the runtime beneath
 them may only use language features the pinned image already understands**: a
 feature you add today reaches the compiler's own sources a release later, once
 an image carrying it is published and the pin moves to it. And **the runtime
 must keep loading the pinned image's format** until the pin moves past it, so a
-graph image format change keeps the previous decoder. `nupp fixpoint` catches
-the first, because its first stage is lowered by that image, and
-`rustabitest` the second.
+graph image format change keeps the previous decoder. `nupp fixpoint --runtime core` catches
+both, because its first stage is built by that seed.
 
 The same rule reaches `nupp.lua`: the pinned image reads that manifest, so a
 manifest key it does not know about fails every build before anything is

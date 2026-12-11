@@ -106,27 +106,16 @@ they do not select the cold-bootstrap seed.
 ## Experimental pre-releases
 
 A branch that needs a pin the trunk does not have yet -- a format change, a
-feature its own sources want -- publishes the image as a pre-release, so the
+feature its own sources want -- publishes its seed as a pre-release, so the
 last release from `main` stays the one users and `main` see. Two things keep it
 from becoming the latest release:
 
 - **A tag outside `vX.Y.Z`.** The release workflow runs on exactly that pattern
   and publishes as an ordinary release, so a pre-release tag carries a suffix,
-  such as `v0.0.15-vm.1`. The compiler matrix and the measurements skip `v*-*`
-  tags too, because the branch push already tested the commit.
-- **`--prerelease --latest=false`.** The image is composed locally, the way the
-  stage-zero job does, from a commit pushed to the branch:
-
-```bash
-./bin/nupp fixpoint --emit-stage0 build/stage0/nupp-stage0-v0.0.15-vm.1.image
-shasum -a 256 build/stage0/nupp-stage0-v0.0.15-vm.1.image
-gzip -9 -n build/stage0/nupp-stage0-v0.0.15-vm.1.image
-gh release create v0.0.15-vm.1 build/stage0/nupp-stage0-v0.0.15-vm.1.image.gz \
-    --target "$(git rev-parse <commit>)" --prerelease --latest=false \
-    --title 'v0.0.15-vm.1 (experimental VM stage zero)' --notes '...'
-```
-
-`--target` needs the full hash; `gh release create` makes the tag.
+  such as `v0.0.15-core-seed.11`. The compiler matrix and the measurements skip
+  `v*-*` tags too, because the branch push already tested the commit.
+- **`--prerelease --latest=false`** on `gh release create`, with `--target`
+  set to the full hash of the commit the seeds were built from.
 
 Then move the branch's pin to it as above. Never tag `main` or change
 `version.VERSION` for one.
