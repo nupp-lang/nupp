@@ -21,13 +21,12 @@ esac
 
 cd "$(git rev-parse --show-toplevel)"
 
-# Every C file the repository owns, which is every tracked one but these:
-# the Rust VM's FFI fixtures, which go with the VM at the flip, and the libuv
+# Every C file the repository owns, which is every tracked one but the libuv
 # probe, which lands from another tree.
 set --
 for file in $(git ls-files '*.c' '*.h'); do
     case "$file" in
-        native/crates/vm/*|tests/fixtures/libuv/*) continue ;;
+        tests/fixtures/libuv/*) continue ;;
     esac
     if [ -f "$file" ]; then
         set -- "$@" "$file"
@@ -43,7 +42,7 @@ fi
 cmake=""
 for file in $(git ls-files 'CMakeLists.txt' '*/CMakeLists.txt' '*.cmake'); do
     case "$file" in
-        native/crates/vm/*|tests/fixtures/libuv/*) continue ;;
+        tests/fixtures/libuv/*) continue ;;
     esac
     if [ -f "$file" ]; then
         cmake="$cmake $file"

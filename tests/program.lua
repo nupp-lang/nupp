@@ -43,8 +43,8 @@ local function installSourceModules(loadImage)
     local envMod = require("nupp.compiler.project.env")
     local env = envMod.new(".")
     local root = envMod.compilerRoot() or "."
-    table.insert(env.roots, 1, root .. "/native/crates/vm/lib")
-    table.insert(env.roots, 1, root .. "/native/crates/vm/decls")
+    table.insert(env.roots, 1, root .. "/vm/lib")
+    table.insert(env.roots, 1, root .. "/vm/decls")
     require("nupp.compiler.runtime").install(
         env,
         function(modulePath, e, name, source)

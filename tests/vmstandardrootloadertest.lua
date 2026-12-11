@@ -69,7 +69,7 @@ function M.dynamicPublicSimdUsesTheFrozenHostObject()
         function(loaders)
             local chunk = loaders[1]("simd")
             test.eq(type(chunk), "function")
-            test.eq(reached, ROOT .. "/native/crates/vm/lib/nupp/vm/simdbinding.nupp")
+            test.eq(reached, ROOT .. "/vm/lib/nupp/vm/simdbinding.nupp")
             test.eq(compiledName, "nupp.vm.simdbinding")
             local value = chunk()
             test.eq(value, package.loaded["nupp.simd"])
@@ -151,8 +151,8 @@ local function coroutineContext()
         compilerServices = require("nupp.compiler.hostservices"),
         config = project.manifest(ROOT .. "/nupp.lua"),
     })
-    table.insert(env.roots, 1, ROOT .. "/native/crates/vm/lib")
-    table.insert(env.roots, 1, ROOT .. "/native/crates/vm/decls")
+    table.insert(env.roots, 1, ROOT .. "/vm/lib")
+    table.insert(env.roots, 1, ROOT .. "/vm/decls")
 
     return env
 end

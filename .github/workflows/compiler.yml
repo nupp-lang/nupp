@@ -122,11 +122,7 @@ jobs:
     # A draft runs nothing; marking it ready starts the run.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
-    timeout-minutes: >-
-      ${{ (github.event_name == 'pull_request'
-      || (github.event_name == 'push' && github.ref_type == 'branch'
-      && github.ref_name != 'main' && github.ref_name != 'core-dev'
-      && github.ref_name != github.event.repository.default_branch)) && 4 || 10 }}
+    timeout-minutes: 10
     # The trunk's last green run is only on the API.
     permissions:
       contents: read
@@ -541,7 +537,7 @@ jobs:
           PINS: ${{ hashFiles('scripts/toolchain.pins') }}
           # Match the compiler inputs in .github/actions/prepare.
           INPUTS: >-
-            ${{ hashFiles('src/**', 'templates/**', 'native/**', 'runtime/**', 'scripts/**', 'bin/**',
+            ${{ hashFiles('src/**', 'templates/**', 'native/**', 'vm/**', 'runtime/**', 'scripts/**', 'bin/**',
             'nupp.lua', 'notices/**', 'tests/run.lua') }}
         run: bash .github/scripts/route-mini-compiler.sh
 
@@ -630,7 +626,7 @@ jobs:
     # 4-core runner (about 8 minutes for the catalog, then the second stage),
     # so 23 minutes is too short for it. Partial-evaluator-only changes reuse
     # the trunk's pieces and finish in about 2.
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 45 || 240 }}
+    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 40 || 70 }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -735,7 +731,7 @@ jobs:
           && (contains(needs.classify.outputs.selection, '"bootstrap"')
             || contains(needs.classify.outputs.selection, '"packaging"')) }}
     # The measured empty-cache native bootstrap took just under three hours.
-    timeout-minutes: 240
+    timeout-minutes: 185
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -793,7 +789,7 @@ jobs:
         env: &catalog-key-inputs
           CATALOG_INPUTS: >-
             ${{ hashFiles('src/nupp/compiler/decls/**', 'src/nupp/runtime/vm/**',
-            'native/crates/vm/decls/**', 'tests/core/units/nupp.lua') }}
+            'vm/decls/**', 'tests/core/units/nupp.lua') }}
         run: &catalog-key-script |
           generation=$(cat .nupp/core-cli/current)
           printf 'key=nupp-catalog-kernels-v1-%s-%s-%s-%s\n' \
@@ -821,7 +817,7 @@ jobs:
     runs-on: windows-2022
     # A pull request leaves Windows to the merge queue, so this always has the
     # trunk's budget.
-    timeout-minutes: 90
+    timeout-minutes: 110
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -859,7 +855,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     # Formatting the tree takes twenty minutes when a formatter or parser change
     # has emptied the format cache, and the check four.
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 22 || 60 }}
+    timeout-minutes: 30
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -925,7 +921,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     # A timeout is here to end a hang, so it has to sit above the work rather
     # than across it. A killed job also skips its post steps.
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 26 || matrix.timeout }}
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
@@ -1223,7 +1219,7 @@ jobs:
           path: ~/.cache/nupp/programs
           key: >-
             nupp-guest-selections-v1-${{ matrix.id }}-${{
-            hashFiles('.nupp/core-cli/current', 'src/**', 'native/**', 'nupp.lua',
+            hashFiles('.nupp/core-cli/current', 'src/**', 'native/**', 'vm/**', 'nupp.lua',
             'tests/core/**', 'tests/fixtures/nativeheap/**') }}
 
       # The bridge's own C under AddressSanitizer and UndefinedBehaviorSanitizer:
@@ -1527,7 +1523,7 @@ jobs:
       && needs.classify.outputs.fixpoint == 'true'
     runs-on: ubuntu-24.04-arm
     # The core can need three full source builds even with the CLI restored.
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 26 || 330 }}
+    timeout-minutes: 95
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -1705,7 +1701,7 @@ jobs:
       !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
       && needs.classify.outputs.docs-site == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 25 || 60 }}
+    timeout-minutes: 20
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -1738,7 +1734,7 @@ jobs:
       !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
       && needs.classify.outputs.gpu-linux == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 25 || 30 }}
+    timeout-minutes: 10
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -1786,7 +1782,7 @@ jobs:
     needs: [classify, build-windows]
     if: needs.classify.outputs.gpu-windows == 'true'
     runs-on: windows-2022
-    timeout-minutes: 240
+    timeout-minutes: 10
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -1921,7 +1917,7 @@ jobs:
       - proofs
       - no-rust-macos
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 3 || 10 }}
+    timeout-minutes: 10
     # The run's queue delay and its per-job durations are only on the API, and
     # a workflow cannot read its own run without being told it may.
     permissions:

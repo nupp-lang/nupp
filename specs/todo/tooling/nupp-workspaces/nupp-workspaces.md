@@ -49,7 +49,7 @@ Two more problems apply to every project:
   root itself, so an outer project indexes the files of every nested
   project, and an outer project with no `include` compiles them too. This
   repository has more than 30 nested manifests under `bench/`,
-  `tests/core/` and `native/crates/vm/tests/`.
+  `tests/core/` and `tests/fixtures/`.
 - The language server already treats the deepest `nupp.lua` as a file's
   project (`src/nupp/tools/lsp/init.nupp`). It gives each project every
   other open project as a search root, so editor imports resolve where the

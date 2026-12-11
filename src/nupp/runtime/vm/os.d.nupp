@@ -1,5 +1,5 @@
 -- The operating-system edges native code reaches by C ABI, implemented by
--- the glue (`native/crates/vm/src/os_glue.rs`). A member `name` here is the
+-- the native glue. A member `name` here is the
 -- exported symbol `nupp_os_<name in snake case>`; the lowering reads each
 -- signature from this declaration, so adding an edge is a line here and its
 -- export in the glue. Pages first: the runtime's arenas and heap are written

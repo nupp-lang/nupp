@@ -9,7 +9,7 @@ local graph = require("nupp.compiler.vm.graph")
 local program = require("program")
 local HERE = assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"))
 local ROOT = HERE .. "/.."
-local BINDING = ROOT .. "/native/crates/vm/lib/nupp/vm/simdbinding.nupp"
+local BINDING = ROOT .. "/vm/lib/nupp/vm/simdbinding.nupp"
 local M = {}
 
 function M.publicLabelSelectsOnlyTheFrozenHostBinding()
@@ -22,7 +22,7 @@ function M.publicBindingPreservesTheHostObjectAndRefusals()
     local host = require("nupp.simd")
     local sum = host.horizontal.algebraicsum or host.horizontal.algebraicSum
     local env = environment.new(ROOT)
-    table.insert(env.roots, 1, ROOT .. "/native/crates/vm/lib")
+    table.insert(env.roots, 1, ROOT .. "/vm/lib")
     local image = assert(compile.image(BINDING, env, nil))
     local binding = assert(loadImage(image))()
     test.eq(binding, host)
@@ -216,8 +216,8 @@ end
 
 function M.shortMathNamesKeepResultsWithoutRetiredAliases()
     local env = environment.new(ROOT)
-    table.insert(env.roots, 1, ROOT .. "/native/crates/vm/lib")
-    local image = assert(compile.image(ROOT .. "/native/crates/vm/lib/nupp/vm/math.nupp", env))
+    table.insert(env.roots, 1, ROOT .. "/vm/lib")
+    local image = assert(compile.image(ROOT .. "/vm/lib/nupp/vm/math.nupp", env))
     local namespace = assert(assert(rawget(_G, "__nupp_load_image"))(image))()
     test.eq(namespace, rawget(_G, "math"))
     test.eq(namespace.vec2.length, nil)

@@ -12,6 +12,7 @@ const INPUTS = {
     "src",
     "templates",
     "native",
+    "vm",
     "runtime",
     "scripts",
     "bin",

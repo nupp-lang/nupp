@@ -12,7 +12,7 @@ jobs:
   relay:
     if: github.repository == 'nupp-lang/nupp' && github.ref == 'refs/heads/core-dev'
     runs-on: ubuntu-latest
-    timeout-minutes: 42
+    timeout-minutes: 50
     environment: nupp-mini-results
     permissions:
       contents: read

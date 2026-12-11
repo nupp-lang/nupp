@@ -204,6 +204,47 @@ function validator.workflowShape(text)
     return jobs, order, steps
 end
 
+--- What each boundary of the classifier has to reach. A boundary names a
+--- representative path and the jobs a change to it requires: the platform jobs
+--- that run it and the fixpoint that rebuilds the compiler byte for byte. A
+--- boundary that requires no job, requires one the classifier does not select
+--- for its path, or requires one this map does not describe, leaves a change
+--- there with coverage nobody chose.
+---
+--- `jobs` is the set of classifier selections a job in the map claims.
+function validator.boundaryProblems(boundaries, classifier, jobs)
+    local problems = {}
+    local names = {}
+    for name in pairs(boundaries) do
+        if name ~= "comment" then
+            names[#names + 1] = name
+        end
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        local boundary = boundaries[name]
+        local required = boundary.requires or {}
+        if #required == 0 then
+            problems[#problems + 1] = ("boundary %q requires no platform or fixpoint job"):format(name)
+        end
+        local selected = classifier.classify({boundary.path or ""}).jobs
+        for _, job in ipairs(required) do
+            if not selected[job] then
+                problems[#problems + 1] = (
+                    "boundary %q requires %q, which the classifier does not select for %s"
+                ):format(name, job, tostring(boundary.path))
+            end
+            if not jobs[job] then
+                problems[#problems + 1] = (
+                    "boundary %q requires %q, which no job in ci-coverage.json provides"
+                ):format(name, job)
+            end
+        end
+    end
+
+    return problems
+end
+
 --- Every disagreement between the four files, as a list of sentences. Empty
 --- means they agree. Returned rather than printed so the suite can assert on it
 --- in process, which is what keeps this check in the fast gate rather than
@@ -270,6 +311,11 @@ function validator.problems()
     end
     for _, name in ipairs(classifier.jobs) do
         require_(claimed[name] ~= nil, ("the classifier can select %q, which no job in this map claims"):format(name))
+    end
+
+    require_(type(map.boundaries) == "table", "ci-coverage.json does not map the classifier's boundaries")
+    for _, message in ipairs(validator.boundaryProblems(map.boundaries or {}, classifier, claimed)) do
+        problems[#problems + 1] = message
     end
 
     -- A pull request keeps the selections this map and the classifier both

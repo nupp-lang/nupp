@@ -42,7 +42,7 @@ jobs:
             artifact: nupp-windows-x86_64
             platform: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 240
+    timeout-minutes: 115
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -232,6 +232,7 @@ jobs:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:

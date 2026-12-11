@@ -95,7 +95,7 @@ the shape closed.
 
 2.5 Untyped writes by name (`SETFIELD`) into a record check the value against
 the slot's declared type and raise on mismatch; the check is the
-`slot_type_ok` predicate in `interp.rs`. A write naming a field the shape
+`slot_type_ok` predicate. A write naming a field the shape
 lacks raises. Decided here: no demotion to dictionary mode. A record's shape
 is permanent.
 
@@ -295,7 +295,7 @@ Within that region an access at `cursor + k`, `0 <= k < room`, cites the
 fact. The verifier re-derives each citation from the bytecode alone, in
 linear time, and rejects an image whose citation it cannot re-derive; the
 lowering then falls back to `BOUNDS` for that access. The prototype
-(`jit.rs`, `addr_proved` versus `addr_checked`) is the two emitted forms; the
+(`addr_proved` versus `addr_checked`) is the two emitted forms; the
 re-derivation is not written yet and is the first thing P3's verifier does.
 
 3.4a Entry relations are instructions. A relation between two spans'
@@ -314,7 +314,7 @@ register holds a constant-pool string whose length the image states, and
 the index register was defined by a bitwise and with a constant below that
 length, neither register redefined between. The lowering emits the proven
 form for a table lookup such as `ALPHABET[x & 63]`, and the verifier
-re-derives it per access (prototype: `LoadU8K`, `lower_ir.rs` 3.4b).
+re-derives it per access (prototype: `LoadU8K`, 3.4b).
 Measured on the Base64 encoder: the sixteen lookups per twelve input bytes
 were 40% of the time checked; the remaining checked word reads and stores
 on the input and the scratch cost nothing measurable. Helper functions the

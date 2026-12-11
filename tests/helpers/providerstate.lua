@@ -54,8 +54,8 @@ local function vmModule(name)
         -- The VM's own implementation of a module comes first, as the image
         -- builder and the runtime loader resolve it.
         checkEnv = envMod.new(root)
-        table.insert(checkEnv.roots, 1, root .. "/native/crates/vm/lib")
-        table.insert(checkEnv.roots, 1, root .. "/native/crates/vm/decls")
+        table.insert(checkEnv.roots, 1, root .. "/vm/lib")
+        table.insert(checkEnv.roots, 1, root .. "/vm/decls")
     end
     local path = envMod.findRuntimeModulePath(checkEnv, name)
     if not path then

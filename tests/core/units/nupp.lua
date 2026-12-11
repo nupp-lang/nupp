@@ -6,7 +6,7 @@ return {
         ".",
         "../../../tests/fixtures/nativeheap",
         "../../../src",
-        "../../../native/crates/vm/lib",
-        "../../../native/crates/vm/decls"
+        "../../../vm/lib",
+        "../../../vm/decls"
     }
 }

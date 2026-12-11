@@ -3,7 +3,7 @@
 -- checks the status and derives its windows again after it. A member `name`
 -- here is the exported symbol `nupp_rt_<name in snake case>`; the lowering
 -- reads each signature from this declaration, so adding a helper is a line
--- here, its export in dispatch.rs and its name in the glue's allowlist.
+-- here, its export and its name in the glue's allowlist.
 -- Effects describe the full reachable operation, including guest callbacks.
 -- A non-collecting heap write still mutates state and is not pure.
 local record Helpers
