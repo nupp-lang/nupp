@@ -7,13 +7,15 @@ category: Compiler
 
 ## Design
 
-Ahead-of-time code is generated C, compiled by the platform C compiler. The
+The owned backend is the one route from a native graph to machine code
+(amended 2026-12-11). It serves code generated while a program runs: the
+[compiled tier](../partial-evaluation-compiler.md#graph-stage), its exits
+into the interpreter and the patchable code its inline caches need. It also
+serves code built ahead of time: guest functions compiled into their bundle,
+and then the runtime itself. Generated C, which the
 [native runtime validation](../../../done/runtime/native-core-landing.md#native-runtime-landing)
-records that delivery, and this backend does not compete with it. The owned
-backend exists for code generated while a program runs: the
-[compiled tiers](../partial-evaluation-compiler.md#design), their exits into the interpreter,
-and the patchable code their inline caches need. Emitting C can't do that
-without shipping a C compiler and paying milliseconds per function.
+delivered, stays the runtime's build and this backend's comparison until
+`owned-runtime` passes its gate, and is then deleted.
 
 Nupp owns the machine IR, instruction selection, register allocation and
 encoding, and writes the encoded bytes straight into executable memory. It
@@ -48,11 +50,14 @@ What owning the backend buys:
 
 ### Non-goals
 
-- **Ahead-of-time objects.** No Mach-O, ELF or COFF writers, and no owned
-  `runtime.o`. The runtime and the compiler ship as generated C.
-- **Parity with clang on AOT code.** Compiled tiers are measured against the
-  interpreter and against generated C on the same workload. Generated C is the
-  ceiling, not the target.
+- **Object writers.** No Mach-O, ELF or COFF writers. Ahead-of-time runtime
+  code is emitted as assembler data (bytes, symbols and relocations) for the
+  platform assembler and linker, which the bridge and the bundled C
+  libraries need anyway. Guest code lives in its bundle and the loader maps
+  it.
+- **Parity with clang.** Compiled code is measured against the interpreter
+  and against generated C on the same workload. The runtime moves to this
+  backend when the owner accepts the measured difference, not at parity.
 - **Semantic optimization in the backend.** That belongs to the graph (see
   "Small" below).
 
@@ -105,7 +110,7 @@ build baseline work has since shortened that cycle.
 2. **One machine IR boundary for run-time code.** The interpreter handlers the
    tiers derive from, and the derived tiers themselves, lower the shared
    semantic graph directly to machine IR. There is no fallback backend.
-   Generated C is the AOT path and does not go through machine IR.
+   Ahead-of-time code takes the same path (amended 2026-12-11).
 3. **One register allocator.** Linear scan over SSA, in block order, with
    intervals that have no holes at first and splitting at uses only when a
    measured function needs it. It serves the handlers, the baseline tier and
