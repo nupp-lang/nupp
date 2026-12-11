@@ -1806,7 +1806,7 @@ local function guestEval(ev: any, e: any): any
     return nil
 end
 
-eval = function(ev: any, e: any): any
+local function evalExpression(ev: any, e: any): any
     local kind = e.kind
     if ev.tagged and kind == "global" and not LIBRARIES[e.name] then
         -- A global or builtin, read as the tagged profile reads one.
@@ -1889,6 +1889,24 @@ eval = function(ev: any, e: any): any
     end
 
     return refuse(ev, e, "expression " .. tostring(kind))
+end
+
+eval = function(ev: any, e: any): any
+    local x = evalExpression(ev, e)
+    -- A value written into a moved (or never filled) owner takes over its
+    -- release from here, as `functiongraph`'s `expression` hands it on.
+    if ev.cleanups ~= nil
+        and e.node ~= nil
+        and ev.coreOf[e.node] == e
+        and cleanups.refills(ev, e.node)
+        and builder.reachable(ev.b)
+    then
+        local value = lift(ev, e, x)
+        cleanups.reinitialize(ev, e.node, value)
+        return value
+    end
+
+    return x
 end
 
 -- Values of an expression list, the last call or primitive supplying all of
