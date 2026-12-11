@@ -1342,6 +1342,57 @@ local function numbering(g: any, cfg: any): any
     return vn
 end
 
+-- The most copies one run of `split` makes.
+const SPLIT_LIMIT = 48
+
+-- Gives each edge into a block that does nothing but branch on one of its
+-- parameters its own copy of the block. Paths that met there to branch on
+-- a value each carried then branch apart, each on its own value, which
+-- `thread` and `decide` can know where they could not know the parameter.
+local function split(g: any, analyses: any): integer
+    local cfg = analyses.get("flow")
+    local changes: integer = 0
+    for bi = 1, #g.blocks do
+        local b = g.blocks[bi]
+        local into = cfg.incoming[bi]
+        local term = b.term
+        local carried = false
+        for _, p in ipairs(b.params) do
+            carried = carried or term.kind == "branch" and p == term.value
+        end
+        local looped = false
+        for _, e in ipairs(term.edges or {}) do
+            looped = looped or e.target == bi
+        end
+        if bi ~= 1 and carried and #b.op == 0 and not looped and into ~= nil and #into > 1 then
+            for i = 2, #into do
+                if changes < SPLIT_LIMIT then
+                    local nb = graph.block(g)
+                    local ids: any = {}
+
+                    local function map(v: integer): integer
+                        return ids[v] or v
+                    end
+
+                    for _, p in ipairs(b.params) do
+                        ids[p] = graph.nativeValue(g, g.exactTypes[p])
+                        nb.params[#nb.params + 1] = ids[p]
+                    end
+                    local edges: {any} = {}
+                    for at, e in ipairs(term.edges) do
+                        edges[at] = {target = e.target, args = mappedList(e.args, map)}
+                    end
+                    nb.term = {kind = "branch", value = map(term.value), edges = edges, pos = 0}
+                    into[i].edge.target = #g.blocks
+                    changes = changes + 1
+                end
+            end
+        end
+    end
+
+    return changes
+end
+
 -- The most instructions of a loop `peel` copies.
 const PEEL_LIMIT = 600
 
@@ -1525,6 +1576,7 @@ export const PASSES: any = {
     thread = {name = "thread", run = thread},
     decide = {name = "decide", run = decide},
     peel = {name = "peel", run = peel},
+    split = {name = "split", run = split},
     parameters = {name = "parameters", run = parameters},
     prune = {name = "prune", run = prune}
 }
@@ -1537,7 +1589,11 @@ const ANALYSES: any = {definitions = definitions, flow = flow}
 const TIDY: any = {name = "tidy", passes = {"merge", "parameters", "prune"}, required = true}
 
 -- The passes that feed each other, to a fixed point.
-const SIMPLIFY: any = {name = "simplify", passes = {"merge", "number", "unnegate", "thread", "decide"}, rounds = 4}
+const SIMPLIFY: any = {
+    name = "simplify",
+    passes = {"merge", "number", "unnegate", "prune", "split", "thread", "decide"},
+    rounds = 4
+}
 
 --- The pipelines a caller chooses between. `quick` is for code that must be
 --- ready soon: the window promoted and nothing else looked for. `full`

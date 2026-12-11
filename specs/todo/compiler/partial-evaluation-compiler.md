@@ -176,12 +176,24 @@ better backend gets from the same graph.
 
 | loop | bytecodes | interpreter | stitched | graph stage | speculating | speculating, clang | interpreter / speculating |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| toggle | 3 | 2.43 | 3.47 | 1.24 | 1.18 | 0.77 | 2.07 |
-| moves | 8 | 4.49 | 4.49 | 1.26 | 1.32 | 0.77 | 3.40 |
-| branchy | 5 | 2.63 | 3.17 | 1.42 | 1.37 | 1.01 | 1.92 |
-| sum | 3 | 3.06 | 5.91 | 4.12 | 3.81 | 1.86 | 0.80 |
-| sums | 5 | 6.06 | 11.27 | 8.07 | 7.06 | 3.83 | 0.86 |
-| cells | 4 | 2.65 | 3.79 | 2.70 | 2.82 | 1.07 | 0.94 |
+| toggle | 3 | 3.30 | 4.21 | 2.09 | 2.05 | 0.89 | 1.61 |
+| moves | 8 | 4.53 | 4.39 | 1.12 | 1.10 | 0.70 | 4.10 |
+| branchy | 5 | 2.62 | 2.89 | 1.13 | 1.15 | 0.70 | 2.28 |
+| sum | 3 | 3.01 | 5.63 | 3.75 | 3.04 | 2.29 | 0.99 |
+| sums | 5 | 6.11 | 10.87 | 7.15 | 5.41 | 3.90 | 1.13 |
+| cells | 4 | 2.60 | 3.35 | 2.66 | 2.66 | 0.93 | 0.98 |
+
+Across blocks: a branch an earlier branch decided becomes a jump (`decide`),
+a block that only branches on a value its paths carried is copied per path
+(`split`), and a small loop's first iteration is copied before it (`peel`).
+These took `sum` from 0.80 to 0.99 of the interpreter's speed and `sums`
+from 0.86 to 1.13. Peeling the arithmetic loops doubled their code for no
+gain, so it is bounded by size.
+
+A compile is data in and data out, so a worker lane runs it
+(`nupp.compiler.pe.background`): the code is word for word what the asking
+task would have compiled, and that task is held 4 to 42 ms, the time to
+write the request, in place of 38 to 700 ms.
 
 The graph stage's optimizations run under a pass manager
 (`nupp.compiler.pe.graphpasses`): a pass is a named function that answers
