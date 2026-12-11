@@ -92,10 +92,21 @@ export function open(h: heap.Heap*, borrows a: arena.Arena*, capacity: uint64): 
     return table
 end
 
---- Publishes the `bytes` of code at `image` for `owner`: answers its number,
---- from 1, or 0 when the table is full or the bridge refused (the no-JIT
---- gate). The code is executable and no longer writable once this answers.
-export function install(table: uint64, owner: uint64, image: voidptr, bytes: uint64): uint64
+--- Whether the bridge publishes code at all: false under the no-JIT gate.
+export function allowed(): boolean
+    local base = nupp_core_code(MAP, native.pointer(0ULL), 1ULL)
+    if base == 0ULL then
+        return false
+    end
+    local _ = nupp_core_code(FREE, native.pointer(base), 1ULL)
+
+    return true
+end
+
+--- Maps `bytes` of writable pages for `owner`'s code, which `entry` then
+--- names, for the caller to fill and `publish`: answers its number, from 1,
+--- or 0 when the table is full or the bridge refused (the no-JIT gate).
+export function reserve(table: uint64, owner: uint64, bytes: uint64): uint64
     local capacity = capacityOf(table)
     local i: uint64 = 0ULL
     while i < capacity do
@@ -103,12 +114,6 @@ export function install(table: uint64, owner: uint64, image: voidptr, bytes: uin
         if native.load64(code, native.fieldOffset<Code>("base")) == 0ULL then
             local base = nupp_core_code(MAP, native.pointer(0ULL), bytes)
             if base == 0ULL then
-                return 0ULL
-            end
-            local pages = native.pointer(base)
-            local _ = memcpy(pages, image, bytes)
-            if nupp_core_code(PROTECT, pages, bytes) ~= 1ULL or nupp_core_code(FLUSH, pages, bytes) ~= 1ULL then
-                local _ = nupp_core_code(FREE, pages, bytes)
                 return 0ULL
             end
             native.store64(code, native.fieldOffset<Code>("owner"), owner)
@@ -150,15 +155,50 @@ export function free(table: uint64, number: uint64): uint64
     return 1ULL
 end
 
---- Frees every piece of code still published and ends the table's root
---- registration, which must be the last one `h` made.
-export function close(h: heap.Heap*, table: uint64): nil
+--- Makes reserved code `number` executable and no longer writable: 1, or 0
+--- when the bridge refused, which frees it.
+export function publish(table: uint64, number: uint64): uint64
+    local base = entry(table, number)
+    if base == 0ULL then
+        return 0ULL
+    end
+    local pages = native.pointer(base)
+    local bytes = native.load64(record(table, number - 1ULL), native.fieldOffset<Code>("bytes"))
+    if nupp_core_code(PROTECT, pages, bytes) ~= 1ULL or nupp_core_code(FLUSH, pages, bytes) ~= 1ULL then
+        local _ = free(table, number)
+        return 0ULL
+    end
+
+    return 1ULL
+end
+
+--- Publishes the `bytes` of code at `image` for `owner`: answers its number,
+--- from 1, or 0 when the table is full or the bridge refused (the no-JIT
+--- gate). The code is executable and no longer writable once this answers.
+export function install(table: uint64, owner: uint64, image: voidptr, bytes: uint64): uint64
+    local number = reserve(table, owner, bytes)
+    if number == 0ULL then
+        return 0ULL
+    end
+    local _ = memcpy(native.pointer(entry(table, number)), image, bytes)
+
+    return native.chooseWord(publish(table, number) == 1ULL, number, 0ULL)
+end
+
+--- Frees every piece of code still published.
+export function freeAll(table: uint64): nil
     local capacity = capacityOf(table)
     local i: uint64 = 1ULL
     while i <= capacity do
         local _ = free(table, i)
         i = i + 1ULL
     end
+end
+
+--- Frees every piece of code still published and ends the table's root
+--- registration, which must be the last one `h` made.
+export function close(h: heap.Heap*, table: uint64): nil
+    freeAll(table)
     @unsafe do
         heap.wordsPop(h.ranges)
         heap.wordsPop(h.ranges)

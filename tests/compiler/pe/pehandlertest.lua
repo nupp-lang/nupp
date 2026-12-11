@@ -16,6 +16,13 @@ local corebytecode = require("nupp.compiler.vm.corebytecode")
 local coreform = require("nupp.compiler.pe.coreform")
 local handlers = require("nupp.compiler.pe.handlers")
 local handlergraph = require("nupp.compiler.cemit.handlergraph")
+local fs = require("nupp.compiler.fs")
+local sink = require("nupp.compiler.s0.nativegraph")
+local allocate = require("nupp.compiler.s0.allocate")
+local selector = require("nupp.compiler.s0.select")
+local lower = require("nupp.compiler.vm.lower")
+local basegraph = require("nupp.compiler.vm.nativegraph")
+local cleanup = require("nupp.compiler.vm.nativecleanup")
 local M = {}
 
 local windows = package.config:sub(1, 1) == "\\"
@@ -26,6 +33,12 @@ local STRAIGHT = {"Move", "Nil", "Not"}
 -- The shipped handlers of DERIVED, as the native build lowered them before
 -- the derived ones replaced them.
 local SHIPPED = dofile(paths.tests .. "/compiler/pe/shippedhandlers.lua")
+-- The handlers whose back edges count toward tier-up, and what they call to
+-- count (nupp.runtime.core.tiering). Their counter is exempt from the size
+-- gate the shipped handlers set (Decision 13), and is measured instead.
+local COUNTED = {Jmp = true, JmpIf = true, JmpIfNot = true}
+local COUNTER = "nupp.runtime.core.tiering.backEdge"
+local REPORT = paths.root .. "/build/pe-tierup-measure.md"
 
 -- A value's text with tables by sorted key, functions and cycles left out:
 -- how shippedhandlers.lua records a call's service declaration.
@@ -325,6 +338,13 @@ function M.everyDispatchedHandlerDerives()
                 local g = derive(name)
                 graph.verify(g)
                 test.eq(g.native.abi, "handler", name)
+                -- Only the counted handlers count and enter compiled code.
+                if not COUNTED[name] then
+                    test(not callees(g):find(COUNTER, 1, true), name .. " counts back edges")
+                    for _, block in ipairs(g.blocks) do
+                        test(block.term.kind ~= "enter", name .. " enters compiled code")
+                    end
+                end
             end)
             if not ok then
                 failed[#failed + 1] = name .. ": " .. tostring(problem)
@@ -367,6 +387,12 @@ function M.derivedHandlersCallTheRuntimesOperations()
             names[#names + 1] = call[1]
             signatures[call[1]] = call[2]
         end
+        -- The counted handlers call the counter beside what the shipped
+        -- ones called.
+        if COUNTED[name] then
+            names[#names + 1] = COUNTER
+            table.sort(names)
+        end
         test.eq(callees(derived), table.concat(names, " "), name)
         for _, block in ipairs(derived.blocks) do
             for at, op in ipairs(block.op) do
@@ -374,12 +400,15 @@ function M.derivedHandlersCallTheRuntimesOperations()
                     local declaration = block.args[at][1]
                     local qualified = declaration.moduleName .. "." .. declaration.name
                     test(declaration.service ~= nil, name)
-                    test.eq(serialize(declaration.service), signatures[qualified], name .. " " .. qualified)
+                    if qualified ~= COUNTER then
+                        test.eq(serialize(declaration.service), signatures[qualified], name .. " " .. qualified)
+                    end
                 end
             end
         end
     end
-    test.eq(callees(derive("JmpIf")), "nupp.runtime.core.guestops.charge")
+    test.eq(callees(derive("JmpIf")), "nupp.runtime.core.guestops.charge " .. COUNTER)
+    test.eq(callees(derive("JmpIfNot")), "nupp.runtime.core.guestops.charge " .. COUNTER)
     test.eq(callees(derive("GetCell")), "nupp.runtime.core.guestops.cellHeader nupp.runtime.core.guestops.fail")
 end
 
@@ -431,6 +460,15 @@ void guestops_fail (void *ctx, void *frame, void *pc, uint64_t status, void *s) 
   if (callFails) {
     scope[ERROR_WORD] = status;
   }
+}
+
+/* Tier-up's counter, which a context with no templates never calls. */
+uint64_t tiering_backEdge (void *ctx, void *frame, void *pc, void *s) {
+  char line[64];
+  snprintf(line, sizeof line, "backEdge %d %d %d;", ctx == context, s == scope, frame != 0);
+  note(line);
+  (void)pc;
+  return 0;
 }
 
 uint64_t guestops_cellHeader (uint64_t value) {
@@ -628,6 +666,126 @@ function M.theBaselineArmsDerive()
         end
         test(dispatches > 1, name .. " dispatches on its paths")
     end
+end
+
+-- The step function's lines that guard tier-up's counter: the `if` that
+-- counts a back edge only where the context carries templates.
+local function counterLines()
+    local lines, n = {}, 0
+    for line in (source(modulePath(handlers.STEP_MODULE)) .. "\n"):gmatch("([^\n]*)\n") do
+        n = n + 1
+        if line:match("^%s*if .*context%.TEMPLATES") then
+            lines[n] = true
+        end
+    end
+
+    return lines
+end
+
+-- Drops the `if` statements at `lines` from every statement list under
+-- `node`, a core form: how many it dropped.
+local function strip(node, lines, seen)
+    if seen[node] then
+        return 0
+    end
+    seen[node] = true
+    local dropped = 0
+    if #node > 0 then
+        local kept = {}
+        for _, item in ipairs(node) do
+            if type(item) == "table" and item.kind == "if" and lines[item.line] then
+                dropped = dropped + 1
+            else
+                kept[#kept + 1] = item
+            end
+        end
+        for i = #node, 1, -1 do
+            node[i] = nil
+        end
+        table.move(kept, 1, #kept, 1, node)
+    end
+    for _, item in ipairs(node) do
+        if type(item) == "table" then
+            dropped = dropped + strip(item, lines, seen)
+        end
+    end
+    -- The fields that hold statements: a function's and a loop's body, an
+    -- `if`'s arms and a loop's step.
+    for _, key in ipairs({"body", "yes", "no", "step"}) do
+        if type(node[key]) == "table" then
+            dropped = dropped + strip(node[key], lines, seen)
+        end
+    end
+
+    return dropped
+end
+
+-- A handler's ARM64 code from the owned backend, its callees lowered as
+-- the unit runner lowers them (nupp.core.unitrunner): its instruction count.
+local function instructions(g, name)
+    local build = runtime()
+    local owners, resolved = {}, {}
+    for _, owner in ipairs(service.owners(build.catalog)) do
+        owners[owner.scope.name .. "." .. owner.name] = owner
+    end
+    local scoped = cleanup.profile(basegraph)
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local declaration = op == "NativeLeafCall" and block.args[at][1]
+            local callee = declaration and declaration.moduleName .. "." .. declaration.name
+            if callee and not resolved[callee] then
+                local owner = assert(owners[callee], callee)
+                owner.nativeABI = owner.nativeABI or "leaf"
+                local options = service.options(build.catalog, owner)
+                local profile = service.needsCleanup(service.signature(owner, options)) and scoped or basegraph
+                resolved[callee] = {graph = lower.functionGraph(owner, options, profile), owner = owner}
+            end
+        end
+    end
+    local f = sink.compilerGraph(
+        g,
+        name,
+        build.session.module(handlers.STEP_MODULE).exports.step,
+        resolved,
+        build.session.module("nupp.runtime.core.context")
+    ).machine
+
+    return #selector.run(f, allocate.run(f, selector.target())).words
+end
+
+-- What the counter costs (Decision 13): each counted handler derived from
+-- the step function as it is and with the counter's guarded statements
+-- dropped, both lowered through the owned backend. The counter costs each
+-- some instructions, and the report says how many.
+function M.theCountersCostIsMeasured()
+    local lines = counterLines()
+    local s = step()
+    local without = coreform.desugar(s.parsed.root, modulePath(handlers.STEP_MODULE))
+    local guards = 0
+    for _ in pairs(lines) do
+        guards = guards + 1
+    end
+    test.eq(guards, 2, "Jmp's guard, and the one JmpIf and JmpIfNot share")
+    test.eq(strip(without.functions, lines, {}), guards, "each guard dropped once")
+    local rows = {
+        "# Tier-up counter cost",
+        "",
+        "ARM64 instructions of each derived handler from the owned backend, with",
+        "and without tier-up's counter (`pehandlertest`, theCountersCostIsMeasured).",
+        "",
+        "| handler | without the counter | with it | the counter |",
+        "| --- | ---: | ---: | ---: |"
+    }
+    for _, name in ipairs({"Jmp", "JmpIf", "JmpIfNot"}) do
+        local before = instructions(handlers.derive(without, opcode(name), runtime()).graph, name)
+        local after = instructions(derive(name), name)
+        test(after > before, name .. " counts its back edges")
+        rows[#rows + 1] = ("| %s | %d | %d | %d |"):format(name, before, after, after - before)
+    end
+    assert(fs.mkdir(paths.root .. "/build") or fs.exists(paths.root .. "/build"))
+    local file = assert(io.open(REPORT, "wb"))
+    file:write(table.concat(rows, "\n") .. "\n")
+    file:close()
 end
 
 return M
