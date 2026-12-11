@@ -292,6 +292,12 @@ local CASES: {[string]: {
     peStateLowered = {fixture = "catalog-pe-state", version = 8, compiler = "tests/core/guests/lowered.lua"},
     peVarargs = {fixture = "catalog-pe-varargs", version = 8, compiler = "tests/core/guests/evaluated.lua"},
     peVarargsLowered = {fixture = "catalog-pe-varargs", version = 8, compiler = "tests/core/guests/lowered.lua"},
+    peTaggedHooks = {fixture = "catalog-pe-tagged-hooks", version = 8, compiler = "tests/core/guests/evaluated.lua"},
+    peTaggedHooksLowered = {
+        fixture = "catalog-pe-tagged-hooks",
+        version = 8,
+        compiler = "tests/core/guests/lowered.lua"
+    },
     peCleanups = {
         fixture = "catalog-pe-cleanups",
         version = 8,

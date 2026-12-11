@@ -806,13 +806,4 @@ export function start(ev: any, profile: any, owner: any): nil
 
         return true
     end
-    -- A guarded operation of the profile's, such as the release of an
-    -- optional owner: `action` runs where `condition` holds, or where it
-    -- does not with `unless`.
-    ctx.when = function(node: any, condition: integer, action: any, _: boolean?, unless: boolean?): nil
-        local sel = builder.select(b, condition)
-        builder.arm(b, sel, unless and 2 or 1)
-        action(ctx, node)
-        builder.join(b, sel)
-    end
 end

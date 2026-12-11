@@ -235,10 +235,40 @@ export function context(ev: any, p: any, owner: any, operand: any): any
 
         return ev.pack
     end
-    for _, name in ipairs({"when", "trackTemporary", "afterCall", "loop"}) do
-        ctx[name] = function(...: any): any
-            return refuse("tagged lowering through " .. name)
-        end
+    -- A guarded operation of the profile's, such as a zero step's raise:
+    -- `action` runs where `condition` holds, or where it does not with
+    -- `unless`, and the paths meet after it as `functiongraph`'s do.
+    ctx.when = function(node: any, condition: integer, action: any, _: boolean?, unless: boolean?): nil
+        at(node, function(): nil
+            local sel = builder.select(b, condition)
+            builder.arm(b, sel, unless and 2 or 1)
+            action(ctx, node)
+            builder.join(b, sel)
+        end)
+    end
+    -- A loop a library form builds, such as table.sort's comparator calls:
+    -- the header evaluates `step`, whose truth goes round again, and `body`
+    -- emits one iteration, as `functiongraph`'s loop does. What either needs
+    -- across iterations it holds, so the loop may write any variable.
+    ctx.loop = function(node: any, step: any, body: any): nil
+        at(node, function(): nil
+            local lp = builder.loop(b)
+            local condition = step(ctx, node)
+            if builder.reachable(b) then
+                builder.test(b, lp, condition)
+                body(ctx, node)
+            end
+            builder.endLoop(b, lp)
+        end)
+    end
+    -- A fresh result owns a cleanup only in a function that acquires
+    -- cleanups, whose context `cleanups` gives its own hooks; elsewhere, as
+    -- in `functiongraph`, tracking it does nothing, and nothing continues
+    -- a call past a failure.
+    ctx.trackTemporary = function(_: any, _: integer): nil
+    end
+    ctx.afterCall = function(_: any, _: integer?, _: integer): integer?
+        return refuse("call continuation outside a function that acquires cleanups")
     end
 
     return setmetatable(ctx, {
