@@ -2,8 +2,9 @@
 -- affine values, or whose statements make owning temporaries, is built by
 -- the evaluator with the tagged profile's cleanup variant, which releases
 -- each owner as the function returns, ends or fails, as its scope ends or a
--- break or continue leaves it, and each temporary as its statement ends.
--- Every other cleanup construct is refused by name, and
+-- break or continue leaves it, and each temporary as its statement ends;
+-- an owner dropped releases at the drop, and one refilled releases its new
+-- value. Every other cleanup construct is refused by name, and
 -- `functiongraph` builds that function. The core runs a fixture built both
 -- ways (tests/core/guests/run.lua, cases peCleanups and peCleanupsLowered)
 -- and holds both to one result, which records the order the owners closed in.
@@ -302,11 +303,58 @@ local function skipping(id: integer): integer
     return n
 end
 
+-- An owner dropped, released at the drop and not again.
+local function dropped(id: integer): integer
+    local f = open(id)
+    local n = f.id
+    own.drop(f)
+    return n
+end
+
+-- An owner dropped on one path only, released where it was not as the
+-- function returns.
+local function dropping(id: integer): integer
+    local f = open(id)
+    if id > 1 then
+        own.drop(f)
+    end
+    return id
+end
+
+-- A fresh owner dropped.
+local function droppedFresh(id: integer): integer
+    own.drop(open(id))
+    return id
+end
+
+-- An owner moved out, then given a fresh file, which it releases.
+local function refilled(id: integer): integer
+    local f = open(id)
+    local n = consume(f)
+    f = open(id + 1)
+    return n + f.id
+end
+
+-- An owner moved out, then given another local's file.
+local function handed(id: integer): integer
+    local g = open(id)
+    local f = open(id + 1)
+    local n = consume(f)
+    f = g
+    return n + f.id
+end
+
+-- An owner lent through a borrow.
+local function lent(id: integer): integer
+    local f = open(id)
+    return idOf(own.borrow(f))
+end
+
 local r = reopen(5)
 local k = kept(6)
 export const result = held(1) + failing(1) + temporary(2) + both(3) + second(4) + known() + nested(1) + looping(1)
     + arm(1) + block(1) + counted(3) + whiling(3) + skipping(3) + leadblock(1) + r.id + k.id + moved(1) + given(1)
-    + maybe(1) + wrapped(1) + attempted(1)
+    + maybe(1) + wrapped(1) + dropped(1) + dropping(1) + droppedFresh(1) + refilled(1) + handed(1) + lent(1) + attempted(1)
 local t = retained(1)
 ended(4)
 ]]
@@ -412,11 +460,29 @@ function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
         "given",
         "maybe",
         "wrapped",
+        "dropped",
+        "dropping",
+        "droppedFresh",
+        "refilled",
+        "handed",
+        "lent",
         "attempted",
         "retained"
     }) do
         test.eq(taken[key], true, key .. ": " .. shown(taken[key]))
     end
+end
+
+-- Each `close` takes its record apart with `own.release`.
+function M.releasesAreTheEvaluators()
+    local closes = 0
+    for key, taken in pairs(routes()) do
+        if tostring(key):find("close", 1, true) then
+            closes = closes + 1
+            test.eq(taken, true, tostring(key) .. ": " .. shown(taken))
+        end
+    end
+    test.eq(closes, 3, "File's close, Holder's and Faulty's")
 end
 
 function M.otherCleanupConstructsAreRefusedByName()
@@ -482,6 +548,19 @@ local PATHS = {
     -- h on return; the construction takes the open's file before anything
     -- can fail.
     wrapped = 1,
+    -- f at the drop, and not on return.
+    dropped = 1,
+    -- f at the drop, and where it was not dropped, on return.
+    dropping = 1 + 1,
+    -- The fresh file at the drop, and not as the statement ends.
+    droppedFresh = 1,
+    -- f's new file on return; the first, consume's, never.
+    refilled = 1,
+    -- g on the second open's failure edge and on consume's; then f, given
+    -- g's file, on return.
+    handed = 1 + 1 + 1,
+    -- f on idOf's failure edge and on return.
+    lent = 1 + 1,
     -- g on the failure edges of f's open, of each protected step and of the
     -- attempt raising again, and on return; f is the attempt's before
     -- anything can fail.
