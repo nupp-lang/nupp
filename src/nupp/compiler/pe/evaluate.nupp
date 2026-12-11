@@ -2801,7 +2801,9 @@ local function guestValues(ev: any, exprs: {any}, count: integer): any
         out[#exprs - 1 + j] = value
     end
     -- The last call was not evaluated as an expression.
-    out.spread = node
+    if last.node.kind == "call" or last.node.kind == "methodCall" then
+        out.spread = last.node
+    end
 
     return out
 end
