@@ -245,7 +245,7 @@ end
 
 -- Whether evaluating `e` twice is the same as evaluating it once.
 local function simple(e: any): boolean
-    return e.kind == "var" or e.kind == "const" or e.kind == "global"
+    return e.kind == "var" or e.kind == "const"
 end
 
 local expression: any

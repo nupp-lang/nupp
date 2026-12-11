@@ -292,7 +292,8 @@ local function leadblock(id: integer): integer
     return n
 end
 
--- A repeat test reads the body's owner, and a continue goes to it: refused.
+-- A repeat test reads the body's owner, and a continue goes to it: the
+-- owner releases after the test on both paths.
 local function skipping(id: integer): integer
     local n: integer = 0
     repeat
@@ -555,7 +556,7 @@ function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
     -- So are the closures, those that take what they capture included.
     for key, route in pairs(taken) do
         -- The module's initializer has no route.
-        if key ~= "skipping" and route ~= false then
+        if route ~= false then
             test.eq(route, true, tostring(key) .. ": " .. shown(route))
         end
     end
@@ -573,31 +574,56 @@ function M.releasesAreTheEvaluators()
     test.eq(closes, 4, "File's close, Holder's, Box's and Faulty's")
 end
 
--- A function the evaluator refuses is built by `functiongraph` with the
--- cleanup variant still, so its owners release as they did.
-function M.refusedFunctionsReleaseThroughFunctiongraph()
-    local routedSkipping = byName(routed).skipping
-    test.eq(count(routedSkipping, "Destroy"), count(byName(lowered).skipping, "Destroy"), "skipping")
-    assert(count(routedSkipping, "Destroy") > 0, "skipping releases f")
+-- A continue in a repeat releases the iteration's owner after the test, as
+-- functiongraph does, on the continue's path and the body's end.
+function M.aContinueInARepeatReleasesAfterTheTest()
+    test.eq(routes().skipping, true)
+    local mine = byName(routed).skipping
+    -- f as the test leaves the loop, and as it goes round: functiongraph,
+    -- which tests liveness at run time, destroys at least as often.
+    test.eq(count(mine, "Destroy"), 2, "skipping")
+    assert(count(byName(lowered).skipping, "Destroy") >= 2, "functiongraph releases f")
+    assert(count(mine, "Destroy") > 0, "skipping releases f")
 end
 
-function M.otherCleanupConstructsAreRefusedByName()
-    local taken = routes()
-    local skips = "continue in a repeat whose body declares an owner"
-    for key, what in pairs({skipping = skips}) do
-        local reasons = taken[key]
-        test.eq(type(reasons), "table", key .. ": " .. shown(reasons))
-        local first = reasons[1]
-        assert(first:find(cleanups.REFUSAL .. ": " .. what, 1, true), key .. ": " .. first)
+-- A function that acquires cleanups and holds a construct the evaluator
+-- does not release is no build's: nothing lowers it another way, and the
+-- error names the construct.
+function M.aRefusedCleanupConstructIsAnError()
+    local source = [[
+module perefused
+
+local record File is own.Closeable
+    id: integer
+
+    function close(takes self): nil
+        local state = @unsafe own.release(self)
     end
-    -- The summary counts each construct as its own kind.
-    local made = route.summary(NAME, {piece})
-    local kinds = {}
-    for _, entry in ipairs(made.reasons) do
-        kinds[entry.reason] = entry.count
-    end
-    test.eq(kinds[cleanups.REFUSAL .. ": " .. skips], 1, "skipping")
-    test.eq(kinds[cleanups.REFUSAL], nil, "no function is refused for acquiring cleanups alone")
+end
+
+local function late(id: integer): integer
+    local n: integer = 0
+    repeat
+        n = n + 1
+        if n == 1 then
+            continue
+        end
+        local f = File(id = id)
+    until n > id
+    return n
+end
+
+export const result = late(2)
+]]
+    local parsed = parser.parse(source, "=perefused.nupp")
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
+    checker.check(parsed, "=perefused.nupp", env, {moduleName = "perefused", strict = false, lints = {["unused-binding"] = "off"}})
+    local input = {name = "perefused", path = "=perefused.nupp", parsed = parsed, diagnostics = {}}
+    local ok, problem = pcall(corepiece.compile, recordfactory.describe({input}, "perefused"), tagged.forVersion(corepiece.VERSION))
+    test.eq(ok, false)
+    assert(tostring(problem):find("acquires cleanups was refused", 1, true), tostring(problem))
+    assert(tostring(problem):find("continue in a repeat before an owner it declares", 1, true), tostring(problem))
 end
 
 -- Each path out releases what is live there, once: the evaluator's graph

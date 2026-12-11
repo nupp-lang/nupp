@@ -10,11 +10,11 @@ task deletes `functiongraph`'s handling of the constructs it moves.
 asks the evaluator for each function owner's guest graph, from the core form
 of the owner's module, and answers nil where the core form or the evaluator
 refuses, so `programgraph.ownerGraph` lowers that owner through
-`functiongraph` as before. A function that acquires cleanups is built with
-the tagged profile's cleanup variant, by the evaluator or, where it refuses,
-by `functiongraph`. Either way the profile remembers the path the owner
-took, which the build reads back per owner (`taken`) and summarizes per
-program (`summary`).
+`functiongraph` as before. A function that acquires cleanups is built by
+the evaluator with the tagged profile's cleanup variant, and one it refuses
+is an error. The profile remembers the path each function owner took,
+which the build reads back per owner (`taken`) and summarizes per program
+(`summary`). Module initializers are not routed.
 ]]
 module nupp.compiler.pe.route
 
@@ -22,7 +22,6 @@ local coreform = require("nupp.compiler.pe.coreform")
 local cst = require("nupp.compiler.syntax.cst")
 local evaluate = require("nupp.compiler.pe.evaluate")
 local coregraphschema = require("nupp.compiler.vm.coregraphschema")
-local functiongraph = require("nupp.compiler.vm.functiongraph")
 local programgraph = require("nupp.compiler.vm.programgraph")
 
 --- The path an owner the evaluator built took.
@@ -96,21 +95,21 @@ export function profile(base: any): any
         return core, refused, problem
     end
 
-    -- Where the evaluator does not build `owner`, `functiongraph` does, with
-    -- the variant `base` gives an owner that acquires cleanups; nil lowers
-    -- it with `base` itself.
-    local function fallback(p: any, owner: any): any
-        local chosen = base.forOwner and base.forOwner(p, owner) or base
-        if chosen == base then
-            return nil
+    -- Where the evaluator does not build function owner `owner`,
+    -- `functiongraph` does, with `base` itself (nil). A function that
+    -- acquires cleanups is the evaluator's alone: one it refuses is an
+    -- error that says why.
+    local function fallback(p: any, owner: any, why: {string}): any
+        if p.cleanupOwners ~= nil and p.cleanupOwners[owner.id] and not (p.chunk and not p.chunkModule) then
+            error("evaluate: a function that acquires cleanups was refused: " .. table.concat(why, "; "), 0)
         end
 
-        return functiongraph.compile(owner, {program = p}, chosen)
+        return nil
     end
 
     out.ownerGraph = function(p: any, owner: any): any
         if owner.kind ~= "function" then
-            return fallback(p, owner)
+            return nil
         end
         local core, refused, problem = coreOf(p, owner.scope.name)
         local why: {string}? = problem ~= nil and {problem as string} or refused[owner.body]
@@ -124,11 +123,16 @@ export function profile(base: any): any
         end
         routes[owner] = why
 
-        return fallback(p, owner)
+        return fallback(p, owner, why as {string})
     end
-    -- The evaluator picks the cleanup variant of a function that acquires
-    -- cleanups itself (`evaluate.ownerGraph`), and so does `fallback`.
-    out.forOwner = function(_: any, _: any): any
+    -- Every function owner is routed, and the evaluator picks the cleanup
+    -- variant of one that acquires cleanups itself (`evaluate.ownerGraph`).
+    -- A module initializer is not routed: `base` lowers it as it would.
+    out.forOwner = function(p: any, owner: any): any
+        if owner.kind ~= "function" then
+            return base.forOwner and base.forOwner(p, owner) or base
+        end
+
         return out
     end
 

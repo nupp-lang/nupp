@@ -74,7 +74,7 @@ function M.everyFunctionIsTheEvaluators()
             test.eq(route, true, tostring(owner.key) .. ": " .. shown(route))
         end
     end
-    assert(functions >= 9, "the fixture's functions: " .. functions)
+    assert(functions >= 10, "the fixture's functions: " .. functions)
 end
 
 function M.theRoutedGraphsVerify()

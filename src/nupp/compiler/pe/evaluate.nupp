@@ -793,12 +793,23 @@ local exec: any
 
 -- Where a scope opens in a function that holds owners: how many it holds.
 local function opened(ev: any): integer?
-    return ev.cleanups ~= nil and cleanups.depth(ev) or nil
+    if ev.cleanups == nil then
+        return nil
+    end
+    -- Each open scope's mark, innermost last, which a `continue` in a
+    -- `repeat` reads to keep the iteration's own owners for its test.
+    local mark = cleanups.depth(ev)
+    ev.marks[#ev.marks + 1] = mark
+
+    return mark
 end
 
 -- Where the scope `opened` gave `mark` ends: the owners it declared release.
 local function closed(ev: any, mark: integer?): nil
     if mark ~= nil then
+        if ev.marks[#ev.marks] == mark then
+            ev.marks[#ev.marks] = nil
+        end
         cleanups.close(ev, mark as integer, nil)
     end
 end
@@ -1783,6 +1794,16 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     -- arguments, as Lua reads it, so the requires it makes come in the
     -- order of their checked sites, as `functiongraph` places them.
     local library = node.runtimeLoader ~= nil or graph.coreLibraryCall(node) ~= nil or node.ownershipIntrinsic ~= nil
+    -- A member of another module the catalog declares (`random.Xoshiro128`)
+    -- is the profile's to compose with, as `functiongraph` composes it.
+    local declared = ev.p.callByNode and ev.p.callByNode[node]
+    if e.callee.kind == "member"
+        and declared ~= nil
+        and declared.definition ~= nil
+        and ev.p.functionsByDefinition[declared.definition] ~= nil
+    then
+        library = true
+    end
     local early: any = nil
     if not library and (e.callee.kind == "index" or e.callee.kind == "member") then
         early = lift(ev, e, eval(ev, e.callee))
@@ -2441,7 +2462,7 @@ local function loop(ev: any, s: any): nil
     local loops = frame(ev).loops
     -- Each iteration is a scope, which a `repeat` test is in.
     local iteration = opened(ev)
-    loops[#loops + 1] = {lp = lp, depth = iteration}
+    loops[#loops + 1] = {lp = lp, depth = iteration, repeats = s.repeats, marks = ev.marks and #ev.marks}
     local mark = #ev.undo
     local start = 1
     local leading = leadingTest(ev, s)
@@ -2876,8 +2897,15 @@ local function leave(ev: any, s: any, signal: integer): nil
     end
 
     if top.depth ~= nil then
-        -- The owners of the scopes it leaves release on its path alone.
-        cleanups.leave(ev, top.depth, nil, signal == BREAK and "breakStmt" or "continueStmt", jump)
+        -- The owners of the scopes it leaves release on its path alone. A
+        -- `continue` in a `repeat` goes to its test, which reads the
+        -- iteration's own owners: those release after the test, as on the
+        -- path that reaches it from the body's end.
+        local depth = top.depth
+        if signal == CONTINUE and top.repeats then
+            depth = ev.marks[top.marks + 1] or cleanups.depth(ev)
+        end
+        cleanups.leave(ev, depth, nil, signal == BREAK and "breakStmt" or "continueStmt", jump)
     else
         jump()
     end
@@ -2919,7 +2947,7 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
     if ev.cleanups ~= nil then
         for i = 1, (start or 1) - 1 do
             for _ = 1, stats[i].opens or 0 do
-                blocks[#blocks + 1] = cleanups.depth(ev)
+                blocks[#blocks + 1] = opened(ev) as integer
             end
             for _ = 1, stats[i].closes or 0 do
                 closed(ev, table.remove(blocks))
@@ -2939,7 +2967,7 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
         end
         if ev.cleanups ~= nil then
             for _ = 1, s.opens or 0 do
-                blocks[#blocks + 1] = cleanups.depth(ev)
+                blocks[#blocks + 1] = opened(ev) as integer
             end
         end
         local kind = s.kind
@@ -3257,6 +3285,7 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
         return operand(ev, node)
     end)
     if ev.profile ~= nil then
+        ev.marks = {}
         cleanups.start(ev, chosen, owner)
     end
     if fn.line then

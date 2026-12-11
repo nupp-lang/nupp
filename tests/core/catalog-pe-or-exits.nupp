@@ -91,6 +91,21 @@ local function scanned(values: {integer?}, count: integer): integer
     return total
 end
 
+-- A `continue` in a `repeat` goes to the test, which reads the iteration's
+-- owner: it closes after the test, on that path as on the body's end.
+local function skipped(id: integer): integer
+    local n: integer = 0
+    repeat
+        local f = files.open(id)
+        n = n + 1
+        if n == 1 then
+            continue
+        end
+    until f.id <= n
+
+    return n
+end
+
 -- A protected call's or-return releases the owner held before it.
 local function protectedRelease(id: integer, x: integer): (integer?, any)
     local f = files.open(id)
@@ -98,6 +113,10 @@ local function protectedRelease(id: integer, x: integer): (integer?, any)
 
     return f.id + value, nil
 end
+
+files.reset()
+assert(skipped(3) == 3)
+assert(files.closed() == 333)
 
 assert(doubled("21") == 42 and doubled("x") == nil)
 local good, none = scaled({a = 4}, "a")
