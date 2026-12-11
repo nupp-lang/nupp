@@ -9,7 +9,9 @@ holds, its value and whether it is still live. The live ones a scope declared
 release, last registered first, where it ends (`close`): a block's end, an
 `if` arm's and each loop iteration's. Every path out of a scope releases the
 live ones it leaves: a `break` or `continue` those of the loop's iterations
-(`leave`), and a return, falling off the end and the failure edge after each
+(`leave`), but a `continue` in a `repeat` only those of the scopes it
+leaves inside the body, whose own owners the `until` test reads and which
+reach it dead where the `continue` skipped them (`skipped`), and a return, falling off the end and the failure edge after each
 call that may raise every one, the failure edge then raising what landed. A
 return keeps the owners it returns, which pass to its caller, unless a
 release before it fails. An owner a local, a call or an intrinsic takes
@@ -78,8 +80,6 @@ local function modes(node: any): any
     return t and t.tag == "func" and t.paramPack and (t.paramPack.modes or {}) or nil
 end
 
-const LOOPS: {[string]: boolean} = {whileStmt = true, repeatStmt = true, fornumStmt = true, forinStmt = true}
-
 -- The ownership intrinsics released here: `drop` runs its owner's release,
 -- `release` takes its argument's obligation, `manage` gives it to the cell it
 -- makes, a borrow passes its value by, and `adopt` makes a fresh owner of it.
@@ -91,27 +91,6 @@ const INTRINSICS: {
 -- What an owner is reinitialized from: a fresh result or another owner,
 -- which hands it its obligation.
 const REFILLS: {[string]: boolean} = {call = true, methodCall = true, name = true}
-
--- Whether a `continue` in `node`, outside the loops and functions it holds,
--- goes round the loop `node` is the body of.
-local function continues(node: any): boolean
-    if type(node) ~= "table" or cst.isToken(node) then
-        return false
-    end
-    local kind = node.kind
-    if kind == "continueStmt" then
-        return true
-    elseif LOOPS[kind] or kind == "funcbody" then
-        return false
-    end
-    for _, child in ipairs(kind == "block" and node.stats or node) do
-        if continues(child) then
-            return true
-        end
-    end
-
-    return false
-end
 
 -- What of checked `node` this slice does not release, or nil. `conditional`
 -- when it is in an expression only some paths evaluate.
@@ -133,16 +112,20 @@ local function unsupported(node: any, conditional: boolean): string?
     elseif kind == "orExitExpr" then
         return "or-exit"
     elseif kind == "assignStmt" or kind == "compoundAssign" then
-        -- An owner is assigned what reinitializes it, or nil once moved.
+        -- An owner is assigned what reinitializes it, or nil once moved: its
+        -- own value, once, where values and targets pair up.
         local targets = node.targets or {node.target}
         local exprs = node.exprs or {}
-        for _, target in ipairs(targets) do
+        local assigned: {[any]: boolean} = {}
+        for index, target in ipairs(targets) do
             local definition = target.kind == "name" and target.token and target.token.definition
             if definition and definition.type and definition.type.tag == "affine" then
-                local written = exprs[1]
-                if kind == "compoundAssign" or #targets ~= 1 or #exprs ~= 1 then
+                local written = exprs[index]
+                if kind == "compoundAssign" or #targets ~= #exprs or assigned[definition] then
                     return "assignment over an owner among several"
-                elseif written.automaticOwnerReinit == nil and written.kind ~= "nilExpr" then
+                end
+                assigned[definition] = true
+                if written.automaticOwnerReinit == nil and written.kind ~= "nilExpr" then
                     return "assignment over an owner"
                 end
             end
@@ -164,15 +147,6 @@ local function unsupported(node: any, conditional: boolean): string?
                 elseif modes(node) == nil and node.ownershipIntrinsic == nil then
                     return "owning argument to a call with no closed signature"
                 end
-            end
-        end
-    end
-    -- The until test reads the body's owners, which a `continue` that skips
-    -- some of them leaves live on only some of the paths into it.
-    if kind == "repeatStmt" and node.body and continues(node.body) then
-        for _, stat in ipairs(node.body.stats or {}) do
-            if stat.automaticOwners ~= nil then
-                return "continue in a repeat whose body declares an owner"
             end
         end
     end
@@ -551,6 +525,21 @@ export function leave(ev: any, mark: integer, node: any, exit: string, jump: fun
         jump()
     end
     restore(ev, saved)
+end
+
+--- On the path of a `continue` in a `repeat` body, which kept the first
+--- `kept` entries the body declared and goes to the `until` test: the
+--- owners the body declared after it were never acquired on this path, so
+--- they arrive there dead, holding the profile's missing local, and the
+--- body's end releases them only where the other paths acquired them.
+export function skipped(ev: any, kept: integer, node: any): nil
+    local state = ev.cleanups
+    local b = ev.b
+    for index = kept + 1, #state.entries do
+        local entry = state.entries[index]
+        builder.write(b, entry.value, state.profile.missingLocal(ev.ctx, node, nil))
+        builder.write(b, entry.flag, {known = true, value = false})
+    end
 end
 
 --- Whether `local` statement `stat` binds an owner or takes a field out of
