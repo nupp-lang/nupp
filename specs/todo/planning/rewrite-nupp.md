@@ -104,8 +104,9 @@ on alongside stage 1. Gating that track would make the stage 1 gate block
 
 These waits come from the specs themselves, and the stages keep them:
 
-- `patterns-static-specialization`, `patterns-dynamic-specialization`,
-  `patterns-optimization` and `patterns-timing` in nupp-text-patterns name
+- `patterns-static-specialization`, `patterns-dynamic-templates`,
+  `patterns-dynamic-specialization`, `patterns-optimization` and
+  `patterns-timing` in nupp-text-patterns name
   partial-evaluation-compiler, since compiled patterns are the matcher
   specialized by its evaluator.
 - `escape-guarded-exit-ready` in nupp-allocation-elimination needs

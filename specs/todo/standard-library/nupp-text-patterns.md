@@ -102,7 +102,7 @@ compiler of its own.
    neither parse nor specialize at startup. A dynamic pattern is parsed at
    run time and specialized by the run-time compiled tier the same way the
    baseline JIT specializes bytecode: no compiler runs in the runtime, as
-   the partial-evaluation compiler's Decisions 10 and 11 require, and the
+   the partial-evaluation compiler's Decision 11 requires, and the
    tier stitches templates the evaluator derived from the matcher at build
    time. Where that tier is off or its budget runs out, the unspecialized
    matcher runs the pattern with the same results.
@@ -218,16 +218,24 @@ overhead. With the AST known, the evaluator folds every node dispatch,
 class test on a known set, literal comparison, capture-slot index and
 repetition bound, and what remains reads only the subject and the per-call
 state. The matcher itself keeps the regular class's work bound, so the
-specialized code keeps it too. The AST is a known, deeply immutable value,
-so a read of one of its fields computes during evaluation like any
-operation whose inputs are known. That is not the field tracking of
-virtual objects that the partial-evaluation compiler's Decision 3 defers.
+specialized code keeps it too.
+
+Folding needs the evaluator to read fields of a known, deeply immutable
+value. The partial-evaluation compiler's Decision 3 adds field tracking
+inside the evaluator only where a measured function shows the graph pass
+cannot reach the same result. The matcher is that case: the AST is not an
+allocation of the function being compiled, so no graph pass can fold
+reads of it. `patterns-static-specialization` adds folding of field reads
+of deeply immutable known values to the evaluator, and measures it on the
+matcher.
 
 - **Static.** The build recognizes a static pattern by the resolved
   standard function identity of the call and a constant pattern argument,
   parses it, and specializes the matcher on its AST. The residual graph
-  replaces the call's matcher entry. A static pattern that fails to parse
-  is a compile-time diagnostic.
+  replaces the call's matcher entry. The build also persists the AST as
+  constant data, so `Pattern.ast` and the unspecialized matcher read it
+  without parsing at startup. A static pattern that fails to parse is a
+  compile-time diagnostic.
 - **Dynamic.** A dynamic pattern is parsed once and cached by text,
   settings and Unicode version. The matcher is an interpreter of the AST,
   as the bytecode step function is an interpreter of bytecode, so its
@@ -242,11 +250,13 @@ virtual objects that the partial-evaluation compiler's Decision 3 defers.
   traced owner. The Pattern's immutability keeps the code valid for its
   life. Until a Pattern is stitched, and wherever the JIT is off, the
   unspecialized matcher runs it.
-- **Budgets.** Specialization runs under the evaluator's deterministic code
-  and work budgets. Unrolling a count or an alternative stops at the
-  budget, and the residual code keeps the loop. When a budget runs out, the
-  pattern runs on the unspecialized matcher; that is a slower path, never an
-  error or a different result.
+- **Budgets.** Static specialization runs under the evaluator's
+  deterministic code and work budgets. When one runs out, unrolling a count
+  or an alternative stops and the residual code keeps the loop, so the
+  pattern still runs specialized code. Stitching a dynamic pattern runs
+  under the pattern limits' specialized-code cap. When that runs out, the
+  pattern runs on the unspecialized matcher. Either way the result is
+  slower code, never an error or a different result.
 - **Equivalence.** The unspecialized matcher is the reference. Specialized
   and unspecialized runs agree on matches, captures, errors, positions and
   work charged, for static and dynamic patterns alike.
@@ -388,13 +398,19 @@ acceptance under each task.
 - [ ] `patterns-specialization` Specialize the matcher with the partial evaluator (**PARALLEL**)
   - [ ] `patterns-static-specialization` Specialize the matcher on static patterns at build time
     - Depends on spec: `partial-evaluation-compiler`
-    - A static pattern call compiles to the matcher's residual graph with the pattern known, and that graph reads no Pattern AST node.
+    - The evaluator folds field reads of deeply immutable known values, and a static pattern call compiles to the matcher's residual graph with the pattern known, which reads no Pattern AST node.
+    - `docs/learn/performance/patterns.md` records the matcher's residual graph size and instructions run with and without that folding.
     - A program whose patterns are all static parses and specializes no pattern at startup.
     - Specialized and unspecialized runs agree on matches, captures, errors, positions and work charged on the semantic fixtures, and two builds of the same input are byte-identical.
-  - [ ] `patterns-dynamic-specialization` Stitch dynamic patterns from build-time matcher templates
-    - Depends on spec: `partial-evaluation-compiler`
-    - The evaluator derives one template per AST node kind from the matcher at build time, and typed runtime code stitches a hot dynamic Pattern's templates and publishes the code through the bridge's code export, with no compiler in the runtime.
-    - With the JIT off, or with the pattern code-size cap exhausted, the unspecialized matcher runs the pattern, and stitched and unspecialized runs agree on matches, captures, errors, positions and work charged.
+  - [ ] `patterns-dynamic` Stitch dynamic patterns from build-time matcher templates
+    - [ ] `patterns-dynamic-templates` Derive and stitch per-node matcher templates
+      - Depends on spec: `partial-evaluation-compiler`
+      - The evaluator derives one template per AST node kind from the matcher at build time, and the bundle runtime carries them.
+      - Typed runtime code stitches a Pattern's templates in AST order, and the stitched code agrees with the unspecialized matcher on matches, captures, errors, positions and work charged on the semantic fixtures.
+    - [ ] `patterns-dynamic-specialization` Publish stitched code for hot dynamic patterns
+      - Depends on spec: `partial-evaluation-compiler`
+      - With the JIT on, a hot dynamic Pattern's stitched code is published through the bridge's code export with the Pattern as its traced owner, and later calls run it.
+      - With the JIT off, or with the pattern code-size cap exhausted, the unspecialized matcher runs the pattern with the same matches, captures, errors, positions and work charged.
 - [ ] `nupp-text-patterns-group-3` Optimize and test side by side (**PARALLEL**)
   - [ ] `patterns-optimization` Optimize the matcher's specialized code
     - Depends on spec: `partial-evaluation-compiler`
