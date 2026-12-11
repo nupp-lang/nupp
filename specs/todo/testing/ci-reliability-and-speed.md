@@ -89,7 +89,7 @@ and feedback times.
   - [x] `ci-five-times-measure` Measure each event's wall time before and after
     - `docs/evidence/ci-five-times/README.md` gives the mean and median `compiler.yml` wall time, run creation to last update, for `core-dev` pushes, `merge_group` runs and ready-PR runs, measured the same way on the runs before the changes and on at least 10 runs per event after them.
     - The same file gives the runner-minutes and wall time of a suite-only change's run against those of a full run.
-- [ ] `ci-independent-followups` Advance independent CI reliability work (**PARALLEL**)
+- [x] `ci-independent-followups` Advance independent CI reliability work (**PARALLEL**)
   - [x] `ci-platform-cost-and-deadlines` Measure platform costs and tune healthy deadlines
     - [x] `ci-independent-measurements` Measure platform baselines, cache, latency and resource costs (**PARALLEL**)
       - [x] `ci-native-baselines` Measure native CI baselines by platform
@@ -109,10 +109,10 @@ and feedback times.
         - Each job in `.github/workflows/*.yml` has a `timeout-minutes` set from its recorded healthy p99 plus a stated margin, and `docs/evidence/ci-job-deadlines/README.md` names the runs used and the margin for each job.
       - [x] `ci-regression-thresholds` Set regression thresholds from representative measurements
         - Retain timing and resource receipts with worker counts, workload, scope and cache state.
-  - [ ] `ci-flake-and-trunk-reliability` Observe trunk reliability and fix the flakes it finds
+  - [x] `ci-flake-and-trunk-reliability` Observe trunk reliability and fix the flakes it finds
     - [x] `ci-trunk-reliability` Measure reliability across consecutive trunk revisions
       - Record 30 consecutive revisions and classify genuine assertion failures, interruptions, and nondeterministic failures.
-    - [ ] `ci-flake-repairs` Repair the nondeterministic failures `ci-trunk-reliability` classified
+    - [x] `ci-flake-repairs` Repair the nondeterministic failures `ci-trunk-reliability` classified
       - Each nondeterministic failure that `ci-trunk-reliability` classified has a fix with a deterministic regression test for its cause, or a linked issue that says why it cannot be fixed yet.
   - [x] `ci-routing-and-coverage` Maintain change routing and required coverage
     - [x] `ci-routing-checks` Check documentation and classifier routing

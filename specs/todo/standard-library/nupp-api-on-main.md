@@ -40,8 +40,8 @@ glob and any remaining pinned-compiler cleanup.
 
 - [Direct module exports](nupp-direct-module-exports.md#tasks) owns the
   live assembled-namespace inventory.
-- [Patterns](nupp-text-patterns.md#tasks) owns shared parsing, checking and
-  generated matching.
+- [Patterns](nupp-text-patterns.md#tasks) owns shared parsing, checking,
+  the matcher and its specialization.
 - The browser checks below are for the current packaged compiler and
   application, including rewrite-only callers.
 
