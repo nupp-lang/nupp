@@ -6,10 +6,12 @@ module nupp.core.catalogpecleanups
 -- ends or fails, as the statement ends, and as the scope that declares it
 -- ends or a `break` or `continue` leaves it, except a file it returns, moves
 -- or gives a call that takes it, and a file it drops, which closes at the
--- drop. A file refilled closes as its new value. The initializer, lowered
--- as any other, checks the order the files closed in. Case
--- peCleanupsLowered builds the same program through functiongraph alone,
--- and both answer the same result.
+-- drop. A file refilled closes as its new value. A file a closure takes is
+-- the closure's, a file taken out of a box is no longer the box's, and a
+-- protected call's file is owned only where the call succeeded. The
+-- initializer, lowered as any other, checks the order the files closed in.
+-- Case peCleanupsLowered builds the same program through functiongraph
+-- alone, and both answer the same result.
 const files = require("nupp.core.catalogpecleanupsfiles")
 
 -- Written by `ended`.
@@ -342,6 +344,82 @@ local function lent(id: integer): integer
     return files.idOf(own.borrow(f))
 end
 
+-- A closure that takes the file it captures closes it as it runs; one that
+-- never runs closes it as the closure is released.
+local function captured(id: integer): integer
+    local f = files.open(id)
+    local run = function(): integer takes (f)
+        return files.consume(f)
+    end
+    local g = files.open(id + 1)
+    local skipped = function(): integer takes (g)
+        return files.consume(g)
+    end
+
+    return run() * 10 + files.closed()
+end
+
+-- A file made an owner again from what it was released into closes as the
+-- function returns.
+local function adopted(id: integer): integer
+    local raw = @unsafe own.release(files.open(id))
+    local f = @unsafe own.adopt<files.File>(raw)
+    return f.id * 10 + files.closed()
+end
+
+-- A box whose file may be taken out of it, which then closes without it.
+local record Box is own.Closeable
+    inner: files.File?
+    id: integer
+
+    function close(takes self): nil
+        local inner = self.inner
+        self.inner = nil
+        if inner ~= nil then
+            files.consume(inner)
+        end
+        local state = @unsafe own.release(self)
+        files.consume(files.open(state.id))
+    end
+end
+
+-- The box's file taken out into a local, which a call then takes, before
+-- the box closes.
+local function unboxed(id: integer): integer
+    local b = Box(inner = files.open(id), id = id + 1)
+    local f = b.inner
+    local n: integer = 0
+    if f ~= nil then
+        n = files.consume(f)
+    end
+
+    return n * 10 + b.id
+end
+
+-- The box's file taken out by a call and the box given another, which it
+-- closes.
+local function reboxed(id: integer): integer
+    local b = Box(inner = files.open(id), id = id + 1)
+    if b.inner == nil then
+        return 0
+    end
+    local n = files.consume(b.inner)
+    b.inner = files.open(id + 2)
+
+    return n * 100 + b.id * 10 + files.closed()
+end
+
+-- A file a protected call answers is owned only where the call succeeded,
+-- and closes as the function returns.
+local function attempted(id: integer): integer
+    local ok, f = pcall(files.open, id)
+    if ok then
+        return f.id * 10 + files.closed()
+    end
+
+    return 0
+end
+
 local score = 0
 if held(1) == 10 and files.closed() == 1 then
     score = score + 1
@@ -477,6 +555,26 @@ end
 files.reset()
 if lent(5) == 5 and files.closed() == 5 then
     score = score + 536870912
+end
+files.reset()
+if captured(1) == 11 and files.closed() == 12 then
+    score = score + 1073741824
+end
+files.reset()
+if adopted(2) == 20 and files.closed() == 2 then
+    score = score + 2147483648
+end
+files.reset()
+if unboxed(1) == 12 and files.closed() == 12 then
+    score = score + 4294967296
+end
+files.reset()
+if reboxed(1) == 121 and files.closed() == 132 then
+    score = score + 8589934592
+end
+files.reset()
+if attempted(4) == 40 and files.closed() == 4 then
+    score = score + 17179869184
 end
 seen = 5
 

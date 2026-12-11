@@ -8,6 +8,8 @@
 -- `functiongraph` builds that function. The core runs a fixture built both
 -- ways (tests/core/guests/run.lua, cases peCleanups and peCleanupsLowered)
 -- and holds both to one result, which records the order the owners closed in.
+-- Closures that take what they capture, adopted owners, fields taken out
+-- of a record and owners a protected call answers are the evaluator's too.
 -- The owner `assert` answers is the fixture's alone (`asserted`), since the
 -- program here has no library to bind `assert` to.
 local test = require("assert")
@@ -316,11 +318,84 @@ local function lent(id: integer): integer
     return idOf(own.borrow(f))
 end
 
+-- A closure that takes the file it captures, which closes as it runs.
+local function captured(id: integer): integer
+    local f = open(id)
+    local run = function(): integer takes (f)
+        return consume(f)
+    end
+    return run()
+end
+
+-- One that never runs, which closes the file as it is released.
+local function uncalled(id: integer): integer
+    local f = open(id)
+    local run = function(): integer takes (f)
+        return consume(f)
+    end
+    return id
+end
+
+-- A file made an owner again from what it was released into.
+local function adopted(id: integer): integer
+    local raw = @unsafe own.release(open(id))
+    local f = @unsafe own.adopt<File>(raw)
+    return f.id
+end
+
+-- A box whose file may be taken out of it, which then closes without it.
+local record Box is own.Closeable
+    inner: File?
+    id: integer
+
+    function close(takes self): nil
+        local inner = self.inner
+        self.inner = nil
+        if inner ~= nil then
+            consume(inner)
+        end
+        local state = @unsafe own.release(self)
+        closed = closed * 10 + state.id
+    end
+end
+
+-- The box's file taken out into a local, which a call then takes.
+local function unboxed(id: integer): integer
+    local b = Box(inner = open(id), id = id + 1)
+    local f = b.inner
+    local n: integer = 0
+    if f ~= nil then
+        n = consume(f)
+    end
+    return n + b.id
+end
+
+-- The box's file taken out by a call, and the box given another.
+local function reboxed(id: integer): integer
+    local b = Box(inner = open(id), id = id + 1)
+    if b.inner == nil then
+        return 0
+    end
+    local n = consume(b.inner)
+    b.inner = open(id + 2)
+    return n + b.id
+end
+
+-- A file a protected call answers, owned only where the call succeeded.
+local function attempted(id: integer): integer
+    local ok, f = pcall(open, id)
+    if ok then
+        return f.id
+    end
+    return 0
+end
+
 local r = reopen(5)
 local k = kept(6)
 export const result = held(1) + failing(1) + temporary(2) + both(3) + second(4) + known() + nested(1) + looping(1)
     + arm(1) + block(1) + counted(3) + whiling(3) + skipping(3) + leadblock(1) + r.id + k.id + moved(1) + given(1)
     + maybe(1) + wrapped(1) + dropped(1) + dropping(1) + droppedFresh(1) + refilled(1) + handed(1) + lent(1)
+    + captured(1) + uncalled(1) + adopted(1) + unboxed(1) + reboxed(1) + attempted(1)
 ended(4)
 ]]
 
@@ -430,9 +505,22 @@ function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
         "droppedFresh",
         "refilled",
         "handed",
-        "lent"
+        "lent",
+        "captured",
+        "uncalled",
+        "adopted",
+        "unboxed",
+        "reboxed",
+        "attempted"
     }) do
         test.eq(taken[key], true, key .. ": " .. shown(taken[key]))
+    end
+    -- So are the closures, those that take what they capture included.
+    for key, route in pairs(taken) do
+        -- The module's initializer has no route.
+        if key ~= "skipping" and route ~= false then
+            test.eq(route, true, tostring(key) .. ": " .. shown(route))
+        end
     end
 end
 
@@ -445,7 +533,15 @@ function M.releasesAreTheEvaluators()
             test.eq(taken, true, tostring(key) .. ": " .. shown(taken))
         end
     end
-    test.eq(closes, 2, "File's close and Holder's")
+    test.eq(closes, 3, "File's close, Holder's and Box's")
+end
+
+-- A function the evaluator refuses is built by `functiongraph` with the
+-- cleanup variant still, so its owners release as they did.
+function M.refusedFunctionsReleaseThroughFunctiongraph()
+    local routedSkipping = byName(routed).skipping
+    test.eq(count(routedSkipping, "Destroy"), count(byName(lowered).skipping, "Destroy"), "skipping")
+    assert(count(routedSkipping, "Destroy") > 0, "skipping releases f")
 end
 
 function M.otherCleanupConstructsAreRefusedByName()
@@ -523,7 +619,21 @@ local PATHS = {
     -- g's file, on return.
     handed = 1 + 1 + 1,
     -- f on idOf's failure edge and on return.
-    lent = 1 + 1
+    lent = 1 + 1,
+    -- f on the failure edge of the call that makes run, before run takes
+    -- it; run, which its own call takes, never.
+    captured = 1,
+    -- f on the failure edge of the call that makes run, and run on return.
+    uncalled = 1 + 1,
+    -- f on return.
+    adopted = 1,
+    -- b on consume's failure edge and on return; f, nil wherever the arm
+    -- did not take it, holds nothing to release.
+    unboxed = 1 + 1,
+    -- b on the early return, consume's and the open's failure edges and return.
+    reboxed = 1 + 1 + 1 + 1,
+    -- f, live where the call succeeded, on each return.
+    attempted = 1 + 1
 }
 
 -- Where an owner is moved on some paths only, whether it is live there is

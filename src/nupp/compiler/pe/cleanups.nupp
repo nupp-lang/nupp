@@ -15,9 +15,13 @@ return keeps the owners it returns, which pass to its caller, unless a
 release before it fails. An owner a local, a call or an intrinsic takes
 (`transfer`, `functiongraph`'s `beforeCall` and `takeArgument`) is theirs
 from there. A `drop` releases its owner there (`dropOwner`), and a value
-written into a moved owner takes it over, live again (`reinitialize`). The
-tagged profile's cleanup variant emits each release, status check and
-failure as it does for `functiongraph`.
+written into a moved owner takes it over, live again (`reinitialize`). A
+closure that takes a capture owns it, and a `local function` that does is
+an owner itself (`owns`); a table built to be taken gives its owners to
+the callee; a field taken out of a record that stays ours is cleared there
+(`take`); and a result of a protected call owns its value only where the
+call's other results say so. The tagged profile's cleanup variant emits
+each release, status check and failure as it does for `functiongraph`.
 
 Whether an entry is live, and the value it holds, are builder variables.
 Liveness is a known Boolean wherever every path into a place agrees on it,
@@ -78,8 +82,10 @@ const LOOPS: {[string]: boolean} = {whileStmt = true, repeatStmt = true, fornumS
 
 -- The ownership intrinsics released here: `drop` runs its owner's release,
 -- `release` takes its argument's obligation, `manage` gives it to the cell it
--- makes, and a borrow passes its value by.
-const INTRINSICS: {[string]: boolean} = {drop = true, release = true, borrow = true, borrowFrom = true, manage = true}
+-- makes, a borrow passes its value by, and `adopt` makes a fresh owner of it.
+const INTRINSICS: {
+    [string]: boolean
+} = {drop = true, release = true, borrow = true, borrowFrom = true, manage = true, adopt = true}
 
 -- What an owner is reinitialized from: a fresh result or another owner,
 -- which hands it its obligation.
@@ -110,22 +116,19 @@ end
 -- when it is in an expression only some paths evaluate.
 local function unsupported(node: any, conditional: boolean): string?
     local kind = node.kind
-    if node.automaticOwnerReinit ~= nil and node.automaticOwnerReinit.field ~= nil then
-        return "partly moved owner"
-    elseif node.automaticOwnerReinit ~= nil and not REFILLS[functioncleanup.source(node).kind] then
+    -- A field written back is the record's, nil included.
+    if node.automaticOwnerReinit ~= nil
+        and not REFILLS[functioncleanup.source(node).kind]
+        and not (node.automaticOwnerReinit.field ~= nil and functioncleanup.source(node).kind == "nilExpr")
+    then
         return "owner reinitialized from a " .. tostring(functioncleanup.source(node).kind)
     elseif node.ownerCleanupGuards ~= nil then
-        return "partly moved owner"
-    elseif node.affineAggregate then
-        return "affine aggregate"
-    elseif node.affineInitializer then
-        return "closure that owns"
+        -- `functiongraph` refuses it too.
+        return "drop of a partly moved owner"
+    elseif node.affineInitializer and kind ~= "localFuncStmt" then
+        return "closure that owns, bound by a " .. tostring(kind)
     elseif node.ownershipIntrinsic ~= nil and not INTRINSICS[node.ownershipIntrinsic] then
         return "ownership intrinsic " .. tostring(node.ownershipIntrinsic)
-    elseif node.automaticOwnerMove ~= nil and node.automaticOwnerMove.field ~= nil then
-        return "move of an owner's field"
-    elseif kind == "funcExpr" and node.body and #(node.body.takenCaptures or {}) > 0 then
-        return "capture that takes ownership"
     elseif kind == "orExitExpr" then
         return "or-exit"
     elseif kind == "assignStmt" or kind == "compoundAssign" then
@@ -142,11 +145,6 @@ local function unsupported(node: any, conditional: boolean): string?
                     return "assignment over an owner"
                 end
             end
-        end
-    end
-    for _, move in ipairs(node.automaticOwnerMoves or {}) do
-        if move.field ~= nil then
-            return "move of an owner's field"
         end
     end
     if kind == "call" and freshOwner(node) and conditional then
@@ -178,7 +176,7 @@ local function unsupported(node: any, conditional: boolean): string?
         end
     end
     -- A block lists the owners its statements declare.
-    if node.automaticOwners ~= nil and kind ~= "block" then
+    if node.automaticOwners ~= nil and kind ~= "block" and not (kind == "localFuncStmt" and node.affineInitializer) then
         if kind ~= "localStmt" then
             return "owner of a " .. tostring(kind)
         end
@@ -186,8 +184,6 @@ local function unsupported(node: any, conditional: boolean): string?
             local ok, owner = pcall(functioncleanup.localOwner, node, index)
             if not ok then
                 return tostring(owner)
-            elseif owner.conditional then
-                return "conditional owner"
             end
         end
     end
@@ -262,10 +258,11 @@ local function expressionOwner(node: any): any
 end
 
 -- Registers `owner`, whose value `value` checked type `t` owns, made at
--- `site`; `empty` when it holds nothing yet. Whether it is live is a
--- variable of the builder's, so a path that moves it says so on that path
--- alone, and paths that meet join what they say.
-local function register(ev: any, site: any, owner: any, t: any, value: integer, empty: boolean?): nil
+-- `site`; `empty` when it holds nothing yet, and `live` the graph value that
+-- says whether it holds one where only a run can tell. Whether it is live
+-- is a variable of the builder's, so a path that moves it says so on that
+-- path alone, and paths that meet join what they say.
+local function register(ev: any, site: any, owner: any, t: any, value: integer, empty: boolean?, live: integer?): nil
     local state = ev.cleanups
     if state.byOwner[owner] ~= nil then
         error(REFUSAL .. ": an owner registered twice", 0)
@@ -283,7 +280,7 @@ local function register(ev: any, site: any, owner: any, t: any, value: integer, 
     }
     if builder.reachable(b) then
         builder.write(b, entry.value, value)
-        builder.write(b, entry.flag, {known = true, value = not empty})
+        builder.write(b, entry.flag, live or {known = true, value = not empty})
     end
     state.entries[#state.entries + 1] = entry
     state.byOwner[owner] = entry
@@ -298,6 +295,25 @@ local function transfer(ev: any, owner: any): nil
     end
     if builder.reachable(ev.b) then
         builder.write(ev.b, entry.flag, {known = true, value = false})
+    end
+end
+
+-- Checked move `move` at `node`, of an owner or of a field of one: an
+-- owner's obligation is another's from here, on this path; a field moved
+-- out of a record that stays ours is cleared there, and the record closes
+-- without it, as `functiongraph`'s `transfer` clears it.
+local function take(ev: any, node: any, move: any): nil
+    local moved = functioncleanup.move(move)
+    if moved.field == nil then
+        transfer(ev, moved)
+        return
+    end
+    local entry = ev.cleanups.byOwner[moved.owner]
+    if entry == nil then
+        error(REFUSAL .. ": a field moved out of an owner the function does not hold", 0)
+    end
+    if builder.reachable(ev.b) then
+        ev.cleanups.profile.clearOwnedField(ev.ctx, node, builder.read(ev.b, entry.value), moved.field)
     end
 end
 
@@ -333,6 +349,19 @@ export function track(ev: any, node: any, value: integer): nil
         transfer(ev, given.statementOwner or given)
     end
     register(ev, node, node.statementOwner or node, functioncleanup.affine(node.inferredType), value)
+end
+
+--- `local function` statement `stat`, whose closure `value` takes what it
+--- captures, owns that closure from here.
+export function owns(ev: any, stat: any, value: integer): nil
+    if not stat.affineInitializer or not builder.reachable(ev.b) then
+        return
+    end
+    local owner = stat.automaticOwners and stat.automaticOwners[1]
+    if owner == nil then
+        error(REFUSAL .. ": a closure that owns lacks its owner", 0)
+    end
+    register(ev, stat, owner, owner.type, value)
 end
 
 -- Runs `entry`'s release where `live`, true or the graph value that says so,
@@ -455,13 +484,18 @@ export function reinitialize(ev: any, node: any, value: integer): nil
     if not builder.reachable(b) then
         return
     end
-    local entry = ev.cleanups.byOwner[ev.cleanups.reinits[node]]
-    if entry == nil then
-        error(REFUSAL .. ": a reinitialization of an owner the function does not hold", 0)
-    end
+    local refilled = ev.cleanups.reinits[node]
     local taken = expressionOwner(node)
     if taken ~= nil then
-        transfer(ev, taken)
+        take(ev, node, taken)
+    end
+    -- A field written back is the record's, which closes what it holds then.
+    if refilled == false then
+        return
+    end
+    local entry = ev.cleanups.byOwner[refilled]
+    if entry == nil then
+        error(REFUSAL .. ": a reinitialization of an owner the function does not hold", 0)
     end
     builder.write(b, entry.value, value)
     builder.write(b, entry.flag, {known = true, value = true})
@@ -518,13 +552,26 @@ export function leave(ev: any, mark: integer, node: any, exit: string, jump: fun
     restore(ev, saved)
 end
 
+--- Whether `local` statement `stat` binds an owner or takes a field out of
+--- one, which `bind` then sees to.
+export function binds(stat: any): boolean
+    if stat.automaticOwners ~= nil then
+        return true
+    end
+    for _, expr in ipairs(stat.exprs or {}) do
+        local moved = expressionOwner(expr)
+        if moved ~= nil and moved.field ~= nil then
+            return true
+        end
+    end
+
+    return false
+end
+
 --- `local` statement `stat` binds `values`, the graph values of its names:
 --- each name that owns its value registers that owner, taking over the
 --- obligation of the fresh result or the owner it is given.
 export function bind(ev: any, stat: any, values: {integer}): nil
-    if stat.automaticOwners == nil then
-        return
-    end
     local exprs = stat.exprs or {}
     -- A last call gives the names past it its later results, which they own
     -- from the start, as `functiongraph`'s `spreadCall` reads it.
@@ -535,10 +582,18 @@ export function bind(ev: any, stat: any, values: {integer}): nil
         and not construction.bare(last)
     for index in ipairs(stat.names) do
         local owner = functioncleanup.localOwner(stat, index)
-        if owner then
+        if not owner and index <= #exprs and not (spread and index == #exprs) then
+            -- `local w = p.w` takes an optional field out of a record that
+            -- stays ours: the field is cleared, so the record does not close
+            -- it as well.
+            local moved = expressionOwner(exprs[index])
+            if moved ~= nil and moved.field ~= nil then
+                take(ev, stat, moved)
+            end
+        elseif owner then
             local source = exprs[index] and functioncleanup.source(exprs[index])
             if source and source.automaticOwnerMove then
-                transfer(ev, functioncleanup.move(source.automaticOwnerMove))
+                take(ev, stat, source.automaticOwnerMove)
             elseif source and freshOwner(source) then
                 -- A call whose results the names take was made for them, not
                 -- as one value: its temporary starts here, taking over what
@@ -549,7 +604,17 @@ export function bind(ev: any, stat: any, values: {integer}): nil
                 end
                 transfer(ev, key)
             end
-            register(ev, stat, owner, owner.type, values[index], exprs[index] == nil and not spread)
+            -- A result of a pack (`pcall`'s) owns a value only on the
+            -- alternatives whose sibling results say so.
+            local live: integer? = nil
+            if owner.conditional and builder.reachable(ev.b) then
+                live = ev.cleanups.profile.cleanupActivation(ev.ctx, stat, owner.activation, function(
+                    slot: integer
+                ): integer
+                    return values[#exprs + slot - 1]
+                end)
+            end
+            register(ev, stat, owner, owner.type, values[index], exprs[index] == nil and not spread, live)
         end
     end
 end
@@ -569,7 +634,11 @@ export function ret(ev: any, node: any, falling: boolean): nil
     local retained: {[any]: boolean} = {}
     for _, value in ipairs(not falling and node.exprs or {}) do
         local owner = expressionOwner(value)
-        if owner ~= nil then
+        if owner ~= nil and owner.field ~= nil then
+            -- A field moved out of a record that stays ours: the field is
+            -- cleared, and the record closes without it.
+            take(ev, node, owner)
+        elseif owner ~= nil then
             local entry = state.byOwner[owner]
             if entry == nil then
                 error(REFUSAL .. ": a returned owner the function does not hold", 0)
@@ -605,6 +674,8 @@ local function moves(node: any, into: {[any]: boolean}, refilled: {[any]: boolea
     if reinit ~= nil and reinit.field == nil then
         into[reinit.owner], refilled[reinit.owner] = true, true
         reinits[functioncleanup.source(node)] = reinit.owner
+    elseif reinit ~= nil then
+        reinits[functioncleanup.source(node)] = false
     end
     for _, child in ipairs(node.kind == "block" and node.stats or node) do
         moves(child, into, refilled, reinits)
@@ -649,7 +720,7 @@ export function start(ev: any, profile: any, owner: any): nil
             return
         end
         for _, move in ipairs(node.automaticOwnerMoves or {}) do
-            transfer(ev, functioncleanup.move(move))
+            take(ev, node, move)
         end
         if node.kind == "methodCall" and node.takesReceiver then
             local receiver = functioncleanup.source(node.obj)
@@ -666,8 +737,38 @@ export function start(ev: any, profile: any, owner: any): nil
             local spreading = index == #exprs and graph.coreLibraryCall(node) and graph.spreadsLast(node)
             if source and freshOwner(source) and not spreading and taken and taken[index] == "takes" then
                 transfer(ev, source.statementOwner or source)
+            elseif source and source.kind == "tableExpr" and source.affineAggregate then
+                -- A table built to be taken holds its owners: the callee
+                -- takes the fresh ones with it, as it takes the moved ones.
+                for _, field in ipairs(source.fields or {}) do
+                    local value = functioncleanup.source(field.value)
+                    if value and freshOwner(value) and state.byOwner[value.statementOwner or value] ~= nil then
+                        transfer(ev, value.statementOwner or value)
+                    end
+                end
             end
         end
+    end
+    -- A closure that takes a capture: what the capture's cleanup is, and
+    -- the owner it takes, which is the closure's from here.
+    ctx.captureplan = function(node: any, t: any): any
+        return profile.cleanupPlan(ctx, node, t, t.cleanups)
+    end
+    ctx.takecapture = function(node: any, owner: any): nil
+        if builder.reachable(b) then
+            take(ev, node, owner)
+        end
+    end
+    -- `yes` where `condition` holds, `no` where it does not.
+    ctx.select = function(_: any, condition: integer, yes: integer, no: integer): integer
+        local chosen = builder.temp(b)
+        builder.write(b, chosen, no)
+        local sel = builder.select(b, condition)
+        builder.arm(b, sel, 1)
+        builder.write(b, chosen, yes)
+        builder.join(b, sel)
+
+        return builder.read(b, chosen)
     end
     -- An intrinsic that takes its argument (`own.attemptall(v, ...)`, a
     -- record field that takes its initializer): v's obligation passes to
@@ -675,7 +776,7 @@ export function start(ev: any, profile: any, owner: any): nil
     ctx.takeArgument = function(argument: any): nil
         local taken = builder.reachable(b) and expressionOwner(argument) or nil
         if taken ~= nil then
-            transfer(ev, taken)
+            take(ev, argument, taken)
         end
     end
     -- `drop(v)`, as `functiongraph`'s `dropOwner` lowers it: an owner the

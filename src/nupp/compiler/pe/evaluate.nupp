@@ -1425,7 +1425,11 @@ end
 local function guestBinding(ev: any, e: any): any
     local v = ev.m.vars[e.var]
     local value = ev.ctx.captures[v.definition]
-    if value == nil and v.owner == nil and e.node ~= nil then
+    if e.node ~= nil and e.node.captureValue then
+        -- What a closure that takes it was given: the profile reads its
+        -- taking slot, as `functiongraph` does.
+        return guestTyped(ev, guest.lower(ev, "constant", e.node, nil, nil), v.type)
+    elseif value == nil and v.owner == nil and e.node ~= nil then
         -- One the module binds without a capture, such as a foreign
         -- function: read as the profile reads it, as `functiongraph` does.
         return guestTyped(ev, guest.lower(ev, "constant", e.node, nil, nil), v.type)
@@ -1481,10 +1485,16 @@ local function guestFunction(ev: any, s: any): nil
         builder.write(ev.b, slot.value, initial)
         local value = guest.lower(ev, "closure", s.node, nil, nil)
         guest.lower(ev, "writeBinding", s.node, nil, key, initial, value)
+        if ev.cleanups ~= nil then
+            cleanups.owns(ev, s.node, value)
+        end
         return
     end
     local value = guest.lower(ev, "closure", s.node, nil, nil)
     builder.write(ev.b, slot.value, guest.lower(ev, "initializeBinding", s.node, nil, key, value))
+    if ev.cleanups ~= nil then
+        cleanups.owns(ev, s.node, value)
+    end
 end
 
 local function checkedNode(ev: any, e: any, kind: string): any
@@ -1790,7 +1800,10 @@ local function guestEval(ev: any, e: any): any
     elseif kind == "table" then
         return guestTyped(ev, guest.lower(ev, "tableConstructor", checkedNode(ev, e, "tableExpr"), nil, nil), e.type)
     elseif kind == "closure" then
-        return guestTyped(ev, guest.lower(ev, "closure", checkedNode(ev, e, "funcExpr"), nil, nil), e.type)
+        -- A closure that takes a capture owns it until what receives the
+        -- closure takes it.
+        local node = checkedNode(ev, e, "funcExpr")
+        return guestTyped(ev, owned(ev, node, guest.lower(ev, "closure", node, nil, nil)), e.type)
     elseif kind == "test" then
         -- `v is T`, as the profile tests the checked node, with the operand
         -- evaluated here.
@@ -2783,7 +2796,7 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             if not builder.reachable(b) then
                 break
             end
-            if ev.cleanups ~= nil and s.node ~= nil and s.node.automaticOwners ~= nil then
+            if ev.cleanups ~= nil and s.node ~= nil and s.node.kind == "localStmt" and cleanups.binds(s.node) then
                 -- A name that owns its value holds it from here.
                 local made: {integer} = {}
                 for j in ipairs(s.vars) do
