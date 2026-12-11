@@ -149,6 +149,28 @@ function M.functionsCallAsFunctiongraphsDo()
     end
 end
 
+-- A foreign struct's construction, which the catalog records no call site
+-- for, is the profile's to lower, as functiongraph lowers it.
+function M.foreignStructsAreConstructedAsTheProfileDoes()
+    local source = "module pestructs\n\ncdef struct Pair\n    a: uint64\n    b: uint64\nend\n\n"
+        .. "local function made(x: uint64): uint64\n    local p = Pair(x, 2ULL)\n    return p.a + p.b\nend\n\n"
+        .. "export const result = made(1ULL)\n"
+    local parsed = parser.parse(source, "=pestructs.nupp")
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
+    local diagnostics = checker.check(parsed, "=pestructs.nupp", env, {moduleName = "pestructs", strict = false})
+    local input = {name = "pestructs", path = "=pestructs.nupp", parsed = parsed, diagnostics = diagnostics}
+    for _, made in ipairs(corepiece.compile(recordfactory.describe({input}, "pestructs"), tagged.forVersion(corepiece.VERSION))) do
+        if made.module.name == "pestructs" then
+            for at, owner in ipairs(made.owners) do
+                if made.routes[at] ~= false then
+                    test.eq(made.routes[at], true, tostring(owner.key))
+                end
+            end
+        end
+    end
+end
+
 -- A decimal unsigned literal past the int64 range is its 64-bit word.
 function M.unsignedLiteralsWrapToTheirWord()
     local source = "local function top(): uint64\n    return 9223372036854775808ULL\nend\n"

@@ -1851,13 +1851,6 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     -- makes as `functiongraph` does.
     local callee = e.callee.kind == "var" and ev.m.vars[e.callee.var]
     if not loads and callee and callee.held then
-        -- shortcut: a call the catalog records no site for, such as a
-        -- foreign struct's construction, is refused; build it once the
-        -- evaluator lowers foreign structs.
-        local site = ev.p.callByNode[node]
-        if site == nil then
-            return refuse(ev, e, "call of " .. callee.name .. ", which has no checked site")
-        end
         -- So is the construction of a record the core form does not
         -- declare, whose constructor the profile composes with from the
         -- checked wrapper.
