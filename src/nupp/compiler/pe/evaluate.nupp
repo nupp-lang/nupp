@@ -1858,13 +1858,16 @@ local function guestCall(ev: any, e: any, statement: boolean): any
         if site == nil then
             return refuse(ev, e, "call of " .. callee.name .. ", which has no checked site")
         end
-        -- So is the constructor of a record the core form does not declare,
-        -- which the profile composes with only through `functiongraph`.
-        if site.definition ~= nil
-            and ev.p.functionsByDefinition[site.definition] ~= nil
-            and ev.ctx.callee(node) == nil
-        then
-            return refuse(ev, e, "call of " .. callee.name .. "'s constructor")
+        -- So is the construction of a record the core form does not
+        -- declare, whose constructor the profile composes with from the
+        -- checked wrapper.
+        local made = construction.of(node)
+        if made ~= nil then
+            if statement then
+                guest.lower(ev, "construction", made, nil, nil)
+                return pack()
+            end
+            return pack(guestTyped(ev, owned(ev, node, guest.lower(ev, "construction", made, nil, nil)), e.type))
         end
         loads = true
     end

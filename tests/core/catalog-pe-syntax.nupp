@@ -224,6 +224,42 @@ local function runs(text: string): (integer?, string?)
     return total, nil
 end
 
+-- Records with constructors of their own, one of them an owner whose
+-- closing is counted.
+local closings: integer = 0
+
+local record Box
+    n: integer
+
+    constructor(self, n: integer)
+        self.n = n * 2
+    end
+end
+
+local record Handle is own.Closeable
+    id: integer
+
+    constructor(self): affine(Handle, Handle.close)
+        self.id = 7
+    end
+
+    function close(takes self): nil
+        local state = @unsafe own.release(self)
+        closings = closings + state.id
+    end
+end
+
+local function boxed(n: integer): integer
+    local b = Box(n)
+    return b.n
+end
+
+local function handled(): integer
+    const h = Handle()
+    h.id = h.id + 1
+    return h.id
+end
+
 -- An arithmetic shift keeps the sign.
 local function halved(x: integer, by: integer): integer
     return x ~>> by
@@ -249,6 +285,8 @@ assert(odds(7) == 16)
 local counted, none = runs("ab cd")
 local empty, why = runs("a  b")
 assert(counted == 4 and none == nil and empty == nil and why == "empty run")
+assert(boxed(4) == 8)
+assert(handled() == 8 and closings == 8)
 assert(crcStep(1) == 1996959894)
 assert(crcStep(0x55) == 453092731)
 assert(squares(3) == 90)
