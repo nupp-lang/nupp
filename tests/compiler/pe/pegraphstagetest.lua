@@ -37,18 +37,27 @@ end
 
 -- The whole of `program` as one graph, or nil when its first instruction
 -- has no handler graph.
-local function composed(s, program, options)
+
+--- Every pass is held to leaving a closed graph, but where `timed`. The
+--- second result is the pass manager's report.
+local function composed(s, program, options, timed)
     if not s.graphs[program.code:byte(1)] then
         return nil
     end
-    return graphstage.compose(s.graphs, program.code, 0, #program.code // 16 - 1, options)
+    local with = {check = not timed}
+    for k, v in pairs(options or {}) do
+        with[k] = v
+    end
+    local g, report = graphstage.compose(s.graphs, program.code, 0, #program.code // 16 - 1, with)
+
+    return g, report
 end
 
 -- That graph through the owned backend, as stitched code of one
 -- instruction: the first. `phases` takes the backend's seconds by pass.
 local function compiled(s, program, options, phases)
     local started = os.clock()
-    local g = composed(s, program, options)
+    local g, report = composed(s, program, options, phases ~= nil)
     if not g then
         return stitcher.stitch(s.handles, program.code, 0, #program.code // 16 - 1, s.dispatch)
     end
@@ -59,7 +68,7 @@ local function compiled(s, program, options, phases)
     local template = codetemplate.build(g, op, "whole", phases)
     local handle = loader.loadCode(template, {opcode = op, callees = s.callees or harness.CALLEES})
     local stitched = stitcher.stitch({[op] = handle}, program.code, 0, 0, s.dispatch)
-    stitched.graph = g
+    stitched.graph, stitched.report = g, report
 
     return stitched
 end
@@ -92,6 +101,15 @@ function M.test_generated_programs_agree_with_the_interpreter()
     agree(s, programs, nil, "promoted")
     agree(s, programs, {promote = false}, "in memory")
     agree(s, programs, {speculate = true}, "speculating")
+    -- A cheaper pipeline, a spent budget and a pass left out change how
+    -- good the code is, never what it does.
+    local few = {}
+    for i = 1, 20 do
+        few[i] = programs[i]
+    end
+    agree(s, few, {speculate = true, pipeline = "quick"}, "quick")
+    agree(s, few, {speculate = true, budget = {work = 0}}, "no budget")
+    agree(s, few, {speculate = true, budget = {rounds = 1}, disabled = {thread = true}}, "one round, unthreaded")
 end
 
 local function workloads()
@@ -425,8 +443,8 @@ function M.test_measure()
                     })
                 )
             },
-            {"composed, window promoted", graphstage.measure(composed(s, programs[i]))},
-            {"composed, speculating", graphstage.measure(composed(s, programs[i], {speculate = true}))}
+            {"composed, window promoted", graphstage.measure((composed(s, programs[i])))},
+            {"composed, speculating", graphstage.measure((composed(s, programs[i], {speculate = true})))}
         }
         for _, row in ipairs(rows) do
             local m = row[2]
@@ -468,6 +486,32 @@ function M.test_measure()
             row[#row + 1] = ("%.2f"):format(seconds * 1e3)
         end
         row[#row + 1] = ("%.1f"):format(total * 1e6 / words[i])
+        out[#out + 1] = "| " .. table.concat(row, " | ") .. " |"
+    end
+    out[#out + 1] = "\n## Graph stage passes\n"
+    out[#out + 1] = "The full pipeline over each loop, speculating: each pass's runs, changes and milliseconds."
+    out[#out + 1] = "Quick is the instructions the `quick` pipeline leaves, full what the full one does.\n"
+    local names = {}
+    for name in pairs(graphstage.PASSES) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    out[#out + 1] = "| loop | quick | full | rounds | work | " .. table.concat(names, " | ") .. " |"
+    out[#out + 1] = "|" .. string.rep(" --- |", #names + 5)
+    for i, w in ipairs(ws) do
+        local g, report = composed(s, programs[i], {speculate = true}, true)
+        local quick = composed(s, programs[i], {speculate = true, pipeline = "quick"}, true)
+        local row = {
+            w.name,
+            tostring(graphstage.measure(quick).instructions),
+            tostring(graphstage.measure(g).instructions),
+            tostring(report.rounds),
+            tostring(report.work)
+        }
+        for _, name in ipairs(names) do
+            local e = report.passes[name]
+            row[#row + 1] = e and ("%d, %d, %.2f"):format(e.runs, e.changes, e.seconds * 1e3) or ""
+        end
         out[#out + 1] = "| " .. table.concat(row, " | ") .. " |"
     end
     -- Run time, five ways.

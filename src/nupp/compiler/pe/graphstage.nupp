@@ -26,6 +26,7 @@ leave the value window as it found it, which holds for the handlers'
 module nupp.compiler.pe.graphstage
 
 local graph = require("nupp.compiler.vm.graph")
+local graphpasses = require("nupp.compiler.pe.graphpasses")
 local graphsignatures = require("nupp.compiler.vm.graphsignatures")
 
 --- The bytes of one instruction.
@@ -493,7 +494,7 @@ end
 -- Joins each block of `g` to the block it jumps to when nothing else goes
 -- there, whose parameters are then the jump's arguments, and drops the
 -- blocks nothing reaches. Block 1 stays the entry.
-local function merge(g: any): nil
+local function merge(g: any): integer
     local incoming: {[integer]: integer} = {}
     local reached: {[integer]: boolean} = {[1] = true}
     local work: {integer} = {1}
@@ -559,12 +560,16 @@ local function merge(g: any): nil
             e.target = renumbered[e.target]
         end
     end
+    local dropped = #g.blocks - #kept
     g.blocks = kept
+
+    return dropped
 end
 
 -- Makes each pure operation of a block that repeats an earlier one of the
 -- same block, operands and all, read the earlier one's result.
-local function number(g: any): nil
+local function number(g: any): integer
+    local changes: integer = 0
     for _, b in ipairs(g.blocks) do
         local alias: any = {}
         local seen: {[string]: integer} = {}
@@ -587,6 +592,7 @@ local function number(g: any): nil
                 local key = table.concat(parts, " ")
                 if plain and seen[key] ~= nil then
                     alias[dst] = seen[key]
+                    changes = changes + 1
                 elseif plain then
                     seen[key] = dst
                 end
@@ -603,11 +609,14 @@ local function number(g: any): nil
             e.args = mappedList(e.args, map)
         end
     end
+
+    return changes
 end
 
 -- A branch on whether a boolean is false is a branch on the boolean, its
 -- edges exchanged.
-local function unnegate(g: any): nil
+local function unnegate(g: any): integer
+    local changes: integer = 0
     for _, b in ipairs(g.blocks) do
         local term = b.term
         local at: integer? = nil
@@ -624,19 +633,23 @@ local function unnegate(g: any): nil
             end
             if falsehood and g.exactTypes[args[1]] == "boolean" and (args[3] == "==" or args[3] == "~=") then
                 term.value = args[1]
+                changes = changes + 1
                 if args[3] == "==" then
                     term.edges[1], term.edges[2] = term.edges[2], term.edges[1]
                 end
             end
         end
     end
+
+    return changes
 end
 
 -- Sends each edge into a block that only computes and branches, where
 -- what the edge passes decides the branch, to where the branch would go.
 -- A branch's own condition is known along each of its edges.
-local function thread(g: any): nil
-    local defs = definitions(g)
+local function thread(g: any, analyses: any): integer
+    local defs = analyses.get("definitions")
+    local changes: integer = 0
 
     local function knownIn(bi: integer, v: integer): integer?
         local d = defs[v]
@@ -715,25 +728,21 @@ local function thread(g: any): nil
                     end
                 end
                 e.target, e.args = to.target, args
+                changes = changes + 1
                 -- The condition says nothing of the new target's.
                 implied = nil
             end
         end
     end
+
+    return changes
 end
 
---- Removes from `g` every block parameter all of whose incoming values are
---- one value, every pure instruction nothing reads, and every parameter
---- nothing reads. The entry block is block 1 and has no parameters.
-export function clean(g: any): nil
-    for _ = 1, 3 do
-        merge(g)
-        number(g)
-        unnegate(g)
-        thread(g)
-    end
-    merge(g)
-    -- Parameters that only ever hold one value are that value.
+-- Removes from `g` every block parameter all of whose incoming values are
+-- one value: it is that value. The entry block is block 1 and has no
+-- parameters.
+local function parameters(g: any): integer
+    local changes: integer = 0
     local alias: any = {}
 
     local function resolve(v: integer): integer
@@ -757,6 +766,8 @@ export function clean(g: any): nil
         end
         for bi, b in ipairs(g.blocks) do
             local p = 1
+            -- The first parameter kept for each list of incoming values.
+            local twins: {[string]: integer} = {}
             while p <= #b.params do
                 local param = b.params[p]
                 local only: integer? = nil
@@ -773,17 +784,12 @@ export function clean(g: any): nil
                 end
                 -- A parameter every edge gives the value it gives an earlier
                 -- parameter is that parameter.
-                local twin: integer? = nil
-                for q = 1, p - 1 do
-                    local same = incoming[bi] ~= nil
-                    for _, e in ipairs(incoming[bi] or {}) do
-                        same = same and resolve(e.args[p]) == resolve(e.args[q])
-                    end
-                    if same then
-                        twin = b.params[q]
-                        break
-                    end
+                local parts: {string} = {}
+                for i, e in ipairs(incoming[bi] or {}) do
+                    parts[i] = tostring(resolve(e.args[p]))
                 end
+                local key = table.concat(parts, ",")
+                local twin: integer? = incoming[bi] ~= nil and twins[key] or nil
                 if twin ~= nil and not (trivial and only ~= nil and (only as integer) <= PARAMS) then
                     trivial, only = true, twin
                 end
@@ -797,7 +803,9 @@ export function clean(g: any): nil
                         table.remove(e.args, p)
                     end
                     changed = true
+                    changes = changes + 1
                 else
+                    twins[key] = twins[key] or param
                     p = p + 1
                 end
             end
@@ -818,9 +826,16 @@ export function clean(g: any): nil
             e.args = mappedList(e.args, resolve)
         end
     end
-    -- What is read: by an instruction with an effect, by a terminator, or
-    -- by something that is.
-    local defs = definitions(g)
+
+    return changes
+end
+
+-- Removes from `g` every pure instruction nothing reads and every block
+-- parameter nothing reads. What is read: by an instruction with an effect,
+-- by a terminator, or by something that is.
+local function prune(g: any, analyses: any): integer
+    local changes: integer = 0
+    local defs = analyses.get("definitions")
     local live: any = {}
     local work: {integer} = {}
 
@@ -879,6 +894,7 @@ export function clean(g: any): nil
                 params[#params + 1] = v
             end
         end
+        changes = changes + #b.params - #params
         b.params = params
         for _, e in ipairs(incoming[bi] or {}) do
             local args: {integer} = {}
@@ -896,8 +912,11 @@ export function clean(g: any): nil
                 ops[n], dsts[n], argss[n], poss[n], certs[n] = op, b.dst[at], b.args[at], 0, 0
             end
         end
+        changes = changes + #b.op - #ops
         b.op, b.dst, b.args, b.pos, b.cert = ops, dsts, argss, poss, certs
     end
+
+    return changes
 end
 
 --- Promotes the value window's slots of handler graph `g` to SSA values:
@@ -1107,6 +1126,118 @@ export function promote(g: any): boolean
     end
 
     return true
+end
+
+-- What is wrong with `g` as a closed-block graph, if anything: an edge to
+-- no block or with the wrong number of arguments, or a value read that is
+-- neither made earlier in its block nor a parameter of the block or of the
+-- function.
+local function malformed(g: any): string?
+    for bi, b in ipairs(g.blocks) do
+        local has: any = {}
+        for _, p in ipairs(b.params) do
+            has[p] = true
+        end
+
+        local function reads(v: any, what: string): string?
+            if type(v) == "number" and v > PARAMS and not has[v] then
+                return "block " .. tostring(bi) .. " " .. what .. " reads " .. tostring(v) .. " from outside"
+            end
+
+            return nil
+        end
+
+        for at, op in ipairs(b.op) do
+            local sig = parsed[op]
+            for i, a in ipairs(b.args[at]) do
+                local problem = valueOperand(sig, i) and reads(a, op) or nil
+                if problem ~= nil then
+                    return problem
+                end
+            end
+            has[b.dst[at]] = true
+        end
+        for _, v in ipairs(termValues(b.term)) do
+            local problem = reads(v, "terminator")
+            if problem ~= nil then
+                return problem
+            end
+        end
+        for _, e in ipairs(b.term.edges or {}) do
+            local to = g.blocks[e.target]
+            if to == nil or #to.params ~= #e.args then
+                return "block " .. tostring(bi) .. " edge does not fit block " .. tostring(e.target)
+            end
+            for _, v in ipairs(e.args) do
+                local problem = reads(v, "edge")
+                if problem ~= nil then
+                    return problem
+                end
+            end
+        end
+    end
+
+    return nil
+end
+
+--- The graph stage's passes by name (nupp.compiler.pe.graphpasses).
+export const PASSES: any = {
+    promote = {
+        name = "promote",
+        run = function(g: any): integer
+            return promote(g) and 1 or 0
+        end
+    },
+    merge = {name = "merge", run = merge},
+    number = {name = "number", run = number},
+    unnegate = {name = "unnegate", run = unnegate},
+    thread = {name = "thread", run = thread},
+    parameters = {name = "parameters", run = parameters},
+    prune = {name = "prune", run = prune}
+}
+
+-- What a pass may ask of the manager's cache.
+const ANALYSES: any = {definitions = definitions}
+
+-- Leaves a graph without what nothing reads. Every pipeline ends so: the
+-- backend takes no parameter that is one value.
+const TIDY: any = {name = "tidy", passes = {"merge", "parameters", "prune"}, required = true}
+
+--- The pipelines a caller chooses between. `quick` is for code that must be
+--- ready soon: the window promoted and nothing else looked for. `full`
+--- repeats the passes that feed each other.
+export const PIPELINES: any = {
+    quick = {{name = "promote", passes = {"promote"}, required = true}, TIDY},
+    full = {
+        {name = "promote", passes = {"promote"}, required = true},
+        {name = "simplify", passes = {"merge", "number", "unnegate", "thread"}, rounds = 3},
+        TIDY
+    }
+}
+
+--- Runs pipeline `options.pipeline` (a name of `PIPELINES` or a pipeline,
+--- `full` when absent) over `g`, and answers the manager's report.
+--- `options.disabled`, `options.budget` and `options.check` are the
+--- manager's; `options.check = true` asks that every pass leave a closed
+--- graph.
+export function optimize(g: any, options: any?): any
+    local opts: any = options or {}
+    local pipeline = opts.pipeline or "full"
+    if type(pipeline) == "string" then
+        pipeline = assert(PIPELINES[pipeline], "graph stage: no pipeline " .. pipeline)
+    end
+
+    return graphpasses.run(g, PASSES, pipeline, {
+        disabled = opts.disabled,
+        budget = opts.budget,
+        check = opts.check and malformed or nil,
+        makers = ANALYSES
+    })
+end
+
+--- Removes from `g` what the full pipeline finds, but for promotion.
+export function clean(g: any): nil
+    optimize(g, {disabled = {promote = true}})
 end
 
 -- `g` with its values numbered again, so that every value is defined.
@@ -1405,8 +1536,16 @@ end
 --- without one, or outside the run, is an exit: a dispatch to its pc.
 --- `options.promote = false` leaves the value window in memory,
 --- `options.inline` is `inline`'s resolver for the handlers' calls, and
---- `options.speculate` leaves by the edges `coldEdges` finds.
-export function compose(graphs: {[integer]: any}, code: string, first: integer, last: integer, options: any?): any
+--- `options.speculate` leaves by the edges `coldEdges` finds. The graph is
+--- then optimized (`optimize`, which takes `options.pipeline`, `disabled`,
+--- `budget` and `check`), and the second result is its report.
+export function compose(
+    graphs: {[integer]: any},
+    code: string,
+    first: integer,
+    last: integer,
+    options: any?
+): (any, any)
     assert(
         first >= 0 and last >= first and (last + 1) * INSTRUCTION_BYTES <= #code,
         "graphstage: instructions outside the code"
@@ -1600,10 +1739,17 @@ export function compose(graphs: {[integer]: any}, code: string, first: integer, 
             end
         end
     end
-    if options == nil or options.promote ~= false then
-        promote(g)
+    local opts: any = options or {}
+    local disabled = shallow(opts.disabled or {})
+    if opts.promote == false then
+        disabled.promote = true
     end
-    clean(g)
+    local report = optimize(g, {
+        pipeline = opts.pipeline,
+        disabled = disabled,
+        budget = opts.budget,
+        check = opts.check
+    })
 
-    return compact(g)
+    return compact(g), report
 end

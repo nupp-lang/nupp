@@ -183,6 +183,16 @@ better backend gets from the same graph.
 | sums | 5 | 6.06 | 11.27 | 8.07 | 7.06 | 3.83 | 0.86 |
 | cells | 4 | 2.65 | 3.79 | 2.70 | 2.82 | 1.07 | 0.94 |
 
+The graph stage's optimizations run under a pass manager
+(`nupp.compiler.pe.graphpasses`): a pass is a named function that answers
+how many changes it made, a pipeline is stages of pass names run to a fixed
+point, a budget bounds rounds and work, and the report gives each pass's
+runs, changes and time. `quick` promotes the window and tidies; `full` adds
+numbering and threading. Tests hold every pass to leaving a closed graph,
+and run a cheaper pipeline, a spent budget and a disabled pass against the
+interpreter. On `sums` the full pipeline is 42 thousand instruction visits
+and about 110 ms, half of it one pass (`parameters`).
+
 What it shows:
 
 - The graph is right and the owned backend is the limit. Under clang the
