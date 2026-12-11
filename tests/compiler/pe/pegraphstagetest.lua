@@ -41,10 +41,10 @@ end
 --- Every pass is held to leaving a closed graph, but where `timed`. The
 --- second result is the pass manager's report.
 local function composed(s, program, options, timed)
-    if not s.graphs[program.code:byte(1)] then
+    if not s.graphs[program.code:byte((program.entry or 0) * 16 + 1)] then
         return nil
     end
-    local with = {check = not timed}
+    local with = {check = not timed, entry = program.entry}
     for k, v in pairs(options or {}) do
         with[k] = v
     end
@@ -64,10 +64,11 @@ local function compiled(s, program, options, phases)
     if phases then
         phases.compose = (phases.compose or 0) + os.clock() - started
     end
-    local op = program.code:byte(1)
+    local at = program.entry or 0
+    local op = program.code:byte(at * 16 + 1)
     local template = codetemplate.build(g, op, "whole", phases)
     local handle = loader.loadCode(template, {opcode = op, callees = s.callees or harness.CALLEES})
-    local stitched = stitcher.stitch({[op] = handle}, program.code, 0, 0, s.dispatch)
+    local stitched = stitcher.stitch({[op] = handle}, program.code, at, at, s.dispatch)
     stitched.graph, stitched.report = g, report
 
     return stitched
@@ -107,6 +108,23 @@ function M.test_generated_programs_agree_with_the_interpreter()
     for i = 1, 20 do
         few[i] = programs[i]
     end
+    -- A function is entered at more than its first instruction: each
+    -- generated program again, entered a third and two thirds of the way in.
+    local entered = {}
+    for _, p in ipairs(programs) do
+        local count = #p.code // 16
+        for _, at in ipairs({count // 3, 2 * count // 3}) do
+            if at > 0 and at < count - 1 then
+                local copy = {}
+                for k, v in pairs(p) do
+                    copy[k] = v
+                end
+                copy.entry = at
+                entered[#entered + 1] = copy
+            end
+        end
+    end
+    agree(s, entered, {speculate = true}, "entered in the middle")
     agree(s, few, {speculate = true, pipeline = "quick"}, "quick")
     agree(s, few, {speculate = true, budget = {work = 0}}, "no budget")
     agree(s, few, {speculate = true, budget = {rounds = 1}, disabled = {thread = true}}, "one round, unthreaded")

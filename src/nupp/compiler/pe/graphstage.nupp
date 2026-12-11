@@ -1924,7 +1924,9 @@ export function measure(g: any): any
 end
 
 --- Instructions `first` to `last`, numbered from 0, of bytecode `code` as
---- one handler-ABI native graph entered at instruction `first` with the
+--- one handler-ABI native graph entered at instruction `options.entry`
+--- (`first` when absent: a function has one such graph for each
+--- instruction it is entered at, holding what that entry reaches) with the
 --- handler ABI's arguments a dispatch to it passes. `graphs` holds the
 --- derived handler graph of each opcode that has one; an instruction
 --- without one, or outside the run, is an exit: a dispatch to its pc.
@@ -1944,14 +1946,17 @@ export function compose(
         first >= 0 and last >= first and (last + 1) * INSTRUCTION_BYTES <= #code,
         "graphstage: instructions outside the code"
     )
+    -- The instruction the code is entered at.
+    local origin: integer = options ~= nil and options.entry or first
+    assert(origin >= first and origin <= last, "graphstage: entry outside the instructions")
     local model = assert(
-        graphs[string.byte(code, first * INSTRUCTION_BYTES + 1)],
-        "graphstage: the first instruction has no handler graph"
+        graphs[string.byte(code, origin * INSTRUCTION_BYTES + 1)],
+        "graphstage: the entry instruction has no handler graph"
     )
     local g = graph.newNative(model.native.params, model.native.result, model.native.abi)
     -- The code is the step function's, as each handler is.
     g.source = model.source
-    local base = first * INSTRUCTION_BYTES
+    local base = origin * INSTRUCTION_BYTES
     local entry = graph.block(g)
     local entries: {[integer]: integer} = {}
     local pending: {integer} = {}
@@ -1985,11 +1990,11 @@ export function compose(
         return prepared[opcode]
     end
 
-    entry.term = {kind = "jump", edges = {{target = entryOf(first), args = {}}}, pos = 0}
+    entry.term = {kind = "jump", edges = {{target = entryOf(origin), args = {}}}, pos = 0}
     while #pending > 0 do
         local i = table.remove(pending) as integer
         local h = handler(string.byte(code, i * INSTRUCTION_BYTES + 1) as integer)
-        local pc = (i - first) * INSTRUCTION_BYTES
+        local pc = (i - origin) * INSTRUCTION_BYTES
         local lat, runs, taken = evaluate(h, code, base, pc)
         local cold: any = {}
         if options ~= nil and options.speculate then
@@ -2115,7 +2120,7 @@ export function compose(
                     for p = 2, PARAMS do
                         same = same and hb.term.args[at + p - 1] == p
                     end
-                    local to = same and first + (target as integer) // INSTRUCTION_BYTES or -1
+                    local to = same and origin + (target as integer) // INSTRUCTION_BYTES or -1
                     if same and compiled(to) then
                         term = {kind = "jump", edges = {{target = entryOf(to), args = {}}}, pos = 0}
                     else

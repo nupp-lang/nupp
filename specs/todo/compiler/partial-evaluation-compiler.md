@@ -197,6 +197,12 @@ word what the asking task would have compiled, and sending a request holds
 that task under a tenth of a millisecond, in place of 24 to 480 ms. Nothing
 yet publishes the code into the running program.
 
+A function is entered at more than its first instruction, and has one
+graph for each entry, holding what that entry reaches (`compose`'s
+`entry`): every generated program entered a third and two thirds of the way
+in agrees with the interpreter entered there. Entry at a pc with no graph
+is the interpreter's.
+
 The graph stage's optimizations run under a pass manager
 (`nupp.compiler.pe.graphpasses`): a pass is a named function that answers
 how many changes it made, a pipeline is stages of pass names run to a fixed
