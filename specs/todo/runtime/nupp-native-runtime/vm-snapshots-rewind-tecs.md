@@ -503,9 +503,8 @@ This plan's steps follow the [native runtime tasks](nupp-native-runtime.md#tasks
 
 #### Acceptance tests
 
-Port the frozen VM's tests (`persistence.rs`, `snapshot.rs`, `supervision.rs`,
-`hot_patch.rs`, the Tecs snapshot smoke tests and `tecs-snapshot-project/`) to
-the core as the ledger requires, then add:
+Port the frozen VM's persistence, snapshot, supervision, hot-patch and Tecs
+snapshot tests to the core as the ledger requires, then add:
 
 - Globals, context and event counters, random streams, closures, aliases,
   cycles, suspended locals, clocks, workers and queued messages return to the

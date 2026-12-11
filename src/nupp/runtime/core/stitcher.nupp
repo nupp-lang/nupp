@@ -11,10 +11,11 @@ context (context.TEMPLATES), or 0 where no table is carried, as on x86-64.
 
 `stitch` takes its request as a `Request` record and answers how many words
 of code it wrote, or 0 when `last` is past the bytecode, its buffers are too
-small or the code cannot be placed where asked: an exit more than a megabyte
-from its instruction. A call out of `bl` range goes through a veneer after
-the code, one per callee. The request's `frameBytes` then says how much
-arena frame the code spills in, as the compiler-side `stitch` answers it.
+small or the code cannot be placed where asked: an exit more than four
+gigabytes from its instruction, which it reaches by `adrp` and `add`. A call
+out of `bl` range goes through a veneer after the code, one per callee. The
+request's `frameBytes` then says how much arena frame the code spills in,
+as the compiler-side `stitch` answers it.
 Afterwards the work buffer's first words, one per instruction stitched, hold
 one more than the word of the code that instruction is entered at, or 0 for
 an instruction no template covers.
@@ -72,19 +73,23 @@ const SIGN: uint64 = 0x80000000ULL
 const WIDE: uint64 = 0x100000000ULL
 const HALF_MASK: uint64 = 0xffffULL
 const NEGATIVE: uint64 = 0x8000000000000000ULL
--- Code that leaves: an exit's `adr` and dispatch, a dispatch alone, a veneer.
-const EXIT_WORDS: uint64 = 5ULL
+-- Code that leaves: an exit's pc and dispatch, a dispatch alone, a veneer.
+export const EXIT_WORDS: uint64 = 6ULL
 const DISPATCH_WORDS: uint64 = 4ULL
-const VENEER_WORDS: uint64 = 5ULL
--- `movz` and `movk` (codetemplate.sequence), `b`, `bl` and `adr x0`.
+export const VENEER_WORDS: uint64 = 5ULL
+-- `movz` and `movk` (codetemplate.sequence), `b`, `bl`, and `adrp x0` and
+-- `add x0, x0` with the page bits and the page offset they take.
 const MOVZ: uint64 = 0xd2800000ULL
 const MOVK: uint64 = 0xf2800000ULL
 const B: uint64 = 0x14000000ULL
 const BL: uint64 = 0x94000000ULL
-const ADR_X0: uint64 = 0x10000000ULL
-const BRANCH_MASK: uint64 = 0x3ffffffULL
+const ADRP_X0: uint64 = 0x90000000ULL
+const ADD_X0: uint64 = 0x91000000ULL
 const ADR_LOW: uint64 = 3ULL
 const ADR_HIGH: uint64 = 0x7ffffULL
+const PAGE_SHIFT: uint64 = 12ULL
+const PAGE_MASK: uint64 = 0xfffULL
+const BRANCH_MASK: uint64 = 0x3ffffffULL
 const TARGET: uint64 = 16ULL
 -- `ldr x16, [x4, #offset]`, `ldrb w17, [x0]`, `ldr x16, [x16, x17, lsl #3]`
 -- and `br x16`: the dispatch through the context's table at the pc in x0.
@@ -92,9 +97,9 @@ const LOAD_TABLE: uint64 = 0xf9400090ULL
 const LOAD_OPCODE: uint64 = 0x39400011ULL
 const LOAD_HANDLER: uint64 = 0xf8717a10ULL
 const BR_X16: uint64 = 0xd61f0200ULL
--- How far a `bl` and an `adr` reach either way, in bytes.
+-- How far a `bl` reaches either way, in bytes, and an `adrp` in pages.
 const BL_RANGE: uint64 = 0x8000000ULL
-const ADR_RANGE: uint64 = 0x100000ULL
+const ADRP_RANGE: uint64 = 0x100000ULL
 
 -- Word `at` of the table at `t`.
 local function word(t: uint64, at: uint64): uint64
@@ -405,6 +410,45 @@ local function dynamicIn(t: uint64, rec: uint64): boolean
     return false
 end
 
+-- The most exits instructions `first` to `last` of `code` can leave
+-- through, which table `t` has the templates of: one per continuation
+-- with a target, and the entry's.
+local function exitBound(t: uint64, code: uint64, first: uint64, last: uint64): uint64
+    local exits: uint64 = 1ULL
+    local i = first
+    while i <= last do
+        local rec = record(t, code, i)
+        if rec ~= 0ULL then
+            exits = exits + word(t, rec + 4ULL)
+        end
+        i = i + 1ULL
+    end
+
+    return exits
+end
+
+--- The most words of code `stitch` writes for instructions `first` to
+--- `last` of `code` with table `t`, veneers included.
+export function codeBound(t: uint64, code: uint64, first: uint64, last: uint64): uint64
+    local words = exitBound(t, code, first, last) * EXIT_WORDS + DISPATCH_WORDS + word(t, 1ULL) * VENEER_WORDS
+    local i = first
+    while i <= last do
+        local rec = record(t, code, i)
+        if rec ~= 0ULL then
+            words = words + word(t, rec)
+        end
+        i = i + 1ULL
+    end
+
+    return words
+end
+
+--- The most work buffer words `stitch` uses for the same instructions.
+export function workBound(t: uint64, code: uint64, first: uint64, last: uint64): uint64
+    local n = last - first + 1ULL
+    return n + n + word(t, 1ULL) + exitBound(t, code, first, last)
+end
+
 --- Stitches and places the instructions `r` names: answers the words of
 --- code written, or 0.
 export function stitch(r: voidptr): uint64
@@ -470,12 +514,14 @@ export function stitch(r: voidptr): uint64
     local e: uint64 = 0ULL
     while e < exits do
         local at = size + e * EXIT_WORDS
-        local offset = bytecodeAt + (slot(work, list + e) << INSTRUCTION_SHIFT) - (codeAt + at * 4ULL)
-        if not within(offset, ADR_RANGE) then
+        local pc = bytecodeAt + (slot(work, list + e) << INSTRUCTION_SHIFT)
+        local pages = (pc >> PAGE_SHIFT) - ((codeAt + at * 4ULL) >> PAGE_SHIFT)
+        if not within(pages, ADRP_RANGE) then
             return 0ULL
         end
-        put(out, at, ADR_X0 | ((offset & ADR_LOW) << 29ULL) | (((offset >> 2ULL) & ADR_HIGH) << 5ULL))
-        dispatch(out, at + 1ULL, dispatchOffset)
+        put(out, at, ADRP_X0 | ((pages & ADR_LOW) << 29ULL) | (((pages >> 2ULL) & ADR_HIGH) << 5ULL))
+        put(out, at + 1ULL, ADD_X0 | ((pc & PAGE_MASK) << 10ULL))
+        dispatch(out, at + 2ULL, dispatchOffset)
         e = e + 1ULL
     end
     if dynamic then

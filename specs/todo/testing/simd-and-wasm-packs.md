@@ -15,12 +15,12 @@ On the core, explicit SIMD runs only through the scalar lane runtime
 (`src/nupp/compiler/vm/scalarlanes.nupp`), and nothing emits Wasm. So the
 packs wait on two routes that don't exist yet:
 
-- **A native SIMD route.** The owned backend's
-  [E6 SIMD stage](../compiler/single-ir-cfg/nupp-owned-backend.md#e6-simd)
-  selects NEON and SSE/AVX for the vector family. The SIMD packs need it
-  for their native route.
-- **A Wasm emitter.** The Wasm packs need a compiler route that emits
-  Wasm modules with and without SIMD.
+- **The SIMD packs wait on the owned backend's
+  [E6 SIMD stage](../compiler/single-ir-cfg/nupp-owned-backend.md#e6-simd),**
+  which selects NEON and SSE/AVX for the vector family. It is their native
+  route.
+- **The Wasm packs wait on a graph-to-Wasm backend, not yet specified.** Wasm
+  is unplanned for now.
 
 Neither route has a task in any spec yet, so this spec is in stage 3 of the
 [landing order](../planning/rewrite-nupp.md#landing-order), and its first

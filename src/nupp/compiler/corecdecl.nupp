@@ -3,7 +3,7 @@
 --[[
 The core's C declaration service: `nupp.compiler.nativecdecl` written in
 Nupp over libclang, which the core answers that module with. It asks the
-same library the VM's service (native/crates/vm/src/cdecl.rs) asks, through
+same library the VM's service asks, through
 the core's foreign calls, the same questions in the same order, and answers
 the same requests with the same JSON: `declare`, `type`, `struct`,
 `functions`, `float32`, `inspect` and `abi`, with the same declaration ids,

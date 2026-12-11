@@ -1,7 +1,7 @@
 -- The opcode table: the one definition of the VM's opcodes, which the lowering
 -- checks every emission against and the image carries in its header. The
 -- runtime reads an image that carries none against a built-in copy, kept in
--- `native/crates/vm/src/opcodes.table`; this suite holds that copy equal to
+-- `native/opcodes.table`; this suite holds that copy equal to
 -- what the compiler emits. NUPP_WRITE_OPCODE_TABLE=1 rewrites it.
 local test = require("assert")
 local opcodes = require("nupp.compiler.vm.opcodes")
@@ -9,7 +9,7 @@ local lowerstate = require("nupp.compiler.vm.lowerstate")
 local fs = require("nupp.compiler.fs")
 
 local HERE = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")))
-local TABLE = fs.absolute(HERE .. "/../native/crates/vm/src/opcodes.table")
+local TABLE = fs.absolute(HERE .. "/../native/opcodes.table")
 
 local M = {}
 
@@ -23,7 +23,7 @@ function M.theBuiltInCopyIsWhatTheCompilerEmits()
     local file = assert(io.open(TABLE, "rb"), "the built-in opcode table is missing: " .. TABLE)
     local actual = file:read("*a")
     file:close()
-    test.eq(actual, expected, "native/crates/vm/src/opcodes.table is stale; NUPP_WRITE_OPCODE_TABLE=1 rewrites it")
+    test.eq(actual, expected, "native/opcodes.table is stale; NUPP_WRITE_OPCODE_TABLE=1 rewrites it")
 end
 
 function M.everyRowSpellsItsOperands()

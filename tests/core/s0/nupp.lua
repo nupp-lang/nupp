@@ -5,7 +5,7 @@ return {
         ".",
         "../../../build/s0cases",
         "../../../src",
-        "../../../native/crates/vm/lib",
-        "../../../native/crates/vm/decls"
+        "../../../vm/lib",
+        "../../../vm/decls"
     }
 }

@@ -9,7 +9,7 @@ digest=$(
     {
         git ls-tree "$revision" -- .gitattributes .github/actions/prepare .github/actions/c-assembler \
             .github/scripts/fixpoint-key.sh .github/scripts/restore-trunk-artifact.sh \
-            .github/scripts/restore-queue-artifact.sh bin evals/lib native notices nupp.lua runtime scripts \
+            .github/scripts/restore-queue-artifact.sh bin evals/lib native notices vm nupp.lua runtime scripts \
             src templates tests/run.lua tests/cache.lua tests/deal.lua tests/groups.lua tests/core tests/fixtures/nativeheap \
             tests/tools/test/runner || exit 1
         git show "$revision:.github/workflows/compiler.yml" | awk '

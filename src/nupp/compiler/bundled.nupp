@@ -100,7 +100,7 @@ end
 
 --- Where a carried file was copied from. The build writes the declarations under
 --- `src/nupp/compiler/decls` beside the compiled modules as `/decls`, the VM's
---- own under `native/crates/vm/decls` as `/vmdecls`, the project templates from
+--- own under `vm/decls` as `/vmdecls`, the project templates from
 --- the checkout's `templates` as `/templates`, the documentation theme as
 --- `/doc/theme.css`, and the test runner, its cache and its deal come from `tests`.
 --- Everything else it carries keeps the path it has under `src`.
@@ -122,7 +122,7 @@ local function sourcePath(root: string, relative: string): string
         return root .. "/src/nupp/compiler" .. relative
     end
     if relative:sub(1, 9) == "/vmdecls/" then
-        return root .. "/native/crates/vm/decls" .. relative:sub(9)
+        return root .. "/vm/decls" .. relative:sub(9)
     end
     if relative:sub(1, 11) == "/templates/" then
         return root .. relative

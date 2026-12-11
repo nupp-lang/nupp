@@ -20,6 +20,7 @@ const SOURCE_INPUTS = {
     "src",
     "templates",
     "native",
+    "vm",
     "runtime",
     "scripts",
     "bin",
@@ -75,7 +76,7 @@ export function main(arguments: {string}): integer
     assert(fs.mkdir(source))
     -- Generated manifest and links are build artifacts. The checkout's public
     -- manifest and the ordinary shipping compiler remain unchanged.
-    for _, name in ipairs({"src", "native", "templates", "tests", "evals", "docs"}) do
+    for _, name in ipairs({"src", "native", "vm", "templates", "tests", "evals", "docs"}) do
         if fs.exists(root .. "/" .. name) then
             local staged = source .. "/" .. name
             if not fs.exists(staged) then

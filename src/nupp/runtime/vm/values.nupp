@@ -5,8 +5,7 @@ const native = require("nupp.runtime.vm.intrinsics")
 -- The value encoding (contracts 2.1), named once for every handler module. A
 -- value is a double unless its top sixteen bits spell a quiet NaN with a tag
 -- in the three bits below the quiet bit; the low 48 bits are the payload.
--- These are the constants `value.rs` defines, in Nupp, checked against it by
--- the object's generated sidecar.
+-- The object's generated sidecar checks these constants.
 
 --- A quiet NaN with no tag: the number tag itself.
 export const QNAN = 0x7ff8000000000000ULL
@@ -58,14 +57,14 @@ export const ONE_BITS = 0x3ff0000000000000ULL
 --- in 64 bits), as the shape table hashes it.
 export const HASH_MULTIPLIER = 0x9e3779b97f4a7c15ULL
 
---- The core's status words, as `threaded.rs` numbers them: a frame changed
+--- The core's status words: a frame changed
 --- under the driver's policy, and a raise is propagating. The other statuses
 --- (the task finished or parked) lie between them and above `ST_ERROR`.
 export const ST_REENTER = 0xffffffffULL
 
 export const ST_ERROR = 0xfffffffcULL
 
---- The object kinds the string handlers read (`heap.rs`): a string, a byte
+--- The object kinds the string handlers read: a string, a byte
 --- buffer, a slice of a string, and a boxed integer.
 export const KIND_STRING = 1
 

@@ -77,9 +77,8 @@ against a tool whose design goal is that an unchanged project answers in about
 the time it takes to start. XXH64 answers the same question in well under a
 millisecond.
 
-`src/nupp/tools/build/package.nupp` writes the trailer and
-`native/crates/vm/src/payload.rs` reads it. They are one contract with two
-spellings, and the input is read little-endian in both.
+`src/nupp/tools/build/package.nupp` writes the trailer, and the runtime that
+loads a stamped binary reads it. Both read the input little-endian.
 
 ## Payload
 

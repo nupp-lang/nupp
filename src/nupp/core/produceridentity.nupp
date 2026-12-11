@@ -13,18 +13,7 @@ end
 
 export function inventory(root: string): string
     local status, text = process.capture(
-        {
-            "git",
-            "ls-files",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "-z",
-            "--",
-            "src",
-            "native/crates/vm/lib",
-            "native/crates/vm/decls"
-        },
+        {"git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "src", "vm/lib", "vm/decls"},
         {cwd = root}
     )
     assert(status == 0, "cannot list producer sources")
