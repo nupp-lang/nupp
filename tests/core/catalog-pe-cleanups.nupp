@@ -261,13 +261,13 @@ end
 
 -- A file a call takes on one path only closes as the function returns or
 -- fails where that path was not taken, and only there.
-local function maybe(id: integer): integer
+local function maybe(id: integer, limit: integer): integer
     local f = files.open(id)
     local n: integer = 0
     if id > 1 then
         n = files.consume(f)
     end
-    files.check(id)
+    files.check(limit)
 
     return n
 end
@@ -411,13 +411,41 @@ end
 
 -- A file a protected call answers is owned only where the call succeeded,
 -- and closes as the function returns.
-local function attempted(id: integer): integer
+local function answered(id: integer): integer
     local ok, f = pcall(files.open, id)
     if ok then
         return f.id * 10 + files.closed()
     end
 
     return 0
+end
+
+-- An `own.attemptall` step that raises when the file is past 2.
+local function verify(borrows f: files.File): nil
+    files.check(f.id)
+end
+
+local function mark(borrows f: files.File): nil
+    files.mark(f)
+end
+
+-- `own.attemptall` takes f and runs every step on it, logging it after one
+-- raised, then raises the first step's error again; g closes after it, as
+-- the function returns or fails.
+local function attempted(id: integer): integer
+    local g = files.open(id + 5)
+    local f = files.open(id)
+    own.attemptall(f, verify, mark)
+    return g.id
+end
+
+-- A file kept for the caller while the function's other file raises as it
+-- closes: the kept file closes on that failure edge.
+local function retained(id: integer): files.File
+    local f = files.open(id)
+    local b = files.faulty(id + 1)
+    seen = b.id
+    return f
 end
 
 local score = 0
@@ -520,8 +548,16 @@ if given(1) == 123 and files.closed() == 123 then
     score = score + 2097152
 end
 files.reset()
-ok, problem = pcall(maybe, 3)
-if not ok and problem == "too big" and files.closed() == 3 and maybe(1) == 0 and files.closed() == 31 then
+ok, problem = pcall(maybe, 3, 3)
+local skipped, why = pcall(maybe, 1, 3)
+if not ok
+    and problem == "too big"
+    and not skipped
+    and why == "too big"
+    and files.closed() == 31
+    and maybe(1, 1) == 0
+    and files.closed() == 311
+then
     score = score + 4194304
 end
 files.reset()
@@ -573,8 +609,18 @@ if reboxed(1) == 121 and files.closed() == 132 then
     score = score + 8589934592
 end
 files.reset()
-if attempted(4) == 40 and files.closed() == 4 then
+if answered(4) == 40 and files.closed() == 4 then
     score = score + 17179869184
+end
+files.reset()
+ok, problem = pcall(attempted, 3)
+if not ok and problem == "too big" and files.closed() == 38 and attempted(1) == 6 and files.closed() == 3816 then
+    score = score + 34359738368
+end
+files.reset()
+ok, problem = pcall(retained, 3)
+if not ok and problem == "faulty" and files.closed() == 43 then
+    score = score + 68719476736
 end
 seen = 5
 

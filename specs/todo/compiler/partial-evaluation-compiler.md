@@ -334,7 +334,7 @@ which need records, closures or suspension, follow all of `pe-tiers`.
           - A local that binds a fresh affine value registers its owner, and the evaluator releases it on every path out of the function (return, falling off the end, and the failure edge after a raising call) and releases statement temporaries; calls that create cleanups are never inlined or run at build time.
           - `route` sends a function with cleanups to the evaluator when these are its only cleanup constructs, and refuses any other by name; those functions release in the same order as `functiongraph` and interpretation, on return and on error.
           - The `acquires cleanups` count goes down, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
-        - [ ] `derived-aot-cleanups-control` Release owners when control leaves a scope
+        - [x] `derived-aot-cleanups-control` Release owners when control leaves a scope
           - `break`, `continue`, the end of each loop iteration, nested block scopes, conditions that bind an owner and owners made inside an `if` branch release in the same order as `functiongraph` and interpretation.
           - The refusals for those exits are gone, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
         - [ ] `derived-aot-cleanups-transfer` Return and move owners through the evaluator
@@ -343,9 +343,9 @@ which need records, closures or suspension, follow all of `pe-tiers`.
         - [ ] `derived-aot-cleanups-drop` Drop, release and reassign owners through the evaluator
           - `drop`, the `release`, `borrow`, `borrowFrom` and `manage` ownership intrinsics, assignment over an owner and automatic re-initialization lower through the evaluator and release in the same order as `functiongraph` and interpretation, on error and on return.
           - The refusals for those constructs are gone, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
-        - [ ] `derived-aot-cleanups` Build every function that acquires cleanups through the evaluator
-          - Captures that take ownership, closures that own, affine aggregates, partly moved owners, or-exits, conditional owners and owning temporaries in a condition lower through the evaluator and release in the same order as `functiongraph` and interpretation, on error and on return.
-          - The route summary records no `acquires cleanups` refusal, `route.forOwner`'s cleanup variant and `cleanupGraph` are gone, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
+        - [ ] `derived-aot-cleanups` Build every function that acquires cleanups, but for or-exits, through the evaluator
+          - Captures that take ownership, closures that own, affine aggregates, partly moved owners, conditional owners and owning temporaries in a condition lower through the evaluator and release in the same order as `functiongraph` and interpretation, on error and on return.
+          - The route summary records no `acquires cleanups` refusal but for or-exits, `cleanupGraph` is gone, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
         - [ ] `derived-aot-varargs` Compile varargs and multiple results through the evaluator
           - Variadic parameters, `...` expressions, the tagged `varargPack` hook and calls whose every result a list takes lower through the evaluator and agree with `functiongraph` and interpretation, including `select('#')` and trailing nils.
           - The route summary records none of those refusals, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
@@ -353,8 +353,8 @@ which need records, closures or suspension, follow all of `pe-tiers`.
           - The tagged `loop`, `select`, `write`, `when`, `trackTemporary` and `afterCall` hooks lower through the evaluator and agree with `functiongraph` and interpretation.
           - The route summary records no `tagged lowering through` refusal.
         - [ ] `derived-aot-syntax` Compile the remaining statements and expressions through the evaluator
-          - Module expressions, binops outside their checked binop, pragmas, switch expressions, binding conditions, assignment to globals, `goto`, local type aliases, local function statements, `~>>` and unsigned 64-bit literals lower through the evaluator and agree with `functiongraph` and interpretation.
-          - The route summary records none of those refusals, and the evaluator's graphs pass every gate `route.refusal` checks, so no function falls back for a require-site mismatch, an unresolved value or an evaluator error.
+          - Module expressions, or-exits (including those that release owners), binops outside their checked binop, pragmas, switch expressions, binding conditions, assignment to globals, `goto`, local type aliases, local function statements, `~>>` and unsigned 64-bit literals lower through the evaluator and agree with `functiongraph` and interpretation.
+          - The route summary records none of those refusals and no `acquires cleanups` refusal, `route.forOwner`'s cleanup variant is gone, and the evaluator's graphs pass every gate `route.refusal` checks, so no function falls back for a require-site mismatch, an unresolved value or an evaluator error.
       - [ ] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph`
         - Every function lowers through the evaluator, and `functiongraph` is deleted.
         - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
@@ -398,10 +398,10 @@ which need records, closures or suspension, follow all of `pe-tiers`.
           - [x] `baseline-runtime-templates` Stitch templates at run time
             - The bundle runtime carries the per-opcode templates evaluated at build time and a table of the runtime functions they call, ARM64 only, and typed runtime code under `src/nupp/runtime/core/` stitches and places them, with call veneers for callees out of `bl` range.
             - A `Jmp` template exists, and run-time stitching matches the compiler-process stitcher byte for byte on generated programs.
-          - [ ] `baseline-enter-seed` Publish a core seed whose builder lowers `native.enter` (**MANUAL**)
+          - [x] `baseline-enter-seed` Publish a core seed whose builder lowers `native.enter` (**MANUAL**)
             - Door: one-way: publishes the core seed release that `scripts/toolchain.pins` names.
             - The `STAGE0_CORE_URL_*` lines in `scripts/toolchain.pins` name a core seed built from a `core-dev` with `native.enter`, and the core build compiles runtime code that calls it.
-          - [ ] `baseline-tier` Tier up hot functions in the running runtime
+          - [x] `baseline-tier` Tier up hot functions in the running runtime
             - Per-loop-header back-edge counters in `Jmp`, `JmpIf` and `JmpIfNot` request compilation behind `NUPP_CORE_JIT=1`, and the next back edge at a header with compiled code enters it, as contracts 5.3 describes, without the compiler process.
             - Frames, roots, exits and suspensions stay intact: a hot loop tiers up, agrees with the interpreter, and nothing compiles without the variable.
             - The counter's instructions in the derived `Jmp`, `JmpIf` and `JmpIfNot` handlers are measured and reported, and may exceed `residual-graphs`' one-instruction gate as Decision 13 allows; every other handler keeps the gate.

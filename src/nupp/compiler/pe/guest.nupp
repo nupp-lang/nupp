@@ -88,11 +88,46 @@ export function context(ev: any, p: any, owner: any, operand: any): any
             return builder.emit(b, op, args)
         end)
     end
+    -- A held value is a builder variable, so a lowering may `write` it and
+    -- read it where paths meet. Until it is written it reads as the value it
+    -- held. A value held where no block is open yet (a pending merge) gets no
+    -- variable, since writing one would open the merge early.
     ctx.hold = function(value: integer): any
-        return {value}
+        local handle: any = {value}
+        if type(b.current) == "number" then
+            handle.var = builder.temp(b)
+            builder.write(b, handle.var, value)
+        end
+
+        return handle
     end
     ctx.readHeld = function(handle: any): integer
+        if handle.written then
+            return builder.read(b, handle.var)
+        end
+
         return handle[1]
+    end
+    ctx.write = function(handle: any, value: integer): nil
+        if handle.var == nil or not builder.reachable(b) then
+            return refuse("write of a value held before its block opened")
+        end
+        handle.written = true
+        builder.write(b, handle.var, value)
+    end
+    -- `yes` where `condition` holds, else `no`, joined as `functiongraph`'s
+    -- select joins them.
+    ctx.select = function(node: any, condition: integer, yes: integer, no: integer): integer
+        local var = builder.temp(b)
+        builder.write(b, var, no)
+        at(node, function(): nil
+            local sel = builder.select(b, condition)
+            builder.arm(b, sel, 1)
+            builder.write(b, var, yes)
+            builder.join(b, sel)
+        end)
+
+        return builder.read(b, var)
     end
     ctx.release = function(handle: any): nil
     end
@@ -191,7 +226,7 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     ctx.knownStep = function(node: any): any
         return ev.knownSteps and ev.knownSteps[node]
     end
-    for _, name in ipairs({"varargPack", "when", "select", "write", "trackTemporary", "afterCall", "loop"}) do
+    for _, name in ipairs({"varargPack", "when", "trackTemporary", "afterCall", "loop"}) do
         ctx[name] = function(...: any): any
             return refuse("tagged lowering through " .. name)
         end

@@ -119,6 +119,40 @@ local function check(id: integer): integer
     return id
 end
 
+local record Faulty is own.Closeable
+    id: integer
+
+    function close(takes self): nil
+        local state = @unsafe own.release(self)
+        closed = closed * 10 + state.id
+        error("faulty", 0)
+    end
+end
+
+local function verify(borrows f: File): nil
+    check(f.id)
+end
+
+local function mark(borrows f: File): nil
+    closed = closed * 10 + f.id
+end
+
+-- An owner own.attemptall takes, which ends with its steps.
+local function attempted(id: integer): integer
+    local g = open(id + 5)
+    local f = open(id)
+    own.attemptall(f, verify, mark)
+    return g.id
+end
+
+-- An owner returned while another raises as it is released.
+local function retained(id: integer): File
+    local f = open(id)
+    local b = Faulty(id = id + 1)
+    closed = b.id
+    return f
+end
+
 local function held(id: integer): integer
     local f = open(id)
     local g = open(id + 1)
@@ -382,7 +416,7 @@ local function reboxed(id: integer): integer
 end
 
 -- A file a protected call answers, owned only where the call succeeded.
-local function attempted(id: integer): integer
+local function answered(id: integer): integer
     local ok, f = pcall(open, id)
     if ok then
         return f.id
@@ -395,7 +429,8 @@ local k = kept(6)
 export const result = held(1) + failing(1) + temporary(2) + both(3) + second(4) + known() + nested(1) + looping(1)
     + arm(1) + block(1) + counted(3) + whiling(3) + skipping(3) + leadblock(1) + r.id + k.id + moved(1) + given(1)
     + maybe(1) + wrapped(1) + dropped(1) + dropping(1) + droppedFresh(1) + refilled(1) + handed(1) + lent(1)
-    + captured(1) + uncalled(1) + adopted(1) + unboxed(1) + reboxed(1) + attempted(1)
+    + captured(1) + uncalled(1) + adopted(1) + unboxed(1) + reboxed(1) + answered(1) + attempted(1)
+local t = retained(1)
 ended(4)
 ]]
 
@@ -511,7 +546,9 @@ function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
         "adopted",
         "unboxed",
         "reboxed",
-        "attempted"
+        "answered",
+        "attempted",
+        "retained"
     }) do
         test.eq(taken[key], true, key .. ": " .. shown(taken[key]))
     end
@@ -533,7 +570,7 @@ function M.releasesAreTheEvaluators()
             test.eq(taken, true, tostring(key) .. ": " .. shown(taken))
         end
     end
-    test.eq(closes, 3, "File's close, Holder's and Box's")
+    test.eq(closes, 4, "File's close, Holder's, Box's and Faulty's")
 end
 
 -- A function the evaluator refuses is built by `functiongraph` with the
@@ -633,7 +670,13 @@ local PATHS = {
     -- b on the early return, consume's and the open's failure edges and return.
     reboxed = 1 + 1 + 1 + 1,
     -- f, live where the call succeeded, on each return.
-    attempted = 1 + 1
+    answered = 1 + 1,
+    -- g on the failure edges of f's open, of each protected step and of the
+    -- attempt raising again, and on return; f is the attempt's before
+    -- anything can fail.
+    attempted = 5,
+    -- b on return; f on b's release's failure edge.
+    retained = 2
 }
 
 -- Where an owner is moved on some paths only, whether it is live there is
