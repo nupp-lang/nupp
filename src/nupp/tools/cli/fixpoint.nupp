@@ -203,55 +203,9 @@ local function run(options: any): integer
         code = 1
     elseif runtime == "core" then
         code = coreFixpoint(values, config, asJson, result, diagnostics)
-    elseif not rawget(_G, "__nupp_load_image") then
-        diagnostics[#diagnostics + 1] = report(asJson, "NUPP0004", "nupp: the fixpoint runs on the VM compiler")
-        code = 1
     else
-        -- The claim is about the root image, which the compiler emits itself,
-        -- starting from the stage zero `selfHost.bootstrap` names.
-        local found = require("nupp.tools.vm.fixpoint").run(
-            require("nupp.compiler.fs").absolute("."),
-            "build/vm-fixpoint",
-            function(line: string): nil
-                if not asJson then
-                    io.stderr:write(line, "\n")
-                end
-            end,
-            config.selfHost.bootstrap
-        )
-        code = found.ok and 0 or 1
-        -- A stage zero is the verified root image itself: a platform-free
-        -- graph image a cold checkout runs on a runtime built from its sources.
-        if found.ok and values.emitStage0 then
-            local fs = require("nupp.compiler.fs")
-            local written, writeErr = fs.writeFile(values.emitStage0, (assert(fs.readFile(found.image as string))))
-            if not written then
-                io.stderr:write("nupp: ", tostring(writeErr), "\n")
-                code = 1
-            elseif not asJson then
-                io.write(("wrote the stage-zero image to %s\n"):format(values.emitStage0))
-            end
-            result.emittedStage0 = values.emitStage0
-        end
-        if asJson then
-            result.target = "vm"
-            result.reason = found.reason
-        elseif found.ok then
-            io.write(
-                (
-                    "fixpoint ok: the VM compiler image emits itself byte-identically (%s, %s)\n"
-                ):format(tostring(found.image), tostring(found.digest))
-            )
-        else
-            io.stderr:write("nupp: VM fixpoint failed: ", tostring(found.reason), "\n")
-        end
-        if asJson and not found.ok then
-            diagnostics[
-                #diagnostics + 1
-            ] = require(
-                "nupp.tools.cli.report"
-            ).runDiagnostic("NUPP0004", "nupp: VM fixpoint failed: " .. tostring(found.reason))
-        end
+        diagnostics[#diagnostics + 1] = report(asJson, "NUPP0004", "nupp: the fixpoint runs on the core; pin a core seed")
+        code = 1
     end
     if asJson then
         local report = require("nupp.tools.cli.report")
