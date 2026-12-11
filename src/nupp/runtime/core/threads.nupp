@@ -1117,6 +1117,25 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
             then
                 error("snapshot: coroutine return destination changed")
             end
+        elseif native.word(
+            native.load8(
+                native.pointer(
+                    native.load64(
+                        parent,
+                        native.fieldOffset<frames.FunctionInfo>("code")
+                    ) + (parentResume - 1ULL) * INSTRUCTION
+                ),
+                0
+            )
+        ) == opcodes.DESTROY then
+            -- A release: the parent waits after its Destroy, which called the
+            -- owner's terminal as a metamethod (`guestops.metaCall`), its one
+            -- result landing in the window's last slot. No callsite records it.
+            if slot + 1ULL ~= native.load64(parent, native.fieldOffset<frames.FunctionInfo>("valueCount"))
+                or wanted ~= 1ULL
+            then
+                error("snapshot: coroutine return destination changed")
+            end
         else
             local owner = native.loadPointer(parent, native.fieldOffset<frames.FunctionInfo>("bodyOwner"))
             local contract = catalog.callsite(c, owner, parentResume - 1ULL)
