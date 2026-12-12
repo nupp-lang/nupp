@@ -3,6 +3,7 @@ module nupp.core.guestauditshim
 local arm = require("nupp.compiler.s0.arm64")
 local linker = require("nupp.core.link")
 local literal = require("nupp.compiler.s0.literal")
+local context = require("nupp.runtime.core.context")
 
 local function align(value: integer): integer
     return (value + 15) & -16
@@ -72,7 +73,7 @@ export function build(source: any, selected: {[string]: any}, primary: any, scen
     local linked = linker.assembleTrusted(prefix, roots, functions, 4194304)
     local snapshotOffset = align(primary.scratchBytes)
     local workspaceOffset = align((snapshotOffset + primary.spillOffset) as integer)
-    local workspaceBytes = align(primary.layouts.Binding.size) + 128 + align(primary.storageBytes) + 16
+    local workspaceBytes = align(primary.layouts.Binding.size) + align(context.SIZE) + align(primary.storageBytes) + 16
     local helperOffset = align(workspaceOffset + workspaceBytes)
     local highWater = helperOffset + linked.callBytes
     local scratchBytes = align(highWater as integer)
