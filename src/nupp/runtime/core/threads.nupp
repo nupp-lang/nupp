@@ -212,7 +212,7 @@ local function newthread(ctx: voidptr, fn: uint64, initial: uint64): uint64
         native.store64(t, native.fieldOffset<Thread>("transfer"), values.NIL)
         native.store64(t, native.fieldOffset<Thread>("data"), values.NIL)
         native.store64(t, native.fieldOffset<Thread>("status"), initial)
-        local data = native.address(t) + native.fieldOffset<Thread>("stacks")
+        local data = native.address(native.offset(t, native.fieldOffset<Thread>("stacks")))
         native.store64(t, native.fieldOffset<Thread>("datastacks"), data)
         native.store64(
             native.offset(t, native.fieldOffset<Thread>("state")),
