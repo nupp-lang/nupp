@@ -1,13 +1,13 @@
 #!/bin/sh
-# Run the macOS experiment in two new worktrees at its measured revision.
+# Run the macOS experiment in two new worktrees at REVISION (default HEAD).
 set -eu
-if [ "$#" != 2 ]; then
-    echo "usage: bench/compiler-reuse/run NEW_CHECKOUT NEW_PEER_CHECKOUT" >&2
+if [ "$#" != 2 ] && [ "$#" != 3 ]; then
+    echo "usage: bench/compiler-reuse/run NEW_CHECKOUT NEW_PEER_CHECKOUT [REVISION]" >&2
     exit 2
 fi
 root=$(git rev-parse --show-toplevel)
 src=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
-revision=d8dc9456d463666c59838b7e7e20572e837389a0
+revision=$(git rev-parse --verify "${3:-HEAD}^{commit}")
 first=$1
 peer=$2
 for dir in "$first" "$peer"; do
@@ -27,6 +27,8 @@ cd "$first"
 base="$PWD/build/reuse"
 mkdir -p "$base/logs" "$base/seed-cache"
 cp "$src"/*.py "$src/c-control.sh" "$base/"
+echo "$revision" >"$base/revision"
+ulimit -a >"$base/logs/limits.txt"
 seed=$(scripts/toolchain stage0-seed)
 NUPP_CACHE_HOME="$base/seed-cache" NUPP_CORE_BUILD_JOBS=4 NUPP_NATIVE_JOBS=4 NUPP_CHECK_JOBS=4 \
     /usr/bin/time -lp sh scripts/core-self-build core "$seed/runtime" "$seed/compiler.bundle" "$base/anchor" >"$base/logs/bootstrap.log" 2>&1

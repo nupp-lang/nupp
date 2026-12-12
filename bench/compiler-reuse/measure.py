@@ -101,11 +101,16 @@ with (
                 store_changes.append([round(elapsed, 2), counts])
                 last_count = counts
             next_count = elapsed + 5
-        rows = subprocess.check_output(
-            ["ps", "-axo", "pid=,ppid=,rss=,pcpu=,command="],
-            text=True,
-            errors="replace",
-        ).splitlines()
+        # A sandbox can refuse ps. The run then keeps only the build's own
+        # rusage from /usr/bin/time and the compiler's trace lines.
+        try:
+            rows = subprocess.check_output(
+                ["ps", "-axo", "pid=,ppid=,rss=,pcpu=,command="],
+                text=True,
+                errors="replace",
+            ).splitlines()
+        except PermissionError:
+            rows = []
         descendants = collections.defaultdict(list)
         for row in rows:
             fields = row.split(None, 4)

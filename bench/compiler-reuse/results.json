@@ -1,732 +1,63 @@
 {
-  "sourceRevision": "d8dc9456d463666c59838b7e7e20572e837389a0",
+  "sourceRevision": "44f2fd7ace4a7ef4307a640369a475338ad0d8c7",
+  "seedBootstrap": {
+    "real": 236.84,
+    "user": 614.81,
+    "sys": 37.32,
+    "maxRssBytes": 2292318208
+  },
+  "processLimits": [
+    "core file size          (blocks, -c) 0",
+    "data seg size           (kbytes, -d) unlimited",
+    "file size               (blocks, -f) unlimited",
+    "max locked memory       (kbytes, -l) unlimited",
+    "max memory size         (kbytes, -m) unlimited",
+    "open files                      (-n) 1048575",
+    "pipe size            (512 bytes, -p) 1",
+    "stack size              (kbytes, -s) 8176",
+    "cpu time               (seconds, -t) unlimited",
+    "max user processes              (-u) 8000",
+    "virtual memory          (kbytes, -v) unlimited"
+  ],
   "host": {
     "cpu": "Apple M5 Pro",
     "cores": 18,
     "ramBytes": 51539607552,
-    "macOS": "26.6",
-    "clang": "Apple clang version 21.0.0 (clang-2100.4.1.1)"
+    "macOS": "26.7.3",
+    "clang": "Apple clang version 21.0.0 (clang-2100.1.1.101)"
   },
   "requestedWorkers": 4,
   "trialsPerCase": 1,
   "units": "Wall times and sampled phase intervals are in seconds. RSS is summed across processes each second and includes shared pages. Artifact entries are [bytes, SHA256]. Cache entries are [count, bytes].",
   "selfBuilds": {
     "body": {
-      "wall": 323.03,
-      "rssGiB": 5.93,
-      "meanCores": 2.49,
-      "meanWorkerCores": 2.16,
-      "phases": {
-        "compiler": [
-          1.129146834,
-          321.929590792
-        ],
-        "emit-c": [
-          1.129146834,
-          51.171546459
-        ],
-        "bridge": [
-          52.324152584,
-          76.098189375
-        ],
-        "runtime-link": [
-          70.38747354200001,
-          72.652817084
-        ],
-        "guard-link": [
-          73.768783125,
-          74.89981175
-        ]
-      },
-      "before": {},
-      "after": {},
-      "trace": [
-        "cold check wall 145709ms, longest dependency chain 142784ms across 31 components (last first: coreroot.nupp, root.nupp, completionscommand.nupp, lsp.nupp, init.nupp, artifacts.nupp, project.nupp, chunks.nupp, lower.nupp, legacylower.nupp, kernels.nupp, artifact.nupp, spirv.nupp, maps.nupp, functiongraph.nupp, checkinputs.nupp, interfaceimage.nupp, callexpr.nupp, declare.nupp, operators.nupp, associated.nupp, members.nupp, init.nupp, init.nupp, encoding.nupp, valuebuilder.nupp, valuebuilder.nupp, utf8.nupp, span.nupp, assert.nupp, contracts.nupp)",
-        "cold catalog worker 1 described 151 module trees in 1 passes",
-        "cold catalog worker 2 described 179 module trees in 1 passes",
-        "cold catalog worker 3 described 214 module trees in 1 passes",
-        "cold catalog worker 4 described 142 module trees in 1 passes",
-        "cold catalog wall time: describe=20898ms prepare=41022ms initialize=249ms emit=66871ms",
-        "parallel cold check: batches=569 modules=657 interfaces=19292 imports=1636 scan=14383ms reusedParses=228 cachedInterfaces=0 setup=21179ms decode=15423ms semantic=220040ms record=74087ms interface=100ms encode=8942ms lower=2ms worker=339808ms coordinatorCodec=3693+1538ms sent=120518361 received=122385639 retries=0 lanes=1:68/100576/80236/3446,2:184/62447/36060/3040,3:201/75346/57042/4215,4:116/101439/46702/4722",
-        "guest cold catalog: emitted 622 modules with 4 workers in 294097ms",
-        "cemit: runtime closure 38.3s",
-        "nupp: 1434 functions in 101 modules"
-      ],
-      "scanFiles": 1743,
-      "messages": {
-        "scan": {
-          "requests": 94,
-          "sent": 11101254,
-          "max": 120628,
-          "median": 117936.5
-        },
-        "check": {
-          "requests": 569,
-          "sent": 107846683,
-          "max": 5675275,
-          "median": 742
-        },
-        "describe-core": {
-          "requests": 4,
-          "sent": 1282338,
-          "max": 320772,
-          "median": 320569.5
-        },
-        "prepare-core": {
-          "requests": 4,
-          "sent": 1172,
-          "max": 293,
-          "median": 293.0
-        },
-        "settle-core": {
-          "requests": 52,
-          "sent": 130269,
-          "max": 6542,
-          "median": 2128.5
-        },
-        "emit-core": {
-          "requests": 84,
-          "sent": 152506,
-          "max": 26602,
-          "median": 596.0
-        }
-      },
-      "generated": {
-        ".c": 92,
-        ".h": 101
-      },
-      "objects": 94,
-      "objectBytes": 1105824,
-      "bundle": [
-        47624976,
-        "65fb1e8d2781a659492f7b574910d454fba6cb102ad26ab5ed370aafc4aac7d2"
-      ],
-      "runtime": [
-        666936,
-        "64df58f56fc45b6b5fb962e5d7eec7d3bf179ace5ad628e7fc97e58e92abc8f2"
-      ]
-    },
-    "cold": {
-      "wall": 325.91,
-      "rssGiB": 5.9,
-      "meanCores": 2.42,
-      "meanWorkerCores": 2.1,
-      "phases": {
-        "compiler": [
-          3.369378792,
-          319.0869705
-        ],
-        "emit-c": [
-          3.369378792,
-          52.659945834
-        ],
-        "bridge": [
-          53.835836709,
-          75.30845787499999
-        ],
-        "runtime-link": [
-          70.80711166699999,
-          71.91400783399999
-        ],
-        "guard-link": [
-          73.05372854199999,
-          74.16269008399999
-        ]
-      },
-      "before": {},
-      "after": {},
-      "trace": [
-        "cold check wall 149564ms, longest dependency chain 147723ms across 33 components (last first: coreroot.nupp, root.nupp, completionscommand.nupp, check.nupp, project.nupp, modules.nupp, parallelcheck.nupp, keptcatalog.nupp, piecestore.nupp, corepiece.nupp, coregraphexecutable.nupp, coregraphcontracts.nupp, programgraph.nupp, taggedstructs.nupp, derivedmembers.nupp, graphimage.nupp, functiongraph.nupp, checkinputs.nupp, interfaceimage.nupp, callexpr.nupp, declare.nupp, operators.nupp, associated.nupp, members.nupp, init.nupp, init.nupp, encoding.nupp, valuebuilder.nupp, valuebuilder.nupp, utf8.nupp, span.nupp, assert.nupp, own.nupp)",
-        "cold catalog worker 1 described 133 module trees in 1 passes",
-        "cold catalog worker 2 described 212 module trees in 1 passes",
-        "cold catalog worker 3 described 136 module trees in 1 passes",
-        "cold catalog worker 4 described 203 module trees in 1 passes",
-        "cold catalog wall time: describe=19012ms prepare=39213ms initialize=374ms emit=62942ms",
-        "parallel cold check: batches=569 modules=657 interfaces=19312 imports=1558 scan=12865ms reusedParses=212 cachedInterfaces=0 setup=11017ms decode=15091ms semantic=236862ms record=77896ms interface=89ms encode=9655ms lower=2ms worker=350641ms coordinatorCodec=3635+1497ms sent=117159215 received=122402086 retries=0 lanes=1:60/100183/60605/3714,2:209/79406/63181/3961,3:115/110775/70902/4418,4:185/60278/42173/2999",
-        "guest cold catalog: emitted 622 modules with 4 workers in 289756ms",
-        "cemit: runtime closure 38.2s",
-        "nupp: 1434 functions in 101 modules"
-      ],
-      "scanFiles": 1743,
-      "messages": {
-        "scan": {
-          "requests": 94,
-          "sent": 11101254,
-          "max": 120628,
-          "median": 117936.5
-        },
-        "check": {
-          "requests": 569,
-          "sent": 104487643,
-          "max": 5753074,
-          "median": 742
-        },
-        "describe-core": {
-          "requests": 4,
-          "sent": 1282338,
-          "max": 320782,
-          "median": 320597.0
-        },
-        "prepare-core": {
-          "requests": 4,
-          "sent": 1172,
-          "max": 293,
-          "median": 293.0
-        },
-        "settle-core": {
-          "requests": 52,
-          "sent": 130216,
-          "max": 6168,
-          "median": 1887.0
-        },
-        "emit-core": {
-          "requests": 84,
-          "sent": 152455,
-          "max": 26602,
-          "median": 592.5
-        }
-      },
-      "generated": {
-        ".c": 92,
-        ".h": 101
-      },
-      "objects": 94,
-      "objectBytes": 1106880,
-      "bundle": [
-        47624872,
-        "5364062c6e035fe2a08c0c91ca8e67114719fdcd5fa08225448e9d3c5b24530c"
-      ],
-      "runtime": [
-        666936,
-        "64df58f56fc45b6b5fb962e5d7eec7d3bf179ace5ad628e7fc97e58e92abc8f2"
-      ]
-    },
-    "layout": {
-      "wall": 309.35,
-      "rssGiB": 5.17,
-      "meanCores": 2.58,
-      "meanWorkerCores": 2.23,
-      "phases": {
-        "compiler": [
-          1.113907,
-          308.248202708
-        ],
-        "emit-c": [
-          1.113907,
-          49.428783958000004
-        ],
-        "bridge": [
-          50.574801166,
-          87.46666950000001
-        ],
-        "runtime-link": [
-          81.669595083,
-          84.033221375
-        ],
-        "guard-link": [
-          85.190891833,
-          87.46666950000001
-        ]
-      },
-      "before": {},
-      "after": {},
-      "trace": [
-        "cold check wall 154763ms, longest dependency chain 151398ms across 31 components (last first: coreroot.nupp, root.nupp, completionscommand.nupp, lsp.nupp, init.nupp, artifacts.nupp, project.nupp, chunks.nupp, lower.nupp, legacylower.nupp, kernels.nupp, artifact.nupp, spirv.nupp, maps.nupp, functiongraph.nupp, checkinputs.nupp, interfaceimage.nupp, callexpr.nupp, calls.nupp, constructors.nupp, associated.nupp, consteval.nupp, init.nupp, init.nupp, encoding.nupp, valuebuilder.nupp, valuebuilder.nupp, utf8.nupp, span.nupp, assert.nupp, own.nupp)",
-        "cold catalog worker 1 described 160 module trees in 1 passes",
-        "cold catalog worker 2 described 123 module trees in 1 passes",
-        "cold catalog worker 3 described 196 module trees in 1 passes",
-        "cold catalog worker 4 described 200 module trees in 1 passes",
-        "cold catalog wall time: describe=21416ms prepare=40370ms initialize=258ms emit=51760ms",
-        "parallel cold check: batches=569 modules=657 interfaces=19321 imports=1580 scan=11585ms reusedParses=222 cachedInterfaces=0 setup=20891ms decode=16490ms semantic=245056ms record=79646ms interface=92ms encode=10307ms lower=2ms worker=372517ms coordinatorCodec=3459+1509ms sent=117063171 received=122397243 retries=0 lanes=1:138/111186/51519/5308,2:102/107056/85771/4064,3:180/82671/60646/3020,4:149/71603/47119/4098",
-        "guest cold catalog: emitted 622 modules with 4 workers in 283922ms",
-        "cemit: runtime closure 38.1s",
-        "nupp: 1434 functions in 101 modules"
-      ],
-      "scanFiles": 1743,
-      "messages": {
-        "scan": {
-          "requests": 94,
-          "sent": 11101254,
-          "max": 120628,
-          "median": 117936.5
-        },
-        "check": {
-          "requests": 569,
-          "sent": 104392037,
-          "max": 5675272,
-          "median": 747
-        },
-        "describe-core": {
-          "requests": 4,
-          "sent": 1282338,
-          "max": 320722,
-          "median": 320624.5
-        },
-        "prepare-core": {
-          "requests": 4,
-          "sent": 1172,
-          "max": 293,
-          "median": 293.0
-        },
-        "settle-core": {
-          "requests": 52,
-          "sent": 130264,
-          "max": 6837,
-          "median": 2043.5
-        },
-        "emit-core": {
-          "requests": 82,
-          "sent": 151936,
-          "max": 26602,
-          "median": 596.0
-        }
-      },
-      "generated": {
-        ".c": 92,
-        ".h": 101
-      },
-      "objects": 94,
-      "objectBytes": 1106144,
-      "bundle": [
-        47624872,
-        "cd5769d4134a6f96c60f540a4ad2cbca21b98b4f05bb55c1073574f40e0bbd3e"
-      ],
-      "runtime": [
-        666936,
-        "64df58f56fc45b6b5fb962e5d7eec7d3bf179ace5ad628e7fc97e58e92abc8f2"
-      ]
-    },
-    "noop": {
-      "wall": 318.15,
-      "rssGiB": 4.83,
-      "meanCores": 2.51,
-      "meanWorkerCores": 2.17,
-      "phases": {
-        "compiler": [
-          1.190886125,
-          316.99334783300003
-        ],
-        "emit-c": [
-          1.190886125,
-          50.814967041
-        ],
-        "bridge": [
-          52.123815416,
-          80.94244841599999
-        ],
-        "runtime-link": [
-          75.17857404099999,
-          77.525129666
-        ],
-        "guard-link": [
-          78.647680208,
-          80.94244841599999
-        ]
-      },
-      "before": {},
-      "after": {},
-      "trace": [
-        "cold check wall 142398ms, longest dependency chain 139868ms across 35 components (last first: coreroot.nupp, root.nupp, completionscommand.nupp, corec.nupp, init.nupp, modules.nupp, functions.nupp, statements.nupp, expressions.nupp, closure.nupp, guestbuild.nupp, unitrunner.nupp, lower.nupp, legacylower.nupp, kernels.nupp, artifact.nupp, spirv.nupp, maps.nupp, functiongraph.nupp, checkinputs.nupp, interfaceimage.nupp, callexpr.nupp, declare.nupp, operators.nupp, associated.nupp, members.nupp, init.nupp, init.nupp, encoding.nupp, valuebuilder.nupp, valuebuilder.nupp, utf8.nupp, span.nupp, assert.nupp, own.nupp)",
-        "cold catalog worker 1 described 197 module trees in 1 passes",
-        "cold catalog worker 2 described 176 module trees in 1 passes",
-        "cold catalog worker 3 described 190 module trees in 1 passes",
-        "cold catalog worker 4 described 120 module trees in 1 passes",
-        "cold catalog wall time: describe=21468ms prepare=47395ms initialize=517ms emit=57347ms",
-        "parallel cold check: batches=569 modules=657 interfaces=19335 imports=1559 scan=13628ms reusedParses=210 cachedInterfaces=0 setup=19208ms decode=14978ms semantic=222066ms record=74804ms interface=87ms encode=9285ms lower=2ms worker=340458ms coordinatorCodec=3704+1635ms sent=116757575 received=122403315 retries=0 lanes=1:183/61797/39136/3676,2:147/91408/55780/4015,3:141/80299/57969/4293,4:98/106954/69181/2994",
-        "guest cold catalog: emitted 622 modules with 4 workers in 287331ms",
-        "cemit: runtime closure 37.9s",
-        "nupp: 1434 functions in 101 modules"
-      ],
-      "scanFiles": 1743,
-      "messages": {
-        "scan": {
-          "requests": 94,
-          "sent": 11101254,
-          "max": 120628,
-          "median": 117936.5
-        },
-        "check": {
-          "requests": 569,
-          "sent": 104086197,
-          "max": 5675275,
-          "median": 742
-        },
-        "describe-core": {
-          "requests": 4,
-          "sent": 1282338,
-          "max": 320727,
-          "median": 320624.5
-        },
-        "prepare-core": {
-          "requests": 4,
-          "sent": 1172,
-          "max": 293,
-          "median": 293.0
-        },
-        "settle-core": {
-          "requests": 53,
-          "sent": 130319,
-          "max": 5955,
-          "median": 2152
-        },
-        "emit-core": {
-          "requests": 83,
-          "sent": 152167,
-          "max": 26602,
-          "median": 593
-        }
-      },
-      "generated": {
-        ".c": 92,
-        ".h": 101
-      },
-      "objects": 94,
-      "objectBytes": 1105808,
-      "bundle": [
-        47624872,
-        "5364062c6e035fe2a08c0c91ca8e67114719fdcd5fa08225448e9d3c5b24530c"
-      ],
-      "runtime": [
-        666936,
-        "64df58f56fc45b6b5fb962e5d7eec7d3bf179ace5ad628e7fc97e58e92abc8f2"
-      ]
-    },
-    "peer-fresh": {
-      "wall": 299.42,
-      "rssGiB": 6.15,
-      "meanCores": 2.74,
-      "meanWorkerCores": 2.33,
-      "phases": {
-        "compiler": [
-          1.1468361249999999,
-          298.326868958
-        ],
-        "emit-c": [
-          1.1468361249999999,
-          48.774867041
-        ],
-        "bridge": [
-          49.985774708,
-          74.23065225
-        ],
-        "runtime-link": [
-          69.62615087500001,
-          70.75867754100001
-        ],
-        "guard-link": [
-          71.985146416,
-          73.11950725
-        ]
-      },
-      "before": {},
-      "after": {},
-      "trace": [
-        "cold check wall 140250ms, longest dependency chain 138474ms across 35 components (last first: coreroot.nupp, root.nupp, completionscommand.nupp, corec.nupp, init.nupp, modules.nupp, functions.nupp, statements.nupp, expressions.nupp, closure.nupp, guestbuild.nupp, unitrunner.nupp, lower.nupp, legacylower.nupp, kernels.nupp, artifact.nupp, spirv.nupp, maps.nupp, functiongraph.nupp, checkinputs.nupp, interfaceimage.nupp, callexpr.nupp, declare.nupp, operators.nupp, associated.nupp, members.nupp, init.nupp, init.nupp, encoding.nupp, valuebuilder.nupp, valuebuilder.nupp, utf8.nupp, span.nupp, assert.nupp, contracts.nupp)",
-        "cold catalog worker 1 described 129 module trees in 1 passes",
-        "cold catalog worker 2 described 192 module trees in 1 passes",
-        "cold catalog worker 3 described 135 module trees in 1 passes",
-        "cold catalog worker 4 described 231 module trees in 1 passes",
-        "cold catalog wall time: describe=20171ms prepare=40936ms initialize=225ms emit=57938ms",
-        "parallel cold check: batches=569 modules=657 interfaces=19318 imports=1577 scan=11031ms reusedParses=216 cachedInterfaces=0 setup=10642ms decode=14752ms semantic=221580ms record=72125ms interface=103ms encode=9448ms lower=2ms worker=328683ms coordinatorCodec=3402+1437ms sent=118158896 received=122447686 retries=0 lanes=1:99/113475/96140/3727,2:148/61649/41821/3853,3:103/97509/44077/3195,4:219/56050/39542/3977",
-        "guest cold catalog: emitted 622 modules with 4 workers in 274631ms",
-        "cemit: runtime closure 39.7s",
-        "nupp: 1434 functions in 101 modules"
-      ],
-      "scanFiles": 1743,
-      "messages": {
-        "scan": {
-          "requests": 94,
-          "sent": 11110439,
-          "max": 120793,
-          "median": 118029.0
-        },
-        "check": {
-          "requests": 569,
-          "sent": 105465588,
-          "max": 5692713,
-          "median": 753
-        },
-        "describe-core": {
-          "requests": 4,
-          "sent": 1294778,
-          "max": 323987,
-          "median": 323647.0
-        },
-        "prepare-core": {
-          "requests": 4,
-          "sent": 1172,
-          "max": 293,
-          "median": 293.0
-        },
-        "settle-core": {
-          "requests": 52,
-          "sent": 130272,
-          "max": 5847,
-          "median": 2075.5
-        },
-        "emit-core": {
-          "requests": 84,
-          "sent": 152504,
-          "max": 26602,
-          "median": 593.0
-        }
-      },
-      "generated": {
-        ".c": 92,
-        ".h": 101
-      },
-      "objects": 94,
-      "objectBytes": 1106912,
-      "bundle": [
-        47630880,
-        "e050b3112e316b50aad287e0ed051a104278e923fe418ba4b88201791043c687"
-      ],
-      "runtime": [
-        666936,
-        "ebf617a44bfe3eace13ac6ec7468f2eb3599158c7c75d8797092d1c373b03bc0"
-      ]
-    },
-    "peer": {
-      "wall": 298.97,
-      "rssGiB": 5.95,
-      "meanCores": 2.77,
-      "meanWorkerCores": 2.35,
-      "phases": {
-        "compiler": [
-          1.114481709,
-          297.870627667
-        ],
-        "emit-c": [
-          1.114481709,
-          47.851880042
-        ],
-        "bridge": [
-          50.18730075,
-          74.0214475
-        ],
-        "runtime-link": [
-          68.27112625,
-          70.638842125
-        ],
-        "guard-link": [
-          71.800529042,
-          72.90577574999999
-        ]
-      },
-      "before": {
-        "(no suffix)": [
-          1,
-          0
-        ],
-        ".interface": [
-          712,
-          21908545
-        ],
-        ".bin": [
-          622,
-          172086092
-        ],
-        ".record": [
-          1,
-          4154535
-        ]
-      },
-      "after": {
-        "(no suffix)": [
-          1,
-          0
-        ],
-        ".interface": [
-          712,
-          21908545
-        ],
-        ".bin": [
-          622,
-          172086092
-        ],
-        ".record": [
-          1,
-          4154535
-        ]
-      },
-      "trace": [
-        "cold check wall 140439ms, longest dependency chain 138389ms across 31 components (last first: coreroot.nupp, root.nupp, completionscommand.nupp, lsp.nupp, init.nupp, artifacts.nupp, project.nupp, chunks.nupp, lower.nupp, legacylower.nupp, kernels.nupp, artifact.nupp, spirv.nupp, maps.nupp, functiongraph.nupp, checkinputs.nupp, interfaceimage.nupp, callexpr.nupp, declare.nupp, operators.nupp, associated.nupp, fixedwidth.nupp, init.nupp, init.nupp, encoding.nupp, valuebuilder.nupp, valuebuilder.nupp, utf8.nupp, span.nupp, assert.nupp, contracts.nupp)",
-        "cold catalog worker 1 described 137 module trees in 1 passes",
-        "cold catalog worker 2 described 134 module trees in 1 passes",
-        "cold catalog worker 3 described 221 module trees in 1 passes",
-        "cold catalog worker 4 described 194 module trees in 1 passes",
-        "cold catalog wall time: describe=19518ms prepare=42090ms initialize=241ms emit=53247ms",
-        "parallel cold check: batches=569 modules=657 interfaces=19300 imports=1584 scan=11274ms reusedParses=201 cachedInterfaces=0 setup=21124ms decode=15005ms semantic=212142ms record=72162ms interface=102ms encode=9701ms lower=2ms worker=330270ms coordinatorCodec=3260+1538ms sent=118890960 received=122446771 retries=0 lanes=1:59/111459/68569/3955,2:108/105128/71694/4000,3:209/57016/35891/4160,4:193/56667/35988/2889",
-        "guest cold catalog: emitted 622 modules with 4 workers in 271242ms",
-        "cemit: runtime closure 39.1s",
-        "nupp: 1434 functions in 101 modules"
-      ],
-      "scanFiles": 1743,
-      "messages": {
-        "scan": {
-          "requests": 94,
-          "sent": 11110439,
-          "max": 120793,
-          "median": 118029.0
-        },
-        "check": {
-          "requests": 569,
-          "sent": 106198575,
-          "max": 5692818,
-          "median": 751
-        },
-        "describe-core": {
-          "requests": 4,
-          "sent": 1294778,
-          "max": 323937,
-          "median": 323667.0
-        },
-        "prepare-core": {
-          "requests": 4,
-          "sent": 1172,
-          "max": 293,
-          "median": 293.0
-        },
-        "settle-core": {
-          "requests": 52,
-          "sent": 129969,
-          "max": 6385,
-          "median": 2228.0
-        },
-        "emit-core": {
-          "requests": 82,
-          "sent": 151924,
-          "max": 26602,
-          "median": 595.5
-        }
-      },
-      "generated": {
-        ".c": 92,
-        ".h": 101
-      },
-      "objects": 94,
-      "objectBytes": 1105824,
-      "bundle": [
-        47630880,
-        "e050b3112e316b50aad287e0ed051a104278e923fe418ba4b88201791043c687"
-      ],
-      "runtime": [
-        666936,
-        "ebf617a44bfe3eace13ac6ec7468f2eb3599158c7c75d8797092d1c373b03bc0"
-      ]
-    },
-    "prime": {
-      "wall": 836.45,
-      "rssGiB": 4.27,
-      "meanCores": 1.03,
+      "wall": 68.24,
+      "rssGiB": 0.0,
+      "meanCores": 0.0,
       "meanWorkerCores": 0.0,
-      "phases": {
-        "compiler": [
-          1.094742458,
-          835.336436041
-        ],
-        "emit-c": [
-          1.094742458,
-          41.737634041
-        ],
-        "bridge": [
-          42.837517625,
-          60.471502625
-        ],
-        "runtime-link": [
-          57.15494425,
-          58.26078825
-        ],
-        "guard-link": [
-          59.371702041,
-          60.471502625
-        ]
+      "rusage": {
+        "real": 67.63,
+        "user": 70.55,
+        "sys": 8.82,
+        "maxRssBytes": 1994047488
       },
-      "before": {},
-      "after": {
-        "(no suffix)": [
-          1,
-          0
-        ],
-        ".interface": [
-          712,
-          21908545
-        ],
-        ".bin": [
-          622,
-          172086092
-        ],
-        ".record": [
-          1,
-          4154535
-        ]
-      },
-      "trace": [
-        "guest sources: 0 workers parsed 0 files, kept 1697 headers",
-        "guest pieces: corecompiler reused 0 of 622, 379s after 404s checking",
-        "cemit: runtime closure 36.9s",
-        "nupp: 1434 functions in 101 modules"
-      ],
-      "scanFiles": 0,
-      "messages": {},
-      "generated": {
-        ".c": 92,
-        ".h": 101
-      },
-      "objects": 94,
-      "objectBytes": 1105936,
-      "bundle": [
-        47624872,
-        "5364062c6e035fe2a08c0c91ca8e67114719fdcd5fa08225448e9d3c5b24530c"
-      ],
-      "runtime": [
-        666936,
-        "64df58f56fc45b6b5fb962e5d7eec7d3bf179ace5ad628e7fc97e58e92abc8f2"
-      ]
-    },
-    "retained-body": {
-      "wall": 91.94,
-      "rssGiB": 2.66,
-      "meanCores": 1.34,
-      "meanWorkerCores": 0.06,
-      "phases": {
-        "compiler": [
-          1.11325475,
-          90.827124958
-        ],
-        "emit-c": [
-          1.11325475,
-          43.985273458
-        ],
-        "bridge": [
-          45.095293333,
-          63.95839745800001
-        ],
-        "runtime-link": [
-          59.472770000000004,
-          60.579539666
-        ],
-        "guard-link": [
-          61.733061208,
-          62.845257083
-        ]
-      },
+      "phases": {},
       "before": {
         "(no suffix)": [
           1,
           0
         ],
-        ".interface": [
-          712,
-          21908545
-        ],
         ".bin": [
-          622,
-          172086092
+          663,
+          86690192
+        ],
+        ".interface": [
+          788,
+          23491685
         ],
         ".record": [
           1,
-          4154535
+          4658761
         ]
       },
       "after": {
@@ -734,229 +65,180 @@
           1,
           0
         ],
-        ".interface": [
-          712,
-          21908545
-        ],
         ".bin": [
-          623,
-          172187529
+          664,
+          86793464
+        ],
+        ".interface": [
+          789,
+          23538052
         ],
         ".record": [
           1,
-          4154477
+          4658829
         ]
       },
       "trace": [
-        "parallel cold check: batches=1 modules=1 interfaces=61 imports=1 scan=421ms reusedParses=1 cachedInterfaces=1 setup=3543ms decode=373ms semantic=57ms record=63ms interface=0ms encode=26ms lower=1234ms worker=5296ms coordinatorCodec=50+5ms sent=240935 received=183080 retries=0 lanes=1:1/5296/57/373",
-        "guest module workers: corecompiler checked and lowered 1 of 622 modules with 1 workers",
-        "cemit: runtime closure 38.2s",
-        "nupp: 1434 functions in 101 modules"
+        "parallel cold check: batches=1 modules=1 interfaces=61 imports=1 scan=863ms reusedParses=1 cachedInterfaces=1 setup=2436ms decode=553ms semantic=32ms record=57ms interface=0ms encode=9ms lower=844ms worker=3931ms coordinatorCodec=62+23ms sent=609562 received=423887 retries=0 lanes=1:0/0/0/0,2:1/3931/32/553,3:0/0/0/0,4:0/0/0/0",
+        "guest module workers: corecompiler checked and lowered 1 of 663 modules with 4 workers (and checked 0 it does not carry; 69 readers kept)",
+        "cemit: runtime closure 27.1s",
+        "nupp: 1514 functions in 111 modules"
       ],
-      "scanFiles": 42,
+      "scanFiles": 111,
       "messages": {
         "scan": {
-          "requests": 3,
-          "sent": 15392,
-          "max": 7800,
-          "median": 4369
+          "requests": 10,
+          "sent": 86309,
+          "max": 11658,
+          "median": 8138.5
         },
         "check": {
           "requests": 1,
-          "sent": 225521,
-          "max": 225521,
-          "median": 225521
+          "sent": 522932,
+          "max": 522932,
+          "median": 522932
         }
       },
       "generated": {
-        ".c": 92,
-        ".h": 101
+        ".c": 99,
+        ".h": 111
       },
-      "objects": 94,
-      "objectBytes": 1107440,
+      "objects": 101,
+      "objectBytes": 1204176,
       "bundle": [
-        47624976,
-        "65fb1e8d2781a659492f7b574910d454fba6cb102ad26ab5ed370aafc4aac7d2"
+        48144736,
+        "dc4cbe22ac29702d4f49fc84fa5ccaaa95f82d2c5a010435faa3fda9ade54dd5"
       ],
       "runtime": [
-        666936,
-        "64df58f56fc45b6b5fb962e5d7eec7d3bf179ace5ad628e7fc97e58e92abc8f2"
+        719704,
+        "9d81d588a25f53f448f14b19db7d12256b7102c25603efbe6abb6ecb4dd365f1"
       ]
     },
-    "retained-layout": {
-      "wall": 722.75,
-      "rssGiB": 6.34,
-      "meanCores": 1.68,
-      "meanWorkerCores": 0.98,
-      "phases": {
-        "compiler": [
-          1.108285125,
-          721.636404333
-        ],
-        "emit-c": [
-          1.108285125,
-          44.761302792
-        ],
-        "bridge": [
-          45.881376042,
-          63.632432667
-        ],
-        "runtime-link": [
-          59.159144708,
-          61.394301833
-        ],
-        "guard-link": [
-          62.521810167,
-          63.632432667
-        ]
+    "cold": {
+      "wall": 239.4,
+      "rssGiB": 0.0,
+      "meanCores": 0.0,
+      "meanWorkerCores": 0.0,
+      "rusage": {
+        "real": 238.26,
+        "user": 570.79,
+        "sys": 37.79,
+        "maxRssBytes": 2465447936
       },
-      "before": {
-        "(no suffix)": [
-          1,
-          0
-        ],
-        ".interface": [
-          712,
-          21908545
-        ],
-        ".bin": [
-          622,
-          172086092
-        ],
-        ".record": [
-          1,
-          4154535
-        ]
-      },
+      "phases": {},
+      "before": {},
       "after": {
         "(no suffix)": [
           1,
           0
         ],
-        ".interface": [
-          2176,
-          81773762
-        ],
         ".bin": [
-          622,
-          172086092
+          663,
+          86690192
+        ],
+        ".interface": [
+          788,
+          23491685
         ],
         ".record": [
           1,
-          4154535
+          4658761
         ]
       },
       "trace": [
-        "guest module workers: checked inputs changed for core module nupp.cli.internal.terminal (interface) [paths /Volumes/bigbertha/workspaces/nupp-reuse-d8dc9456/src/nupp/cli/internal/terminal.nupp; worker said parallel worker phase=setup initializer=3 request=3 elapsedMs=0.006708979606628418",
-        "guest pieces: checking corecompiler afresh",
-        "cold check wall 165525ms, longest dependency chain 162479ms across 31 components (last first: coreroot.nupp, root.nupp, completionscommand.nupp, lsp.nupp, init.nupp, artifacts.nupp, project.nupp, chunks.nupp, lower.nupp, legacylower.nupp, kernels.nupp, artifact.nupp, spirv.nupp, maps.nupp, functiongraph.nupp, checkinputs.nupp, interfaceimage.nupp, callexpr.nupp, calls.nupp, constructors.nupp, associated.nupp, members.nupp, init.nupp, init.nupp, encoding.nupp, valuebuilder.nupp, valuebuilder.nupp, utf8.nupp, span.nupp, assert.nupp, own.nupp)",
-        "cold catalog worker 1 described 146 module trees in 1 passes",
-        "cold catalog worker 2 described 230 module trees in 1 passes",
-        "cold catalog worker 3 described 183 module trees in 1 passes",
-        "cold catalog worker 4 described 124 module trees in 1 passes",
-        "cold catalog wall time: describe=21901ms prepare=47615ms initialize=245ms emit=54978ms",
-        "parallel cold check: batches=569 modules=657 interfaces=19313 imports=1549 scan=13034ms reusedParses=237 cachedInterfaces=0 setup=26344ms decode=19348ms semantic=268087ms record=86968ms interface=170ms encode=12619ms lower=2ms worker=413629ms coordinatorCodec=4498+2434ms sent=116766559 received=122398180 retries=0 lanes=1:120/113037/65429/5262,2:221/89021/66976/5582,3:127/99422/67226/4873,4:101/112150/68456/3630",
-        "guest cold catalog: emitted 622 modules with 4 workers in 307402ms",
-        "cemit: runtime closure 38.5s",
-        "nupp: 1434 functions in 101 modules"
+        "cold check wall 90481ms, longest dependency chain 89036ms across 38 components (last first: coreroot.nupp, root.nupp, completionscommand.nupp, test.nupp, project.nupp, modules.nupp, parallelcheck.nupp, keptcatalog.nupp, piecestore.nupp, piececontracts.nupp, corepiece.nupp, route.nupp, evaluate.nupp, guest.nupp, taggedprofile.nupp, taggedstatements.nupp, taggedcalls.nupp, taggedforeign.nupp, taggedstructs.nupp, derivedmembers.nupp, graphimage.nupp, functiongraph.nupp, checkinputs.nupp, interfaceimage.nupp, callexpr.nupp, declare.nupp, operators.nupp, settypes.nupp, associated.nupp, members.nupp, init.nupp, init.nupp, encoding.nupp, valuebuilder.nupp, valuebuilder.nupp, utf8.nupp, assert.nupp, indexed.nupp)",
+        "cold catalog worker 1 described 137 module trees in 1 passes",
+        "cold catalog worker 2 described 210 module trees in 1 passes",
+        "cold catalog worker 3 described 204 module trees in 1 passes",
+        "cold catalog worker 4 described 172 module trees in 2 passes",
+        "cold catalog wall time: describe=14459ms prepare=33743ms initialize=138ms emit=38129ms",
+        "parallel cold check: batches=604 modules=698 interfaces=20153 imports=1715 scan=7040ms reusedParses=204 cachedInterfaces=0 setup=10411ms decode=8869ms semantic=142707ms record=69354ms interface=37ms encode=5947ms lower=2ms worker=237378ms coordinatorCodec=2032+1061ms sent=122782226 received=128541538 retries=0 lanes=1:117/63129/46134/2393,2:199/44811/25810/1593,3:139/59643/39413/2577,4:149/69795/31350/2306",
+        "guest cold catalog: emitted 663 modules with 4 workers in 197003ms, reusing 0 kept pieces keyed in 8275ms",
+        "cemit: runtime closure 27.1s",
+        "nupp: 1514 functions in 111 modules"
       ],
-      "scanFiles": 1788,
+      "scanFiles": 1783,
       "messages": {
         "scan": {
-          "requests": 100,
-          "sent": 11127318,
-          "max": 120628,
-          "median": 117547.5
+          "requests": 96,
+          "sent": 11440995,
+          "max": 121670,
+          "median": 119141.0
         },
         "check": {
-          "requests": 570,
-          "sent": 104344533,
-          "max": 5675800,
-          "median": 745.0
+          "requests": 604,
+          "sent": 109648234,
+          "max": 5899793,
+          "median": 739.0
         },
         "describe-core": {
           "requests": 4,
-          "sent": 1282338,
-          "max": 320877,
-          "median": 320547.0
+          "sent": 1363807,
+          "max": 341093,
+          "median": 340968.0
         },
         "prepare-core": {
           "requests": 4,
-          "sent": 1172,
-          "max": 293,
-          "median": 293.0
+          "sent": 26001,
+          "max": 7566,
+          "median": 6534.5
         },
         "settle-core": {
-          "requests": 50,
-          "sent": 128677,
-          "max": 6784,
-          "median": 2297.0
+          "requests": 51,
+          "sent": 136534,
+          "max": 6907,
+          "median": 2320
         },
         "emit-core": {
-          "requests": 82,
-          "sent": 151899,
-          "max": 26602,
-          "median": 596.5
+          "requests": 88,
+          "sent": 162327,
+          "max": 28370,
+          "median": 599.5
         }
       },
       "generated": {
-        ".c": 92,
-        ".h": 101
+        ".c": 99,
+        ".h": 111
       },
-      "objects": 94,
-      "objectBytes": 1107648,
+      "objects": 101,
+      "objectBytes": 1205296,
       "bundle": [
-        47624872,
-        "cd5769d4134a6f96c60f540a4ad2cbca21b98b4f05bb55c1073574f40e0bbd3e"
+        48144584,
+        "bbf1264686093078206587f08bc33c0ce4120a42379dc0857109dcd85cfcd0e3"
       ],
       "runtime": [
-        666936,
-        "64df58f56fc45b6b5fb962e5d7eec7d3bf179ace5ad628e7fc97e58e92abc8f2"
+        719704,
+        "9d81d588a25f53f448f14b19db7d12256b7102c25603efbe6abb6ecb4dd365f1"
       ]
     },
-    "retained-noop": {
-      "wall": 79.87,
-      "rssGiB": 2.71,
-      "meanCores": 1.48,
+    "layout": {
+      "wall": 96.14,
+      "rssGiB": 0.0,
+      "meanCores": 0.0,
       "meanWorkerCores": 0.0,
-      "phases": {
-        "compiler": [
-          1.114628333,
-          78.76954120799999
-        ],
-        "emit-c": [
-          1.114628333,
-          45.545196333
-        ],
-        "bridge": [
-          46.66727025,
-          63.292236083
-        ],
-        "runtime-link": [
-          59.905513416999995,
-          61.013596082999996
-        ],
-        "guard-link": [
-          62.184349417,
-          63.292236083
-        ]
+      "rusage": {
+        "real": 95.5,
+        "user": 220.8,
+        "sys": 17.5,
+        "maxRssBytes": 1994113024
       },
+      "phases": {},
       "before": {
         "(no suffix)": [
           1,
           0
         ],
-        ".interface": [
-          712,
-          21908545
-        ],
         ".bin": [
-          622,
-          172086092
+          664,
+          86793464
+        ],
+        ".interface": [
+          789,
+          23538052
         ],
         ".record": [
           1,
-          4154535
+          4658829
         ]
       },
       "after": {
@@ -964,104 +246,812 @@
           1,
           0
         ],
-        ".interface": [
-          712,
-          21908545
-        ],
         ".bin": [
-          622,
-          172086092
+          734,
+          113923603
+        ],
+        ".interface": [
+          859,
+          25147105
         ],
         ".record": [
           1,
-          4154535
+          4660761
         ]
       },
       "trace": [
-        "guest pieces: corecompiler reused 622 of 622, 36s after 8s checking",
-        "cemit: runtime closure 39.2s",
-        "nupp: 1434 functions in 101 modules"
+        "parallel cold check: batches=68 modules=70 interfaces=3576 imports=543 scan=590ms reusedParses=24 cachedInterfaces=366 setup=10577ms decode=13834ms semantic=38538ms record=19867ms interface=5ms encode=4542ms lower=64016ms worker=151386ms coordinatorCodec=859+87ms sent=46923234 received=40769029 retries=0 lanes=1:21/36523/4558/3186,2:24/34323/9003/3987,3:15/39784/9701/3760,4:8/40757/15276/2901",
+        "guest module workers: corecompiler checked and lowered 70 of 663 modules with 4 workers (and checked 0 it does not carry; 0 readers kept)",
+        "cemit: runtime closure 23.5s",
+        "nupp: 1514 functions in 111 modules"
+      ],
+      "scanFiles": 111,
+      "messages": {
+        "scan": {
+          "requests": 10,
+          "sent": 86309,
+          "max": 11658,
+          "median": 8138.5
+        },
+        "check": {
+          "requests": 68,
+          "sent": 46817452,
+          "max": 5834134,
+          "median": 172431.0
+        }
+      },
+      "generated": {
+        ".c": 99,
+        ".h": 111
+      },
+      "objects": 101,
+      "objectBytes": 1204592,
+      "bundle": [
+        48144584,
+        "164149e5274add26f73d8227bad421cf7b1f94c2b1101fa5916db6fe4b4f53cc"
+      ],
+      "runtime": [
+        719704,
+        "9d81d588a25f53f448f14b19db7d12256b7102c25603efbe6abb6ecb4dd365f1"
+      ]
+    },
+    "noop": {
+      "wall": 86.13,
+      "rssGiB": 0.0,
+      "meanCores": 0.0,
+      "meanWorkerCores": 0.0,
+      "rusage": {
+        "real": 85.61,
+        "user": 91.91,
+        "sys": 11.52,
+        "maxRssBytes": 2487926784
+      },
+      "phases": {},
+      "before": {
+        "(no suffix)": [
+          1,
+          0
+        ],
+        ".bin": [
+          663,
+          86690192
+        ],
+        ".interface": [
+          788,
+          23491685
+        ],
+        ".record": [
+          1,
+          4658761
+        ]
+      },
+      "after": {
+        "(no suffix)": [
+          1,
+          0
+        ],
+        ".bin": [
+          663,
+          86690192
+        ],
+        ".interface": [
+          788,
+          23491685
+        ],
+        ".record": [
+          1,
+          4658761
+        ]
+      },
+      "trace": [
+        "guest pieces: corecompiler reused 663 of 663, 8s after 5s checking",
+        "cemit: runtime closure 25.4s",
+        "nupp: 1514 functions in 111 modules"
       ],
       "scanFiles": 0,
       "messages": {},
       "generated": {
-        ".c": 92,
-        ".h": 101
+        ".c": 99,
+        ".h": 111
       },
-      "objects": 94,
-      "objectBytes": 1107456,
+      "objects": 101,
+      "objectBytes": 1204192,
       "bundle": [
-        47624872,
-        "5364062c6e035fe2a08c0c91ca8e67114719fdcd5fa08225448e9d3c5b24530c"
+        48144584,
+        "bbf1264686093078206587f08bc33c0ce4120a42379dc0857109dcd85cfcd0e3"
       ],
       "runtime": [
-        666936,
-        "64df58f56fc45b6b5fb962e5d7eec7d3bf179ace5ad628e7fc97e58e92abc8f2"
+        719704,
+        "9d81d588a25f53f448f14b19db7d12256b7102c25603efbe6abb6ecb4dd365f1"
+      ]
+    },
+    "peer-fresh": {
+      "wall": 209.43,
+      "rssGiB": 0.0,
+      "meanCores": 0.0,
+      "meanWorkerCores": 0.0,
+      "rusage": {
+        "real": 208.51,
+        "user": 530.05,
+        "sys": 29.88,
+        "maxRssBytes": 2432319488
+      },
+      "phases": {},
+      "before": {},
+      "after": {
+        "(no suffix)": [
+          1,
+          0
+        ],
+        ".interface": [
+          788,
+          23523400
+        ],
+        ".bin": [
+          663,
+          86699777
+        ],
+        ".record": [
+          1,
+          4662311
+        ]
+      },
+      "trace": [
+        "cold check wall 85135ms, longest dependency chain 83870ms across 38 components (last first: coreroot.nupp, root.nupp, completionscommand.nupp, check.nupp, project.nupp, modules.nupp, parallelcheck.nupp, keptcatalog.nupp, piecestore.nupp, piececontracts.nupp, corepiece.nupp, route.nupp, evaluate.nupp, guest.nupp, taggedprofile.nupp, taggedstatements.nupp, taggedcalls.nupp, taggedforeign.nupp, taggedstructs.nupp, derivedmembers.nupp, graphimage.nupp, functiongraph.nupp, checkinputs.nupp, interfaceimage.nupp, callexpr.nupp, declare.nupp, operators.nupp, settypes.nupp, associated.nupp, members.nupp, init.nupp, init.nupp, encoding.nupp, valuebuilder.nupp, valuebuilder.nupp, utf8.nupp, assert.nupp, tableprotocol.nupp)",
+        "cold catalog worker 1 described 110 module trees in 1 passes",
+        "cold catalog worker 2 described 247 module trees in 2 passes",
+        "cold catalog worker 3 described 163 module trees in 1 passes",
+        "cold catalog worker 4 described 201 module trees in 1 passes",
+        "cold catalog wall time: describe=12775ms prepare=35416ms initialize=144ms emit=30999ms",
+        "parallel cold check: batches=604 modules=698 interfaces=20159 imports=1724 scan=6943ms reusedParses=210 cachedInterfaces=0 setup=8914ms decode=8026ms semantic=133847ms record=62837ms interface=36ms encode=5210ms lower=2ms worker=218918ms coordinatorCodec=1846+939ms sent=122503516 received=128580881 retries=0 lanes=1:98/58793/29904/1692,2:227/42433/28267/2193,3:84/76081/47583/2018,4:195/41611/28093/2123",
+        "guest cold catalog: emitted 663 modules with 4 workers in 183267ms, reusing 0 kept pieces keyed in 8521ms",
+        "cemit: runtime closure 25.0s",
+        "nupp: 1514 functions in 111 modules"
+      ],
+      "scanFiles": 1783,
+      "messages": {
+        "scan": {
+          "requests": 96,
+          "sent": 11450390,
+          "max": 121835,
+          "median": 119238.5
+        },
+        "check": {
+          "requests": 604,
+          "sent": 109347053,
+          "max": 5805538,
+          "median": 748.0
+        },
+        "describe-core": {
+          "requests": 4,
+          "sent": 1377067,
+          "max": 344588,
+          "median": 344273.0
+        },
+        "prepare-core": {
+          "requests": 4,
+          "sent": 26001,
+          "max": 8781,
+          "median": 6586.5
+        },
+        "settle-core": {
+          "requests": 52,
+          "sent": 136685,
+          "max": 7081,
+          "median": 2484.0
+        },
+        "emit-core": {
+          "requests": 87,
+          "sent": 162024,
+          "max": 28370,
+          "median": 596
+        }
+      },
+      "generated": {
+        ".c": 99,
+        ".h": 111
+      },
+      "objects": 101,
+      "objectBytes": 1205312,
+      "bundle": [
+        48150776,
+        "9aa32adcec644db5df0c7a59a6bf9b1a30af6b464091fdfb24d3f4ccb2d77435"
+      ],
+      "runtime": [
+        719704,
+        "9b8cf3296d7f8ae86732343317dc3bd52f75da780186fbb960dcb769795b8ac8"
+      ]
+    },
+    "peer": {
+      "wall": 210.17,
+      "rssGiB": 0.0,
+      "meanCores": 0.0,
+      "meanWorkerCores": 0.0,
+      "rusage": {
+        "real": 209.15,
+        "user": 535.98,
+        "sys": 30.95,
+        "maxRssBytes": 2227142656
+      },
+      "phases": {},
+      "before": {
+        "(no suffix)": [
+          1,
+          0
+        ],
+        ".interface": [
+          753,
+          22894571
+        ],
+        ".bin": [
+          663,
+          86690192
+        ],
+        ".record": [
+          1,
+          4659939
+        ]
+      },
+      "after": {
+        "(no suffix)": [
+          1,
+          0
+        ],
+        ".interface": [
+          1541,
+          46417892
+        ],
+        ".bin": [
+          1326,
+          173389969
+        ],
+        ".record": [
+          2,
+          9322250
+        ]
+      },
+      "trace": [
+        "cold check wall 84468ms, longest dependency chain 83183ms across 38 components (last first: coreroot.nupp, root.nupp, completionscommand.nupp, build.nupp, project.nupp, modules.nupp, parallelcheck.nupp, keptcatalog.nupp, piecestore.nupp, piececontracts.nupp, corepiece.nupp, route.nupp, evaluate.nupp, guest.nupp, taggedprofile.nupp, taggedstatements.nupp, taggedcalls.nupp, taggedforeign.nupp, taggedstructs.nupp, derivedmembers.nupp, graphimage.nupp, functiongraph.nupp, checkinputs.nupp, interfaceimage.nupp, callexpr.nupp, declare.nupp, operators.nupp, settypes.nupp, associated.nupp, fixedwidth.nupp, init.nupp, init.nupp, encoding.nupp, valuebuilder.nupp, valuebuilder.nupp, utf8.nupp, assert.nupp, own.nupp)",
+        "cold catalog worker 1 described 158 module trees in 1 passes",
+        "cold catalog worker 2 described 229 module trees in 2 passes",
+        "cold catalog worker 3 described 176 module trees in 1 passes",
+        "cold catalog worker 4 described 159 module trees in 1 passes",
+        "cold catalog wall time: describe=14017ms prepare=33197ms initialize=229ms emit=30735ms",
+        "parallel cold check: batches=604 modules=698 interfaces=20149 imports=1700 scan=6678ms reusedParses=209 cachedInterfaces=0 setup=13307ms decode=7862ms semantic=127785ms record=62491ms interface=35ms encode=5098ms lower=2ms worker=216624ms coordinatorCodec=1832+915ms sent=121962261 received=128585128 retries=0 lanes=1:148/56772/20372/2106,2:201/48826/34820/2258,3:161/49830/29486/1553,4:94/61196/43106/1946",
+        "guest cold catalog: emitted 663 modules with 4 workers in 181603ms, reusing 0 kept pieces keyed in 8921ms",
+        "cemit: runtime closure 24.4s",
+        "nupp: 1514 functions in 111 modules"
+      ],
+      "scanFiles": 1783,
+      "messages": {
+        "scan": {
+          "requests": 96,
+          "sent": 11450390,
+          "max": 121835,
+          "median": 119238.5
+        },
+        "check": {
+          "requests": 604,
+          "sent": 108805499,
+          "max": 5805538,
+          "median": 748.0
+        },
+        "describe-core": {
+          "requests": 4,
+          "sent": 1377067,
+          "max": 344493,
+          "median": 344218.0
+        },
+        "prepare-core": {
+          "requests": 4,
+          "sent": 26001,
+          "max": 8143,
+          "median": 6134.0
+        },
+        "settle-core": {
+          "requests": 51,
+          "sent": 136389,
+          "max": 6124,
+          "median": 2375
+        },
+        "emit-core": {
+          "requests": 89,
+          "sent": 162606,
+          "max": 28370,
+          "median": 597
+        }
+      },
+      "generated": {
+        ".c": 99,
+        ".h": 111
+      },
+      "objects": 101,
+      "objectBytes": 1204128,
+      "bundle": [
+        48150776,
+        "9aa32adcec644db5df0c7a59a6bf9b1a30af6b464091fdfb24d3f4ccb2d77435"
+      ],
+      "runtime": [
+        719704,
+        "9b8cf3296d7f8ae86732343317dc3bd52f75da780186fbb960dcb769795b8ac8"
+      ]
+    },
+    "prime": {
+      "wall": 434.12,
+      "rssGiB": 0.0,
+      "meanCores": 0.0,
+      "meanWorkerCores": 0.0,
+      "rusage": {
+        "real": 433.77,
+        "user": 438.38,
+        "sys": 12.71,
+        "maxRssBytes": 6141804544
+      },
+      "phases": {},
+      "before": {},
+      "after": {
+        "(no suffix)": [
+          1,
+          0
+        ],
+        ".interface": [
+          753,
+          22894571
+        ],
+        ".bin": [
+          663,
+          86690192
+        ],
+        ".record": [
+          1,
+          4659939
+        ]
+      },
+      "trace": [
+        "guest sources: 0 workers parsed 0 files, kept 1737 headers",
+        "guest pieces: corecompiler reused 0 of 663, 190s after 208s checking",
+        "cemit: runtime closure 22.3s",
+        "nupp: 1514 functions in 111 modules"
+      ],
+      "scanFiles": 0,
+      "messages": {},
+      "generated": {
+        ".c": 99,
+        ".h": 111
+      },
+      "objects": 101,
+      "objectBytes": 1204336,
+      "bundle": [
+        48144584,
+        "bbf1264686093078206587f08bc33c0ce4120a42379dc0857109dcd85cfcd0e3"
+      ],
+      "runtime": [
+        719704,
+        "9d81d588a25f53f448f14b19db7d12256b7102c25603efbe6abb6ecb4dd365f1"
+      ]
+    },
+    "retained-body": {
+      "wall": 59.93,
+      "rssGiB": 0.0,
+      "meanCores": 0.0,
+      "meanWorkerCores": 0.0,
+      "rusage": {
+        "real": 58.97,
+        "user": 62.11,
+        "sys": 7.36,
+        "maxRssBytes": 1994063872
+      },
+      "phases": {},
+      "before": {
+        "(no suffix)": [
+          1,
+          0
+        ],
+        ".interface": [
+          753,
+          22894571
+        ],
+        ".bin": [
+          663,
+          86690192
+        ],
+        ".record": [
+          1,
+          4659939
+        ]
+      },
+      "after": {
+        "(no suffix)": [
+          1,
+          0
+        ],
+        ".interface": [
+          754,
+          22940939
+        ],
+        ".bin": [
+          664,
+          86793464
+        ],
+        ".record": [
+          1,
+          4660007
+        ]
+      },
+      "trace": [
+        "parallel cold check: batches=1 modules=1 interfaces=61 imports=1 scan=627ms reusedParses=1 cachedInterfaces=1 setup=2098ms decode=404ms semantic=29ms record=44ms interface=0ms encode=9ms lower=786ms worker=3370ms coordinatorCodec=46+17ms sent=609562 received=423889 retries=0 lanes=1:0/0/0/0,2:0/0/0/0,3:0/0/0/0,4:1/3370/29/404",
+        "guest module workers: corecompiler checked and lowered 1 of 663 modules with 4 workers (and checked 0 it does not carry; 69 readers kept)",
+        "cemit: runtime closure 22.1s",
+        "nupp: 1514 functions in 111 modules"
+      ],
+      "scanFiles": 111,
+      "messages": {
+        "scan": {
+          "requests": 10,
+          "sent": 86309,
+          "max": 11658,
+          "median": 8138.5
+        },
+        "check": {
+          "requests": 1,
+          "sent": 522932,
+          "max": 522932,
+          "median": 522932
+        }
+      },
+      "generated": {
+        ".c": 99,
+        ".h": 111
+      },
+      "objects": 101,
+      "objectBytes": 1205840,
+      "bundle": [
+        48144736,
+        "dc4cbe22ac29702d4f49fc84fa5ccaaa95f82d2c5a010435faa3fda9ade54dd5"
+      ],
+      "runtime": [
+        719704,
+        "9d81d588a25f53f448f14b19db7d12256b7102c25603efbe6abb6ecb4dd365f1"
+      ]
+    },
+    "retained-layout": {
+      "wall": 93.76,
+      "rssGiB": 0.0,
+      "meanCores": 0.0,
+      "meanWorkerCores": 0.0,
+      "rusage": {
+        "real": 93.64,
+        "user": 208.62,
+        "sys": 16.65,
+        "maxRssBytes": 1994063872
+      },
+      "phases": {},
+      "before": {
+        "(no suffix)": [
+          1,
+          0
+        ],
+        ".interface": [
+          753,
+          22894571
+        ],
+        ".bin": [
+          663,
+          86690192
+        ],
+        ".record": [
+          1,
+          4659939
+        ]
+      },
+      "after": {
+        "(no suffix)": [
+          1,
+          0
+        ],
+        ".interface": [
+          823,
+          24503694
+        ],
+        ".bin": [
+          733,
+          113820331
+        ],
+        ".record": [
+          1,
+          4661939
+        ]
+      },
+      "trace": [
+        "parallel cold check: batches=68 modules=70 interfaces=3578 imports=507 scan=646ms reusedParses=27 cachedInterfaces=356 setup=9600ms decode=11568ms semantic=27852ms record=18178ms interface=4ms encode=4233ms lower=69780ms worker=141221ms coordinatorCodec=805+84ms sent=40748904 received=40767957 retries=0 lanes=1:24/34075/3746/3813,2:22/33993/8977/3173,3:16/38040/2764/2982,4:6/35112/12364/1599",
+        "guest module workers: corecompiler checked and lowered 70 of 663 modules with 4 workers (and checked 0 it does not carry; 0 readers kept)",
+        "cemit: runtime closure 22.7s",
+        "nupp: 1514 functions in 111 modules"
+      ],
+      "scanFiles": 111,
+      "messages": {
+        "scan": {
+          "requests": 10,
+          "sent": 86309,
+          "max": 11658,
+          "median": 8138.5
+        },
+        "check": {
+          "requests": 68,
+          "sent": 40643393,
+          "max": 5735014,
+          "median": 164640.0
+        }
+      },
+      "generated": {
+        ".c": 99,
+        ".h": 111
+      },
+      "objects": 101,
+      "objectBytes": 1206176,
+      "bundle": [
+        48144584,
+        "164149e5274add26f73d8227bad421cf7b1f94c2b1101fa5916db6fe4b4f53cc"
+      ],
+      "runtime": [
+        719704,
+        "9d81d588a25f53f448f14b19db7d12256b7102c25603efbe6abb6ecb4dd365f1"
+      ]
+    },
+    "retained-noop": {
+      "wall": 64.15,
+      "rssGiB": 0.0,
+      "meanCores": 0.0,
+      "meanWorkerCores": 0.0,
+      "rusage": {
+        "real": 63.76,
+        "user": 77.74,
+        "sys": 8.49,
+        "maxRssBytes": 2454700032
+      },
+      "phases": {},
+      "before": {
+        "(no suffix)": [
+          1,
+          0
+        ],
+        ".interface": [
+          753,
+          22894571
+        ],
+        ".bin": [
+          663,
+          86690192
+        ],
+        ".record": [
+          1,
+          4659939
+        ]
+      },
+      "after": {
+        "(no suffix)": [
+          1,
+          0
+        ],
+        ".interface": [
+          753,
+          22894571
+        ],
+        ".bin": [
+          663,
+          86690192
+        ],
+        ".record": [
+          1,
+          4659939
+        ]
+      },
+      "trace": [
+        "guest pieces: corecompiler reused 663 of 663, 8s after 4s checking",
+        "cemit: runtime closure 22.1s",
+        "nupp: 1514 functions in 111 modules"
+      ],
+      "scanFiles": 0,
+      "messages": {},
+      "generated": {
+        ".c": 99,
+        ".h": 111
+      },
+      "objects": 101,
+      "objectBytes": 1205840,
+      "bundle": [
+        48144584,
+        "bbf1264686093078206587f08bc33c0ce4120a42379dc0857109dcd85cfcd0e3"
+      ],
+      "runtime": [
+        719704,
+        "9d81d588a25f53f448f14b19db7d12256b7102c25603efbe6abb6ecb4dd365f1"
       ]
     }
   },
+  "referenceOutputs": {
+    "catalog-facts": [
+      53504,
+      "c5082994ce0fbeb08ce02b49335e823a3b1a70c4edf4d28fb9b9625e54dfcbb9"
+    ],
+    "compiler.bundle": [
+      48144584,
+      "bbf1264686093078206587f08bc33c0ce4120a42379dc0857109dcd85cfcd0e3"
+    ],
+    "source": [
+      65,
+      "5338043a47b4a7ae0faca74c35ad9fe4f68e63ce77956829bbb4a22f61ae6d01"
+    ],
+    "runtime": [
+      719704,
+      "9d81d588a25f53f448f14b19db7d12256b7102c25603efbe6abb6ecb4dd365f1"
+    ],
+    "lowering": [
+      65,
+      "54c20c3dbd879aa378534bcb4eee88def340ef201ebeaed0971e96ca3a00bc93"
+    ],
+    "format": [
+      16,
+      "fba5c97a387aeb5343dcaa9286e954681d7e42968b908df8b86eb446c943a46e"
+    ],
+    "builder": [
+      70,
+      "ba19f9492ad78636c4442957180507f712cd1a206ac59d523414455f501618c0"
+    ],
+    "notices/libcurl-LICENSE.txt": [
+      1088,
+      "82f2f4427d6545ee5aaac4f0b80428da6cc8ba41c2cf5da3a03680ec327b9681"
+    ],
+    "notices/libuv-tree-LICENSE.txt": [
+      1337,
+      "05504284dee75c47d712644e7b06c6c1b1ebbaee5d03dd660646716c8be3e5c3"
+    ],
+    "notices/libuv-inet-LICENSE.txt": [
+      850,
+      "94c9ea5ff8756fbd01e307e0a3d44f2a0369df9d7ddc86abb278790e4a63ba0d"
+    ],
+    "notices/OpenSSL-LICENSE.txt": [
+      10175,
+      "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a"
+    ],
+    "notices/libuv-LICENSE-extra.txt": [
+      1603,
+      "262c44bd2cdba037e6d2a82fba15f5800d292bc993a6f5d6b6ea487744d02836"
+    ],
+    "notices/libuv-LICENSE.txt": [
+      1079,
+      "16de0c32b265cb7d46a6d3bd614f259dd4d693a5e26b3407b04aae8d73041f0c"
+    ],
+    "notices/zlib-LICENSE.txt": [
+      1002,
+      "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2"
+    ],
+    "lib/libuv.1.0.0.dylib": [
+      203792,
+      "8ef1646c89ab700620178f05e24d6ec6224ed2af55b3d64860ded66113b7fe61"
+    ],
+    "lib/libz.dylib": [
+      123152,
+      "2ba886a3ab35eefdfb4a2a1fc7a5f5d8bb78ecc3a8903f70460e1665938a6080"
+    ],
+    "lib/libnuppffi": [
+      120368,
+      "2f79518c5b0ba4a7c7bf6ac71e3ff114e382605672a4b3c6683483cc6599c1c2"
+    ],
+    "lib/libuv.dylib": [
+      203792,
+      "8ef1646c89ab700620178f05e24d6ec6224ed2af55b3d64860ded66113b7fe61"
+    ],
+    "lib/libnupp_crc.dylib": [
+      128176,
+      "f725748df9163554574db01fdd17cfd3512355ca7bab5b09204fbe2661933006"
+    ],
+    "lib/libuv.1.dylib": [
+      203792,
+      "8ef1646c89ab700620178f05e24d6ec6224ed2af55b3d64860ded66113b7fe61"
+    ],
+    "lib/libssl.dylib": [
+      703536,
+      "28e4c8798741b8c072c13b72f98b6ec17b08a85540085fc82a28d45615424991"
+    ],
+    "lib/libssl.3.dylib": [
+      703536,
+      "28e4c8798741b8c072c13b72f98b6ec17b08a85540085fc82a28d45615424991"
+    ],
+    "lib/libcrypto.3.dylib": [
+      4898688,
+      "3cecc483580c0cfb8af3c14b38ea3ad6c115f7231a00592458edd3f505f88d27"
+    ],
+    "lib/libcurl.4.8.0.dylib": [
+      679728,
+      "ebb46fc8444fad821c5ab7ec7a9c9fd2e9043297d6589902b7fe79ea3bba034c"
+    ],
+    "lib/libcrypto.dylib": [
+      4898688,
+      "3cecc483580c0cfb8af3c14b38ea3ad6c115f7231a00592458edd3f505f88d27"
+    ],
+    "lib/libcurl.dylib": [
+      679728,
+      "ebb46fc8444fad821c5ab7ec7a9c9fd2e9043297d6589902b7fe79ea3bba034c"
+    ],
+    "lib/libcurl.4.dylib": [
+      679728,
+      "ebb46fc8444fad821c5ab7ec7a9c9fd2e9043297d6589902b7fe79ea3bba034c"
+    ],
+    "lib/libz.1.4.dylib": [
+      123152,
+      "2ba886a3ab35eefdfb4a2a1fc7a5f5d8bb78ecc3a8903f70460e1665938a6080"
+    ],
+    "lib/libz.1.dylib": [
+      123152,
+      "2ba886a3ab35eefdfb4a2a1fc7a5f5d8bb78ecc3a8903f70460e1665938a6080"
+    ],
+    "lib/libnupp_markdown.dylib": [
+      300776,
+      "efaf8ef4434b74ecfd17da4676441a319d3fa98ab96497ba157fc23f0c189b3a"
+    ]
+  },
   "launcherSeconds": {
-    "launcher-noop": 1.0,
-    "launcher-peer": 3.56
+    "launcher-noop": 2.07,
+    "launcher-peer": 4.74
   },
   "project": {
     "app-body-fresh": {
-      "wallSeconds": 82.36,
+      "wallSeconds": 6.87,
       "ok": true,
       "diagnostics": [],
       "checked": 3,
       "reused": 0,
       "phaseMs": {
-        "bundle": 80087.95904195309,
-        "parallel check": 1095.7740000486374,
-        "generate": 347.17408299446106,
-        "check": 8.924291014671326,
-        "other": 7.0833330154418945,
-        "persist": 3.9729169607162476,
-        "write": 3.872207999229431
+        "bundle": 4006.4915419220924,
+        "parallel check": 604.913291990757,
+        "generate": 168.27845799922943,
+        "other": 6.439458966255188,
+        "check": 4.937458038330078,
+        "persist": 2.4266250133514404,
+        "write": 2.0136250257492065
       },
       "stdout": "7\n",
-      "activeBundleSha256": "25ba25adc1dd0718a9bab71c9c7b66cd0292312f0147b689ee63c1bda5d4ffb2"
+      "activeBundleSha256": "659e2b195c7b2a98a1c9d9e0da2ba45f1a8b8434e99e3e737e22ef857a7537bd"
     },
     "app-body": {
-      "wallSeconds": 83.37,
+      "wallSeconds": 19.65,
       "ok": true,
       "diagnostics": [],
       "checked": 1,
       "reused": 2,
       "phaseMs": {
-        "bundle": 82213.11487388611,
-        "generate": 313.97529089450836,
-        "other": 13.269707918167114,
-        "check": 8.307834029197693,
-        "write": 4.138917088508606,
-        "persist": 3.1134170293807983,
-        "scan": 2.164792060852051
+        "bundle": 17380.238999962807,
+        "generate": 163.74883300065994,
+        "other": 9.686791956424713,
+        "check": 3.798042058944702,
+        "write": 2.805375039577484,
+        "persist": 2.57354199886322,
+        "scan": 1.7184579968452454
       },
       "stdout": "7\n",
-      "activeBundleSha256": "25ba25adc1dd0718a9bab71c9c7b66cd0292312f0147b689ee63c1bda5d4ffb2"
+      "activeBundleSha256": "659e2b195c7b2a98a1c9d9e0da2ba45f1a8b8434e99e3e737e22ef857a7537bd"
     },
     "app-cold": {
-      "wallSeconds": 96.46,
+      "wallSeconds": 29.13,
       "ok": true,
       "diagnostics": [],
       "checked": 3,
       "reused": 0,
       "phaseMs": {
-        "bundle": 93626.76083302498,
-        "parallel check": 1081.658499956131,
-        "generate": 400.1808750629425,
-        "other": 332.7878750562668,
-        "check": 6.030791997909546,
-        "write": 3.537999987602234,
-        "persist": 3.2092909812927246,
-        "scan": 1.2412919998168945
+        "bundle": 25994.97725099325,
+        "parallel check": 618.3435829877853,
+        "generate": 192.22158300876617,
+        "other": 185.9331250190735,
+        "check": 4.200833022594452,
+        "write": 3.6243330240249634,
+        "persist": 2.4608749747276306
       },
       "stdout": "3\n",
-      "activeBundleSha256": "a83228b6b3c9b9d0e95335f26538118cad4cfa93f96fc02269beac14e77224fe"
+      "activeBundleSha256": "1f96c23f0ae4a7d111b40fa868616fbcf87102a2587f2885a084ae53b063b325"
     },
     "app-invalid-fresh": {
-      "wallSeconds": 1.75,
+      "wallSeconds": 2.94,
       "ok": false,
       "diagnostics": [
         {
@@ -1093,14 +1083,14 @@
       "phaseMs": {}
     },
     "app-invalid": {
-      "wallSeconds": 25.2,
+      "wallSeconds": 14.43,
       "ok": false,
       "diagnostics": [
         {
           "code": "NUPP0004",
           "docs": "docs/reference/diagnostics.md#failures-outside-source",
           "fixes": [],
-          "message": "...spaces/nupp-reuse-d8dc9456/src/nupp/core/guestbuild.nupp:1987: /Volumes/bigbertha/workspaces/nupp-reuse-d8dc9456/build/reuse/app/src/reader.nupp:6: no field \"x\" in Point",
+          "message": "...s/nupp-worktrees/cbb-reuse/src/nupp/core/guestbuild.nupp:2444: /Users/dowling/projects/nupp-worktrees/cbb-reuse/build/reuse/app/src/reader.nupp:6: no field \"x\" in Point",
           "notes": [],
           "related": [],
           "severity": "error"
@@ -1111,73 +1101,73 @@
       "phaseMs": {}
     },
     "app-layout-fresh": {
-      "wallSeconds": 85.61,
+      "wallSeconds": 7.04,
       "ok": true,
       "diagnostics": [],
       "checked": 3,
       "reused": 0,
       "phaseMs": {
-        "bundle": 83065.40533304214,
-        "parallel check": 1266.379333972931,
-        "generate": 332.4232499599457,
-        "other": 7.808665990829468,
-        "check": 7.3901249170303345,
-        "persist": 5.185792088508606,
-        "write": 4.115417003631592
+        "bundle": 3997.0059159994125,
+        "parallel check": 571.0835410356522,
+        "generate": 169.62233394384384,
+        "other": 6.805124998092651,
+        "check": 4.1477919816970825,
+        "persist": 2.474250018596649,
+        "write": 2.027875006198883
       },
       "stdout": "3\n",
-      "activeBundleSha256": "4ab49608c66f3550cdcd7e1d40e0c726b5df6e6fe67553c3b25b56fe894a6cea"
+      "activeBundleSha256": "634303b3d0c36018423341cc56c6adc52dcb3959492bd26800fff344d7eeeff4"
     },
     "app-layout": {
-      "wallSeconds": 89.78,
+      "wallSeconds": 20.25,
       "ok": true,
       "diagnostics": [],
       "checked": 1,
       "reused": 2,
       "phaseMs": {
-        "bundle": 88535.9676669836,
-        "generate": 347.6854169368744,
-        "other": 13.678083062171936,
-        "check": 9.97462511062622,
-        "persist": 3.765375018119812,
-        "write": 3.443666934967041,
-        "scan": 2.1980409622192383
+        "bundle": 17777.780833005905,
+        "generate": 165.6309170126915,
+        "other": 9.583208978176117,
+        "check": 3.7958329916000366,
+        "persist": 2.6896250247955322,
+        "write": 2.372332990169525,
+        "scan": 1.4484170079231262
       },
       "stdout": "3\n",
-      "activeBundleSha256": "4ab49608c66f3550cdcd7e1d40e0c726b5df6e6fe67553c3b25b56fe894a6cea"
+      "activeBundleSha256": "634303b3d0c36018423341cc56c6adc52dcb3959492bd26800fff344d7eeeff4"
     },
     "app-noop": {
-      "wallSeconds": 79.75,
+      "wallSeconds": 6.44,
       "ok": true,
       "diagnostics": [],
       "checked": 0,
       "reused": 3,
       "phaseMs": {
-        "bundle": 78699.27845811844,
-        "generate": 307.3580000400543,
-        "other": 12.198624968528748,
-        "check": 8.188082933425903,
-        "write": 4.366083979606628,
-        "scan": 1.1285419464111328
+        "bundle": 3954.3957919478416,
+        "generate": 163.38249999284744,
+        "other": 9.022499978542328,
+        "check": 4.145750045776367,
+        "write": 2.0780420303344727,
+        "scan": 1.2005419731140137
       },
       "stdout": "3\n",
-      "activeBundleSha256": "a83228b6b3c9b9d0e95335f26538118cad4cfa93f96fc02269beac14e77224fe"
+      "activeBundleSha256": "1f96c23f0ae4a7d111b40fa868616fbcf87102a2587f2885a084ae53b063b325"
     },
     "check-baseline": {
-      "wallSeconds": 1.98,
+      "wallSeconds": 2.84,
       "ok": true,
       "diagnostics": [],
       "checked": 3,
       "reused": 0,
       "phaseMs": {
-        "parallel check": 1201.8357499837875,
-        "generate": 380.8684170246124,
-        "other": 9.666959047317505,
-        "persist": 6.416290998458862
+        "parallel check": 629.9555839896202,
+        "generate": 166.68595802783966,
+        "other": 6.217583000659943,
+        "persist": 5.567292034626007
       }
     },
     "check-invalid-fresh": {
-      "wallSeconds": 1.72,
+      "wallSeconds": 2.82,
       "ok": false,
       "diagnostics": [
         {
@@ -1207,70 +1197,70 @@
       "checked": 3,
       "reused": 0,
       "phaseMs": {
-        "parallel check": 1062.3763329982758,
-        "generate": 338.7090839147568,
-        "other": 6.3739999532699585
+        "parallel check": 593.744666993618,
+        "generate": 167.99075001478195,
+        "other": 5.113665997982025
       }
     },
     "check-invalid-warm": {
-      "wallSeconds": 0.7,
+      "wallSeconds": 2.18,
       "ok": true,
       "diagnostics": [],
       "checked": 1,
       "reused": 2,
       "phaseMs": {
-        "generate": 309.1829159259796,
-        "other": 8.207792043685913,
-        "persist": 5.050291061401367,
-        "check": 3.77066707611084,
-        "scan": 1.3714169263839722
+        "generate": 164.44637501239777,
+        "other": 6.472791969776154,
+        "persist": 4.379832983016968,
+        "check": 4.056625008583069,
+        "scan": 1.691208004951477
       }
     }
   },
   "cHeaderFanout": {
-    "units": 92,
-    "medianHeaders": 9.0,
-    "maxHeaders": 44,
+    "units": 99,
+    "medianHeaders": 10,
+    "maxHeaders": 49,
     "topHeaders": [
       [
         "nuppcore.h",
-        92
+        99
       ],
       [
         "nuppedges.h",
-        91
+        98
       ],
       [
         "servicescope.h",
-        91
+        98
       ],
       [
         "heap.h",
-        62
+        64
       ],
       [
         "values.h",
-        56
+        61
       ],
       [
         "corestrings.h",
-        36
+        37
       ],
       [
         "guestscope.h",
-        35
+        36
       ],
       [
         "coreintegers.h",
-        30
+        31
       ],
       [
         "context.h",
-        29
+        30
       ],
       [
         "coretables.h",
-        27
+        28
       ],
       [
         "storage.h",
