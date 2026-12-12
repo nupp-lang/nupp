@@ -270,10 +270,10 @@ graph TD
   - [x] `edge-cache-verify-schedule` Run verify mode in a scheduled workflow
     - A workflow on a twice-daily schedule (and on dispatch) checks out `core-dev`, restores the previous run's chunk cache, and runs the suites that load cached chunks with `NUPP_COMPILE_CACHE_VERIFY=1`. Any mismatch fails the run.
     - No pull request, push or fixpoint job sets the variable. The CI change classifier and `.github/ci-coverage.json` account for the new workflow, and `cichangeclassifiertest` passes.
-- [ ] `edge-cache-followups` Measure the records and decide on interfaces (**PHASE**)
+- [x] `edge-cache-followups` Measure the records and decide on interfaces (**PHASE**)
   - [x] `edge-cache-measure` Measure the chunk cache on the test suites
     - `bench/compile-cache/results.md` records before and after suite times for the suites that load modules the compiler bundle does not carry, cold and warm, with verify mode on and off.
-  - [ ] `edge-cache-interfaces` Decide whether to restore checked interfaces from records
+  - [x] `edge-cache-interfaces` Decide whether to restore checked interfaces from records
     - Measure what a fresh process spends checking modules whose records hold, across `buildtest`, the bundle and builtin suites and `nupp check` of the compiler, and decide to restore when it saves more than a second a process.
     - The `## Interfaces` section of `bench/compile-cache/results.md` records the measured check time per process and the restore or close decision.
 - [ ] `edge-cache-restore` Restore checked interfaces from records (**PHASE**)

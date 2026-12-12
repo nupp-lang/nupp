@@ -75,6 +75,63 @@ shards. All 206 tests passed in every case.
 - Verify mode costs what the cache saves: warm with verify takes 267.0 s,
   above nothing kept. That is the reason it runs only on the schedule.
 
+## Interfaces
+
+What a fresh process spends checking modules it reuses, which restoring their
+interfaces from records would save.
+
+### `nupp check` of the compiler
+
+`./bin/nupp check --json` in a fresh worktree of this checkout (1022 modules),
+from its `timing` report. The edits are private body edits, reverted after.
+
+| Case | Wall s | Check total s | Modules redone | Serial check s |
+| --- | ---: | ---: | ---: | ---: |
+| cold | 76.2 | 71.0 | 1022 | 1.5 (parallel 55.2) |
+| warm | 8.8 | 6.7 | 0 | 1.3 |
+| body edit in `nupp.compiler.fs` | 253.2 | 75.6 | 1022 | 1.5 (parallel 57.4) |
+| that edit reverted | 79.1 | 74.1 | 2 | 65.5 |
+| body edit in `nupp.serde.internal.document` | 144.9 | 76.0 | 1022 | 1.7 (parallel 57.4) |
+| that edit reverted | 29.0 | 24.1 | 18 | 15.3 |
+
+- An edit under `src/` rebuilds the core compiler first (the rest of the wall
+  time), and its new identity redoes all 1022 modules. Records are keyed by
+  the compiler identity, so they miss here too and restore saves nothing.
+- With the compiler unchanged, the session checks only the modules that
+  changed, but it checks reused modules again to learn their interfaces. With
+  2 modules to redo, the serial check took 65.5 s; its slowest entries were
+  reused modules (`nupp.compiler.vm.legacylower` 8.9 s,
+  `nupp.compiler.types.generics` 5.0 s). With 18 modules to redo, it took
+  15.3 s. That is 10-60 s a process spent on modules whose inputs did not move.
+
+### Build, bundle and builtin suites
+
+`buildtest`, `bundletest`, `builtinregistrytest`, `builtinwithouttest`,
+`builtinpackagetest`, `builtinclosuretest` and `builtinyamltest`, on a module
+cache the full run left warm, with `NUPP_COMPILE_CACHE_TRACE=1`, took 553 s.
+No kept module was checked: the only module the chunk path met,
+`nupp.snapshot`, is checked in a project's environment, which keeps nothing.
+Records save these suites 0 s a process. Two `bundletest` cases failed only
+because the trace wrote to stderr where they read it; the full run without the
+trace failed none.
+
+### Core module chunks
+
+A fresh core chunk session spent 13.7 s checking `nupp.compiler.neutralpolicy`,
+which reads no other module, so that time is session setup and restore would
+not save it. The per-module comparison for the other 28 kept modules, a check
+with their imports checked from source against one with those interfaces
+installed through `importModules`, was not measured.
+
+### Decision
+
+Restore. `nupp check` of the compiler spends 15-65 s a process checking
+reused modules again, well over a second. The saving is in project check
+sessions, which write no records today, so
+[`edge-cache-interface-restore`](../../specs/todo/compiler/edge-keyed-compile-cache.md)
+makes them write records with interface images and installs clean ones
+through `importedModule`.
+
 ## Reproduce
 
 ```sh
