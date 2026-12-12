@@ -15,6 +15,13 @@ The owner accepted the flip at
 The [landing receipt](../../done/runtime/native-core-landing.md#native-runtime-landing)
 records the platform, bootstrap, snapshot and worker coverage.
 
+Generated C is not where this ends. Nupp has one compiler route to machine
+code, shared by ahead-of-time builds and the JIT: source, core form,
+partial evaluator, graph stage, Nupp-owned backend. The
+[partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
+retires generated C once that backend builds the runtime (`owned-runtime`,
+`delete-cemit`).
+
 ## Design
 
 The [native runtime plan](../runtime/nupp-native-runtime/nupp-native-runtime.md#design)
@@ -121,7 +128,8 @@ These waits come from the specs themselves, and the stages keep them:
   `patterns-dynamic-specialization`, `patterns-optimization` and
   `patterns-timing` in nupp-text-patterns name
   partial-evaluation-compiler, since compiled patterns are the matcher
-  specialized by its evaluator.
+  specialized by its evaluator and, for dynamic patterns, by its graph
+  stage.
 - `escape-guarded-exit-ready` in nupp-allocation-elimination needs
   `graph-function-compile` from partial-evaluation-compiler. `Depends on spec:` can
   only name a whole spec, so the stage 1 gate covers this wait by waiting on

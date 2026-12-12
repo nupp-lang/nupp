@@ -100,12 +100,14 @@ compiler of its own.
    and its residual graph is the compiled pattern. A static pattern is
    parsed, validated and specialized during the build, so static calls
    neither parse nor specialize at startup. A dynamic pattern is parsed at
-   run time and specialized by the run-time compiled tier the same way the
-   baseline JIT specializes bytecode: no compiler runs in the runtime, as
-   the partial-evaluation compiler's Decision 11 requires, and the
-   tier stitches templates the evaluator derived from the matcher at build
-   time. Where that tier is off or its budget runs out, the unspecialized
-   matcher runs the pattern with the same results.
+   run time and specialized by the
+   [graph stage](../compiler/partial-evaluation-compiler.md#graph-stage)
+   the same way it compiles a guest function from its bytecode: it
+   evaluates the matcher's graph with the Pattern AST known, and the owned
+   backend lowers the result on a worker. The program carries the graph
+   stage and the backend as compiled code, as the partial-evaluation
+   compiler's Decision 11 says. Where that tier is off or its budget runs
+   out, the unspecialized matcher runs the pattern with the same results.
 7. A Pattern exposes a deeply immutable source AST with source positions and
    capture metadata. The AST is the specialization's known input, so its
    immutability is what lets compiled code stay valid. Compiled code and
@@ -239,21 +241,24 @@ matcher.
 - **Dynamic.** A dynamic pattern is parsed once and cached by text,
   settings and Unicode version. The matcher is an interpreter of the AST,
   as the bytecode step function is an interpreter of bytecode, so its
-  run-time tier is built the same way. At build time the evaluator
-  specializes the matcher's step for each node kind, with the kind known
-  and the node's operands (literal bytes, class set, repetition bounds,
-  capture slot) and the subject unknown, and lowers each through the owned
-  backend into a template with holes for those operands and its branch
-  targets. At run time, typed runtime code stitches a hot Pattern's
-  templates in AST order, fills the holes from its nodes, and publishes
-  the code through the bridge's code export, with the Pattern as its
-  traced owner. The Pattern's immutability keeps the code valid for its
-  life. Until a Pattern is stitched, and wherever the JIT is off, the
-  unspecialized matcher runs it.
+  run-time tier is the same one: the
+  [graph stage](../compiler/partial-evaluation-compiler.md#graph-stage).
+  The bundle carries the matcher's graph. When a Pattern gets hot, the
+  graph stage evaluates that graph with the Pattern's AST known and the
+  subject, start offset and captures unknown. Reads of the deeply
+  immutable AST fold as instruction reads do for bytecode, so the node
+  kinds, literal bytes, class sets, repetition bounds and capture slots
+  become constants and the walk over the AST becomes jumps. The owned
+  backend lowers the result on a worker, and the code is published
+  through the bridge's code export, with the Pattern as its traced owner.
+  The Pattern's immutability keeps the code valid for its life. Until a
+  Pattern's code is published, and wherever the JIT is off, the
+  unspecialized matcher runs it. There are no per-node templates and no
+  stitcher: copy-and-patch was superseded on 2026-12-11.
 - **Budgets.** Static specialization runs under the evaluator's
   deterministic code and work budgets. When one runs out, unrolling a count
   or an alternative stops and the residual code keeps the loop, so the
-  pattern still runs specialized code. Stitching a dynamic pattern runs
+  pattern still runs specialized code. Specializing a dynamic pattern runs
   under the pattern limits' specialized-code cap. When that runs out, the
   pattern runs on the unspecialized matcher. Either way the result is
   slower code, never an error or a different result.
@@ -348,8 +353,8 @@ acceptance under each task.
   with versioned tables generated from Unicode data and implemented in
   Nupp. Grapheme matching and normalization are not implied.
 - **`patterns-specialization` Specialization.** Static patterns specialized
-  during the build, and dynamic patterns stitched from build-time
-  templates and published by the run-time compiled tier, as
+  during the build, and dynamic patterns specialized by the graph stage
+  at run time and published by the compiled tier, as
   [Specialization](#specialization) says.
 - **`patterns-optimization` Scalar and SIMD optimization.** Literal
   comparisons, class tests, first-byte filters, capture-free paths and SIMD
@@ -380,8 +385,8 @@ graph TD
   subgraph phase_patterns_specialization_phase["patterns-specialization-phase Specialize the matcher with the partial evaluator"]
     patterns_specialization_start["patterns-specialization-start Confirm the matcher specialization may start"]
     patterns_static_specialization["patterns-static-specialization Specialize the matcher on static patterns at build time"]
-    patterns_dynamic_templates["patterns-dynamic-templates Derive and stitch per-node matcher templates"]
-    patterns_dynamic_specialization["patterns-dynamic-specialization Publish stitched code for hot dynamic patterns"]
+    patterns_dynamic_templates["patterns-dynamic-templates Specialize the matcher's graph on a dynamic Pattern"]
+    patterns_dynamic_specialization["patterns-dynamic-specialization Publish specialized code for hot dynamic patterns"]
   end
   subgraph phase_patterns_finish["patterns-finish Optimize, test, time and adopt Pattern"]
     patterns_optimization["patterns-optimization Optimize the matcher's specialized code"]
@@ -465,14 +470,14 @@ of `patterns-dynamic-templates` and `patterns-dynamic-specialization`
       - `docs/learn/performance/patterns.md` records the matcher's residual graph size and instructions run with and without that folding.
       - A program whose patterns are all static parses and specializes no pattern at startup.
       - Specialized and unspecialized runs agree on matches, captures, errors, positions and work charged on the semantic fixtures, and two builds of the same input are byte-identical.
-    - [ ] `patterns-dynamic` Stitch dynamic patterns from build-time matcher templates
-      - [ ] `patterns-dynamic-templates` Derive and stitch per-node matcher templates
+    - [ ] `patterns-dynamic` Specialize dynamic patterns through the graph stage
+      - [ ] `patterns-dynamic-templates` Specialize the matcher's graph on a dynamic Pattern
         - Depends on spec: `partial-evaluation-compiler`
-        - The evaluator derives one template per AST node kind from the matcher at build time, and the bundle runtime carries them.
-        - Typed runtime code stitches a Pattern's templates in AST order, and the stitched code agrees with the unspecialized matcher on matches, captures, errors, positions and work charged on the semantic fixtures.
-      - [ ] `patterns-dynamic-specialization` Publish stitched code for hot dynamic patterns
+        - The bundle carries the matcher's graph, and the graph stage folds reads of a known, deeply immutable Pattern AST. No per-node template and no stitcher is added.
+        - The graph stage specializes the matcher on a Pattern parsed at run time, the owned backend lowers the result, and the code agrees with the unspecialized matcher on matches, captures, errors, positions and work charged on the semantic fixtures.
+      - [ ] `patterns-dynamic-specialization` Publish specialized code for hot dynamic patterns
         - Depends on spec: `partial-evaluation-compiler`
-        - With the JIT on, a hot dynamic Pattern's stitched code is published through the bridge's code export with the Pattern as its traced owner, and later calls run it.
+        - With the JIT on, a hot dynamic Pattern is compiled on the worker, its code is published through the bridge's code export with the Pattern as its traced owner, and later calls run it.
         - With the JIT off, or with the pattern code-size cap exhausted, the unspecialized matcher runs the pattern with the same matches, captures, errors, positions and work charged.
 - [ ] `patterns-finish` Optimize, test, time and adopt Pattern (**PHASE**)
   - [ ] `nupp-text-patterns-group-3` Optimize and test side by side (**PARALLEL**)

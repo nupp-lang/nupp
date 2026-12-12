@@ -108,6 +108,15 @@ instruction records to check image usage because name pools also hold
 ordinary strings. Regenerate derived tables and verify that removing
 legacy rows leaves the native bytecode IDs unchanged.
 
+The emitter itself went once nothing called `lower.emit`:
+`compiler/vm/legacylower.nupp`, `legacyemit.nupp`, `legacyimage.nupp` and
+`relink.nupp`, with the kernel emitter `compiler/vm/kernels.nupp`, the map
+lowering `compiler/vm/maps.nupp` and the WGSL and SPIR-V emitters under
+`compiler/gpu/`, which only it reached. `compiler/vm/lower.nupp` keeps
+`lower.functionGraph` alone. GPU map kernels return through
+`gpu-map-kernels` and automatic SIMD through `graph-vectorize` in the
+[partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#tasks).
+
 Dispositions of removed callers, one line each:
 
 - `project.emit` entry `nupp.compiler.clif.lower` (the CLIF bootstrap tool image): removed with the CLIF text lowerer and its frozen graph adapters; no successor.

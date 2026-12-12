@@ -100,7 +100,7 @@ graph TD
       - Exercise malformed register windows, invalid function and signature references, and failure before publication under both normal and spill modes.
 - [x] `cfg-legacy-tooling-cutover` Migrate the remaining tooling consumers (**PHASE**)
   - Account for hot reload and relinking, VM project emission and packaging, the emission benchmark, and retained developer tools. Preserve supported behavior and move each qualifying benchmark or fixture to its supported successor.
-  - Record the disposition of every remaining `lower.emit` reference and test the supported entry points before removing the emitter.
+  - Record the disposition of every `lower.emit` reference and test the supported entry points. No reference is left: the emitter was deleted on branch `graph-specializer-prototype`.
   - The `## Caller migration and removal` section of `specs/design/compiler/single-ir-cfg/opcode-retirement.md` lists each remaining `lower.emit` reference and its disposition.
 - [ ] `cfg-retire-legacy-lowering` Remove the opcodes and handlers only the legacy emitter used (**PHASE**)
   - Door: one-way: removing legacy-only opcode handlers and admission entries makes the runtime reject images that use those instructions.

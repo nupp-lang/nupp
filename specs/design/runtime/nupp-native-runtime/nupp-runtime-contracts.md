@@ -9,7 +9,9 @@ category: Runtime
 
 These are the architecture contracts for the
 [native runtime](../../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#design). The shipped core uses
-Nupp handlers, generated C and a C platform bridge. The
+Nupp handlers, generated C and a C platform bridge; the
+[partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#design)
+replaces generated C with the owned backend (`owned-runtime`). The
 [landing receipt](../../../done/runtime/native-core-landing.md#native-runtime-landing)
 records compiler, bootstrap and runtime acceptance on core-dev.
 
