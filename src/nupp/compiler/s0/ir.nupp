@@ -168,6 +168,9 @@ record ir.Function
     -- a function uses the registers the internal convention preserves
     -- without restoring them, as what entered the chain does.
     chained: boolean?
+    -- The blocks that seldom run (a speculation's exits), by number: laid
+    -- out after the rest, so the code that does run falls through.
+    cold: {[integer]: boolean}?
     signatures: {ir.Signature}
     importNames: {string}
     importSignatures: {integer}

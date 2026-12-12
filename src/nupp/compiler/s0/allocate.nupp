@@ -142,11 +142,20 @@ local function order(f: ir.Function, a: allocate.Allocation): ({integer}, {integ
             blockOf[i] = b
         end
     end
-    for e = #f.edgeTarget, 1, -1 do
-        local from, to = blockOf[f.edgeFrom[e]], f.edgeTarget[e]
-        assert(from > 0 and to > 0 and to <= n, "S0 allocation: invalid edge")
-        nextEdge[e], head[from] = head[from], e
-        nextPred[e], predecessors[to] = predecessors[to], e
+    -- A block's edges to cold blocks are followed first, which puts those
+    -- blocks last of what the block reaches: reverse postorder all the same.
+    local cold: {[integer]: boolean} = f.cold or {}
+    for pass = 1, 2 do
+        for e = #f.edgeTarget, 1, -1 do
+            local from, to = blockOf[f.edgeFrom[e]], f.edgeTarget[e]
+            assert(from > 0 and to > 0 and to <= n, "S0 allocation: invalid edge")
+            if (cold[to] == true) == (pass == 2) then
+                nextEdge[e], head[from] = head[from], e
+            end
+            if pass == 1 then
+                nextPred[e], predecessors[to] = predecessors[to], e
+            end
+        end
     end
     local seen, post, stack, cursor = zeros(n), {}, {}, {}
     seen[1], stack[1], cursor[1] = 1, 1, head[1]

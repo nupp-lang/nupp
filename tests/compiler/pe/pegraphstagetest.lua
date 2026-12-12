@@ -22,7 +22,9 @@ local FIELDS, HALT = harness.FIELDS, harness.HALT
 local opcode, encode, quote = harness.opcode, harness.encode, harness.quote
 local FULL = os.getenv("NUPP_PE_MEASURE") == "1"
 local ITERATIONS = FULL and 10000000 or 1000
-local ROUNDS = FULL and 5 or 1
+-- A shared machine slows some runs: the least of several is what the code
+-- costs.
+local ROUNDS = tonumber(os.getenv("NUPP_PE_ROUNDS")) or FULL and 5 or 1
 local COMPILES = FULL and 20 or 1
 local REPORT = paths.root .. "/build/pe-graphstage-measure.md"
 local INT = 0x7fff000000000000
@@ -549,9 +551,9 @@ function M.test_disassemble()
     end
 end
 
-local function median(values)
+local function least(values)
     table.sort(values)
-    return values[(#values + 1) // 2]
+    return values[1]
 end
 
 local function elapsed(row)
@@ -764,7 +766,7 @@ function M.test_measure()
     out[#out + 1] = "\n## Run time\n"
     out[
         #out + 1
-    ] = "Nanoseconds per iteration, the median of "
+    ] = "Nanoseconds per iteration, the least of "
         .. ROUNDS
         .. " runs of "
         .. ITERATIONS
@@ -781,7 +783,7 @@ function M.test_measure()
     for i, w in ipairs(ws) do
         local row, ns = {w.name, tostring(#w.body)}, {}
         for k in ipairs(kinds) do
-            ns[k] = median(samples[k][i]) / ITERATIONS * 1e9
+            ns[k] = least(samples[k][i]) / ITERATIONS * 1e9
             row[#row + 1] = ("%.2f"):format(ns[k])
         end
         row[#row + 1] = ("%.2f"):format(ns[1] / ns[4])

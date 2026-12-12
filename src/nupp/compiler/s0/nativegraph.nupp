@@ -316,6 +316,11 @@ local function lower(
     for bi, block in ipairs(g.blocks) do
         blockIndex, position, operation = bi, 0, 0
         f.blockStart[bi] = #f.op + 1
+        if block.term.leaves then
+            local cold: {[integer]: boolean} = f.cold or {}
+            cold[bi] = true
+            f.cold = cold
+        end
         if bi == 1 then
             if handler and not unbound then
                 recipes.entry(emit, 7, 3, 32)
