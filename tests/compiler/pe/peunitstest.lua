@@ -19,7 +19,7 @@ local M = {}
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
 -- The fewest units the evaluator builds: the count only goes up.
-local FLOOR = 1
+local FLOOR = 500
 
 local routed
 

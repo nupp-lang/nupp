@@ -103,6 +103,9 @@ local function externals(d: any): any
         elseif e.module == INTRINSICS and e.name == "fail" then
             return fail
         end
+        if e.binding then
+            return nil
+        end
         local found = d.constants[e.module] and d.constants[e.module][e.name]
         if found ~= nil then
             return {known = true, value = found.value, kind = found.kind ~= "int64" and found.kind or nil}
