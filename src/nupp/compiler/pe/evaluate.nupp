@@ -2798,6 +2798,21 @@ local function knownLoop(ev: any, s: any): boolean
     return true
 end
 
+-- The most iterations of a guest loop that run now. A longer loop stays a
+-- loop: the program that runs it can be paused inside it, and building it
+-- costs no more than a short one.
+const RUN_NOW_ITERATIONS = 1024
+
+-- Whether a numeric loop of known `controls` runs no more than that.
+local function briefLoop(controls: {any}): boolean
+    local start, stop, step = controls[1].value, controls[2].value, controls[3].value
+    if type(start) ~= "number" or type(stop) ~= "number" or type(step) ~= "number" or step == 0 then
+        return true
+    end
+
+    return (stop - start) / step < RUN_NOW_ITERATIONS
+end
+
 local function plannedLoop(ev: any, s: any): nil
     local b = ev.b
     local stat = s.node
@@ -2812,7 +2827,7 @@ local function plannedLoop(ev: any, s: any): nil
         -- A guest loop of known controls runs now when every other value it
         -- reads is known too; otherwise it is the profile's loop, as in
         -- `functiongraph`, whose counter no unrolling leaves unknown.
-        if not ev.tagged or known and knownLoop(ev, s) then
+        if not ev.tagged or known and briefLoop(controls) and knownLoop(ev, s) then
             exec(ev, s.desugared)
             return
         end

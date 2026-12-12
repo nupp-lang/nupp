@@ -1020,7 +1020,7 @@ end
     )
 end
 
--- What functiongraph refuses too stays refused by name: an owning
+-- What functiongraph refuses too stays refused, by its refusal: an owning
 -- temporary in a condition only some paths evaluate.
 function M.temporariesInAConditionAreRefusedAsFunctiongraphRefusesThem()
     local head = SOURCE:sub(1, (SOURCE:find("\n-- A file that holds the file it is given.", 1, true)))
@@ -1032,7 +1032,7 @@ function M.temporariesInAConditionAreRefusedAsFunctiongraphRefusesThem()
         route.profile(tagged.forVersion(8))
     )
     test(not ok, "built")
-    test(tostring(problem):find(cleanups.REFUSAL .. ": owning temporary in a condition", 1, true), tostring(problem))
+    test(tostring(problem):find("owning temporaries in a condition", 1, true), tostring(problem))
     ok, problem = pcall(program.compile, recordfactory.describe({checked(head .. body)}, NAME), tagged.forVersion(8))
     test(not ok, "functiongraph built it")
     test(tostring(problem):find("owning temporaries in a condition", 1, true), tostring(problem))

@@ -12,8 +12,7 @@ of the owner's module, and answers nil where the core form or the evaluator
 refuses, so `programgraph.ownerGraph` lowers that owner through
 `functiongraph` as before. A function that acquires cleanups is built by
 the evaluator with the tagged profile's cleanup variant, and one it refuses
-is an error, except in a chunk the running program loads, where
-`functiongraph` builds it. Module initializers are routed the same way, from the core
+by `functiongraph` with that variant. Module initializers are routed the same way, from the core
 form's initializer, except one that acquires cleanups. A graph the
 evaluator built meets the gates every owner's graph passes (`refusal`)
 before the profile answers it, so a program compiled whole and one compiled
@@ -218,17 +217,11 @@ export function profile(base: any): any
     end
 
     -- Where the evaluator does not build function owner `owner`,
-    -- `functiongraph` does, with `base` itself (nil). A function that
-    -- acquires cleanups is the evaluator's alone in a built program: one it
-    -- refuses is an error that says why. In a chunk the running program
-    -- loads, a module instance's included, `functiongraph` builds it with
-    -- the profile's cleanup variant, as it did before chunks were routed.
-    local function fallback(p: any, owner: any, why: {string}): any
+    -- `functiongraph` does, with `base` itself (nil), or for a function
+    -- that acquires cleanups with the profile's cleanup variant.
+    local function fallback(p: any, owner: any): any
         if owner.kind == "function" and p.cleanupOwners ~= nil and p.cleanupOwners[owner.id] then
-            if p.chunk then
-                return programgraph.ownerGraph(p, owner, base)
-            end
-            error("evaluate: a function that acquires cleanups was refused: " .. table.concat(why, "; "), 0)
+            return programgraph.ownerGraph(p, owner, base)
         end
 
         return nil
@@ -266,7 +259,7 @@ export function profile(base: any): any
         end
         routes[owner] = why
 
-        return fallback(p, owner, why as {string})
+        return fallback(p, owner)
     end
     -- Every function owner is routed, and the evaluator picks the cleanup
     -- variant of one that acquires cleanups itself (`evaluate.ownerGraph`).
