@@ -243,6 +243,13 @@ eval = function(f: any, e: any): any
         return eval(f, e.operand)
     elseif kind == "vararg" then
         return f.varargs[1]
+    elseif kind == "seq" then
+        -- Statements run for the value after them. One that leaves the
+        -- function or a loop from inside an expression is not followed.
+        if exec(f, e.stats) ~= NORMAL then
+            error("interpret: an exit inside an expression", 0)
+        end
+        return eval(f, e.value)
     end
 
     error("interpret: unknown expression " .. tostring(kind))
