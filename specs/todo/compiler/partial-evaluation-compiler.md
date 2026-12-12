@@ -229,6 +229,12 @@ nothing, so nothing else marked them cold. It stands in for a type
 profile. `sum` went from 3.04 to 2.09 ns and `sums` from 5.55 to 4.28
 (1.44 and 1.38 times the interpreter).
 
+With `options.integers` the way an object takes is cold as well, in a
+handler that tests an operand for an integer, and the `bits` pass decides
+a comparison for equality that the bits known of its operands settle (a
+value tagged as an integer is never nil). `sum` runs at 1.70 ns and `sums`
+at 3.38 (1.76 and 1.81 times the interpreter).
+
 The graph stage's optimizations run under a pass manager
 (`nupp.compiler.pe.graphpasses`): a pass is a named function that answers
 how many changes it made, a pipeline is stages of pass names run to a fixed

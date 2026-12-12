@@ -350,11 +350,13 @@ end
 -- path the handler's author kept out of line; a profile would say it of
 -- the paths a program does not take.
 -- The edge of each branch of `h` that a value which is not an integer
--- takes, by block: the branch tests an operand's tag against the integer's,
--- in its own block or in one that passes the answer on.
+-- takes, by block: the branch tests an operand's tag against the integer's
+-- or an object's, in its own block or in one that passes the answer on.
 local function integerTests(h: any): {[integer]: integer}
     local MASK: integer = math.tointeger(tonumber("0xffff000000000000")) as integer
     local INTEGER: integer = 0x7fff000000000000
+    local TAGS: integer = 0x7fff000000000000
+    local OBJECT: integer = 0x7ffd000000000000
     local defs: any = {}
     for _, b in ipairs(h.blocks) do
         for at, dst in ipairs(b.dst) do
@@ -386,6 +388,10 @@ local function integerTests(h: any): {[integer]: integer}
     end
 
     local out: {[integer]: integer} = {}
+    -- The tests for an object, which say nothing of an integer in a handler
+    -- that tests for none: GetCell's operand is an object.
+    local objects: {[integer]: integer} = {}
+    local integers = false
     for bi, b in ipairs(h.blocks) do
         if b.term.kind == "branch" then
             local v = b.term.value
@@ -400,14 +406,23 @@ local function integerTests(h: any): {[integer]: integer}
                 if masked == nil or masked.op ~= "IAnd" then
                     masked, tag = defs[d.args[2]], literal(d.args[1])
                 end
-                local tested = masked ~= nil
+                local mask = masked ~= nil
                     and masked.op == "IAnd"
-                    and tag == INTEGER
-                    and (literal(masked.args[1]) == MASK or literal(masked.args[2]) == MASK)
-                if tested then
+                    and (literal(masked.args[1]) or literal(masked.args[2]))
+                    or nil
+                if mask == MASK and tag == INTEGER then
                     out[bi] = d.args[3] == "==" and 2 or 1
+                    integers = true
+                elseif mask == TAGS and tag == OBJECT then
+                    -- An integer is no object: the way an object takes.
+                    objects[bi] = d.args[3] == "==" and 1 or 2
                 end
             end
+        end
+    end
+    if integers then
+        for bi, edge in pairs(objects) do
+            out[bi] = edge
         end
     end
 
@@ -1633,6 +1648,95 @@ end
 -- Makes a jump of each branch on a value an earlier branch decided: one
 -- whose block is reached only by way of one edge of a branch on an equal
 -- value (`numbering`).
+-- Decides a branch on a comparison for equality that the bits known of its
+-- operands settle: a value tagged as an integer is never nil. What is known
+-- of a value is the bits every way of making it sets and the bits every way
+-- clears, through the literals, `and`, `or` and select that make it and the
+-- block parameters that carry it.
+local function bits(g: any): integer
+    local ones: {[integer]: integer} = {}
+    local zeros: {[integer]: integer} = {}
+    local changed = true
+    local rounds: integer = 0
+    while changed and rounds < 16 do
+        changed = false
+        rounds = rounds + 1
+
+        local function set(v: integer, one: integer, zero: integer): nil
+            if ones[v] ~= one or zeros[v] ~= zero then
+                ones[v], zeros[v] = one, zero
+                changed = true
+            end
+        end
+
+        for _, b in ipairs(g.blocks) do
+            for at, v in ipairs(b.dst) do
+                local op, args = b.op[at], b.args[at]
+                local x: integer = (op == "IAnd" or op == "IOr") and args[1] or op == "NativeSelect" and args[2] or 0
+                local y: integer = (op == "IAnd" or op == "IOr") and args[2] or op == "NativeSelect" and args[3] or 0
+                local xo, xz, yo, yz = ones[x], zeros[x], ones[y], zeros[y]
+                if v == 0 then
+                    -- Nothing made.
+                elseif op == "NativeConstant" then
+                    local k = math.tointeger(tonumber(args[1]))
+                    if k ~= nil then
+                        set(v, k as integer, ~(k as integer))
+                    end
+                elseif xo ~= nil and xz ~= nil and yo ~= nil and yz ~= nil then
+                    if op == "IAnd" then
+                        set(v, xo & yo, xz | yz)
+                    elseif op == "IOr" then
+                        set(v, xo | yo, xz & yz)
+                    else
+                        set(v, xo & yo, xz & yz)
+                    end
+                elseif x == 0 and ones[v] == nil then
+                    set(v, 0, 0)
+                end
+            end
+            for _, e in ipairs(b.term.edges or {}) do
+                for i, p in ipairs(g.blocks[e.target].params) do
+                    local fo, fz, po, pz = ones[e.args[i]], zeros[e.args[i]], ones[p], zeros[p]
+                    if (fo == nil or fz == nil) and rounds > 1 then
+                        -- Made by nothing here, as the handler's own
+                        -- parameters are: nothing is known of it.
+                        fo, fz = 0, 0
+                    end
+                    if fo ~= nil and fz ~= nil and (po == nil or pz == nil) then
+                        set(p, fo, fz)
+                    elseif fo ~= nil and fz ~= nil and po ~= nil and pz ~= nil then
+                        set(p, po & fo, pz & fz)
+                    end
+                end
+            end
+        end
+    end
+    if changed then
+        return 0
+    end
+    local changes: integer = 0
+    for _, b in ipairs(g.blocks) do
+        local term = b.term
+        if term.kind == "branch" then
+            for at, v in ipairs(b.dst) do
+                local args = b.args[at]
+                if v == term.value and b.op[at] == "NativeICmp" and (args[3] == "==" or args[3] == "~=") then
+                    local xo, xz, yo, yz = ones[args[1]], zeros[args[1]], ones[args[2]], zeros[args[2]]
+                    if xo ~= nil and xz ~= nil and yo ~= nil and yz ~= nil and (xo & yz | xz & yo) ~= 0 then
+                        -- They differ: `==` takes its second edge.
+                        local which: integer = args[3] == "==" and 2 or 1
+                        term.kind, term.value, term.edges = "jump", nil, {term.edges[which]}
+                        changes = changes + 1
+                        break
+                    end
+                end
+            end
+        end
+    end
+
+    return changes
+end
+
 local function decide(g: any, analyses: any): integer
     local cfg = analyses.get("flow")
     local vn = numbering(g, cfg)
@@ -1691,6 +1795,7 @@ export const PASSES: any = {
     unnegate = {name = "unnegate", run = unnegate},
     thread = {name = "thread", run = thread},
     decide = {name = "decide", run = decide},
+    bits = {name = "bits", run = bits},
     peel = {name = "peel", run = peel},
     split = {name = "split", run = split},
     parameters = {name = "parameters", run = parameters},
@@ -1707,7 +1812,7 @@ const TIDY: any = {name = "tidy", passes = {"merge", "parameters", "prune"}, req
 -- The passes that feed each other, to a fixed point.
 const SIMPLIFY: any = {
     name = "simplify",
-    passes = {"merge", "number", "unnegate", "prune", "split", "thread", "decide"},
+    passes = {"merge", "number", "unnegate", "prune", "split", "thread", "decide", "bits"},
     rounds = 4
 }
 
