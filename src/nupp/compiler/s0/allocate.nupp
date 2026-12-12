@@ -376,7 +376,7 @@ local function placed(kinds: {integer}, target: allocate.Target, shift: integer)
     local ints: integer = 0
     local fps: integer = 0
     for p, kind in ipairs(kinds) do
-        if ir.isFloat(kind) then
+        if ir.floatBank(kind) then
             fps = fps + 1
             result[p + shift] = floats[fps] or 0
         else
@@ -419,13 +419,13 @@ local function placements(f: ir.Function, target: allocate.Target): {integer}
             end
             local result = f.result[i]
             if result ~= 0 and f.result2[i] == 0 then
-                fixed[result] = ir.isFloat(f.valueKinds[result]) and (floats[1] or 0) or (integers[1] or 0)
+                fixed[result] = ir.floatBank(f.valueKinds[result]) and (floats[1] or 0) or (integers[1] or 0)
             end
         elseif op == RETURN then
             for p = 1, f.nargs[i] do
                 local value = f.args[first + p - 1]
                 if fixed[value] == 0 then
-                    fixed[value] = ir.isFloat(f.valueKinds[value]) and (floats[1] or 0) or (integers[p] or 0)
+                    fixed[value] = ir.floatBank(f.valueKinds[value]) and (floats[1] or 0) or (integers[p] or 0)
                 end
             end
         end
@@ -490,7 +490,7 @@ local function shared(
     end
 
     for _, v in ipairs(values) do
-        local list = ir.isFloat(f.valueKinds[v]) and target.floatRegisters or target.integerRegisters
+        local list = ir.floatBank(f.valueKinds[v]) and target.floatRegisters or target.integerRegisters
         local copied = hint[v] ~= 0 and a.location[hint[v]] or 0
         local sent = passed[v] ~= 0 and a.location[passed[v]] or 0
         local keep = a.acrossLoopCall[v] == true or a.acrossC[v] and not a.acrossInternal[v]
@@ -626,7 +626,7 @@ local function registers(f: ir.Function, a: allocate.Allocation, target: allocat
     end
     local occupied = zeros(96)
     for _, v in ipairs(saving and {} or values) do
-        local list = ir.isFloat(f.valueKinds[v]) and target.floatRegisters or target.integerRegisters
+        local list = ir.floatBank(f.valueKinds[v]) and target.floatRegisters or target.integerRegisters
         local selected: integer = 0
         local victim: integer = 0
         local copied = hint[v] ~= 0 and a.location[hint[v]] or 0
@@ -684,6 +684,14 @@ local function registers(f: ir.Function, a: allocate.Allocation, target: allocat
                 a.spillKinds[a.spillSlots], a.spillValues[a.spillSlots] = f.valueKinds[v], v
                 a.saveSlot[v] = a.spillSlots
             end
+        end
+    end
+    -- A vector has no slot to go to: a slot is one word, and a register a
+    -- call preserves keeps only its low half.
+    for _, v in ipairs(values) do
+        if f.valueKinds[v] == ir.V128 then
+            assert(not a.acrossInternal[v] and not a.acrossC[v], "S0 allocation: a vector value is live across a call")
+            assert(a.location[v] > 0 and a.saveSlot[v] == 0, "S0 allocation: a vector value is spilled")
         end
     end
 end
@@ -785,7 +793,7 @@ function allocate.parallel(
                 first = first + 1
             end
             local saved = source[first]
-            local scratch = ir.isFloat(kinds[first]) and target.scratchFloat or target.scratchInt
+            local scratch = ir.floatBank(kinds[first]) and target.scratchFloat or target.scratchInt
             appendMove(a, saved, scratch, kinds[first])
             local i = readers[slot(saved)]
             while i ~= 0 do

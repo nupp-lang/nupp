@@ -211,5 +211,80 @@ block3():
     end
     assert(stores > 0, "S0 select: no preserved register kept in a large frame")
 
-    return "selector entry, spill, cycle, indirect-call, derived-stack refusal and large-frame cases passed"
+    local vectors = [[
+function %vector(i64, i64) -> i64 tail {
+block0(v0: i64, v1: i64):
+    v2 = vsplat.i64x2 0
+    v3 = iconst.i64 0
+    jump block1(v3, v2)
+block1(v4: i64, v5: v128):
+    v6 = vload.i64x2 v0, v4
+    v7 = vbin.i64x2 add v5, v6
+    v8 = iconst.i64 16
+    v9 = iadd v4, v8
+    v10 = icmp ult v9, v1
+    brif v10, block1(v9, v7), block2(v7)
+block2(v11: v128):
+    v12 = vload.i64x2 v0+32
+    v13 = vbin.i64x2 add v11, v12
+    v14 = vreduce.i64x2 add v13
+    return v14
+}
+]]
+    local wide = compile(vectors, false)
+
+    local function count(mask: integer, form: integer): integer
+        local found: integer = 0
+        for _, selected in ipairs(wide.words) do
+            if selected & mask == form then
+                found = found + 1
+            end
+        end
+
+        return found
+    end
+
+    assert(count(0xffe0fc00, arm.add_2d(0, 0, 0)) == 2, "S0 select: add.2d for each vbin")
+    assert(count(0xffe0fc00, arm.ldr_q_reg(0, 0, 0)) == 1, "S0 select: a vector load at a register offset")
+    assert(count(0xffc00000, arm.ldr_q(0, 0, 0)) == 1, "S0 select: a vector load at an immediate offset")
+    assert(count(0xffffffe0, arm.movi_zero(0)) == 1, "S0 select: a zero vector")
+    assert(count(0xfffffc1f, arm.addp_d(31, 0)) == 1, "S0 select: the lanes summed in the float scratch")
+    assert(count(0xffffffe0, arm.fmov_to_int(64, 0, 31)) == 1, "S0 select: the sum moved to its integer register")
+    assert(count(0xfffffc00, arm.fmov(64, 0, 0)) == 0, "S0 select: a scalar move of a vector")
+    for op = ir.OP_VLOAD, ir.OP_VREDUCE do
+        assert(wide.opCounts[op] > 0 and wide.opWords[op] > 0)
+    end
+    -- Two vectors a loop passes back crossed over: three whole-register
+    -- moves through the float scratch.
+    wide = compile(
+        [[
+function %swap(i64, i64) -> i64 tail {
+block0(v0: i64, v1: i64):
+    v2 = vload.i64x2 v0
+    v3 = vload.i64x2 v0+16
+    jump block1(v1, v2, v3)
+block1(v4: i64, v5: v128, v6: v128):
+    v7 = iconst.i64 1
+    v8 = isub v4, v7
+    brif v8, block1(v8, v6, v5), block2(v5)
+block2(v9: v128):
+    v10 = vreduce.i64x2 add v9
+    return v10
+}
+]],
+        false
+    )
+    assert(count(0xffe0fc00, arm.mov_16b(0, 0)) == 3, "S0 select: a vector swap")
+    assert(count(0xfffffc00, arm.fmov(64, 0, 0)) == 0, "S0 select: a scalar move of a vector")
+    -- No register for a vector, a vector no vector operation made, and a
+    -- splat with no form are refused.
+    assert(not pcall(compile, vectors, true))
+    assert(not pcall(compile, (vectors:gsub("vsplat.i64x2 0", "vsplat.i64x2 1")), false))
+    local smuggled = reader.read(vectors)[1]
+    local target = selector.target()
+    local allocation = allocate.run(smuggled, target)
+    smuggled.op[5] = ir.opcode("fadd")
+    assert(not pcall(selector.run, smuggled, allocation))
+
+    return "selector entry, spill, cycle, indirect-call, derived-stack refusal, large-frame and vector cases passed"
 end

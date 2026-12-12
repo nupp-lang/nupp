@@ -12,6 +12,99 @@ block0(v0: i64):
 }
 ]]
 
+    -- A sum of the first `count` of 1,024 words, `repeats` times over (at
+    -- least once), each sum added to the answer. Word i holds (i + 1) *
+    -- 0x100000001, so a lane that kept only its low half would show. The
+    -- vector form sums two lanes at a time while two words remain, then
+    -- hands the scalar loop, the same one, what is left; `vector = false`
+    -- gives the scalar loop the whole count.
+    local SUM_WORDS = 1024
+    local SUM_WORD = 0x100000001
+
+    local vectorLoop = [[
+    v21 = vsplat.i64x2 0
+    v22 = iconst.i64 0
+    brif v17, block4(v22, v21), block5(v21)
+block4(v23: i64, v24: v128):
+    v25 = vload.i64x2 v2, v23
+    v26 = vbin.i64x2 add v24, v25
+    v27 = iconst.i64 16
+    v28 = iadd v23, v27
+    v29 = icmp ult v28, v17
+    brif v29, block4(v28, v26), block5(v26)
+block5(v30: v128):
+    v31 = vreduce.i64x2 add v30
+    jump block6(v15, v31)
+]]
+    local scalarStart = [[
+    v22 = iconst.i64 0
+    jump block6(v15, v22)
+]]
+
+    local function sum(name, vector)
+        return (
+            [[
+function %%%s(i64, i64) -> i64 tail {
+    ss0 = explicit_slot %d, align = 16
+block0(v0: i64, v1: i64):
+    v2 = stack_addr.i64 ss0
+    v3 = iconst.i64 0
+    jump block1(v3)
+block1(v4: i64):
+    v5 = iconst.i64 1
+    v6 = iadd v4, v5
+    v7 = iconst.i64 %d
+    v8 = imul v6, v7
+    v9 = iconst.i64 3
+    v10 = ishl v4, v9
+    v11 = iadd v2, v10
+    store v8, v11
+    v12 = iconst.i64 %d
+    v13 = icmp ult v6, v12
+    brif v13, block1(v6), block2()
+block2():
+    v14 = iconst.i64 %d
+    v15 = band v0, v14
+    v16 = iconst.i64 3
+    v17 = ishl v15, v16
+    v18 = iconst.i64 0
+    jump block3(v1, v18)
+block3(v19: i64, v20: i64):
+%sblock6(v32: i64, v33: i64):
+    v34 = icmp ult v32, v0
+    brif v34, block7(), block8()
+block7():
+    v35 = iconst.i64 3
+    v36 = ishl v32, v35
+    v37 = iadd v2, v36
+    v38 = load.i64 v37
+    v39 = iadd v33, v38
+    v40 = iconst.i64 1
+    v41 = iadd v32, v40
+    jump block6(v41, v39)
+block8():
+    v42 = iadd v20, v33
+    v43 = iconst.i64 1
+    v44 = isub v19, v43
+    brif v44, block3(v44, v42), block9()
+block9():
+    return v42
+}
+]]
+        ):format(name, SUM_WORDS * 8, SUM_WORD, SUM_WORDS, vector and -2 or 0, vector and vectorLoop or scalarStart)
+    end
+
+    -- What `sum` answers (wrapping, as the code does).
+    local function summed(count, repeats)
+        return repeats * SUM_WORD * (count * (count + 1) // 2)
+    end
+
+    local sumRuns = {}
+    for _, count in ipairs({0, 1, 2, 3, 17, SUM_WORDS}) do
+        sumRuns[#sumRuns + 1] = {args = {count, 1}, result = summed(count, 1)}
+    end
+    sumRuns[#sumRuns + 1] = {args = {17, 3}, result = summed(17, 3)}
+
     return {
         {
             name = "leaf",
@@ -982,6 +1075,74 @@ block3():
                     stores = stores + stored
                 end
                 assert(stores > 0, "no preserved register is stored through a made address")
+            end
+        },
+        {
+            -- A wrapping 64-bit sum, two lanes at a time (NUPP_S0_MEASURE=1
+            -- times it against `ssum`). A vector has no slot to spill to.
+            name = "vsum",
+            text = sum("vsum", true),
+            runs = sumRuns,
+            spill = false,
+            measure = {count = SUM_WORDS, result = summed},
+            check = function(codes)
+                assert(inspect.count(codes, "vsum", inspect.isVectorAdd) == 1, "no add.2d, or more than the loop's")
+                assert(inspect.count(codes, "vsum", inspect.isVectorLoadIndexed) == 1, "no ldr q at a register offset")
+                assert(inspect.count(codes, "vsum", inspect.isVectorPairSum) == 1, "the lanes are not summed by addp")
+                -- The accumulator stays in one register round the loop.
+                assert(inspect.count(codes, "vsum", inspect.isVectorMove) <= 1, "the accumulator moves in the loop")
+            end
+        },
+        {
+            -- The same sum by the scalar loop alone.
+            name = "ssum",
+            text = sum("ssum", false),
+            runs = sumRuns,
+            measure = {count = SUM_WORDS, result = summed},
+            check = function(codes)
+                assert(inspect.count(codes, "ssum", inspect.isVectorLoadIndexed) == 0, "the scalar twin loads a vector")
+            end
+        },
+        {
+            -- Two vectors a loop passes back crossed over move whole, all
+            -- 128 bits of each, through the float scratch: a scalar move
+            -- would clear the upper lane. Loaded at immediate offsets.
+            name = "vswap",
+            text = [[
+function %vswap(i64) -> i64 tail {
+    ss0 = explicit_slot 32, align = 16
+block0(v0: i64):
+    v1 = stack_addr.i64 ss0
+    v2 = iconst.i64 5
+    store v2, v1
+    v3 = iconst.i64 7
+    store v3, v1+8
+    v4 = iconst.i64 11
+    store v4, v1+16
+    v5 = iconst.i64 0x1300000000
+    store v5, v1+24
+    v6 = vload.i64x2 v1
+    v7 = vload.i64x2 v1+16
+    jump block1(v0, v6, v7)
+block1(v8: i64, v9: v128, v10: v128):
+    v11 = iconst.i64 1
+    v12 = isub v8, v11
+    brif v12, block1(v12, v10, v9), block2(v9)
+block2(v13: v128):
+    v14 = vreduce.i64x2 add v13
+    return v14
+}
+]],
+            runs = {
+                {args = {1}, result = 12},
+                {args = {2}, result = 0x1300000000 + 11},
+                {args = {3}, result = 12},
+                {args = {4}, result = 0x1300000000 + 11}
+            },
+            spill = false,
+            check = function(codes)
+                assert(inspect.count(codes, "vswap", inspect.isVectorLoad) == 2, "no ldr q at an immediate offset")
+                assert(inspect.count(codes, "vswap", inspect.isVectorMove) >= 3, "the swap is not three whole moves")
             end
         }
     }

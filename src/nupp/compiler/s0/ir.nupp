@@ -3,8 +3,18 @@ module nupp.compiler.s0.ir
 local ir = {}
 
 ir.I8, ir.I16, ir.I32, ir.I64, ir.F32, ir.F64 = 1, 2, 3, 4, 5, 6
+-- A 128-bit vector, whose lanes the operation reading it names (its `aux`,
+-- a shape). It lives in the float bank, is never spilled and never crosses
+-- a call: a call preserves at most the low half of such a register.
+ir.V128 = 7
 ir.INTERNAL, ir.C = 1, 2
-ir.kindNames = {"i8", "i16", "i32", "i64", "f32", "f64"}
+ir.kindNames = {"i8", "i16", "i32", "i64", "f32", "f64", "v128"}
+-- The lanes of a vector operation (its `aux`): two 64-bit integers.
+ir.SHAPE_I64X2 = 1
+ir.shapeNames = {"i64x2"}
+-- What `vbin` and `vreduce` do lane by lane (their `imm`).
+ir.VECTOR_ADD = 1
+ir.vectorOperatorNames = {"add"}
 const ir.OP_ICONST = 1 as 1
 const ir.OP_FCONST = 2 as 2
 const ir.OP_IADD = 3 as 3
@@ -59,6 +69,14 @@ const ir.OP_JUMP = 51 as 51
 const ir.OP_BRIF = 52 as 52
 const ir.OP_RETURN = 53 as 53
 const ir.OP_TRAP = 54 as 54
+-- The vector operations. `vload` reads a vector at its first argument plus
+-- `imm`, or plus its second argument, a byte offset. `vsplat` makes one
+-- whose lanes all hold `imm`. `vbin` combines two vectors lane by lane, and
+-- `vreduce` combines the lanes of one into a scalar.
+const ir.OP_VLOAD = 55 as 55
+const ir.OP_VSPLAT = 56 as 56
+const ir.OP_VBIN = 57 as 57
+const ir.OP_VREDUCE = 58 as 58
 ir.opNames = {
     [ir.OP_ICONST] = "iconst",
     [ir.OP_FCONST] = "fconst",
@@ -113,7 +131,11 @@ ir.opNames = {
     [ir.OP_JUMP] = "jump",
     [ir.OP_BRIF] = "brif",
     [ir.OP_RETURN] = "return",
-    [ir.OP_TRAP] = "trap"
+    [ir.OP_TRAP] = "trap",
+    [ir.OP_VLOAD] = "vload",
+    [ir.OP_VSPLAT] = "vsplat",
+    [ir.OP_VBIN] = "vbin",
+    [ir.OP_VREDUCE] = "vreduce"
 }
 ir.conditionNames = {
     "eq",
@@ -141,6 +163,8 @@ ir.conditionNames = {
 local opByName: {[string]: integer} = {}
 local kindByName: {[string]: integer} = {}
 local conditionByName: {[string]: integer} = {}
+local shapeByName: {[string]: integer} = {}
+local vectorOperatorByName: {[string]: integer} = {}
 for id, name in ipairs(ir.opNames) do
     opByName[name] = id
 end
@@ -149,6 +173,12 @@ for id, name in ipairs(ir.kindNames) do
 end
 for id, name in ipairs(ir.conditionNames) do
     conditionByName[name] = id
+end
+for id, name in ipairs(ir.shapeNames) do
+    shapeByName[name] = id
+end
+for id, name in ipairs(ir.vectorOperatorNames) do
+    vectorOperatorByName[name] = id
 end
 
 record ir.Signature
@@ -217,6 +247,14 @@ function ir.condition(name: string): integer
     return (assert(conditionByName[name], "S0: unsupported condition " .. name))
 end
 
+function ir.shape(name: string): integer
+    return (assert(shapeByName[name], "S0: unsupported vector shape " .. name))
+end
+
+function ir.vectorOperator(name: string): integer
+    return (assert(vectorOperatorByName[name], "S0: unsupported vector operator " .. name))
+end
+
 function ir.new(name: string, signature: ir.Signature): ir.Function
     return ir.Function(
         name = name,
@@ -260,7 +298,7 @@ function ir.value(f: ir.Function, id: integer, kind: integer, definition: intege
         f.definitions[#f.definitions + 1] = 0
     end
     assert(f.valueKinds[id] == 0, "S0: duplicate value definition")
-    assert(kind >= ir.I8 and kind <= ir.F64, "S0: invalid value kind")
+    assert(kind >= ir.I8 and kind <= ir.V128, "S0: invalid value kind")
     f.valueKinds[id], f.definitions[id] = kind, definition
 end
 
@@ -314,7 +352,7 @@ function ir.instructionRange(
     if result ~= 0 then
         assert(result > 0 and result <= 1000000, "S0: value limit")
         assert((f.valueKinds[result] or 0) == 0, "S0: duplicate value definition")
-        assert(kind >= ir.I8 and kind <= ir.F64, "S0: invalid value kind")
+        assert(kind >= ir.I8 and kind <= ir.V128, "S0: invalid value kind")
     end
     local at = ir.instruction(f, op, result, kind, emptyArguments, imm, aux)
     if first ~= nil then
@@ -353,6 +391,55 @@ end
 
 function ir.isFloat(kind: integer): boolean
     return kind == ir.F32 or kind == ir.F64
+end
+
+function ir.isVector(kind: integer): boolean
+    return kind == ir.V128
+end
+
+-- Whether a value of `kind` is held in the float register bank.
+function ir.floatBank(kind: integer): boolean
+    return kind == ir.F32 or kind == ir.F64 or kind == ir.V128
+end
+
+-- Whether `f` has a vector value: what a pass that only knows scalars asks
+-- before it looks further.
+function ir.hasVectors(f: ir.Function): boolean
+    for _, kind in ipairs(f.valueKinds) do
+        if kind == ir.V128 then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Holds the vector values of `f` to the operations that take and make
+-- them: no other operation, call, return or store sees one.
+function ir.checkVectors(f: ir.Function): nil
+    for at, op in ipairs(f.op) do
+        local makes = op == ir.OP_VLOAD or op == ir.OP_VSPLAT or op == ir.OP_VBIN
+        local takes = op == ir.OP_VBIN or op == ir.OP_VREDUCE
+        local result = f.result[at]
+        assert(
+            (result ~= 0 and f.kind[at] == ir.V128) == makes and f.kind2[at] ~= ir.V128,
+            "S0: vector result of " .. ir.opNames[op]
+        )
+        for p = f.firstArg[at], f.firstArg[at] + f.nargs[at] - 1 do
+            assert((f.valueKinds[f.args[p]] == ir.V128) == takes, "S0: vector operand of " .. ir.opNames[op])
+        end
+        if op >= ir.OP_VLOAD then
+            assert(f.aux[at] == ir.SHAPE_I64X2, "S0: vector shape of " .. ir.opNames[op])
+            assert(not takes or f.imm[at] == ir.VECTOR_ADD, "S0: vector operator of " .. ir.opNames[op])
+            local count = f.nargs[at]
+            local expected: integer = op == ir.OP_VBIN and 2 or op == ir.OP_VSPLAT and 0 or 1
+            assert(
+                count == expected or op == ir.OP_VLOAD and count == 2 and f.imm[at] == 0,
+                "S0: operands of " .. ir.opNames[op]
+            )
+            assert(op ~= ir.OP_VREDUCE or f.kind[at] == ir.I64, "S0: vreduce result kind")
+        end
+    end
 end
 
 export = ir

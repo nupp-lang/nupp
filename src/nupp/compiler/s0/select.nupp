@@ -124,6 +124,10 @@ function selector.target(): allocate.Target
 end
 
 local function bits(kind: integer): integer
+    if kind == ir.V128 then
+        return 128
+    end
+
     return kind == ir.I8 and 8 or kind == ir.I16 and 16 or (kind == ir.I32 or kind == ir.F32) and 32 or 64
 end
 
@@ -986,8 +990,23 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
         lrSaved = false,
         lrStale = false,
         lrSavedExits = {} as {[integer]: boolean},
-        lrStaleExits = {} as {[integer]: boolean}
+        lrStaleExits = {} as {[integer]: boolean},
+        -- The registers vector values are in. One is never borrowed as a
+        -- temporary: what is put aside and brought back is its low half.
+        vectors = {} as {[integer]: boolean}
     }
+    if ir.hasVectors(f) then
+        ir.checkVectors(f)
+        for value, kind in ipairs(f.valueKinds) do
+            if kind == ir.V128 then
+                assert(
+                    a.location[value] > 0 and a.saveSlot[value] == 0,
+                    "S0 select: a vector value has no register of its own"
+                )
+                track.vectors[a.location[value]] = true
+            end
+        end
+    end
 
     -- Two 64-bit loads or stores of neighbouring words from one base, the
     -- second just after the first in one block, are one pair (saves around a
@@ -1138,7 +1157,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
     local function temporary(floating: boolean): integer
         local first, last = floating and 96 or 18, floating and 65 or 1
         for p = first, last, -1 do
-            local allowed = floating or p == 17 or p == 18 or p <= 16
+            local allowed = (floating or p == 17 or p == 18 or p <= 16) and track.vectors[p] ~= true
             if allowed and used[p] ~= usedStamp and occupied[p] ~= occupiedStamp then
                 used[p] = usedStamp
                 if p ~= 17 and p ~= 18 and p ~= 96 then
@@ -1202,7 +1221,11 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
         if sourceLoc == destinationLoc then
             return
         end
-        if sourceLoc < 0 and destinationLoc < 0 then
+        if kind == ir.V128 then
+            -- All 128 bits: fmov would clear the upper half.
+            assert(sourceLoc >= 65 and destinationLoc >= 65, "S0 select: a vector move through a slot")
+            emit(arm.mov_16b(target.register(destinationLoc), target.register(sourceLoc)))
+        elseif sourceLoc < 0 and destinationLoc < 0 then
             restore(18, spillOffset(sourceLoc))
             save(18, spillOffset(destinationLoc))
         elseif sourceLoc < 0 then
@@ -2167,6 +2190,11 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
                         or 0, nargs >= 2 and regs[2]
                         or 0, nargs >= 3 and regs[3]
                         or 0
+                    -- Named here: the module's own names fill its frame.
+                    const VLOAD: 55 = ir.OP_VLOAD as 55
+                    const VSPLAT: 56 = ir.OP_VSPLAT as 56
+                    const VBIN: 57 = ir.OP_VBIN as 57
+                    const VREDUCE: 58 = ir.OP_VREDUCE as 58
                     local _ = switch op do
                         case ICONST -> do
                             if not omitted[at] then
@@ -2537,6 +2565,31 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
                                     track.extended = bytes * 8 <= bits(valueKind)
                                 end
                             end
+                            yield true
+                        end
+                        case VLOAD -> do
+                            local offset = colImm[at]
+                            if nargs == 2 then
+                                emit(arm.ldr_q_reg(rd, x, y))
+                            elseif offset < 0 or offset % 16 ~= 0 or offset // 16 >= 4096 then
+                                local temp = temporary(false)
+                                constant(temp, offset, 64);
+                                emit(arm.ldr_q_reg(rd, x, temp))
+                            else
+                                emit(arm.ldr_q(rd, x, offset))
+                            end
+                            yield true
+                        end
+                        case VSPLAT -> do
+                            assert(colImm[at] == 0, "S0 select: vsplat of a nonzero literal unsupported")
+                            emit(arm.movi_zero(rd))
+                            yield true
+                        end
+                        case VBIN -> emit(arm.add_2d(rd, x, y))
+                        case VREDUCE -> do
+                            local sum = temporary(true)
+                            emit(arm.addp_d(sum, x));
+                            emit(arm.fmov_to_int(64, rd, sum))
                             yield true
                         end
                         else -> error("S0 select: unsupported operation " .. tostring(ir.opNames[op]))

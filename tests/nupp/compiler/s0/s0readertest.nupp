@@ -78,5 +78,51 @@ block0(v0: i64):
     assert(pair[1].kind2[1] == ir.I64 and pair[1].definitions[3] == 1)
     assert(pair[1].signatures[pair[1].importSignatures[1]].convention == ir.INTERNAL)
 
+    local vectors = reader.read(
+        [[
+function %vector(i64, i64) -> i64 tail {
+block0(v0: i64, v1: i64):
+    v2 = vsplat.i64x2 0
+    v3 = iconst.i64 0
+    jump block1(v3, v2)
+block1(v4: i64, v5: v128):
+    v6 = vload.i64x2 v0, v4
+    v7 = vbin.i64x2 add v5, v6
+    v8 = iconst.i64 16
+    v9 = iadd v4, v8
+    v10 = icmp ult v9, v1
+    brif v10, block1(v9, v7), block2(v7)
+block2(v11: v128):
+    v12 = vload.i64x2 v0+32
+    v13 = vbin.i64x2 add v11, v12
+    v14 = vreduce.i64x2 add v13
+    return v14
+}
+]]
+    )[1]
+    assert(vectors.valueKinds[3] == ir.V128 and vectors.valueKinds[6] == ir.V128 and vectors.valueKinds[15] == ir.I64)
+    assert(vectors.op[1] == ir.OP_VSPLAT and vectors.imm[1] == 0 and vectors.nargs[1] == 0)
+    assert(vectors.op[4] == ir.OP_VLOAD and vectors.nargs[4] == 2 and vectors.imm[4] == 0)
+    assert(vectors.op[5] == ir.OP_VBIN and vectors.imm[5] == ir.VECTOR_ADD and vectors.kind[5] == ir.V128)
+    assert(vectors.op[10] == ir.OP_VLOAD and vectors.nargs[10] == 1 and vectors.imm[10] == 32)
+    assert(vectors.op[12] == ir.OP_VREDUCE and vectors.imm[12] == ir.VECTOR_ADD and vectors.kind[12] == ir.I64)
+    for _, at in ipairs({1, 4, 5, 10, 11, 12}) do
+        assert(vectors.aux[at] == ir.SHAPE_I64X2)
+    end
+    assert(ir.isVector(ir.V128) and ir.floatBank(ir.V128) and not ir.isFloat(ir.V128))
+    -- A vector reaches only the vector operations, and a lane shape or an
+    -- operator the backend has no form for is refused.
+    local refused = {
+        "v2 = vsplat.i32x4 0\n    return v0",
+        "v2 = vsplat.i64x2 0\n    v3 = vreduce.i64x2 mul v2\n    return v3",
+        "v2 = vsplat.i64x2 0\n    v3 = iadd v2, v2\n    return v0",
+        "v2 = vsplat.i64x2 0\n    store v2, v0\n    return v0",
+        "v2 = vsplat.i64x2 0\n    v3 = vbin.i64x2 add v2, v0\n    return v0"
+    }
+    for _, lines in ipairs(refused) do
+        local text = "function %refused(i64, i64) -> i64 tail {\nblock0(v0: i64, v1: i64):\n    " .. lines .. "\n}\n"
+        assert(not pcall(reader.read, text), lines)
+    end
+
     return "S0 reader cases passed"
 end
