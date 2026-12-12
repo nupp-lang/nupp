@@ -211,7 +211,9 @@ replace #286's whole-source key. The compiler bundle carrying
 `nupp.compiler.clif.*` removes the largest chunk cost on its own, so the
 chunk cache matters most for modules the bundle still leaves out and for
 edits under `src/`, which no longer miss every module. Restoring interfaces
-comes last and only on measured evidence.
+comes next and only on measured evidence. The VM emit cache moves onto
+records after the interfaces decision, since its cutoff needs interface
+digests in the records.
 
 <!-- task-graph -->
 ```mermaid
@@ -223,18 +225,22 @@ graph TD
     edge_cache_lifetime["edge-cache-lifetime Prune entries"]
     edge_cache_verify_schedule["edge-cache-verify-schedule Run verify mode in a scheduled workflow"]
   end
-  subgraph phase_edge_cache_followups["edge-cache-followups Share the records, measure them and decide on interfaces"]
-    edge_cache_emitcache["edge-cache-emitcache Move the VM emit cache onto the shared records"]
+  subgraph phase_edge_cache_followups["edge-cache-followups Measure the records and decide on interfaces"]
     edge_cache_measure["edge-cache-measure Measure the chunk cache on the test suites"]
     edge_cache_interfaces["edge-cache-interfaces Decide whether to restore checked interfaces from records"]
+  end
+  subgraph phase_edge_cache_emit["edge-cache-emit Share the records with the VM emit cache"]
+    edge_cache_emit_session["edge-cache-emit-session Check VM emit modules through an incremental session"]
+    edge_cache_emitcache["edge-cache-emitcache Move the VM emit cache onto the shared records"]
   end
   edge_cache_records --> edge_cache_corechunk_session
   edge_cache_corechunk_session --> edge_cache_chunk_store
   edge_cache_chunk_store --> edge_cache_lifetime
   edge_cache_lifetime --> edge_cache_verify_schedule
-  edge_cache_verify_schedule --> edge_cache_emitcache
-  edge_cache_emitcache --> edge_cache_measure
+  edge_cache_verify_schedule --> edge_cache_measure
   edge_cache_measure --> edge_cache_interfaces
+  edge_cache_interfaces --> edge_cache_emit_session
+  edge_cache_emit_session --> edge_cache_emitcache
 ```
 <!-- /task-graph -->
 
@@ -258,11 +264,14 @@ graph TD
   - [x] `edge-cache-verify-schedule` Run verify mode in a scheduled workflow
     - A workflow on a twice-daily schedule (and on dispatch) checks out `core-dev`, restores the previous run's chunk cache, and runs the suites that load cached chunks with `NUPP_COMPILE_CACHE_VERIFY=1`. Any mismatch fails the run.
     - No pull request, push or fixpoint job sets the variable. The CI change classifier and `.github/ci-coverage.json` account for the new workflow, and `cichangeclassifiertest` passes.
-- [ ] `edge-cache-followups` Share the records, measure them and decide on interfaces (**PHASE**)
-  - [ ] `edge-cache-emitcache` Move the VM emit cache onto the shared records
-    - The VM emit cache reads records from `nupp.compiler.project.edges` instead of wrapping `check.check` and `env.loaded`. Its replay counts on the existing emit tests are unchanged.
+- [ ] `edge-cache-followups` Measure the records and decide on interfaces (**PHASE**)
   - [ ] `edge-cache-measure` Measure the chunk cache on the test suites
     - `bench/compile-cache/results.md` records before and after suite times for the suites that load modules the compiler bundle does not carry, cold and warm, with verify mode on and off.
   - [ ] `edge-cache-interfaces` Decide whether to restore checked interfaces from records
     - Measure what a fresh process spends checking modules whose records hold, across `buildtest`, the bundle and builtin suites and `nupp check` of the compiler. If restoring would save more than a second a process, keep interface images in records and install clean ones through `importedModule`, with verify mode comparing interface digests; otherwise record the numbers and close the task.
     - The `## Interfaces` section of `bench/compile-cache/results.md` records the measured check time per process and the restore or close decision.
+- [ ] `edge-cache-emit` Share the records with the VM emit cache (**PHASE**)
+  - [ ] `edge-cache-emit-session` Check VM emit modules through an incremental session
+    - `nupp.tools.vm.project`'s emit environment is an incremental session's, and the emit's checks go through it, so they record query edges. Emitted images are unchanged on the VM emit suites.
+  - [ ] `edge-cache-emitcache` Move the VM emit cache onto the shared records
+    - The VM emit cache reads records from `nupp.compiler.project.edges` instead of wrapping `check.check` and `env.loaded`. Records carry the interface digest, and `edges.holds` cuts off at an import whose digest is unchanged. When `edge-cache-interfaces` keeps interface images, the emit cache restores from them; otherwise it keeps its own images beside the records. Its replay counts on the existing emit tests are unchanged.
