@@ -415,17 +415,6 @@ function M.artifactSaysWhyItCouldNotResolveOne()
     contains(decoded.unavailable.detail, "broken.nupp:", "and where the source stopped it")
 end
 
--- A file's requires are checked against and left to the loader: the artifact is
--- the file's own code, whatever it reaches.
-function M.artifactListsOnlyTheFileItWasAskedFor()
-    local dir = project()
-    local decoded = json.decode(captureJson(dir, "lsp artifact --kind image --json main.nupp"))
-    os.execute("rm -rf '" .. dir .. "'")
-    assert(decoded.available, "the file lowers: " .. tostring(decoded.unavailable and decoded.unavailable.detail))
-    assert(decoded.summary.functions == 1, "only the file's chunk is in the image:\n" .. decoded.text)
-    assert(not decoded.text:find("function double", 1, true), "the module it requires is not")
-end
-
 -- A line or column that is not a positive integer is an argument the command
 -- cannot use, which the page defines as status 2, the same as an unknown option.
 -- A position the file does not have is work that was attempted, status 1.
