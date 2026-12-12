@@ -28,13 +28,13 @@
   },
   "requestedWorkers": 4,
   "trialsPerCase": 1,
-  "units": "Wall times and sampled phase intervals are in seconds. RSS is summed across processes each second and includes shared pages. Artifact entries are [bytes, SHA256]. Cache entries are [count, bytes].",
+  "units": "Wall times and sampled phase intervals are in seconds. RSS is summed across processes each second and includes shared pages. Per-second samples may be missing (for example when ps is refused); rssGiB, meanCores and meanWorkerCores are then null. Artifact entries are [bytes, SHA256]. Cache entries are [count, bytes].",
   "selfBuilds": {
     "body": {
       "wall": 68.24,
-      "rssGiB": 0.0,
-      "meanCores": 0.0,
-      "meanWorkerCores": 0.0,
+      "rssGiB": null,
+      "meanCores": null,
+      "meanWorkerCores": null,
       "rusage": {
         "real": 67.63,
         "user": 70.55,
@@ -116,9 +116,9 @@
     },
     "cold": {
       "wall": 239.4,
-      "rssGiB": 0.0,
-      "meanCores": 0.0,
-      "meanWorkerCores": 0.0,
+      "rssGiB": null,
+      "meanCores": null,
+      "meanWorkerCores": null,
       "rusage": {
         "real": 238.26,
         "user": 570.79,
@@ -213,9 +213,9 @@
     },
     "layout": {
       "wall": 96.14,
-      "rssGiB": 0.0,
-      "meanCores": 0.0,
-      "meanWorkerCores": 0.0,
+      "rssGiB": null,
+      "meanCores": null,
+      "meanWorkerCores": null,
       "rusage": {
         "real": 95.5,
         "user": 220.8,
@@ -297,9 +297,9 @@
     },
     "noop": {
       "wall": 86.13,
-      "rssGiB": 0.0,
-      "meanCores": 0.0,
-      "meanWorkerCores": 0.0,
+      "rssGiB": null,
+      "meanCores": null,
+      "meanWorkerCores": null,
       "rusage": {
         "real": 85.61,
         "user": 91.91,
@@ -367,9 +367,9 @@
     },
     "peer-fresh": {
       "wall": 209.43,
-      "rssGiB": 0.0,
-      "meanCores": 0.0,
-      "meanWorkerCores": 0.0,
+      "rssGiB": null,
+      "meanCores": null,
+      "meanWorkerCores": null,
       "rusage": {
         "real": 208.51,
         "user": 530.05,
@@ -464,9 +464,9 @@
     },
     "peer": {
       "wall": 210.17,
-      "rssGiB": 0.0,
-      "meanCores": 0.0,
-      "meanWorkerCores": 0.0,
+      "rssGiB": null,
+      "meanCores": null,
+      "meanWorkerCores": null,
       "rusage": {
         "real": 209.15,
         "user": 535.98,
@@ -578,9 +578,9 @@
     },
     "prime": {
       "wall": 434.12,
-      "rssGiB": 0.0,
-      "meanCores": 0.0,
-      "meanWorkerCores": 0.0,
+      "rssGiB": null,
+      "meanCores": null,
+      "meanWorkerCores": null,
       "rusage": {
         "real": 433.77,
         "user": 438.38,
@@ -632,9 +632,9 @@
     },
     "retained-body": {
       "wall": 59.93,
-      "rssGiB": 0.0,
-      "meanCores": 0.0,
-      "meanWorkerCores": 0.0,
+      "rssGiB": null,
+      "meanCores": null,
+      "meanWorkerCores": null,
       "rusage": {
         "real": 58.97,
         "user": 62.11,
@@ -716,9 +716,9 @@
     },
     "retained-layout": {
       "wall": 93.76,
-      "rssGiB": 0.0,
-      "meanCores": 0.0,
-      "meanWorkerCores": 0.0,
+      "rssGiB": null,
+      "meanCores": null,
+      "meanWorkerCores": null,
       "rusage": {
         "real": 93.64,
         "user": 208.62,
@@ -800,9 +800,9 @@
     },
     "retained-noop": {
       "wall": 64.15,
-      "rssGiB": 0.0,
-      "meanCores": 0.0,
-      "meanWorkerCores": 0.0,
+      "rssGiB": null,
+      "meanCores": null,
+      "meanWorkerCores": null,
       "rusage": {
         "real": 63.76,
         "user": 77.74,

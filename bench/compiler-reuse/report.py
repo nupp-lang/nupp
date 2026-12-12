@@ -51,9 +51,15 @@ for f in sorted(logs.glob("*.json")):
             )
         )
     ]
+    # A row that saw no RSS saw no process (ps was refused or failed), so
+    # it is not a sample. With no samples the fields below are null.
     series = [
-        list(map(float, s.split()))
-        for s in (logs / (f.stem + ".tsv")).read_text().splitlines()[1:]
+        row
+        for row in (
+            list(map(float, s.split()))
+            for s in (logs / (f.stem + ".tsv")).read_text().splitlines()[1:]
+        )
+        if row[1] > 0
     ]
     countKinds = {}
     for k in [
@@ -79,13 +85,13 @@ for f in sorted(logs.glob("*.json")):
 
     rows[f.stem] = {
         "wall": round(x["wall"], 2),
-        "rssGiB": round(max((t[1] for t in series), default=0) / 1024**2, 2),
+        "rssGiB": round(max(t[1] for t in series) / 1024**2, 2) if series else None,
         "meanCores": round(statistics.mean(t[2] for t in series) / 100, 2)
         if series
-        else 0,
+        else None,
         "meanWorkerCores": round(statistics.mean(t[4] for t in series) / 100, 2)
         if series
-        else 0,
+        else None,
         "rusage": rusage((logs / (f.stem + ".log")).read_text()),
         "phases": x["sampledPhases"],
         "before": x["before"],
@@ -163,7 +169,7 @@ results = {
     },
     "requestedWorkers": 4,
     "trialsPerCase": 1,
-    "units": "Wall times and sampled phase intervals are in seconds. RSS is summed across processes each second and includes shared pages. Artifact entries are [bytes, SHA256]. Cache entries are [count, bytes].",
+    "units": "Wall times and sampled phase intervals are in seconds. RSS is summed across processes each second and includes shared pages. Per-second samples may be missing (for example when ps is refused); rssGiB, meanCores and meanWorkerCores are then null. Artifact entries are [bytes, SHA256]. Cache entries are [count, bytes].",
     "selfBuilds": rows,
     "referenceOutputs": json.loads((logs / "cold.json").read_text())["outputs"],
     "launcherSeconds": {

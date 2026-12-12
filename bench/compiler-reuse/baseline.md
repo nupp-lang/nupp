@@ -10,10 +10,11 @@ Host: Apple M5 Pro, 18 cores, 48 GiB, macOS 26.7.3, Apple clang 21.0.0
 (clang-2100.1.1.101). Every build used four check, native and build workers
 (`NUPP_CHECK_JOBS`, `NUPP_NATIVE_JOBS`, `NUPP_CORE_BUILD_JOBS`). The run held
 the machine's lock for heavy Nupp work, so no other build or test suite ran
-beside it. One trial per case. The sandbox refused `ps`, so per-second RSS and
-core sampling are zero; CPU seconds and peak RSS come from `/usr/bin/time -l`
-and cover the largest single process, and phase times come from the
-compiler's own trace.
+beside it. One trial per case. The sandbox refused `ps`, so there are no
+per-second RSS or core samples, and those fields are null. CPU seconds and peak
+RSS come from `/usr/bin/time -l`: user plus sys CPU covers the build and every
+descendant it waited for, and only peak RSS is for the largest single process.
+Phase times come from the compiler's own trace.
 
 ## Reproduce
 
@@ -39,7 +40,7 @@ in the first checkout.
 | retained-noop | unchanged, retained pieces | 63.76 | 86.23 | 2.29 | 0 (663 of 663 reused) |
 | retained-body | private body edit, retained pieces | 58.97 | 69.47 | 1.86 | 1 of 663 |
 | retained-layout | exported-type edit, retained pieces | 93.64 | 225.27 | 1.86 | 70 of 663 |
-| peer | fresh checkout, first checkout's cache copied | 209.15 | 566.93 | 2.07 | 663 of 663 (0 kept pieces reused) |
+| peer | fresh checkout, same retained-cache store, build-local caches copied | 209.15 | 566.93 | 2.07 | 663 of 663 (0 kept pieces reused) |
 | peer-fresh | fresh checkout, empty cache | 208.51 | 559.93 | 2.27 | 663 of 663 |
 
 Cold build phases, from the compiler trace: the parallel check took 90.5 s of
