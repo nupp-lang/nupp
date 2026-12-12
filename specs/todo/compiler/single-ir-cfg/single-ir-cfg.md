@@ -30,6 +30,32 @@ Validate graph references, version and bounds before publication. Use
 behavioral coverage for new trusted graph operations. Preserve the pinned
 image decoder and its recorded format guarantees.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_cfg_independent_work["cfg-independent-work Advance independent CFG work"]
+    cfg_freeze_core_opcode_ids["cfg-freeze-core-opcode-ids Give the native core stable opcode IDs"]
+    cfg_core_artifact_inspection["cfg-core-artifact-inspection Move bytecode and image inspection to the core compiler"]
+    cfg_core_source_chunks["cfg-core-source-chunks Retire legacy lowering for dynamically loaded source"]
+    cfg_legacy_tooling_cutover["cfg-legacy-tooling-cutover Migrate the remaining tooling consumers"]
+    cfg_retire_legacy_lowering["cfg-retire-legacy-lowering Remove the legacy emitter and unused opcode handlers"]
+    cfg_structured_regions["cfg-structured-regions Finish structured regions shared by graph consumers"]
+    cfg_consumer_contracts["cfg-consumer-contracts Reconcile remaining graph consumer contracts"]
+    cfg_closure_transport["cfg-closure-transport Extend closure transport coverage under collection"]
+    cfg_retained_contracts["cfg-retained-contracts Validate retained call, type and effect contracts"]
+    cfg_raw_admission["cfg-raw-admission Verify raw admission and actual guest execution"]
+  end
+  cfg_freeze_core_opcode_ids --> cfg_core_artifact_inspection
+  cfg_freeze_core_opcode_ids --> cfg_core_source_chunks
+  cfg_core_artifact_inspection --> cfg_legacy_tooling_cutover
+  cfg_core_source_chunks --> cfg_legacy_tooling_cutover
+  cfg_legacy_tooling_cutover --> cfg_retire_legacy_lowering
+  cfg_structured_regions --> cfg_consumer_contracts
+  cfg_closure_transport --> cfg_retained_contracts
+  cfg_retained_contracts --> cfg_raw_admission
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `cfg-independent-work` Advance independent CFG work (**PARALLEL**) (**PHASE**)

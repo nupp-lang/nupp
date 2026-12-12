@@ -148,6 +148,23 @@ A guard for cursor plus an offset authorizes a span read only when the sum
 also fits its checked integer width. The same rule applies to any vector
 or masked route that relies on a shared cursor proof.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_frame_admission_boundaries["frame-admission-boundaries Verify independent admission and publication boundaries"]
+    frame_instruction_capacities["frame-instruction-capacities Verify raw instruction admission capacities"]
+    frame_native_publication["frame-native-publication Validate native derivation and publication"]
+  end
+  subgraph phase_frame_admission_agreement["frame-admission-agreement Verify agreement between admission and execution"]
+    frame_admission_agreement["frame-admission-agreement Verify agreement between admission and execution"]
+  end
+  spec_landing_stage_1[["spec landing-stage-1"]]
+  frame_instruction_capacities --> frame_admission_agreement
+  frame_native_publication --> frame_admission_agreement
+  spec_landing_stage_1 --> frame_admission_agreement
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `frame-admission-boundaries` Verify independent admission and publication boundaries (**PARALLEL**) (**PHASE**)

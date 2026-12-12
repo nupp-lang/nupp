@@ -217,6 +217,61 @@ The longest chain is six leaves because each step uses the previous result:
 the checker needs the settled API, execution needs the checker and the job
 runtime, and the Tecs phase runs on that execution.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_partition_runtime_and_checker["partition-runtime-and-checker Build workload controls, checker and runtime foundations"]
+    partition_serial_workloads["partition-serial-workloads Retain serial transform/culling and independent component-update workloads"]
+    partition_operation_surface["partition-operation-surface Specify the synchronous partition operation and structured batch surface using current ownership syntax"]
+    partition_dynamic_borrows["partition-dynamic-borrows Implement trusted dynamic partitions and submission/join borrow retention."]
+    partition_overlap_refusal["partition-overlap-refusal Refuse overlapping access and premature owner mutation"]
+    partition_disjoint_admission["partition-disjoint-admission Admit disjoint sibling fields/partitions and overlapping readers, including nonzero offsets and empty regions"]
+    partition_worker_lane_jobs["partition-worker-lane-jobs Run VM-free jobs on the core's worker lane thread pool"]
+    partition_descriptor_checks["partition-descriptor-checks Validate job descriptors and join-time memory visibility"]
+    partition_root_code_retention["partition-root-code-retention Retain roots and native code until join"]
+    partition_backpressure_scratch["partition-backpressure-scratch Bound job scratch and queue depth"]
+    partition_nested_shutdown["partition-nested-shutdown Run nested work and shut down with joined jobs"]
+  end
+  subgraph phase_partition_execution["partition-execution Implement synchronous partition execution, then structured batches"]
+    partition_sync_execution["partition-sync-execution Implement the synchronous partition operation"]
+    partition_batch_execution["partition-batch-execution Implement the structured batch scope"]
+  end
+  subgraph phase_partition_delivery_checks["partition-delivery-checks Check failure, adopt in Tecs, measure and document"]
+    partition_cancellation["partition-cancellation Test cancellation and partially submitted jobs"]
+    partition_tecs_phase["partition-tecs-phase Adapt one Tecs-shaped phase to typed borrowed columns"]
+    partition_structural_mutation["partition-structural-mutation Exercise structural mutation attempts while jobs run and publication after join"]
+    partition_ordering_merge["partition-ordering-merge Verify conflicting-system ordering and deterministic command/result merge."]
+    partition_submission_cost["partition-submission-cost Measure submission, joining and data movement"]
+    partition_execution_comparison["partition-execution-comparison Compare serial native-core execution, partitioned native work, current worker transport where"]
+    partition_load_imbalance["partition-load-imbalance Measure load imbalance, false sharing, nested work, and small-job crossover"]
+    partition_contract_docs["partition-contract-docs Document the partitioned execution contract"]
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  partition_operation_surface --> partition_dynamic_borrows
+  partition_dynamic_borrows --> partition_overlap_refusal
+  partition_overlap_refusal --> partition_disjoint_admission
+  partition_worker_lane_jobs --> partition_descriptor_checks
+  partition_descriptor_checks --> partition_root_code_retention
+  partition_root_code_retention --> partition_backpressure_scratch
+  partition_backpressure_scratch --> partition_nested_shutdown
+  partition_serial_workloads --> partition_sync_execution
+  partition_disjoint_admission --> partition_sync_execution
+  partition_nested_shutdown --> partition_sync_execution
+  partition_sync_execution --> partition_batch_execution
+  partition_batch_execution --> partition_cancellation
+  partition_batch_execution --> partition_tecs_phase
+  partition_tecs_phase --> partition_structural_mutation
+  partition_tecs_phase --> partition_ordering_merge
+  partition_batch_execution --> partition_submission_cost
+  partition_batch_execution --> partition_execution_comparison
+  partition_batch_execution --> partition_load_imbalance
+  partition_batch_execution --> partition_contract_docs
+  spec_landing_stage_2 --> partition_serial_workloads
+  spec_landing_stage_2 --> partition_operation_surface
+  spec_landing_stage_2 --> partition_worker_lane_jobs
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `partition-runtime-and-checker` Build workload controls, checker and runtime foundations (**PARALLEL**) (**PHASE**)

@@ -365,6 +365,60 @@ acceptance under each task.
   migrate them to `string.pattern` and the standard string functions.
   Update declarations and documentation and publish the resource profiles.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_patterns_core["patterns-core Freeze the syntax and build the parser, matcher and string APIs"]
+    patterns_syntax["patterns-syntax Freeze pattern syntax, results and compatibility"]
+    patterns_parser_ast["patterns-parser-ast Build the shared pattern parser and immutable AST"]
+    patterns_regular_automaton["patterns-regular-automaton Match the regular class in the matcher with a stated work bound"]
+    patterns_legacy_class["patterns-legacy-class Match balanced and backreference items in the matcher"]
+    patterns_work_account["patterns-work-account Charge the shared work account and use fallible scratch"]
+    patterns_string_api["patterns-string-api Route the string functions through Pattern and the matcher"]
+    patterns_unicode["patterns-unicode Add explicit UTF-8 pattern mode"]
+  end
+  subgraph phase_patterns_specialization_phase["patterns-specialization-phase Specialize the matcher with the partial evaluator"]
+    patterns_specialization_start["patterns-specialization-start Confirm the matcher specialization may start"]
+    patterns_static_specialization["patterns-static-specialization Specialize the matcher on static patterns at build time"]
+    patterns_dynamic_templates["patterns-dynamic-templates Derive and stitch per-node matcher templates"]
+    patterns_dynamic_specialization["patterns-dynamic-specialization Publish stitched code for hot dynamic patterns"]
+  end
+  subgraph phase_patterns_finish["patterns-finish Optimize, test, time and adopt Pattern"]
+    patterns_optimization["patterns-optimization Optimize the matcher's specialized code"]
+    patterns_semantic_suites["patterns-semantic-suites Add the semantic, AST, matcher and specialization suites and equivalence fuzzing"]
+    patterns_resource_gates["patterns-resource-gates Test every resource gate in both matching classes"]
+    patterns_timing["patterns-timing Measure paired timing against corepattern.nupp and Rust regex"]
+    patterns_adoption["patterns-adoption Complete Pattern adoption and migrate remaining legacy callers"]
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  spec_partial_evaluation_compiler[["spec partial-evaluation-compiler"]]
+  patterns_syntax --> patterns_parser_ast
+  patterns_parser_ast --> patterns_regular_automaton
+  patterns_regular_automaton --> patterns_legacy_class
+  patterns_legacy_class --> patterns_work_account
+  patterns_work_account --> patterns_string_api
+  patterns_string_api --> patterns_unicode
+  patterns_unicode --> patterns_specialization_start
+  patterns_specialization_start --> patterns_static_specialization
+  patterns_specialization_start --> patterns_dynamic_templates
+  patterns_dynamic_templates --> patterns_dynamic_specialization
+  patterns_static_specialization --> patterns_optimization
+  patterns_dynamic_specialization --> patterns_optimization
+  patterns_static_specialization --> patterns_semantic_suites
+  patterns_dynamic_specialization --> patterns_semantic_suites
+  patterns_semantic_suites --> patterns_resource_gates
+  patterns_optimization --> patterns_timing
+  patterns_resource_gates --> patterns_timing
+  patterns_timing --> patterns_adoption
+  spec_landing_stage_2 --> patterns_syntax
+  spec_partial_evaluation_compiler --> patterns_static_specialization
+  spec_partial_evaluation_compiler --> patterns_dynamic_templates
+  spec_partial_evaluation_compiler --> patterns_dynamic_specialization
+  spec_partial_evaluation_compiler --> patterns_optimization
+  spec_partial_evaluation_compiler --> patterns_timing
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `patterns-core` Freeze the syntax and build the parser, matcher and string APIs (**PHASE**)

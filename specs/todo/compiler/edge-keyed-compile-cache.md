@@ -213,6 +213,31 @@ chunk cache matters most for modules the bundle still leaves out and for
 edits under `src/`, which no longer miss every module. Restoring interfaces
 comes last and only on measured evidence.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_edge_cache_foundations["edge-cache-foundations Record reads, keep chunks by edge and prune them"]
+    edge_cache_records["edge-cache-records Record what each check read"]
+    edge_cache_corechunk_session["edge-cache-corechunk-session Check core module instances through an incremental session"]
+    edge_cache_chunk_store["edge-cache-chunk-store Replace the whole-source chunk key with edges"]
+    edge_cache_lifetime["edge-cache-lifetime Prune entries"]
+    edge_cache_verify_schedule["edge-cache-verify-schedule Run verify mode in a scheduled workflow"]
+  end
+  subgraph phase_edge_cache_followups["edge-cache-followups Share the records, measure them and decide on interfaces"]
+    edge_cache_emitcache["edge-cache-emitcache Move the VM emit cache onto the shared records"]
+    edge_cache_measure["edge-cache-measure Measure the chunk cache on the test suites"]
+    edge_cache_interfaces["edge-cache-interfaces Decide whether to restore checked interfaces from records"]
+  end
+  edge_cache_records --> edge_cache_corechunk_session
+  edge_cache_corechunk_session --> edge_cache_chunk_store
+  edge_cache_chunk_store --> edge_cache_lifetime
+  edge_cache_lifetime --> edge_cache_verify_schedule
+  edge_cache_verify_schedule --> edge_cache_emitcache
+  edge_cache_emitcache --> edge_cache_measure
+  edge_cache_measure --> edge_cache_interfaces
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `edge-cache-foundations` Record reads, keep chunks by edge and prune them (**PHASE**)

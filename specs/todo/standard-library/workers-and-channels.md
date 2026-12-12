@@ -245,6 +245,19 @@ The worker model resembles
 [LÖVE threads and channels](https://www.love2d.org/wiki/love.thread), with
 Nupp's typed transfers and structured lifetimes.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_worker_core["worker-core Move channels and worker checkpoints onto the core"]
+    worker_core_channels["worker-core-channels Core channels and endpoint ownership"]
+    worker_core_checkpoints["worker-core-checkpoints Worker state in checkpoints and reload"]
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  worker_core_channels --> worker_core_checkpoints
+  spec_landing_stage_2 --> worker_core_channels
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `worker-core` Move channels and worker checkpoints onto the core (**PHASE**)

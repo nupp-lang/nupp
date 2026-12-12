@@ -56,6 +56,50 @@ starts with a manual task that a person ticks once its route has landed.
 - **Missing hardware is missing evidence,** not a waived or passing
   obligation. Witnesses come only from passing named cases.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_simd_packs["simd-packs Lay out and run the SIMD packs on the core"]
+    simd_packs_start["simd-packs-start Confirm the SIMD routes have landed"]
+    simd_pack_manifest["simd-pack-manifest Lay out the SIMD pack manifest and suite registration"]
+    simd_pack_species["simd-pack-species Run the species inventory pack"]
+    simd_pack_operations["simd-pack-operations Run the operation semantics pack"]
+    simd_pack_representation["simd-pack-representation Run the representation boundaries pack"]
+    simd_pack_conversions["simd-pack-conversions Run the conversion matrix pack"]
+    simd_pack_tails["simd-pack-tails Run the tail semantics pack"]
+    simd_pack_backend_dialect["simd-pack-backend-dialect Run the backend dialect pack"]
+    simd_pack_platform_abi["simd-pack-platform-abi Run the platform and ABI packs"]
+    simd_pack_algorithm_differentials["simd-pack-algorithm-differentials Run the algorithm differential packs"]
+  end
+  subgraph phase_wasm_packs["wasm-packs Run the Wasm packs on the core"]
+    wasm_packs_start["wasm-packs-start Confirm a graph-to-Wasm backend has landed"]
+    wasm_semantic_packs["wasm-semantic-packs Run the Wasm semantic packs on a pinned Wasmtime host"]
+    wasm_browser_pack["wasm-browser-pack Run the browser delivery pack"]
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  simd_packs_start --> simd_pack_manifest
+  simd_pack_manifest --> simd_pack_species
+  simd_pack_manifest --> simd_pack_operations
+  simd_pack_manifest --> simd_pack_representation
+  simd_pack_manifest --> simd_pack_conversions
+  simd_pack_manifest --> simd_pack_tails
+  simd_pack_manifest --> simd_pack_backend_dialect
+  simd_pack_manifest --> simd_pack_platform_abi
+  simd_pack_manifest --> simd_pack_algorithm_differentials
+  simd_pack_species --> wasm_packs_start
+  simd_pack_operations --> wasm_packs_start
+  simd_pack_representation --> wasm_packs_start
+  simd_pack_conversions --> wasm_packs_start
+  simd_pack_tails --> wasm_packs_start
+  simd_pack_backend_dialect --> wasm_packs_start
+  simd_pack_platform_abi --> wasm_packs_start
+  simd_pack_algorithm_differentials --> wasm_packs_start
+  wasm_packs_start --> wasm_semantic_packs
+  wasm_semantic_packs --> wasm_browser_pack
+  spec_landing_stage_2 --> simd_pack_manifest
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `simd-packs` Lay out and run the SIMD packs on the core (**PHASE**)

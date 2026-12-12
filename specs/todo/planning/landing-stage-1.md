@@ -21,6 +21,27 @@ one spec instead of six.
 The task's PR moves this file to `specs/done/planning/` and changes nothing
 else.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_landing_stage_1_check["landing-stage-1-check Confirm that stage 1 has landed"]
+    landing_stage_1_check["landing-stage-1-check Confirm that stage 1 has landed"]
+  end
+  spec_partial_evaluation_compiler[["spec partial-evaluation-compiler"]]
+  spec_single_ir_cfg[["spec single-ir-cfg"]]
+  spec_shared_incremental_compiler[["spec shared-incremental-compiler"]]
+  spec_edge_keyed_compile_cache[["spec edge-keyed-compile-cache"]]
+  spec_ci_reliability_and_speed[["spec ci-reliability-and-speed"]]
+  spec_cheap_to_change[["spec cheap-to-change"]]
+  spec_partial_evaluation_compiler --> landing_stage_1_check
+  spec_single_ir_cfg --> landing_stage_1_check
+  spec_shared_incremental_compiler --> landing_stage_1_check
+  spec_edge_keyed_compile_cache --> landing_stage_1_check
+  spec_ci_reliability_and_speed --> landing_stage_1_check
+  spec_cheap_to_change --> landing_stage_1_check
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `landing-stage-1-check` Confirm that stage 1 has landed (**PHASE**)

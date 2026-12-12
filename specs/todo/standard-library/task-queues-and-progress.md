@@ -214,6 +214,68 @@ dispatch. Users who only need progress reporting do not configure a queue.
 The scheduler changes are judged against tolerances set from measured
 baselines; projections stay separate from results.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_task_progress_delivery["task-progress-delivery Expose progress and test separate-state transport"]
+    task_progress_inspection["task-progress-inspection Expose inspectable task and scope state"]
+    task_progress_report_fields["task-progress-report-fields Add report fields and checkpoint convenience without changing completion, failure, cancellation, or suspension semantics"]
+    task_progress_edge_cases["task-progress-edge-cases Exercise progress reporting edge cases"]
+    task_progress_overhead["task-progress-overhead Measure disabled inspection, plain checkpoints, frequent reports, and snapshot reads"]
+    task_progress_coalesced_transport["task-progress-coalesced-transport Implement bounded, coalesced transport in native and browser providers."]
+    task_progress_transport_ordering["task-progress-transport-ordering Test progress transport ordering and races"]
+    task_progress_separate_state["task-progress-separate-state Verify actual separate-state transport, not only a mocked callback path."]
+  end
+  subgraph phase_fair_queue_design["fair-queue-design Gather the queue proposal inputs and build the FIFO queue"]
+    task_queue_workloads["task-queue-workloads Measure representative task queue workloads"]
+    task_queue_metrics["task-queue-metrics Record throughput, queue-delay percentiles, runnable-task delay, worker utilization, cancellation latency, retained memory and transport volume"]
+    task_queue_tolerances["task-queue-tolerances Set acceptable performance regressions from measured baselines before implementing scheduler changes"]
+    task_queue_contract["task-queue-contract Write the queue contract into the Design section"]
+    fair_queue_fifo_keys["fair-queue-fifo-keys Add the shared queue with FIFO and scheduling-key fairness"]
+    fair_queue_bounded_admission["fair-queue-bounded-admission Bound queued jobs and bytes with waiting and rejecting admission"]
+    fair_queue_dispatch["fair-queue-dispatch Keep pending jobs under dispatcher control"]
+  end
+  subgraph phase_fair_queue_finish["fair-queue-finish Check the fair queue, add policies and document it"]
+    fair_queue_order["fair-queue-order Verify scheduling order and measure fairness"]
+    fair_queue_admission["fair-queue-admission Test rejection/waiting, expired pending jobs, input ownership, canceled queue entries and queue lifetimes"]
+    fair_queue_failure_isolation["fair-queue-failure-isolation Verify that one request failure leaves unrelated request scopes running."]
+    fair_queue_lane_utilization["fair-queue-lane-utilization Compare lane utilization against the existing scheduler"]
+    fair_queue_aging_deadlines["fair-queue-aging-deadlines Implement priority aging and deadline ordering through the extension boundary"]
+    fair_queue_policy_errors["fair-queue-policy-errors Test invalid tokens, duplicate selection, throwing hooks and cancellation during policy operations"]
+    task_queue_docs["task-queue-docs Document queue accounting and non-preemption, observation freshness, reporting effects, and costs with concrete examples"]
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  task_progress_inspection --> task_progress_report_fields
+  task_progress_report_fields --> task_progress_edge_cases
+  task_progress_report_fields --> task_progress_overhead
+  task_progress_report_fields --> task_progress_coalesced_transport
+  task_progress_coalesced_transport --> task_progress_transport_ordering
+  task_progress_coalesced_transport --> task_progress_separate_state
+  task_progress_edge_cases --> task_queue_workloads
+  task_progress_overhead --> task_queue_workloads
+  task_progress_transport_ordering --> task_queue_workloads
+  task_progress_separate_state --> task_queue_workloads
+  task_queue_workloads --> task_queue_metrics
+  task_queue_metrics --> task_queue_tolerances
+  task_queue_tolerances --> task_queue_contract
+  task_queue_contract --> fair_queue_fifo_keys
+  fair_queue_fifo_keys --> fair_queue_bounded_admission
+  fair_queue_bounded_admission --> fair_queue_dispatch
+  fair_queue_dispatch --> fair_queue_order
+  fair_queue_dispatch --> fair_queue_admission
+  fair_queue_dispatch --> fair_queue_failure_isolation
+  fair_queue_dispatch --> fair_queue_lane_utilization
+  fair_queue_dispatch --> fair_queue_aging_deadlines
+  fair_queue_aging_deadlines --> fair_queue_policy_errors
+  fair_queue_order --> task_queue_docs
+  fair_queue_admission --> task_queue_docs
+  fair_queue_failure_isolation --> task_queue_docs
+  fair_queue_lane_utilization --> task_queue_docs
+  fair_queue_policy_errors --> task_queue_docs
+  spec_landing_stage_2 --> task_progress_inspection
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 Progress reporting ships first. The queue track runs after it, because both

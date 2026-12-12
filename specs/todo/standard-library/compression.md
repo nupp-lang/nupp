@@ -29,6 +29,27 @@ for offline checks. Measure public API latency, throughput, allocation
 and retained memory with the same workloads and options for each
 candidate. The current native provider supplies the comparison.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_codec_baseline["codec-baseline Prepare codec correctness and performance controls"]
+    codec_differential_coverage["codec-differential-coverage Extend differential codec coverage"]
+    codec_throughput["codec-throughput Measure codec throughput, copies and footprint"]
+  end
+  subgraph phase_codec_delivery_options["codec-delivery-options Evaluate codec alternatives"]
+    codec_portable_provider["codec-portable-provider Evaluate a portable Nupp provider"]
+    codec_browser_delivery["codec-browser-delivery Evaluate browser delivery"]
+    codec_zstd["codec-zstd Add zstd if the shared codec contract supports it"]
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  codec_differential_coverage --> codec_portable_provider
+  codec_throughput --> codec_portable_provider
+  codec_portable_provider --> codec_browser_delivery
+  codec_browser_delivery --> codec_zstd
+  spec_landing_stage_2 --> codec_portable_provider
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `codec-baseline` Prepare codec correctness and performance controls (**PARALLEL**) (**PHASE**)

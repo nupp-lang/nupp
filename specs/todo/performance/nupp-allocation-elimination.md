@@ -208,6 +208,99 @@ Completion means admitted temporary computations allocate nothing, selected
 phase-local storage has proven reclamation, and the remaining heap is handled
 correctly. It does not mean no GC or a fixed share of eliminated allocations.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_allocation_measurement["allocation-measurement Measure allocation causes and remove local records"]
+    allocation_pinned_baseline["allocation-pinned-baseline Pin an integrated native-core runtime, compiler image, workload inputs, feature settings and source hashes"]
+    allocation_baseline_metrics["allocation-baseline-metrics Record baseline allocation metrics with NUPP_ALLOCATION_STATS=1"]
+    allocation_site_attribution["allocation-site-attribution Add allocation-site attribution where kind counts cannot identify candidates"]
+    allocation_candidate_report["allocation-candidate-report Report allocation candidates and refusal reasons"]
+    allocation_workload_profiles["allocation-workload-profiles Profile cold compiler check, parser/checker work, repeated incremental work and VM workloads"]
+    allocation_local_record_admission["allocation-local-record-admission Admit a fixed, known record shape with scalar fields and fully understood local uses"]
+    allocation_local_record_scalars["allocation-local-record-scalars Replace local record allocation with scalar operations"]
+    allocation_joins_and_loops["allocation-joins-and-loops Extend allocation identities and field values across joins, then loops"]
+    escape_summary_inference["escape-summary-inference Infer conservative call summaries"]
+    escape_summary_identities["escape-summary-identities Tie summaries to function-body/dependency identities"]
+    escape_parameter_retention["escape-parameter-retention Infer, in the checker, whether each function can retain each parameter"]
+    allocation_exact_integers["allocation-exact-integers Preserve exact signed/unsigned integers in typed registers through arithmetic and understood calls"]
+  end
+  subgraph phase_scoped_storage_task_track["scoped-storage-task-track Capture scheduled tasks, then give them data stacks"]
+    native_scheduled_task_capture["native-scheduled-task-capture Capture and restore scheduled tasks in native Core snapshots"]
+    scoped_storage_task_stacks["scoped-storage-task-stacks Task data stacks"]
+  end
+  subgraph phase_escape_object_materialization["escape-object-materialization Materialize virtual objects at observable boundaries"]
+    escape_virtual_objects["escape-virtual-objects Represent virtual objects by identity, shape and field values"]
+    escape_guarded_exit_ready["escape-guarded-exit-ready Confirm a guarded native exit runs in a real workload"]
+    escape_recovery_recipes["escape-recovery-recipes Add recovery recipes for virtual objects and unboxed values"]
+    escape_suspension_materialization["escape-suspension-materialization Materialize before suspension/checkpoint/debugger inspection whenever those interfaces require concrete objects"]
+  end
+  subgraph phase_escape_scoped_storage["escape-scoped-storage Implement scoped storage and validate placement"]
+    scoped_storage_frame_objects["scoped-storage-frame-objects Frame-resident objects"]
+    scoped_storage_regions["scoped-storage-regions Ownership regions allocate"]
+    scoped_storage_nested_inline["scoped-storage-nested-inline Nested data inline for typed data"]
+    scoped_storage_stack_assignment["scoped-storage-stack-assignment Stack assignment like register allocation"]
+    scoped_storage_growable_top["scoped-storage-growable-top One growable value on top, checked at run time"]
+    scoped_storage_destination_results["scoped-storage-destination-results Results built at their destination"]
+    scoped_storage_comparison["scoped-storage-comparison Compare scoped and collected execution"]
+  end
+  subgraph phase_allocation_owned_reuse["allocation-owned-reuse Reuse storage with proven unique ownership"]
+    allocation_construction_reuse["allocation-construction-reuse Reuse construction storage under unique ownership"]
+    allocation_operator_reuse["allocation-operator-reuse Reuse owned operands in operators and compound assignment"]
+    allocation_struct_in_place["allocation-struct-in-place Verify consumed structs update in place"]
+    allocation_functional_updates["allocation-functional-updates Measure recursive functional updates against in-place versions"]
+  end
+  spec_landing_stage_1[["spec landing-stage-1"]]
+  allocation_pinned_baseline --> allocation_baseline_metrics
+  allocation_baseline_metrics --> allocation_site_attribution
+  allocation_site_attribution --> allocation_candidate_report
+  allocation_pinned_baseline --> allocation_workload_profiles
+  allocation_candidate_report --> allocation_local_record_admission
+  allocation_workload_profiles --> allocation_local_record_admission
+  allocation_local_record_admission --> allocation_local_record_scalars
+  allocation_local_record_scalars --> allocation_joins_and_loops
+  allocation_candidate_report --> escape_summary_inference
+  allocation_workload_profiles --> escape_summary_inference
+  escape_summary_inference --> escape_summary_identities
+  escape_summary_inference --> escape_parameter_retention
+  allocation_joins_and_loops --> allocation_exact_integers
+  escape_summary_identities --> allocation_exact_integers
+  escape_parameter_retention --> allocation_exact_integers
+  allocation_exact_integers --> native_scheduled_task_capture
+  native_scheduled_task_capture --> scoped_storage_task_stacks
+  scoped_storage_task_stacks --> escape_virtual_objects
+  escape_virtual_objects --> escape_guarded_exit_ready
+  escape_guarded_exit_ready --> escape_recovery_recipes
+  escape_virtual_objects --> escape_suspension_materialization
+  escape_recovery_recipes --> scoped_storage_frame_objects
+  escape_suspension_materialization --> scoped_storage_frame_objects
+  escape_recovery_recipes --> scoped_storage_regions
+  escape_suspension_materialization --> scoped_storage_regions
+  escape_recovery_recipes --> scoped_storage_nested_inline
+  escape_suspension_materialization --> scoped_storage_nested_inline
+  scoped_storage_frame_objects --> scoped_storage_stack_assignment
+  scoped_storage_regions --> scoped_storage_stack_assignment
+  scoped_storage_nested_inline --> scoped_storage_stack_assignment
+  scoped_storage_frame_objects --> scoped_storage_growable_top
+  scoped_storage_regions --> scoped_storage_growable_top
+  scoped_storage_nested_inline --> scoped_storage_growable_top
+  scoped_storage_frame_objects --> scoped_storage_destination_results
+  scoped_storage_regions --> scoped_storage_destination_results
+  scoped_storage_nested_inline --> scoped_storage_destination_results
+  scoped_storage_stack_assignment --> scoped_storage_comparison
+  scoped_storage_growable_top --> scoped_storage_comparison
+  scoped_storage_destination_results --> scoped_storage_comparison
+  scoped_storage_comparison --> allocation_construction_reuse
+  allocation_construction_reuse --> allocation_operator_reuse
+  allocation_construction_reuse --> allocation_struct_in_place
+  allocation_construction_reuse --> allocation_functional_updates
+  spec_landing_stage_1 --> escape_guarded_exit_ready
+  spec_landing_stage_1 --> scoped_storage_regions
+  spec_landing_stage_1 --> scoped_storage_nested_inline
+  spec_landing_stage_1 --> allocation_functional_updates
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 The longest chain is 10 leaves (`allocation-pinned-baseline` through

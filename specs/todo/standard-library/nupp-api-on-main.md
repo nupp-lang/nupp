@@ -45,6 +45,23 @@ glob and any remaining pinned-compiler cleanup.
 - The browser checks below are for the current packaged compiler and
   application, including rewrite-only callers.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_public_api_independent_checks["public-api-independent-checks Verify independent public API surfaces"]
+    public_api_browser_lookup["public-api-browser-lookup Verify declaration lookup in the embedded browser compiler"]
+    public_api_browser_bindings["public-api-browser-bindings Verify clock and worker bindings in browser packages"]
+    public_api_table_builder["public-api-table-builder Move eligible CLI table builder callers to the public constructor"]
+    public_api_reference["public-api-reference Update the public API reference for shipped behavior"]
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  spec_landing_stage_2 --> public_api_browser_lookup
+  spec_landing_stage_2 --> public_api_browser_bindings
+  spec_landing_stage_2 --> public_api_table_builder
+  spec_landing_stage_2 --> public_api_reference
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `public-api-independent-checks` Verify independent public API surfaces (**PARALLEL**) (**PHASE**)

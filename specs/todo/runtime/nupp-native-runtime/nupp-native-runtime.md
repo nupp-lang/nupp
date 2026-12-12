@@ -67,6 +67,309 @@ The [Nupp provider](https://github.com/nupp-lang/nupp/blob/b0b437c80307f30960883
 owns readiness and scheduling. The task below evaluates a Nupp HTTP/1.1
 implementation against the shipped client.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_runtime_contracts_tooling["runtime-contracts-tooling Close the FFI, parity and tooling contract gaps"]
+    general_ffi["general-ffi Finish native FFI coverage"]
+    target_parity["target-parity Verify browser, Wasm, GPU and target-specific delivery"]
+    root_retirement["root-retirement Verify root accounting and retirement"]
+    collector_units["collector-units Cover collector edge cases deterministically"]
+    io_diagnostics["io-diagnostics Finish file-method error coverage"]
+    zero_python["zero-python Replace obsolete Python orchestration"]
+    docs_tools["docs-tools Close remaining native tool and rock-provider gaps"]
+  end
+  subgraph phase_runtime_contracts_values["runtime-contracts-values Close the value, TLS, image and task runtime gaps"]
+    value_layouts["value-layouts Verify remaining value and packed-table layout contracts"]
+    tls["tls Review the remaining TLS provider contract"]
+    image_identity["image-identity Verify image identity and loader coverage"]
+    memory_stress["memory-stress Verify collector retention under stress"]
+    task_runtime["task-runtime Close remaining scheduling and supervision contracts"]
+    reactor["reactor Verify supported reactor platform backends"]
+  end
+  subgraph phase_runtime_contracts_process["runtime-contracts-process Close the process, byte and metadata gaps"]
+    process_file_layers["process-file-layers Verify cross-platform process and file cancellation"]
+    io_os_library["io-os-library Park buffered io and os operations only when needed"]
+    process_handle_representation["process-handle-representation Document process handle identity across the two branches"]
+    byte_types["byte-types Verify remaining native byte storage cases"]
+    nominal_metadata["nominal-metadata Verify nominal metadata in retained interfaces"]
+    schema_roots["schema-roots Verify schema and prototype roots"]
+  end
+  subgraph phase_runtime_contracts_numbers["runtime-contracts-numbers Close the shared resource, IO extension and number model gaps"]
+    shared_resources["shared-resources Extend resource coverage for shared and moved values"]
+    io_extensions["io-extensions Close remaining stream and reader contracts"]
+    number_model["number-model Cover f32 arithmetic semantics"]
+    number_model_sized["number-model-sized Cover sized integer arithmetic semantics"]
+    number_model_fma["number-model-fma Cover the number namespace and explicit fma"]
+  end
+  subgraph phase_runtime_contracts_records["runtime-contracts-records Close the record, Lua difference and retention gaps"]
+    records_structs["records-structs Enforce checked record and struct identity and borrowed views"]
+    records_structs_layout["records-structs-layout Enforce checked record and struct layout and storage"]
+    records_structs_writes["records-structs-writes Enforce record and struct write rules"]
+    lua_library["lua-library Close documented Lua-subset library gaps"]
+    io_os_results["io-os-results Match Lua results and errors at the io and os API"]
+    lua_differences["lua-differences Keep Differences from Lua aligned with the shipped core"]
+    process_gc_retention_flake["process-gc-retention-flake Recheck process stream lifetime under collection"]
+  end
+  subgraph phase_runtime_snapshot_gaps["runtime-snapshot-gaps Advance snapshots, replacement and resource lifetime"]
+    graph_snapshots["graph-snapshots Extend transactional snapshot coverage"]
+    event_loop_restore["event-loop-restore Extend event-loop and resource restoration"]
+    hot_reload["hot-reload Extend safe-point hot reload"]
+    snapshot_history_branches["snapshot-history-branches Keep a bounded history of independent branches"]
+    snapshot_history_replay["snapshot-history-replay Replay from a snapshot without repeating external effects"]
+    cancellation_stale["cancellation-stale Reject stale completions across teardown and restore"]
+  end
+  subgraph phase_runtime_build_speed["runtime-build-speed Measure LSP latency and runtime performance"]
+    lsp_rename_latency["lsp-rename-latency Measure compiler-source LSP rename latency"]
+    benchmark_suite["benchmark-suite Publish a measured native comparison suite"]
+  end
+  subgraph phase_gc_measure_then_tune["gc-measure-then-tune Measure collection and allocation, then tune the collector"]
+    generational_gc["generational-gc Measure and verify generational collection"]
+    allocation_fast_path["allocation-fast-path Measure inline allocation fast paths"]
+    gc_tuning["gc-tuning Tune the collector after allocation measurements"]
+  end
+  subgraph phase_runtime_tier_measurements["runtime-tier-measurements Measure frame layouts, backend quality, graph optimizations and result destinations"]
+    frame_layouts["frame-layouts Validate frame and task layout changes"]
+    backend_quality["backend-quality Measure the owned machine backend"]
+    graph_optimizations["graph-optimizations Measure shared graph optimizations"]
+    result_destinations["result-destinations Support caller-owned result destinations across tiers"]
+  end
+  subgraph phase_http["http Evaluate a Nupp HTTP/1.1 client and server"]
+    http_client["http-client Evaluate a Nupp HTTP/1.1 client"]
+    http_server["http-server Evaluate a Nupp HTTP/1.1 server"]
+  end
+  spec_landing_stage_1[["spec landing-stage-1"]]
+  general_ffi --> value_layouts
+  target_parity --> value_layouts
+  root_retirement --> value_layouts
+  collector_units --> value_layouts
+  io_diagnostics --> value_layouts
+  zero_python --> value_layouts
+  docs_tools --> value_layouts
+  general_ffi --> tls
+  target_parity --> tls
+  root_retirement --> tls
+  collector_units --> tls
+  io_diagnostics --> tls
+  zero_python --> tls
+  docs_tools --> tls
+  general_ffi --> image_identity
+  target_parity --> image_identity
+  root_retirement --> image_identity
+  collector_units --> image_identity
+  io_diagnostics --> image_identity
+  zero_python --> image_identity
+  docs_tools --> image_identity
+  general_ffi --> memory_stress
+  target_parity --> memory_stress
+  root_retirement --> memory_stress
+  collector_units --> memory_stress
+  io_diagnostics --> memory_stress
+  zero_python --> memory_stress
+  docs_tools --> memory_stress
+  general_ffi --> task_runtime
+  target_parity --> task_runtime
+  root_retirement --> task_runtime
+  collector_units --> task_runtime
+  io_diagnostics --> task_runtime
+  zero_python --> task_runtime
+  docs_tools --> task_runtime
+  general_ffi --> reactor
+  target_parity --> reactor
+  root_retirement --> reactor
+  collector_units --> reactor
+  io_diagnostics --> reactor
+  zero_python --> reactor
+  docs_tools --> reactor
+  value_layouts --> process_file_layers
+  tls --> process_file_layers
+  image_identity --> process_file_layers
+  memory_stress --> process_file_layers
+  task_runtime --> process_file_layers
+  reactor --> process_file_layers
+  value_layouts --> io_os_library
+  tls --> io_os_library
+  image_identity --> io_os_library
+  memory_stress --> io_os_library
+  task_runtime --> io_os_library
+  reactor --> io_os_library
+  value_layouts --> process_handle_representation
+  tls --> process_handle_representation
+  image_identity --> process_handle_representation
+  memory_stress --> process_handle_representation
+  task_runtime --> process_handle_representation
+  reactor --> process_handle_representation
+  value_layouts --> byte_types
+  tls --> byte_types
+  image_identity --> byte_types
+  memory_stress --> byte_types
+  task_runtime --> byte_types
+  reactor --> byte_types
+  value_layouts --> nominal_metadata
+  tls --> nominal_metadata
+  image_identity --> nominal_metadata
+  memory_stress --> nominal_metadata
+  task_runtime --> nominal_metadata
+  reactor --> nominal_metadata
+  value_layouts --> schema_roots
+  tls --> schema_roots
+  image_identity --> schema_roots
+  memory_stress --> schema_roots
+  task_runtime --> schema_roots
+  reactor --> schema_roots
+  process_file_layers --> shared_resources
+  io_os_library --> shared_resources
+  process_handle_representation --> shared_resources
+  byte_types --> shared_resources
+  nominal_metadata --> shared_resources
+  schema_roots --> shared_resources
+  process_file_layers --> io_extensions
+  io_os_library --> io_extensions
+  process_handle_representation --> io_extensions
+  byte_types --> io_extensions
+  nominal_metadata --> io_extensions
+  schema_roots --> io_extensions
+  process_file_layers --> number_model
+  io_os_library --> number_model
+  process_handle_representation --> number_model
+  byte_types --> number_model
+  nominal_metadata --> number_model
+  schema_roots --> number_model
+  process_file_layers --> number_model_sized
+  io_os_library --> number_model_sized
+  process_handle_representation --> number_model_sized
+  byte_types --> number_model_sized
+  nominal_metadata --> number_model_sized
+  schema_roots --> number_model_sized
+  process_file_layers --> number_model_fma
+  io_os_library --> number_model_fma
+  process_handle_representation --> number_model_fma
+  byte_types --> number_model_fma
+  nominal_metadata --> number_model_fma
+  schema_roots --> number_model_fma
+  shared_resources --> records_structs
+  io_extensions --> records_structs
+  number_model --> records_structs
+  number_model_sized --> records_structs
+  number_model_fma --> records_structs
+  shared_resources --> records_structs_layout
+  io_extensions --> records_structs_layout
+  number_model --> records_structs_layout
+  number_model_sized --> records_structs_layout
+  number_model_fma --> records_structs_layout
+  shared_resources --> records_structs_writes
+  io_extensions --> records_structs_writes
+  number_model --> records_structs_writes
+  number_model_sized --> records_structs_writes
+  number_model_fma --> records_structs_writes
+  shared_resources --> lua_library
+  io_extensions --> lua_library
+  number_model --> lua_library
+  number_model_sized --> lua_library
+  number_model_fma --> lua_library
+  lua_library --> io_os_results
+  io_os_results --> lua_differences
+  shared_resources --> process_gc_retention_flake
+  io_extensions --> process_gc_retention_flake
+  number_model --> process_gc_retention_flake
+  number_model_sized --> process_gc_retention_flake
+  number_model_fma --> process_gc_retention_flake
+  records_structs --> graph_snapshots
+  records_structs_layout --> graph_snapshots
+  records_structs_writes --> graph_snapshots
+  lua_differences --> graph_snapshots
+  process_gc_retention_flake --> graph_snapshots
+  records_structs --> event_loop_restore
+  records_structs_layout --> event_loop_restore
+  records_structs_writes --> event_loop_restore
+  lua_differences --> event_loop_restore
+  process_gc_retention_flake --> event_loop_restore
+  records_structs --> hot_reload
+  records_structs_layout --> hot_reload
+  records_structs_writes --> hot_reload
+  lua_differences --> hot_reload
+  process_gc_retention_flake --> hot_reload
+  records_structs --> snapshot_history_branches
+  records_structs_layout --> snapshot_history_branches
+  records_structs_writes --> snapshot_history_branches
+  lua_differences --> snapshot_history_branches
+  process_gc_retention_flake --> snapshot_history_branches
+  snapshot_history_branches --> snapshot_history_replay
+  records_structs --> cancellation_stale
+  records_structs_layout --> cancellation_stale
+  records_structs_writes --> cancellation_stale
+  lua_differences --> cancellation_stale
+  process_gc_retention_flake --> cancellation_stale
+  graph_snapshots --> lsp_rename_latency
+  event_loop_restore --> lsp_rename_latency
+  hot_reload --> lsp_rename_latency
+  snapshot_history_replay --> lsp_rename_latency
+  cancellation_stale --> lsp_rename_latency
+  graph_snapshots --> benchmark_suite
+  event_loop_restore --> benchmark_suite
+  hot_reload --> benchmark_suite
+  snapshot_history_replay --> benchmark_suite
+  cancellation_stale --> benchmark_suite
+  lsp_rename_latency --> generational_gc
+  benchmark_suite --> generational_gc
+  lsp_rename_latency --> allocation_fast_path
+  benchmark_suite --> allocation_fast_path
+  generational_gc --> gc_tuning
+  allocation_fast_path --> gc_tuning
+  gc_tuning --> frame_layouts
+  gc_tuning --> backend_quality
+  gc_tuning --> graph_optimizations
+  gc_tuning --> result_destinations
+  frame_layouts --> http_client
+  backend_quality --> http_client
+  graph_optimizations --> http_client
+  result_destinations --> http_client
+  frame_layouts --> http_server
+  backend_quality --> http_server
+  graph_optimizations --> http_server
+  result_destinations --> http_server
+  spec_landing_stage_1 --> target_parity
+  spec_landing_stage_1 --> zero_python
+  spec_landing_stage_1 --> docs_tools
+  spec_landing_stage_1 --> value_layouts
+  spec_landing_stage_1 --> tls
+  spec_landing_stage_1 --> image_identity
+  spec_landing_stage_1 --> memory_stress
+  spec_landing_stage_1 --> task_runtime
+  spec_landing_stage_1 --> reactor
+  spec_landing_stage_1 --> process_file_layers
+  spec_landing_stage_1 --> io_os_library
+  spec_landing_stage_1 --> byte_types
+  spec_landing_stage_1 --> nominal_metadata
+  spec_landing_stage_1 --> schema_roots
+  spec_landing_stage_1 --> shared_resources
+  spec_landing_stage_1 --> io_extensions
+  spec_landing_stage_1 --> number_model
+  spec_landing_stage_1 --> number_model_sized
+  spec_landing_stage_1 --> number_model_fma
+  spec_landing_stage_1 --> records_structs
+  spec_landing_stage_1 --> records_structs_layout
+  spec_landing_stage_1 --> records_structs_writes
+  spec_landing_stage_1 --> lua_library
+  spec_landing_stage_1 --> process_gc_retention_flake
+  spec_landing_stage_1 --> graph_snapshots
+  spec_landing_stage_1 --> event_loop_restore
+  spec_landing_stage_1 --> hot_reload
+  spec_landing_stage_1 --> snapshot_history_branches
+  spec_landing_stage_1 --> cancellation_stale
+  spec_landing_stage_1 --> lsp_rename_latency
+  spec_landing_stage_1 --> benchmark_suite
+  spec_landing_stage_1 --> generational_gc
+  spec_landing_stage_1 --> allocation_fast_path
+  spec_landing_stage_1 --> frame_layouts
+  spec_landing_stage_1 --> backend_quality
+  spec_landing_stage_1 --> graph_optimizations
+  spec_landing_stage_1 --> result_destinations
+  spec_landing_stage_1 --> http_client
+  spec_landing_stage_1 --> http_server
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `runtime-contracts-tooling` Close the FFI, parity and tooling contract gaps (**PARALLEL**) (**PHASE**)

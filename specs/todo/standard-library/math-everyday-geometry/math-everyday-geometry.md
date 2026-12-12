@@ -243,6 +243,86 @@ explicit refusals and do not silently change representation. General
 collision and physics algorithms, arbitrary matrix dimensions, operator syntax
 redesign and universal CPU/GPU bit identity are outside this spec.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_geometry_baseline["geometry-baseline Prepare the geometry design and comparison workloads"]
+    geometry_controls["geometry-controls Retain representative geometry controls"]
+    geometry_api_layouts["geometry-api-layouts Verify the proposed geometry API and layouts"]
+    geometry_conventions["geometry-conventions Specify the conventions and exceptional-input behavior above with worked examples"]
+    geometry_expressibility["geometry-expressibility Record what current Nupp can express, what materializes, and what AOT refuses"]
+  end
+  subgraph phase_geometry_operation_table["geometry-operation-table Implement the operation table using ordinary checked Nupp and fixed storage."]
+    geometry_vectors["geometry-vectors Implement the vector operations"]
+    geometry_matrices["geometry-matrices Implement the matrix operations"]
+    geometry_quaternions["geometry-quaternions Implement the quaternion operations"]
+    geometry_transforms["geometry-transforms Implement the transform operations"]
+    geometry_bounds["geometry-bounds Implement the bounds operations"]
+  end
+  subgraph phase_geometry_correctness["geometry-correctness Verify independent geometry behavior"]
+    geometry_reference_cases["geometry-reference-cases Add independent numerical reference cases"]
+    geometry_edge_cases["geometry-edge-cases Test floating-point and geometric edge cases"]
+    geometry_tecs_adapter["geometry-tecs-adapter Preserve existing Tecs conventions in a small adapter before any broad port."]
+    geometry_tecs_replacement["geometry-tecs-replacement Replace one real Tecs geometry calculation or add its general-library adapter"]
+  end
+  subgraph phase_geometry_targets["geometry-targets Implement and compare independent target routes"]
+    geometry_core_lowering["geometry-core-lowering Inspect the current core lowering and allocation profile on measured cases."]
+    geometry_borrowed_destinations["geometry-borrowed-destinations Carry borrowed destinations and fixed-layout intermediates through @aot helpers"]
+    geometry_result_identity["geometry-result-identity Preserve returned-result identity when it escapes; eliminate materialized temporaries only where valid"]
+    geometry_simd_batches["geometry-simd-batches Run batches over existing AoS spans and SoA fields, with required SIMD where permitted"]
+    geometry_batch_edge_cases["geometry-batch-edge-cases Cover offsets, tails, empty inputs, disjoint/in-place variants, and unchanged reduction ordering"]
+    geometry_destination_effects["geometry-destination-effects Verify the destination/batch forms under existing effect checks"]
+    geometry_scalar_routes["geometry-scalar-routes Exercise the supported scalar library on current native and browser/portable routes"]
+    geometry_gpu_prototype["geometry-gpu-prototype Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts"]
+  end
+  subgraph phase_geometry_finish["geometry-finish Measure and document the geometry operations"]
+    geometry_operation_timing["geometry-operation-timing Measure single operations and long batches"]
+    geometry_tecs_comparison["geometry-tecs-comparison Compare current Tecs geometry against the library"]
+    geometry_docs["geometry-docs Document geometry operations and layout contracts"]
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  geometry_api_layouts --> geometry_conventions
+  geometry_controls --> geometry_vectors
+  geometry_conventions --> geometry_vectors
+  geometry_expressibility --> geometry_vectors
+  geometry_vectors --> geometry_matrices
+  geometry_matrices --> geometry_quaternions
+  geometry_quaternions --> geometry_transforms
+  geometry_transforms --> geometry_bounds
+  geometry_bounds --> geometry_reference_cases
+  geometry_bounds --> geometry_edge_cases
+  geometry_bounds --> geometry_tecs_adapter
+  geometry_tecs_adapter --> geometry_tecs_replacement
+  geometry_reference_cases --> geometry_core_lowering
+  geometry_edge_cases --> geometry_core_lowering
+  geometry_tecs_replacement --> geometry_core_lowering
+  geometry_core_lowering --> geometry_borrowed_destinations
+  geometry_borrowed_destinations --> geometry_result_identity
+  geometry_reference_cases --> geometry_simd_batches
+  geometry_edge_cases --> geometry_simd_batches
+  geometry_tecs_replacement --> geometry_simd_batches
+  geometry_simd_batches --> geometry_batch_edge_cases
+  geometry_batch_edge_cases --> geometry_destination_effects
+  geometry_reference_cases --> geometry_scalar_routes
+  geometry_edge_cases --> geometry_scalar_routes
+  geometry_tecs_replacement --> geometry_scalar_routes
+  geometry_reference_cases --> geometry_gpu_prototype
+  geometry_edge_cases --> geometry_gpu_prototype
+  geometry_tecs_replacement --> geometry_gpu_prototype
+  geometry_result_identity --> geometry_operation_timing
+  geometry_destination_effects --> geometry_operation_timing
+  geometry_scalar_routes --> geometry_operation_timing
+  geometry_gpu_prototype --> geometry_operation_timing
+  geometry_result_identity --> geometry_tecs_comparison
+  geometry_destination_effects --> geometry_tecs_comparison
+  geometry_scalar_routes --> geometry_tecs_comparison
+  geometry_gpu_prototype --> geometry_tecs_comparison
+  geometry_operation_timing --> geometry_docs
+  geometry_tecs_comparison --> geometry_docs
+  spec_landing_stage_2 --> geometry_api_layouts
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 The longest chain runs API check, conventions, library, native lowering,

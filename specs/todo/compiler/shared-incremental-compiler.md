@@ -332,6 +332,31 @@ acceptance from a Lua patch fixture.
 Publish exact revisions, executable/image hashes, scripts, raw measurements,
 query/work counters, aggregate memory, and the threshold verdict together.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_compiler_build_baseline["compiler-build-baseline Measure generated-C self-build and incremental reuse"]
+    compiler_build_baseline["compiler-build-baseline Measure generated-C self-build and incremental reuse"]
+  end
+  subgraph phase_compiler_build_followups["compiler-build-followups Improve current builds and test shared state"]
+    frontend_build_speed["frontend-build-speed Reduce checking and lowering work"]
+    cold_rebuild["cold-rebuild Reduce cold generated-C self-build time"]
+    shared_compiler_baseline["shared-compiler-baseline Run the compiler retention pilot"]
+    sharing_transport["sharing-transport Serve the retained compiler to concurrent clients"]
+    sharing_correctness["sharing-correctness Pass the correctness gate on shared state"]
+    sharing_verdict["sharing-verdict Measure the sharing pilot and record the go/stop verdict"]
+    shared_compiler_production["shared-compiler-production Decide whether to proceed with a production daemon"]
+  end
+  compiler_build_baseline --> frontend_build_speed
+  compiler_build_baseline --> cold_rebuild
+  compiler_build_baseline --> shared_compiler_baseline
+  shared_compiler_baseline --> sharing_transport
+  sharing_transport --> sharing_correctness
+  sharing_correctness --> sharing_verdict
+  sharing_verdict --> shared_compiler_production
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `compiler-build-baseline` Measure generated-C self-build and incremental reuse (**PHASE**)

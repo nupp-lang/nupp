@@ -27,6 +27,44 @@ selected value. Do not synthesize forwarding wrappers to satisfy a source
 pattern. Refresh the inventory at the working revision before converting
 a file. New modules join the inventory after a binding and identity audit.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_direct_export_groundwork["direct-export-groundwork Prepare the converter and inventory and convert record containers"]
+    direct_export_converter["direct-export-converter Improve the shared direct-export converter"]
+    direct_export_binding_identity["direct-export-binding-identity Preserve binding identity across direct export conversion"]
+    direct_export_ledger["direct-export-ledger Refresh and reconcile the export ledger"]
+    direct_export_classification["direct-export-classification Classify remaining exported values and providers"]
+    direct_export_record_containers["direct-export-record-containers Convert record-shaped namespace containers"]
+  end
+  subgraph phase_direct_export_conversion["direct-export-conversion Convert the module families and guard new exports"]
+    direct_export_compiler_checker["direct-export-compiler-checker Reconcile the checker, type, comptime and syntax namespaces"]
+    direct_export_compiler_rest["direct-export-compiler-rest Reconcile the other compiler namespaces"]
+    direct_export_cli["direct-export-cli Reconcile CLI command namespaces"]
+    direct_export_tools_rest["direct-export-tools-rest Reconcile the other tool namespaces"]
+    direct_export_runtime_core["direct-export-runtime-core Reconcile the runtime namespaces"]
+    direct_export_runtime_rest["direct-export-runtime-rest Reconcile the library and other namespaces"]
+    direct_export_guard["direct-export-guard Add a guard for new assembled namespace exports"]
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  direct_export_converter --> direct_export_binding_identity
+  direct_export_ledger --> direct_export_classification
+  direct_export_binding_identity --> direct_export_record_containers
+  direct_export_classification --> direct_export_record_containers
+  direct_export_record_containers --> direct_export_compiler_checker
+  direct_export_compiler_checker --> direct_export_compiler_rest
+  direct_export_record_containers --> direct_export_cli
+  direct_export_cli --> direct_export_tools_rest
+  direct_export_record_containers --> direct_export_runtime_core
+  direct_export_runtime_core --> direct_export_runtime_rest
+  direct_export_compiler_rest --> direct_export_guard
+  direct_export_tools_rest --> direct_export_guard
+  direct_export_runtime_rest --> direct_export_guard
+  spec_landing_stage_2 --> direct_export_converter
+  spec_landing_stage_2 --> direct_export_ledger
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `direct-export-groundwork` Prepare the converter and inventory and convert record containers (**PHASE**)

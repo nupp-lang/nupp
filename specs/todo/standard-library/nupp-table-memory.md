@@ -220,6 +220,29 @@ builds merely to validate this planning document. Completion means the supported
 contracts work, removed references are collectible, reuse is demonstrated, and
 claimed performance improvements have recorded evidence.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_table_operations["table-operations Inventory table capacities and implement the operations"]
+    table_capacity_inventory["table-capacity-inventory Inventory table capacities across the supported runtimes"]
+    table_fill["table-fill T1: Add fill declarations, shared implementation, documentation, and focused behavior checks"]
+    table_reserve_capacity["table-reserve-capacity T2: Implement reserve/capacity in supporting runtimes"]
+    table_move_clone["table-move-clone T3: Optimize move/clone only where measurements show useful improvements"]
+  end
+  subgraph phase_table_adoption["table-adoption Measure and integrate the table operations"]
+    table_workload_measurements["table-workload-measurements T4: Measure table workloads before and after the new operations"]
+    table_integration["table-integration Integrate the table operations with docs and tests"]
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  table_capacity_inventory --> table_fill
+  table_fill --> table_reserve_capacity
+  table_reserve_capacity --> table_move_clone
+  table_move_clone --> table_workload_measurements
+  table_workload_measurements --> table_integration
+  spec_landing_stage_2 --> table_capacity_inventory
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `table-operations` Inventory table capacities and implement the operations (**PHASE**)

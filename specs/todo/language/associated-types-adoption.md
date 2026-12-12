@@ -158,6 +158,39 @@ it cannot claim to be both a `Source<Frame>` and a `Source<string>`.
 - **Churn in `serde`.** Its internal contracts are large. Convert one contract
   per change, with its call sites, so each step is reviewable and revertible.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_associated_foundations["associated-foundations Support equality constraints and move the stage-zero pin"]
+    associated_equality_constraints["associated-equality-constraints Support associated-type equality constraints"]
+    associated_pin_move["associated-pin-move Move the stage-zero pin to a release with where clauses"]
+  end
+  subgraph phase_associated_adoption_experiments["associated-adoption-experiments Evaluate independent uses of associated types"]
+    associated_iterable_contract["associated-iterable-contract Add the Iterable contract and adapters"]
+    associated_simd_reducer["associated-simd-reducer Convert simd.Reducer to an associated result type"]
+    associated_serde_contracts["associated-serde-contracts Convert the serde contracts to associated result types"]
+    associated_events_review["associated-events-review Review the events contracts for associated result types"]
+    associated_set_elements["associated-set-elements Evaluate associated element types for Set"]
+  end
+  subgraph phase_associated_adoption_finish["associated-adoption-finish Explain projections and review the adoption"]
+    associated_projection_diagnostics["associated-projection-diagnostics Explain resolved projections in diagnostics and docs"]
+    associated_adoption_review["associated-adoption-review Review associated-type adoption"]
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  associated_equality_constraints --> associated_pin_move
+  associated_pin_move --> associated_iterable_contract
+  associated_pin_move --> associated_simd_reducer
+  associated_simd_reducer --> associated_serde_contracts
+  associated_serde_contracts --> associated_events_review
+  associated_pin_move --> associated_set_elements
+  associated_iterable_contract --> associated_projection_diagnostics
+  associated_events_review --> associated_projection_diagnostics
+  associated_set_elements --> associated_projection_diagnostics
+  associated_projection_diagnostics --> associated_adoption_review
+  spec_landing_stage_2 --> associated_equality_constraints
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `associated-foundations` Support equality constraints and move the stage-zero pin (**PHASE**)

@@ -273,6 +273,118 @@ time is no slower, all on the same corpus. The lowerer's handling of a
 construct is deleted when the evaluator owns it, so a pause at any point
 leaves both halves working.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_pe_foundations["pe-foundations Build the core form, the graph builder and scalar evaluation"]
+    pe_core_form["pe-core-form Desugar checked syntax into the typed core form"]
+    pe_builder["pe-builder Build graphs with on-demand SSA construction"]
+    pe_scalar_semantics["pe-scalar-semantics Evaluate scalar core constructs"]
+    bounded_specialization["bounded-specialization Add the policy layer and specialization cache"]
+    pe_program_generator["pe-program-generator Generate random programs for differential runs"]
+  end
+  subgraph phase_pe_tiers["pe-tiers Build the compiler, the baseline JIT and the interpreter"]
+    pe_compile_records["pe-compile-records Compile records and tables through the evaluator"]
+    pe_route_functions["pe-route-functions Route supported functions through the evaluator in the real build"]
+    pe_compile_closures_errors["pe-compile-closures-errors Compile closures, errors and cleanup through the evaluator"]
+    pe_compile_casts["pe-compile-casts Compile casts and parameter modes through the evaluator"]
+    pe_compile_suspension["pe-compile-suspension Compile suspension and coroutines through the evaluator"]
+    numeric_loop_specialization["numeric-loop-specialization Specialize statically known numeric loops"]
+    derived_aot_closures["derived-aot-closures Find the core function of every anonymous closure"]
+    derived_aot_module_state["derived-aot-module-state Read module state through the evaluator"]
+    derived_aot_cleanups_scope["derived-aot-cleanups-scope Release owners at return and on error through the evaluator"]
+    derived_aot_cleanups_control["derived-aot-cleanups-control Release owners when control leaves a scope"]
+    derived_aot_cleanups_transfer["derived-aot-cleanups-transfer Return and move owners through the evaluator"]
+    derived_aot_cleanups_drop["derived-aot-cleanups-drop Drop, release and reassign owners through the evaluator"]
+    derived_aot_cleanups["derived-aot-cleanups Build every function that acquires cleanups, but for or-exits, through the evaluator"]
+    derived_aot_varargs["derived-aot-varargs Compile varargs and multiple results through the evaluator"]
+    derived_aot_tagged_hooks["derived-aot-tagged-hooks Lower the remaining tagged profile hooks through the evaluator"]
+    derived_aot_syntax_start["derived-aot-syntax-start Confirm the evaluator routes may go on"]
+    derived_aot_syntax["derived-aot-syntax Compile the remaining statements and expressions through the evaluator"]
+    derived_aot_delete["derived-aot-delete Lower every function through the evaluator and delete functiongraph"]
+    derived_aot_cold_load["derived-aot-cold-load Derive authoritative bytecode in the loader"]
+    pe_comptime["pe-comptime Replace compile-time evaluation with all-known evaluation"]
+    residual_loader["residual-loader Validate residual template loading"]
+    residual_step["residual-step Derive the first handlers from the bytecode step function"]
+    residual_graphs["residual-graphs Replace the shipped handlers with derived ones"]
+    pe_core_seed["pe-core-seed Publish a core seed that builds without the shipped handlers"]
+    residual_shipped_handlers["residual-shipped-handlers Delete the shipped handlers"]
+    baseline_stitch["baseline-stitch Stitch per-opcode templates into compiled functions"]
+    baseline_safepoints["baseline-safepoints Charge, poll and service finalizers in compiled code"]
+    baseline_measure["baseline-measure Measure the baseline JIT"]
+    baseline_publish["baseline-publish Publish compiled code at run time"]
+    baseline_enter["baseline-enter Enter handler-ABI code at an address"]
+    baseline_runtime_templates["baseline-runtime-templates Stitch templates at run time"]
+    baseline_enter_seed["baseline-enter-seed Publish a core seed whose builder lowers native.enter"]
+    baseline_tier["baseline-tier Tier up hot functions in the running runtime"]
+    pe_region_merges["pe-region-merges Accept selections whose arms all leave in the region tree"]
+  end
+  subgraph phase_pe_typed_hot_code["pe-typed-hot-code Compile typed hot code and run the scalar corpus through stitched code"]
+    pe_tier_experiments_start["pe-tier-experiments-start Confirm the tier experiments may start"]
+    typed_hot_code["typed-hot-code Compile typed hot code with guards and exits"]
+    baseline_scalar_corpus["baseline-scalar-corpus Run the scalar corpus through stitched code"]
+  end
+  subgraph phase_pe_specialization["pe-specialization Specialize metamethods, verify shape probes and fuse generators"]
+    metamethod_specialization["metamethod-specialization Specialize metamethod and contract sites"]
+    shape_probes["shape-probes Verify compiled shape probes"]
+    generator_fusion["generator-fusion Fuse generators through inlining and escape analysis"]
+  end
+  subgraph phase_osr_background_jit["osr-background-jit Evaluate guarded inlining and background JIT"]
+    osr_entry["osr-entry Enter compiled code on the stack"]
+    background_jit["background-jit Compile hot functions in the background"]
+  end
+  pe_core_form --> pe_builder
+  pe_builder --> pe_scalar_semantics
+  pe_scalar_semantics --> bounded_specialization
+  bounded_specialization --> pe_program_generator
+  pe_program_generator --> pe_compile_records
+  pe_compile_records --> pe_route_functions
+  pe_route_functions --> pe_compile_closures_errors
+  pe_compile_closures_errors --> pe_compile_casts
+  pe_compile_casts --> pe_compile_suspension
+  pe_compile_suspension --> numeric_loop_specialization
+  numeric_loop_specialization --> derived_aot_closures
+  derived_aot_closures --> derived_aot_module_state
+  derived_aot_module_state --> derived_aot_cleanups_scope
+  derived_aot_cleanups_scope --> derived_aot_cleanups_control
+  derived_aot_cleanups_control --> derived_aot_cleanups_transfer
+  derived_aot_cleanups_transfer --> derived_aot_cleanups_drop
+  derived_aot_cleanups_drop --> derived_aot_cleanups
+  derived_aot_cleanups --> derived_aot_varargs
+  derived_aot_varargs --> derived_aot_tagged_hooks
+  derived_aot_tagged_hooks --> derived_aot_syntax_start
+  derived_aot_syntax_start --> derived_aot_syntax
+  derived_aot_syntax --> derived_aot_delete
+  derived_aot_delete --> derived_aot_cold_load
+  derived_aot_cold_load --> pe_comptime
+  pe_program_generator --> residual_loader
+  residual_loader --> residual_step
+  residual_step --> residual_graphs
+  residual_graphs --> pe_core_seed
+  pe_core_seed --> residual_shipped_handlers
+  residual_step --> baseline_stitch
+  baseline_stitch --> baseline_safepoints
+  baseline_safepoints --> baseline_measure
+  baseline_measure --> baseline_publish
+  baseline_publish --> baseline_enter
+  baseline_enter --> baseline_runtime_templates
+  baseline_runtime_templates --> baseline_enter_seed
+  baseline_enter_seed --> baseline_tier
+  pe_program_generator --> pe_region_merges
+  pe_comptime --> pe_tier_experiments_start
+  residual_shipped_handlers --> pe_tier_experiments_start
+  baseline_tier --> pe_tier_experiments_start
+  pe_region_merges --> pe_tier_experiments_start
+  pe_tier_experiments_start --> typed_hot_code
+  typed_hot_code --> baseline_scalar_corpus
+  baseline_scalar_corpus --> metamethod_specialization
+  metamethod_specialization --> shape_probes
+  shape_probes --> generator_fusion
+  generator_fusion --> osr_entry
+  osr_entry --> background_jit
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 ### Evaluator foundation

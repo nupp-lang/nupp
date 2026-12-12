@@ -186,6 +186,22 @@ graph TD
   nupp_native_runtime --> rewrite_nupp
 ```
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_rewrite_nupp_rollout["rewrite-nupp-rollout Advance the release and runtime follow-ups"]
+    macos_hosted_catalog_followup["macos-hosted-catalog-followup Complete the repaired hosted macOS catalog"]
+    core_main_candidate["core-main-candidate Prepare and validate the native core promotion candidate"]
+    core_main_promotion["core-main-promotion Promote the accepted native core to Nupp main"]
+    rewrite_nupp_runtime["rewrite-nupp-runtime Deliver the remaining native runtime work"]
+  end
+  spec_nupp_native_runtime[["spec nupp-native-runtime"]]
+  macos_hosted_catalog_followup --> core_main_promotion
+  core_main_candidate --> core_main_promotion
+  spec_nupp_native_runtime --> rewrite_nupp_runtime
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `rewrite-nupp-rollout` Advance the release and runtime follow-ups (**PARALLEL**) (**PHASE**)

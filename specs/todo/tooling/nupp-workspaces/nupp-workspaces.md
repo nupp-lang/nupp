@@ -373,6 +373,40 @@ repo/
       spike.nupp                  part of spike only; today also part of repo
 ```
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_workspaces_model["workspaces-model Build the workspace project model"]
+    workspaces_design["workspaces-design Record the workspace design decisions"]
+    workspaces_boundaries["workspaces-boundaries Stop at nested manifests"]
+    workspaces_project_deps["workspaces-project-deps Add kind = project dependencies"]
+    workspaces_interface_store["workspaces-interface-store Store dependency interfaces"]
+    workspaces_visibility["workspaces-visibility Enforce import visibility across projects"]
+    workspaces_discovery["workspaces-discovery Find the project from any subdirectory"]
+  end
+  subgraph phase_workspaces_delivery["workspaces-delivery Compose projects, test a monorepo and make workspaces usable"]
+    workspaces_test_deps["workspaces-test-deps Add test-only dependencies"]
+    workspaces_members["workspaces-members Add the workspace manifest and fan-out"]
+    workspaces_monorepo_fixture["workspaces-monorepo-fixture Test a monorepo modeled on smithy-nupp"]
+    workspaces_lsp["workspaces-lsp Resolve editor imports through declared dependencies"]
+    workspaces_docs["workspaces-docs Document workspaces and project dependencies"]
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  workspaces_design --> workspaces_boundaries
+  workspaces_boundaries --> workspaces_project_deps
+  workspaces_project_deps --> workspaces_interface_store
+  workspaces_interface_store --> workspaces_visibility
+  workspaces_boundaries --> workspaces_discovery
+  workspaces_visibility --> workspaces_test_deps
+  workspaces_discovery --> workspaces_test_deps
+  workspaces_test_deps --> workspaces_members
+  workspaces_members --> workspaces_monorepo_fixture
+  workspaces_monorepo_fixture --> workspaces_lsp
+  workspaces_monorepo_fixture --> workspaces_docs
+  spec_landing_stage_2 --> workspaces_boundaries
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `workspaces-model` Build the workspace project model (**PHASE**)

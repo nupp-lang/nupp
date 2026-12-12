@@ -9,6 +9,26 @@ The [GPU design](../../../design/graphics/graphics-surface/gpu-graphics-surface.
 and surface lifetime for `io.gpu`. The [device design](../../../design/graphics/graphics-surface/device-surface.md)
 and [window design](../../../design/graphics/graphics-surface/window-design.md) cover presentation and input.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_graphics_transport_viability["graphics-transport-viability Measure viability of native graphics command transport"]
+    graphics_transport_control["graphics-transport-control Keep a representative Tecs frame as a fixture"]
+    graphics_direct_prototype["graphics-direct-prototype Build the checked direct builder ABI prototype"]
+    graphics_packet_prototype["graphics-packet-prototype Build the checked packet replay prototype"]
+    graphics_browser_packet["graphics-browser-packet Decode the packet in a browser"]
+    graphics_transport_decision["graphics-transport-decision Record the GG-1 measurements and decision"]
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  graphics_transport_control --> graphics_direct_prototype
+  graphics_transport_control --> graphics_packet_prototype
+  graphics_direct_prototype --> graphics_browser_packet
+  graphics_packet_prototype --> graphics_browser_packet
+  graphics_browser_packet --> graphics_transport_decision
+  spec_landing_stage_2 --> graphics_transport_control
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `graphics-transport-viability` Measure viability of native graphics command transport (**PHASE**)

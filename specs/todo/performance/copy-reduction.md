@@ -28,6 +28,34 @@ owns public span, value and snapshot semantics. Reuse the existing
 provider interfaces. Measure representative buffer sizes and partial
 progress against independent correctness controls.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_byte_path_baseline["byte-path-baseline Measure current native byte paths"]
+    byte_path_baseline["byte-path-baseline Measure current native byte paths"]
+  end
+  subgraph phase_byte_path_improvements["byte-path-improvements Improve the byte paths and audit retention"]
+    byte_path_no_progress_allocations["byte-path-no-progress-allocations Remove measured no-progress allocations"]
+    byte_path_destination_leases["byte-path-destination-leases Use direct destination leases on supported read paths"]
+    byte_path_http_bodies["byte-path-http-bodies Verify direct HTTP body transfer paths"]
+    byte_path_codec_output["byte-path-codec-output Measure direct codec output"]
+    byte_path_digest_copies["byte-path-digest-copies Remove measured copies in digest updates"]
+    byte_path_retention_audit["byte-path-retention-audit Audit transfer and view retention across concrete endpoints"]
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  byte_path_baseline --> byte_path_no_progress_allocations
+  byte_path_no_progress_allocations --> byte_path_destination_leases
+  byte_path_baseline --> byte_path_http_bodies
+  byte_path_baseline --> byte_path_codec_output
+  byte_path_baseline --> byte_path_digest_copies
+  byte_path_destination_leases --> byte_path_retention_audit
+  byte_path_http_bodies --> byte_path_retention_audit
+  byte_path_codec_output --> byte_path_retention_audit
+  byte_path_digest_copies --> byte_path_retention_audit
+  spec_landing_stage_2 --> byte_path_baseline
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `byte-path-baseline` Measure current native byte paths (**PHASE**)
