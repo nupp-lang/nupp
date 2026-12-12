@@ -54,39 +54,6 @@ if (os.getenv("NUPP_TEST_WORKTRACE") or "") ~= "" then
     worktrace.install(os.getenv("NUPP_TEST_WORKTRACE"))
 end
 
--- On the VM a suite's `require` of a project or standard module the runner image
--- does not carry compiles that module from source into an image of its own,
--- which shares every module already loaded rather than lowering copies. LuaJIT
--- finds the compiled copies a build left on `package.path` instead.
-local vmModules = nil
-
-local function installVmModules()
-    local loadImage = rawget(_G, "__nupp_load_image")
-    if not loadImage or vmModules then
-        return
-    end
-    local compile = require("nupp.tools.cli.compile")
-    vmModules = require("nupp.compiler.project.env").new(".")
-    require("nupp.compiler.runtime").install(
-        vmModules,
-        function(modulePath, e, name, source)
-            local strict
-            if source ~= nil then
-                strict = false
-            end
-            local image = compile.image(modulePath, e, name, nil, source, strict)
-
-            return image, image == nil and "type errors" or nil
-        end,
-        nil,
-        nil,
-        function(image)
-            return loadImage(image)
-        end
-    )
-end
-
-installVmModules()
 require("nupp.runtime.standardos")
 
 package.preload.testjson = package.preload.testjson or function()
@@ -1698,46 +1665,12 @@ local coreSuiteEnvironment = nil
 
 local function loadSuite(suite)
     local path = dir .. "/" .. suite.path
-    installVmModules()
     if suite.extension == "lua" then
         local ok, loaded, cleanup = audited(dofile, path)
         if not ok then
             error(loaded, 0)
         end
         return loaded, cleanup
-    end
-
-    -- On the VM a Nupp suite is lowered to an image by the VM's own lowering,
-    -- never to generated Lua, and requires what it needs through the loader
-    -- every VM suite shares.
-    local loadImage = rawget(_G, "__nupp_load_image")
-    if loadImage then
-        installVmModules()
-        local collected = {}
-        -- Internal suites keep their Nupp package scope while reported names
-        -- remain independent of the directory that contains the suite.
-        local moduleName = suite.path:match("^nupp/") and suite.path:gsub("%.nupp$", ""):gsub("/", ".") or suite.name
-        local image = require("nupp.tools.cli.compile").image(path, vmModules, moduleName, collected)
-        if not image then
-            local reasons = {}
-            for _, diagnostic in ipairs(collected) do
-                reasons[
-                    #reasons + 1
-                ] = tostring(diagnostic.code) .. " " .. tostring(diagnostic.msg or diagnostic.message)
-            end
-            error("cannot compile Nupp test suite " .. path .. ": " .. table.concat(reasons, "; "), 0)
-        end
-        local chunk, loadErr = loadImage(image)
-        if not chunk then
-            error("cannot load Nupp test suite " .. path .. ": " .. tostring(loadErr), 0)
-        end
-
-        local ok, loaded = audited(chunk)
-        if not ok then
-            error(loaded, 0)
-        end
-
-        return loaded, nil
     end
 
     -- On the native core there is no image to load. The chunk compiler the

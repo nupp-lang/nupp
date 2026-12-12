@@ -49,6 +49,11 @@ their supported entry points. Keep behavior coverage for each supported
 caller, including hot-reload refusal when a change is incompatible and
 source lines in CLI and editor listings.
 
+Dispositions of removed `lower.emit` callers:
+
+- `tools/cli/compile.nupp` `compile.image`: deleted with its cache `compiler/vm/imagecache.nupp`. Only a process with `__nupp_load_image` loaded its images, and nothing assigns that global since the Rust VM went. `nupp run` compiles through `corechunk.compileProgram`; test callers moved to `compile.check` or the core chunk compiler.
+- `bench/emitbench.nupp` `emit`: deleted. Nothing required it, and the test that loaded its image went with the Rust VM. Core emission is measured by `bench/compiler-reuse` through `corechunk.compileProgram` and `compileModule`.
+
 The older f64 vector operations are the clearest redundant group. The
 compiler uses the typed `VOp`, `VSplatN`, `VExtractN`, and span operations
 for those roles. Keep these operations and their tests. They also serve
