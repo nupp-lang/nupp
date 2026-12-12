@@ -1525,7 +1525,10 @@ end
 -- module state.
 local function topLevel(st: any, out: {any}, stat: any): nil
     local kind = stat.kind
-    if kind == "exportStmt" and stat.stat == nil then
+    if graphcalls.erased(stat) then
+        -- A compile-time declaration, which nothing runs.
+        return
+    elseif kind == "exportStmt" and stat.stat == nil then
         -- `export = e`: the module's value, which ends the initializer.
         push(out, position(stat, {kind = "exportValue", node = stat, value = expression(st, stat.value)}))
     elseif kind == "exportStmt" then

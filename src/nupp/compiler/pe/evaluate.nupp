@@ -1490,7 +1490,7 @@ local function guestStorage(ev: any, key: any): integer
     end
     local value = ev.ctx.captures[key]
     if value == nil then
-        return refuse(ev, nil, "capture of a binding the function does not hold")
+        return refuse(ev, nil, "capture of a binding the function does not hold: " .. tostring(key.name))
     end
 
     return value
