@@ -112,10 +112,14 @@ static uint64_t win64_release_pages (void *base) {
   return VirtualFree(base, 0, MEM_RELEASE) ? 0 : GetLastError();
 }
 
+/* Decommits whole pages: reserved address space a touch faults on. */
 static uint64_t win64_guard_pages (void *base, size_t bytes) {
-  DWORD previous;
+  return VirtualFree(base, bytes, MEM_DECOMMIT) ? 0 : GetLastError();
+}
 
-  return VirtualProtect(base, bytes, PAGE_NOACCESS, &previous) ? 0
+/* Commits whole reserved pages, readable and writable. */
+static uint64_t win64_commit_pages (void *base, size_t bytes) {
+  return VirtualAlloc(base, bytes, MEM_COMMIT, PAGE_READWRITE) ? 0
                                                                : GetLastError();
 }
 
@@ -377,6 +381,7 @@ static void *find_symbol (void *library, const char *name) {
         {"strftime", (void (*)(void))nuppwinstrftime},
         {"symlink", (void (*)(void))nuppwinsymlink},
         {"time", (void (*)(void))nuppwintime},
+        {"nupp_core_commit_pages", (void (*)(void))win64_commit_pages},
         {"nupp_core_guard_pages", (void (*)(void))win64_guard_pages},
         {"nupp_core_map_pages", (void (*)(void))win64_map_pages},
         {"nupp_core_monotonic_nanos", (void (*)(void))uv_hrtime},

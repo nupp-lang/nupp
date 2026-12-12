@@ -3,8 +3,10 @@ module nupp.core.datastackunits
 -- Task data stack fixtures on the owned backend (stacks.reserveData,
 -- frames.dataMark and frames.restoreData): reservations and pops, the guard
 -- gap, the marks frames save at a call and restore at a return, a raise and
--- a cancellation, and the collector tracing a suspended thread's values
--- stack under stress. Each answers 0, or the bits of the checks that failed.
+-- a cancellation, the collector tracing a suspended thread's values stack
+-- under stress, and a running thread's values stack as a root while
+-- marking is in progress. Each answers 0, or the bits of the checks that
+-- failed.
 const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")
@@ -64,6 +66,10 @@ local function mapped(state: voidptr, which: uint64): uint64
     return native.load64(native.pointer(stackOf(state, which)), native.fieldOffset<frames.DataStack>("mapped"))
 end
 
+local function committed(state: voidptr, which: uint64): uint64
+    return native.load64(native.pointer(stackOf(state, which)), native.fieldOffset<frames.DataStack>("committed"))
+end
+
 local function bit(failed: boolean, value: uint64): uint64
     return native.chooseWord(failed, value, 0ULL)
 end
@@ -79,6 +85,37 @@ export function layout(): uint64
     answer = answer | bit(native.fieldOffset<frames.DataStack>("mapped") ~= heap.DATA_MAPPED, 32ULL)
     answer = answer | bit(native.fieldOffset<frames.DataStacks>("values") ~= 0, 64ULL)
     answer = answer | bit(native.sizeOf<frames.State>() > 64ULL, 128ULL)
+    answer = answer | bit(native.fieldOffset<frames.DataStack>("committed") ~= heap.DATA_COMMITTED, 256ULL)
+
+    return answer
+end
+
+-- A stack's storage is committed as its cursor reaches it, not when it is
+-- reserved: a small reservation commits a step, the rest stays reserved,
+-- a reservation past what is committed commits more, and the whole stack
+-- is committed only once its cursor reaches the limit.
+export function commits(which: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(1048576ULL)
+        local state = native.pointer(stateWithStacks(a))
+        local first = stacks.reserveData(state, which, 16ULL)
+        answer = answer | bit(first == 0ULL, 1ULL)
+        local start = base(state, which)
+        local top = committed(state, which)
+        answer = answer | bit(top <= start or top >= limit(state, which), 2ULL)
+        -- The last committed byte is writable.
+        native.store8(native.pointer(top - 1ULL), 0, 1ULL)
+        answer = answer | bit(stacks.reserveData(state, which, top - start) == 0ULL, 4ULL)
+        answer = answer | bit(committed(state, which) <= top, 8ULL)
+        native.store8(native.pointer(committed(state, which) - 1ULL), 0, 1ULL)
+        answer = answer | bit(committed(state, which) < cursor(state, which), 16ULL)
+        local rest = limit(state, which) - cursor(state, which)
+        answer = answer | bit(stacks.reserveData(state, which, rest) == 0ULL, 32ULL)
+        answer = answer | bit(committed(state, which) ~= limit(state, which), 64ULL)
+        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        answer = answer | bit(committed(state, which) ~= 0ULL, 128ULL)
+    end
 
     return answer
 end
@@ -243,6 +280,91 @@ local function node(h: heap.Heap*): uint64
     end
 end
 
+-- A thread object over the data stacks `data`, nothing else in it.
+local function threadOver(h: heap.Heap*, data: uint64): uint64
+    @unsafe do
+        local thread = collector.allocate(h, heap.KIND_THREAD, native.sizeOf<heap.ThreadBody>())
+        local body = native.pointer(native.address(thread as voidptr) + heap.HEADER_BYTES)
+        native.store64(body, native.fieldOffset<heap.ThreadBody>("body"), values.NIL)
+        native.store64(body, native.fieldOffset<heap.ThreadBody>("resumer"), values.NIL)
+        native.store64(body, native.fieldOffset<heap.ThreadBody>("transfer"), values.NIL)
+        native.store64(body, native.fieldOffset<heap.ThreadBody>("data"), values.NIL)
+        native.store64(body, native.fieldOffset<heap.ThreadBody>("inner"), values.NIL)
+        native.store64(body, native.fieldOffset<heap.ThreadBody>("segment"), 0ULL)
+        native.store64(body, native.fieldOffset<heap.ThreadBody>("pages"), 0ULL)
+        native.store64(body, native.fieldOffset<heap.ThreadBody>("pagebytes"), 0ULL)
+        native.store64(body, native.fieldOffset<heap.ThreadBody>("datastacks"), data)
+        collector.initialized(h, thread)
+
+        return heap.objectValue(thread)
+    end
+end
+
+-- A thread blackened while suspended in an incremental cycle runs again (stacks.root,
+-- as switchin calls it) and moves a white node out of the only other object holding it
+-- into its values data stack, which no barrier sees. The cycle then ends with the
+-- thread still running: the node must survive, and the oracle find nothing reachable
+-- freed. After the thread stops (stacks.unroot and the rescan, as switchout does) the
+-- node survives a full cycle through the thread object, and once popped it is freed.
+-- `steps` is how many gray objects each increment marks.
+export function running(steps: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            h.automatic = false
+            local state = native.pointer(stateWithStacks(a))
+            local data = native.load64(state, native.fieldOffset<frames.State>("data"))
+            local roots = scratch(a, 16ULL)
+            collector.register(h, roots, 2ULL)
+            -- An empty frame stack, which a running thread always has.
+            local cache = scratch(a, 24ULL)
+            local chain = stacks.first(native.pointer(cache), 512ULL, native.address(h as voidptr))
+            if chain == 0ULL then
+                error("data stack units: no frame stack")
+            end
+            local holder = node(h)
+            local white = node(h)
+            native.store64(native.pointer(heap.objectHeader(holder).auxPtr), 0, white)
+            local thread = threadOver(h, data)
+            -- The thread is grayed last, so it is the first scanned.
+            native.store64(native.pointer(roots), 0, holder)
+            native.store64(native.pointer(roots), 8, thread)
+            collector.startCycle(h)
+            collector.step(h, 1ULL)
+            answer = answer | bit(heap.objectHeader(thread).color as uint64 ~= heap.COLOR_BLACK, 1ULL)
+            stacks.root(h, chain, data)
+            local slot = stacks.reserveData(state, stacks.VALUES, 8ULL)
+            native.store64(native.pointer(slot), 0, white)
+            collector.barrier(h, heap.objectHeader(holder), values.NIL)
+            native.store64(native.pointer(heap.objectHeader(holder).auxPtr), 0, values.NIL)
+            native.store64(native.pointer(roots), 0, values.NIL)
+            while h.phase ~= heap.PHASE_IDLE do
+                collector.step(h, steps)
+            end
+            answer = answer | bit(not heap.isLiveSlot(h, white & values.PAYLOAD), 2ULL)
+            -- The holder, marked before it was dropped, floats to the next
+            -- cycle, so only "nothing reachable was freed" holds here.
+            answer = answer | bit(collector.checkOracle(h, false) ~= 0ULL, 4ULL)
+            stacks.unroot(h)
+            collector.rescan(h, heap.objectHeader(thread))
+            collector.fullCycle(h)
+            answer = answer | bit(not heap.isLiveSlot(h, white & values.PAYLOAD), 8ULL)
+            answer = answer | bit(frames.restoreData(state, 0ULL) ~= 1ULL, 16ULL)
+            collector.fullCycle(h)
+            answer = answer | bit(heap.isLiveSlot(h, white & values.PAYLOAD), 32ULL)
+            answer = answer | bit(collector.checkOracle(h, true) ~= 0ULL, 64ULL)
+            heap.releaseDataStacks(data)
+            stacks.release(native.pointer(cache), chain)
+            stacks.drain(native.pointer(cache))
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
 -- A suspended thread, rooted, whose values data stack holds `count` nodes
 -- stored as each is allocated, under stress (`stress` 1) a collection at
 -- every allocation, each followed by an unreachable node. Then a pop to
@@ -258,23 +380,8 @@ export function traced(count: uint64, stress: uint64): uint64
             h.stress = stress == 1ULL
             local state = native.pointer(stateWithStacks(a))
             local roots = scratch(a, 8ULL)
-            local thread = collector.allocate(h, heap.KIND_THREAD, native.sizeOf<heap.ThreadBody>())
-            local body = native.pointer(native.address(thread as voidptr) + heap.HEADER_BYTES)
-            native.store64(body, native.fieldOffset<heap.ThreadBody>("body"), values.NIL)
-            native.store64(body, native.fieldOffset<heap.ThreadBody>("resumer"), values.NIL)
-            native.store64(body, native.fieldOffset<heap.ThreadBody>("transfer"), values.NIL)
-            native.store64(body, native.fieldOffset<heap.ThreadBody>("data"), values.NIL)
-            native.store64(body, native.fieldOffset<heap.ThreadBody>("inner"), values.NIL)
-            native.store64(body, native.fieldOffset<heap.ThreadBody>("segment"), 0ULL)
-            native.store64(body, native.fieldOffset<heap.ThreadBody>("pages"), 0ULL)
-            native.store64(body, native.fieldOffset<heap.ThreadBody>("pagebytes"), 0ULL)
-            native.store64(
-                body,
-                native.fieldOffset<heap.ThreadBody>("datastacks"),
-                native.load64(state, native.fieldOffset<frames.State>("data"))
-            )
-            collector.initialized(h, thread)
-            native.store64(native.pointer(roots), 0, heap.objectValue(thread))
+            local thread = threadOver(h, native.load64(state, native.fieldOffset<frames.State>("data")))
+            native.store64(native.pointer(roots), 0, thread)
             collector.register(h, roots, 1ULL)
             local empty = frames.dataMark(state)
             local half = empty

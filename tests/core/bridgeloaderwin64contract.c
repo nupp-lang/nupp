@@ -126,9 +126,11 @@ static void startup_pages_and_clock (void *self) {
       (uint64_t (*)(void *))find_symbol(self, "nupp_core_release_pages");
   uint64_t (*guard)(void *, size_t) =
       (uint64_t (*)(void *, size_t))find_symbol(self, "nupp_core_guard_pages");
+  uint64_t (*commit)(void *, size_t) =
+      (uint64_t (*)(void *, size_t))find_symbol(self, "nupp_core_commit_pages");
   uint64_t (*now)(void) =
       (uint64_t (*)(void))find_symbol(self, "nupp_core_monotonic_nanos");
-  assert(size && pages && release && guard && now);
+  assert(size && pages && release && guard && commit && now);
 
   size_t page = size();
   assert(page && !(page & (page - 1)));
@@ -142,10 +144,20 @@ static void startup_pages_and_clock (void *self) {
   base[page] = 42;
   assert(release(base + page) != 0);
   assert(base[page] == 42);
-  assert(!guard(base + page, page));
+
+  /* Guarded pages are reserved, not committed; committing them makes them
+   * committed, readable and writable again, page by page. */
+  assert(!guard(base, page * 2));
+  assert(VirtualQuery(base, &info, sizeof(info)) == sizeof(info));
+  assert(info.State == MEM_RESERVE && info.RegionSize >= page * 2);
+  assert(!commit(base, page));
+  assert(VirtualQuery(base, &info, sizeof(info)) == sizeof(info));
+  assert(info.State == MEM_COMMIT && info.Protect == PAGE_READWRITE);
+  assert(info.RegionSize == page);
   assert(VirtualQuery(base + page, &info, sizeof(info)) == sizeof(info));
-  assert(info.Protect == PAGE_NOACCESS);
-  assert(base[0] == 0);
+  assert(info.State == MEM_RESERVE);
+  base[0] = 7;
+  assert(base[0] == 7);
   assert(!release(base));
 
   uint64_t before = now();

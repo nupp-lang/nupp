@@ -94,13 +94,15 @@ end
 
 -- One data stack (heap.DATA_STACKS has the layout the collector reads):
 -- bump storage from `base` to `limit`, the guard gap past it, the next
--- free byte at `cursor`, and the bytes the reservation maps from `base`.
--- A base of zero is a stack not yet reserved (`stacks.reserveData`).
+-- free byte at `cursor`, the bytes the reservation maps from `base`, and
+-- the end of what is committed. A base of zero is a stack not yet
+-- reserved (`stacks.reserveData`).
 export struct DataStack
     base: uint64
     limit: uint64
     cursor: uint64
     mapped: uint64
+    committed: uint64
 end
 
 -- A task's data stacks, beside its frame stack: tagged values, which the

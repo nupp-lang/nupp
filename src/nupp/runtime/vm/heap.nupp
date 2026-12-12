@@ -252,18 +252,20 @@ end
 
 --- A thread's data stacks (the core's `frames.DataStacks`): DATA_STACKS
 --- descriptors of DATA_STACK_BYTES each, every one the base, limit and
---- cursor of its bump storage and the bytes its reservation maps from base,
---- the guard gap past limit included. A base of zero is a stack not yet
+--- cursor of its bump storage, the bytes its reservation maps from base,
+--- the guard gap past limit included, and the end of what is committed.
+--- A base of zero is a stack not yet
 --- reserved. The first stack holds tagged values, which the walk reads
 --- from its base to its cursor as root candidates; the others hold raw
 --- bytes.
 export const DATA_STACKS: uint64 = 2ULL
 
-export const DATA_STACK_BYTES: uint64 = 32ULL
+export const DATA_STACK_BYTES: uint64 = 40ULL
 export const DATA_BASE: int64 = 0
 export const DATA_LIMIT: int64 = 8
 export const DATA_CURSOR: int64 = 16
 export const DATA_MAPPED: int64 = 24
+export const DATA_COMMITTED: int64 = 32
 
 --- Unmaps the reservations of the data stacks at `first` and leaves each
 --- descriptor zero.
@@ -283,6 +285,7 @@ export function releaseDataStacks(first: uint64): nil
             native.store64(d, DATA_LIMIT, 0ULL)
             native.store64(d, DATA_CURSOR, 0ULL)
             native.store64(d, DATA_MAPPED, 0ULL)
+            native.store64(d, DATA_COMMITTED, 0ULL)
             index = index + 1ULL
         end
     end
