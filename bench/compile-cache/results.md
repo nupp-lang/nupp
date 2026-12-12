@@ -74,6 +74,13 @@ shards. All 206 tests passed in every case.
   more than compiling them did. Not confirmed with a trace.
 - Verify mode costs what the cache saves: warm with verify takes 267.0 s,
   above nothing kept. That is the reason it runs only on the schedule.
+- The 40 s that `jsonpolicytest`, `jsonfuseddifferentialtest` and
+  `neutralpolicytest` gain warm with verify is not their own verify cost: run
+  alone, `jsonpolicytest` took 16.3 s cold, 14.0 s warm and 16.5 s warm with
+  verify. In the twelve-suite run it is load time in a shared-lane process
+  (39-47 s), where the process's first verified hit compiles fresh through the
+  recording session beside five other shards and is charged to whichever
+  suite loaded it.
 
 ## Interfaces
 
@@ -106,14 +113,34 @@ from its `timing` report. The edits are private body edits, reverted after.
 
 ### Build, bundle and builtin suites
 
-`buildtest`, `bundletest`, `builtinregistrytest`, `builtinwithouttest`,
-`builtinpackagetest`, `builtinclosuretest` and `builtinyamltest`, on a module
-cache the full run left warm, with `NUPP_COMPILE_CACHE_TRACE=1`, took 553 s.
-No kept module was checked: the only module the chunk path met,
-`nupp.snapshot`, is checked in a project's environment, which keeps nothing.
-Records save these suites 0 s a process. Two `bundletest` cases failed only
-because the trace wrote to stderr where they read it; the full run without the
-trace failed none.
+Every suite of the three: `buildtest`; the whole `bundle` group
+(`./bin/nupp test --list-groups`: `bundlebuffertest`, `bundlechanneltest`,
+`bundleddeclstest`, `bundlededicatedtest`, `bundleforktest`,
+`bundlelifetimetest`, `bundleprovidertest`, `bundleschedulertest`,
+`bundlescopetest`, `bundlesignaturetest`, `bundletest`, `bundlethreadtest`);
+and every `builtin*test` suite (`builtinregistrytest`, `builtinwithouttest`,
+`builtinpackagetest`, `builtinclosuretest`, `builtinyamltest`). Each ran with
+`NUPP_COMPILE_CACHE_TRACE=1`, which names every module that reaches the chunk
+path and why it was or was not kept.
+
+| Run | Cache | Wall s | Kept modules checked |
+| --- | --- | ---: | ---: |
+| `buildtest`, `bundletest` and the five builtin suites | warm from the full run | 553.2 | 0 |
+| the 12 `bundle` suites | empty | 816.4 | 0 |
+
+Per suite in the `bundle` run, summed over its shards: `bundletest` 1374.7 s
+(8 shards), `bundleschedulertest` 283.9 s, `bundlethreadtest` 201.5 s
+(2 shards), `bundlededicatedtest` 192.3 s, `bundlechanneltest` 190.7 s,
+`bundlelifetimetest` 169.5 s, `bundleforktest` 163.9 s, `bundleddeclstest`
+154.2 s, `bundlescopetest` 149.3 s, `bundleprovidertest` 146.6 s,
+`bundlebuffertest` 122.3 s, `bundlesignaturetest` 0.7 s.
+
+In both runs the only module the chunk path met was `nupp.snapshot`, which is
+checked in a project's environment and so keeps nothing; the empty-cache run
+kept no file. These suites spend 0 s a process checking modules whose records
+hold, so restore saves them nothing. Two `bundletest` cases failed in both
+runs only because the trace wrote to stderr where they read it; the full run
+without the trace failed none.
 
 ### Core module chunks
 
