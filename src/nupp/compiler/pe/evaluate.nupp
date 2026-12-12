@@ -626,10 +626,11 @@ local function words(ev: any, a: any, b: any): string?
     return nil
 end
 
--- `a` and `b` where one is a known integer and the other a `uint64` word:
--- the integer as the word the checker typed its literal as.
+-- `a` and `b` where one is a known integer and the other a `uint64` word,
+-- in a native graph: the integer as the word the checker typed its literal
+-- as. A guest graph's values are tagged, and fold as they did.
 local function wordPair(ev: any, a: any, b: any): (any, any)
-    if isOptional(a) or isOptional(b) then
+    if ev.tagged or isOptional(a) or isOptional(b) then
         return a, b
     end
     if isKnown(a) and a.kind == nil and math.type(a.value) == "integer" and kindOf(ev, b) == "uint64" then
