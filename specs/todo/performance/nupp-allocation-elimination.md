@@ -45,6 +45,8 @@ evidence show whether an allocation disappeared.
    The [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
    produces graphs this plan's passes consume; its core form is desugared
    input, not a semantic IR, and escape analysis stays a graph pass.
+   Bytecode and all machine code, ahead of time and in the JIT, come from
+   those graphs, so one pass here serves every way of running a function.
 4. **The collector contract holds.** Moving where an object lives does not
    change tagged-pointer, barrier, root, identity, weak-reference or
    persistence behavior. An arena address is never passed as an ordinary
@@ -101,7 +103,7 @@ type graphs, the report says so and points to A6.
 
 **A1: a provably local record.** The first pass runs in Nupp before register
 allocation and image emission, on checked construction and field facts. It
-does not match emitted CLIF strings. It admits a fixed record shape with
+reads graph facts, never emitted code. It admits a fixed record shape with
 scalar fields in one basic block, with no calls, suspension, identity
 observation, weak references, metatable behavior, foreign exposure,
 finalization or cleanup while live.
@@ -373,7 +375,7 @@ one before it, and A0 picks the candidates every pass starts from.
 - [ ] `scoped-storage-task-stack-placement` Place a first value kind on task data stacks (**PHASE**)
   - [ ] `scoped-storage-task-stack-first-kind` Place block-scoped objects that frame slots cannot hold on a task data stack
     - Door: one-way: adds the user-visible `NUPP_TASK_STACKS` setting, which defaults on and is turned off with `0`; scripts and users will rely on its name.
-    - With `NUPP_TASK_STACKS` on, an object proven not to outlive its block, whose size frame slots cannot hold, is reserved on a task data stack and popped at block exit in the interpreter and AOT. Any other object stays where it lives today.
+    - With `NUPP_TASK_STACKS` on, an object proven not to outlive its block, whose size frame slots cannot hold, is reserved on a task data stack and popped at block exit in the interpreter and in compiled code. Any other object stays where it lives today.
     - Differential runs with scoped storage on and off match under GC stress, suspension, cancellation and snapshot restore, and the emitted artifact shows the removed heap allocation.
 - [ ] `escape-object-materialization` Materialize virtual objects at observable boundaries (**PHASE**)
   - [x] `escape-virtual-objects` Represent virtual objects by identity, shape and field values
@@ -385,7 +387,7 @@ one before it, and A0 picks the candidates every pass starts from.
     - [ ] `escape-recovery-at-exits` Recover virtual objects at guarded native exits
       - [ ] `escape-guarded-exit-ready` Confirm a guarded native exit runs in a real workload (**MANUAL**)
         - Depends on spec: `landing-stage-1`
-        - `typed-hot-code` in the [partial-evaluation plan](../compiler/partial-evaluation-compiler.md) is checked on core-dev, and a guarded exit in native Core returns to the interpreter's current body, resume point and live values in a workload that executes it.
+        - `graph-function-compile` in the [partial-evaluation plan](../compiler/partial-evaluation-compiler.md) is checked on core-dev, and a guarded exit in native Core returns to the interpreter's current body, resume point and live values in a workload that executes it.
       - [ ] `escape-recovery-recipes` Add recovery recipes for virtual objects and unboxed values
         - Each recipe is checked against the current body, resume point and live-value map, every exit is forced in tests, and an allocating recovery does not recursively deoptimize.
     - [x] `escape-suspension-materialization` Materialize before suspension/checkpoint/debugger inspection whenever those interfaces require concrete objects
@@ -405,7 +407,7 @@ one before it, and A0 picks the candidates every pass starts from.
       - The work is that layout. Packing the compiler's catalog output into one buffer is not it: a one-worker cold self-build measured no time or memory gain from it (nupp-lang/nupp#224).
   - [ ] `scoped-storage-placement` Place values in scoped storage (**PARALLEL**)
     - [ ] `scoped-storage-stack-assignment` Stack assignment like register allocation
-      - Within a function and its inlined callees, values live at the same time get distinct data stacks and values live one after another share one, using the backend's linear scan; values go to the heap when stacks run out.
+      - Within a function and its inlined callees, values live at the same time get distinct data stacks and values live one after another share one, using the owned backend's linear scan; values go to the heap when stacks run out.
     - [ ] `scoped-storage-growable-top` One growable value on top, checked at run time
       - Growing a value whose end is its stack's top bumps the pointer and moves nothing; otherwise it moves to the heap, and string building and loop-built arrays use this path.
     - [ ] `scoped-storage-destination-results` Results built at their destination
