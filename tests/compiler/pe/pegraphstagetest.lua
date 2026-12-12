@@ -30,6 +30,12 @@ local COMPILES = FULL and 20 or 1
 local REPORT = paths.root .. "/build/pe-graphstage-measure.md"
 local INT = 0x7fff000000000000
 local TRUE, FALSE, CELL = 0x7ffb000000000000, 0x7ffa000000000000, 0xfffc000000004000
+local PAYLOAD = 0x0000ffffffffffff
+-- An opcode of this suite's own, which no handler is derived for: `WSum a c`
+-- leaves in slot `a` the wrapping sum, as an immediate integer, of the first
+-- words of the harness's array, as many as the integer in slot `c`. Its
+-- handler graph is the loop a native function summing an array compiles to.
+local WSUM = 250
 
 local function scratch()
     local dir = os.tmpname()
@@ -199,6 +205,15 @@ local function workloads()
                 {op = notOp, a = 1, b = 1},
                 {op = jmpIf, a = 0, d = -4}
             }
+        },
+        {
+            -- Each iteration sums the harness's whole array: its time is per
+            -- word summed.
+            name = "wsum",
+            regs = {TRUE, INT, INT | harness.DATA_WORDS, 0, 0, 0, 0, 0},
+            iterations = math.max(3, ITERATIONS * 16 // harness.DATA_WORDS),
+            elements = harness.DATA_WORDS,
+            body = {{op = WSUM, a = 1, c = 2}, {op = jmpIf, a = 0, d = -2}}
         }
     }
 end
@@ -212,7 +227,7 @@ local function program(w)
 
     return {
         code = encode(instructions),
-        remaining = ITERATIONS,
+        remaining = w.iterations or ITERATIONS,
         cancelled = 0,
         status = 0,
         regs = w.regs or {TRUE, FALSE, 0, 0, 0, CELL, 0, 0}
@@ -365,6 +380,110 @@ local function summary(g)
     )
 end
 
+-- The handler graph of `WSum`, in the shape of derived handler `model`: the
+-- count and the array's address read, a loop that tests its index against
+-- the count and adds the word there, and the sum written as an integer.
+local function wsumHandler(model)
+    local graph = require("nupp.compiler.vm.graph")
+    local g = graph.newNative(model.native.params, model.native.result, model.native.abi)
+    g.source = model.source
+
+    local function emit(b, op, args, kind)
+        return graph.emitNative(g, b, op, args, kind)
+    end
+
+    local function literal(b, value, kind)
+        return emit(b, "NativeConstant", {tostring(value)}, kind or "int64")
+    end
+
+    local function block(kinds)
+        local b = graph.block(g)
+        for i, kind in ipairs(kinds) do
+            b.params[i] = graph.nativeValue(g, kind)
+        end
+
+        return b
+    end
+
+    local OPERAND = {kind = "uint8", lifetime = "body", result = "int64", source = "code", width = 1}
+    local entry = block({})
+    local head = block({"int64", "int64", "int64", "voidptr", "int64"})
+    local body = block({"int64", "int64", "int64", "voidptr", "int64"})
+    local done = block({"int64", "int64"})
+    -- The operands, the count and the array.
+    local a = emit(entry, "ProgramLoad", {1, literal(entry, 1), OPERAND}, "int64")
+    local c = emit(entry, "ProgramLoad", {1, literal(entry, 3), OPERAND}, "int64")
+    local counted = emit(
+        entry,
+        "FrameSlotRead",
+        {6, 2, c, {class = "v", kind = "uint64", width = 8, write = false}},
+        "uint64"
+    )
+    local count = emit(
+        entry,
+        "NativeWordCast",
+        {emit(entry, "IAnd", {counted, literal(entry, PAYLOAD, "uint64")}, "uint64")},
+        "int64"
+    )
+    local array = emit(
+        entry,
+        "NativeLoad",
+        {
+            5,
+            literal(entry, harness.DATA_POINTER),
+            {kind = "voidptr", signed = false, source = "live", width = 8, write = false}
+        },
+        "voidptr"
+    )
+    entry.term = {
+        kind = "jump",
+        edges = {{target = head.id, args = {literal(entry, 0), literal(entry, 0), count, array, a}}},
+        pos = 0
+    }
+    -- While the index is below the count.
+    local p = head.params
+    head.term = {
+        kind = "branch",
+        value = emit(head, "NativeICmp", {p[1], p[3], "<"}, "boolean"),
+        edges = {{target = body.id, args = {p[1], p[2], p[3], p[4], p[5]}}, {target = done.id, args = {p[2], p[5]}}},
+        pos = 0
+    }
+    p = body.params
+    local word = emit(
+        body,
+        "NativeLoad",
+        {
+            p[4],
+            emit(body, "IShl", {p[1], literal(body, 3)}, "int64"),
+            {kind = "int64", signed = true, source = "live", width = 8, write = false}
+        },
+        "int64"
+    )
+    local sum = emit(body, "IAdd", {p[2], word}, "int64")
+    local next = emit(body, "IAdd", {p[1], literal(body, 1)}, "int64")
+    body.term = {kind = "jump", edges = {{target = head.id, args = {next, sum, p[3], p[4], p[5]}}}, pos = 0}
+    -- The sum, as an immediate integer, and on to the next instruction.
+    p = done.params
+    local low = emit(
+        done,
+        "IAnd",
+        {emit(done, "NativeWordCast", {p[1]}, "uint64"), literal(done, PAYLOAD, "uint64")},
+        "uint64"
+    )
+    local tagged = emit(done, "IOr", {low, literal(done, ("0x%x"):format(INT), "uint64")}, "uint64")
+    emit(done, "FrameSlotWrite", {6, 2, p[2], tagged, {class = "v", kind = "uint64", width = 8, write = true}})
+    local address = emit(done, "NativeAddress", {1}, "uint64")
+    local following = emit(
+        done,
+        "NativePointer",
+        {emit(done, "IAdd", {address, literal(done, 16, "uint64")}, "uint64")},
+        "voidptr"
+    )
+    done.term = {kind = "dispatch", args = {following, 2, 3, 4, 5, 6}, edges = {}, pos = 0}
+
+    return g
+end
+
 -- The build with the arithmetic opcodes' handlers added, their helpers
 -- inlined, and every runtime function they still call answering zero: the
 -- loops here stay on immediate integers, which call none.
@@ -401,10 +520,18 @@ local function extended()
         local code = opcode(name)
         s.graphs[code] = graphstage.inline(handlers.derive(s.step, code, s.build).graph, s.resolve)
     end
+    assert(s.graphs[WSUM] == nil, "WSum's opcode is taken")
+    s.graphs[WSUM] = wsumHandler(s.graphs[opcode("Move")])
+    harness.EXTRA.opcodes[#harness.EXTRA.opcodes + 1] = {name = "WSum", code = WSUM}
     s.callees = callees
     s.effects = effects(s)
-    for _, name in ipairs({"Add", "Lt", "GetCell"}) do
-        local code = opcode(name)
+    for _, added in ipairs({
+        {"Add", opcode("Add")},
+        {"Lt", opcode("Lt")},
+        {"GetCell", opcode("GetCell")},
+        {"WSum", WSUM}
+    }) do
+        local name, code = added[1], added[2]
         s.templates[code] = codetemplate.build(s.graphs[code], code, "template_" .. name)
         s.handles[code] = loader.loadCode(s.templates[code], {opcode = code, callees = callees})
     end
@@ -777,6 +904,7 @@ function M.test_measure()
         .. " runs of "
         .. ITERATIONS
         .. " iterations, by the virtual counter around the run."
+    out[#out + 1] = "`wsum` is per word summed: an iteration sums " .. harness.DATA_WORDS .. " of them."
     out[#out + 1] = "The interpreter is the shipped handlers as generated C (`clang -O2`).\n"
     local header = {"loop", "instructions"}
     for _, kind in ipairs(kinds) do
@@ -789,8 +917,9 @@ function M.test_measure()
     for i, w in ipairs(ws) do
         local row, ns = {w.name, tostring(#w.body)}, {}
         for k in ipairs(kinds) do
-            ns[k] = least(samples[k][i]) / ITERATIONS * 1e9
-            row[#row + 1] = ("%.2f"):format(ns[k])
+            ns[k] = least(samples[k][i]) / ((w.iterations or ITERATIONS) * (w.elements or 1)) * 1e9
+            -- A word summed takes a small part of a nanosecond.
+            row[#row + 1] = (w.elements and "%.3f" or "%.2f"):format(ns[k])
         end
         row[#row + 1] = ("%.2f"):format(ns[1] / ns[4])
         row[#row + 1] = ("%.2f"):format(ns[1] / ns[7])
