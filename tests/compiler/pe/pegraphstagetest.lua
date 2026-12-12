@@ -4,10 +4,10 @@
 -- run on the bridge. Generated programs must leave what the shipped
 -- interpreter's handlers leave.
 --
--- `NUPP_PE_MEASURE=1 ./bin/nupp test pegraphstagetest` also measures the
--- loops pemeasuretest measures and two of integer arithmetic, eight ways,
--- and writes build/pe-graphstage-measure.md. Run it alone on a quiet
--- machine. `NUPP_PE_SURVEY=1` writes what the arithmetic handlers hold to
+-- `NUPP_PE_MEASURE=1 ./bin/nupp test pegraphstagetest` also measures the loops
+-- pemeasuretest measures, two of integer arithmetic and one that sums an array, eight
+-- ways, and writes build/pe-graphstage-measure.md. Run it alone on a quiet machine.
+-- `NUPP_PE_SURVEY=1` writes what the arithmetic handlers hold to
 -- build/pe-graphstage-survey.txt.
 local test = require("assert")
 local paths = require("helpers.paths")
@@ -655,6 +655,60 @@ function M.test_speculation_leaves_to_the_interpreter()
     agree(s, programs, {speculate = true}, "leaving")
     agree(s, programs, {speculate = true, integers = true}, "leaving on integers")
     agree(s, programs, nil, "not speculating")
+end
+
+local function operations(g, name)
+    local found = 0
+    for _, b in ipairs(g.blocks) do
+        for _, op in ipairs(b.op) do
+            if op == name then
+                found = found + 1
+            end
+        end
+    end
+
+    return found
+end
+
+--- A loop that sums an array of integers is compiled to a vector loop and
+--- the scalar loop for what is left (the `vectorize` pass), and sums as
+--- the interpreter does whatever the count: none, fewer words than one
+--- round of the vector loop takes, whole rounds, and rounds and a rest.
+function M.test_sums_of_an_array_are_vectorized()
+    if not harness.arm64() then
+        return
+    end
+    local s = extended()
+    local wsum
+    for _, w in ipairs(workloads()) do
+        wsum = w.name == "wsum" and w or wsum
+    end
+    local programs, counts = {}, {0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 100, harness.DATA_WORDS}
+    for i, count in ipairs(counts) do
+        local p = program(wsum)
+        p.remaining = 3
+        p.regs = table.move(p.regs, 1, #p.regs, 1, {})
+        p.regs[3] = INT | count
+        programs[i] = p
+    end
+    agree(s, programs, {speculate = true}, "summing")
+    agree(s, programs, nil, "summing, not speculating")
+    agree(s, programs, {speculate = true, disabled = {vectorize = true}}, "summing, scalar")
+    -- The sums are the array's, not only the interpreter's: slot 1 of what
+    -- the compiled code leaves.
+    local slot = 10
+    local runs = harness.runStitched(s, programs, scratch(), function(p)
+        return compiled(s, p, {speculate = true})
+    end)
+    for i, count in ipairs(counts) do
+        local sum = harness.DATA_WORD * (count * (count + 1) // 2)
+        test(runs[i][1][slot] == INT | sum & PAYLOAD, "the first " .. count .. " words summed")
+    end
+    local without = (os.getenv("NUPP_PE_WITHOUT") or ""):find("vectorize", 1, true)
+    local g = composed(s, programs[#programs], {speculate = true})
+    test((operations(g, "NativeVLoad") > 0) == not without, "the pass takes the loop unless it is left out")
+    g = composed(s, programs[#programs], {speculate = true, disabled = {vectorize = true}})
+    test(operations(g, "NativeVLoad") == 0, "left out, the pass leaves the loop scalar")
 end
 
 -- `NUPP_PE_DISASSEMBLE=1` writes the `sum` loop (or `NUPP_PE_LOOP`), speculating, as

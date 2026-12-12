@@ -28,6 +28,7 @@ module nupp.compiler.pe.graphstage
 local graph = require("nupp.compiler.vm.graph")
 local graphpasses = require("nupp.compiler.pe.graphpasses")
 local graphsignatures = require("nupp.compiler.vm.graphsignatures")
+local vectorize = require("nupp.compiler.pe.vectorize")
 
 --- The bytes of one instruction.
 export const INSTRUCTION_BYTES = 16
@@ -3540,6 +3541,7 @@ export const PASSES: any = {
     carry = {name = "carry", run = carry},
     orient = {name = "orient", run = orient},
     split = {name = "split", run = split},
+    vectorize = {name = "vectorize", run = vectorize.run},
     parameters = {name = "parameters", run = parameters},
     prune = {name = "prune", run = prune}
 }
@@ -3591,6 +3593,9 @@ export const PIPELINES: any = {
         -- one of two literals on every way into its block, and a test an
         -- edge decides by the literals it brings.
         {name = "settle", passes = {"bits", "thread", "merge", "number", "prune"}, rounds = 6},
+        -- After every pass that reshapes a loop: none of them knows a
+        -- vector, and the loops this makes are as it wants them.
+        {name = "vectorize", passes = {"vectorize"}},
         {name = "orient", passes = {"orient"}},
         TIDY
     }
