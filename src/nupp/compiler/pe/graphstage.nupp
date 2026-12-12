@@ -1988,6 +1988,34 @@ local function sink(g: any): integer
         end
     end
     local changes: integer = 0
+    -- The comparison a block branches on, read by nothing else, is the
+    -- last thing the block does: the backend branches on its flags.
+    for _, b in ipairs(g.blocks) do
+        local last = #b.op
+        for at = 1, last - 1 do
+            if b.term.kind == "branch"
+                and b.dst[at] == b.term.value
+                and b.op[at] == "NativeICmp"
+                and uses[b.term.value] == 1
+            then
+                local held = {b.op[at], b.dst[at], b.args[at], b.pos[at], b.cert[at]}
+                for k = at, last - 1 do
+                    b.op[
+                        k
+                    ], b.dst[
+                        k
+                    ], b.args[
+                        k
+                    ], b.pos[k], b.cert[k] = b.op[k + 1], b.dst[k + 1], b.args[k + 1], b.pos[k + 1], b.cert[k + 1]
+                end
+                b.op[
+                    last
+                ], b.dst[last], b.args[last], b.pos[last], b.cert[last] = held[1], held[2], held[3], held[4], held[5]
+
+                return changes + 1
+            end
+        end
+    end
     for bi, b in ipairs(g.blocks) do
         for _, e in ipairs(b.term.edges or {}) do
             local t = g.blocks[e.target]
@@ -2080,9 +2108,15 @@ end
 local function bits(g: any): integer
     local ones: {[integer]: integer} = {}
     local zeros: {[integer]: integer} = {}
+    -- Nothing is known of the handler's own parameters. A value no edge
+    -- has brought yet says nothing against what the other edges bring,
+    -- which is what lets a fact a loop keeps hold around the loop.
+    for v = 1, PARAMS do
+        ones[v], zeros[v] = 0, 0
+    end
     local changed = true
     local rounds: integer = 0
-    while changed and rounds < 16 do
+    while changed and rounds < 64 do
         changed = false
         rounds = rounds + 1
 
@@ -2157,11 +2191,6 @@ local function bits(g: any): integer
             for ei, e in ipairs(b.term.edges or {}) do
                 for i, p in ipairs(g.blocks[e.target].params) do
                     local fo, fz, po, pz = ones[e.args[i]], zeros[e.args[i]], ones[p], zeros[p]
-                    if (fo == nil or fz == nil) and rounds > 1 then
-                        -- Made by nothing here, as the handler's own
-                        -- parameters are: nothing is known of it.
-                        fo, fz = 0, 0
-                    end
                     if fo ~= nil and fz ~= nil and ei == holds and e.args[i] == subject then
                         fo, fz = fo | setBits, fz | clearBits
                     end
