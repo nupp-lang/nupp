@@ -217,6 +217,12 @@ first. A handler is exempt: its chain is entered from outside Nupp code and
 left by dispatch. That took the `cells` loop, which calls the runtime each
 iteration, from 2.56 to 1.70 ns (1.53 times the interpreter).
 
+A speculation's exit always goes through the dispatch table: linked as a
+branch to the code of its instruction, an exit at the code's own entry
+came straight back. With the test harness's cell a real one, the check
+that a value is a cell is inlined into `GetCell`, and the `cells` loop
+runs at 1.15 ns (2.34 times the interpreter) with no call left in it.
+
 The graph stage's optimizations run under a pass manager
 (`nupp.compiler.pe.graphpasses`): a pass is a named function that answers
 how many changes it made, a pipeline is stages of pass names run to a fixed

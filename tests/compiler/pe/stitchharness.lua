@@ -31,7 +31,9 @@ local SOURCE = paths.root .. "/src/"
 local env = environment.new(paths.root, {cache = false, config = {include = {"src"}}})
 local CELL = 0xfffc000000004000
 local CELL_BODY = 0x1234
+local TAG_OBJ = 0x7ffd000000000000
 local UNLIMITED = -1
+local BR_X16 = 0xd61f0200
 local CALLEES = {
     ["nupp.runtime.core.guestops.charge"] = true,
     ["nupp.runtime.core.guestops.fail"] = true,
@@ -132,7 +134,10 @@ local function built(handler)
         dispatch = context.DISPATCH_TABLE.value,
         serviceScope = context.SERVICE_SCOPE.value,
         scopeError = closure.layout.offsets.error,
-        auxPtr = assert(targetlayout.of(heap, "aarch64-apple-darwin")).offsets.auxPtr
+        auxPtr = assert(targetlayout.of(heap, "aarch64-apple-darwin")).offsets.auxPtr,
+        -- What makes the one cell a cell to the runtime itself.
+        kind = assert(targetlayout.of(heap, "aarch64-apple-darwin")).offsets.kind,
+        kindCell = 6
     }
 
     return state
@@ -247,7 +252,7 @@ local FIELDS = {
 
 -- Runs `command`, or stops it and everything it started after
 -- `LIMIT_SECONDS`: generated code that is wrong may never finish.
-local LIMIT_SECONDS = 600
+local LIMIT_SECONDS = tonumber(os.getenv("NUPP_PE_LIMIT")) or 600
 local LIMITED = "perl -e '$p = fork; if (!$p) { setpgrp(0, 0); exec \"/bin/sh\", \"-c\", $ARGV[1] } "
     .. "$SIG{ALRM} = sub { kill -9, $p; print \"stopped after $ARGV[0] seconds\\n\"; exit 124 }; "
     .. "alarm $ARGV[0]; waitpid $p, 0; exit($? >> 8)' "
@@ -354,11 +359,21 @@ local function image(s, stitched, code, enter, fallback)
     emit(arm.str(8, 9, 19, HEADER + s.auxPtr))
     constant(w, 9, CELL_BODY)
     emit(arm.str(8, 9, 19, BODY))
-    constant(w, 9, CELL)
-    emit(arm.str(8, 9, 19, CELLVALUE))
+    emit(arm.movz(64, 9, s.kindCell, 0))
+    addOffset(w, 10, 19, HEADER)
+    emit(arm.str(1, 9, 10, s.kind))
+    -- A program names the cell CELL; what runs holds the tagged address of
+    -- its header, as the runtime would.
+    constant(w, 11, CELL)
+    constant(w, 12, TAG_OBJ)
+    addOffset(w, 9, 19, HEADER)
+    emit(arm.orr_reg(64, 12, 12, 9))
+    emit(arm.str(8, 12, 19, CELLVALUE))
     -- The window.
     for i = 0, 7 do
         emit(arm.ldr(8, 9, 20, (5 + i) * 8))
+        emit(arm.cmp_reg(64, 9, 11))
+        emit(arm.csel(64, 9, 12, 9, 0))
         emit(arm.str(8, 9, 19, FRAME + 32 + i * 8))
     end
     -- The instruction the run enters at, input word 3, and its code.
@@ -406,8 +421,12 @@ local function image(s, stitched, code, enter, fallback)
         emit(arm.ldr(8, 9, 19, offset))
         emit(arm.str(8, 9, 16, at * 8))
     end
+    constant(w, 11, CELL)
+    emit(arm.ldr(8, 12, 19, CELLVALUE))
     for i = 0, 7 do
         emit(arm.ldr(8, 9, 19, FRAME + 32 + i * 8))
+        emit(arm.cmp_reg(64, 9, 12))
+        emit(arm.csel(64, 9, 11, 9, 0))
         emit(arm.str(8, 9, 16, (8 + i) * 8))
     end
     emit(arm.ldr(8, 9, 19, TICKS))
@@ -499,6 +518,20 @@ local function image(s, stitched, code, enter, fallback)
     emit(arm.str(8, 9, 19, EXIT))
     emit(arm.movz(64, 0, 7, 0))
     emit(arm.ret(30))
+    -- What the dispatch table holds when compiled code may leave: the code of
+    -- the instruction at the pc in x0, stitched alone, or the exit handler.
+    local resume, resumeBytecodeAdr, resumeTableAdr, resumeBaseAdr
+    if fallback then
+        resume = #w * 4
+        resumeBytecodeAdr = emit(0)
+        emit(arm.sub_reg(64, 16, 0, 16, 0))
+        emit(arm.ubfm(64, 16, 16, 4, 63))
+        resumeTableAdr = emit(0)
+        emit(arm.memory64(false, 16, 17, 16))
+        resumeBaseAdr = emit(0)
+        emit(arm.add_reg(64, 16, 17, 16, 0))
+        emit(BR_X16)
+    end
     if enter then
         w[enterAdr] = arm.adr(12, #w * 4 - (enterAdr - 1) * 4)
         for _, word in ipairs(enter) do
@@ -542,7 +575,12 @@ local function image(s, stitched, code, enter, fallback)
         end
         entries[#entries + 1] = table.concat(b)
     end
-    w[haltAdr] = arm.adr(10, halt - (haltAdr - 1) * 4)
+    w[haltAdr] = arm.adr(10, (resume or halt) - (haltAdr - 1) * 4)
+    if resume then
+        w[resumeBytecodeAdr] = arm.adr(16, bytecodeAt - (resumeBytecodeAdr - 1) * 4)
+        w[resumeTableAdr] = arm.adr(17, tableAt - (resumeTableAdr - 1) * 4)
+        w[resumeBaseAdr] = arm.adr(17, -(resumeBaseAdr - 1) * 4)
+    end
     w[bytecodeAdr] = arm.adr(9, bytecodeAt - (bytecodeAdr - 1) * 4)
     w[tableAdr] = arm.adr(10, tableAt - (tableAdr - 1) * 4)
     w[baseAdr] = arm.adr(12, -(baseAdr - 1) * 4)
@@ -663,6 +701,7 @@ DECLARATIONS
 static uint64_t context[32];
 static uint64_t scope[16];
 static uint64_t cellHeaderBytes[4];
+static uint64_t cellValue;
 static uint64_t cellBody[1] = {CELL_BODY};
 static uint64_t charges, fails, exitAt;
 static const uint8_t *quantum;
@@ -695,7 +734,7 @@ void guestops_fail (void *ctx, void *frame, void *pc, uint64_t status, void *s) 
 }
 
 uint64_t guestops_cellHeader (uint64_t value) {
-  return value == CELL ? (uint64_t)(uintptr_t)cellHeaderBytes : 0;
+  return value == cellValue ? (uint64_t)(uintptr_t)cellHeaderBytes : 0;
 }
 
 uint64_t tiering_backEdge (void *ctx, void *frame, void *pc, void *s) {
@@ -733,8 +772,12 @@ int main (void) {
     }
     setups[p](table);
     uint64_t *regs = frame + 4;
+    /* A program names the cell CELL; what runs holds the tagged address of
+       its header, as the runtime would. */
+    cellValue = TAG_OBJ | (uint64_t)(uintptr_t)cellHeaderBytes;
+    ((uint8_t *)cellHeaderBytes)[KIND] = KIND_CELL;
     for (int i = 0; i < 8; i++) {
-      regs[i] = g->input[5 + i];
+      regs[i] = g->input[5 + i] == CELL ? cellValue : g->input[5 + i];
     }
     uint64_t entry = g->entry, remaining = g->input[0], cancelled = g->input[1], status = g->input[2];
     codeBase = g->code;
@@ -757,7 +800,7 @@ int main (void) {
       uint64_t elapsed = ticks() - before;
       uint64_t out[19] = {result, context[0], context[1], context[2], scope[SCOPE_ERROR / 8], exitAt, charges, fails};
       for (int i = 0; i < 8; i++) {
-        out[8 + i] = regs[i];
+        out[8 + i] = regs[i] == cellValue ? CELL : regs[i];
       }
       out[16] = quantum ? (uint64_t)((quantum - g->code) / 16) + 1 : 0;
       out[17] = elapsed;
@@ -923,10 +966,13 @@ local function runInterpreted(s, programs, dir, perInstruction)
             declarations,
             "\n"
         ) .. (
-            "\n#define CELL 0x%xULL\n#define CELL_BODY 0x%xULL\n"
+            "\n#define CELL 0x%xULL\n#define CELL_BODY 0x%xULL\n#define TAG_OBJ 0x%xULL\n#define KIND %d\n#define KIND_CELL %d\n"
         ):format(
             CELL,
-            CELL_BODY
+            CELL_BODY,
+            TAG_OBJ,
+            s.kind,
+            s.kindCell
         ) .. (
             "#define SCOPE_ERROR %d\n#define AUX_PTR %d\n#define DISPATCH %d\n#define SERVICE_SCOPE %d\n"
         ):format(

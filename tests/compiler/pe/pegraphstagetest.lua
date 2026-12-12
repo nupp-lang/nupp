@@ -254,9 +254,13 @@ end
 local INLINED = {
     ["nupp.runtime.core.guestarith"] = true,
     ["nupp.runtime.core.coreintegers"] = true,
-    ["nupp.runtime.core.guestops"] = false
+    ["nupp.runtime.core.guestops"] = false,
+    -- The check that a value is a cell: the harness's cell is a real one.
+    ["nupp.runtime.core.guestops.cellHeader"] = true
 }
 local ARITHMETIC = {"Add", "Lt"}
+-- Derived by the harness with its calls left in; inlined here.
+local REDERIVED = {"GetCell"}
 
 local function resolver(s)
     local nativegraph = require("nupp.compiler.vm.nativegraph")
@@ -266,7 +270,7 @@ local function resolver(s)
         local key = tostring(declaration.moduleName) .. "." .. tostring(declaration.name)
         if made[key] == nil then
             made[key] = false
-            if INLINED[declaration.moduleName] then
+            if INLINED[declaration.moduleName] or INLINED[key] then
                 local module = s.build.session.module(declaration.moduleName)
                 local owner = module.exports[declaration.name] or module.functions[declaration.name]
                 local ok, g = pcall(function()
@@ -380,9 +384,13 @@ local function extended()
         end
         harness.EXTRA.opcodes[#harness.EXTRA.opcodes + 1] = {name = name, code = code}
     end
+    for _, name in ipairs(REDERIVED) do
+        local code = opcode(name)
+        s.graphs[code] = graphstage.inline(handlers.derive(s.step, code, s.build).graph, s.resolve)
+    end
     s.callees = callees
     s.effects = effects(s)
-    for _, name in ipairs(ARITHMETIC) do
+    for _, name in ipairs({"Add", "Lt", "GetCell"}) do
         local code = opcode(name)
         s.templates[code] = codetemplate.build(s.graphs[code], code, "template_" .. name)
         s.handles[code] = loader.loadCode(s.templates[code], {opcode = code, callees = callees})
