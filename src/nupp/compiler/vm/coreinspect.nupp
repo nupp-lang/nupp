@@ -6,7 +6,8 @@ each instruction with the source line it came from, and the same code as a
 text image.
 
 The file is checked in its project's environment, whose stores answer for
-what it requires, and lowered alone as `nupp run` lowers a program
+what it requires, first as the project checks it, so that a file `nupp check`
+refuses has no listing, and then lowered alone as `nupp run` lowers a program
 (nupp.compiler.vm.corechunk.describeModule): a module instance whose requires
 are found as it runs. Its code is derived as that chunk's is
 (nupp.compiler.vm.coregraphexecutable), which keeps every instruction and its
@@ -24,6 +25,8 @@ local bytecode = require("nupp.compiler.vm.corebytecode")
 local numbertext = require("nupp.compiler.numbertext")
 local envMod: any = require("nupp.compiler.project.env")
 local fs = require("nupp.compiler.fs")
+local parser = require("nupp.compiler.syntax.parser")
+local checker: any = require("nupp.compiler.check")
 
 -- What a listing reports as the backend that lowered it.
 export const BACKEND = "core"
@@ -114,18 +117,62 @@ local function wideText(bytes: string): string
     return (negative and "-" or "") .. table.concat(digits):reverse()
 end
 
--- A constant as a listing writes it.
-local function constantText(constant: any): string
-    local value = constant.value
-    if constant.kind == "int64" and type(value) == "string" and #(value as string) == 8 then
-        return wideText(value as string)
-    elseif type(value) == "string" then
-        return quote(value as string)
-    elseif type(value) == "number" then
-        return numbertext.literal(value as number)
+-- The text of the binary64 number whose eight little-endian bytes are
+-- `bytes`, as a `num` constant holds one.
+local function floatText(bytes: string): string
+    local b: {integer} = {bytes:byte(1, 8)}
+    local negative = b[8] >= 128
+    local exponent = (b[8] % 128) * 16 + math.floor(b[7] / 16)
+    local mantissa: number = b[7] % 16
+    for index = 6, 1, -1 do
+        mantissa = mantissa * 256 + b[index]
+    end
+    if exponent == 2047 then
+        return mantissa ~= 0 and "nan" or negative and "-inf" or "inf"
+    end
+    local value: number
+    if exponent == 0 then
+        value = mantissa * 2 ^ -1074
+    else
+        -- The leading one, then the scale in two steps: 2^-1075 is not a
+        -- binary64 number.
+        value = (mantissa + 4503599627370496) * 2 ^ -52 * 2 ^ (exponent - 1023)
+    end
+    if value == 0 then
+        return negative and "-0.0" or "0.0"
     end
 
-    return tostring(value == nil and constant.kind or value)
+    if negative then
+        value = -value
+    end
+    -- The fewest digits that read back as the same number.
+    for digits = 15, 16 do
+        local text = string.format("%." .. tostring(digits) .. "g", value)
+        if tonumber(text) == value then
+            return text:find("[.eE]") and text or text .. ".0"
+        end
+    end
+
+    return numbertext.literal(value)
+end
+
+-- A constant as a listing writes it, or nil for one its kind says all of:
+-- a `true`, `false` or `nil`. A constant's value is the bytes the image
+-- holds (nupp.compiler.vm.coregraphverify): eight for a number, the text of
+-- a string, none for the rest.
+local function constantText(constant: any): string?
+    local kind, value = constant.kind, constant.value
+    if type(value) ~= "string" then
+        return nil
+    elseif kind == "str" then
+        return quote(value as string)
+    elseif #(value as string) ~= 8 then
+        return nil
+    elseif kind == "num" then
+        return floatText(value as string)
+    end
+
+    return wideText(value as string)
 end
 
 local function operandText(value: any): string
@@ -137,12 +184,13 @@ local function operandText(value: any): string
 end
 
 -- By opcode, the operand (counted after the name) that names a constant, and
--- the one that holds a jump's distance.
+-- the one that holds a jump's distance. Require's `k` operand names the
+-- required module's function, not a constant (corebytecode.functionOperands).
 local constantOperand: {[string]: integer} = {}
 local jumpOperand: {[string]: integer} = {}
 for name in pairs(bytecode.opcodeIds()) do
     for index, field in ipairs(bytecode.describe(name).fields) do
-        if field.class == "k" then
+        if field.class == "k" and name ~= "Require" then
             constantOperand[name] = index + 1
         elseif field.class == "j" then
             jumpOperand[name] = index + 1
@@ -157,8 +205,11 @@ local function hint(fn: any, pc: integer, instruction: any): string?
     local at = constantOperand[name]
     if at ~= nil then
         local constant = fn.constants[(instruction[at] as integer) + 1]
+        if constant == nil then
+            return nil
+        end
 
-        return constant ~= nil and constantText(constant) or nil
+        return constantText(constant) or tostring(constant.kind)
     end
     at = jumpOperand[name]
     if at ~= nil and type(instruction[at]) == "number" then
@@ -228,8 +279,10 @@ local function describeFunction(fn: any, owner: any, module: string, rows: {stri
     end
     rows[#rows + 1] = "  source " .. module
     for index, constant in ipairs(fn.constants as {any}) do
-        local written = constant.value ~= nil and " " .. constantText(constant) or ""
-        rows[#rows + 1] = ("  const %d %s%s"):format(index - 1, tostring(constant.kind), written)
+        local written = constantText(constant)
+        rows[
+            #rows + 1
+        ] = ("  const %d %s%s"):format(index - 1, tostring(constant.kind), written ~= nil and " " .. written or "")
     end
     local runs = lineRuns(instructions)
     if runs ~= nil then
@@ -257,22 +310,61 @@ local function describeFunction(fn: any, owner: any, module: string, rows: {stri
     }
 end
 
--- The module catalog of `source` at `path`, checked in `env`, or nil and
--- why it does not parse or check.
-local function described(env: any, path: string, source: string): (any, string?)
+-- Why `source` at `path` does not check in `env` as the project checks it,
+-- or nil: `nupp check`'s rules, where the chunk compiler's own check of a
+-- module instance is the lenient one a running program gets. A source that
+-- does not parse is left to that compiler, which says where.
+local function unchecked(env: any, path: string, source: string): string?
+    local tree = parser.parse(source, path)
+    if #tree.errors > 0 then
+        return nil
+    end
+    for _, diagnostic in ipairs(checker.check(tree, path, env, {}) as {any}) do
+        if diagnostic.severity == "error" or not diagnostic.severity then
+            return (
+                "%s:%s:%s: %s %s"
+            ):format(
+                path,
+                tostring(diagnostic.line),
+                tostring(diagnostic.col),
+                tostring(diagnostic.code),
+                tostring(diagnostic.msg)
+            )
+        end
+    end
+
+    return nil
+end
+
+-- `path` as the chunk compiler is to name it. That compiler names a file
+-- with no module statement by what follows a `/src/` in its path before it
+-- asks for the project's name, so a project kept below a directory called
+-- src would be named by where it is kept: within its project a file is
+-- named from the project's root.
+local function withinProject(root: string, path: string): string
+    local prefix = fs.normalize(root) .. "/"
+    local normal = fs.normalize(path)
+    if normal:sub(1, #prefix) == prefix and #normal > #prefix then
+        return normal:sub(#prefix + 1)
+    end
+
+    return path
+end
+
+-- The module catalog of `source` at `path` in the project at `root`, checked
+-- in `env`, or nil and why it does not parse or check.
+local function described(env: any, root: string, path: string, source: string): (any, string?)
+    local ok, refusal = pcall(unchecked, env, path, source)
+    if not ok or refusal ~= nil then
+        return nil, tostring(refusal)
+    end
+    local named = envMod.moduleNameForPath(env, path) or UNNAMED
     -- A module instance is checked in whichever environment the chunk
     -- compiler holds, so this one is lent to it for the call.
-    local previous = corechunk.checksInProject() and corechunk.environmentInUse() or nil
-    corechunk.useEnvironment(env)
-    local ok, catalog, problem = pcall(
-        corechunk.describeModule,
-        source,
-        path,
-        nil,
-        envMod.moduleNameForPath(env, path) or UNNAMED
-    )
-    corechunk.useEnvironment(previous)
-    if not ok then
+    local lowered, catalog, problem = corechunk.inEnvironment(env, function(): (any, any)
+        return corechunk.describeModule(source, withinProject(root, path), nil, named)
+    end)
+    if not lowered then
         return nil, tostring(catalog)
     end
 
@@ -298,7 +390,7 @@ export function inspect(root: string, path: string, text: string?): (Listing?, P
         source = read
     end
     local env = envMod.new(root)
-    local catalog, refused = described(env, path, source as string)
+    local catalog, refused = described(env, root, path, source as string)
     if catalog == nil then
         return nil, {stage = "check", message = refused or (path .. ": does not check")}
     end

@@ -23,26 +23,48 @@ local SOURCE = table.concat(
     "\n"
 ) .. "\n"
 
--- A project directory holding `files`, removed by the returned function.
-local function project(files)
-    local dir = os.tmpname()
+-- Removes the directory `dir` and what it holds: the check leaves its cache
+-- in the project, a tree of its own.
+local function removeTree(dir)
+    local names = {}
+    for name, kind in fs.children(dir) do
+        names[#names + 1] = {name, kind}
+    end
+    for _, entry in ipairs(names) do
+        local path = dir .. "/" .. entry[1]
+        if entry[2] == "directory" then
+            removeTree(path)
+        else
+            os.remove(path)
+        end
+    end
     os.remove(dir)
-    assert(fs.mkdir(dir))
+end
+
+-- A project directory `within` a fresh directory, holding `files`, and the
+-- fresh directory to remove.
+local function project(files, within)
+    local top = os.tmpname()
+    os.remove(top)
+    assert(fs.mkdir(top))
+    local dir = top
+    for part in (within or ""):gmatch("[^/]+") do
+        dir = dir .. "/" .. part
+        assert(fs.mkdir(dir))
+    end
     files["nupp.lua"] = files["nupp.lua"] or 'return {include = {"."}}\n'
     for name, source in pairs(files) do
         assert(fs.writeFile(dir .. "/" .. name, source))
     end
 
-    return dir, function()
-        -- The check leaves its cache beside the project, a tree of its own.
-        os.execute("rm -rf '" .. dir .. "'")
-    end
+    return dir, top
 end
 
-local function inspected(files, name, text)
-    local dir, remove = project(files)
+local function inspected(files, name, text, within)
+    local dir, top = project(files, within)
     local ok, result, problem = pcall(coreinspect.inspect, dir, dir .. "/" .. name, text)
-    remove()
+    removeTree(top)
+    assert(not fs.exists(top), "the project is removed")
     assert(ok, tostring(result))
 
     return result, problem
@@ -177,6 +199,53 @@ function M.aRequiredModuleIsCheckedAgainstButNotListed()
     assert(result, problem and problem.message)
     test.eq(#result.functions, 1, "only the file's own chunk is listed")
     assert(not result.image:find("function double", 1, true), "the required module is not lowered")
+end
+
+function M.numberAndBooleanConstantsAreWrittenAsTheirValues()
+    local source = "local function pick(x: number, on: boolean): (number, boolean, integer)\n"
+        .. "    return x * 2.5 - 0.1, on == true, 7\n"
+        .. "end\n"
+        .. "return pick\n"
+    local result, problem = inspected({["constants.nupp"] = source}, "constants.nupp")
+    assert(result, problem and problem.message)
+    assert(result.image:find("\n  const %d+ num 2%.5\n"), "a number constant is written as a number:\n" .. result.image)
+    assert(result.image:find("\n  const %d+ num 0%.1\n"), "to the digits that name it:\n" .. result.image)
+    assert(not result.image:find("\\000", 1, true), "and never as its bytes:\n" .. result.image)
+    assert(not result.image:find('""', 1, true), "a constant with no bytes writes none:\n" .. result.image)
+    local hinted = false
+    for _, ins in ipairs(named(result.functions, "pick").instructions) do
+        hinted = hinted or ins.text:find("; 2.5", 1, true) ~= nil
+    end
+    assert(hinted, "the instruction loading the number names it")
+end
+
+function M.aFileTheProjectCheckRefusesIsNotListed()
+    -- An unknown variable: an error to the project's check, and not one to
+    -- the lenient check a running module instance gets.
+    local result, problem = inspected(
+        {["loose.nupp"] = "local value: integer = undeclaredName\nreturn value\n"},
+        "loose.nupp"
+    )
+    test.eq(result, nil)
+    test.eq(problem.stage, "check")
+    assert(problem.message:find("loose.nupp:1:24: ", 1, true), "the refusal has line and column: " .. problem.message)
+    assert(problem.message:find("undeclaredName", 1, true), problem.message)
+end
+
+function M.aProjectBelowASrcDirectoryKeepsItsOwnModuleNames()
+    local result, problem = inspected({["main.nupp"] = "return 1\n"}, "main.nupp", nil, "src/proj")
+    assert(result, problem and problem.message)
+    test.eq(result.functions[1].name, "main")
+    assert(result.image:find("\n  source main\n", 1, true), result.image)
+end
+
+function M.aListingLeavesTheChunkCompilersCheckingAsItWas()
+    local corechunk = require("nupp.compiler.vm.corechunk")
+    local before, project = corechunk.environmentInUse(), corechunk.checksInProject()
+    local result, problem = inspected({["sample.nupp"] = SOURCE}, "sample.nupp")
+    assert(result, problem and problem.message)
+    test.eq(corechunk.environmentInUse(), before)
+    test.eq(corechunk.checksInProject(), project)
 end
 
 return M
