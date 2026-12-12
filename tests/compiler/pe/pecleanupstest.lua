@@ -865,6 +865,72 @@ function M.callsThatMakeOwnersAreMade()
     assert(invokes(byName(routed).known) >= 1, "open(3) runs when the program does")
 end
 
+-- How many cleanup functions the initializer of `complete`'s program sets
+-- in the core's registry (`CLEANUP_SET`).
+local function registered(complete)
+    local set = require("nupp.compiler.vm.corelibrary").id("CLEANUP_SET")
+    local n = 0
+    for index, owner in ipairs(complete.catalog.owners) do
+        if owner.kind == "module" and owner.scope.name == NAME then
+            for _, block in ipairs(complete.graphs[index].blocks) do
+                for at, op in ipairs(block.op) do
+                    if op == "LibCall" and block.args[at][1] == set then
+                        n = n + 1
+                    end
+                end
+            end
+        end
+    end
+
+    return n
+end
+
+-- A function a type names as its cleanup (`affine(Token, spend)`) is found
+-- by its key where an owner of that type is released: an initializer the
+-- evaluator builds sets it there as it binds the function, as
+-- functiongraph's does. The initializer here holds no owner, so it is the
+-- evaluator's; case peCleanups runs `bundling` to that release.
+function M.theInitializerRegistersTheCleanupFunctionsTypesName()
+    local source = [[
+module pecleanups
+
+local record Token
+    n: integer
+end
+
+local spent: integer = 0
+
+local function spend(takes token: Token): nil
+    spent = spent * 10 + token.n
+end
+
+local type Held = affine(Token, spend)
+
+local function hold(n: integer): Held
+    return @unsafe own.adopt<Held>(Token(n = n))
+end
+
+export const result = spent
+]]
+    local built
+    for _, made in ipairs(
+        corepiece.compile(recordfactory.describe({checked(source)}, NAME), tagged.forVersion(corepiece.VERSION))
+    ) do
+        if made.module.name == NAME then
+            built = made
+        end
+    end
+    -- The piece's first owner is its module initializer.
+    test.eq(built.routes[1], true)
+    local evaluated = program.compile(
+        recordfactory.describe({checked(source)}, NAME),
+        route.profile(tagged.forVersion(8))
+    )
+    local graphed = program.compile(recordfactory.describe({checked(source)}, NAME), tagged.forVersion(8))
+    test.eq(registered(graphed), 1)
+    test.eq(registered(evaluated), 1)
+end
+
 function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
     for _, g in ipairs(routed.graphs) do
         graph.verify(g)
