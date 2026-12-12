@@ -887,8 +887,7 @@ function project.test(root: string?, args: {string}?, opts: project.TestOptions?
     -- The compiler checkout's core runner loads suites from source. Builds of
     -- other projects still produce and run their configured test artifact.
     local checkout = os.getenv("NUPP_COMPILER_ROOT")
-    local coreRunner = rawget(_G, "__nupp_load_image") == nil
-        and checkout ~= nil
+    local coreRunner = checkout ~= nil
         and fs.absolute(root) == fs.absolute(checkout as string)
         and testTarget ~= nil
         and testTarget.name == "testRunner"

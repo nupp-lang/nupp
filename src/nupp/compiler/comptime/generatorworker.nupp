@@ -21,9 +21,6 @@ end
 local function programLoader(): (any, function(string): any)
     local ambient: any = package
     local loader: any = require
-    if rawget(_G, "__nupp_load_image") ~= nil then
-        return ambient, loader
-    end
     local loaded, luaload = pcall(loader, "nupp.runtime.luaload")
     local found, values = pcall(loader, "nupp.runtime.libraryvalues")
     if loaded and found and type(luaload) == "table" and type(values) == "table" then

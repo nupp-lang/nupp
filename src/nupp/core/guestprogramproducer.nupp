@@ -194,7 +194,7 @@ export function bundle(caseName: string, capacity: integer): string
     if os.getenv("NUPP_CORE_CATALOG") == "1" then
         return catalogBytes(guestbuild.guest(caseName, "normal", nil, false, true), capacity)
     end
-    local kernels = rawget(_G, "__nupp_load_image") == nil and sharedcache.directory("kernels") or nil
+    local kernels = sharedcache.directory("kernels")
     local source = guestbuild.guest(caseName, "normal", kernels, false)
     assert(#source.chunks == 0, "a bundle carries no binary chunks: " .. caseName)
 

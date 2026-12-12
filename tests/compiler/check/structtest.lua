@@ -426,9 +426,6 @@ end
 -- interface's one body, which reads and writes the struct's fields by name:
 -- on the core, through the metatable the struct's type id finds.
 function M.anInterfaceDefaultFromAnotherModuleReachesTheStructByName()
-    if program.onVm() then
-        return
-    end
     local sized = table.concat(
         {
             "module structsized",
