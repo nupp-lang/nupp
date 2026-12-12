@@ -2325,6 +2325,8 @@ end
 
 -- The most parameters a loop's header has for `carry` to add another.
 const CARRY_LIMIT = 16
+-- The bytes of a word: a store of as many writes its whole value.
+const WORD_BYTES = 8
 
 -- Passes round a loop a word its header loads. A word the header loads
 -- from a handler parameter at a literal offset, before it writes anything,
@@ -2332,7 +2334,11 @@ const CARRY_LIMIT = 16
 -- still holds the word: a block that stored the word passes what it
 -- stored, one that loaded it passes that, and one that neither wrote
 -- memory nor called takes it from the blocks before it. A way in that
--- holds nothing loads the word as it leaves.
+-- holds nothing loads the word as it leaves. The header is such a block
+-- too: its own way back passes what it stored after loading the word.
+-- A load is the word only where it reads the same bytes the same way, and
+-- a store only where it writes all eight bytes of its value: fewer leave
+-- memory holding part of what was stored.
 local function carry(g: any, analyses: any): integer
     local cfg = analyses.get("flow")
     local header, body = firstLoop(cfg)
@@ -2370,6 +2376,7 @@ local function carry(g: any, analyses: any): integer
             local contract: any = top.args[at][3]
             local width: integer = contract.width
             local kind: string = contract.kind
+            local signed: boolean = contract.signed == true
 
             -- What block `bi` holds of the word as it ends: 2 and the
             -- value, 1 where it left memory as it found it, or 0.
@@ -2382,6 +2389,7 @@ local function carry(g: any, analyses: any): integer
                             and literal(b, args[2]) == offset
                             and args[3].width == width
                             and args[3].kind == kind
+                            and (args[3].signed == true) == signed
                         then
                             return 2, b.dst[k]
                         end
@@ -2393,7 +2401,7 @@ local function carry(g: any, analyses: any): integer
                         local to: integer = found as integer
                         local low: integer = offset as integer
                         local wide: integer = args[4].width
-                        if to == low and wide == width and g.exactTypes[args[3]] == kind then
+                        if to == low and wide == width and wide == WORD_BYTES and g.exactTypes[args[3]] == kind then
                             return 2, args[3]
                         elseif (to < low + width) and (low < to + wide) then
                             return 0, 0
@@ -2485,7 +2493,7 @@ local function carry(g: any, analyses: any): integer
                 local dst: integer = top.dst[at]
                 local args: {[any]: integer} = {}
                 for _, from in ipairs(cfg.incoming[h] or {}) do
-                    args[from.edge] = from.from == h and dst or ends(from.from)
+                    args[from.edge] = ends(from.from)
                 end
                 top.params[place] = own
                 for edge, value in pairs(args) do
