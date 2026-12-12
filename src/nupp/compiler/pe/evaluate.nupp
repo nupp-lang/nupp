@@ -3551,6 +3551,14 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     ev.held = function(key: any): integer?
         return guestHeld(ev, key)
     end
+    -- Whether binding `key` is a variable of this function that something
+    -- has read or written already: a nested record made before the record
+    -- that publishes it.
+    ev.declared = function(key: any): boolean
+        local n = key ~= nil and ev.varOf[key] or nil
+
+        return n ~= nil and ev.m.vars[n].owner == ev.root.index and ev.slots[n] ~= nil
+    end
     ev.guestCall, ev.guestStore = guestCall, guestStore
     -- A function that acquires cleanups is lowered with the profile's cleanup
     -- variant, when it holds no cleanup construct `cleanups` does not release.

@@ -184,7 +184,7 @@ export function context(ev: any, p: any, owner: any, operand: any): any
         return profile(ev.options.keepRecords).readBinding(ctx, node, key, value, nil)
     end
     ctx.bound = function(key: any): boolean
-        return ctx.captures[key] ~= nil
+        return ctx.captures[key] ~= nil or ev.declared(key)
     end
     ctx.invoke = function(
         node: any,
