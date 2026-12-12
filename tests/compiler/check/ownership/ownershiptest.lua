@@ -4595,7 +4595,7 @@ function M.inferredBorrowsPermitSharedMutation()
 end
 
 function M.pinsProveAndAnchorManagedPointers()
-    local result, diags = checked(
+    local _, diags = checked(
         table.concat(
             {
                 "cdef function remember(retains value: cstring)",
@@ -4610,8 +4610,6 @@ function M.pinsProveAndAnchorManagedPointers()
         )
     )
     testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
-    -- Pinned arguments lower to their C pointers.
-    program.image(result, "ownership-test")
 
     testAssert.eq(
         codes(

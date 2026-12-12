@@ -124,11 +124,10 @@ end
     end
 end
 
-function M.checkedDynamicAndPackedFieldsKeepExplicitBootstrapRefusals()
-    for _, entry in ipairs({
-        {layout = '"columnar"', field = "field", reason = "VM column SIMD requires a static field name"},
-        {layout = '"packed"', field = '"x"', reason = "VM packed field SIMD is not supported"},
-    }) do
+-- The frozen VM refused both forms; the core runs the library's lanes and
+-- compiles them as any other call.
+function M.checkedDynamicAndPackedFieldsCompile()
+    for _, entry in ipairs({{layout = '"columnar"', field = "field"}, {layout = '"packed"', field = '"x"'}}) do
         local source = [[
 local Array = table.Array
 local simd = require("simd")
@@ -152,9 +151,8 @@ return read
         for _, diagnostic in ipairs(diagnostics) do
             assert(diagnostic.severity == "warning", diagnostic.code .. ": " .. diagnostic.msg)
         end
-        local ok, problem = pcall(program.image, parsed, "field-gap", "field-gap.nupp")
-        assert(not ok, "the frozen VM cannot execute this accepted field form")
-        assert(tostring(problem):find(entry.reason, 1, true), tostring(problem))
+        local image = program.image(parsed, "field-gap", "field-gap.nupp")
+        assert(type(image) == "string" and #image > 0, "the accepted field form compiles")
     end
 end
 

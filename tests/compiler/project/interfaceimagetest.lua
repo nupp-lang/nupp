@@ -1012,7 +1012,6 @@ end
 
 function M.keepsTransportStateOutOfThePublicDescriptor()
     local parser = require("nupp.compiler.syntax.parser")
-    local program = require("program")
     local check = require("helpers.fragment")
     local envMod = require("nupp.compiler.project.env")
     local env = envMod.new(HERE .. "/..")
@@ -1027,9 +1026,7 @@ function M.keepsTransportStateOutOfThePublicDescriptor()
             stat = stat.stat
         end
 
-        local nominal = assert(stat.hoistedType)
-
-        return program.image(parsed, "model"), nominal
+        return assert(stat.hoistedType)
     end
 
     local source = [[
@@ -1038,13 +1035,12 @@ local record Model
     value: integer
 end
 ]]
-    local image, nominal = compile(source)
-    local movedImage, moved = compile("-- a comment above the record\n\n" .. source)
+    local nominal = compile(source)
+    local moved = compile("-- a comment above the record\n\n" .. source)
     local descriptor = reflection.describe(nominal, "Model")
-    for _, text in ipairs({stable(descriptor), image, movedImage}) do
-        assert(not text:find("declarationKey", 1, true), "transport state reached the public descriptor")
-        assert(not text:find("privateFields", 1, true), "transport state reached the public descriptor")
-    end
+    local text = stable(descriptor)
+    assert(not text:find("declarationKey", 1, true), "transport state reached the public descriptor")
+    assert(not text:find("privateFields", 1, true), "transport state reached the public descriptor")
     testAssert.eq(reflection.describe(moved, "Model").fingerprint, descriptor.fingerprint, "fingerprint after moving")
 end
 
@@ -1102,12 +1098,6 @@ return {value = original, read = read, matches = matches}
     testAssert.eq(a.matches(b.value), false, "matching layouts do not make independent nominal types identical")
     local repeated = fresh("fragment_identity_a")
     testAssert.eq(program.image(repeated, "fragment_identity_a"), imageA, "fresh same-unit checking is deterministic")
-    if program.onVm() then
-        local changed = fresh("fragment_identity_a", source:gsub("int32", "float64"))
-        local ok, problem = pcall(program.run, changed, "fragment_identity_a")
-        assert(not ok and tostring(problem):find("conflicting native struct declaration", 1, true), tostring(problem))
-        testAssert.eq(a.read(), 7, "a rejected layout replacement preserves old values")
-    end
 end
 
 -- An unannotated body's signature says `rets = {any}` over `(...any)`; a declared

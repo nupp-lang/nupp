@@ -1,9 +1,4 @@
 local testAssert = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
-local envMod = require("nupp.compiler.project.env")
-local runtime = require("nupp.compiler.runtime")
 
 local HERE = require("helpers.paths").tests
 local cwdPipe = assert(io.popen("pwd"))
@@ -42,66 +37,7 @@ local function withProject(files, callback)
     return result
 end
 
-local function compile(path, env, name, source)
-    local result = parser.parse(source or readFile(path), path)
-    if #result.errors > 0 then
-        return nil, "syntax errors"
-    end
-    local diags = check.check(result, path, env)
-    if #diags > 0 then
-        return nil, "type errors"
-    end
-    local ok, image = pcall(program.image, result, name, path)
-    if not ok then
-        return nil, "lowering errors: " .. tostring(image)
-    end
-
-    return image
-end
-
--- The project loader, running what `compile` lowered as a VM image.
-local function install(env, compiler)
-    return runtime.install(env, compiler, nil, nil, function(image)
-        return rawget(_G, "__nupp_load_image")(image)
-    end)
-end
-
-local function projectEnv(dir)
-    return envMod.new(dir, {config = {include = {"src"}}})
-end
-
 local M = {}
-
-local function withCarriedModule(dir, compileModule, callback)
-    local bundled = require("nupp.compiler.bundled")
-    local original = bundled.source
-    local previousLoaded = package.loaded.runtimecarried
-    local previousPreload = package.preload.runtimecarried
-    local previousPath = package.path
-    local source = "return {value = 42}\n"
-    local env = projectEnv(dir)
-    env.bundledImplementation = function(name)
-        return name == "runtimecarried" and "/runtimecarried.nupp" or nil
-    end
-    bundled.source = function(path)
-        return path == "/runtimecarried.nupp" and source or original(path)
-    end
-    package.loaded.runtimecarried = nil
-    package.preload.runtimecarried = nil
-    local count = #package.loaders
-    local removeLoader = install(env, compileModule)
-    local ok, failure = pcall(callback, source)
-    removeLoader()
-    removeLoader()
-    bundled.source = original
-    package.loaded.runtimecarried = previousLoaded
-    package.preload.runtimecarried = previousPreload
-    package.path = previousPath
-    testAssert.eq(#package.loaders, count, "both installed loaders are removed")
-    if not ok then
-        error(failure, 0)
-    end
-end
 
 function M.cliRunLoadsACarriedRootWithoutACompiledLibrary()
     withProject({["main.nupp"] = 'local serde = require("serde")\nprint(type(serde))\n'}, function(dir)

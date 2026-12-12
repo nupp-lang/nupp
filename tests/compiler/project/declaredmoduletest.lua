@@ -5,7 +5,6 @@ local program = require("program")
 local envMod = require("nupp.compiler.project.env")
 local header = require("nupp.compiler.project.header")
 local incremental = require("nupp.compiler.project.incremental")
-local runtime = require("nupp.compiler.runtime")
 
 local function diagnosticContaining(diags, text)
     for _, diag in ipairs(diags) do
@@ -69,24 +68,28 @@ local function compile(path, env, name, source)
     return program.image(result, name, path)
 end
 
--- Requires through the project's own modules, each lowered to an image the running
--- VM loads. On the native core a require compiles a module it does not carry from
--- source, checked in the environment its chunks are checked in: the project's.
+-- Requires through the project's own modules: a require compiles a module the
+-- running program does not carry from source, checked in the environment its
+-- chunks are checked in, the project's.
 local function installProject(env)
-    local loadImage = rawget(_G, "__nupp_load_image")
-    if not loadImage then
-        local corechunk = require("nupp.compiler.vm.corechunk")
-        local previous = corechunk.environmentInUse()
-        corechunk.useEnvironment(env)
+    local corechunk = require("nupp.compiler.vm.corechunk")
+    local previous = corechunk.environmentInUse()
+    corechunk.useEnvironment(env)
 
-        return function()
-            corechunk.useEnvironment(previous)
-        end
+    return function()
+        corechunk.useEnvironment(previous)
     end
+end
 
-    return runtime.install(env, compile, nil, nil, function(image)
-        return loadImage(image)
-    end)
+-- The chunk a project's module compiles to, compiled in the project's
+-- environment, which holds the modules it imports.
+local function projectImage(dir, result, name)
+    local restore = installProject(projectEnv(dir))
+    local ok, image = pcall(program.image, result, name, dir .. "/src/" .. name .. ".nupp")
+    restore()
+    assert(ok, image)
+
+    return image
 end
 
 local M = {}
@@ -336,7 +339,7 @@ end
             local inc = incremental.new(dir, {config = qualifiedPaths()})
             local checked = inc.checkFile(dir .. "/src/use.nupp")
             testAssert.eq(#checked.diags, 0, checked.diags[1] and checked.diags[1].msg)
-            local image = program.image(checked.result, "use", dir .. "/src/use.nupp")
+            local image = projectImage(dir, checked.result, "use")
             assert(not program.names(image, "model"), "a type-only selection emits no require")
         end
     )
@@ -368,7 +371,7 @@ end
             local inc = incremental.new(dir, {config = qualifiedPaths()})
             local checked = inc.checkFile(dir .. "/src/usequery.nupp")
             testAssert.eq(#checked.diags, 0, checked.diags[1] and checked.diags[1].msg)
-            local image = program.image(checked.result, "usequery", dir .. "/src/usequery.nupp")
+            local image = projectImage(dir, checked.result, "usequery")
             assert(not program.names(image, "tecs"), "qualified path is lowered away")
 
             local previousUse = package.loaded.usequery
@@ -424,7 +427,7 @@ end
             local inc = incremental.new(dir, {config = qualifiedPaths()})
             local checked = inc.checkFile(dir .. "/src/use.nupp")
             testAssert.eq(#checked.diags, 0, checked.diags[1] and checked.diags[1].msg)
-            local image = program.image(checked.result, "use", dir .. "/src/use.nupp")
+            local image = projectImage(dir, checked.result, "use")
             assert(not program.names(image, "tecs"), "qualified path is lowered away")
 
             package.loaded.use = nil
@@ -1330,31 +1333,25 @@ end
             local facade = parser.parse(readFile(facadePath), facadePath)
             local facadeErrors = check.check(facade, facadePath, env)
             testAssert.eq(#facadeErrors, 0, facadeErrors[1] and facadeErrors[1].msg)
-            local loadImage = rawget(_G, "__nupp_load_image")
             local oldSpan, preloadSpan = package.loaded["bytes.span"], package.preload["bytes.span"]
             local oldMain, preloadMain = package.loaded.main, package.preload.main
             -- On the native core each module is an instance compiled from its
             -- source, checked in the project's environment.
-            local removeLoader = function() end
-            local function preload(name, tree, path)
-                if loadImage then
-                    return assert(loadImage(program.image(tree, name, path)))
-                end
+            local removeLoader = function()
+            end
 
+            local function preload(path)
                 return function()
                     return require("nupp.runtime.luaload").instance(path, _G)
                 end
             end
+
             local ok, problem = pcall(function()
-                if loadImage then
-                    program.installSourceModules()
-                else
-                    removeLoader = installProject(env)
-                end
+                removeLoader = installProject(env)
                 package.loaded["bytes.span"] = nil
-                package.preload["bytes.span"] = preload("bytes.span", facade, facadePath)
+                package.preload["bytes.span"] = preload(facadePath)
                 package.loaded.main = nil
-                package.preload.main = preload("main", parsed, filename)
+                package.preload.main = preload(filename)
                 local callerPath = dir .. "/src/consumer.nupp"
                 local caller = parser.parse(
                     [[
