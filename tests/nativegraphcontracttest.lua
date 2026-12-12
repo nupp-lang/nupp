@@ -1483,4 +1483,167 @@ function M.signExtensionIsOnlyOfAMaskedWord()
     assert(word == 0x1234 and shifts == 0, "a word masked wider than its sign")
 end
 
+local function vectorContract()
+    return {source = "live", kind = "int64x2", width = 16, write = false}
+end
+
+-- A handler graph holding a vector: the vector, and the graph and block.
+local function withVector()
+    local g, b = fresh()
+    local vector = G.emitNative(g, b, "NativeVLoad", {1, constant(g, b, "0"), vectorContract()}, "int64x2")
+    return vector, g, b
+end
+
+-- A vector is made, combined and reduced by the vector operations and
+-- carried between blocks, and by nothing else: no backend passes one to a
+-- function, returns one, chooses between two or makes one of a literal
+-- other than zero.
+function M.vectorsStayWithinTheOperationsBackendsLower()
+    local vector, g, b = withVector()
+    local zero = G.emitNative(g, b, "NativeVSplat", {"0"}, "int64x2")
+    local sum = G.emitNative(g, b, "NativeVBinary", {vector, zero, "add"}, "int64x2")
+    local next = G.block(g)
+    local carried = G.nativeValue(g, "int64x2")
+    next.params = {carried}
+    b.term = {kind = "jump", edges = {{target = next.id, args = {sum}}}}
+    G.emitNative(g, next, "NativeVReduceI", {carried, "add"}, "uint64")
+    G.emitNative(g, next, "NativeVReduceI", {carried, "add"}, "int64")
+    dispatch(next)
+    G.verify(g)
+
+    local function refused(build, message)
+        local held, graph, block = withVector()
+        build(held, graph, block)
+        dispatch(block)
+        rejects(
+            function()
+                G.verify(graph)
+            end,
+            message
+        )
+    end
+
+    refused(
+        function(_, graph, block)
+            G.emitNative(graph, block, "NativeVSplat", {"1"}, "int64x2")
+        end,
+        "native vector splat"
+    )
+    refused(
+        function(held, graph, block)
+            local condition = G.emitNative(graph, block, "NativeBoolean", {true}, "boolean")
+            G.emitNative(graph, block, "NativeSelect", {condition, held, held}, "int64x2")
+        end,
+        "native selection requires an exact scalar kind"
+    )
+    refused(
+        function(held, graph, block)
+            G.emitNative(graph, block, "NativeHelperCall", {helperDeclaration({"int64x2"}, "nil"), held})
+        end,
+        "native helper requires exact scalar parameter kinds"
+    )
+    refused(
+        function(_, graph, block)
+            G.emitNative(graph, block, "NativeHelperCall", {helperDeclaration({}, "int64x2")}, "int64x2")
+        end,
+        "native helper result kind mismatch"
+    )
+    refused(
+        function(held, graph, block)
+            local declaration = {
+                moduleName = "nupp.runtime.vm.helpers",
+                name = "leaf",
+                params = {"int64x2"},
+                result = "uint64",
+                abi = "leaf",
+                source = {path = "helpers.nupp", module = "nupp.runtime.vm.helpers", name = "leaf"},
+            }
+            G.emitNative(graph, block, "NativeLeafCall", {declaration, held}, "uint64")
+        end,
+        "native leaf exact parameter kind"
+    )
+    -- A reduction takes one vector and its operator, and makes a word.
+    refused(function(held, graph, block)
+        G.emitNative(graph, block, "NativeVReduceI", {held, "add"}, "float64")
+    end)
+    refused(
+        function(held, graph, block)
+            local reduced = G.emitNative(graph, block, "NativeVReduceI", {held, "add"}, "uint64")
+            local at = #block.op
+            assert(block.dst[at] == reduced)
+            block.args[at] = {held, held, "add"}
+        end,
+        "graph operation arity"
+    )
+    refused(
+        function(held, graph, block)
+            G.emitNative(graph, block, "NativeVReduceI", {held, "add"}, "uint64")
+            block.args[#block.op] = {held}
+        end,
+        "graph operation arity"
+    )
+    refused(function(held, graph, block)
+        local word = G.emitNative(graph, block, "NativeVReduceI", {held, "add"}, "uint64")
+        G.emitNative(graph, block, "NativeVReduceI", {held, "add"}, "uint64")
+        block.args[#block.op] = {word, "add"}
+    end)
+    refused(
+        function(held, graph, block)
+            G.emitNative(graph, block, "NativeVReduceI", {held, "mul"}, "uint64")
+        end,
+        "invalid native vector reduction"
+    )
+    -- No function takes a vector: not as a handler's or a support
+    -- function's parameter, and not as a tail call's argument.
+    rejects(
+        function()
+            G.newNative({"voidptr", "voidptr", "int64x2"}, "uint64", "support")
+        end,
+        "native parameter requires an exact scalar kind"
+    )
+    local support = G.newNative({"voidptr", "voidptr", "uint64"}, "uint64", "support")
+    G.block(support).term = {kind = "nativeFail", edges = {}}
+    G.verify(support)
+    support.native.params[3], support.exactTypes[3], support.types[3] = "int64x2", "int64x2", "x"
+    rejects(
+        function()
+            G.verify(support)
+        end,
+        "native support exact parameter kind"
+    )
+    local held, graph, block = withVector()
+    block.term = {
+        kind = "nativeTail",
+        callee = {
+            moduleName = "nupp.runtime.vm.helpers",
+            name = "tail",
+            params = {"voidptr", "voidptr", "int64x2"},
+            result = "uint64",
+            abi = "support",
+            effects = {mayCollect = true, mayPark = true, mayRaise = true, pure = false},
+            source = {path = "helpers.nupp", module = "nupp.runtime.vm.helpers", name = "tail"},
+        },
+        args = {1, 5, held},
+        edges = {},
+    }
+    rejects(
+        function()
+            G.verify(graph)
+        end,
+        "native tail operand kind"
+    )
+    -- A guest graph has no vector kinds at all.
+    local guest = G.new(0)
+    G.block(guest).term = {kind = "return", edges = {}}
+    guest.exactTypes = {}
+    G.verify(guest)
+    guest.exactTypes[G.value(guest, "x")] = "int64x2"
+    rejects(
+        function()
+            G.verify(guest)
+        end,
+        "invalid graph exact type"
+    )
+end
+
 return M

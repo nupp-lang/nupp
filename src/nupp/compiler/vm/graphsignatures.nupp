@@ -306,6 +306,14 @@ export const nativeClasses = {
 --- The exact kinds that are vectors, each with the kind of its lanes.
 export const nativeVectorLanes: {[string]: string} = {int64x2 = "int64"}
 
+--- Whether `kind` is an exact kind that is not a vector: what a function
+--- takes and answers, a call passes and a selection chooses between. A
+--- vector is made, combined and reduced by the vector operations and
+--- carried between blocks; no backend lowers one anywhere else.
+export function nativeScalar(kind: any): boolean
+    return nativeClasses[kind] ~= nil and nativeVectorLanes[kind] == nil
+end
+
 export const nativeFloatKinds = {float32 = true, float64 = true}
 
 local terminators = {
