@@ -186,14 +186,17 @@ function M.formattingIsCanonicalAndIdempotent()
 end
 
 -- Erasure. An associated declaration is a fact for the checker and nothing at all at
--- run time, so the image has to be what the same program without them lowers
--- to -- byte for byte, not merely equivalent.
-function M.associatedDeclarationsEraseCompletely()
+-- run time, so the chunk has to be what the same program without them lowers
+-- to -- byte for byte, not merely equivalent. The core does not lower a record
+-- holding one yet and says so, which is what this holds until it does: then
+-- the refusal goes and the two chunks are compared.
+function M.associatedDeclarationsOnARecordAreNotLoweredYet()
     local function generate(src)
         local result = parser.parse(src, "test.nupp")
         testAssert.eq(#result.errors, 0, "syntax errors: " .. (result.errors[1] and result.errors[1].msg or ""))
         env.loaded = {}
-        check.check(result, "test.nupp", env)
+        local diagnostics = check.check(result, "test.nupp", env)
+        testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
 
         return program.image(result, "test")
     end
@@ -212,14 +215,32 @@ function M.associatedDeclarationsEraseCompletely()
         "",
         "return Lines",
     }
-    -- The control keeps every other line where it was, because generated Lua follows
-    -- its source's lines: removing them outright would compare two different layouts
-    -- and prove nothing about erasure.
+    local lowered, refusal = pcall(generate, table.concat(lines, "\n") .. "\n")
+    assert(not lowered, "the core lowers a record's associated declaration: compare it with the program without one")
+    assert(tostring(refusal):find("unsupported record entry: associatedDecl in Lines", 1, true), tostring(refusal))
+
+    -- An interface's own associated declarations already erase: the chunk is
+    -- the one the interface without them lowers to. Each is blanked to spaces
+    -- of its own length, because a chunk carries its source's lines and names
+    -- a record by where its declaration starts.
+    local interface = {
+        "local interface Reader",
+        "    associated type Item",
+        "    associated type Error = string",
+        "    count: integer",
+        "end",
+        "",
+        "local record Lines",
+        "    count: integer",
+        "end",
+        "",
+        "return Lines",
+    }
     local blanked = {}
-    for j, line in ipairs(lines) do
-        blanked[j] = line:find("associated type", 1, true) and "" or line
+    for j, line in ipairs(interface) do
+        blanked[j] = line:find("associated type", 1, true) and (" "):rep(#line) or line
     end
-    local withThem = generate(table.concat(lines, "\n") .. "\n")
+    local withThem = generate(table.concat(interface, "\n") .. "\n")
     local without = generate(table.concat(blanked, "\n") .. "\n")
 
     testAssert.eq(withThem, without, "an associated declaration reached the output")

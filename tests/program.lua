@@ -166,15 +166,14 @@ local function coreLoad(result, name, path)
     end
 end
 
-local function checkedCoreImage(result, name, path)
-    local checked = assert(result.fragmentCheck, "checked fragment diagnostics are unavailable")
-    assert(checked.root == result.root and checked.symbols == result.symbols, "fragment was checked again")
-    assert(checked.moduleName == name and result.moduleName == name, "checked fragment module identity differs")
-    assert(result.declaredModuleName == name, "a checked fragment function entry is not yet available on the core")
-    assert(path == checked.path, "checked fragment path differs")
+--- The core chunk the checked tree of `result` lowers to as module `name`,
+--- alone: no source is read and nothing is checked again, so the bytes hold
+--- what the checker left on the tree. Raises where the tree needs a module
+--- it does not carry; `program.image` then compiles the source instead.
+function program.checkedImage(result, name, path, diagnostics)
     local catalog = require(
         "helpers.recordfactory"
-    ).describe({{name = name, path = path, parsed = result, diagnostics = checked.diagnostics,}}, name)
+    ).describe({{name = name, path = path, parsed = result, diagnostics = diagnostics or {},}}, name)
     local version = 8
     local lowered = require(
         "nupp.compiler.vm.programgraph"
@@ -182,6 +181,16 @@ local function checkedCoreImage(result, name, path)
     local executable = require("nupp.compiler.vm.coregraphexecutable").fromChecked(lowered, version)
 
     return require("nupp.compiler.vm.coreartifact").chunk(executable)
+end
+
+local function checkedCoreImage(result, name, path)
+    local checked = assert(result.fragmentCheck, "checked fragment diagnostics are unavailable")
+    assert(checked.root == result.root and checked.symbols == result.symbols, "fragment was checked again")
+    assert(checked.moduleName == name and result.moduleName == name, "checked fragment module identity differs")
+    assert(result.declaredModuleName == name, "a checked fragment function entry is not yet available on the core")
+    assert(path == checked.path, "checked fragment path differs")
+
+    return program.checkedImage(result, name, path, checked.diagnostics)
 end
 
 local function coreModule(result, name, path)

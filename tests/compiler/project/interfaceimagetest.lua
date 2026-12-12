@@ -1081,11 +1081,17 @@ return {value = original, read = read, matches = matches}
         return parsed, parsed.root.blocks[1].stats[1].resolvedType
     end
 
+    -- The chunk the checked tree lowers to, so a fact a recheck moved on the
+    -- tree moves the bytes; compiling the source again would not see it.
+    local function image(parsed)
+        return program.checkedImage(parsed, "fragment_identity_a", "fragment_identity_a.nupp")
+    end
+
     local first, nominalA = fresh("fragment_identity_a")
     local keyA = nominalA.runtimeDeclarationKey
-    local imageA = program.image(first, "fragment_identity_a")
+    local imageA = image(first)
     testAssert.eq(#check.check(first, "fragment_identity_a.nupp", env, {moduleName = "fragment_identity_a"}), 0)
-    testAssert.eq(program.image(first, "fragment_identity_a"), imageA, "same-unit AST recheck is deterministic")
+    testAssert.eq(image(first), imageA, "same-unit AST recheck is deterministic")
     local a = program.run(first, "fragment_identity_a")
     local second, nominalB = fresh("fragment_identity_b")
     assert(nominalA ~= nominalB, "independent units must not share checker-owned nominal facts")
@@ -1097,7 +1103,7 @@ return {value = original, read = read, matches = matches}
     testAssert.eq(a.matches(a.value), true)
     testAssert.eq(a.matches(b.value), false, "matching layouts do not make independent nominal types identical")
     local repeated = fresh("fragment_identity_a")
-    testAssert.eq(program.image(repeated, "fragment_identity_a"), imageA, "fresh same-unit checking is deterministic")
+    testAssert.eq(image(repeated), imageA, "fresh same-unit checking is deterministic")
 end
 
 -- An unannotated body's signature says `rets = {any}` over `(...any)`; a declared

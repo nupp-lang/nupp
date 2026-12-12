@@ -124,26 +124,44 @@ end
     end
 end
 
--- The frozen VM refused both forms; the core runs the library's lanes and
--- compiles them as any other call.
-function M.checkedDynamicAndPackedFieldsCompile()
-    for _, entry in ipairs({{layout = '"columnar"', field = "field"}, {layout = '"packed"', field = '"x"'}}) do
+-- The frozen VM refused both forms; the core runs the library's lanes. A
+-- field named at run time reads the column it names, and a packed span's
+-- field reads that field of each row.
+function M.checkedDynamicAndPackedFieldsReadTheNamedField()
+    for _, entry in ipairs({
+        {layout = '"columnar"', field = "field", expected = {102, 1020}},
+        {layout = '"packed"', field = '"x"', expected = {102, 102}},
+    }) do
         local source = [[
 local Array = table.Array
 local simd = require("simd")
 local span = require("bytes.span")
 local struct Row
     x: float32
+    y: float32
 end
 local function read(borrows rows: span.Span<Row, ]]
             .. entry.layout
-            .. [[>, field: string): nil
+            .. [[>, field: string): number
     local species = simd.species(Array.float, 2)
     local value = species:load(rows, 1, ]]
             .. entry.field
             .. [[)
+    return value:extract(1) * 100 + value:extract(2)
 end
-return read
+local values = Array.alloc(ffi.typeof<Row>(), 3, ]]
+            .. entry.layout
+            .. [[)
+do local rows = values:write() ;
+    for index = 1, #rows do rows[index] = Row(index, index * 10) end
+end
+local x, y = 0, 0
+do local rows = values:read() ;
+    x = read(rows, "x")
+    y = read(rows, "y")
+end
+Array.destroy(values)
+return {x, y}
 ]]
         local parsed = parser.parse(source, "field-gap.nupp")
         testAssert.eq(#parsed.errors, 0, "syntax errors")
@@ -151,8 +169,8 @@ return read
         for _, diagnostic in ipairs(diagnostics) do
             assert(diagnostic.severity == "warning", diagnostic.code .. ": " .. diagnostic.msg)
         end
-        local image = program.image(parsed, "field-gap", "field-gap.nupp")
-        assert(type(image) == "string" and #image > 0, "the accepted field form compiles")
+        local result = program.run(parsed, "field-gap", "field-gap.nupp")
+        testAssert.deepeq(result, entry.expected, entry.layout .. " lanes of the field " .. entry.field .. " names")
     end
 end
 

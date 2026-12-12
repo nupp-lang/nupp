@@ -4595,7 +4595,7 @@ function M.inferredBorrowsPermitSharedMutation()
 end
 
 function M.pinsProveAndAnchorManagedPointers()
-    local _, diags = checked(
+    local result, diags = checked(
         table.concat(
             {
                 "cdef function remember(retains value: cstring)",
@@ -4610,6 +4610,12 @@ function M.pinsProveAndAnchorManagedPointers()
         )
     )
     testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    -- The legacy lowering passed a pinned argument as its C pointer. The core
+    -- does not execute `own.pin` yet and says so; when it does, this becomes
+    -- the run that shows the pinned pointer reaching the C function.
+    local lowered, refusal = pcall(program.image, result, "ownership-test")
+    assert(not lowered, "the core executes own.pin: assert what the pinned call passes")
+    assert(tostring(refusal):find("intrinsic execution is not established: pin", 1, true), tostring(refusal))
 
     testAssert.eq(
         codes(
