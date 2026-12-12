@@ -152,7 +152,7 @@ whenever output is not a terminal, so piped output never carries escapes.
 
 Generally do not leave behind unfinished work for a task. Rather than reporting
 unfinished work that was asked to be completed, complete it. For work that
-truly needs a concerted followup, add a GitHub issue to track it.
+truly needs a concerted followup, add it to a spec as a task.
 
 ## Verification
 
@@ -280,7 +280,7 @@ on `PATH` or uses the executable named by `CBMC`. See
   `core-dev` to a merge queue, so a direct push to it is refused. Push your
   branch by name, open its PR, and queue it at once with
   `gh pr merge N --repo nupp-lang/nupp --auto`. No person reviews it, but a
-  review session posts its `review` status (see "Work-loop sessions"). The
+  fresh review passes it and the PR gets a `review` status. The
   queue runs CI on the PR merged with everything ahead of it and merges it
   when `required-ci` and `review` pass. A red `core-dev` is fixed forward, by whoever is
   holding the thread. The run you did here still comes first, which is why
@@ -329,78 +329,35 @@ behind a dynamic lookup. Then land the epic's last task.
 
 ## Work-loop sessions
 
-A work-loop session runs the Avoozl skills: `work-loop`, `spec-to-issues`,
-`lens-review` and `issue-writer`. It follows these rules where they differ
-from the sections above.
+A work-loop session runs the Avoozl skills: `work-loop`, `spec-to-prs` and
+`lens-review`. It follows these rules where they differ from the sections
+above.
 
 - Read the skills from a checkout of
   [mtdowling/avoozl](https://github.com/mtdowling/avoozl), under `skill/`,
-  pinned to tag `v0.6.7` (commit `c2b96f82a`). Don't copy them into
+  pinned to tag `v0.7.0` (commit `e0f9cfa83`). Don't copy them into
   `.agents/skills/`.
-- Task PRs land squashed through the merge queue: queue each with
-  `gh pr merge N --repo nupp-lang/nupp --auto`. To take a moved `core-dev`,
-  merge it into the branch. Never rebase or force push a pushed branch.
-- Each CI run takes about an hour, so a session puts every task it builds
-  from one spec group into one PR, up to `CHUNK_MAX` tasks, parallel
-  siblings included. `(**PARALLEL**)` means the tasks may run side by side,
-  not that each needs its own PR. Split a group only when two sessions
-  really build its tasks at once. A PR under `SMALL_PR_LINES` changed lines
-  whose group has another ready task takes that task in before it goes to CI.
-- CI runs on ready PRs only, not on bare branches or drafts. Work on a draft
-  PR runs the focused suites locally with `scripts/test-changed
-  origin/core-dev`; CI runs once it is marked ready.
-- Check a spec before you build from it. Before claiming its first task
-  (none of its tasks landed or claimed yet), read the whole spec against
-  current `core-dev` and every spec landed since it was written: is each
-  task still needed, does it still fit the designs that landed, can its
-  acceptance still be met, and does it clash with another open spec? Before
-  claiming any later task, check that the task and its acceptance still hold
-  after what landed since the spec's last task.
-  - A fix that keeps the spec's goal, such as new wording or a changed task:
-    edit the spec in a spec PR, re-sync its issues with `spec-to-issues`,
-    then go on.
-  - A spec that should be deleted or split, or whose goal or design should
-    change: don't edit it. Add `hold` to the spec's parent issue with a stop
-    comment that says what is wrong and the fix you propose, and tell the
-    person who started the loop.
-- Write `Closes #N` for the task issue in the PR body.
-- Every PR into `core-dev` needs a passing `review` status, which a
-  lens-review session in a fresh context posts on its head; a new push
-  needs a new review. `core-dev` also requires every review thread to be
-  resolved. A failing review leaves a line comment on each finding; once
-  the push that fixes it is up, reply on its thread and resolve it.
-- `hold` is the one label that keeps sessions off an issue or PR: push
-  nothing for it until a person removes it.
-- A task that touches macOS-specific paths, or whose issue or PR has
-  `ci:macos`, runs on this repository's Mac lane, since CI runs no macOS for
-  a branch. Other lanes take the rest.
+- Every PR a session opens, a phase PR, a small PR or a red base fix,
+  lands through the work loop's `land` script, which marks it ready and
+  queues it in `core-dev`'s squash merge queue, in place of the
+  `gh pr merge` step above. To take a moved
+  `core-dev`, merge it into the branch. Never rebase or force push a pushed branch.
+- CI runs on ready PRs only, not on bare branches or drafts. A draft PR
+  runs the focused suites locally with `scripts/test-changed
+  origin/core-dev` before each checkpoint push; CI runs once it is marked
+  ready. Each CI run takes about an hour, so a phase lands once, with all
+  its tasks.
+- Check a spec before you build a phase from it, as the work loop's
+  [Check the spec](https://github.com/mtdowling/avoozl/blob/v0.7.0/skill/work-loop/SKILL.md#check-the-spec)
+  says.
+- `core-dev` requires every review thread to be resolved. Once the push
+  that fixes a finding is up, reply on its thread and resolve it.
+- A PR that touches macOS-specific paths, or that has `ci:macos`,
+  runs on this repository's Mac lane, since CI runs no macOS for a branch.
+  Other lanes take the rest.
 - The red base step counts only a failing `required-ci` on a `core-dev` push.
   A failing nightly or measurements run gets its own fix and stops no other
   work.
-
-## Avoozl settings
-
-Work-loop sessions merge the base into a branch and never rebase or force
-push it.
-
-- `STALE_HOURS`: 12
-- `CHUNK_MAX`: 6
-- `LENS_CHECKS`: ci
-- `SMALL_PR_LINES`: 200
-- `SPEC_PR`: auto
-- `BOT_TAG`: (from bot)
-
-A key or a section that is missing takes the default shown in the Avoozl
-skills. A value from a session's seed wins over this file.
-
-`STALE_HOURS` is long because a Nupp CI run takes about an hour.
-`CHUNK_MAX` is above the three or four changes "Making changes" batches
-behind one validation, because each merge queue run costs about 100 jobs
-and 22 runner-hours whatever the PR's size. `LENS_CHECKS: ci` makes the
-review read the PR's CI results instead of building: it runs focused
-`./bin/nupp test SUITE` calls only when it needs evidence for a finding.
-`BOT_TAG` is listed with its default so the repo-setup skill finds every
-key.
 
 ## Speed
 
