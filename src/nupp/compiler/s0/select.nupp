@@ -1958,6 +1958,10 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
     for order, block in ipairs(track.emitted) do
         local nextBlock = track.emitted[order + 1] or 0
         local fusedCondition: integer = -1
+        -- The selects still to read a comparison's flags.
+        local fusedReaders: integer = 0
+        -- The comparison whose flags they are.
+        local fusedValue: integer = 0
         code.blockWord[block] = #code.words + 1
         track.pairFloor = #code.words + 1
         -- A block entered one way only takes up LR as that way leaves it;
@@ -2018,19 +2022,30 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
                 and colOp[at + 1] == BRIF
                 and colArgs[f.firstArg[at + 1]] == result
             local fused = branched and uses[result] == 1
-            -- So does one whose only reader is a select that nothing which
-            -- sets flags comes before.
+            -- So does one whose only readers are selects that nothing which
+            -- sets flags comes before: a select of flags sets none.
             local selected = false
-            if op == ICMP and not branched and uses[result] == 1 then
+            if op == ICMP and not branched then
                 local next = at + 1
-                while next < f.blockEnd[block] and helpers.keepsFlags(f, omitted, recipes, next) do
+                local readers: integer = 0
+                local reading = true
+                while reading and next < f.blockEnd[block] do
+                    if colOp[next] == SELECT
+                        and not omitted[next]
+                        and colArgs[f.firstArg[next]] == result
+                        and colArgs[f.firstArg[next] + 1] ~= result
+                        and colArgs[f.firstArg[next] + 2] ~= result
+                    then
+                        readers = readers + 1
+                    elseif not helpers.keepsFlags(f, omitted, recipes, next) then
+                        reading = false
+                    end
                     next = next + 1
                 end
-                selected = colOp[next] == SELECT
-                    and not omitted[next]
-                    and colArgs[f.firstArg[next]] == result
-                    and colArgs[f.firstArg[next] + 1] ~= result
-                    and colArgs[f.firstArg[next] + 2] ~= result
+                selected = readers > 0 and readers == uses[result]
+                if selected then
+                    fusedReaders = readers
+                end
             end
             borrowedCount, occupiedStamp, usedStamp = 0, occupiedStamp + 1, usedStamp + 1
             for p = firstArg, firstArg + nargs - 1 do
@@ -2138,7 +2153,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
                 case CALL, CALL_INDIRECT, RETURN_CALL, RETURN_CALL_INDIRECT -> selectCall(at, op, args, firstArg, nargs)
                 else -> do
                     -- A select of a fused comparison reads flags, not a value.
-                    local flagged = op == SELECT and fusedCondition >= 0
+                    local flagged = op == SELECT and fusedCondition >= 0 and args[firstArg] == fusedValue
                     for p = 1, nargs do
                         local value = args[firstArg + p - 1]
                         regs[p] = (p == immediateArg or flagged and p == 1) and 0 or source(value)
@@ -2392,6 +2407,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
                             end
                             if branched or selected then
                                 fusedCondition = cc
+                                fusedValue = result
                             end
                             yield true
                         end
@@ -2421,7 +2437,10 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
                                 emit(arm.cmp_imm(32, x, 0, 0))
                                 condition = target.NE
                             end
-                            fusedCondition = -1
+                            fusedReaders = fusedReaders - 1
+                            if fusedReaders <= 0 then
+                                fusedCondition = -1
+                            end
                             emit(
                                 ir.isFloat(kind) and arm.fcsel(bits(kind), rd, y, z, condition)
                                 or arm.csel(width, rd, y, z, condition)
