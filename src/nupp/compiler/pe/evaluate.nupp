@@ -2992,11 +2992,11 @@ end
 -- as the tagged profile's `callResults` lowers `local ok, err = pcall(f)`.
 local function guestValues(ev: any, exprs: {any}, count: integer): any
     local last = exprs[#exprs]
-    -- An ownership intrinsic's call type does not say how many values it
-    -- gives: `own.partition` gives its two parts, which the profile's
-    -- `callResults` answers, as `functiongraph` asks it for them.
+    -- The type of an `own.partition` call does not say it gives its two
+    -- parts, which the profile's `callResults` answers, as `functiongraph`
+    -- asks it for them. Every other ownership intrinsic gives one value.
     local node = last ~= nil and not last.single and last.node or nil
-    local parts = node ~= nil and node.kind == "call" and node.ownershipIntrinsic ~= nil and count > #exprs
+    local parts = node ~= nil and node.kind == "call" and node.ownershipIntrinsic == "partition" and count > #exprs
     if not (spreadsAll(last) or parts) or #exprs > count then
         return evalList(ev, exprs)
     end
