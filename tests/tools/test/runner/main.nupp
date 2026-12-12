@@ -23,7 +23,6 @@ const terminal = require("io.cli")
 const _DYNAMIC_REQUIRES = [[
 @requires-dynamically nupp.compiler.syntax.triviaarena
 @requires-dynamically nupp.compiler.syntax.triviaarena.table
-@requires-dynamically nupp.compiler.vm.chunks
 @requires-dynamically nupp.tools.vm.root
 @requires-dynamically nupp.tools.vm.project
 @requires-dynamically nupp.compiler.hostservices
@@ -34,7 +33,6 @@ const _DYNAMIC_REQUIRES = [[
 if rawget(_G, "__nupp_load_image") then
     local load: function(string): any = require
     load("nupp.compiler.syntax.triviaarena").install(load("nupp.compiler.syntax.triviaarena.table"))
-    load("nupp.compiler.vm.chunks").install()
 elseif rawget(_G, "jit") ~= nil then
     -- LuaJIT's stamped host has worker states; the native core has none,
     -- and runs its suites in its own state as the VM does.

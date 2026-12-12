@@ -7,7 +7,6 @@ local fs = require("nupp.compiler.fs")
 local triviaarena = require("nupp.compiler.syntax.triviaarena")
 local tableProvider = require("nupp.compiler.syntax.triviaarena.table")
 local lower = require("nupp.compiler.vm.lower")
-local chunks = require("nupp.compiler.vm.chunks")
 
 local project = {}
 
@@ -155,7 +154,6 @@ local function emitProject(
     if not hostBootstrap then
         triviaarena.installDefault(tableProvider)
     end
-    chunks.install()
     local compilerRoot = assert(envMod.compilerRoot(), "compiler source root unavailable")
     local env = envMod.new(root, {
         cache = false,
@@ -343,7 +341,6 @@ local function emitFrom(
     if not hostBootstrap then
         triviaarena.installDefault(tableProvider)
     end
-    chunks.install()
     local config: table = {include = names(includes or "src")}
     if not includes and fs.exists(root .. "/nupp.lua") then
         local loader = assert(rawget(_G, "loadfile"), "source loader unavailable")
@@ -555,7 +552,6 @@ end
 --- @raises string when the source or its dependencies cannot be compiled.
 function project.inspect(root: string, path: string, text: string?): ({any}, string)
     triviaarena.installDefault(tableProvider)
-    chunks.install()
     local env = envMod.new(root)
     local name = envMod.moduleNameForPath(env as any, path) or "vm.inspection"
     local source = text or assert(fs.readFile(path), "cannot read " .. path)
@@ -637,7 +633,6 @@ end
 --- @raises string when a manifest cannot be loaded or does not return a table.
 function project.manifest(path: string): table
     triviaarena.install(tableProvider)
-    chunks.install()
     local chunk, problem = assert(rawget(_G, "loadfile"))(path)
     assert(chunk, problem)
     local config = chunk()
