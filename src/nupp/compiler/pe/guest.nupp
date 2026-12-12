@@ -366,7 +366,9 @@ export function ret(ev: any, values: {integer}): nil
         builder.finishBlock(b, {kind = "return", value = none})
         return
     end
-    builder.finishBlock(b, {kind = "return", value = values[1], values = values})
+    -- One value is returned as the kind it is: a module that returns a
+    -- boolean is read as one by the modules that require it.
+    builder.finishBlock(b, {kind = "return", value = values[1], values = #values > 1 and values or nil})
 end
 
 --- A new tagged graph for function owner `owner` of catalog `p`, with its
