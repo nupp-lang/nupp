@@ -2,7 +2,8 @@
 -- compiled output against interpretation. `run(g, args, graphs, limit)`
 -- answers a graph's result and the instructions it ran: terminators and
 -- callees included, constants not, as the spike counted them. Calls run the
--- graph `graphs` holds under the callee's name.
+-- graph `graphs` holds under the callee's name. A load reads `memory`, a
+-- table of words by address, and fails where it holds none.
 local M = {}
 
 local MIN = math.mininteger
@@ -86,7 +87,7 @@ end
 -- `graphs` holds under the callee's name. Answers the result and the
 -- instructions run: terminators and callees included, constants not, as the
 -- spike counted them.
-local function execute(g, args, graphs, limit)
+local function execute(g, args, graphs, limit, memory)
     local values = {}
     for i, v in ipairs(args) do
         values[i] = v
@@ -134,12 +135,21 @@ local function execute(g, args, graphs, limit)
                 else
                     result = values[a[3]]
                 end
+            elseif kinds[a[1]] == "boolean" and (op == "IAnd" or op == "IOr" or op == "IXor") then
+                -- A boolean's are not a word's: `false` is no word.
+                if op == "IAnd" then
+                    result = x and y
+                elseif op == "IOr" then
+                    result = x or y
+                else
+                    result = x ~= y
+                end
             elseif op == "IAnd" then
-                result = kinds[a[1]] == "boolean" and (x and y) or (x & y)
+                result = x & y
             elseif op == "IOr" then
-                result = kinds[a[1]] == "boolean" and (x or y) or (x | y)
+                result = x | y
             elseif op == "IXor" then
-                result = kinds[a[1]] == "boolean" and (x ~= y) or (x ~ y)
+                result = x ~ y
             elseif op == "INot" then
                 result = ~x
             elseif op == "IShl" then
@@ -148,8 +158,26 @@ local function execute(g, args, graphs, limit)
                 result = x >> y
             elseif op == "NativeIntToFloat" then
                 result = x + 0.0
-            elseif op == "NativeWordCast" then
+            elseif op == "NativeWordCast" or op == "NativeAddress" or op == "NativePointer" then
                 result = x
+            elseif op == "PointerOffset" then
+                result = x + y
+            elseif op == "NativeLoad" then
+                result = assert(memory and memory[x + y], "execute: a load outside the memory")
+            elseif op == "NativeVLoad" then
+                result = {
+                    assert(memory and memory[x + y], "execute: a load outside the memory"),
+                    assert(memory[x + y + 8], "execute: a load outside the memory")
+                }
+            elseif op == "NativeVSplat" then
+                local lane = math.tointeger(tonumber(a[1]))
+                result = {lane, lane}
+            elseif op == "NativeVBinary" then
+                assert(a[3] == "add", "execute: vector " .. tostring(a[3]))
+                result = {x[1] + y[1], x[2] + y[2]}
+            elseif op == "NativeVReduceI" then
+                assert(a[2] == "add", "execute: reduction " .. tostring(a[2]))
+                result = x[1] + x[2]
             elseif op == "NativeLeafCall" then
                 local callee = assert(graphs and graphs[a[1].name], "execute: no graph for " .. a[1].name)
                 local operands = {}
@@ -157,7 +185,7 @@ local function execute(g, args, graphs, limit)
                     operands[j - 1] = values[a[j]]
                 end
                 local ran
-                result, ran = execute(callee, operands, graphs, limit)
+                result, ran = execute(callee, operands, graphs, limit, memory)
                 steps = steps + ran
             else
                 error("execute: " .. op)

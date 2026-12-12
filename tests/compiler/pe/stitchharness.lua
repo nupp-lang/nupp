@@ -279,6 +279,11 @@ local INTS, CALL_SP, DEPTH = VARS + 48, VARS + 56, VARS + 64
 -- `isb`, and `mrs` of the virtual counter and its frequency, register zero.
 local ISB, MRS_CNTVCT, MRS_CNTFRQ = 0xd5033fdf, 0xd53be040, 0xd53be000
 local SPILL, SCRATCH = 0x10000, 0x100000
+-- An array a suite's handler may read: DATA_WORDS words, word i holding
+-- (i + 1) * DATA_WORD, so that a sum which kept only half of each shows.
+-- Its address is the context's word at DATA_POINTER, past what the runtime
+-- keeps there.
+local DATA, DATA_WORDS, DATA_WORD, DATA_POINTER = 0x8000, 4096, 0x100000001, 240
 local INPUT_WORDS = 13
 -- The statuses guestops.charge leaves (nupp.runtime.core.context).
 local CANCELLED_STATUS, QUANTUM_STATUS = 3, 7
@@ -339,6 +344,17 @@ local function image(s, stitched, code, enter, fallback)
     emit(arm.ldr(8, 19, 0, 40))
     emit(arm.ldr(8, 20, 0, 72))
     addOffset(w, 23, 19, SPILL)
+    -- The array, and where the context names it.
+    addOffset(w, 9, 19, DATA)
+    emit(arm.str(8, 9, 19, CTX + DATA_POINTER))
+    constant(w, 11, DATA_WORD)
+    emit(arm.add_imm(64, 12, 11, 0, 0))
+    emit(arm.movz(64, 10, DATA_WORDS, 0))
+    emit(arm.str(8, 12, 9, 0))
+    emit(arm.add_reg(64, 12, 12, 11, 0))
+    emit(arm.add_imm(64, 9, 9, 8, 0))
+    emit(arm.sub_imm(64, 10, 10, 1, 0))
+    emit(arm.cbnz(64, 10, -4 * 4))
     -- Context: budget, cancellation, status, dispatch table, service scope.
     emit(arm.ldr(8, 9, 20, 0))
     emit(arm.str(8, 9, 19, CTX + 0))
@@ -703,6 +719,7 @@ static uint64_t scope[16];
 static uint64_t cellHeaderBytes[4];
 static uint64_t cellValue;
 static uint64_t cellBody[1] = {CELL_BODY};
+static uint64_t dataWords[DATA_WORDS];
 static uint64_t charges, fails, exitAt;
 static const uint8_t *quantum;
 static const uint8_t *codeBase;
@@ -765,6 +782,9 @@ PROGRAMS
 int main (void) {
   static nupp_handler table[256];
   static uint64_t frame[4 + 8];
+  for (uint64_t i = 0; i < DATA_WORDS; i++) {
+    dataWords[i] = (i + 1) * DATA_WORD;
+  }
   for (unsigned p = 0; p < sizeof programs / sizeof programs[0]; p++) {
     const Program *g = &programs[p];
     for (int i = 0; i < 256; i++) {
@@ -791,6 +811,7 @@ int main (void) {
       context[0] = remaining;
       context[1] = cancelled;
       context[2] = status;
+      context[DATA_POINTER / 8] = (uint64_t)(uintptr_t)dataWords;
       cellHeaderBytes[AUX_PTR / 8] = (uint64_t)(uintptr_t)cellBody;
       charges = fails = exitAt = 0;
       quantum = 0;
@@ -982,7 +1003,13 @@ local function runInterpreted(s, programs, dir, perInstruction)
             s.serviceScope
         ) .. (
             "#define CANCELLED_STATUS %d\n#define QUANTUM_STATUS %d\n#define SLICES %d\n"
-        ):format(CANCELLED_STATUS, QUANTUM_STATUS, SLICES)
+        ):format(
+            CANCELLED_STATUS,
+            QUANTUM_STATUS,
+            SLICES
+        ) .. (
+            "#define DATA_WORDS %d\n#define DATA_WORD 0x%xULL\n#define DATA_POINTER %d\n"
+        ):format(DATA_WORDS, DATA_WORD, DATA_POINTER)
     end):gsub("STUBS", function()
         local stubs = {}
         for name in pairs(EXTRA.callees) do
@@ -1036,5 +1063,6 @@ H.built, H.opcode, H.encode, H.generate, H.quote = built, opcode, encode, genera
 H.runStitched, H.runInterpreted, H.arm64 = runStitched, runInterpreted, arm64
 H.image, H.bundle, H.inputOf, H.words, H.unwords, H.bridge = image, bundle, inputOf, words, unwords, bridge
 H.shellRun, H.write, H.source, H.SCRATCH = shellRun, write, source, SCRATCH
+H.DATA_WORDS, H.DATA_WORD, H.DATA_POINTER = DATA_WORDS, DATA_WORD, DATA_POINTER
 
 return H
