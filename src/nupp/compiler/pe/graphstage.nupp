@@ -3215,6 +3215,9 @@ export const PIPELINES: any = {
         {name = "rotate", passes = {"rotate"}},
         SIMPLIFY,
         {name = "shape", passes = {"disjoin", "sink", "literals"}, rounds = 12},
+        -- What the reshaped graph settles: a test of a value that is now
+        -- one of two literals on every way into its block.
+        {name = "settle", passes = {"bits", "number", "prune"}, rounds = 4},
         TIDY
     }
 }
