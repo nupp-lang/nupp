@@ -1027,6 +1027,39 @@ function M.sessionKeepsRawFfiDeclarationsOnTheConservativeFallback()
     testAssert.eq(result.reason.identity, "<module-wide C fallback>")
 end
 
+-- The core has no `ffi` of its own, so the lowered call is run against one
+-- that records what it was passed.
+function M.aRawFfiDeclarationPassesItsTextToTheCall()
+    local source = table.concat(
+        {
+            "local ffi = require('ffi')",
+            "local function declare(): nil",
+            "   ffi.cdef('int hot_raw(int value);')",
+            "end",
+            "return declare",
+        },
+        "\n"
+    )
+    local loaded = package.loaded
+    local kept = loaded.ffi
+    local calls = {}
+    loaded.ffi = {
+        cdef = function(...)
+            calls[#calls + 1] = {n = select("#", ...), ...}
+        end
+    }
+    local ok, problem = pcall(function()
+        local declare = running(source)
+        testAssert.eq(#calls, 0, "the declaration waits for its call")
+        declare()
+    end)
+    loaded.ffi = kept
+    assert(ok, problem)
+    testAssert.eq(#calls, 1, "calls of cdef")
+    testAssert.eq(calls[1].n, 1, "arguments of cdef")
+    testAssert.eq(calls[1][1], "int hot_raw(int value);")
+end
+
 function M.sessionTracksDeriveProviderFilesystemInputs()
     local source = table.concat(
         {
@@ -1068,6 +1101,42 @@ function M.sessionTracksDeriveProviderFilesystemInputs()
     testAssert.eq(result.reason.kind, "provider-input")
     testAssert.eq(result.reason.dependency, "schema.txt")
     testAssert.eq(result.reason.path, inputPath)
+end
+
+-- The provider is given the file's bytes, and the method it derives answers
+-- them when the lowered module runs.
+function M.aDerivedMethodAnswersItsProviderFile()
+    local source = table.concat(
+        {
+            "local M = {}",
+            "interface M.Labelled",
+            "   label: function(self): string",
+            "end",
+            "function M.labelValue(value: string): string return value end",
+            "@comptime function M.derive(info: types.derive.Info): types.derive.Result<M.Labelled>",
+            "   local label = types.derive.file('schema.txt')",
+            "   return types.derive.implement{methods = {",
+            "      label = types.derive.forward{helper = types.derive.helper(M, 'labelValue'), arguments = {types.derive.constant(label)}},",
+            "   }}",
+            "end",
+            "@derive(M.derive)",
+            "record M.Value",
+            "   value: integer",
+            "end",
+            "function M.label(): string return M.Value(value = 1):label() end",
+            "return M",
+        },
+        "\n"
+    )
+    local dir = temporaryProject({["schema.txt"] = "version one\0\255 and more", ["main.nupp"] = source})
+    local path = dir .. "/main.nupp"
+    enter(dir)
+    local watched, diagnostics = require("nupp.tools.cli.watchcore").open(path, compiler)
+    if not watched then
+        error("initial hot build failed: " .. tostring(diagnostics[1] and diagnostics[1].msg))
+    end
+    opened[#opened + 1] = watched
+    testAssert.eq(watched.run().label(), "version one\0\255 and more")
 end
 
 function M.deriveProviderFilesystemInputsRequireLiteralPaths()
