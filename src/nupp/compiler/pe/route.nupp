@@ -187,6 +187,48 @@ export function taken(chosen: any, owner: any): any
     return route
 end
 
+-- Why module initializer graph `g` does not load each of its checked require
+-- `sites` where the site stands, or nil. An initializer also loads what the
+-- profile loads as a module starts or declares, which no checked site
+-- names, such as the libraries its functions reach, the module its
+-- forwarders come from and a record's providers; and it loads the libraries
+-- its functions reach as it starts, before the requires above them. So each
+-- site needs a load of its module at its place, in any order.
+local function initializerRequires(g: any, sites: {any}): string?
+    local loads: {[string]: integer} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "Require" then
+                local constant: any = g.constants[block.args[at][1] + 1]
+                local position: any = g.positions[block.pos[at]]
+                if constant ~= nil and position ~= nil then
+                    local key = tostring(
+                        constant.value
+                    ) .. "@" .. tostring(position.line) .. ":" .. tostring(position.column)
+                    loads[key] = (loads[key] or 0) + 1
+                end
+            end
+        end
+    end
+    local missing: integer = 0
+    for _, site in ipairs(sites) do
+        local token: any = cst.firstToken(site.node)
+        local key = token ~= nil and tostring(site.module) .. "@" .. tostring(token.line) .. ":" .. tostring(token.col)
+            or ""
+        local held = loads[key] or 0
+        if held > 0 then
+            loads[key] = held - 1
+        else
+            missing += 1
+        end
+    end
+    if missing > 0 then
+        return "evaluate: graph refused: " .. tostring(missing) .. " checked require sites have no Require"
+    end
+
+    return nil
+end
+
 --- Why the evaluator's graph `g` of `owner` fails the gates every owner's
 --- graph passes before its piece is contracted: the owner's own checks, and
 --- a Require for each of its checked require `sites`, in order, at each
@@ -202,6 +244,9 @@ export function refusal(p: any, owner: any, g: any, sites: {any}): string?
     local blocks = coregraphschema.limits().blocks
     if #g.blocks > blocks then
         return "evaluate: graph refused: " .. tostring(#g.blocks) .. " blocks (at most " .. tostring(blocks) .. ")"
+    end
+    if owner.kind == "module" then
+        return initializerRequires(g, sites)
     end
     local found: integer = 0
     for _, block in ipairs(g.blocks) do
@@ -220,17 +265,7 @@ export function refusal(p: any, owner: any, g: any, sites: {any}): string?
                     or position.line ~= token.line
                     or position.column ~= token.col
                 then
-                    -- Says which, so the summary points at it.
-                    return (
-                        "evaluate: graph refused: a require differs from its checked site (%s %s:%s, checked %s %s:%s)"
-                    ):format(
-                        tostring(constant and constant.value),
-                        tostring(position and position.line),
-                        tostring(position and position.column),
-                        tostring(site and site.module),
-                        tostring(token and token.line),
-                        tostring(token and token.col)
-                    )
+                    return "evaluate: graph refused: a require differs from its checked site"
                 end
             end
         end
