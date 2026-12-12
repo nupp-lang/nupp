@@ -191,7 +191,17 @@ local function body(header: string, lines: {string}): ir.Function
             assert(spelled ~= nil and rest ~= nil)
             local operation, typeText = spelled:match("^([%w_]+)%.(%w+)$")
             operation = operation or spelled
-            local kind: integer = typeText and ir.kind(typeText) or 0
+            local vector = operation == "vload"
+                or operation == "vsplat"
+                or operation == "vbin"
+                or operation == "vreduce"
+            local kind: integer = 0
+            if vector then
+                -- A vector operation is spelled with its lanes.
+                kind = operation == "vreduce" and ir.I64 or ir.V128
+            elseif typeText then
+                kind = ir.kind(typeText)
+            end
             local kind2: integer = 0
             local args: {integer} = {}
             local immediate: int64 = 0
@@ -274,6 +284,29 @@ local function body(header: string, lines: {string}): ir.Function
                     immediate = trim(offset or "") == "" and 0 or reader.integer(trim(offset or ""))
                     yield nil
                 end
+                case "vload" -> do
+                    -- `vload.i64x2 v1+16`, or `vload.i64x2 v1, v2` for a
+                    -- byte offset in a register.
+                    aux = ir.shape((assert(typeText, "S0 reader: vector shape expected")))
+                    if rest:find(",", 1, true) then
+                        args = arguments(rest)
+                    else
+                        local address, offset = memoryAddress(rest)
+                        args, immediate = {address}, offset
+                    end
+                    yield nil
+                end
+                case "vsplat" -> do
+                    aux = ir.shape((assert(typeText, "S0 reader: vector shape expected")))
+                    immediate = reader.integer(rest)
+                    yield nil
+                end
+                case "vbin", "vreduce" -> do
+                    local operator, tail = rest:match("^(%w+)%s+(.*)$")
+                    aux = ir.shape((assert(typeText, "S0 reader: vector shape expected")))
+                    immediate, args = ir.vectorOperator(assert(operator)), arguments(assert(tail))
+                    yield nil
+                end
                 case "trap" -> do
                     assert(rest:match("^user%d+$"), "S0 reader: unknown trap code")
                     immediate = assert(tonumber(rest:match("%d+$"))) as integer
@@ -311,6 +344,7 @@ local function body(header: string, lines: {string}): ir.Function
             assert(f.valueKinds[value] == f.valueKinds[parameter], "S0 reader: block argument kind")
         end
     end
+    ir.checkVectors(f)
     assert(f.nparams[1] == #f.signature.params, "S0 reader: entry parameter count")
     for index, kind in ipairs(f.signature.params) do
         assert(f.valueKinds[f.params[f.firstParam[1] + index - 1]] == kind, "S0 reader: entry parameter kind")

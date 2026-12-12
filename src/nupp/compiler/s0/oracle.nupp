@@ -185,6 +185,10 @@ function oracle.run(
         end
         slots[slot], extent = extent + padding, extent + padding + size
     end
+    -- Vector values are not modelled: a value here is one word.
+    if ir.hasVectors(f) then
+        return finish(oracle.UNSUPPORTED, ir.OP_VLOAD)
+    end
     for p, value in ipairs(args) do
         local id = f.params[f.firstParam[1] + p - 1]
         values[id] = value & mask(widths[f.valueKinds[id]])
