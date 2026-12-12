@@ -23,6 +23,7 @@ module nupp.compiler.pe.handlers
 const {type Module} = require("nupp.compiler.pe.coreform")
 local coreform = require("nupp.compiler.pe.coreform")
 local evaluate = require("nupp.compiler.pe.evaluate")
+local units = require("nupp.compiler.pe.units")
 local nativegraph = require("nupp.compiler.vm.nativegraph")
 local nativelayout = require("nupp.compiler.vm.nativelayout")
 local service = require("nupp.compiler.vm.nativeservice")
@@ -47,26 +48,10 @@ local function need(ok: any, message: string): any
     return ok
 end
 
-local function primitive(apply: any): any
-    return {known = true, value = {primitive = true, apply = apply}}
-end
-
-local function pack(...: any): any
-    return {n = select("#", ...), ...}
-end
-
--- Lifts `args` to graph values of `kinds`, one each.
-local function operands(rules: any, args: any, kinds: {string}): {any}
-    if args.n ~= #kinds then
-        rules.refuse(#kinds .. " arguments wanted, " .. args.n .. " given")
-    end
-    local out: {any} = {}
-    for i, kind in ipairs(kinds) do
-        out[i] = rules.lift(args[i], kind)
-    end
-
-    return out
-end
+local primitive = units.primitive
+local pack = units.pack
+local operands = units.operands
+local lowered = units.lowered
 
 -- The handler's transfers: to the next instruction's handler, to the
 -- handler-ABI code at an address (`enter`, the address before the handler
@@ -98,98 +83,6 @@ export type Runtime = {
     catalog: any,
     session: any
 }
-
--- The number constants each module `m` requires exports, by module.
-local function constants(runtime: Runtime, m: Module): {[string]: any}
-    local out: {[string]: any} = {}
-    for _, name in ipairs(m.requires or {}) do
-        local ok, tree = pcall(runtime.session.tree, name)
-        if ok and tree and tree.root then
-            out[name] = coreform.exportedConstants(tree.root)
-        end
-    end
-
-    return out
-end
-
--- The lowering of one evaluated call `e` of a runtime member by the native
--- lowering's rule for it: a context that answers each operand with the value
--- the evaluator computed, and the evaluator's builder for what it emits.
-local function lowered(d: any, rules: any, args: any, e: any): any
-    local n = need(e.node, "member call without its checked call")
-    local exprs: {any} = n.args.exprs or {}
-    local owner = need(d.owners[rules.within.name], "no checked owner for " .. tostring(rules.within.name))
-    local ctx: any = {g = d.g, fn = owner, options = d.options}
-
-    local function operand(node: any, kind: string?): integer
-        for i, x in ipairs(exprs) do
-            if x == node then
-                return rules.lift(args[i], kind)
-            end
-        end
-
-        return rules.refuse("operand outside the call")
-    end
-
-    ctx.emit = function(_: any, op: string, a: any, kind: string?): integer?
-        return rules.emit(op, a, kind)
-    end
-    ctx.position = function(_: any): integer
-        return 0
-    end
-    ctx.operands = function(nodes: any, kinds: any): any
-        local out: {any} = {}
-        for i, kind in ipairs(kinds) do
-            out[i] = operand(nodes[i], kind)
-        end
-
-        return out
-    end
-    ctx.expression = operand
-    ctx.callee = function(call: any): any
-        local handled, target = nativegraph.resolveCallee(ctx, call)
-        return handled and target or nil
-    end
-    ctx.checkedCallee = function(call: any, target: any): any
-        return nativegraph.declaration(ctx, call, target)
-    end
-    ctx.storage = function(_: any): integer
-        return need(d.scope, "service scope used before entry")
-    end
-    ctx.beforeCall = function(_: any): nil
-    end
-
-    -- The service's failure exit, as the lowering ends a failed call: a
-    -- terminator the service registers, in a block of the evaluator's.
-    local function failure(node: any): any
-        local held: any = {op = {}}
-        ctx.block = held
-        service.failure(ctx, node)
-        ctx.block = nil
-
-        return need(held.term, "service failure made no terminator")
-    end
-
-    ctx.afterCall = function(node: any, value: integer?, success: integer): integer?
-        rules.unless(success, function(): any
-            return failure(node)
-        end)
-        return value
-    end
-    ctx.fail = function(node: any): nil
-        rules.finish(failure(node))
-    end
-    if rules.statement then
-        nativegraph.statementCall(ctx, n)
-        return pack()
-    end
-    local value = nativegraph.call(ctx, n, nil)
-    if value == nil then
-        return pack()
-    end
-
-    return pack(value)
-end
 
 -- The evaluator's `externals`: a member of another module as a known
 -- constant or a primitive, or nil when it is neither.
@@ -320,7 +213,7 @@ export function derive(m: Module, opcode: integer, runtime: Runtime): any
     owners.step = stepOwner
     local closure = service.closure(runtime.catalog)
     local item = closure.owners[stepOwner]
-    local known = constants(runtime, m)
+    local known = units.constants(runtime.session, m)
 
     -- One evaluation, loading the service scope at entry when `scoped`.
     local function run(scoped: boolean): (any, any)

@@ -255,7 +255,12 @@ end
 --- answers its id.
 export function new(g: any, options: any?): any
     assert(#g.blocks == 0, "the builder makes every block")
-    assert(g.nativePhysical == nil and g.map == nil, "physical and map graphs are outside the builder")
+    assert(g.map == nil, "map graphs are outside the builder")
+    -- A physical graph's sidecar names values by id, and the builder numbers
+    -- them anew, so it builds one only while no value has a descriptor.
+    if g.nativePhysical ~= nil and next(g.nativePhysical.values) ~= nil then
+        error("evaluate: unsupported physical pointer value in a built graph", 0)
+    end
     g.frames = {}
     local s = {
         g = g,
@@ -859,6 +864,9 @@ end
 export function finish(s: any): any
     assert(s.current == nil, "the last block has no terminator")
     local g = s.g
+    if g.nativePhysical ~= nil and next(g.nativePhysical.values) ~= nil then
+        error("evaluate: unsupported physical pointer value in a built graph", 0)
+    end
     local blocks = g.blocks
     s.carry, s.carried = {}, {}
     for id = 1, #blocks do

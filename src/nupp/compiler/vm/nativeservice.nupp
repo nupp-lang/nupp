@@ -1648,6 +1648,14 @@ local function arenaValueKey(g: any, value: integer, active: any?): string
     error("native service: Arena constructor value has no definition", 0)
 end
 
+--- Whether `recordArena` keeps the operations of service graph `g`, by the
+--- block and place the native profile emits them at.
+export function recordsOperations(g: any): boolean
+    local item = graphs[g]
+
+    return item ~= nil and (item.managedResult ~= nil or arenaHome(item) ~= nil)
+end
+
 -- Called only by the existing common profile's emission callback. Retain
 -- source/row identity for the mapping and pointer chain, plus checked stores.
 export function recordArena(ctx: any, node: any, op: string, args: any): nil

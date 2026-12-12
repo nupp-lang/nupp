@@ -3364,7 +3364,7 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
     if not p.fallback and not everything then
         error("evaluate: the " .. p.name .. " profile needs every argument of " .. fn.name .. " known", 0)
     end
-    if everything then
+    if everything and not options.residual then
         -- Every input known: the call is interpreted, within the budget. An
         -- explicit `comptime` reports running out; the other profiles build
         -- the residual graph instead.
