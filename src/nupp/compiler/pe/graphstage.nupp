@@ -776,12 +776,21 @@ local function unnegate(g: any): integer
     return changes
 end
 
+-- The most copies one run of `thread` makes, and the most instructions
+-- of a block it copies.
+const THREAD_COPIES = 8
+const THREAD_SIZE = 8
+
+-- The kinds a literal is written in.
+const LITERAL_KINDS: {[string]: boolean} = {uint64 = true, int64 = true, boolean = true}
+
 -- Sends each edge into a block that only computes and branches, where
 -- what the edge passes decides the branch, to where the branch would go.
 -- A branch's own condition is known along each of its edges.
 local function thread(g: any, analyses: any): integer
     local defs = analyses.get("definitions")
     local changes: integer = 0
+    local copies: integer = 0
 
     local function knownIn(bi: integer, v: integer): integer?
         local d = defs[v]
@@ -848,6 +857,44 @@ local function thread(g: any, analyses: any): integer
                     end
                 end
                 if not can then
+                    -- The edge needs what the target computes: it gets a
+                    -- copy of the target that goes the one way, and holds
+                    -- as literals the parameters the edge decides.
+                    if copies < THREAD_COPIES and #target.op <= THREAD_SIZE then
+                        local nb = graph.block(g)
+                        local ids: any = {}
+
+                        local function copied(v: integer): integer
+                            return ids[v] or v
+                        end
+
+                        for i, p in ipairs(target.params) do
+                            nb.params[i] = graph.nativeValue(g, g.exactTypes[p])
+                            ids[p] = nb.params[i]
+                        end
+                        for _, p in ipairs(target.params) do
+                            local literal = known(lat[p])
+                            if literal ~= nil and LITERAL_KINDS[g.exactTypes[p]] then
+                                ids[p] = constant(g, nb, literal as integer, g.exactTypes[p])
+                            end
+                        end
+                        for at, op in ipairs(target.op) do
+                            local dst: integer = target.dst[at]
+                            local id: integer = dst ~= 0 and graph.nativeValue(g, g.exactTypes[dst]) or 0
+                            append(nb, op, id, mapped(op, target.args[at], copied))
+                            if dst ~= 0 then
+                                ids[dst] = id
+                            end
+                        end
+                        nb.term = {
+                            kind = "jump",
+                            edges = {{target = to.target, args = mappedList(to.args, copied)}},
+                            pos = 0
+                        }
+                        e.target = #g.blocks
+                        copies = copies + 1
+                        changes = changes + 1
+                    end
                     break
                 end
                 local args: {integer} = {}
@@ -3172,11 +3219,28 @@ local function bits(g: any): integer
     -- A value its operands' bits settle is the operand it equals: a mask
     -- that clears nothing, an `or` that sets nothing, a select whose test
     -- is decided.
-    for _, b in ipairs(g.blocks) do
+    for bi, b in ipairs(g.blocks) do
         local alias: any = {}
         local truth: {[integer]: boolean} = {}
+        -- A parameter every edge brings one literal is read as that
+        -- literal, which the block then passes on as one.
+        local settled: any = {}
+        local literals: {integer} = {}
+        for _, p in ipairs(bi ~= 1 and b.params or {}) do
+            if exactly(p) ~= nil and LITERAL_KINDS[g.exactTypes[p]] then
+                settled[p] = true
+            end
+        end
 
         local function map(v: integer): integer
+            if settled[v] and alias[v] == nil then
+                local id = graph.nativeValue(g, g.exactTypes[v])
+                ones[id], zeros[id] = ones[v] as integer, zeros[v] as integer
+                alias[v] = id
+                literals[#literals + 1] = v
+                changes = changes + 1
+            end
+
             return alias[v] or v
         end
 
@@ -3239,6 +3303,68 @@ local function bits(g: any): integer
         end
         for _, e in ipairs(term.edges or {}) do
             e.args = mappedList(e.args, map)
+        end
+        for _, p in ipairs(literals) do
+            local kind = g.exactTypes[p]
+            local value = ones[p] as integer
+            table.insert(b.op, 1, kind == "boolean" and "NativeBoolean" or "NativeConstant")
+            table.insert(b.dst, 1, alias[p])
+            local literal: any = constantText(value, kind)
+            if kind == "boolean" then
+                literal = value ~= 0
+            end
+            table.insert(b.args, 1, {literal})
+            table.insert(b.pos, 1, 0)
+            table.insert(b.cert, 1, 0)
+        end
+    end
+    -- A choice between two literals one bit apart, on whether a value
+    -- that is one of two words that bit apart equals one of them, flips
+    -- that bit of the value: `not` of a boolean, with no test.
+    for _, b in ipairs(g.blocks) do
+        local at: integer = 1
+        while at <= #b.op do
+            local args = b.args[at]
+            local test = b.op[at] == "NativeSelect" and makes(b, args[1], "NativeICmp", at) or 0
+            local relation = test ~= 0 and b.args[test][3] or ""
+            if relation == "==" or relation == "~=" then
+                local x: integer = b.args[test][1]
+                local k = exactly(b.args[test][2])
+                local yes, no = exactly(args[2]), exactly(args[3])
+                if relation == "~=" then
+                    yes, no = no, yes
+                end
+                local xo, xz = ones[x], zeros[x]
+                local kind = g.exactTypes[b.dst[at]]
+                if k ~= nil
+                    and yes ~= nil
+                    and no ~= nil
+                    and xo ~= nil
+                    and xz ~= nil
+                    and kind ~= nil
+                    and kind ~= "boolean"
+                    and g.exactTypes[x] == kind
+                then
+                    local open: integer = ~((xo as integer) | (xz as integer))
+                    local literal: integer = k as integer
+                    local single = open ~= 0 and open & (open - 1) == 0
+                    -- The literal is a word the value can be, so the value
+                    -- is it or it with the open bit flipped.
+                    local possible = literal & (xz as integer) == 0 and ~literal & (xo as integer) == 0
+                    if single and possible and (yes as integer) ~ (no as integer) == open then
+                        local flip = graph.nativeValue(g, kind as string)
+                        table.insert(b.op, at, "NativeConstant")
+                        table.insert(b.dst, at, flip)
+                        table.insert(b.args, at, {constantText((yes as integer) ~ literal, kind as string)})
+                        table.insert(b.pos, at, 0)
+                        table.insert(b.cert, at, 0)
+                        at = at + 1
+                        b.op[at], b.args[at] = "IXor", {x, flip}
+                        changes = changes + 1
+                    end
+                end
+            end
+            at = at + 1
         end
     end
     -- A choice on the truth its block branches on is, along each edge,
@@ -3348,6 +3474,43 @@ local function decide(g: any, analyses: any): integer
     return changes
 end
 
+-- A branch on a value not being all ones goes first, and so falls
+-- through, where it is not: a count that is not the mark for no count,
+-- which is the way a loop that counts takes.
+local function orient(g: any): integer
+    local changes: integer = 0
+    for _, b in ipairs(g.blocks) do
+        local term = b.term
+        local last = #b.op
+        if term.kind == "branch"
+            and last > 0
+            and b.dst[last] == term.value
+            and b.op[last] == "NativeICmp"
+            and b.args[last][3] == "~="
+        then
+            local args = b.args[last]
+            local mark = false
+            for at, dst in ipairs(b.dst) do
+                if dst == args[2] and b.op[at] == "NativeConstant" then
+                    mark = math.tointeger(tonumber(b.args[at][1])) == -1
+                end
+            end
+            for _, e in ipairs(term.edges) do
+                for _, v in ipairs(e.args) do
+                    mark = mark and v ~= term.value
+                end
+            end
+            if mark then
+                b.args[last] = {args[1], args[2], "=="}
+                term.edges[1], term.edges[2] = term.edges[2], term.edges[1]
+                changes = changes + 1
+            end
+        end
+    end
+
+    return changes
+end
+
 --- The graph stage's passes by name (nupp.compiler.pe.graphpasses).
 export const PASSES: any = {
     promote = {
@@ -3371,6 +3534,7 @@ export const PASSES: any = {
     hoist = {name = "hoist", run = hoist},
     rotate = {name = "rotate", run = rotate},
     carry = {name = "carry", run = carry},
+    orient = {name = "orient", run = orient},
     split = {name = "split", run = split},
     parameters = {name = "parameters", run = parameters},
     prune = {name = "prune", run = prune}
@@ -3420,8 +3584,10 @@ export const PIPELINES: any = {
         SIMPLIFY,
         {name = "shape", passes = {"disjoin", "sink", "literals"}, rounds = 12},
         -- What the reshaped graph settles: a test of a value that is now
-        -- one of two literals on every way into its block.
-        {name = "settle", passes = {"bits", "number", "prune"}, rounds = 4},
+        -- one of two literals on every way into its block, and a test an
+        -- edge decides by the literals it brings.
+        {name = "settle", passes = {"bits", "thread", "merge", "number", "prune"}, rounds = 6},
+        {name = "orient", passes = {"orient"}},
         TIDY
     }
 }
