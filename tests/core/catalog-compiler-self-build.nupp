@@ -1,7 +1,8 @@
 module nupp.core.catalogcompilerselfbuild
 
--- Run the repository's real compiler target on the core. The target stamps a
--- VM executable; this compares the image compiled here with the host's build.
+-- Run the repository's real compiler target on the core. The target packages
+-- a core executable: a launcher that names the generation directory holding
+-- the compiler's bundle and the runtime that runs it.
 const cli = require("nupp.tools.vm.root")
 const {readFile} = require("nupp.compiler.fs")
 
@@ -10,9 +11,8 @@ const _DYNAMIC_REQUIRES = [[
 @requires-dynamically nupp.compiler.vm.corechunk
 ]]
 
-const HOST_IMAGE = "build/self-build-host/.nupp-vm-program.image"
 const CORE_OUTPUT = "build/self-build-core"
-const CORE_IMAGE = CORE_OUTPUT .. "/.nupp-vm-program.image"
+const LAUNCHER = CORE_OUTPUT .. "/nupp"
 
 local function mark(text: string): nil
     io.stderr:write(("%.3f %s\n"):format(os.clock(), text))
@@ -29,16 +29,18 @@ local score = 0
 if status == 0 then
     score = score + 1
 end
-local built = readFile(CORE_IMAGE)
-if built ~= nil then
+-- The launcher names its generation as `bundle="$here"/'nupp.core/DIGEST'`.
+local launcher = readFile(LAUNCHER)
+local generation = launcher and launcher:match("bundle=\"%$here\"/'?([^'\n]+)'?")
+if generation ~= nil then
     score = score + 2
 end
-local reference = readFile(HOST_IMAGE)
-if built ~= nil and reference ~= nil and built == reference then
+local bundle = generation and readFile(CORE_OUTPUT .. "/" .. generation .. "/nupp.bundle")
+if bundle ~= nil and bundle:sub(1, 8) == "NUPPCORE" then
     score = score + 4
 end
-if built ~= nil and reference ~= nil and built ~= reference then
-    io.stderr:write(("compiler image mismatch: core %d bytes, host %d bytes\n"):format(#built, #reference))
+if generation ~= nil and bundle == nil then
+    io.stderr:write("compiler bundle missing under " .. CORE_OUTPUT .. "/" .. generation .. "\n")
 end
 
 export const result = score

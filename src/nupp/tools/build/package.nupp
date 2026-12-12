@@ -1,9 +1,9 @@
 --[[
 One file that is the whole program.
 
-A binary is a VM program: its entry's image, with the resources it carries,
-appended to the VM runtime as a payload the runtime finds at start by a magic
-trailer rather than by anything the filesystem has to be asked.
+A binary is a core program: a launcher beside the bundle its entry and the
+resources it carries compile to, the core runtime that runs the bundle, and
+the libraries the program binds (`coreBinary`).
 ]]
 module nupp.tools.build.package
 
@@ -13,7 +13,6 @@ const {type Resource} = require("nupp.tools.build.manifest")
 local hash = require("nupp.compiler.hash")
 local process = require("nupp.compiler.process")
 local fs = require("nupp.compiler.fs")
-local stable = require("nupp.compiler.stable")
 local deps = require("nupp.tools.build.deps")
 local modulesMod = require("nupp.tools.build.modules")
 local coreSchema = require("nupp.compiler.vm.coregraphschema")
@@ -21,7 +20,7 @@ local coverage = require("nupp.compiler.coverage")
 
 local normalize, join = fs.normalize, fs.join
 local dirname, basename = fs.dirname, fs.basename
-local readFile, writeFile = fs.readFile, fs.writeFile
+local readFile = fs.readFile
 local expandGlob = deps.expandGlob
 local resourceOutput = modulesMod.resourceOutput
 
@@ -128,245 +127,6 @@ local function carriedResources(
     return resources, unreachable
 end
 
---- The payload a VM program binary carries: the entry module's name on the
---- first line, then the image of everything it reaches, its resources among
---- them as the `nupp.embedded` table a bundle preloads.
----
---- The image is lowered from source by the VM's own lowering, not assembled
---- from the generated Lua the modules build wrote, which the VM never runs.
----
---- @return the payload, or nil when the program did not compile
---- @return why not
---- @return the resources that had no key a running program could ask for
---- @return the runtime facilities the program reaches
---- What a VM program image is reused under: everything its emission reads that
---- can differ between two builds of the same target. The modules' sources, the
---- VM's own library and declarations that replace some of them, the resources
---- carried as `nupp.embedded`, and the compiler doing the lowering, since a new
---- compiler may lower the same source differently. Nil when any of those cannot
---- be named, which is a build that emits afresh.
----
---- The compiler is named the way every store names it, by
---- `fingerprint.graphFingerprint`: on the VM the digest of the image the running
---- compiler started from, which the runtime answers without reading the image
---- file again, and which is the compiler that actually lowers here even when
---- `NUPP_VM_CLI_IMAGE` names another or nothing. Beside it is the interpreter
---- running that image (`fingerprint.runtimeidentity`), which the image's digest
---- does not cover.
-local function programKey(
-    mainName: string,
-    embedded: string?,
-    modules: {[string]: any}?,
-    coverage: boolean,
-    config: Config
-): string?
-    local compilerRoot = require("nupp.compiler.project.env").compilerRoot()
-    if modules == nil or compilerRoot == nil then
-        return nil
-    end
-    local fingerprint = require("nupp.compiler.project.fingerprint")
-    local digest = fingerprint.contentDigest(true)
-    local parts: {
-        string
-    } = {
-        "vm-program/5",
-        mainName,
-        digest(embedded or ""),
-        fingerprint.graphFingerprint(digest),
-        fingerprint.runtimeidentity(),
-        stable(config._nativeLibraryBindings or {}),
-    }
-    -- An instrumented image is a different program; an ordinary key is unchanged.
-    if coverage then
-        parts[#parts + 1] = "coverage"
-    end
-    local names: {string} = {}
-    for name in pairs(modules) do
-        names[#names + 1] = name
-    end
-    table.sort(names)
-    for _, name in ipairs(names) do
-        parts[#parts + 1] = name .. "=" .. tostring((modules[name] as any).sourceHash)
-    end
-    for _, directory in ipairs({"lib", "decls"}) do
-        local files = fs.listFiles(compilerRoot .. "/vm/" .. directory)
-        table.sort(files)
-        for _, path in ipairs(files) do
-            parts[#parts + 1] = path .. "=" .. digest(fs.readFile(path) or "")
-        end
-    end
-
-    return digest(table.concat(parts, "\n"))
-end
-
-local function programPayload(
-    root: string,
-    config: Config,
-    target: Target,
-    builtOutDir: string?,
-    modules: {[string]: any}?
-): string?, string?, {string}?, {string}?, {string}?
-    local outDir = builtOutDir or target.outDir or "build"
-    local mainName, mainPath = entryModule(root, outDir, target)
-    local resources, unreachable, resourceErr = carriedResources(root, config, target, mainName, mainPath, outDir)
-    if not resources then
-        return nil, resourceErr
-    end
-    -- The rock modules the target names ride along as a bundle's do, so the
-    -- same `require` resolves in a stamped binary. A project module of one
-    -- name stays the one the program runs.
-    local rocks = deps.rockModules(root, config, target)
-    if #rocks > 0 then
-        local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)
-        local carried: {[string]: any} = {}
-        for name, record in pairs(modules or {}) do
-            carried[name] = record
-        end
-        for _, rock in ipairs(rocks) do
-            if carried[rock.name] == nil then
-                local text, readErr = fs.readFile(rock.path)
-                if text == nil then
-                    return nil, readErr
-                end
-                carried[rock.name] = {sourcePath = rock.path, sourceHash = digest(text as string), rock = true}
-            end
-        end
-        modules = carried
-    end
-    local embedded: string? = nil
-    if #resources > 0 then
-        local fields = {"return {\n"}
-        for _, resource in ipairs(resources) do
-            fields[#fields + 1] = interpolate("[%q] = %q,\n", resource.name, resource.text)
-        end
-        fields[#fields + 1] = "}\n"
-        embedded = table.concat(fields)
-    end
-    -- A coverage build instruments each module whose sites the build recorded,
-    -- where the image lowers it from the same file, and then records the sites the
-    -- lowering numbered: those are what the image's counters are filed against.
-    local coverage: any = nil
-    const recorded: {[string]: any} = modules or {}
-    if (config as any)._coverage == true and modules ~= nil then
-        local function absolute(path: string): string
-            return fs.canonical(join(root, path))
-        end
-
-        coverage = {
-            path = function(name: string, source: string): string?
-                local record = recorded[name]
-                local manifest = record and record.coverage
-                if manifest
-                and manifest.path
-                and record.sourcePath
-                and absolute(source) == absolute(record.sourcePath)
-                then
-                    return manifest.path
-                end
-
-                return nil
-            end,
-            manifests = {},
-        }
-    end
-    -- Lowering a program is the expensive half of a VM binary build -- minutes for
-    -- one that carries the compiler -- and an unchanged target lowers to the same
-    -- image, so the last one is kept beside the output under the key it was
-    -- emitted for.
-    local key = programKey(mainName, embedded, modules, coverage ~= nil, config)
-    local cached = join(root, join(outDir, ".nupp-vm-program"))
-    if key ~= nil and fs.readFile(cached .. ".key") == key then
-        local kept = fs.readFile(cached .. ".image")
-        local keptFacilities = fs.readFile(cached .. ".facilities")
-        local keptLibraries = fs.readFile(cached .. ".libraries")
-        if kept ~= nil and keptFacilities ~= nil and keptLibraries ~= nil then
-            local facilities: {string} = {}
-            for facility in keptFacilities:gmatch("[^\n]+") do
-                facilities[#facilities + 1] = facility
-            end
-
-            local libraries: {string} = {}
-            for library in keptLibraries:gmatch("[^\n]+") do
-                libraries[#libraries + 1] = library
-            end
-
-            return kept, nil, unreachable, facilities, libraries
-        end
-    end
-    -- A changed target still lowers only what changed: each module's lowering
-    -- is kept and replayed when nothing it read has changed
-    -- (`nupp.tools.vm.emitcache`). A replayed module is not lowered, so the
-    -- facilities and native libraries it needs come from the record the last
-    -- complete emit wrote. The record is removed before an emit and written after
-    -- one, so an emit that did not finish leaves none.
-    --
-    -- Without a record the kept lowering is emptied rather than left unused:
-    -- nothing in an empty cache can be replayed, so nothing is missing from what
-    -- this emit sees, and it fills the cache for the next one. Passing no cache
-    -- here, as this once did, meant a checkout's first build kept nothing, and
-    -- its second lowered everything again to keep what the first had not.
-    local emitDir = cached .. "-emit"
-    -- shortcut: version the facility catalog here; bump it when a facility retires.
-    local record = cached .. ".emit-facilities-v3"
-    local libraryRecord = cached .. ".emit-libraries"
-    local seeded: {string}? = nil
-    local seededLibraries: {string}? = nil
-    if coverage == nil then
-        local kept = fs.readFile(record)
-        local keptLibraries = fs.readFile(libraryRecord)
-        if kept ~= nil and keptLibraries ~= nil then
-            seeded, seededLibraries = {}, {}
-            for facility in kept:gmatch("[^\n]+") do
-                seeded[#seeded + 1] = facility
-            end
-            for library in keptLibraries:gmatch("[^\n]+") do
-                seededLibraries[#seededLibraries + 1] = library
-            end
-        else
-            for _, path in ipairs(fs.listFiles(emitDir)) do
-                os.remove(path)
-            end
-        end
-        os.remove(record)
-        os.remove(libraryRecord)
-    end
-    local ok: boolean, image: any, facilities: any, libraries: any = pcall(
-        require("nupp.tools.vm.project").program,
-        root,
-        config as table,
-        mainName,
-        embedded,
-        coverage,
-        modules,
-        coverage == nil and emitDir or nil,
-        seeded,
-        seededLibraries
-    )
-    if not ok then
-        return nil, tostring(image)
-    end
-    if coverage == nil then
-        fs.writeFile(libraryRecord, table.concat(libraries as {string}, "\n") .. "\n")
-        fs.writeFile(record, table.concat(facilities as {string}, "\n") .. "\n")
-    end
-    if coverage ~= nil then
-        for name, manifest in pairs(coverage.manifests as {[string]: any}) do
-            recorded[name].coverage = {path = manifest.path, sites = manifest.sites}
-        end
-    end
-    local payload = mainName .. "\n" .. (image as string)
-    if key ~= nil then
-        -- The key goes last, so an interrupted write is a miss rather than a
-        -- stale image served under a current key.
-        fs.writeFile(cached .. ".image", payload)
-        fs.writeFile(cached .. ".facilities", table.concat(facilities as {string}, "\n") .. "\n")
-        fs.writeFile(cached .. ".libraries", table.concat(libraries as {string}, "\n") .. "\n")
-        fs.writeFile(cached .. ".key", key as string)
-    end
-
-    return payload, nil, unreachable, facilities as {string}, libraries as {string}
-end
-
 --- Where a
 local function binaryOutput(
     root: string,
@@ -421,10 +181,6 @@ end
 local PAYLOAD_MAGIC = "NUPPLOAD"
 local PAYLOAD_VERSION = 1
 local TRAILER_LENGTH = 48
-
--- The payload is a VM program: an entry module's name and an image, which the
--- VM runtime it is appended to loads in place of a LuaJIT chunk.
-local PAYLOAD_FLAG_VM_PROGRAM: integer = 2
 
 --- `value` as `width` little-endian bytes.
 local function littleEndian(value, width)
@@ -576,48 +332,6 @@ local function stampBinary(stubText: string, payload: string, flags: integer?, m
     end
 
     return stamped
-end
-
---- Writes `payload` into a copy of the stub at `output`, executable and, on a
---- Mac, ad-hoc signed so it runs where it was built. Release automation signs
---- with a Developer ID and notarizes the archive. See
---- [distribution.md](docs/reference/distribution.md).
-local function stampFile(output: string, stubText: string, payload: string, flags: integer?): boolean?, string?
-    local macTarget = require("nupp.tools.build.platform").hostSystem() == "darwin"
-        and stubText:sub(1, 4) == "\207\250\237\254"
-    local stampedText, stampErr = stampBinary(stubText, payload, flags, macTarget)
-    if not stampedText then
-        return nil, stampErr
-    end
-    local written, writeErr = writeFile(output, stampedText)
-    if not written then
-        return nil, tostring(writeErr)
-    end
-    if require("nupp.tools.build.platform").hostSystem() ~= "windows" then
-        local code, chmodErr = process.capture({"chmod", "+x", output})
-        if code ~= 0 then
-            return nil, "cannot make " .. output .. " executable: " .. tostring(chmodErr)
-        end
-    end
-
-    -- A build must be immediately runnable. Ad-hoc signing has no timestamp and
-    -- a fixed identifier, so it preserves the packaging fixpoint.
-    if require("nupp.tools.build.platform").hostSystem() == "darwin" and stubText:sub(1, 4) == "\207\250\237\254" then
-        local code, signErr = process.capture({
-            "codesign",
-            "--force",
-            "--sign",
-            "-",
-            "--identifier",
-            "org.nupp.binary",
-            output
-        })
-        if code ~= 0 then
-            return nil, "cannot ad-hoc sign " .. output .. ": " .. tostring(signErr)
-        end
-    end
-
-    return true
 end
 
 local function publishExecutable(path: string, bytes: string): nil
@@ -977,9 +691,6 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
 end
 
 package_.binaryOutput = binaryOutput
-package_.stampFile = stampFile
 package_.stampBinary = stampBinary
-package_.payloadFlagVmProgram = PAYLOAD_FLAG_VM_PROGRAM
-package_.programPayload = programPayload
 
 export = package_
