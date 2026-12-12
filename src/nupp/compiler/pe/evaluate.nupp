@@ -1502,6 +1502,16 @@ local function guestStorage(ev: any, key: any): integer
     return value
 end
 
+-- Sets each cleanup function statement `s` names in the core's registry,
+-- under its checked key, where the statement binds the function `value`: an
+-- owner whose type names the function is released by that key.
+local function registerCleanups(ev: any, s: any, value: any): nil
+    local chosen = ev.profile or guest.profile(ev.options.keepRecords)
+    if chosen.cleanupRegistrations ~= nil and builder.reachable(ev.b) then
+        guest.lower(ev, "cleanupRegistrations", s.node, nil, value)
+    end
+end
+
 -- `local function f`, nested: a closure in `f`'s variable, made after the
 -- cell it captures itself through when it is recursive, as `functiongraph`
 -- makes it.
@@ -1514,6 +1524,7 @@ local function guestFunction(ev: any, s: any): nil
         else
             write(ev, s, varSlot(ev, s.var), value)
         end
+        registerCleanups(ev, s, value)
         return
     end
     local slot = varSlot(ev, s.var)
@@ -1522,6 +1533,7 @@ local function guestFunction(ev: any, s: any): nil
         -- A hoisted export's cell, made as the module started.
         local value = guest.lower(ev, "closure", s.node, nil, nil)
         guest.lower(ev, "writeBinding", s.node, nil, key, builder.read(ev.b, slot.value), value)
+        registerCleanups(ev, s, value)
         return
     end
     local initial = guest.lower(ev, "recursiveBinding", s.node, nil, key)
@@ -1532,6 +1544,7 @@ local function guestFunction(ev: any, s: any): nil
         if ev.cleanups ~= nil then
             cleanups.owns(ev, s.node, value)
         end
+        registerCleanups(ev, s, value)
         return
     end
     local value = guest.lower(ev, "closure", s.node, nil, nil)
@@ -1539,6 +1552,7 @@ local function guestFunction(ev: any, s: any): nil
     if ev.cleanups ~= nil then
         cleanups.owns(ev, s.node, value)
     end
+    registerCleanups(ev, s, value)
 end
 
 -- A module initializer's declaration of `s.var`: a record's table, or a

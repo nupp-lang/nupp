@@ -911,6 +911,78 @@ block0(v0: i64, v1: i64):
             check = function(codes)
                 assert(inspect.count(codes, "dispatch", inspect.isMoveToScratch) == 0, "moves the target into x16")
             end
+        },
+        {
+            -- The registers a function preserves are kept past its stack
+            -- slots: in a frame too large for a store's offset to reach them,
+            -- their address is made first (one store once had no encoding).
+            name = "deepframe",
+            text = identity
+            .. [[
+function %deep(i64, i64) -> i64 tail {
+    ss0 = explicit_slot 40000, align = 16
+    sig0 = (i64) -> i64 tail
+    fn0 = %identity sig0
+block0(v0: i64, v1: i64):
+    v2 = iconst.i64 0
+    jump block1(v2, v2)
+block1(v3: i64, v4: i64):
+    v5 = icmp ult v3, v1
+    brif v5, block2(), block3()
+block2():
+    v6 = call fn0(v0)
+    v7 = iadd v4, v6
+    v8 = iconst.i64 1
+    v9 = iadd v3, v8
+    jump block1(v9, v7)
+block3():
+    return v4
+}
+]],
+            runs = {{args = {7, 3}, result = 21}, {args = {5, 0}, result = 0}},
+            check = function(codes)
+                assert(codes.deep.frameBytes > 32768, "the frame is in a store's reach")
+
+                -- The preserved words follow the stack slot, eight scratch
+                -- words and seventeen staging words: x24's first.
+                local words = codes.deep.words
+                local base = (codes.deep.stackOffsets[1] + 40000 + 7) // 8 * 8 + 64 + 17 * 8
+                assert(base > 32760 and base + 5 * 8 <= codes.deep.frameBytes, "the preserved words' place")
+
+                -- How many times `reg` is stored to (or loaded from) its
+                -- word by exactly: keep x16, make the word's page address
+                -- in it, reach the word from there, reload x16. Any other
+                -- access to `reg` through x16 fails.
+                local function accesses(reg, load)
+                    local offset = base + (reg - 24) * 8
+                    local form = load and arm.ldr or arm.str
+                    local n = 0
+                    for at, word in ipairs(words) do
+                        if word & ~(0xfff << 10) == form(8, reg, 16, 0) then
+                            assert(word == form(8, reg, 16, offset & 4095), "x" .. reg .. " is kept at another word")
+                            assert(words[at - 2] == arm.str(8, 16, 23, 8), "x16 is not kept first")
+                            assert(
+                                words[at - 1] == arm.add_imm(64, 16, 23, offset >> 12, 1),
+                                "x16 is not the page of x" .. reg .. "'s word"
+                            )
+                            assert(words[at + 1] == arm.ldr(8, 16, 23, 8), "x16 is not reloaded")
+                            n = n + 1
+                        end
+                    end
+
+                    return n
+                end
+
+                local stores = 0
+                for reg = 24, 28 do
+                    local stored = accesses(reg, false)
+                    assert(stored <= 1, "x" .. reg .. " is stored twice")
+                    -- The function returns at one place.
+                    assert(accesses(reg, true) == stored, "x" .. reg .. " is not loaded as it was stored")
+                    stores = stores + stored
+                end
+                assert(stores > 0, "no preserved register is stored through a made address")
+            end
         }
     }
 end

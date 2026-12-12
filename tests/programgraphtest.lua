@@ -1039,6 +1039,21 @@ function M.namedArgumentsDescribeTwice()
     end
 end
 
+-- A constructor is named once for its checked declaration: describing the
+-- tree again (the guest build's inventory of a case whose program is already
+-- built) leaves the first program's construction callsites naming it.
+function M.constructionCallsitesKeepTheirConstructorAcrossDescriptions()
+    local input = checked(
+        "local record Box\n    value: integer\n"
+        .. "    constructor(self, value: integer)\n        self.value = value\n    end\nend\n"
+        .. "return Box(4).value"
+    )
+    local first = recordfactory.describe({input}, input.name)
+    local second = recordfactory.describe({input}, input.name)
+    test.eq(program.verify(first), true)
+    test.eq(program.verify(second), true)
+end
+
 -- A project checks a tree it shares across programs again, which declares a
 -- function statement's name anew: the next program still has the statement
 -- assign the local it names.

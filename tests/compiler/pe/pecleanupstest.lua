@@ -865,6 +865,140 @@ function M.callsThatMakeOwnersAreMade()
     assert(invokes(byName(routed).known) >= 1, "open(3) runs when the program does")
 end
 
+-- The operation of graph `g` that makes `value`, and its arguments.
+local function made(g, value)
+    for _, block in ipairs(g.blocks) do
+        for at, dst in ipairs(block.dst) do
+            if dst == value and dst ~= 0 then
+                return block.op[at], block.args[at]
+            end
+        end
+    end
+end
+
+-- The string a core library call `id` is given as its key in graph `g`,
+-- for each such call, and the operation and arguments that make the value
+-- it is given after the key.
+local function keyed(g, id)
+    local out = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "LibCall" and block.args[at][1] == id then
+                local key, pooled = made(g, block.args[at][2])
+                test.eq(key, "K")
+                local constant = g.constants[pooled[1] + 1]
+                test.eq(constant.kind, "str")
+                local value, args = made(g, block.args[at][3])
+                out[#out + 1] = {key = constant.value, op = value, args = args}
+            end
+        end
+    end
+
+    return out
+end
+
+-- The graphs of `complete`'s program: its module initializer's, and its
+-- functions' by name with the owner each is.
+local function owned(complete)
+    local initializer, functions, ids = nil, {}, {}
+    for index, owner in ipairs(complete.catalog.owners) do
+        local g = complete.graphs[index]
+        if owner.kind == "module" and owner.scope.name == NAME then
+            initializer = g
+        elseif owner.kind == "function" and g.module == NAME then
+            functions[owner.name], ids[owner.name] = g, owner.id
+        end
+    end
+
+    return initializer, functions, ids
+end
+
+-- A function a type names as its cleanup (`affine(Token, spend)`) is found
+-- by its key where an owner of that type is released: an initializer the
+-- evaluator builds sets it there as it binds the function, as
+-- functiongraph's does: under the key `release` looks it up by, and the
+-- closure of `spend` itself. The initializer here holds no owner, so it is
+-- the evaluator's; case peCleanups runs `bundling` to that release.
+function M.theInitializerRegistersTheCleanupFunctionsTypesName()
+    local source = [[
+module pecleanups
+
+local record Token
+    n: integer
+end
+
+local spent: integer = 0
+
+local function spend(takes token: Token): nil
+    spent = spent * 10 + token.n
+end
+
+local type Held = affine(Token, spend)
+
+local function hold(n: integer): Held
+    return @unsafe own.adopt<Held>(Token(n = n))
+end
+
+local function release(n: integer): nil
+    local held = hold(n)
+end
+
+-- One that names itself, so is read through its own cell.
+local function drain(takes token: Token): nil
+    local again = drain
+    spent = spent * 10 + token.n
+end
+
+local type Drained = affine(Token, drain)
+
+-- One exported.
+export function settle(takes token: Token): nil
+    spent = spent * 10 + token.n
+end
+
+local type Settled = affine(Token, settle)
+
+export const result = spent
+]]
+    local built
+    for _, made in ipairs(
+        corepiece.compile(recordfactory.describe({checked(source)}, NAME), tagged.forVersion(corepiece.VERSION))
+    ) do
+        if made.module.name == NAME then
+            built = made
+        end
+    end
+    -- The piece's first owner is its module initializer.
+    test.eq(built.routes[1], true)
+    local evaluated = program.compile(
+        recordfactory.describe({checked(source)}, NAME),
+        route.profile(tagged.forVersion(8))
+    )
+    local graphed = program.compile(recordfactory.describe({checked(source)}, NAME), tagged.forVersion(8))
+    local library = require("nupp.compiler.vm.corelibrary")
+    for _, complete in ipairs({graphed, evaluated}) do
+        local initializer, functions, ids = owned(complete)
+        local sets = keyed(initializer, library.id("CLEANUP_SET"))
+        test.eq(#sets, 3)
+        -- Each value set is the closure of the function its key names: a
+        -- closure's first argument is the owner it runs.
+        local keys = {}
+        for _, set in ipairs(sets) do
+            local name = set.key:match("(%a+)$")
+            test.eq(set.op .. " of " .. name, "Closure of " .. name)
+            test.eq(set.args[1], ids[name])
+            keys[name] = set.key
+        end
+        test(keys.spend and keys.drain and keys.settle, "a cleanup function is not set")
+        -- The owner `release` holds is released by that key.
+        local gets = keyed(functions.release, library.id("CLEANUP_GET"))
+        test(#gets >= 1, "release looks no cleanup function up")
+        for _, get in ipairs(gets) do
+            test.eq(get.key, keys.spend)
+        end
+    end
+end
+
 function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
     for _, g in ipairs(routed.graphs) do
         graph.verify(g)
