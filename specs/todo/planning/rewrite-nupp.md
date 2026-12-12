@@ -20,7 +20,9 @@ The [native runtime plan](../runtime/nupp-native-runtime/nupp-native-runtime.md#
 records the accepted scope and the current architecture.
 [Required CI](https://github.com/nupp-lang/nupp/actions/runs/47197511688)
 passed on core-dev at b0b437c80. At the reviewed revision, Nupp main still
-contains the Rust workspace. Run the repaired hosted macOS catalog while
+contains the Rust workspace. Main's changes since its merge base with
+core-dev reach core-dev first, one reviewable area per phase, so the
+candidate merge resolves each conflict to the core-dev side. Run the repaired hosted macOS catalog while
 preparing the promotion candidate. Both results inform the owner's
 promotion decision. SIMD operations stay explicit in the source.
 
@@ -189,9 +191,26 @@ graph TD
 <!-- task-graph -->
 ```mermaid
 graph TD
+  subgraph phase_core_main_port_native_libraries["core-main-port-native-libraries Port main's logical native library changes to core-dev"]
+    core_main_port_native_libraries["core-main-port-native-libraries Port main's logical native library changes to core-dev"]
+  end
+  subgraph phase_core_main_port_project["core-main-port-project Port main's other compiler project changes to core-dev"]
+    core_main_port_project["core-main-port-project Port main's other compiler project changes to core-dev"]
+  end
+  subgraph phase_core_main_port_check["core-main-port-check Port main's compiler check changes to core-dev"]
+    core_main_port_check["core-main-port-check Port main's compiler check changes to core-dev"]
+  end
+  subgraph phase_core_main_port_compiler["core-main-port-compiler Port main's remaining compiler and library changes to core-dev"]
+    core_main_port_compiler["core-main-port-compiler Port main's remaining compiler and library changes to core-dev"]
+  end
+  subgraph phase_core_main_port_tools["core-main-port-tools Port main's tooling and test runner changes to core-dev"]
+    core_main_port_tools["core-main-port-tools Port main's tooling and test runner changes to core-dev"]
+  end
+  subgraph phase_core_main_port_platform_ci["core-main-port-platform-ci Port main's platform, CI and docs changes to core-dev"]
+    core_main_port_platform_ci["core-main-port-platform-ci Port main's platform, CI and docs changes to core-dev"]
+  end
   subgraph phase_core_main_delivery["core-main-delivery Validate and promote the native core"]
     macos_hosted_catalog_followup["macos-hosted-catalog-followup Complete the repaired hosted macOS catalog"]
-    core_main_port["core-main-port Port main's commits to core-dev"]
     core_main_candidate["core-main-candidate Record the native core promotion candidate"]
     core_main_promotion["core-main-promotion Promote the accepted native core to Nupp main"]
   end
@@ -199,7 +218,13 @@ graph TD
     rewrite_nupp_runtime["rewrite-nupp-runtime Deliver the remaining native runtime work"]
   end
   spec_nupp_native_runtime[["spec nupp-native-runtime"]]
-  core_main_port --> core_main_candidate
+  core_main_port_native_libraries --> core_main_port_project
+  core_main_port_project --> core_main_port_check
+  core_main_port_check --> core_main_port_compiler
+  core_main_port_compiler --> core_main_port_tools
+  core_main_port_tools --> core_main_port_platform_ci
+  core_main_port_platform_ci --> macos_hosted_catalog_followup
+  core_main_port_platform_ci --> core_main_candidate
   macos_hosted_catalog_followup --> core_main_promotion
   core_main_candidate --> core_main_promotion
   core_main_promotion --> rewrite_nupp_runtime
@@ -209,19 +234,33 @@ graph TD
 
 ## Tasks
 
+- [ ] `core-main-port-native-libraries` Port main's logical native library changes to core-dev (**PHASE**)
+  - Each change main made to logical native libraries in `src/nupp/compiler/project/` and `tests/compiler/project/` (resolving them from project manifests, staging them with target artifacts, loading checked libraries through their resolved paths, and keeping their identity through reload and cleanup) since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
+  - Required core-dev CI passes on the phase PR's head.
+- [ ] `core-main-port-project` Port main's other compiler project changes to core-dev (**PHASE**)
+  - Each change main made to `src/nupp/compiler/project/` and `tests/compiler/project/` outside logical native libraries since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
+  - Required core-dev CI passes on the phase PR's head.
+- [ ] `core-main-port-check` Port main's compiler check changes to core-dev (**PHASE**)
+  - Each change main made to `src/nupp/compiler/check/` and `tests/compiler/check/` since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
+  - Required core-dev CI passes on the phase PR's head.
+- [ ] `core-main-port-compiler` Port main's remaining compiler and library changes to core-dev (**PHASE**)
+  - Each change main made to the rest of `src/` and `tests/compiler/` since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
+  - Required core-dev CI passes on the phase PR's head.
+- [ ] `core-main-port-tools` Port main's tooling and test runner changes to core-dev (**PHASE**)
+  - Each change main made to `src/nupp/tools/`, `tests/tools/`, `tests/run.lua`, `tests/cache.lua`, `tests/groups.lua`, `tests/helpers/`, `tests/fixtures/`, `bin/` and `scripts/` since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
+  - Required core-dev CI passes on the phase PR's head.
+- [ ] `core-main-port-platform-ci` Port main's platform, CI and docs changes to core-dev (**PHASE**)
+  - Each change main made to every other path, including `tests/stdlib/`, `tests/integration/`, `native/`, `host/`, `editors/`, `.github/`, `docs/`, `bench/`, `CONTRIBUTING.md` and `.gitattributes` since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
+  - A main change to a file core-dev removed with the Rust VM is checked for a core-dev equivalent, including the Windows hostevents, browser channel and macOS shell-lane fixes.
+  - Required core-dev CI passes on the phase PR's head.
 - [ ] `core-main-delivery` Validate and promote the native core (**PHASE**)
   - [ ] `core-main-readiness` Collect promotion evidence (**PARALLEL**)
     - [ ] `macos-hosted-catalog-followup` Complete the repaired hosted macOS catalog
       - Run every configured catalog and compiler-workload shard on one exact source revision, including normal and spill coverage. Resolve failures and timeouts and retain the expected-case inventory.
       - The [Native core CI follow-up](../../done/testing/ci-reliability-and-speed.md#native-core-ci-follow-up) section records the workflow run, covered revision, shard durations and cache reuse.
-    - [ ] `core-main-reconcile` Reconcile main and core-dev
-      - [ ] `core-main-port` Port main's commits to core-dev
-        - Each commit on main that core-dev lacks since their merge base is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists it as not needed, with the reason and the core-dev equivalent when one exists.
-        - A fix to a file core-dev removed with the Rust VM is checked for a core-dev equivalent, including the Windows hostevents, browser channel and macOS shell-lane fixes.
-        - Required core-dev CI passes on the ported revision.
-      - [ ] `core-main-candidate` Record the native core promotion candidate
-        - Merge current main into core-dev in a candidate revision, resolving each conflict to the ported core-dev side.
-        - `specs/done/runtime/native-core-landing.md` records the candidate SHA, its required CI run and its native bootstrap evidence.
+    - [ ] `core-main-candidate` Record the native core promotion candidate
+      - Merge current main into core-dev in a candidate revision, resolving each conflict to the ported core-dev side. A main commit that the port phases did not cover is ported in this merge or listed in `specs/done/runtime/native-core-landing.md` the same way.
+      - `specs/done/runtime/native-core-landing.md` records the candidate SHA, its required CI run and its native bootstrap evidence.
   - [ ] `core-main-promotion` Promote the accepted native core to Nupp main (**MANUAL**)
     - Door: one-way: advancing main replaces the Rust workspace that main's users build with the native core.
     - Review both results. If the candidate changes inputs covered by the catalog receipt, rerun the affected shards on the candidate before promotion.
