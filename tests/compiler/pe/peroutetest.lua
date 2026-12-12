@@ -141,18 +141,25 @@ local function built()
         end
     end
     local whole = recordfactory.describe({checked()}, NAME)
-    local complete = program.compile(whole, route.profile(tagged.forVersion(corepiece.VERSION)))
+    local profile = route.profile(tagged.forVersion(corepiece.VERSION))
+    local complete = program.compile(whole, profile)
     local graphs = {}
+    -- The path each of the module's owners took in the whole program, its
+    -- initializer first and then its functions as its piece orders them.
+    local taken = {}
     for index, owner in ipairs(complete.catalog.owners) do
         if owner.kind == "function" then
             graphs[owner.name] = complete.graphs[index]
         end
+        if owner.scope.name == NAME and (owner.kind == "function" or owner.kind == "module") then
+            taken[#taken + 1] = route.taken(profile, owner)
+        end
     end
 
-    return assert(own, "the program's own piece"), graphs
+    return assert(own, "the program's own piece"), graphs, taken
 end
 
-local piece, graphs = built()
+local piece, graphs, wholeRoutes = built()
 
 local function routes()
     local out = {}
@@ -204,6 +211,20 @@ function M.theRestFallBackWithTheirReason()
     assert(#reasons >= 2, all)
     assert(all:find("goto other than to the end of its loop", 1, true), all)
     assert(all:find("unsigned numeric for", 1, true), all)
+end
+
+-- The routed profile holds each graph to the build's gates itself, so the
+-- program compiled whole chooses each owner's lowering as its piece does,
+-- for the same reasons.
+function M.theWholeProgramRoutesAsItsPieceDoes()
+    local function shown(taken)
+        return type(taken) == "table" and table.concat(taken, "; ") or tostring(taken)
+    end
+
+    test.eq(#wholeRoutes, #piece.routes)
+    for at, taken in ipairs(piece.routes) do
+        test.eq(shown(wholeRoutes[at]), shown(taken), piece.owners[at].key)
+    end
 end
 
 function M.onlyCallsWithoutEffectsRunAtBuildTime()

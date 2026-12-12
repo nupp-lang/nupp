@@ -12,10 +12,14 @@ of the owner's module, and answers nil where the core form or the evaluator
 refuses, so `programgraph.ownerGraph` lowers that owner through
 `functiongraph` as before. A function that acquires cleanups is built by
 the evaluator with the tagged profile's cleanup variant, and one it refuses
-is an error. Module initializers are routed the same way, from the core
-form's initializer, except one that acquires cleanups. The profile
-remembers the path each owner took, which the build reads back per owner
-(`taken`) and summarizes per program (`summary`).
+is an error, except in a chunk the running program loads, where
+`functiongraph` builds it. Module initializers are routed the same way, from the core
+form's initializer, except one that acquires cleanups. A graph the
+evaluator built meets the gates every owner's graph passes (`refusal`)
+before the profile answers it, so a program compiled whole and one compiled
+a module piece at a time choose the same lowering for the same reason. The
+profile remembers the path each owner took, which the build reads back per
+owner (`taken`) and summarizes per program (`summary`).
 ]]
 module nupp.compiler.pe.route
 
@@ -23,6 +27,8 @@ local coreform = require("nupp.compiler.pe.coreform")
 local cst = require("nupp.compiler.syntax.cst")
 local evaluate = require("nupp.compiler.pe.evaluate")
 local coregraphschema = require("nupp.compiler.vm.coregraphschema")
+local contracts = require("nupp.compiler.vm.coregraphcontracts")
+local guest = require("nupp.compiler.pe.guest")
 local programgraph = require("nupp.compiler.vm.programgraph")
 
 --- The path an owner the evaluator built took.
@@ -56,6 +62,99 @@ local function crashed(problem: any): string
     return text .. " [" .. table.concat(frames, " < ") .. "]"
 end
 
+-- Why module initializer graph `g` does not load each of its checked require
+-- `sites` where the site stands, or nil. An initializer also loads what the
+-- profile loads as a module starts or declares, which no checked site
+-- names, such as the libraries its functions reach, the module its
+-- forwarders come from and a record's providers; and it loads the libraries
+-- its functions reach as it starts, before the requires above them. So each
+-- site needs a load of its module at its place, in any order.
+local function initializerRequires(g: any, sites: {any}): string?
+    local loads: {[string]: integer} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "Require" then
+                local constant: any = g.constants[block.args[at][1] + 1]
+                local position: any = g.positions[block.pos[at]]
+                if constant ~= nil and position ~= nil then
+                    local key = tostring(
+                        constant.value
+                    ) .. "@" .. tostring(position.line) .. ":" .. tostring(position.column)
+                    loads[key] = (loads[key] or 0) + 1
+                end
+            end
+        end
+    end
+    local missing: integer = 0
+    for _, site in ipairs(sites) do
+        local token: any = cst.firstToken(site.node)
+        local key = token ~= nil and tostring(site.module) .. "@" .. tostring(token.line) .. ":" .. tostring(token.col)
+            or ""
+        local held = loads[key] or 0
+        if held > 0 then
+            loads[key] = held - 1
+        else
+            missing += 1
+        end
+    end
+    if missing > 0 then
+        return "evaluate: graph refused: " .. tostring(missing) .. " checked require sites have no Require"
+    end
+
+    return nil
+end
+
+--- Why the evaluator's graph `g` of `owner` fails the gates every owner's
+--- graph passes before its piece is contracted: the owner's own checks, and
+--- a Require for each of its checked require `sites`, in order, at each
+--- site's place, where the catalog's admission gave `sites`. Nil when it
+--- passes; the routed profile then lowers the owner through `functiongraph`
+--- instead and records why.
+export function refusal(p: any, owner: any, g: any, sites: {any}?): string?
+    local ok, problem = pcall(programgraph.verifyOwner, p, owner, g)
+    if not ok then
+        return "evaluate: graph refused: " .. tostring(problem)
+    end
+    -- An owner's graph holds at most the blocks a core graph may carry;
+    -- `functiongraph` builds the owner when the evaluator's has more.
+    local blocks = coregraphschema.limits().blocks
+    if #g.blocks > blocks then
+        return "evaluate: graph refused: " .. tostring(#g.blocks) .. " blocks (at most " .. tostring(blocks) .. ")"
+    end
+    if sites == nil then
+        return nil
+    elseif owner.kind == "module" then
+        return initializerRequires(g, sites)
+    end
+    local found: integer = 0
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "Require" then
+                found += 1
+                local site = sites[found]
+                local constant = g.constants[block.args[at][1] + 1]
+                local position = g.positions[block.pos[at]]
+                local token = site and cst.firstToken(site.node)
+                if site == nil
+                    or constant == nil
+                    or constant.value ~= site.module
+                    or position == nil
+                    or token == nil
+                    or position.line ~= token.line
+                    or position.column ~= token.col
+                then
+                    return "evaluate: graph refused: a require differs from its checked site"
+                end
+            end
+        end
+    end
+    if found ~= #sites then
+        return "evaluate: graph refused: " .. tostring(#sites - found) .. " checked require sites have no Require"
+    end
+
+    return nil
+end
+
 --- `base`, the tagged profile of the evaluator's graph version (`guest.VERSION`),
 --- with each function owner built by the evaluator where it can be. A profile
 --- already routed is its own.
@@ -68,7 +167,24 @@ export function profile(base: any): any
     local routes: {[any]: any} = setmetatable({}, {__mode = "k"})
     -- The core form of the module last asked about, for one catalog.
     local held: any = {}
-    local out: any = setmetatable({routes = routes, unrouted = base}, {__index = base})
+    -- Each owner's checked require sites in the catalog last asked about
+    -- (`coregraphcontracts.admit`), or none where the catalog is refused
+    -- admission: compiling it raises that refusal itself.
+    local admitted: any = {}
+    local out: any = setmetatable({routes = routes}, {__index = base})
+
+    local function sitesOf(p: any, owner: any): {any}?
+        if admitted.catalog ~= p then
+            local ok, admission = pcall(contracts.admit, p, guest.VERSION, #p.modules)
+            admitted.catalog, admitted.sites = p, ok and admission.sitesByOwner or nil
+        end
+        local sites = admitted.sites
+        if sites == nil then
+            return nil
+        end
+
+        return sites[owner.id] or {}
+    end
 
     -- Module `name` of catalog `p` as the core form, every refusal of each
     -- function it refused by checked body, or why it refused the module.
@@ -101,14 +217,15 @@ export function profile(base: any): any
 
     -- Where the evaluator does not build function owner `owner`,
     -- `functiongraph` does, with `base` itself (nil). A function that
-    -- acquires cleanups is the evaluator's alone: one it refuses is an
-    -- error that says why.
+    -- acquires cleanups is the evaluator's alone in a built program: one it
+    -- refuses is an error that says why. In a chunk the running program
+    -- loads, a module instance's included, `functiongraph` builds it with
+    -- the profile's cleanup variant, as it did before chunks were routed.
     local function fallback(p: any, owner: any, why: {string}): any
-        if owner.kind == "function"
-            and p.cleanupOwners ~= nil
-            and p.cleanupOwners[owner.id]
-            and not (p.chunk and not p.chunkModule)
-        then
+        if owner.kind == "function" and p.cleanupOwners ~= nil and p.cleanupOwners[owner.id] then
+            if p.chunk then
+                return programgraph.ownerGraph(p, owner, base)
+            end
             error("evaluate: a function that acquires cleanups was refused: " .. table.concat(why, "; "), 0)
         end
 
@@ -129,8 +246,19 @@ export function profile(base: any): any
         if why == nil then
             local ok, g = xpcall(evaluate.ownerGraph, crashed, core, p, owner, nil)
             if ok then
-                routes[owner] = true
-                return g
+                -- The evaluator's graph meets the gates `functiongraph`'s
+                -- does, or the owner is lowered through `functiongraph`
+                -- after all, with the profile and its cleanup variant as
+                -- they are.
+                g.name, g.module, g.path, g.programOwner = owner.name, owner.scope.name, owner.scope.path, owner.id
+                local problem = refusal(p, owner, g, sitesOf(p, owner))
+                if problem == nil then
+                    routes[owner] = true
+                    return g
+                end
+                routes[owner] = {problem as string}
+
+                return programgraph.ownerGraph(p, owner, base)
             end
             why = {tostring(g)}
         end
@@ -185,102 +313,6 @@ export function taken(chosen: any, owner: any): any
     end
 
     return route
-end
-
--- Why module initializer graph `g` does not load each of its checked require
--- `sites` where the site stands, or nil. An initializer also loads what the
--- profile loads as a module starts or declares, which no checked site
--- names, such as the libraries its functions reach, the module its
--- forwarders come from and a record's providers; and it loads the libraries
--- its functions reach as it starts, before the requires above them. So each
--- site needs a load of its module at its place, in any order.
-local function initializerRequires(g: any, sites: {any}): string?
-    local loads: {[string]: integer} = {}
-    for _, block in ipairs(g.blocks) do
-        for at, op in ipairs(block.op) do
-            if op == "Require" then
-                local constant: any = g.constants[block.args[at][1] + 1]
-                local position: any = g.positions[block.pos[at]]
-                if constant ~= nil and position ~= nil then
-                    local key = tostring(
-                        constant.value
-                    ) .. "@" .. tostring(position.line) .. ":" .. tostring(position.column)
-                    loads[key] = (loads[key] or 0) + 1
-                end
-            end
-        end
-    end
-    local missing: integer = 0
-    for _, site in ipairs(sites) do
-        local token: any = cst.firstToken(site.node)
-        local key = token ~= nil and tostring(site.module) .. "@" .. tostring(token.line) .. ":" .. tostring(token.col)
-            or ""
-        local held = loads[key] or 0
-        if held > 0 then
-            loads[key] = held - 1
-        else
-            missing += 1
-        end
-    end
-    if missing > 0 then
-        return "evaluate: graph refused: " .. tostring(missing) .. " checked require sites have no Require"
-    end
-
-    return nil
-end
-
---- Why the evaluator's graph `g` of `owner` fails the gates every owner's
---- graph passes before its piece is contracted: the owner's own checks, and
---- a Require for each of its checked require `sites`, in order, at each
---- site's place. Nil when it passes; the build then lowers the owner through
---- `functiongraph` instead and records why (`corepiece`).
-export function refusal(p: any, owner: any, g: any, sites: {any}): string?
-    local ok, problem = pcall(programgraph.verifyOwner, p, owner, g)
-    if not ok then
-        return "evaluate: graph refused: " .. tostring(problem)
-    end
-    -- An owner's graph holds at most the blocks a core graph may carry;
-    -- `functiongraph` builds the owner when the evaluator's has more.
-    local blocks = coregraphschema.limits().blocks
-    if #g.blocks > blocks then
-        return "evaluate: graph refused: " .. tostring(#g.blocks) .. " blocks (at most " .. tostring(blocks) .. ")"
-    end
-    if owner.kind == "module" then
-        return initializerRequires(g, sites)
-    end
-    local found: integer = 0
-    for _, block in ipairs(g.blocks) do
-        for at, op in ipairs(block.op) do
-            if op == "Require" then
-                found += 1
-                local site = sites[found]
-                local constant = g.constants[block.args[at][1] + 1]
-                local position = g.positions[block.pos[at]]
-                local token = site and cst.firstToken(site.node)
-                if site == nil
-                    or constant == nil
-                    or constant.value ~= site.module
-                    or position == nil
-                    or token == nil
-                    or position.line ~= token.line
-                    or position.column ~= token.col
-                then
-                    return "evaluate: graph refused: a require differs from its checked site"
-                end
-            end
-        end
-    end
-    if found ~= #sites then
-        return "evaluate: graph refused: " .. tostring(#sites - found) .. " checked require sites have no Require"
-    end
-
-    return nil
-end
-
---- The profile `chosen` routes, which lowers every owner through
---- `functiongraph`.
-export function unrouted(chosen: any): any
-    return chosen.unrouted or chosen
 end
 
 -- A refusal without what varies between functions: where the host raised it

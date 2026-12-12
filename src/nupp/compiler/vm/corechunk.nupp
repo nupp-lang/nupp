@@ -679,6 +679,17 @@ export function describeModule(
     return catalog, nil
 end
 
+-- The profile a chunk is lowered in: the tagged profile alone, so
+-- `functiongraph` builds every owner. A built program's owners go through
+-- the partial evaluator (`nupp.compiler.pe.route.profile` of this profile),
+-- and a chunk's will once the evaluator's graphs compute what
+-- `functiongraph`'s do: tests/compiler/pe/pechunktest.lua lowers chunks both
+-- ways and lists each difference that is left, in Lua text and in module
+-- instances, which no gate of the routed profile catches.
+local function profile(): any
+    return tagged.forVersion(VERSION)
+end
+
 -- A describer of chunk source: `describe` or `describeModule`.
 local type Describer = function(string, string, string?): (any, string?)
 
@@ -710,7 +721,7 @@ local function compiled(
     compilingText = text
     local ok, result, problem = pcall(function(): (any, string?)
         return described(describer, text, display, source, function(catalog: any): any
-            local compiled = program.compile(catalog, tagged.forVersion(VERSION))
+            local compiled = program.compile(catalog, profile())
             local code = executable.fromChecked(compiled, VERSION, true)
             local bytes = writer.chunk(code)
             if watched then
@@ -801,7 +812,7 @@ end
 --- all of it (program.inventory), or nil and a message where it does not parse.
 export function inventory(text: string, display: string): (any, string?)
     return described(describe, text, display, nil, function(catalog: any): any
-        return program.inventory(catalog, tagged.forVersion(VERSION))
+        return program.inventory(catalog, profile())
     end)
 end
 
