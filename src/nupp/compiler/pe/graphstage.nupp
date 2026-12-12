@@ -2271,6 +2271,207 @@ local function forward(g: any): integer
     return changes
 end
 
+-- The most parameters a loop's header has for `carry` to add another.
+const CARRY_LIMIT = 16
+
+-- Passes round a loop a word its header loads. A word the header loads
+-- from a handler parameter at a literal offset, before it writes anything,
+-- becomes a parameter of the header where some way back to the header
+-- still holds the word: a block that stored the word passes what it
+-- stored, one that loaded it passes that, and one that neither wrote
+-- memory nor called takes it from the blocks before it. A way in that
+-- holds nothing loads the word as it leaves.
+local function carry(g: any, analyses: any): integer
+    local cfg = analyses.get("flow")
+    local header, body = firstLoop(cfg)
+    if header == nil then
+        return 0
+    end
+    local h = header as integer
+    local top = g.blocks[h]
+    if #top.params >= CARRY_LIMIT then
+        return 0
+    end
+
+    -- The literal value `v` is in block `b`, or nil.
+    local function literal(b: any, v: integer): integer?
+        for k, dst in ipairs(b.dst) do
+            if dst == v then
+                if b.op[k] ~= "NativeConstant" then
+                    return nil
+                end
+
+                return math.tointeger(tonumber(b.args[k][1]))
+            end
+        end
+
+        return nil
+    end
+
+    for at, op in ipairs(top.op) do
+        if not PURE[op] then
+            return 0
+        end
+        local offset = op == "NativeLoad" and top.args[at][1] <= PARAMS and literal(top, top.args[at][2]) or nil
+        if offset ~= nil then
+            local base: integer = top.args[at][1]
+            local contract: any = top.args[at][3]
+            local width: integer = contract.width
+            local kind: string = contract.kind
+
+            -- What block `bi` holds of the word as it ends: 2 and the
+            -- value, 1 where it left memory as it found it, or 0.
+            local function holds(bi: integer): (integer, integer)
+                local b = g.blocks[bi]
+                for k = #b.op, 1, -1 do
+                    local o, args = b.op[k], b.args[k]
+                    if o == "NativeLoad" then
+                        if args[1] == base
+                            and literal(b, args[2]) == offset
+                            and args[3].width == width
+                            and args[3].kind == kind
+                        then
+                            return 2, b.dst[k]
+                        end
+                    elseif o == "NativeStore" then
+                        local found = args[1] == base and literal(b, args[2]) or nil
+                        if found == nil then
+                            return 0, 0
+                        end
+                        local to: integer = found as integer
+                        local low: integer = offset as integer
+                        local wide: integer = args[4].width
+                        if to == low and wide == width and g.exactTypes[args[3]] == kind then
+                            return 2, args[3]
+                        elseif (to < low + width) and (low < to + wide) then
+                            return 0, 0
+                        end
+                    elseif not PURE[o] then
+                        return 0, 0
+                    end
+                end
+
+                return 1, 0
+            end
+
+            -- The loop's blocks that start with the word unwritten since
+            -- a block that holds it.
+            local starts: {[integer]: boolean} = {}
+            for bi in pairs(body) do
+                starts[bi] = bi ~= h
+            end
+
+            local function leaves(bi: integer): boolean
+                local how = holds(bi)
+
+                return how == 2 or how == 1 and starts[bi] == true
+            end
+
+            local settled = false
+            while not settled do
+                settled = true
+                for bi in pairs(body) do
+                    if starts[bi] then
+                        for _, from in ipairs(cfg.incoming[bi] or {}) do
+                            if starts[bi] and not leaves(from.from) then
+                                starts[bi] = false
+                                settled = false
+                            end
+                        end
+                    end
+                end
+            end
+            local worth = false
+            for _, from in ipairs(cfg.incoming[h] or {}) do
+                worth = worth or body[from.from] == true and from.from ~= h and leaves(from.from)
+            end
+            if worth then
+                local taken: {[integer]: integer} = {}
+                local loaded: {[integer]: integer} = {}
+                local ends: any = nil
+
+                -- The parameter block `bi` of the loop takes the word in.
+                local function start(bi: integer): integer
+                    local id = taken[bi]
+                    if id == nil then
+                        local b = g.blocks[bi]
+                        id = graph.nativeValue(g, kind)
+                        taken[bi] = id as integer
+                        local place = #b.params + 1
+                        b.params[place] = id
+                        for _, from in ipairs(cfg.incoming[bi] or {}) do
+                            from.edge.args[place] = ends(from.from)
+                        end
+                    end
+
+                    return id as integer
+                end
+
+                -- The word as block `bi` ends, loaded there where the
+                -- block does not hold it.
+                ends = function(bi: integer): integer
+                    local how, value = holds(bi)
+                    if how == 2 then
+                        return value
+                    elseif how == 1 and starts[bi] then
+                        return start(bi)
+                    end
+                    local id = loaded[bi]
+                    if id == nil then
+                        local b = g.blocks[bi]
+                        local to = constant(g, b, offset as integer, "int64")
+                        id = graph.nativeValue(g, kind)
+                        append(b, "NativeLoad", id as integer, {base, to, contract})
+                        loaded[bi] = id as integer
+                    end
+
+                    return id as integer
+                end
+
+                local own = graph.nativeValue(g, kind)
+                local place = #top.params + 1
+                local dst: integer = top.dst[at]
+                local args: {[any]: integer} = {}
+                for _, from in ipairs(cfg.incoming[h] or {}) do
+                    args[from.edge] = from.from == h and dst or ends(from.from)
+                end
+                top.params[place] = own
+                for edge, value in pairs(args) do
+                    edge.args[place] = value
+                end
+
+                local function renamed(v: integer): integer
+                    return v == dst and own or v
+                end
+
+                local ops, dsts, list, pos, cert = {}, {}, {}, {}, {}
+                for i = 1, #top.op do
+                    if i ~= at then
+                        local k = #ops + 1
+                        ops[k], dsts[k], pos[k], cert[k] = top.op[i], top.dst[i], top.pos[i], top.cert[i]
+                        list[k] = mapped(top.op[i], top.args[i], renamed)
+                    end
+                end
+                top.op, top.dst, top.args, top.pos, top.cert = ops, dsts, list, pos, cert
+                local term = top.term
+                if term.value then
+                    term.value = renamed(term.value)
+                end
+                if term.args then
+                    term.args = mappedList(term.args, renamed)
+                end
+                for _, e in ipairs(term.edges or {}) do
+                    e.args = mappedList(e.args, renamed)
+                end
+
+                return 1
+            end
+        end
+    end
+
+    return 0
+end
+
 -- The most operations `choose` runs ahead of a branch, literals aside.
 const CHOOSE_LIMIT = 3
 
@@ -3169,6 +3370,7 @@ export const PASSES: any = {
     peel = {name = "peel", run = peel},
     hoist = {name = "hoist", run = hoist},
     rotate = {name = "rotate", run = rotate},
+    carry = {name = "carry", run = carry},
     split = {name = "split", run = split},
     parameters = {name = "parameters", run = parameters},
     prune = {name = "prune", run = prune}
@@ -3213,6 +3415,8 @@ export const PIPELINES: any = {
         {name = "hoist", passes = {"hoist", "prune", "number"}, rounds = 32},
         SIMPLIFY,
         {name = "rotate", passes = {"rotate"}},
+        SIMPLIFY,
+        {name = "carry", passes = {"carry"}, rounds = 8},
         SIMPLIFY,
         {name = "shape", passes = {"disjoin", "sink", "literals"}, rounds = 12},
         -- What the reshaped graph settles: a test of a value that is now
