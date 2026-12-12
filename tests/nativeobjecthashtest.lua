@@ -6,49 +6,61 @@ local M = {}
 
 local checkedOwners = {}
 
+-- Checks one module's source and returns its functions as native
+-- compilation requests, with the checker's error messages beside them.
+local function checkedScope(moduleName, path, source)
+    local parser = require("nupp.compiler.syntax.parser")
+    local checker = require("nupp.compiler.check")
+    local environment = require("nupp.compiler.project.env")
+    local trivia = require("nupp.compiler.syntax.triviaarena")
+    trivia.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
+    local parsed = parser.parse(source, path)
+    assert(#parsed.errors == 0, "leaf fixture did not parse")
+    local env = environment.new(ROOT, {cache = false, config = {include = {"src"}}})
+    local errors = {}
+    for _, diagnostic in ipairs(checker.check(parsed, path, env, {})) do
+        if diagnostic.severity == "error" then
+            errors[#errors + 1] = diagnostic.code .. ": " .. diagnostic.msg
+        end
+    end
+    assert(parsed.declaredModuleName == moduleName, "checked leaf module identity")
+    local scope = {name = moduleName, path = path, functions = {}}
+    for _, block in ipairs(parsed.root.blocks) do
+        for _, stat in ipairs(block.stats) do
+            local node = stat.kind == "exportStmt" and stat.stat or stat
+            if node and (node.kind == "localFuncStmt" or node.kind == "funcStmt") then
+                local body = node.body
+                local declaredName = node.kind == "localFuncStmt" and node.name.text or node.name.base.text
+                local kinds = {}
+                for index, parameter in ipairs(body.params) do
+                    kinds[index] = parameter.type.resolvedType.tag
+                end
+                local result = body.signatureType.rets[1] and body.signatureType.rets[1].tag
+                scope.functions[
+                    declaredName
+                ] = {
+                    name = declaredName,
+                    node = node,
+                    body = body,
+                    scope = scope,
+                    paramKinds = kinds,
+                    resultKind = result ~= "nil" and result or nil
+                }
+            end
+        end
+    end
+
+    return scope, errors
+end
+
 local function checkedOwner(moduleName, name)
     if not checkedOwners[moduleName] then
-        local parser = require("nupp.compiler.syntax.parser")
-        local checker = require("nupp.compiler.check")
-        local environment = require("nupp.compiler.project.env")
-        local trivia = require("nupp.compiler.syntax.triviaarena")
-        trivia.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
         local path = ROOT .. "/src/" .. moduleName:gsub("%.", "/") .. ".nupp"
         local file = assert(io.open(path, "rb"))
         local source = file:read("*a")
         file:close()
-        local parsed = parser.parse(source, path)
-        assert(#parsed.errors == 0, "leaf fixture did not parse")
-        local env = environment.new(ROOT, {cache = false, config = {include = {"src"}}})
-        for _, diagnostic in ipairs(checker.check(parsed, path, env, {})) do
-            assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
-        end
-        assert(parsed.declaredModuleName == moduleName, "checked leaf module identity")
-        local scope = {name = moduleName, path = path, functions = {}}
-        for _, block in ipairs(parsed.root.blocks) do
-            for _, stat in ipairs(block.stats) do
-                local node = stat.kind == "exportStmt" and stat.stat or stat
-                if node and (node.kind == "localFuncStmt" or node.kind == "funcStmt") then
-                    local body = node.body
-                    local declaredName = node.kind == "localFuncStmt" and node.name.text or node.name.base.text
-                    local kinds = {}
-                    for index, parameter in ipairs(body.params) do
-                        kinds[index] = parameter.type.resolvedType.tag
-                    end
-                    local result = body.signatureType.rets[1] and body.signatureType.rets[1].tag
-                    scope.functions[
-                        declaredName
-                    ] = {
-                        name = declaredName,
-                        node = node,
-                        body = body,
-                        scope = scope,
-                        paramKinds = kinds,
-                        resultKind = result ~= "nil" and result or nil
-                    }
-                end
-            end
-        end
+        local scope, errors = checkedScope(moduleName, path, source)
+        assert(#errors == 0, errors[1])
         checkedOwners[moduleName] = scope
     end
     local owner = assert(checkedOwners[moduleName].functions[name], "missing checked leaf fixture")
@@ -128,6 +140,71 @@ function M.leavesCannotAcquireHandlerFramesOrCallManagedServices()
         end,
         "exact scalar kind"
     )
+end
+
+function M.nativeLayoutConstantsComeFromCheckedNuppTypes()
+    local nativegraph = require("nupp.compiler.vm.nativegraph")
+    local moduleName = "nupp.test.nativelayout"
+    local path = ROOT .. "/src/nupp/test/nativelayout.nupp"
+    local source = [[
+module nupp.test.nativelayout
+const native = require("nupp.runtime.vm.intrinsics")
+local struct Payload
+    head: uint8
+    word: uint64
+end
+local type Alias = Payload
+local type Pointer = Payload*
+export function aliasLayout(unused: uint64): uint64
+    return native.sizeOf<Alias>() + native.alignmentOf<Alias>() + native.word(native.fieldOffset<Alias>("word"))
+end
+local function pointerLayout(unused: uint64): uint64
+    return native.sizeOf<Pointer>() + native.alignmentOf<Pointer>()
+end
+]]
+
+    local function constants(text, name)
+        local scope, errors = checkedScope(moduleName, path, text)
+        if #errors > 0 then
+            error(table.concat(errors, "\n"), 0)
+        end
+        local owner = assert(scope.functions[name], "missing layout fixture")
+        owner.nativeABI = "leaf"
+        local g = nativegraph.compile(owner, {modules = {[moduleName] = scope}})
+        G.verify(g)
+        local found = {}
+        for _, block in ipairs(g.blocks) do
+            for index, op in ipairs(block.op) do
+                assert(not op:find("Call", 1, true), "layout intrinsic left a call: " .. op)
+                if op == "NativeConstant" then
+                    found[#found + 1] = block.args[index][1] .. ":" .. g.exactTypes[block.dst[index]]
+                end
+            end
+        end
+
+        return table.concat(found, " ")
+    end
+
+    local alias = constants(source, "aliasLayout")
+    assert(alias == "16:uint64 8:uint64 8:int64", alias)
+    local pointer = constants(source, "pointerLayout")
+    assert(pointer == "8:uint64 8:uint64", pointer)
+    for _, invalid in ipairs({
+        {"sizeOf<Alias>", "sizeOf<Missing>", "unknown type"},
+        {"sizeOf<Alias>", "sizeOf<Alias, Alias>", "too many type arguments"},
+        {"sizeOf<Alias>", "sizeOf", "native layout requires one explicit type argument"},
+        {'fieldOffset<Alias>("word")', 'fieldOffset<Alias>("missing")', "native field offset: unknown field"}
+    }) do
+        local pattern = invalid[1]:gsub("([%(%)])", "%%%1")
+        local changed, replacements = source:gsub(pattern, invalid[2], 1)
+        assert(replacements == 1)
+        rejects(
+            function()
+                constants(changed, "aliasLayout")
+            end,
+            invalid[3]
+        )
+    end
 end
 
 function M.nativeUnsignedDivisionKeepsItsExactKindAndTrapOperation()
