@@ -27,6 +27,9 @@ record allocate.Allocation
     location: {integer}
     acrossInternal: {boolean}
     acrossC: {boolean}
+    -- Whether a call the value is live across is in a loop: what is worth
+    -- a register calls preserve, which the function saves and restores.
+    acrossLoopCall: {boolean}
     rematerialize: {integer}
     instructionPosition: {integer}
     blockEntry: {integer}
@@ -83,6 +86,7 @@ local function newAllocation(f: ir.Function): allocate.Allocation
         location = zeros(#f.valueKinds),
         acrossInternal = {},
         acrossC = {},
+        acrossLoopCall = {},
         rematerialize = zeros(#f.valueKinds),
         instructionPosition = zeros(#f.op),
         blockEntry = zeros(#f.blockStart),
@@ -438,6 +442,12 @@ local function overlap(a: allocate.Allocation, v: integer, w: integer): boolean
     return false
 end
 
+-- Whether `reg` keeps value `v` across every call `v` is live over.
+local function survives(a: allocate.Allocation, target: allocate.Target, v: integer, reg: integer): boolean
+    return (not a.acrossInternal[v] or target.preservedInternal[reg] == true)
+        and (not a.acrossC[v] or target.preservedC[reg] == true)
+end
+
 -- Saving, assigns registers by where values are live rather than by
 -- interval: a register holds every value whose ranges do not meet. A value
 -- no register is free for takes one held by a single value that lasts
@@ -471,7 +481,7 @@ local function shared(
     for _, v in ipairs(values) do
         local list = ir.isFloat(f.valueKinds[v]) and target.floatRegisters or target.integerRegisters
         local copied = hint[v] ~= 0 and a.location[hint[v]] or 0
-        local keep = a.acrossC[v] and not a.acrossInternal[v]
+        local keep = a.acrossLoopCall[v] == true or a.acrossC[v] and not a.acrossInternal[v]
         local selected: integer = 0
         local rank: integer = 0
         local victimRegister: integer = 0
@@ -499,7 +509,7 @@ local function shared(
             end
             if conflicts == 0 then
                 local score: integer = 1
-                if keep and target.preservedC[reg] then
+                if keep and survives(a, target, v, reg) then
                     score = 4
                 elseif reg == fixed[v] then
                     score = 3
@@ -584,7 +594,7 @@ local function registers(f: ir.Function, a: allocate.Allocation, target: allocat
         local placedAt = fixed[v]
         -- Saving, a value that only C calls cross keeps a register they
         -- preserve when one is free, and needs no save then.
-        local keep = saving and a.acrossC[v] and not a.acrossInternal[v]
+        local keep = saving and (a.acrossLoopCall[v] == true or a.acrossC[v] and not a.acrossInternal[v])
         local rank: integer = 0
         for _, reg in ipairs(list) do
             local old = occupied[reg]
@@ -597,7 +607,7 @@ local function registers(f: ir.Function, a: allocate.Allocation, target: allocat
             then
                 if old == 0 then
                     local score: integer = 1
-                    if keep and target.preservedC[reg] then
+                    if keep and survives(a, target, v, reg) then
                         score = 4
                     elseif reg == placedAt then
                         score = 3
@@ -981,7 +991,7 @@ end
 -- is live out of, and finds which values a call crosses while they are live:
 -- an interval spans every call between its ends, on paths that never read
 -- the value again too. Saving, only these need a save slot.
-local function crossings(f: ir.Function, a: allocate.Allocation): nil
+local function crossings(f: ir.Function, a: allocate.Allocation, preserved: integer): nil
     local count = #f.blockStart
     local liveIn: {{[integer]: boolean}} = {}
     local sizes: {integer} = {}
@@ -1102,7 +1112,26 @@ local function crossings(f: ir.Function, a: allocate.Allocation): nil
         end
     end
     for v = 1, #f.valueKinds do
-        a.acrossInternal[v], a.acrossC[v] = false, false
+        a.acrossInternal[v], a.acrossC[v], a.acrossLoopCall[v] = false, false, false
+    end
+    -- The blocks a back edge spans, as the blocks are ordered.
+    local looping: {[integer]: boolean} = {}
+    for e = 1, #f.edgeTarget do
+        local to = f.edgeTarget[e]
+        local from: integer = 0
+        for b = 1, count do
+            if f.edgeFrom[e] >= f.blockStart[b] and f.edgeFrom[e] <= f.blockEnd[b] then
+                from = b
+                break
+            end
+        end
+        if from ~= 0 and a.blockEntry[to] <= a.blockEntry[from] then
+            for b = 1, count do
+                if a.blockEntry[b] >= a.blockEntry[to] and a.blockEntry[b] <= a.blockEntry[from] then
+                    looping[b] = true
+                end
+            end
+        end
     end
     for b = 1, count do
         walk(b, function(i: integer, live: {[integer]: boolean}): nil
@@ -1112,6 +1141,7 @@ local function crossings(f: ir.Function, a: allocate.Allocation): nil
             a.callLive[i] = across
             for v in pairs(live) do
                 across[#across + 1] = v
+                a.acrossLoopCall[v] = a.acrossLoopCall[v] or looping[b] == true
                 if internal then
                     a.acrossInternal[v] = true
                 else
@@ -1120,6 +1150,48 @@ local function crossings(f: ir.Function, a: allocate.Allocation): nil
             end
             table.sort(across)
         end)
+    end
+    -- The preserved registers are few. What a loop itself makes is on the
+    -- path from one of its iterations to the next, where a save and a
+    -- reload would be; what was made before the loop is only read in it,
+    -- and reloads off that path. So the loop's own values come first, and
+    -- the others take what is left, the most used first.
+    local own: integer = 0
+    local others: {integer} = {}
+    local uses: {integer} = zeros(#f.valueKinds)
+    for _, value in ipairs(f.args) do
+        uses[value] = uses[value] + 1
+    end
+    for v = 1, #f.valueKinds do
+        if a.acrossLoopCall[v] then
+            local d = f.definitions[v]
+            local block: integer = d < 0 and -d or 0
+            if d > 0 then
+                for b = 1, count do
+                    if d >= f.blockStart[b] and d <= f.blockEnd[b] then
+                        block = b
+                        break
+                    end
+                end
+            end
+            if looping[block] then
+                own = own + 1
+            else
+                others[#others + 1] = v
+            end
+        end
+    end
+    table.sort(others, function(x: integer, y: integer): boolean
+        if uses[x] ~= uses[y] then
+            return uses[x] > uses[y]
+        end
+
+        return x < y
+    end)
+    for at, v in ipairs(others) do
+        if own + at > preserved then
+            a.acrossLoopCall[v] = false
+        end
     end
 end
 
@@ -1957,7 +2029,13 @@ function allocate.run(f: ir.Function, target: allocate.Target): allocate.Allocat
     end
     intervals(f, a)
     if target.saveAcrossCalls == true then
-        crossings(f, a)
+        local preserved: integer = 0
+        for _, reg in ipairs(target.integerRegisters) do
+            if target.preservedInternal[reg] then
+                preserved = preserved + 1
+            end
+        end
+        crossings(f, a, preserved)
     end
     registers(f, a, target)
     local source: {integer} = {}

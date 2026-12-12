@@ -860,7 +860,10 @@ export function registers(): string
         table.concat(target.cAllocatableIntegerPreserved, ",") == "25,26,27,28,29",
         "exact cAllocatableIntegerPreserved bank"
     )
-    assert(table.concat(target.internalIntegerPreserved, ",") == "", "exact internalIntegerPreserved bank")
+    assert(
+        table.concat(target.internalIntegerPreserved, ",") == "25,26,27,28,29",
+        "exact internalIntegerPreserved bank"
+    )
     assert(table.concat(target.internalFloatPreserved, ",") == "", "exact internalFloatPreserved bank")
     local reserved: {[integer]: boolean} = {}
     for _, physical in ipairs(target.reserved) do
@@ -883,7 +886,7 @@ export function registers(): string
     assert(target.IMAGE == 22 and target.SPILL == 23)
     assert(reserved[target.CONTEXT + 1] and reserved[target.FRAME + 1])
     assert(reserved[target.DISPATCH + 1] and reserved[target.IMAGE + 1] and reserved[target.SPILL + 1])
-    assert(#target.internalIntegerPreserved == 0 and #target.internalFloatPreserved == 0)
+    assert(#target.internalIntegerPreserved == 5 and #target.internalFloatPreserved == 0)
     assert(#target.cIntegerPreserved == 11 and #target.cFloatPreserved == 8)
     for _, physical in ipairs(target.cAllocatableIntegerPreserved) do
         assert(seen[physical] and physical >= 25 and physical <= 29)

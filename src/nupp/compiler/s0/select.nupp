@@ -106,6 +106,9 @@ function selector.target(): allocate.Target
     for _, p in ipairs(target.cFloatPreserved) do
         c[p] = true
     end
+    for _, p in ipairs(target.internalIntegerPreserved) do
+        internal[p] = true
+    end
 
     return allocate.Target(
         integerRegisters = target.integerRegisters,
@@ -576,7 +579,19 @@ local function prepare(
                         local bytes = (colAux[at] ~= 0 and colAux[at] or bits(kind)) // 8
                         local mul = recipes[previous]
                         local indexed = kind == ir.I64 and bytes == 8 and op ~= SLOAD and colImm[at] == 0
-                        if mul and mul[1] == ISHL and mul[2] == 3 and indexed then
+                        local shift: {integer} = mul and mul[1] == ISHL and mul[2] == 3 and indexed and mul or {}
+                        local shifted = #shift > 0 and colDefinitions[shift[5]] or 0
+                        if shifted > 0
+                            and colOp[shifted] == ICONST
+                            and colImm[shifted] >= 0
+                            and colImm[shifted] < 4096
+                        then
+                            -- A small literal index is an offset (as below).
+                            local offset = colImm[shifted] * 8
+                            recipe = op == STORE and {IADD, offset, 0, colArgs[first], shift[4]}
+                                or {IADD, offset, 0, shift[4]}
+                            omitted[shifted] = uses[shift[5]] == 1 or omitted[shifted] == true
+                        elseif mul and mul[1] == ISHL and mul[2] == 3 and indexed then
                             recipe = op == STORE and {IMUL, 0, 0, colArgs[first], mul[4], mul[5]}
                                 or {IMUL, 0, 0, mul[4], mul[5]}
                         elseif mul and mul[1] == IMUL and indexed then
@@ -906,7 +921,10 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
     end
     local scratchBase = align(cursor, 8)
     local stageBase = scratchBase + 64
-    code.frameBytes = align(stageBase + 17 * 8, 16)
+    -- After the staging words, a word for each register the internal
+    -- convention preserves.
+    local preservedBase = stageBase + 17 * 8
+    code.frameBytes = align(preservedBase + #target.internalIntegerPreserved * 8, 16)
     assert(code.frameBytes < 16777216, "S0 select: arena frame exceeds address increment range")
     for op = 1, #ir.opNames do
         code.opWords[op], code.opCounts[op] = 0, 0
@@ -1624,12 +1642,54 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
         return align(offset, 16)
     end
 
+    -- The registers the internal convention preserves that this function
+    -- puts a value in: stored on entry, loaded before it leaves.
+    local preservedUsed: {integer} = {}
+    do
+        local saves: {[integer]: boolean} = {}
+        for _, reg in ipairs(target.internalIntegerPreserved) do
+            saves[reg] = true
+        end
+        local used: {[integer]: boolean} = {}
+        for v = 1, #f.valueKinds do
+            local location = a.location[v] or 0
+            if location > 0 and saves[location] then
+                used[location] = true
+            end
+        end
+        -- A parallel move may pass through any register its moves name.
+        for _, location in pairs(a.moveTarget) do
+            if location > 0 and saves[location] then
+                used[location] = true
+            end
+        end
+        for at, reg in ipairs(target.internalIntegerPreserved) do
+            if used[reg] and not f.chained then
+                preservedUsed[#preservedUsed + 1] = at
+            end
+        end
+    end
+
+    local function preserved(store: boolean): nil
+        for _, at in ipairs(preservedUsed) do
+            local reg = target.register(target.internalIntegerPreserved[at])
+            local offset = preservedBase + (at - 1) * 8
+            emit(store and arm.str(8, reg, 23, offset) or arm.ldr(8, reg, 23, offset))
+        end
+    end
+
+    local function restorePreserved(): nil
+        preserved(false)
+    end
+
     assert(abi(f.signature.params, nil) == 0, "S0 select: stack ABI parameters unsupported")
     local incoming, incomingLocations = abiRegisters, transportDestinations
     for p, physical in ipairs(incoming) do
         transportSources[p], transportKinds[p] = physical, f.signature.params[p]
         incomingLocations[p] = a.location[f.params[f.firstParam[1] + p - 1]]
     end
+    -- Before the parameters move to where they live, which may be one of them.
+    preserved(true)
     transport(#incoming)
 
     -- Keep operation IDs and the columns the selection loop reads most local
@@ -1778,6 +1838,9 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
             emit(arm.ldr(8, 30, 23, 0))
             track.lrStale = false
         end
+        if tail then
+            restorePreserved()
+        end
         if signature.convention == ir.INTERNAL then
             if not tail then
                 addOffset(23, 23, code.frameBytes)
@@ -1845,7 +1908,10 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
         end
         -- What the call may clobber is stale.
         for _, value in ipairs(tail and {} or track.saved) do
-            if signature.convention == ir.INTERNAL or not moveTarget.preservedC[allocationLocation[value]] then
+            local location = allocationLocation[value]
+            local kept = signature.convention == ir.INTERNAL and moveTarget.preservedInternal[location]
+                or signature.convention ~= ir.INTERNAL and moveTarget.preservedC[location]
+            if not kept then
                 track.current[value] = nil
             end
         end
@@ -2064,6 +2130,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
                         emit(arm.ldr(8, 30, 23, 0))
                         track.lrStale = false
                     end
+                    restorePreserved()
                     emit(arm.ret(30))
                     yield true
                 end

@@ -192,6 +192,7 @@ local function lower(
         convention = ir.INTERNAL
     )
     local f = ir.new(name, signature)
+    f.chained = handler
     f.signatures[1] = signature
     f.blockStart[1], f.firstParam[1], f.nparams[1] = 1, 1, g.nparams
     -- Preserve reader's vN -> N+1 mapping, including its unused value zero slot.
@@ -379,6 +380,8 @@ local function lower(
                     local target = resolved and resolved[symbol]
                     assert(target and target.owner and target.graph, "S0 graph: unresolved leaf " .. symbol)
                     local other, owner = target.graph, target.owner
+                    -- A handler restores no preserved register (ir.Function.chained).
+                    assert(other.native.abi ~= "handler", "S0 graph: a leaf call of a handler")
                     local checked = graph.nativeLeafDeclaration(
                         owner,
                         g.nativePhysical and g.nativePhysical.context or nil,

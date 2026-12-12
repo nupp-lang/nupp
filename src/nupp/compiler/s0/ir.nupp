@@ -163,6 +163,11 @@ end
 record ir.Function
     name: string
     signature: ir.Signature
+    -- Whether the function is one of a chain that is entered from outside
+    -- Nupp code and left only by a tail call to the next (a handler): such
+    -- a function uses the registers the internal convention preserves
+    -- without restoring them, as what entered the chain does.
+    chained: boolean?
     signatures: {ir.Signature}
     importNames: {string}
     importSignatures: {integer}

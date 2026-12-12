@@ -408,11 +408,13 @@ for _, case in ipairs(cases(inspect)) do
         end
     end
 end
+
 -- Where control can go after the instruction at `index` (1-based) of
 -- `words`: nowhere for an indirect branch, a return or a trap, the target for
 -- an unconditional branch, else the next word and any conditional target.
 local function successors(words, index)
     local word = words[index]
+
     local function offset(low, size)
         local field = (word >> low) & ((1 << size) - 1)
         if field >= 1 << (size - 1) then
@@ -421,6 +423,7 @@ local function successors(words, index)
 
         return index + field
     end
+
     if word & 0xfffffc1f == 0xd61f0000 or word & 0xfffffc1f == 0xd65f0000 or word & 0xffe0001f == 0xd4200000 then
         return {}
     end
@@ -473,6 +476,8 @@ for _, handler in ipairs(dofile(ROOT .. "/tests/core/s0/budgets.lua")) do
     if next(only) == nil or only[handler.name] then
         local ok, problem = pcall(function()
             local f = loader.load(assert(read(ROOT .. "/tests/core/s0/handlers/" .. handler.name .. ".json")))
+            -- A handler leaves by dispatching (ir.Function.chained).
+            f.chained = not handler.inspect
             -- The small leaves it calls, as the selector inlines them.
             inliner.all(f, function(symbol)
                 local text = read(ROOT .. "/tests/core/s0/handlers/callees/" .. symbol .. ".json")
@@ -484,7 +489,11 @@ for _, handler in ipairs(dofile(ROOT .. "/tests/core/s0/budgets.lua")) do
             if os.getenv("NUPP_S0_ALLOCATION") == "1" then
                 for p = f.firstParam[1], f.firstParam[1] + f.nparams[1] - 1 do
                     local v = f.params[p]
-                    print(("param v%d at %d save %d interval %d-%d"):format(v, a.location[v], a.saveSlot[v], a.start[v], a.finish[v]))
+                    print(
+                        (
+                            "param v%d at %d save %d interval %d-%d"
+                        ):format(v, a.location[v], a.saveSlot[v], a.start[v], a.finish[v])
+                    )
                 end
             end
             local selected = selector.run(f, a)
@@ -511,7 +520,9 @@ for _, handler in ipairs(dofile(ROOT .. "/tests/core/s0/budgets.lua")) do
                             args[#args + 1] = ("block%d(%s)"):format(f.edgeTarget[e], table.concat(edge, ", "))
                         end
                         print(
-                            ("  %3d %s%s %s imm %d aux %d%s"):format(
+                            (
+                                "  %3d %s%s %s imm %d aux %d%s"
+                            ):format(
                                 at,
                                 f.result[at] ~= 0 and ("v" .. f.result[at] .. " = ") or "",
                                 ir.opNames[f.op[at]],

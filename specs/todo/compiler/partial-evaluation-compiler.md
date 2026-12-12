@@ -210,6 +210,13 @@ of the 21 functions these handlers call only read. A call still marks a
 path kept out of line whatever it writes, so summaries do not change which
 edges speculation leaves by.
 
+The owned backend's internal convention preserves x24 to x28: a function
+saves the ones it uses on entry and loads them again before it leaves, and
+a value live across a call in a loop is given one, the loop's own values
+first. A handler is exempt: its chain is entered from outside Nupp code and
+left by dispatch. That took the `cells` loop, which calls the runtime each
+iteration, from 2.56 to 1.70 ns (1.53 times the interpreter).
+
 The graph stage's optimizations run under a pass manager
 (`nupp.compiler.pe.graphpasses`): a pass is a named function that answers
 how many changes it made, a pipeline is stages of pass names run to a fixed
