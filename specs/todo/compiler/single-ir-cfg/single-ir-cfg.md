@@ -36,29 +36,35 @@ graph TD
     cfg_freeze_core_opcode_ids["cfg-freeze-core-opcode-ids Give the native core stable opcode IDs"]
     cfg_core_artifact_inspection["cfg-core-artifact-inspection Move bytecode and image inspection to the core compiler"]
     cfg_core_source_chunks["cfg-core-source-chunks Retire legacy lowering for dynamically loaded source"]
-    cfg_legacy_tooling_cutover["cfg-legacy-tooling-cutover Migrate the remaining tooling consumers"]
-    cfg_retire_legacy_lowering["cfg-retire-legacy-lowering Remove the legacy emitter and unused opcode handlers"]
     cfg_structured_regions["cfg-structured-regions Finish structured regions shared by graph consumers"]
     cfg_consumer_contracts["cfg-consumer-contracts Reconcile remaining graph consumer contracts"]
     cfg_closure_transport["cfg-closure-transport Extend closure transport coverage under collection"]
     cfg_retained_contracts["cfg-retained-contracts Validate retained call, type and effect contracts"]
     cfg_raw_admission["cfg-raw-admission Verify raw admission and actual guest execution"]
   end
+  subgraph phase_cfg_legacy_tooling_cutover["cfg-legacy-tooling-cutover Migrate the remaining tooling consumers"]
+    cfg_legacy_tooling_cutover["cfg-legacy-tooling-cutover Migrate the remaining tooling consumers"]
+  end
+  subgraph phase_cfg_retire_legacy_lowering["cfg-retire-legacy-lowering Remove the legacy emitter and unused opcode handlers"]
+    cfg_retire_legacy_lowering["cfg-retire-legacy-lowering Remove the legacy emitter and unused opcode handlers"]
+  end
   cfg_freeze_core_opcode_ids --> cfg_core_artifact_inspection
   cfg_freeze_core_opcode_ids --> cfg_core_source_chunks
-  cfg_core_artifact_inspection --> cfg_legacy_tooling_cutover
-  cfg_core_source_chunks --> cfg_legacy_tooling_cutover
-  cfg_legacy_tooling_cutover --> cfg_retire_legacy_lowering
   cfg_structured_regions --> cfg_consumer_contracts
   cfg_closure_transport --> cfg_retained_contracts
   cfg_retained_contracts --> cfg_raw_admission
+  cfg_core_artifact_inspection --> cfg_legacy_tooling_cutover
+  cfg_core_source_chunks --> cfg_legacy_tooling_cutover
+  cfg_consumer_contracts --> cfg_legacy_tooling_cutover
+  cfg_raw_admission --> cfg_legacy_tooling_cutover
+  cfg_legacy_tooling_cutover --> cfg_retire_legacy_lowering
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
 - [ ] `cfg-independent-work` Advance independent CFG work (**PARALLEL**) (**PHASE**)
-  - [ ] `cfg-legacy-lowering-retirement` Retire legacy lowering and its opcode handlers
+  - [ ] `cfg-legacy-lowering-retirement` Prepare legacy lowering retirement
     - [x] `cfg-freeze-core-opcode-ids` Give the native core stable opcode IDs
       - The encoder, admission metadata, and C and native guest dispatch use one authoritative ID definition. Preserve every shipped ID, operand layout, and dispatch mapping in this step.
       - Verify the shipped ID map independently of the generator, compare representative executable bytes, and pass a cold core fixpoint from the current pinned seed.
@@ -67,14 +73,6 @@ graph TD
         - Share one inspection path for `nupp bc` and LSP artifacts. Format listings from core output and preserve instruction source positions, unsaved buffer contents, and structured errors.
       - [ ] `cfg-core-source-chunks` Retire legacy lowering for dynamically loaded source
         - Account for chunk loading and the legacy CLI run path. Migrate reachable callers or remove unreachable adapters. Exercise text chunks, custom environments, imports, and syntax failures through the supported entry points.
-    - [ ] `cfg-legacy-tooling-cutover` Migrate the remaining tooling consumers
-      - Account for hot reload and relinking, VM project emission and packaging, the emission benchmark, and retained developer tools. Preserve supported behavior and move each qualifying benchmark or fixture to its supported successor.
-      - Record the disposition of every remaining `lower.emit` reference and test the supported entry points before removing the emitter.
-      - The `## Caller migration and removal` section of `specs/design/compiler/single-ir-cfg/opcode-retirement.md` lists each remaining `lower.emit` reference and its disposition.
-    - [ ] `cfg-retire-legacy-lowering` Remove the legacy emitter and unused opcode handlers
-      - Door: one-way: removing legacy-only opcode handlers and admission entries makes the runtime reject images that use those instructions.
-      - Use the [opcode retirement design](../../../design/compiler/single-ir-cfg/opcode-retirement.md) to remove unused definitions, handler cases, admission entries, and graph signatures across their consumers. Regenerate derived tables from their source.
-      - Keep supported archived image decoding and dedicated rejection coverage. Exercise retained fixtures, prove cold self-build and core fixpoint, and verify that the shipped opcode IDs stay fixed.
   - [ ] `cfg-regions-and-consumers` Reconcile structured regions and consumers
     - [x] `cfg-structured-regions` Finish structured regions shared by graph consumers
       - Verify short-circuit joins, terminal arms and loop entry, test and continue identities for graph image and GPU consumers.
@@ -88,3 +86,11 @@ graph TD
       - Revalidate references and contracts on load for captures, refined types, checked effects and physical ownership. Encode additions in a versioned schema.
     - [x] `cfg-raw-admission` Verify raw admission and actual guest execution
       - Exercise malformed register windows, invalid function and signature references, and failure before publication under both normal and spill modes.
+- [ ] `cfg-legacy-tooling-cutover` Migrate the remaining tooling consumers (**PHASE**)
+  - Account for hot reload and relinking, VM project emission and packaging, the emission benchmark, and retained developer tools. Preserve supported behavior and move each qualifying benchmark or fixture to its supported successor.
+  - Record the disposition of every remaining `lower.emit` reference and test the supported entry points before removing the emitter.
+  - The `## Caller migration and removal` section of `specs/design/compiler/single-ir-cfg/opcode-retirement.md` lists each remaining `lower.emit` reference and its disposition.
+- [ ] `cfg-retire-legacy-lowering` Remove the legacy emitter and unused opcode handlers (**PHASE**)
+  - Door: one-way: removing legacy-only opcode handlers and admission entries makes the runtime reject images that use those instructions.
+  - Use the [opcode retirement design](../../../design/compiler/single-ir-cfg/opcode-retirement.md) to remove unused definitions, handler cases, admission entries, and graph signatures across their consumers. Regenerate derived tables from their source.
+  - Keep supported archived image decoding and dedicated rejection coverage. Exercise retained fixtures, prove cold self-build and core fixpoint, and verify that the shipped opcode IDs stay fixed.
