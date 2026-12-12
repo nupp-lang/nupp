@@ -1672,9 +1672,9 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
 
     local function preserved(store: boolean): nil
         for _, at in ipairs(preservedUsed) do
-            local reg = target.register(target.internalIntegerPreserved[at])
-            local offset = preservedBase + (at - 1) * 8
-            emit(store and arm.str(8, reg, 23, offset) or arm.ldr(8, reg, 23, offset))
+            -- Their words lie past the spill slots and the stack slots, so
+            -- beyond what a load or store reaches in a large frame.
+            memory(target.internalIntegerPreserved[at], preservedBase + (at - 1) * 8, store)
         end
     end
 

@@ -911,6 +911,55 @@ block0(v0: i64, v1: i64):
             check = function(codes)
                 assert(inspect.count(codes, "dispatch", inspect.isMoveToScratch) == 0, "moves the target into x16")
             end
+        },
+        {
+            -- The registers a function preserves are kept past its stack
+            -- slots: in a frame too large for a store's offset to reach them,
+            -- their address is made first (one store once had no encoding).
+            name = "deepframe",
+            text = identity
+            .. [[
+function %deep(i64, i64) -> i64 tail {
+    ss0 = explicit_slot 40000, align = 16
+    sig0 = (i64) -> i64 tail
+    fn0 = %identity sig0
+block0(v0: i64, v1: i64):
+    v2 = iconst.i64 0
+    jump block1(v2, v2)
+block1(v3: i64, v4: i64):
+    v5 = icmp ult v3, v1
+    brif v5, block2(), block3()
+block2():
+    v6 = call fn0(v0)
+    v7 = iadd v4, v6
+    v8 = iconst.i64 1
+    v9 = iadd v3, v8
+    jump block1(v9, v7)
+block3():
+    return v4
+}
+]],
+            runs = {{args = {7, 3}, result = 21}, {args = {5, 0}, result = 0}},
+            check = function(codes)
+                assert(codes.deep.frameBytes > 32768, "the frame is in a store's reach")
+
+                local function through(load)
+                    return function(word)
+                        for reg = 24, 28 do
+                            local form = load and arm.ldr(8, reg, 16, 0) or arm.str(8, reg, 16, 0)
+                            if word & ~(0xfff << 10) == form then
+                                return true
+                            end
+                        end
+
+                        return false
+                    end
+                end
+
+                local stores = inspect.count(codes, "deep", through(false))
+                assert(stores > 0, "no preserved register is stored through a made address")
+                assert(inspect.count(codes, "deep", through(true)) == stores, "a stored register is not loaded")
+            end
         }
     }
 end
