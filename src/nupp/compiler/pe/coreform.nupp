@@ -1603,6 +1603,18 @@ local function topLevel(st: any, out: {any}, stat: any): nil
         local n = declare(st, stat.name)
         st.declared[definition] = n
         push(out, position(stat, {kind = kind == "cdefStruct" and "struct" or "foreign", var = n, node = stat}))
+    elseif kind == "localStmt" and stat.pattern and stat.patternSource and not (stat.attribs and #stat.attribs > 0) then
+        -- `local {a, b as c} = source`: the profile reads the source once and
+        -- each value entry's field, which binds its name (`patternvalues`).
+        local source = expression(st, stat.patternSource)
+        local vars: {any} = {}
+        for index, token in ipairs(stat.names) do
+            if token.definition ~= nil then
+                vars[index] = declare(st, token)
+                st.declared[token.definition] = vars[index]
+            end
+        end
+        push(out, position(stat, {kind = "pattern", vars = vars, source = source, node = stat}))
     elseif kind == "localStmt" then
         local before = #st.vars
         locals(st, out, stat)

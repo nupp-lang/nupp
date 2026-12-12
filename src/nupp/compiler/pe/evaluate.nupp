@@ -3089,6 +3089,22 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
         elseif kind == "export" and ev.tagged or kind == "exportValue" and ev.tagged then
             -- A named export's statement follows; `export = e` ends the module.
             guest.lower(ev, "exportStatement", s.node)
+        elseif kind == "pattern" and ev.tagged then
+            -- Each name the profile read a field for binds that field.
+            local values = guest.lower(ev, "patternvalues", s.node)
+            for index = 1, #s.node.names do
+                local n = s.vars[index]
+                local value = values and values[index]
+                if n ~= nil and value ~= nil and builder.reachable(b) then
+                    local slot = varSlot(ev, n)
+                    builder.write(
+                        b,
+                        slot.value,
+                        guest.lower(ev, "initializeBinding", s.node, nil, slot.definition, value)
+                    )
+                    scope[#scope + 1] = n
+                end
+            end
         elseif kind == "exportNames" and ev.tagged then
             guest.lower(ev, "exportNames", s.node)
         elseif kind == "erased" and ev.tagged then
