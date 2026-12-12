@@ -537,7 +537,7 @@ function M.test_disassemble()
     for _, w in ipairs(workloads()) do
         if w.name == (os.getenv("NUPP_PE_LOOP") or "sum") then
             local p = program(w)
-            local g = composed(s, p, {speculate = true})
+            local g = composed(s, p, os.getenv("NUPP_PE_PLAIN") and {promote = true} or {speculate = true})
             local template = codetemplate.build(g, p.code:byte(1), "whole")
             local lines = {".text", ".globl _whole", "_whole:"}
             for _, word in ipairs(template.words) do

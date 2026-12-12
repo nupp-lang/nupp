@@ -1741,6 +1741,11 @@ local function peel(g: any, analyses: any): integer
     return #list
 end
 
+-- The most parameters a loop's header has for `hoist` to add another: fewer
+-- where the loop calls, since a call preserves few registers.
+const HOIST_CARRIED = 16
+const HOIST_CARRIED_CALLS = 8
+
 -- Makes before a loop what the loop makes of values it does not change.
 -- A pure operation in the first loop whose operands are literals and
 -- header parameters every back edge passes round unchanged is made once
@@ -1753,6 +1758,18 @@ local function hoist(g: any, analyses: any): integer
         return 0
     end
     local top = g.blocks[header as integer]
+    -- What a loop carries round lives in a register through it, and past
+    -- the registers a call preserves it is stored and read back around
+    -- each call. A loop that carries this much already gains nothing.
+    local calls = false
+    for bi in pairs(body) do
+        for _, op in ipairs(g.blocks[bi].op) do
+            calls = calls or op == "NativeLeafCall" or op == "NativeHelperCall"
+        end
+    end
+    if #top.params >= (calls and HOIST_CARRIED_CALLS or HOIST_CARRIED) then
+        return 0
+    end
     -- Which header parameter a parameter in the loop is, where every way
     -- into its block brings that one.
     local carried: {[integer]: integer} = {}
