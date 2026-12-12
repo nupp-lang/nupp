@@ -1,12 +1,10 @@
 --[[
 `nupp bc`: the bytecode a file compiles to, beside the source that made it.
 
-The listing is of the VM image the file lowers to, shown against the source that
-made it. That answers a question a typed language gets asked: what did the
-annotations cost? Usually nothing, and the instructions say so more convincingly
-than a benchmark does, on any machine, with no warm-up.
-
-The compiler emits the listing directly on either runtime.
+The listing is of the executable the native core compiles the file to, shown
+against the source that made it. That answers a question a typed language gets
+asked: what did the annotations cost? Usually nothing, and the instructions say
+so more convincingly than a benchmark does, on any machine, with no warm-up.
 ]]
 module nupp.tools.cli.bc
 
@@ -129,7 +127,7 @@ local function run(options: any): integer
         report.fileFailure(path, problem, "check that the path exists and is readable", collected)
         return fail()
     end
-    local ok, functions = pcall(require("nupp.tools.vm.project").inspect, ".", path)
+    local ok, functions = pcall(require("nupp.tools.coreinspection").inspect, ".", path)
     if not ok then
         return fail(report.TOOL_FAILED, tostring(functions))
     end

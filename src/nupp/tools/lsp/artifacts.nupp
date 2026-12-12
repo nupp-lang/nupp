@@ -100,16 +100,16 @@ function artifacts.install(s: artifacts.Session): artifacts.Api
         return uri, doc, offset
     end
 
-    --- Lowers the buffer to a VM image: the entry module's functions, with each
-    --- instruction's source line, and the image text they occupy.
+    --- Compiles the buffer on the core: the entry module's functions, with each
+    --- instruction's source line, and the executable text they occupy.
     ---
-    --- The lowering is given the buffer's text rather than the path, so what opens
+    --- The compile is given the buffer's text rather than the path, so what opens
     --- is what the editor shows. A fresh environment per resolution is the only
     --- thing that stays correct when a dependency changed under a session that
     --- has been open for a day.
     local function inspect(kind: string, doc: any, path: string): ({any}?, string?, any?)
         local ok, functions, image = pcall(
-            require("nupp.tools.vm.project").inspect,
+            require("nupp.tools.coreinspection").inspect,
             s.currentRoot or ".",
             path,
             doc.text

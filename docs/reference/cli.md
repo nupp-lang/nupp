@@ -450,9 +450,10 @@ Options:
   --no-color       Never color output
 ```
 
-The listing is of the VM image the file lowers to. The file runs down the left
-and what each line compiled to runs down the right. A line that compiled to
-several instructions keeps the first beside it and the rest on the rows below.
+The listing is of the executable the native core compiles the file to. The
+file runs down the left and what each line compiled to runs down the right. A
+line that compiled to several instructions keeps the first beside it and the
+rest on the rows below.
 A line that compiled to nothing -- a comment, a type annotation -- is a row with
 nothing beside it, which is the answer to what the annotations cost.
 

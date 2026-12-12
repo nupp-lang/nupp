@@ -778,6 +778,38 @@ export function compileProgram(
     )
 end
 
+--- The executable the Nupp program `text` compiles to, as compileProgram
+--- compiles it, and the checked catalog its functions' owners are in: what
+--- `nupp bc` and the editor's artifacts list. It is checked in project
+--- environment `env` for this call only. Answers nil and a message where it
+--- does not parse or check.
+export function inspectProgram(text: string, display: string, name: string, env: any): (any, string?)
+    local previous, previousSession, inProject = held.source, held.session, projectEnvironment
+    useEnvironment(env)
+    compilingText = text
+    local ok, result, problem = pcall(function(): (any, string?)
+        return described(
+            function(programText: string, programDisplay: string, programSource: string?): (any, string?)
+                return describeModule(programText, programDisplay, programSource, name)
+            end,
+            text,
+            display,
+            "@" .. display,
+            function(catalog: any): any
+                local compiled = program.compile(catalog, tagged.forVersion(VERSION))
+
+                return {executable = executable.fromChecked(compiled, VERSION, true), catalog = compiled.catalog}
+            end
+        )
+    end)
+    held.source, held.session, projectEnvironment = previous, previousSession, inProject
+    if not ok then
+        return nil, display .. ": " .. tostring(result)
+    end
+
+    return result, problem
+end
+
 --- Everything that keeps Lua source `text` from compiling as a chunk, across
 --- all of it (program.inventory), or nil and a message where it does not parse.
 export function inventory(text: string, display: string): (any, string?)

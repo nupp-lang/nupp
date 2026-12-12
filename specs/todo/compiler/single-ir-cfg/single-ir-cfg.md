@@ -70,7 +70,7 @@ graph TD
       - The encoder, admission metadata, and C and native guest dispatch use one authoritative ID definition. Preserve every shipped ID, operand layout, and dispatch mapping in this step.
       - Verify the shipped ID map independently of the generator, compare representative executable bytes, and pass a cold core fixpoint from the current pinned seed.
     - [ ] `cfg-legacy-lowering-callers` Move independent callers to core lowering (**PARALLEL**)
-      - [ ] `cfg-core-artifact-inspection` Move bytecode and image inspection to the core compiler
+      - [x] `cfg-core-artifact-inspection` Move bytecode and image inspection to the core compiler
         - Share one inspection path for `nupp bc` and LSP artifacts. Format listings from core output and preserve instruction source positions, unsaved buffer contents, and structured errors.
       - [ ] `cfg-core-source-chunks` Retire legacy lowering for dynamically loaded source
         - Account for chunk loading and the legacy CLI run path. Migrate reachable callers or remove unreachable adapters. Exercise text chunks, custom environments, imports, and syntax failures through the supported entry points.

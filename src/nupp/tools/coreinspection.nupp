@@ -1,0 +1,148 @@
+--[[
+What one source file compiles to on the native core, for `nupp bc` and the
+editor's bytecode and image artifacts: its functions, each instruction beside
+the source line it came from, and the text of the executable those functions
+occupy.
+
+The file compiles as `nupp run` compiles a program (nupp.compiler.vm.corechunk):
+checked in the project's environment and compiled alone, its requires left to
+the loader.
+]]
+module nupp.tools.coreinspection
+
+local parser = require("nupp.compiler.syntax.parser")
+local checkMod = require("nupp.compiler.check")
+local envMod = require("nupp.compiler.project.env")
+local fs = require("nupp.compiler.fs")
+local numbertext = require("nupp.compiler.numbertext")
+
+-- The module a file that declares none compiles as, as `nupp run` names it.
+const PROGRAM_MODULE = "main"
+
+-- Every byte outside printable ASCII is escaped, so the text is ASCII
+-- whatever bytes a string constant holds.
+local function quote(s: string): string
+    return '"' .. s:gsub('[%c"\\\128-\255]', function(c: string): string
+        return string.format("\\%03d", c:byte())
+    end) .. '"'
+end
+
+local function operandText(value: any): string
+    return type(value) == "number" and numbertext.literal(value as number) or tostring(value)
+end
+
+-- The source line of every instruction, run-length encoded: `L` for one
+-- instruction, `LxN` for N in a row, 0 where none is known.
+local function lineRuns(lines: {integer}, count: integer): string?
+    local runs: {string} = {}
+    local runLine: integer?, runCount = nil, 0
+    for pc = 1, count do
+        local line = lines[pc] or 0
+        if line == runLine then
+            runCount = runCount + 1
+        else
+            if runLine then
+                runs[#runs + 1] = runCount > 1 and (runLine .. "x" .. runCount) or tostring(runLine)
+            end
+            runLine, runCount = line, 1
+        end
+    end
+    if runLine == nil or (#runs == 0 and runLine == 0) then
+        return nil
+    end
+    runs[#runs + 1] = runCount > 1 and (runLine .. "x" .. runCount) or tostring(runLine)
+
+    return table.concat(runs, " ")
+end
+
+--- The listing of executable function `fn`, whose checked owner is `owner`:
+--- its instructions with their source lines, and its text.
+export function listing(fn: any, owner: any, module: string): any
+    local name = owner and owner.name or "<function " .. tostring(fn.owner) .. ">"
+    local text: {
+        string
+    } = {
+        ("function %s %d %d %d"):format(name:gsub("%s", "_"), fn.owner, fn.nparams, fn.valueCount),
+        "  source " .. module,
+    }
+    for index, constant in ipairs(fn.constants or {}) do
+        local value = constant.value
+        value = type(value) == "string" and quote(value as string) or operandText(value)
+        text[#text + 1] = ("  const %d %s %s"):format(index - 1, tostring(constant.kind), value)
+    end
+    local lines: {integer} = fn.lines or {}
+    local runs = lineRuns(lines, #fn.instructions)
+    if runs ~= nil then
+        text[#text + 1] = "  lines " .. runs
+    end
+    local instructions: {any} = {}
+    for pc, instruction in ipairs(fn.instructions) do
+        local parts: {string} = {}
+        for at, value in ipairs(instruction as {any}) do
+            parts[at] = operandText(value)
+        end
+        local row = table.concat(parts, " ")
+        text[#text + 1] = "  " .. row
+        local line = lines[pc] or 0
+        instructions[
+            pc
+        ] = {pc = pc - 1, op = instruction[1], text = ("%04d %s"):format(pc - 1, row), line = line >= 1 and line or nil}
+    end
+    text[#text + 1] = "end"
+    local defined = fn.defined
+
+    return {
+        name = name,
+        what = (owner == nil or owner.kind == "module") and "chunk" or "function",
+        firstLine = defined and defined[1] >= 1 and defined[1] or nil,
+        lastLine = defined and defined[2] >= 1 and defined[2] or nil,
+        instructions = instructions,
+        image = table.concat(text, "\n"),
+    }
+end
+
+--- The functions checked source file `path` compiles to on the core, with
+--- each instruction's source line, and the executable text they occupy.
+--- `text`, when given, is compiled in place of the file's saved contents, so
+--- an editor sees what its buffer holds.
+--- @raises string `path:line:column: CODE message` when the source does not
+--- check, or why it does not compile.
+export function inspect(root: string, path: string, text: string?): ({any}, string)
+    local env = envMod.new(root)
+    local name = envMod.moduleNameForPath(env as any, path) or PROGRAM_MODULE
+    local source = text or assert(fs.readFile(path), "cannot read " .. path)
+    local parsed = parser.parse(source as string, path)
+    if #parsed.errors > 0 then
+        local problem = parsed.errors[1]
+        error(path .. ":" .. tostring(problem.line) .. ":" .. tostring(problem.col) .. ": " .. problem.msg, 0)
+    end
+    -- The check is the structured refusal: its code and column, where the
+    -- compile names only the line.
+    local diagnostics = checkMod.check(parsed, path, env as any, {})
+    for _, d in ipairs(diagnostics) do
+        if d.severity == "error" or not d.severity then
+            error(
+                path .. ":" .. tostring(
+                    d.line
+                ) .. ":" .. tostring(d.col) .. ": " .. tostring(d.code) .. " " .. tostring(d.msg),
+                0
+            )
+        end
+    end
+    local compiler: any = require("nupp.compiler.vm.corechunk")
+    local inspected, problem = compiler.inspectProgram(source, path, name, env)
+    if inspected == nil then
+        error(problem, 0)
+    end
+    local owners = inspected.catalog and inspected.catalog.owners or {}
+    local functions: {any} = {}
+    local image: {string} = {}
+    for _, fn in ipairs(inspected.executable.functions) do
+        local entry = listing(fn, owners[(fn.owner as integer) + 1], name)
+        image[#image + 1] = entry.image
+        entry.image = nil
+        functions[#functions + 1] = entry
+    end
+
+    return functions, table.concat(image, "\n") .. (#image > 0 and "\n" or "")
+end
