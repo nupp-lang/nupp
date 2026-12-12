@@ -948,6 +948,7 @@ local function switchStatements(st: any, out: {any}, node: any, deliver: any): n
 
     -- Each case's test and statements, in source order, then the chain.
     local tests: {any} = {}
+    local guards: {any} = {}
     local arms: {any} = {}
     for i, a in ipairs(node.cases) do
         local test: any = nil
@@ -968,7 +969,7 @@ local function switchStatements(st: any, out: {any}, node: any, deliver: any): n
             end
         end
         if a.guard ~= nil then
-            test = {kind = "cond", test = test, yes = expression(st, a.guard.expr), no = const(false)}
+            guards[i] = expression(st, a.guard.expr)
         end
         tests[i], arms[i] = test, arm(a)
     end
@@ -984,16 +985,51 @@ local function switchStatements(st: any, out: {any}, node: any, deliver: any): n
     end
     for i = #tests, 1, -1 do
         local a = node.cases[i]
-        local taken = arms[i]
-        if sites ~= nil then
-            -- A coverage build counts the arm's match, then the arm.
-            taken = probed(st, taken, a, sites.statements[a])
-            taken = probed(st, taken, a, sites.branches[a], ":true")
-            rest = probed(st, rest, a, sites.branches[a], ":false")
+        local test, guard, taken = tests[i], guards[i], arms[i]
+        if sites ~= nil and guard ~= nil then
+            -- A coverage build counts a guarded arm's match before its guard
+            -- is asked, so a guard that fails passes to the next arm counted
+            -- as matched: the match is kept, counted, then tested again
+            -- with the guard.
+            local m = temp(st, nil)
+            local matched = probed(st, {}, a, sites.statements[a])
+            matched = probed(st, matched, a, sites.branches[a], ":true")
+            rest = {
+                position(a, {
+                    kind = "bind",
+                    vars = {m},
+                    values = {test}
+                }),
+                position(a, {
+                    kind = "if",
+                    test = var(m, nil),
+                    yes = matched,
+                    no = probed(st, {}, a, sites.branches[a], ":false")
+                }),
+                position(a, {
+                    kind = "if",
+                    test = {kind = "cond", test = var(m, nil), yes = guard, no = const(false)},
+                    yes = taken,
+                    no = rest
+                })
+            }
+        else
+            if guard ~= nil then
+                test = {kind = "cond", test = test, yes = guard, no = const(false)}
+            end
+            if sites ~= nil then
+                -- A coverage build counts the arm's match, then the arm.
+                taken = probed(st, taken, a, sites.statements[a])
+                taken = probed(st, taken, a, sites.branches[a], ":true")
+                rest = probed(st, rest, a, sites.branches[a], ":false")
+            end
+            rest = {position(a, {kind = "if", test = test, yes = taken, no = rest})}
         end
-        rest = {position(a, {kind = "if", test = tests[i], yes = taken, no = rest})}
     end
-    push(out, rest[1])
+    -- A switch of an `else` arm alone is that arm's statements.
+    for _, s in ipairs(rest) do
+        push(out, s)
+    end
 end
 
 -- `do ... yield v ... end` node `node` as statements, its value given to

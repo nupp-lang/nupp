@@ -97,10 +97,13 @@ end
 -- binary.
 function M.aBinaryBuildWithoutACoreRuntimeIsRefused()
     local calls = rawget(_G, "__NUPP_TEST_HOST_CALLS")
-    if not (calls and calls.setenv and calls.unsetenv) or rawget(_G, "__NUPP_TEST_CAPTURE") ~= nil then
-        -- The environment is this process's own only where it runs alone.
+    if not (calls and calls.setenv and calls.unsetenv) then
+        testAssert.suite.skip("this host cannot change its environment")
         return
     end
+    -- The environment is this process's own only where the suite runs alone,
+    -- which the runner's isolated lane is (PROCESS_ISOLATED in tests/run.lua).
+    assert(rawget(_G, "__NUPP_TEST_CAPTURE") == nil, "this suite shares its process, so the case cannot run")
     local dir = tempProject({
         ["nupp.lua"] = [[return {build = {kind = "binary", stub = "nupp", entries = {"main"}}}]],
         ["main.nupp"] = "print(\"built\")\n",

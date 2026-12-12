@@ -166,6 +166,15 @@ local FIXTURE = table.concat(
         "    return label",
         "end",
         "",
+        "local function graded(n: integer, strict: boolean): string",
+        "    local grade = switch n do",
+        "        case 1 where strict -> \"strict\"",
+        "        case 1, 2 -> \"low\"",
+        "        else -> \"high\"",
+        "    end",
+        "    return grade",
+        "end",
+        "",
         "local function find(items: {string}, wanted: string): integer?",
         "    for index, item in ipairs(items) do",
         "        if item == wanted then",
@@ -200,6 +209,7 @@ local FIXTURE = table.concat(
         "    parts[#parts + 1] = tostring(twice(counter.count))",
         "    parts[#parts + 1] = lookup({\"a\", \"b\"}, \"b\")",
         "    parts[#parts + 1] = lookup({\"a\"}, \"z\")",
+        "    parts[#parts + 1] = graded(1, true) .. graded(1, false) .. graded(3, false)",
         "    return table.concat(parts, \",\")",
         "end",
         "",
@@ -214,6 +224,20 @@ local FIXTURE = table.concat(
 -- Where the fixture says it is. Nothing reads the file: it is checked from the text.
 local function fixturePath()
     return "coverage-fixture/sample.nupp"
+end
+
+-- The line of the fixture that holds `text`, which only one does.
+local function lineOf(text)
+    local found, at = nil, 0
+    for line in (FIXTURE .. "\n"):gmatch("(.-)\n") do
+        at = at + 1
+        if line:find(text, 1, true) then
+            assert(found == nil, "two fixture lines hold " .. text)
+            found = at
+        end
+    end
+
+    return assert(found, "no fixture line holds " .. text)
 end
 
 local checkEnv = nil
@@ -327,7 +351,7 @@ local function countedRun(path, run)
 end
 
 -- The fixture instrumented, lowered and run once: what it answered, its
--- counts, its sites and how many of its functions the evaluator built.
+-- counts, its sites and the names of its functions the evaluator built.
 local function fixtureRun(routed)
     local path = fixturePath()
     local bytes, manifest, profile = lowered(path, "sample", true, routed)
@@ -337,9 +361,11 @@ local function fixtureRun(routed)
 
         return module.run()
     end)
-    local evaluated = 0
-    for _, taken in pairs(profile.routes or {}) do
-        evaluated = evaluated + (taken == true and 1 or 0)
+    local evaluated = {}
+    for owner, taken in pairs(profile.routes or {}) do
+        if taken == true and owner.kind == "function" then
+            evaluated[owner.name] = true
+        end
     end
 
     return answer, hits, manifest, evaluated
@@ -362,34 +388,53 @@ local function assertFixtureCounts(hits, manifest)
         reached = reached + 1
     end
     assert(reached > 40, "the run reached the sites it was written to reach, not " .. reached)
-    -- Line numbers are the fixture's: the loop of `run` calls `bump` and
-    -- `classify` five times, and `classify` answers "negative" once.
-    test.eq(byLine[7], 5, "a method body's statement counts each call")
-    test.eq(byLine[13], 1, "a branch's statement counts the times it was taken")
-    test.eq(byLine[22], 3, "a statement after two early returns counts what reached it")
-    test.eq(byLine[50], 3, "a repeat body counts each iteration")
-    test.eq(byLine[53], 3, "a while body counts each iteration")
-    test.eq(byLine[3], 1, "the module's top level counts as it loads")
+    -- The loop of `run` calls `bump` and `classify` five times, and
+    -- `classify` answers "negative" once.
+    test.eq(byLine[lineOf("self.count = self.count + 1")], 5, "a method body's statement counts each call")
+    test.eq(byLine[lineOf("return \"negative\"")], 1, "a branch's statement counts the times it was taken")
+    test.eq(byLine[lineOf("return label")], 3, "a statement after two early returns counts what reached it")
+    test.eq(byLine[lineOf("total = total + 1")], 3, "a repeat body counts each iteration")
+    test.eq(byLine[lineOf("total = total - 1")], 3, "a while body counts each iteration")
+    test.eq(byLine[lineOf("local record Counter")], 1, "the module's top level counts as it loads")
+    -- `graded` is asked about 1 twice, and its guard holds once. A guarded
+    -- arm counts as the legacy lowering counted it: the arm and its branch
+    -- when the value matches, whatever its guard then answers.
+    test.eq(byLine[lineOf("case 1 where strict")], 2, "a guarded arm's statement counts each match")
+    test.eq(byLine[lineOf("case 1, 2")], 1, "an arm after a failed guard counts the value it took")
+    test.eq(byLine[lineOf("else -> \"high\"")], 1, "an else arm counts what reached it")
+    local lines = {
+        negative = lineOf("if n < 0 then"),
+        bound = lineOf("if position = find"),
+        one = lineOf("case 1 -> \"one\""),
+        guarded = lineOf("case 1 where strict"),
+        low = lineOf("case 1, 2"),
+    }
     for _, site in ipairs(manifest.sites) do
         local id = tostring(site.id)
         if site.name == "unused" then
             test.eq(hits[id], nil, "an uncalled function is not counted")
         elseif site.name == "classify" then
             test.eq(hits[id], 5, "a function counts each entry")
-        elseif site.kind == "branch" and site.line == 12 then
+        elseif site.kind == "branch" and site.line == lines.negative then
             test.eq(hits[id .. ":true"], 1, "`n < 0` held once")
             test.eq(hits[id .. ":false"], 4, "and did not four times")
-        elseif site.kind == "branch" and site.line == 35 then
+        elseif site.kind == "branch" and site.line == lines.bound then
             test.eq(hits[id .. ":true"], 1, "a binding clause counts the value it bound")
             test.eq(hits[id .. ":false"], 1, "and the nil it did not")
-        elseif site.kind == "branch" and site.line == 18 then
+        elseif site.kind == "branch" and site.line == lines.one then
             test.eq(hits[id .. ":true"], 1, "a switch arm counts its match")
             test.eq(hits[id .. ":false"], 2, "and each value it passed on")
+        elseif site.kind == "branch" and site.line == lines.guarded then
+            test.eq(hits[id .. ":true"], 2, "a guarded arm counts its match, not its guard")
+            test.eq(hits[id .. ":false"], 1, "and the value it did not match")
+        elseif site.kind == "branch" and site.line == lines.low then
+            test.eq(hits[id .. ":true"], 1, "the arm a failed guard passed to counts its match")
+            test.eq(hits[id .. ":false"], 1, "and the value it passed on")
         end
     end
 end
 
-local EXPECTED = "negative,zero,one,two,many,10,at 2,absent"
+local EXPECTED = "negative,zero,one,two,many,10,at 2,absent,strictlowhigh"
 
 function M.functionGraphCountsWhatItRuns()
     local answer, hits, manifest = fixtureRun(false)
@@ -400,7 +445,12 @@ end
 function M.theEvaluatorCountsWhatFunctionGraphCounts()
     local answer, hits, manifest, evaluated = fixtureRun(true)
     test.eq(answer, EXPECTED, "an instrumented module answers what it did")
-    assert(evaluated > 0, "the evaluator built none of the fixture's functions")
+    -- The functions whose probes the core form places: a clause's outcomes,
+    -- a binding clause's, a switch arm's and a guarded arm's. One the
+    -- evaluator refused would count as `functiongraph` does by being it.
+    for _, name in ipairs({"classify", "lookup", "graded", "find", "run"}) do
+        assert(evaluated[name], "the evaluator did not build " .. name)
+    end
     assertFixtureCounts(hits, manifest)
     local _, reference = fixtureRun(false)
     for key, count in pairs(reference) do
@@ -409,6 +459,155 @@ function M.theEvaluatorCountsWhatFunctionGraphCounts()
     for key in pairs(hits) do
         assert(reference[key], "the evaluator counted site " .. key .. ", which functiongraph does not")
     end
+end
+
+-- A switch of an `else` arm alone has no case to hang its arm on: the
+-- evaluator builds it (`functiongraph` asks for a case), and a count before
+-- the arm does not take the arm's place.
+function M.aSwitchOfOnlyAnElseArmGivesItsValueCounted()
+    local path = "coverage-fixture/onlyelse.nupp"
+    local source = table.concat(
+        {
+            "module onlyelse",
+            "",
+            "export function run(n: integer): string",
+            "    local label = switch n do",
+            "        else -> \"only\"",
+            "    end",
+            "    return label .. n",
+            "end",
+            "",
+        },
+        "\n"
+    )
+    for _, covered in ipairs({false, true}) do
+        local bytes, manifest, profile = lowered(path, "onlyelse", covered, true, source)
+        local built = false
+        for owner, taken in pairs(profile.routes) do
+            built = built or owner.kind == "function" and owner.name == "run" and taken == true
+        end
+        assert(built, "the evaluator builds a switch of an else arm alone")
+        local answer, hits = countedRun(path, function()
+            local module, problem = load(bytes, "@" .. path, "b")
+            assert(problem == nil, problem)
+
+            return module.run(3)
+        end)
+        test.eq(answer, "only3", covered and "a counted else arm gives its value" or "an else arm gives its value")
+        if covered then
+            local arm = nil
+            for _, site in ipairs(manifest.sites) do
+                if site.kind == "statement" and site.line == 5 then
+                    arm = site
+                end
+            end
+            test.eq(hits[tostring(assert(arm, "the else arm is a site").id)], 1, "the else arm counts its run")
+        else
+            test.eq(next(hits), nil, "an ordinary chunk counts nothing")
+        end
+    end
+end
+
+-- What `nupp test --coverage` asks of a build: the program a coverage build
+-- packages is instrumented and carries its counters, the build state records
+-- the sites the lowering numbered, and neither build is handed the other's
+-- bundle or leaves its instrumentation on what the next one compiles.
+function M.aCoverageBuildPackagesAnInstrumentedProgram()
+    if os.getenv("NUPP_CORE_RUNTIME") == nil then
+        test.suite.skip("no core runtime to package a binary with")
+        return
+    end
+    local fs = require("nupp.compiler.fs")
+    local project = require("nupp.tools.build.project")
+    local dir = os.tmpname()
+    os.remove(dir)
+    assert(fs.mkdir(dir))
+    assert(
+        fs.writeFile(
+            fs.join(dir, "nupp.lua"),
+            [[return {build = {kind = "binary", stub = "nupp", entries = {"main"}}}]]
+        )
+    )
+    assert(
+        fs.writeFile(
+            fs.join(dir, "main.nupp"),
+            table.concat(
+                {
+                    "local function pick(n: integer): string",
+                    "    if n > 0 then",
+                    "        return \"positive\"",
+                    "    end",
+                    "    return \"other\"",
+                    "end",
+                    "",
+                    "print(pick(1))",
+                    "",
+                },
+                "\n"
+            )
+        )
+    )
+
+    -- One build of the project: its program bundle and its recorded sites.
+    local function build(covered)
+        local produced, diagnostics = {}, {}
+        local status = project.build(dir, {
+            coverage = covered,
+            produced = produced,
+            diagnostics = diagnostics,
+            quiet = true,
+        })
+        local seen = {}
+        for _, diagnostic in ipairs(diagnostics) do
+            seen[#seen + 1] = tostring(diagnostic.code) .. " " .. tostring(diagnostic.msg)
+        end
+        test.eq(status, 0, "the build succeeds: " .. table.concat(seen, "; "))
+        local bundle = nil
+        for _, output in ipairs(produced.outputs or {}) do
+            if output:match("%.bundle$") then
+                assert(bundle == nil, "a binary has one program bundle")
+                bundle = read(fs.join(dir, output))
+            end
+        end
+        local state = require("nupp.tools.build.cache").loadState(fs.join(dir, "build/.nupp-state.json"))
+        local manifest = nil
+        for _, record in pairs(state.modules or {}) do
+            if record.coverage ~= nil then
+                assert(manifest == nil, "the project has one module to count")
+                manifest = record.coverage
+            end
+        end
+
+        return assert(bundle, "the build names its program bundle"), manifest
+    end
+
+    local ok, problem = pcall(function()
+        local ordinary, unrecorded = build(false)
+        assert(not ordinary:find("nupp.runtime.coveragecounter", 1, true), "an ordinary program carries no counters")
+        test.eq(unrecorded, nil, "an ordinary build records no sites")
+
+        local instrumented, manifest = build(true)
+        assert(
+            instrumented:find("nupp.runtime.coveragecounter", 1, true),
+            "a coverage build is not handed the ordinary bundle, and its program carries the counters"
+        )
+        assert(manifest, "a coverage build records the module it instrumented")
+        assert(instrumented:find(manifest.path, 1, true), "a probe files its hits under the recorded path")
+        local kinds = {}
+        for _, site in ipairs(manifest.sites) do
+            kinds[site.kind] = (kinds[site.kind] or 0) + 1
+        end
+        assert(
+            (kinds["function"] or 0) >= 1 and (kinds.branch or 0) >= 1 and (kinds.statement or 0) >= 4,
+            "the state records the sites the lowering numbered: " .. json.encode(kinds)
+        )
+
+        local again, cleared = build(false)
+        test.eq(again, ordinary, "an ordinary build after it is neither instrumented nor handed its bundle")
+        test.eq(cleared, nil, "and records no sites")
+    end)
+    assert(os.remove(dir, true))
+    assert(ok, problem)
 end
 
 return M

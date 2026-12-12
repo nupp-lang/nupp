@@ -3040,6 +3040,9 @@ local PROCESS_ISOLATED = {
     templatelovetest = true,
     templategametest = true,
 
+    -- Unsets a variable of the process's environment for one of its builds.
+    targetmanifesttest = true,
+
     bundlefactorytest = true,
     bundlecomponenttest = true,
     bundlebootstraptest = true,

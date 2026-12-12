@@ -576,8 +576,22 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
                 need(block ~= nil and profile.valueKind(g, matched) == profile.booleanKind, "numeric switch match kind")
                 local parent = block
                 local yes, no = branch(), branch()
-                parent.term = {kind = "branch", value = matched, edges = {yes.edge, no.edge}, pos = position(arm)}
+                -- A coverage build counts a guarded arm's match before its
+                -- guard is asked: a value the arm does not match is counted
+                -- on its own way to the next arm, which a failed guard joins
+                -- past the count.
+                local missed = covered and arm.guard and branch() or nil
+                parent.term = {
+                    kind = "branch",
+                    value = matched,
+                    edges = {yes.edge, (missed or no).edge},
+                    pos = position(arm)
+                }
                 resume(yes)
+                if covered then
+                    probe(arm, covered.branches[arm], ":true")
+                    probe(arm, covered.statements[arm])
+                end
                 if typed then
                     bindPattern(arm)
                 end
@@ -595,14 +609,17 @@ local function compileOwner(fn: any, options: any, profile: any, site: any): any
                     end
                 end
                 if block then
-                    if covered then
-                        probe(arm, covered.branches[arm], ":true")
-                        probe(arm, covered.statements[arm])
-                    end
                     complete(arm)
                 end
+                if missed then
+                    resume(missed)
+                    probe(arm, covered.branches[arm], ":false")
+                    if block then
+                        jump(no, arm)
+                    end
+                end
                 resume(no)
-                if covered then
+                if covered and not missed then
                     probe(arm, covered.branches[arm], ":false")
                 end
             end
