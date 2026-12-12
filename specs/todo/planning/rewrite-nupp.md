@@ -191,13 +191,15 @@ graph TD
 graph TD
   subgraph phase_core_main_delivery["core-main-delivery Validate and promote the native core"]
     macos_hosted_catalog_followup["macos-hosted-catalog-followup Complete the repaired hosted macOS catalog"]
-    core_main_candidate["core-main-candidate Prepare and validate the native core promotion candidate"]
+    core_main_port["core-main-port Port main's commits to core-dev"]
+    core_main_candidate["core-main-candidate Record the native core promotion candidate"]
     core_main_promotion["core-main-promotion Promote the accepted native core to Nupp main"]
   end
   subgraph phase_rewrite_nupp_runtime["rewrite-nupp-runtime Deliver the remaining native runtime work"]
     rewrite_nupp_runtime["rewrite-nupp-runtime Deliver the remaining native runtime work"]
   end
   spec_nupp_native_runtime[["spec nupp-native-runtime"]]
+  core_main_port --> core_main_candidate
   macos_hosted_catalog_followup --> core_main_promotion
   core_main_candidate --> core_main_promotion
   core_main_promotion --> rewrite_nupp_runtime
@@ -212,9 +214,14 @@ graph TD
     - [ ] `macos-hosted-catalog-followup` Complete the repaired hosted macOS catalog
       - Run every configured catalog and compiler-workload shard on one exact source revision, including normal and spill coverage. Resolve failures and timeouts and retain the expected-case inventory.
       - The [Native core CI follow-up](../../done/testing/ci-reliability-and-speed.md#native-core-ci-follow-up) section records the workflow run, covered revision, shard durations and cache reuse.
-    - [ ] `core-main-candidate` Prepare and validate the native core promotion candidate
-      - Reconcile current main and core-dev in a candidate revision. Record its SHA, required CI and native bootstrap evidence.
-      - `specs/done/runtime/native-core-landing.md` records the candidate SHA, its required CI run and its native bootstrap evidence.
+    - [ ] `core-main-reconcile` Reconcile main and core-dev
+      - [ ] `core-main-port` Port main's commits to core-dev
+        - Each commit on main that core-dev lacks since their merge base is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists it as not needed, with the reason and the core-dev equivalent when one exists.
+        - A fix to a file core-dev removed with the Rust VM is checked for a core-dev equivalent, including the Windows hostevents, browser channel and macOS shell-lane fixes.
+        - Required core-dev CI passes on the ported revision.
+      - [ ] `core-main-candidate` Record the native core promotion candidate
+        - Merge current main into core-dev in a candidate revision, resolving each conflict to the ported core-dev side.
+        - `specs/done/runtime/native-core-landing.md` records the candidate SHA, its required CI run and its native bootstrap evidence.
   - [ ] `core-main-promotion` Promote the accepted native core to Nupp main (**MANUAL**)
     - Door: one-way: advancing main replaces the Rust workspace that main's users build with the native core.
     - Review both results. If the candidate changes inputs covered by the catalog receipt, rerun the affected shards on the candidate before promotion.
