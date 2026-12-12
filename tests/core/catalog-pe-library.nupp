@@ -1,0 +1,24 @@
+module nupp.core.catalogpelibrary
+
+-- A library held as a value, built by the partial evaluator: a guest graph
+-- reads the library by its name, as functiongraph does, where its members
+-- still fold. Case peLibraryLowered builds the same program through
+-- functiongraph alone, and both answer the same result. No in-process
+-- catalog carries the library projections, so the core alone runs this.
+
+-- A table holding a library.
+local function library(): integer
+    local holder = {maths = math}
+    return holder.maths.max(3, 7)
+end
+
+-- A library returned whole, and a member read through it.
+local function lowest(): integer
+    local lib = math
+    return lib.min(4, 2) + (math.huge > 0 and 1 or 0)
+end
+
+assert(library() == 7)
+assert(lowest() == 3)
+
+export const result = library() * 10 + lowest()

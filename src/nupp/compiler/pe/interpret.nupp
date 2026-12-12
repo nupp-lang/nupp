@@ -208,6 +208,13 @@ eval = function(f: any, e: any): any
             error("interpret: global " .. tostring(e.name) .. " is run-time state", 0)
         end
         return _G[e.name]
+    elseif kind == "module" then
+        -- A required module is the run's, which a build-time
+        -- interpretation does not load.
+        if f.state.charge ~= nil then
+            error("interpret: module " .. tostring(e.name) .. " is run-time state", 0)
+        end
+        return require(e.name)
     elseif kind == "unop" then
         return numeric.unary(e.op, eval(f, e.operand))
     elseif kind == "binop" then
@@ -310,16 +317,28 @@ exec = function(f: any, stats: {any}): integer
             end
         elseif kind == "set" then
             write(f, s.var, eval(f, s.value))
+        elseif kind == "store" and s.global then
+            -- A global is the run's own state, which a build-time
+            -- interpretation never writes.
+            if f.state.charge ~= nil then
+                error("interpret: global " .. tostring(s.name) .. " is run-time state", 0)
+            end
+            rawset(_G, s.name, eval(f, s.value))
         elseif kind == "store" then
             local object = eval(f, s.object)
             local key = eval(f, s.key)
             object[key] = eval(f, s.value)
         elseif kind == "eval" then
             evalList(f, {s.value})
+        elseif kind == "function" and s.assigns then
+            -- `function f()` assigns the local declared before it.
+            write(f, s.var, closure(f, s.fn))
         elseif kind == "function" then
             -- Declared first, so the closure sees itself.
             declare(f, s.var, nil)
             write(f, s.var, closure(f, s.fn))
+        elseif kind == "pragma" then
+            -- A pragma is checked; the statement it scopes follows it.
         elseif kind == "if" then
             local signal = exec(f, numeric.truthy(eval(f, s.test)) and s.yes or s.no)
             if signal ~= NORMAL then

@@ -94,6 +94,12 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     -- variable, since writing one would open the merge early.
     ctx.hold = function(value: integer): any
         local handle: any = {value}
+        local pending = b.current
+        if type(pending) == "table" and #pending.entries == 1 and #pending.selections == 0 then
+            -- An arm no block holds yet, which one edge reaches: its block
+            -- is made now, so the value held there can be written.
+            builder.block(b)
+        end
         if type(b.current) == "number" then
             handle.var = builder.temp(b)
             builder.write(b, handle.var, value)

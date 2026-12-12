@@ -237,7 +237,7 @@ function M.unsupportedSyntaxIsRefusedByName()
     checker.check(parsed, "pegoto.nupp", env)
     local ok, problem = pcall(coreform.desugar, parsed.root, "pegoto.nupp")
     test(not ok, "goto desugared")
-    test(tostring(problem):find("unsupported statement gotoStmt at 2:5", 1, true), tostring(problem))
+    test(tostring(problem):find("unsupported goto other than to the end of its loop at 2:5", 1, true), tostring(problem))
 end
 
 return M

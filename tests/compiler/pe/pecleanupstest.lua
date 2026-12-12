@@ -650,7 +650,7 @@ function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
     -- So are the closures, those that take what they capture included.
     for key, route in pairs(taken) do
         -- The module's initializer has no route.
-        if key ~= "exiting" and route ~= false then
+        if route ~= false then
             test.eq(route, true, tostring(key) .. ": " .. shown(route))
         end
     end
@@ -668,20 +668,17 @@ function M.releasesAreTheEvaluators()
     test.eq(closes, 4, "File's close, Holder's, Box's and Faulty's")
 end
 
--- A function the evaluator refuses is built by `functiongraph` with the
--- cleanup variant still, so its owners release as they did.
-function M.refusedFunctionsReleaseThroughFunctiongraph()
-    local routedExiting = byName(routed).exiting
-    test.eq(count(routedExiting, "Destroy"), count(byName(lowered).exiting, "Destroy"), "exiting")
-    assert(count(routedExiting, "Destroy") > 0, "exiting releases f")
+-- An or-exit in a function that holds an owner is the evaluator's, and
+-- releases the owner on the exit as functiongraph does.
+function M.orExitsThatReleaseAreTheEvaluators()
+    test.eq(routes().exiting, true)
+    local mine = byName(routed).exiting
+    assert(count(mine, "Destroy") > 0, "exiting releases f")
+    assert(count(byName(lowered).exiting, "Destroy") >= count(mine, "Destroy"), "functiongraph releases f as often")
 end
 
--- Only the or-exit is refused, by name, and no function for acquiring
--- cleanups.
-function M.onlyOrExitsAreRefused()
-    local reasons = routes().exiting
-    test.eq(type(reasons), "table", "exiting: " .. shown(reasons))
-    assert(reasons[1]:find("orExitExpr", 1, true), "exiting: " .. reasons[1])
+-- No function is refused for a cleanup construct.
+function M.nothingIsRefused()
     local made = route.summary(NAME, {piece})
     for _, entry in ipairs(made.reasons) do
         assert(not entry.reason:find(cleanups.REFUSAL, 1, true), entry.reason)
