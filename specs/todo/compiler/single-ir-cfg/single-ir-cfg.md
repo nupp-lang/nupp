@@ -20,9 +20,8 @@ replaces this builder construct by construct and emits the same graph.
 One older route still exists.
 [`lower.emit`](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/nupp/compiler/vm/lower.nupp)
 uses the Nupp legacy emitter. Its remaining call sites include
-`compiler/vm/chunks.nupp`, `tools/vm/project.nupp` and
-`bench/emitbench.nupp`. Review or migrate those consumers before removing
-the emitter. The [opcode retirement design](opcode-retirement.md) records
+`compiler/vm/chunks.nupp` and `tools/vm/project.nupp`. Review or migrate
+those consumers before removing the emitter. The [opcode retirement design](opcode-retirement.md) records
 the bytecode compatibility constraints and the removal criteria.
 
 Preserve the validation boundary for untrusted images and loaded programs.
