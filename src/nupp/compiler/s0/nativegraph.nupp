@@ -20,6 +20,65 @@ local comparisons: {
     [string]: string
 } = {["=="] = "eq", ["~="] = "ne", ["<"] = "lt", ["<="] = "le", [">"] = "gt", [">="] = "ge"}
 
+-- Where operation `index` of `block` is the choice that sign extends the
+-- low bits of a word, as `integerBits` writes it: `p & sign ~= 0` chooses
+-- `p | high` over `p`, `sign` the top bit kept and `high` every bit above
+-- it. Returns the word and the number of bits kept. The word is `p`, or
+-- what `p` masks to exactly those bits.
+local function signExtension(block: any, index: integer): (integer?, integer)
+    local function made(value: any): integer?
+        for at = index - 1, 1, -1 do
+            if block.dst[at] == value then
+                return at
+            end
+        end
+
+        return nil
+    end
+
+    local function literal(value: any): integer?
+        local at = made(value)
+        if at == nil or block.op[at] ~= "NativeConstant" then
+            return nil
+        end
+
+        return math.tointeger(tonumber(block.args[at][1]))
+    end
+
+    local args = block.args[index]
+    local test, chosen, kept = made(args[1]), made(args[2]), args[3]
+    if test == nil or chosen == nil or block.op[test] ~= "NativeICmp" or block.op[chosen] ~= "IOr" then
+        return nil, 0
+    end
+    local compared = block.args[test]
+    local masked = made(compared[1])
+    if compared[3] ~= "~=" or literal(compared[2]) ~= 0 or masked == nil or block.op[masked] ~= "IAnd" then
+        return nil, 0
+    end
+    local sign = literal(block.args[masked][2])
+    local high = literal(block.args[chosen][2])
+    if block.args[masked][1] ~= kept
+        or block.args[chosen][1] ~= kept
+        or sign == nil
+        or high == nil
+        or sign <= 0
+        or sign & sign - 1 ~= 0
+        or high ~= -(sign << 1)
+    then
+        return nil, 0
+    end
+    local width: integer = 1
+    while 1 << width - 1 ~= sign do
+        width = width + 1
+    end
+    local low = made(kept)
+    if low ~= nil and block.op[low] == "IAnd" and literal(block.args[low][2]) == (sign << 1) - 1 then
+        return block.args[low][1], width
+    end
+
+    return kept, width
+end
+
 local floatOps: {
     [string]: string
 } = {
@@ -640,17 +699,26 @@ local function lower(
                     yield nil
                 end
                 case "NativeSelect" -> do
-                    selectTail[1] = args[2] + 1
-                    emit(
-                        "select",
-                        result,
-                        args[1] + 1,
-                        args[3] + 1,
-                        selectTail,
-                        machineKind(g.exactTypes[destination]),
-                        0,
-                        nil
-                    )
+                    local extended, width = signExtension(block, index)
+                    if extended ~= nil then
+                        -- The low `width` bits of a word, sign extended:
+                        -- two shifts in place of a test and a choice.
+                        local amount = emit("iconst", nil, nil, nil, nil, "i64", 0, tostring(64 - width))
+                        local raised = emit("ishl", nil, extended + 1, amount, nil, "i64", 0, nil)
+                        emit("sshr", result, raised, amount, nil, "i64", 0, nil)
+                    else
+                        selectTail[1] = args[2] + 1
+                        emit(
+                            "select",
+                            result,
+                            args[1] + 1,
+                            args[3] + 1,
+                            selectTail,
+                            machineKind(g.exactTypes[destination]),
+                            0,
+                            nil
+                        )
+                    end
                     yield nil
                 end
                 case "NativeBoolean" -> do
