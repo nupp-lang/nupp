@@ -60,6 +60,8 @@ Dispositions of removed `lower.emit` callers:
 - `tests/vmdefaultmethodtest.lua` VM arm: deleted. The suite runs its fragments through `program.run`.
 - Listing assertions on legacy mnemonics (`vmasserttest`, `vmindexkeytest`, `switchtest`, `simdapiidentitytest`, `soatest`, `apiidentitytest`): removed, keeping each case's behaviour assertions. `vmcolumnarsimdtest`'s two frozen-VM refusals became a run that reads the named field through both forms on the core.
 - `tests/tools/coverage/coveragetest.lua` `lowered`: kept and marked legacy only. The core has no coverage request, so it goes or is ported with the decision on coverage.
+||||||| d64766630
+- `tools/vm/project.nupp` `project.inspect`: its callers moved. `nupp bc` and the language server's `bytecode` and `image` artifacts list the file through `compiler/vm/coreinspect.nupp`, which checks it in the project's environment, lowers it alone as `nupp run` does (`corechunk.describeModule`) and derives its code with `coregraphexecutable.fromChecked`, which keeps each instruction and its line. Listings name core instructions and report the backend as `core`. `project.inspect` itself has no caller left and goes with the rest of `tools/vm/project.nupp`'s legacy entries.
 
 The older f64 vector operations are the clearest redundant group. The
 compiler uses the typed `VOp`, `VSplatN`, `VExtractN`, and span operations

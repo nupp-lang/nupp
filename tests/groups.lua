@@ -273,7 +273,7 @@ end
 for name in (
     [[
 callargumenttest compilerbackendtest coregraphbudgettest
-corebuildoutputtest coregraphcatalogtest coregraphcodectest coregraphcontractstest coregraphexecutabletest coreopcodeidstest corepiecetest
+corebuildoutputtest coregraphcatalogtest coregraphcodectest coregraphcontractstest coregraphexecutabletest coreopcodeidstest corepiecetest coreinspecttest
 coretaskownershiptest ownedcallablestest corewarnlogtest declaredborrowtest densecstwalktest corelibrarycallstest
 functioncleanuptest graphcallfronttest graphclosuretest graphguestbranchtest graphinvoketest
 guestartifactcallstest guestshardtest imagebytestest iofileargumenttest iofilepositionstest iopathargumenttest
@@ -294,9 +294,7 @@ workerreporttest
 ):gmatch("%S+") do
     scopes[name] = "integration"
 end
-for name in (
-    "targetmanifesttest"
-):gmatch("%S+") do
+for name in ("targetmanifesttest"):gmatch("%S+") do
     scopes[name] = "delivery"
 end
 scopes.opensslpintest = "delivery"

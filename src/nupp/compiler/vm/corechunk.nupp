@@ -227,6 +227,22 @@ export function useEnvironment(env: any): nil
     projectEnvironment = env ~= nil
 end
 
+--- Calls `body` with module instance chunks checked in `env`, then puts back
+--- whichever environment and recording session were held before: a caller
+--- that lists one file borrows the checking, where `useEnvironment` would
+--- discard what the process had made, its prelude included.
+---
+--- @return whether `body` returned, then its two results or what it raised
+--- @raises never
+export function inEnvironment(env: any, body: function(): (any, any)): (boolean, any, any)
+    local source, session, project = held.source, held.session, projectEnvironment
+    held.source, held.session, projectEnvironment = env, nil, true
+    local ok, first, second = pcall(body)
+    held.source, held.session, projectEnvironment = source, session, project
+
+    return ok, first, second
+end
+
 --- Whether module instances are checked in a project's environment
 --- (`useEnvironment`), which keeps no chunk.
 export function checksInProject(): boolean
