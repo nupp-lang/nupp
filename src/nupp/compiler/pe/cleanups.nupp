@@ -50,19 +50,12 @@ local freshOwner = functioncleanup.freshOwner
 export const REFUSAL = "evaluate: unsupported function that acquires cleanups"
 
 -- Statements whose expressions decide what runs: a fresh owner made in one
--- would need a release on some paths only.
+-- would need a release on some paths only, which `functiongraph` refuses
+-- too. A `for`'s controls are evaluated once, before the loop, and a
+-- `repeat`'s test in its body, whose end releases what the test made.
 const CONTROL: {
     [string]: boolean
-} = {
-    ifStmt = true,
-    ifClause = true,
-    elseifClause = true,
-    elseClause = true,
-    whileStmt = true,
-    repeatStmt = true,
-    fornumStmt = true,
-    forinStmt = true
-}
+} = {ifStmt = true, ifClause = true, elseifClause = true, elseClause = true, whileStmt = true}
 
 const LOGICAL: {[string]: boolean} = {["and"] = true, ["or"] = true, ["??"] = true}
 
@@ -83,14 +76,42 @@ end
 -- The ownership intrinsics released here: `drop` runs its owner's release,
 -- `release` takes its argument's obligation, `manage` gives it to the cell it
 -- makes, a borrow passes its value by, and `adopt` makes a fresh owner of it.
--- `own.attemptall(v, ...)` takes v through `ctx.takeArgument`.
+-- `own.attemptall(v, ...)` takes v through `ctx.takeArgument`. A partition,
+-- a region and a pin are views of a buffer that stays its holder's.
 const INTRINSICS: {
     [string]: boolean
-} = {drop = true, release = true, borrow = true, borrowFrom = true, manage = true, adopt = true, attemptAll = true}
+} = {
+    drop = true,
+    release = true,
+    borrow = true,
+    borrowFrom = true,
+    manage = true,
+    adopt = true,
+    attemptAll = true,
+    partition = true,
+    region = true,
+    pin = true
+}
 
 -- What an owner is reinitialized from: a fresh result or another owner,
--- which hands it its obligation.
-const REFILLS: {[string]: boolean} = {call = true, methodCall = true, name = true}
+-- which hands it its obligation, or the value a `do` or `switch` expression
+-- gives, which took over the obligation of what an arm or a `yield` gave.
+const REFILLS: {[string]: boolean} = {call = true, methodCall = true, name = true, doExpr = true, switchExpr = true}
+
+-- Whether statement `node` has one value, a `switch` that gives an owner:
+-- each arm's value passes to the switch's, so an arm's fresh owner is not
+-- one only some paths release.
+local function owningSwitch(node: any): any
+    local kind = node.kind
+    if (kind == "localStmt" or kind == "assignStmt" or kind == "returnStmt") and #(node.exprs or {}) == 1 then
+        local value = node.exprs[1]
+        if value.kind == "switchExpr" and value.inferredType ~= nil and value.inferredType.tag == "affine" then
+            return value
+        end
+    end
+
+    return nil
+end
 
 -- What of checked `node` this slice does not release, or nil. `conditional`
 -- when it is in an expression only some paths evaluate.
@@ -126,7 +147,7 @@ local function unsupported(node: any, conditional: boolean): string?
                 local spread = spreads and index >= #exprs
                 local written = spread and last or exprs[index]
                 if kind == "compoundAssign"
-                    or #targets ~= #exprs and not spreads
+                    or #targets > #exprs and not spreads
                     or assigned[definition]
                     or spread and fromResults
                 then
@@ -138,18 +159,6 @@ local function unsupported(node: any, conditional: boolean): string?
                     return "assignment over an owner"
                 end
             end
-        end
-    end
-    -- `local x = do ... end`, `x = do ... end` and `return do ... end` give
-    -- the value a `yield` gives: an owner one yields is not passed on here.
-    if (kind == "localStmt" or kind == "assignStmt" or kind == "returnStmt") and #(node.exprs or {}) == 1 then
-        local value = node.exprs[1]
-        local affine = value.inferredType ~= nil and value.inferredType.tag == "affine"
-        if value.kind == "doExpr" and affine then
-            return "owner a do expression yields"
-        elseif value.kind == "switchExpr" and kind == "returnStmt" and affine then
-            -- Each arm returns its value staged, where none is retained.
-            return "owner a returned switch gives"
         end
     end
     if kind == "call" and freshOwner(node) and conditional then
@@ -221,6 +230,8 @@ export function refusal(p: any, owner: any): string?
     if tops == nil then
         return REFUSAL .. ": body that is not a block in " .. tostring(owner.name)
     end
+    -- The arms of each statement's `switch` that gives an owner.
+    local arms: {[any]: boolean} = {}
     local walk: function(any, boolean): string?
     walk = function(node: any, conditional: boolean): string?
         if type(node) ~= "table" or cst.isToken(node) then
@@ -240,6 +251,15 @@ export function refusal(p: any, owner: any): string?
         local kind = node.kind
         local children: any = kind == "block" and node.stats or node
         local inner = conditional
+        local chosen = owningSwitch(node)
+        if chosen ~= nil then
+            for _, arm in ipairs(chosen.cases) do
+                arms[arm] = true
+            end
+            if chosen.elseCase ~= nil then
+                arms[chosen.elseCase] = true
+            end
+        end
         if kind == "block" then
             inner = false
         elseif kind == "binop" and LOGICAL[node.op and node.op.text or ""]
@@ -250,7 +270,11 @@ export function refusal(p: any, owner: any): string?
             inner = true
         end
         for _, child in ipairs(children) do
-            local why = walk(child, inner)
+            -- What an arm of such a switch gives is not conditional: its
+            -- owner passes to the switch's value and its other temporaries
+            -- are released as the arm ends.
+            local given = arms[node] and (child == node.expr or child == node.body)
+            local why = walk(child, inner and not given)
             if why ~= nil then
                 return why
             end
@@ -528,6 +552,49 @@ export function reinitialize(ev: any, node: any, value: integer): nil
     builder.write(b, entry.flag, {known = true, value = true})
 end
 
+--- The owner the value of checked node `node` carries, a fresh result's or a
+--- moved owner's, passes to what receives that value: the value a `do` or
+--- `switch` expression gives, or the caller of a staged return. True when it
+--- carried one the function holds.
+export function pass(ev: any, node: any): boolean
+    if node == nil or not builder.reachable(ev.b) then
+        return false
+    end
+    local owner = expressionOwner(node)
+    local state = ev.cleanups
+    if owner ~= nil and owner.field ~= nil and state.byOwner[owner.owner] ~= nil then
+        take(ev, node, owner)
+        return true
+    elseif owner ~= nil and owner.field == nil and state.byOwner[owner] ~= nil then
+        transfer(ev, owner)
+        return true
+    end
+
+    return false
+end
+
+--- Whether the function reinitializes the owner declared by `definition`
+--- from a `do` or `switch` expression somewhere.
+export function refillable(ev: any, definition: any): boolean
+    return ev.cleanups.chosen[definition] ~= nil
+end
+
+--- `value`, which a `do` or `switch` expression gave and which holds the
+--- obligation of what its arm or `yield` passed it, reinitializes the moved
+--- owner declared by `definition`: it is live again and holds `value`.
+export function refill(ev: any, definition: any, value: integer): nil
+    local b = ev.b
+    if not builder.reachable(b) then
+        return
+    end
+    local entry = ev.cleanups.byOwner[ev.cleanups.chosen[definition]]
+    if entry == nil then
+        error(REFUSAL .. ": a reinitialization of an owner the function does not hold", 0)
+    end
+    builder.write(b, entry.value, value)
+    builder.write(b, entry.flag, {known = true, value = true})
+end
+
 --- The index of the target of assignment `stat` that a moved owner is, which
 --- the results of call `node`, spread over the targets from its own index on,
 --- refill; nil when none is.
@@ -745,8 +812,16 @@ end
 -- Every owner checked `node`, a function's body, moves or reinitializes:
 -- the owners whose liveness a loop in it may change, and of those the
 -- reinitialized, whose value it may. `reinits` maps each value that
--- reinitializes an owner, as the evaluator computes it, to that owner.
-local function moves(node: any, into: {[any]: boolean}, refilled: {[any]: boolean}, reinits: {[any]: any}): nil
+-- reinitializes an owner, as the evaluator computes it, to that owner, and
+-- `chosen` the declaration of each owner a `do` or `switch` expression
+-- reinitializes to that owner.
+local function moves(
+    node: any,
+    into: {[any]: boolean},
+    refilled: {[any]: boolean},
+    reinits: {[any]: any},
+    chosen: {[any]: any}
+): nil
     if type(node) ~= "table" or cst.isToken(node) then
         return
     end
@@ -759,12 +834,16 @@ local function moves(node: any, into: {[any]: boolean}, refilled: {[any]: boolea
     local reinit = node.automaticOwnerReinit
     if reinit ~= nil and reinit.field == nil then
         into[reinit.owner], refilled[reinit.owner] = true, true
-        reinits[functioncleanup.source(node)] = reinit.owner
+        local source = functioncleanup.source(node)
+        reinits[source] = reinit.owner
+        if (source.kind == "doExpr" or source.kind == "switchExpr") and reinit.owner.entry ~= nil then
+            chosen[reinit.owner.entry.definition] = reinit.owner
+        end
     elseif reinit ~= nil then
         reinits[functioncleanup.source(node)] = false
     end
     for _, child in ipairs(node.kind == "block" and node.stats or node) do
-        moves(child, into, refilled, reinits)
+        moves(child, into, refilled, reinits, chosen)
     end
 end
 
@@ -786,10 +865,19 @@ export function start(ev: any, profile: any, owner: any): nil
     local moved: {[any]: boolean} = {}
     local refilled: {[any]: boolean} = {}
     local reinits: {[any]: any} = {}
+    local chosen: {[any]: any} = {}
     for _, top in ipairs(bodyBlocks(owner) or {}) do
-        moves(top, moved, refilled, reinits)
+        moves(top, moved, refilled, reinits, chosen)
     end
-    local state = {entries = {}, byOwner = {}, profile = profile, moved = moved, refilled = refilled, reinits = reinits}
+    local state = {
+        entries = {},
+        byOwner = {},
+        profile = profile,
+        moved = moved,
+        refilled = refilled,
+        reinits = reinits,
+        chosen = chosen
+    }
     ev.cleanups = state
     local ctx = ev.ctx
     local b = ev.b

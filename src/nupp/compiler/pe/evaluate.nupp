@@ -2864,6 +2864,9 @@ local function returnFrom(ev: any, s: any): nil
         local staged = s.staged or {}
         for i, node in ipairs(staged) do
             ev.prepared[node] = lift(ev, s, eval(ev, s.values[i]))
+            -- An owner a returned `do` or `switch` gives passes to the
+            -- caller, as `functiongraph` transfers what an arm gives.
+            cleanups.pass(ev, s.values[i].node)
         end
         cleanups.ret(ev, s.node, false)
         for _, node in ipairs(staged) do
@@ -3098,6 +3101,26 @@ local function guestValues(ev: any, exprs: {any}, count: integer): any
     return out
 end
 
+-- `x`, what `set` statement `s` writes in a function that holds owners. The
+-- value a `do` or `switch` expression gives is written to a variable of the
+-- core form's: an owner an arm or a `yield` gives passes to that value, as
+-- `functiongraph` transfers it there. Written from that variable to an owner
+-- the function moved, it reinitializes the owner, which is live again.
+local function delivered(ev: any, s: any, x: any): any
+    local target = ev.m.vars[s.var]
+    if target.definition == nil then
+        if s.value.node ~= nil and cleanups.pass(ev, s.value.node) then
+            ev.delivered[s.var] = true
+        end
+    elseif s.value.kind == "var" and ev.delivered[s.value.var] and cleanups.refillable(ev, target.definition) then
+        local value = lift(ev, s, x)
+        cleanups.refill(ev, target.definition, value)
+        return value
+    end
+
+    return x
+end
+
 exec = function(ev: any, stats: {any}, start: integer?): nil
     local b = ev.b
     local scope = frame(ev).scope
@@ -3153,6 +3176,18 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             if not builder.reachable(b) then
                 break
             end
+            local absent = ev.absent ~= nil
+                and s.node == nil
+                and #s.vars == 1
+                and s.values[1].node ~= nil
+                and ev.absent[s.values[1].node]
+                or nil
+            if absent and guest.lower(ev, "absentBinding", absent) then
+                -- `if x = e then` whose `e` the target never answers: `e`
+                -- is evaluated and the arm is not built, as `functiongraph`
+                -- neither tests it nor enters it.
+                values = {n = 1, K(nil)}
+            end
             if ev.cleanups ~= nil and s.node ~= nil and s.node.kind == "localStmt" and cleanups.binds(s.node) then
                 -- A name that owns its value holds it from here.
                 local made: {integer} = {}
@@ -3178,6 +3213,8 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             guestCaptureWrite(ev, s, eval(ev, s.value))
         elseif kind == "set" and ev.m.vars[s.var].owner == nil then
             refuse(ev, s, "write of module state " .. ev.m.vars[s.var].name)
+        elseif kind == "set" and ev.cleanups ~= nil then
+            write(ev, s, varSlot(ev, s.var), delivered(ev, s, eval(ev, s.value)))
         elseif kind == "set" then
             write(ev, s, varSlot(ev, s.var), eval(ev, s.value))
         elseif kind == "function" and ev.tagged then
@@ -3555,6 +3592,15 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     end
     if ev.profile ~= nil then
         cleanups.start(ev, chosen, owner)
+        ev.delivered = {}
+    end
+    -- The binding clauses of this owner whose value the target never
+    -- answers, by the call each binds.
+    for clause, fact in pairs(p.absentBindings or {}) do
+        if fact.owner == owner.id then
+            ev.absent = ev.absent or {}
+            ev.absent[fact.call] = clause
+        end
     end
     if fn.line then
         builder.position(b, fn.line, fn.col or 0)
