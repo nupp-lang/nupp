@@ -25,7 +25,7 @@ local CTYPE: {
 
 -- The vector kinds as C the compiler turns into the target's vector
 -- instructions: a function that has one defines these before itself.
-local VECTOR_TYPES = "typedef uint64_t nupp_int64x2 __attribute__((vector_size(16), aligned(8), may_alias));"
+local VECTOR_TYPES = "typedef uint64_t nupp_int64x2 __attribute__((vector_size(16), aligned(1), may_alias));"
 
 local ARITHMETIC: {[string]: string} = {IAdd = "+", ISub = "-", NativeIMul = "*", IAnd = "&", IOr = "|", IXor = "^"}
 local FLOAT_ARITHMETIC: {[string]: string} = {FAdd = "+", FSub = "-", FMul = "*", FDiv = "/"}

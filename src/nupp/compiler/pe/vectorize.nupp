@@ -153,6 +153,9 @@ local function loops(g: any, cfg: any): {any}
     return found
 end
 
+-- The most floats a loop may carry round and still be vectorized.
+const CARRIED_FLOATS = 8
+
 -- What `loop` of `g` is as a sum this pass vectorizes, or nil: the places
 -- among the header's parameters of its `index` and its `sum`, the `base`
 -- and the `bound` as values the header reads (parameters of the header or
@@ -249,6 +252,17 @@ local function reduction(g: any, loop: any): any
     end
     local indexValue: integer = h.params[index as integer]
     if kinds[indexValue] ~= "int64" or kinds[h.params[sum as integer]] ~= kinds[word] then
+        return nil
+    end
+    -- A vector cannot be spilled, and the vector loop holds five beside
+    -- every float the loop carries: a loop that carries many is left.
+    local floats: integer = 0
+    for _, p in ipairs(h.params) do
+        if kinds[p] == "float64" then
+            floats = floats + 1
+        end
+    end
+    if floats > CARRIED_FLOATS then
         return nil
     end
 
