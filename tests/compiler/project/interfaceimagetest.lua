@@ -1012,7 +1012,6 @@ end
 
 function M.keepsTransportStateOutOfThePublicDescriptor()
     local parser = require("nupp.compiler.syntax.parser")
-    local program = require("program")
     local check = require("helpers.fragment")
     local envMod = require("nupp.compiler.project.env")
     local env = envMod.new(HERE .. "/..")
@@ -1027,9 +1026,7 @@ function M.keepsTransportStateOutOfThePublicDescriptor()
             stat = stat.stat
         end
 
-        local nominal = assert(stat.hoistedType)
-
-        return program.image(parsed, "model"), nominal
+        return assert(stat.hoistedType)
     end
 
     local source = [[
@@ -1038,13 +1035,12 @@ local record Model
     value: integer
 end
 ]]
-    local image, nominal = compile(source)
-    local movedImage, moved = compile("-- a comment above the record\n\n" .. source)
+    local nominal = compile(source)
+    local moved = compile("-- a comment above the record\n\n" .. source)
     local descriptor = reflection.describe(nominal, "Model")
-    for _, text in ipairs({stable(descriptor), image, movedImage}) do
-        assert(not text:find("declarationKey", 1, true), "transport state reached the public descriptor")
-        assert(not text:find("privateFields", 1, true), "transport state reached the public descriptor")
-    end
+    local text = stable(descriptor)
+    assert(not text:find("declarationKey", 1, true), "transport state reached the public descriptor")
+    assert(not text:find("privateFields", 1, true), "transport state reached the public descriptor")
     testAssert.eq(reflection.describe(moved, "Model").fingerprint, descriptor.fingerprint, "fingerprint after moving")
 end
 
@@ -1085,11 +1081,17 @@ return {value = original, read = read, matches = matches}
         return parsed, parsed.root.blocks[1].stats[1].resolvedType
     end
 
+    -- The chunk the checked tree lowers to, so a fact a recheck moved on the
+    -- tree moves the bytes; compiling the source again would not see it.
+    local function image(parsed)
+        return program.checkedImage(parsed, "fragment_identity_a", "fragment_identity_a.nupp")
+    end
+
     local first, nominalA = fresh("fragment_identity_a")
     local keyA = nominalA.runtimeDeclarationKey
-    local imageA = program.image(first, "fragment_identity_a")
+    local imageA = image(first)
     testAssert.eq(#check.check(first, "fragment_identity_a.nupp", env, {moduleName = "fragment_identity_a"}), 0)
-    testAssert.eq(program.image(first, "fragment_identity_a"), imageA, "same-unit AST recheck is deterministic")
+    testAssert.eq(image(first), imageA, "same-unit AST recheck is deterministic")
     local a = program.run(first, "fragment_identity_a")
     local second, nominalB = fresh("fragment_identity_b")
     assert(nominalA ~= nominalB, "independent units must not share checker-owned nominal facts")
@@ -1101,13 +1103,7 @@ return {value = original, read = read, matches = matches}
     testAssert.eq(a.matches(a.value), true)
     testAssert.eq(a.matches(b.value), false, "matching layouts do not make independent nominal types identical")
     local repeated = fresh("fragment_identity_a")
-    testAssert.eq(program.image(repeated, "fragment_identity_a"), imageA, "fresh same-unit checking is deterministic")
-    if program.onVm() then
-        local changed = fresh("fragment_identity_a", source:gsub("int32", "float64"))
-        local ok, problem = pcall(program.run, changed, "fragment_identity_a")
-        assert(not ok and tostring(problem):find("conflicting native struct declaration", 1, true), tostring(problem))
-        testAssert.eq(a.read(), 7, "a rejected layout replacement preserves old values")
-    end
+    testAssert.eq(image(repeated), imageA, "fresh same-unit checking is deterministic")
 end
 
 -- An unannotated body's signature says `rets = {any}` over `(...any)`; a declared

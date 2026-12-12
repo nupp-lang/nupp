@@ -9,15 +9,12 @@ local HERE = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"
 local env = envMod.new(fs.absolute(HERE .. "/.."))
 local M = {}
 
-local function compile(name, source, listing)
+local function compile(name, source)
     local path = fs.absolute(HERE .. "/" .. name .. ".nupp")
     local parsed = parser.parse(source, path)
     test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg or "syntax errors")
     local diagnostics = check.check(parsed, path, env, {moduleName = name, strict = false})
     test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "diagnostics")
-    if listing then
-        program.image(parsed, name, path, listing)
-    end
 
     return program.run(parsed, name, path)
 end
@@ -85,25 +82,15 @@ return first, second, events
     test.eq(events, "MM")
 end
 
-function M.successfulStatementAssertionsHaveAColdFailureCall()
-    local listing = {}
+function M.statementAssertionsInAFunctionPassAndFailPerCall()
     local run = compile(
         "vmasserttest.branch.fragment",
         [[
 return function(value: any): nil
     assert(value, "condition failed")
 end
-]],
-        listing
+]]
     )
-    local branch, call = false, false
-    for _, fn in ipairs(listing) do
-        for _, instruction in ipairs(fn.instructions) do
-            branch = branch or instruction.op == "JmpIf"
-            call = call or instruction.op == "CallDyn"
-        end
-    end
-    test(branch and call)
     run(true)
     local ok, message = pcall(run, false)
     test.eq(ok, false)

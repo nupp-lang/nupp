@@ -244,6 +244,13 @@ local function checked(path, name, source)
     return result
 end
 
+-- LEGACY ONLY, left for the removal of `lower.emit` to decide: coverage
+-- instrumentation exists only in the legacy lowering, and the core chunk
+-- compiler has no coverage request. `lowered`, `anUninstrumentedImageIsUnchanged`
+-- (which still passes, since it only compares emitted bytes) and the two
+-- `vm...` cases below (which need an image loader nothing provides, so they
+-- are not registered) go or get ported with that decision.
+--
 -- The image of module `name` at `path`, instrumented when `covered` is true or
 -- names a request of its own, and the manifests the request collected.
 local function lowered(path, name, covered, source)
