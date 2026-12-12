@@ -229,6 +229,12 @@ graph TD
     native_scheduled_task_capture["native-scheduled-task-capture Capture and restore scheduled tasks in native Core snapshots"]
     scoped_storage_task_stacks["scoped-storage-task-stacks Task data stacks"]
   end
+  subgraph phase_scoped_storage_task_stack_snapshots["scoped-storage-task-stack-snapshots Capture task data stacks in snapshots"]
+    scoped_storage_task_stack_capture["scoped-storage-task-stack-capture Capture and restore task data stacks with their task"]
+  end
+  subgraph phase_scoped_storage_task_stack_placement["scoped-storage-task-stack-placement Place a first value kind on task data stacks"]
+    scoped_storage_task_stack_first_kind["scoped-storage-task-stack-first-kind Place block-scoped objects that frame slots cannot hold on a task data stack"]
+  end
   subgraph phase_escape_object_materialization["escape-object-materialization Materialize virtual objects at observable boundaries"]
     escape_virtual_objects["escape-virtual-objects Represent virtual objects by identity, shape and field values"]
     escape_guarded_exit_ready["escape-guarded-exit-ready Confirm a guarded native exit runs in a real workload"]
@@ -268,7 +274,9 @@ graph TD
   escape_parameter_retention --> allocation_exact_integers
   allocation_exact_integers --> native_scheduled_task_capture
   native_scheduled_task_capture --> scoped_storage_task_stacks
-  scoped_storage_task_stacks --> escape_virtual_objects
+  scoped_storage_task_stacks --> scoped_storage_task_stack_capture
+  scoped_storage_task_stack_capture --> scoped_storage_task_stack_first_kind
+  scoped_storage_task_stack_first_kind --> escape_virtual_objects
   escape_virtual_objects --> escape_guarded_exit_ready
   escape_guarded_exit_ready --> escape_recovery_recipes
   escape_virtual_objects --> escape_suspension_materialization
@@ -352,10 +360,21 @@ one before it, and A0 picks the candidates every pass starts from.
     - A task parked at a checkpoint inside a scheduler scope is captured with its scheduler state and restored in the same process and in a fresh one, and it resumes to the same result. Today the checkpoint operations reject `FLAG_TASK` at capture.
     - Capture follows the snapshot plan's [whole-game capture requirement](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#requirements), and a task that cannot be captured is refused with a reason rather than dropped.
   - [ ] `scoped-storage-task-stacks` Task data stacks
-    - Door: one-way: adds each task's data stacks to the snapshot format, which a fresh process restores.
     - Each task owns a small fixed number of data stacks beside its frame stack: reserved address space committed on touch, a bump pointer and a guard gap.
-    - Stacks pop at scope exit, survive suspension, are captured by snapshots with their task, and pop to the scope's mark on cancellation and raises.
-    - Managed references in them are traced through the stack's root range, and differential runs with scoped storage on and off match under GC stress, suspension, cancellation and snapshot restore.
+    - The guard gap is a page primitive in the bridge on every supported host, and a reservation that would cross it is refused with nothing written.
+    - A frame saves its data marks at call and restores them at return. Stacks pop at scope exit, survive suspension, and pop to the scope's mark on cancellation and raises.
+    - Managed references in them are traced through the stack's root range, and in-process runtime tests cover push, pop, guard refusal, raise, cancellation and suspension under GC stress.
+    - A checkpoint that finds a non-empty data stack refuses the capture with a reason.
+- [ ] `scoped-storage-task-stack-snapshots` Capture task data stacks in snapshots (**PHASE**)
+  - [ ] `scoped-storage-task-stack-capture` Capture and restore task data stacks with their task
+    - Door: one-way: adds each task's data stacks to the snapshot format, which a fresh process restores.
+    - A parked task's data stacks are captured with their marks, managed roots and raw bytes, and frame references into them are rebased on restore, in the same process and in a fresh one, and the task resumes to the same result.
+    - A stack that cannot be captured is refused with a reason rather than dropped, and the loader refuses bad bounds, overlapping marks and a reference outside a live reservation.
+- [ ] `scoped-storage-task-stack-placement` Place a first value kind on task data stacks (**PHASE**)
+  - [ ] `scoped-storage-task-stack-first-kind` Place block-scoped objects that frame slots cannot hold on a task data stack
+    - Door: one-way: adds the user-visible `NUPP_TASK_STACKS` setting, which defaults on and is turned off with `0`; scripts and users will rely on its name.
+    - With `NUPP_TASK_STACKS` on, an object proven not to outlive its block, whose size frame slots cannot hold, is reserved on a task data stack and popped at block exit in the interpreter and AOT. Any other object stays where it lives today.
+    - Differential runs with scoped storage on and off match under GC stress, suspension, cancellation and snapshot restore, and the emitted artifact shows the removed heap allocation.
 - [ ] `escape-object-materialization` Materialize virtual objects at observable boundaries (**PHASE**)
   - [x] `escape-virtual-objects` Represent virtual objects by identity, shape and field values
     - Virtual objects with scalar fields and simple aliases are materialized once before publication, unknown or retaining calls, foreign exposure or any unsupported use, and every alias refers to that object.

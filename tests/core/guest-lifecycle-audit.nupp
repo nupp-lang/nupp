@@ -257,7 +257,8 @@ export function failedStart(
 ): uint64
     local storageBytes = native.load64(binding, native.fieldOffset<entry.Binding>("storageBytes"))
     local bindingBytes = (native.sizeOf<entry.Binding>() + 15ULL) & 0xfffffffffffffff0ULL
-    local storageOffset = bindingBytes + native.word(context.SIZE)
+    local contextBytes = (native.word(context.SIZE) + 15ULL) & 0xfffffffffffffff0ULL
+    local storageOffset = bindingBytes + contextBytes
     local poolOffset = (storageOffset + storageBytes + 15ULL) & 0xfffffffffffffff0ULL
     if workspaceBytes < poolOffset + 16ULL then
         return 20ULL
