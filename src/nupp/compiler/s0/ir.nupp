@@ -415,7 +415,8 @@ function ir.hasVectors(f: ir.Function): boolean
 end
 
 -- Holds the vector values of `f` to the operations that take and make
--- them: no other operation, call, return or store sees one.
+-- them, in the forms the backend selects: no other operation, call, return
+-- or store sees one, and the only literal a vector is made of is zero.
 function ir.checkVectors(f: ir.Function): nil
     for at, op in ipairs(f.op) do
         local makes = op == ir.OP_VLOAD or op == ir.OP_VSPLAT or op == ir.OP_VBIN
@@ -431,6 +432,7 @@ function ir.checkVectors(f: ir.Function): nil
         if op >= ir.OP_VLOAD then
             assert(f.aux[at] == ir.SHAPE_I64X2, "S0: vector shape of " .. ir.opNames[op])
             assert(not takes or f.imm[at] == ir.VECTOR_ADD, "S0: vector operator of " .. ir.opNames[op])
+            assert(op ~= ir.OP_VSPLAT or f.imm[at] == 0, "S0: vsplat of a nonzero literal")
             local count = f.nargs[at]
             local expected: integer = op == ir.OP_VBIN and 2 or op == ir.OP_VSPLAT and 0 or 1
             assert(
