@@ -1,9 +1,10 @@
 # Retire legacy VM opcodes
 
-The native core will assign its own stable opcode IDs and share them across
-encoding, admission, and dispatch. Once the remaining legacy callers move
-to the core compiler, remove the emitter and the handlers that survive only
-to run its output.
+The native core assigns its own stable opcode IDs and shares them across
+encoding, admission, and dispatch. The legacy callers have moved to the
+core compiler and the legacy emitter is deleted (see
+[Caller migration and removal](#caller-migration-and-removal)). What
+remains is to remove the handlers that survive only to run its output.
 
 The implementation tasks live in the [Single IR spec](../../../todo/compiler/single-ir-cfg/single-ir-cfg.md#tasks).
 
@@ -92,6 +93,15 @@ keep fixtures that exercise retained compatibility or rejection. Use
 instruction records to check image usage because name pools also hold
 ordinary strings. Regenerate derived tables and verify that removing
 legacy rows leaves the native bytecode IDs unchanged.
+
+The emitter itself went once nothing called `lower.emit`:
+`compiler/vm/legacylower.nupp`, `legacyemit.nupp`, `legacyimage.nupp` and
+`relink.nupp`, with the kernel emitter `compiler/vm/kernels.nupp`, the map
+lowering `compiler/vm/maps.nupp` and the WGSL and SPIR-V emitters under
+`compiler/gpu/`, which only it reached. `compiler/vm/lower.nupp` keeps
+`lower.functionGraph` alone. GPU map kernels return through
+`gpu-map-kernels` and automatic SIMD through `graph-vectorize` in the
+[partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#tasks).
 
 Dispositions of removed callers, one line each:
 

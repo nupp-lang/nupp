@@ -239,7 +239,12 @@ and transform calculations as fixtures and benchmarks in this repository; the
 change to Tecs itself is outside this spec.
 
 CPU scalar and batch SIMD are required. Unsupported Wasm and GPU forms are
-explicit refusals and do not silently change representation. General
+explicit refusals and do not silently change representation. Native code
+for all of it comes from the one route in the
+[partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#tasks):
+vector selection arrives with `graph-vectorize`, and GPU kernels are built
+by `gpu-map-kernels`. The kernel and GPU emitters that existed before are
+deleted, so no task here extends them. General
 collision and physics algorithms, arbitrary matrix dimensions, operator syntax
 redesign and universal CPU/GPU bit identity are outside this spec.
 
@@ -388,6 +393,7 @@ report the measurements.
     - The scalar library tests pass on the native and browser/portable routes. Wasm AOT is tested on its own when admitted, not inferred from CPU success.
   - [ ] `geometry-gpu-prototype` Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts
     - A GPU transform/dot subset with validated buffer layouts matches the CPU results under its numeric contract, or the subset is refused with a precise unsupported capability.
+    - Kernels are emitted by `gpu-map-kernels` in the partial-evaluation compiler. Until it lands, the subset is refused.
 - [ ] `geometry-finish` Measure and document the geometry operations (**PHASE**)
   - [ ] `geometry-performance` Measure geometry operations and compare the Tecs control (**PARALLEL**)
     - [ ] `geometry-operation-timing` Measure single operations and long batches

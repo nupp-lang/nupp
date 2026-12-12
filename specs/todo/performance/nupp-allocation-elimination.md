@@ -101,7 +101,7 @@ type graphs, the report says so and points to A6.
 
 **A1: a provably local record.** The first pass runs in Nupp before register
 allocation and image emission, on checked construction and field facts. It
-does not match emitted CLIF strings. It admits a fixed record shape with
+does not match emitted text. It admits a fixed record shape with
 scalar fields in one basic block, with no calls, suspension, identity
 observation, weak references, metatable behavior, foreign exposure,
 finalization or cleanup while live.
@@ -385,7 +385,7 @@ one before it, and A0 picks the candidates every pass starts from.
     - [ ] `escape-recovery-at-exits` Recover virtual objects at guarded native exits
       - [ ] `escape-guarded-exit-ready` Confirm a guarded native exit runs in a real workload (**MANUAL**)
         - Depends on spec: `landing-stage-1`
-        - `typed-hot-code` in the [partial-evaluation plan](../compiler/partial-evaluation-compiler.md) is checked on core-dev, and a guarded exit in native Core returns to the interpreter's current body, resume point and live values in a workload that executes it.
+        - `graph-function-compile` in the [partial-evaluation plan](../compiler/partial-evaluation-compiler.md) is checked on core-dev, and a guarded exit in native Core returns to the interpreter's current body, resume point and live values in a workload that executes it.
       - [ ] `escape-recovery-recipes` Add recovery recipes for virtual objects and unboxed values
         - Each recipe is checked against the current body, resume point and live-value map, every exit is forced in tests, and an allocating recovery does not recursively deoptimize.
     - [x] `escape-suspension-materialization` Materialize before suspension/checkpoint/debugger inspection whenever those interfaces require concrete objects

@@ -39,7 +39,10 @@ owns self-build and frontend speed work.
   optimization. The core uses Nupp handlers and generated C. The
   [partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#design)
   derives the compiler, the JIT and the handlers from one definitional
-  interpreter, and owns the JIT specialization tasks.
+  interpreter, and owns the JIT specialization tasks. It has one route to
+  machine code for ahead-of-time builds and the JIT, the graph stage and
+  the owned backend, and retires generated C once that backend builds the
+  runtime (`owned-runtime`).
 - Preserve the checked loader boundary for untrusted program and snapshot
   data. Exercise trusted code through deterministic tests, fault injection
   and runtime stress. Keep the previous pinned image decoder until its
@@ -513,7 +516,7 @@ graph TD
     - Document root tracing and call/return behavior for any scoped or frame-resident storage introduced by the allocation plan.
   - [ ] `backend-quality` Measure the owned machine backend
     - Depends on spec: `landing-stage-1`
-    - Measure target-specific compile time and code quality against generated C for equivalent supported functions.
+    - Measure target-specific compile time and code quality against generated C for equivalent supported functions, while generated C exists. The owned backend's goal is code no slower than `clang -O2` on the same graph.
     - The numbers, functions, targets, host and settings are recorded under `docs/evidence/backend-quality/`.
   - [ ] `graph-optimizations` Measure shared graph optimizations
     - Depends on spec: `landing-stage-1`

@@ -14,6 +14,13 @@ five native bootstrap targets. The owner accepted the flip at
 The [landing receipt](../../done/runtime/native-core-landing.md#native-runtime-landing)
 records the platform, bootstrap, snapshot and worker coverage.
 
+Generated C is not where this ends. Nupp has one compiler route to machine
+code, shared by ahead-of-time builds and the JIT: source, core form,
+partial evaluator, graph stage, Nupp-owned backend. The
+[partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
+retires generated C once that backend builds the runtime (`owned-runtime`,
+`delete-cemit`).
+
 ## Design
 
 The [native runtime plan](../runtime/nupp-native-runtime/nupp-native-runtime.md#design)
@@ -24,7 +31,8 @@ contains the Rust workspace. Main's changes since its merge base with
 core-dev reach core-dev first, one reviewable area per phase, so the
 candidate merge resolves each conflict to the core-dev side. Run the repaired hosted macOS catalog while
 preparing the promotion candidate. Both results inform the owner's
-promotion decision. SIMD operations stay explicit in the source.
+promotion decision. Explicit SIMD stays in the source as written; automatic
+vectorization is `graph-vectorize` in the partial-evaluation compiler.
 
 ### How the member plans fit together
 
@@ -33,7 +41,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 
 | Member | Stage | Role in the rewrite |
 | --- | --- | --- |
-| [partial-evaluation-compiler](../compiler/partial-evaluation-compiler.md#design) | 1 | One definitional interpreter, partially evaluated into the compiler, the JIT and the handlers. |
+| [partial-evaluation-compiler](../compiler/partial-evaluation-compiler.md#design) | 1 | One definitional interpreter, partially evaluated into the compiler, the JIT and the handlers, and the one route to machine code through the graph stage and the owned backend. |
 | [single-ir-cfg](../compiler/single-ir-cfg/single-ir-cfg.md#design) | 1 | The one graph front end every function goes through. |
 | [shared-incremental-compiler](../compiler/shared-incremental-compiler.md#design) | 1 | Self-build baseline, faster cold and incremental builds, and the shared compiler pilots. |
 | [edge-keyed-compile-cache](../compiler/edge-keyed-compile-cache.md#design) | 1 | Check records and core module chunks kept by what each check read. |
@@ -68,7 +76,7 @@ work lands them.
 
 | Design record | Owned by | Role in the rewrite |
 | --- | --- | --- |
-| [nupp-owned-backend](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design) | partial-evaluation-compiler | Machine IR, selection, allocation and encoding for run-time compiled tiers. |
+| [nupp-owned-backend](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design) | partial-evaluation-compiler | Machine IR, selection, allocation and encoding for code built ahead of time and at run time. |
 | [nupp-runtime-contracts](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design) | nupp-native-runtime | Value, object, bytecode, collector, execution and suspension contracts. `core-dev` code cites its section numbers. |
 | [core-design-tables-and-objects](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design) | nupp-native-runtime | Tables, records and object layout. |
 | [core-design-suspension](../../design/runtime/nupp-native-runtime/core-design-suspension.md#design) | nupp-native-runtime | Suspension model. |
@@ -110,15 +118,16 @@ These waits come from the specs themselves, and the stages keep them:
   `patterns-dynamic-specialization`, `patterns-optimization` and
   `patterns-timing` in nupp-text-patterns name
   partial-evaluation-compiler, since compiled patterns are the matcher
-  specialized by its evaluator.
+  specialized by its evaluator and, for dynamic patterns, by its graph
+  stage.
 - `escape-guarded-exit-ready` in nupp-allocation-elimination needs
-  `typed-hot-code` from partial-evaluation-compiler. `Depends on spec:` can
+  `graph-function-compile` from partial-evaluation-compiler. `Depends on spec:` can
   only name a whole spec, so the stage 1 gate covers this wait by waiting on
   all of partial-evaluation-compiler.
 - `frame-admission-agreement` and `values-raw-loader-lifetime` check the
   loader against the bytecode that `derived-aot` derives.
 - `backend-quality` in nupp-native-runtime measures the owned backend that
-  the baseline JIT tasks build.
+  the graph stage compiles through.
 
 ```mermaid
 graph TD

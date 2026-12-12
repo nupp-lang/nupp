@@ -37,15 +37,14 @@ adding parallel ones.
 | Header store (`headers.buf`) | Parsed declaration headers | File bytes, path, module name |
 | Prelude store (`prelude.buf`) | The checked prelude image | Prelude inputs |
 | [Build state](../../../src/nupp/tools/build/cache.nupp) (`.nupp-state.json`, `checks.buf`) | Per-module artifacts and diagnostics | Source hash, dependency interface hashes, `projectDependencies`, `externalInputs` |
-| [VM emit cache](../../../src/nupp/tools/vm/emitcache.nupp) | Interface images and lowering fragments for an image emit | Loads, index reads and interface digests it records itself |
 | [Core chunk cache](../../../src/nupp/runtime/chunkfiles.nupp) (`NUPP_CORE_CHUNK_CACHE`) | Plain Lua chunks | Text digest, one directory per core compiler |
 
 The build state reuses a module's artifact without checking it, but a
 dependent that does need checking checks the reused module again to learn its
-interface. Only the VM emit cache restores a checked interface from disk, and
-it does so with its own tracker: it wraps `check.check` and `env.loaded`
-instead of reading the edges that
-[`incremental`](../../../src/nupp/compiler/project/incremental.nupp) records.
+interface. Nothing restores a checked interface from disk. The VM emit
+cache did, with its own tracker in place of the edges that
+[`incremental`](../../../src/nupp/compiler/project/incremental.nupp) records,
+and it was deleted with the legacy emitter it served.
 
 The test-only module cache from nupp-lang/nupp#286 keeps core module chunks
 across one test run's processes. It keys every entry on a digest of all of
@@ -70,13 +69,13 @@ the list of those inputs, its edges, with the value each had:
 There is one tracker: `incremental`'s query graph. A new module,
 `nupp.compiler.project.edges`, turns a checked file's query edges into a
 record and asks a session whether a record still holds. It does not observe
-checks itself. Producers outside the query graph (the core chunk compiler,
-the VM emit cache) move onto an incremental session rather than keeping
-their own read tracking.
+checks itself. A producer outside the query graph (the core chunk
+compiler) moves onto an incremental session rather than keeping its own
+read tracking.
 
 An interface digest is the content digest of `interfacetext.text` over the
 module's `interfaceimage` encoding, with source positions left out, as
-`checkinputs` and the VM emit cache compute it today. A body edit that keeps
+`checkinputs` computes it today. A body edit that keeps
 the interface keeps the digest, so the module's readers still hit.
 
 ### Validating a record
@@ -84,7 +83,7 @@ the interface keeps the digest, so the module's readers still hit.
 A record holds when every edge's current value equals the recorded one.
 Asking an import's current interface digest must not check the import when
 the import's own record holds, or validation would cost what it saves. So
-validation recurses, as the VM emit cache's `isClean` does:
+validation recurses:
 
 1. A module is fresh when its text, path, project index reads, external
    inputs and settings match its record.
@@ -211,9 +210,9 @@ replace #286's whole-source key. The compiler bundle carrying
 `nupp.compiler.clif.*` removes the largest chunk cost on its own, so the
 chunk cache matters most for modules the bundle still leaves out and for
 edits under `src/`, which no longer miss every module. Restoring interfaces
-comes next and only on measured evidence. The VM emit cache moves onto
-records after the interfaces decision, since its cutoff needs interface
-digests in the records.
+comes next and only on measured evidence. The plan once ended by moving the
+VM emit cache onto the records. That cache went with the legacy emitter, so
+the phase was removed.
 
 <!-- task-graph -->
 ```mermaid
@@ -229,18 +228,12 @@ graph TD
     edge_cache_measure["edge-cache-measure Measure the chunk cache on the test suites"]
     edge_cache_interfaces["edge-cache-interfaces Decide whether to restore checked interfaces from records"]
   end
-  subgraph phase_edge_cache_emit["edge-cache-emit Share the records with the VM emit cache"]
-    edge_cache_emit_session["edge-cache-emit-session Check VM emit modules through an incremental session"]
-    edge_cache_emitcache["edge-cache-emitcache Move the VM emit cache onto the shared records"]
-  end
   edge_cache_records --> edge_cache_corechunk_session
   edge_cache_corechunk_session --> edge_cache_chunk_store
   edge_cache_chunk_store --> edge_cache_lifetime
   edge_cache_lifetime --> edge_cache_verify_schedule
   edge_cache_verify_schedule --> edge_cache_measure
   edge_cache_measure --> edge_cache_interfaces
-  edge_cache_interfaces --> edge_cache_emit_session
-  edge_cache_emit_session --> edge_cache_emitcache
 ```
 <!-- /task-graph -->
 
@@ -270,8 +263,3 @@ graph TD
   - [ ] `edge-cache-interfaces` Decide whether to restore checked interfaces from records
     - Measure what a fresh process spends checking modules whose records hold, across `buildtest`, the bundle and builtin suites and `nupp check` of the compiler. If restoring would save more than a second a process, keep interface images in records and install clean ones through `importedModule`, with verify mode comparing interface digests; otherwise record the numbers and close the task.
     - The `## Interfaces` section of `bench/compile-cache/results.md` records the measured check time per process and the restore or close decision.
-- [ ] `edge-cache-emit` Share the records with the VM emit cache (**PHASE**)
-  - [ ] `edge-cache-emit-session` Check VM emit modules through an incremental session
-    - `nupp.tools.vm.project`'s emit environment is an incremental session's, and the emit's checks go through it, so they record query edges. Emitted images are unchanged on the VM emit suites.
-  - [ ] `edge-cache-emitcache` Move the VM emit cache onto the shared records
-    - The VM emit cache reads records from `nupp.compiler.project.edges` instead of wrapping `check.check` and `env.loaded`. Records carry the interface digest, and `edges.holds` cuts off at an import whose digest is unchanged. When `edge-cache-interfaces` keeps interface images, the emit cache restores from them; otherwise it keeps its own images beside the records. Its replay counts on the existing emit tests are unchanged.

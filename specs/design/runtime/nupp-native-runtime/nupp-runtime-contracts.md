@@ -9,7 +9,9 @@ category: Runtime
 
 These are the architecture contracts for the
 [native runtime](../../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#design). The shipped core uses
-Nupp handlers, generated C and a C platform bridge. The
+Nupp handlers, generated C and a C platform bridge; the
+[partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#design)
+replaces generated C with the owned backend (`owned-runtime`). The
 [landing receipt](../../../done/runtime/native-core-landing.md#native-runtime-landing)
 records compiler, bootstrap and runtime acceptance on core-dev.
 
@@ -494,7 +496,8 @@ returns either continue that chain or publish the changed frame to the same
 frame driver, which selects its native or compiled entry.
 
 Guest instructions select linked Nupp handlers. The shipped handler
-build uses generated C and enters through the native bridge. Cold
+build uses generated C, until the owned backend builds the runtime, and
+enters through the native bridge. Cold
 build starts with a digest-verified runtime and seed pair. Future
 compiled tiers preserve the same logical frame behavior.
 

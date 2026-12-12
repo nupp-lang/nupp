@@ -204,14 +204,20 @@ Rules at the boundaries:
 
 - **GPU kernels.** `types.admit` in an `@aot(target = "gpu")` body is
   refused at the call, like `NUPP2903`. A constrained type in a kernel
-  signature compiles; the host admits before upload.
+  signature compiles; the host admits before upload. The refusal is the
+  checker's, so it does not wait on the kernel emitters, which
+  `gpu-map-kernels` in the
+  [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#tasks)
+  rebuilds.
 - **`@simd` loops.** A written admission lanes or fails the build naming the
   construct. It never silently descalarizes.
 - **`noraise do`.** An unproved admission fails the region at the call.
 - **`noalloc do`.** A range or length admission allocates nothing and is
   allowed.
-- **AOT C.** `lower.GuardForm` already reads `assert(ok, m)` and
-  `if not ok then error(m) end`, so AOT needs no new failure mechanism.
+- **Compiled code.** An admission is an ordinary call that may raise. The
+  [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
+  lowers it as any other, ahead of time and at run time, so no tier needs
+  a new failure mechanism.
 
 ### Proof rules
 
@@ -247,7 +253,8 @@ an ordinary call: it adds a possible raise to the function that writes it.
 One checked obligation representation serves the core, compiled tiers and
 browser and portable targets. It records the source value, destination
 predicate, proof or pending check, facts, effects and source locations.
-Backends emit from it. An optimizer removes an admission only when behavior,
+The evaluator emits from it into the one graph every tier is built from.
+An optimizer removes an admission only when behavior,
 failure order and evaluation are preserved, and never across an effect, an
 earlier failure or a loop iteration that changes its input.
 
@@ -339,7 +346,7 @@ needs doctest coverage.
       - Artifact inspection lists each written admission as kept or discharged.
     - [ ] `ct-shared-obligations` Share refinement obligations across backends
       - [ ] `ct-obligation-emission` Emit admissions from one shared obligation representation
-        - AOT and other supported backends emit admissions from the shared obligation representation, and artifact tests show nothing emitted for proved operations and one guard per kept admission.
+        - The evaluator emits admissions from the shared obligation representation into the graph, so the interpreter and code compiled ahead of time or at run time take them from one place, and artifact tests show nothing emitted for proved operations and one guard per kept admission.
       - [ ] `ct-region-admissions` Apply region and target rules to admissions
         - `types.admit` in a GPU kernel body and in a `@simd` loop each give a construct-named build error; an unproved admission fails a `noraise do` region; a range or length admission compiles in `noalloc do`.
       - [ ] `ct-interval-prover` Discharge admissions with interval and length proofs

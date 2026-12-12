@@ -18,11 +18,16 @@ packs wait on two routes that don't exist yet:
 - **The SIMD packs wait on the owned backend's
   [E6 SIMD stage](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#e6-simd),**
   which selects NEON and SSE/AVX for the vector family. It is their native
-  route.
+  route. `graph-vectorize` in the
+  [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#tasks)
+  brings the first vector operations to the graph stage and their NEON and
+  SSE2 selection. Lowering explicit `nupp.simd` onto those operations has
+  no task yet. The kernel emitter that once compiled explicit SIMD
+  (`vm/kernels.nupp`) is deleted and does not return.
 - **The Wasm packs wait on a graph-to-Wasm backend, not yet specified.** Wasm
   is unplanned for now.
 
-Neither route has a task in any spec yet, so this spec is in stage 3 of the
+Neither route is complete in any spec yet, so this spec is in stage 3 of the
 [landing order](../planning/rewrite-nupp.md#landing-order), and its first
 task waits on [landing-stage-2](../planning/landing-stage-2.md). Each phase
 starts with a manual task that a person ticks once its route has landed.
