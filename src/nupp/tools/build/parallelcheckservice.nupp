@@ -585,6 +585,9 @@ local function checkBatch(request: any): any
     local codes: {[string]: string} = {}
     local diagnostics: {any} = {}
     local unchecked: {string} = {}
+    -- Discovery records the coordinator asks for once the interface is back
+    -- (`describeRecords`), so the component's readers need not wait on them.
+    local deferred: {any} = {}
     local checkStarted = os.monotonic()
     phase("semantic")
     local semanticMs = 0
@@ -625,6 +628,10 @@ local function checkBatch(request: any): any
             end
             if context.coreProgram ~= nil and source.outside then
                 coreOutside[name] = outsideFacts(context, source, name, path)
+            elseif context.coreProgram ~= nil and request.deferRecords then
+                local module = catalogModule(name, path, result)
+                coreSources[name] = module
+                deferred[#deferred + 1] = {source = source, module = module}
             elseif context.coreProgram ~= nil then
                 local module = catalogModule(name, path, result)
                 local record, why = coreRecord(context, source, module)
@@ -752,6 +759,9 @@ local function checkBatch(request: any): any
                 discovered[name] = module
             end
             context.coreDiscovered = discovered
+            if request.deferRecords then
+                context.pendingRecords = deferred
+            end
         elseif request.deferCoreLower then
             assert(context.coreProgram.savedInitializers and context.pendingCore == nil)
             context.pendingCore = {sources = coreSources, records = coreRecords}
@@ -805,6 +815,30 @@ local function checkBatch(request: any): any
         },
         unchecked = unchecked,
     }
+end
+
+-- The discovery records of the component the lane just checked, after its
+-- interface went back, from the same live trees and session.
+local function describeRecords(): any
+    local context = assert(workerContext)
+    local pending = assert(context.pendingRecords, "no checked component waits for its records")
+    context.pendingRecords = nil
+    local started = os.monotonic()
+    local records: {[string]: any} = {}
+    for _, entry in ipairs(pending) do
+        local record, why = coreRecord(context, entry.source, entry.module)
+        if record == nil then
+            return {
+                ok = false,
+                problem = "checked inputs changed for core module " .. entry.module.name .. " (" .. tostring(
+                    why
+                ) .. ")",
+            }
+        end
+        records[entry.module.name] = record
+    end
+
+    return {ok = true, coreRecords = records, recordMs = os.monotonic() - started}
 end
 
 -- Keep the checked trees on their worker while another lane checks dependents.
@@ -973,7 +1007,9 @@ local function serve(request: any): any
     if request.kind == "scan" then
         return scanBatch(request)
     end
-    if request.kind == "lower" then
+    if request.kind == "records" then
+        return describeRecords()
+    elseif request.kind == "lower" then
         return lowerPendingCore()
     elseif request.kind == "lower-late" then
         return lowerLateCore()

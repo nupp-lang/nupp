@@ -8,7 +8,8 @@ objects, links those into strongly connected components, and hands each worker a
 component whose dependencies are already checked. A worker returns check records
 and the component's interface image, encoded once and carried back as opaque
 bytes; the coordinator forwards those bytes to whichever worker next needs them
-and never decodes one itself.
+and never decodes one itself. In cold compiler discovery a component's catalog
+records follow in a second answer, so its readers start once its interface is back.
 
 The records are only a cache candidate. The ordinary build driver validates and
 reuses them as it would records from an earlier run, so anything this checker gets
@@ -1016,6 +1017,7 @@ function parallelcheck.run(input: any): (any?, string?)
             end
         end
         local request = {kind = "check", sources = checkSources, imports = imports,}
+        request.deferRecords = discovering
         if coreProgram ~= nil and not discovering then
             if tracing() then
                 local names: {string} = {}
@@ -1221,22 +1223,7 @@ function parallelcheck.run(input: any): (any?, string?)
             compatibleInterfaces[name] = facts.compatible == true
         end
         if discovering then
-            for _, source in ipairs(request.sources) do
-                local record = assert(
-                    answer.coreRecords and answer.coreRecords[source.name],
-                    "the worker did not return a checked discovery record"
-                )
-                assert(
-                    record.path == source.path and record.source == source.hash,
-                    "the worker described another module"
-                )
-                coreRecords[source.name] = record
-                coreOwners[source.name] = worker
-                discoveryRecords[source.path] = record
-                if carriedPaths[source.path] then
-                    reachRequests(record.reached)
-                end
-            end
+            -- The records follow in their own answer (`acceptRecords`).
         elseif deferCoreLower then
             for _, source in ipairs(request.sources) do
                 local compatible = answer.coreCompatibility and answer.coreCompatibility[source.name]
@@ -1266,11 +1253,41 @@ function parallelcheck.run(input: any): (any?, string?)
                 tainted[sources[path].name] = changed
             end
         end
-        remaining = remaining - 1
-        if not deferCoreLower then
+        -- A discovery component stays remaining until its records are in:
+        -- what they reach can still need another component checked.
+        if not discovering then
+            remaining = remaining - 1
+        end
+        if not deferCoreLower and not discovering then
             busy[worker] = nil
         end
         release(component)
+    end
+
+    -- Admits the discovery records of the component `request` checked, which
+    -- its lane sends after the component's interface.
+    local function acceptRecords(worker: integer, component: integer, request: any): nil
+        local answer = requestWorker(worker, {kind = "records"})
+        admitAnswer(worker, component, answer)
+        state.stats.recordMs = (state.stats.recordMs or 0) + (answer.recordMs or 0)
+        state.stats.totalMs = (state.stats.totalMs or 0) + (answer.recordMs or 0)
+        state.lanes[worker].totalMs += answer.recordMs or 0
+        for _, source in ipairs(request.sources) do
+            local record = assert(
+                answer.coreRecords and answer.coreRecords[source.name],
+                "the worker did not return a checked discovery record"
+            )
+            assert(record.path == source.path and record.source == source.hash, "the worker described another module")
+            coreRecords[source.name] = record
+            coreOwners[source.name] = worker
+            discoveryRecords[source.path] = record
+            if carriedPaths[source.path] then
+                reachRequests(record.reached)
+            end
+        end
+        remaining = remaining - 1
+        busy[worker] = nil
+        wakeQueue()
     end
 
     -- Whether every module of conditional `component` may stand as the
@@ -1440,6 +1457,9 @@ function parallelcheck.run(input: any): (any?, string?)
             recordCriticalPath(component, os.monotonic() - began)
         end
         accept(worker, component, request, answer)
+        if discovering then
+            acceptRecords(worker, component, request)
+        end
         if deferCoreLower then
             local lowered = requestWorker(worker, {kind = "lower"})
             admitAnswer(worker, component, lowered)
