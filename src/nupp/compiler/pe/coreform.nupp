@@ -884,6 +884,19 @@ local function switchInto(st: any, out: {any}, node: any): integer
 end
 
 local function locals(st: any, out: {any}, stat: any): nil
+    if stat.pattern and #stat.pattern > 0 then
+        -- `const {type T} = require(...)` binds types only, which the tagged
+        -- profile erases (`erasedPattern`).
+        local typesOnly = true
+        for _, entry in ipairs(stat.pattern) do
+            if not entry.typeOnly then
+                typesOnly = false
+            end
+        end
+        if typesOnly then
+            return
+        end
+    end
     if stat.pattern or (stat.attribs and #stat.attribs > 0) then
         refuse(stat, "local binding pattern or attribute")
     end
