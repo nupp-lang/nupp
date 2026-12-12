@@ -113,15 +113,15 @@ export function describe(catalog: any, code: any, graphs: {any}): any
                 true
             )
         end
-        functions[
-            index
-        ] = {
+        functions[index] = {
             index = owner.id,
             key = keys[index],
             name = owner.name,
             chunk = owner.id == code.entry,
             declaration = owner.parent == code.entry,
-            signature = contracts.signatureKey(signature) .. ":" .. tostring(physical.effect),
+            -- A body's effect is its own: a call never relies on its callee's,
+            -- so a replacement may allocate or call where the old body did not.
+            signature = contracts.signatureKey(signature),
             captures = captures,
             implementation = implementation(code.functions[index], keys, operands, recipes),
             escapeProof = owner.kind == "function" and escapeProof(owner.body.effectSummary) or nil,

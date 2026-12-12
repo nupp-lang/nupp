@@ -385,10 +385,12 @@ function M.anonymousClosuresArePatchIdentities()
     testAssert.eq(api.made(), 20, "a closure made before the commit takes its new body")
 end
 
-function M.aBodyThatAddsAClosureIsRefusedByTheCore()
+function M.aChangedBodyMayAddAClosure()
     local before = table.concat({"local function compute(): integer", "   return 1", "end", "return compute",}, "\n")
     local compute, state = running(before)
-    local result = edit(
+    testAssert.eq(compute(), 1)
+    -- The old body neither calls nor allocates and the new one does both.
+    commit(
         state,
         table.concat(
             {
@@ -401,16 +403,22 @@ function M.aBodyThatAddsAClosureIsRefusedByTheCore()
             "\n"
         )
     )
-    -- The published guarantee is that this commits and `compute()` answers 42.
-    -- The core's watch manifest spells a function's effect into its signature,
-    -- and a body that starts allocating a closure has another, so the session
-    -- refuses the edit. This holds what happens instead, and fails when the
-    -- core starts keeping the guarantee.
-    testAssert.eq(result.kind, "restart-required", "the core commits an added closure now")
-    testAssert.eq(result.reason.kind, "callable-abi")
-    assert(result.diagnostics[1].msg:find("callable signature changed: compute", 1, true), result.diagnostics[1].msg)
-    testAssert.eq(state.reload.generation(), 1, "refusal does not publish a generation")
-    testAssert.eq(compute(), 1, "the old body keeps running")
+    testAssert.eq(compute(), 42, "the replacement makes and calls its new closure")
+    -- The closure the last commit added is one a later commit replaces.
+    commit(
+        state,
+        table.concat(
+            {
+                "local function compute(): integer",
+                "   local twice = function(n: integer): integer return n * 3 end",
+                "   return twice(21)",
+                "end",
+                "return compute",
+            },
+            "\n"
+        )
+    )
+    testAssert.eq(compute(), 63, "the added closure takes its own new body")
 end
 
 function M.rejectedCaptureChangeLeavesOldGenerationRunning()
