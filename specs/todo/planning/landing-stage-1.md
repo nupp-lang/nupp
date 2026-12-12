@@ -24,7 +24,7 @@ else.
 
 ## Tasks
 
-- [ ] `landing-stage-1-check` Confirm that stage 1 has landed
+- [ ] `landing-stage-1-check` Confirm that stage 1 has landed (**PHASE**)
   - Depends on spec: `partial-evaluation-compiler`
   - Depends on spec: `single-ir-cfg`
   - Depends on spec: `shared-incremental-compiler`

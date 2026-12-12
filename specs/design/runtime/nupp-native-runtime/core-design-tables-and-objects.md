@@ -31,7 +31,7 @@ bytes into an existing place. A retained interior reference identifies its
 owner and offset, preserving identity and keeping the owner reachable.
 Optional managed fields hold nil before the collector can see them.
 
-The [allocation plan](../../performance/nupp-allocation-elimination.md#design)
+The [allocation plan](../../../todo/performance/nupp-allocation-elimination.md#design)
 reserves a distinct frame object area and task data stacks. Objects
 whose lifetime is proven to fit may live there and are traced through the
 frame/task root description. Heap references into shorter-lived regions are

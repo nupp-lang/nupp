@@ -195,7 +195,7 @@ The core implements the same public contract in Nupp, with OS thread creation
 and the host waits it needs in the minimal bridge. Worker isolation and
 owning-heap publication of compiled code hold on the core. Retain
 `bytes.SharedBytes` until long strings can share storage across workers.
-See the [byte types plan](../runtime/nupp-native-runtime/byte-types.md#design).
+See the [byte types plan](../../design/runtime/nupp-native-runtime/byte-types.md#design).
 
 Coordinated snapshots include dedicated workers, endpoints, queued messages,
 pending waits, credits and cancellation state. A restore recreates identities
@@ -238,7 +238,7 @@ Use common observable contracts with native and real-browser adapters:
 ### References
 
 See [nupp-native-runtime.md](../runtime/nupp-native-runtime/nupp-native-runtime.md#design)
-for core scheduling and adoption. See [byte-types.md](../runtime/nupp-native-runtime/byte-types.md#design) for
+for core scheduling and adoption. See [byte-types.md](../../design/runtime/nupp-native-runtime/byte-types.md#design) for
 storage transfer and the eventual removal of `bytes.SharedBytes`.
 
 The worker model resembles
@@ -247,10 +247,11 @@ Nupp's typed transfers and structured lifetimes.
 
 ## Tasks
 
-- [ ] `worker-core-channels` Core channels and endpoint ownership
-  - Depends on spec: `landing-stage-2`
-  - A stress test runs the worker channel contract suite on the core with a collection at every allocation and randomized scheduling, covering queue bounds, moved identity, roots and endpoint teardown.
-  - Tests show cancellation at checkpoints and endpoints dropped outside their scope, with the expected close and refusal behavior.
-- [ ] `worker-core-checkpoints` Worker state in checkpoints and reload
-  - A coordinated snapshot taken while a dedicated worker has queued messages, a pending wait, outstanding credits and a cancellation request restores with the same observable channel state, rebuilding identities and routes instead of OS handles.
-  - A snapshot that holds a live device stream is refused under the runtime's external-resource policy, and reload applies at each worker's safe points.
+- [ ] `worker-core` Move channels and worker checkpoints onto the core (**PHASE**)
+  - [ ] `worker-core-channels` Core channels and endpoint ownership
+    - Depends on spec: `landing-stage-2`
+    - A stress test runs the worker channel contract suite on the core with a collection at every allocation and randomized scheduling, covering queue bounds, moved identity, roots and endpoint teardown.
+    - Tests show cancellation at checkpoints and endpoints dropped outside their scope, with the expected close and refusal behavior.
+  - [ ] `worker-core-checkpoints` Worker state in checkpoints and reload
+    - A coordinated snapshot taken while a dedicated worker has queued messages, a pending wait, outstanding credits and a cancellation request restores with the same observable channel state, rebuilding identities and routes instead of OS handles.
+    - A snapshot that holds a live device stream is refused under the runtime's external-resource policy, and reload applies at each worker's safe points.

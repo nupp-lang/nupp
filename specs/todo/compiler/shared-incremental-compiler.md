@@ -51,7 +51,7 @@ source revision -> invalidate affected queries -> check
 This is a tooling follow-up to [the runtime migration](../runtime/nupp-native-runtime/nupp-native-runtime.md#design), not
 another completion requirement for that migration. VM patching, task migration,
 and state restoration remain owned by that plan and the
-[snapshot and Tecs plan](../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design).
+[snapshot and Tecs plan](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design).
 
 ### Existing machinery
 
@@ -334,10 +334,10 @@ query/work counters, aggregate memory, and the threshold verdict together.
 
 ## Tasks
 
-- [ ] `compiler-build-baseline` Measure generated-C self-build and incremental reuse
+- [ ] `compiler-build-baseline` Measure generated-C self-build and incremental reuse (**PHASE**)
   - Refresh the existing reuse benchmark from the pinned seed with empty compiler caches on a provisioned host. Compare unchanged runs, eligible private edits, public-interface edits that require a rebuild, and compatible cache reuse in a fresh checkout.
   - Publish the workload scripts, revision, host and process limits, per-phase timings, reuse counters and clean-build reference outputs. Use the accepted 388.04-second self-build as a dated comparison.
-- [ ] `compiler-build-followups` Improve current builds and test shared state (**PARALLEL**)
+- [ ] `compiler-build-followups` Improve current builds and test shared state (**PARALLEL**) (**PHASE**)
   - [ ] `frontend-build-speed` Reduce checking and lowering work
     - Use the cold check and lowering profile to target the longest dependency chain and repeated work. Reuse the existing checker, module pieces and linker. Compare clean and incremental workloads and preserve diagnostics, emitted semantics and bootstrap compatibility.
     - `bench/compiler-reuse/frontend.md` records cold check plus lowering time on the self-build, clean and incremental, before and after the change. The after times are lower than `compiler-build-baseline`'s numbers, and `nupp fixpoint` stays byte-identical.

@@ -283,7 +283,7 @@ This review adds no managed-result implementation or native acceptance.
 
 ## Tasks
 
-- [ ] `collector-independent-boundaries` Verify independent collector boundaries (**PARALLEL**)
+- [ ] `collector-independent-boundaries` Verify independent collector boundaries (**PARALLEL**) (**PHASE**)
   - [ ] `collector-typed-ops` Cover typed header and pointer operations
     - [ ] `collector-header-ops` Add checked writes, Header uint8/uint32 loads/stores and their exact loaded representation
       - Depends on spec: `landing-stage-1`

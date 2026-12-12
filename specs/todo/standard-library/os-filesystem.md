@@ -127,7 +127,7 @@ PRs: split
 
 ## Tasks
 
-- [ ] `filesystem-independent-followups` Advance glob and seed compatibility independently (**PARALLEL**)
+- [ ] `filesystem-independent-followups` Advance glob and seed compatibility independently (**PARALLEL**) (**PHASE**)
   - [ ] `filesystem-glob-streaming` Stream glob results through the filesystem provider
     - Depends on spec: `landing-stage-2`
     - Door: one-way: `os.glob` changes from returning an array and an error to a raising iterator, which breaks every caller.

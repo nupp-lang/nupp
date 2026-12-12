@@ -35,7 +35,7 @@ Each spec with tasks has its own parent issue and lands in the stage the
 | [single-ir-cfg](../compiler/single-ir-cfg/single-ir-cfg.md#design) | 1 | The one graph front end every function goes through. |
 | [shared-incremental-compiler](../compiler/shared-incremental-compiler.md#design) | 1 | Self-build baseline, faster cold and incremental builds, and the shared compiler pilots. |
 | [edge-keyed-compile-cache](../compiler/edge-keyed-compile-cache.md#design) | 1 | Check records and core module chunks kept by what each check read. |
-| [ci-reliability-and-speed](../testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
+| [ci-reliability-and-speed](../../done/testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
 | [cheap-to-change](../../done/testing/cheap-to-change.md#design) | 1 | Test cost budgets and shared test infrastructure. |
 | [landing-stage-1](landing-stage-1.md#design) | 1 | One task that waits on all of stage 1. Stage 2's first tasks wait on it. |
 | [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | 2 | Accepted flip, current architecture and runtime follow-ups. |
@@ -66,12 +66,12 @@ work lands them.
 
 | Design record | Owned by | Role in the rewrite |
 | --- | --- | --- |
-| [nupp-owned-backend](../compiler/single-ir-cfg/nupp-owned-backend.md#design) | partial-evaluation-compiler | Machine IR, selection, allocation and encoding for run-time compiled tiers. |
-| [nupp-runtime-contracts](../runtime/nupp-native-runtime/nupp-runtime-contracts.md#design) | nupp-native-runtime | Value, object, bytecode, collector, execution and suspension contracts. `core-dev` code cites its section numbers. |
-| [core-design-tables-and-objects](../runtime/nupp-native-runtime/core-design-tables-and-objects.md#design) | nupp-native-runtime | Tables, records and object layout. |
-| [core-design-suspension](../runtime/nupp-native-runtime/core-design-suspension.md#design) | nupp-native-runtime | Suspension model. |
-| [vm-snapshots-rewind-tecs](../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design) | nupp-native-runtime | Snapshots, replacement, rewind and the Tecs migration. |
-| [struct-references](../runtime/nupp-native-runtime/struct-references.md#design) | nupp-native-runtime | Struct and reference semantics. |
+| [nupp-owned-backend](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design) | partial-evaluation-compiler | Machine IR, selection, allocation and encoding for run-time compiled tiers. |
+| [nupp-runtime-contracts](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design) | nupp-native-runtime | Value, object, bytecode, collector, execution and suspension contracts. `core-dev` code cites its section numbers. |
+| [core-design-tables-and-objects](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design) | nupp-native-runtime | Tables, records and object layout. |
+| [core-design-suspension](../../design/runtime/nupp-native-runtime/core-design-suspension.md#design) | nupp-native-runtime | Suspension model. |
+| [vm-snapshots-rewind-tecs](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design) | nupp-native-runtime | Snapshots, replacement, rewind and the Tecs migration. |
+| [struct-references](../../design/runtime/nupp-native-runtime/struct-references.md#design) | nupp-native-runtime | Struct and reference semantics. |
 | [nupp-set](../../done/language/nupp-set.md#design) | done | The `Set<T>` contract and its table kind. |
 
 ### Landing order
@@ -189,12 +189,12 @@ graph TD
 
 ## Tasks
 
-- [ ] `rewrite-nupp-rollout` Advance the release and runtime follow-ups (**PARALLEL**)
+- [ ] `rewrite-nupp-rollout` Advance the release and runtime follow-ups (**PARALLEL**) (**PHASE**)
   - [ ] `core-main-delivery` Validate and promote the native core
     - [ ] `core-main-readiness` Collect promotion evidence (**PARALLEL**)
       - [ ] `macos-hosted-catalog-followup` Complete the repaired hosted macOS catalog
         - Run every configured catalog and compiler-workload shard on one exact source revision, including normal and spill coverage. Resolve failures and timeouts and retain the expected-case inventory.
-        - The [Native core CI follow-up](../testing/ci-reliability-and-speed.md#native-core-ci-follow-up) section records the workflow run, covered revision, shard durations and cache reuse.
+        - The [Native core CI follow-up](../../done/testing/ci-reliability-and-speed.md#native-core-ci-follow-up) section records the workflow run, covered revision, shard durations and cache reuse.
       - [ ] `core-main-candidate` Prepare and validate the native core promotion candidate
         - Reconcile current main and core-dev in a candidate revision. Record its SHA, required CI and native bootstrap evidence.
         - `specs/done/runtime/native-core-landing.md` records the candidate SHA, its required CI run and its native bootstrap evidence.

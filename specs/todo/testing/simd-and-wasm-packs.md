@@ -16,7 +16,7 @@ On the core, explicit SIMD runs only through the scalar lane runtime
 packs wait on two routes that don't exist yet:
 
 - **The SIMD packs wait on the owned backend's
-  [E6 SIMD stage](../compiler/single-ir-cfg/nupp-owned-backend.md#e6-simd),**
+  [E6 SIMD stage](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#e6-simd),**
   which selects NEON and SSE/AVX for the vector family. It is their native
   route.
 - **The Wasm packs wait on a graph-to-Wasm backend, not yet specified.** Wasm
@@ -58,45 +58,51 @@ issue to link, the spec's parent issue keeps `hold` until both routes land.
 
 ## Tasks
 
-- [ ] `simd-pack-manifest` Lay out the SIMD pack manifest and suite registration
-  - Depends on spec: `landing-stage-2`
-  - `tests/integration/simd/` holds one manifest file per pack, and `tests/groups.lua` and `.github/ci-coverage.json` select every `simd*test` suite there, so each pack below adds only its own files under that directory.
-- [ ] `simd-packs-on-core` Run the SIMD obligation packs on the core (**PARALLEL**)
-  - [ ] `simd-pack-species` Run the species inventory pack
-    - Every public element and species runs one small kernel with native-entry evidence.
-    - Every obligation has a passing named witness on the core or records missing hardware coverage.
-    - Native and scalar routes use the same inputs and an independent oracle. Report artifact identities and entry counters for each.
-  - [ ] `simd-pack-operations` Run the operation semantics pack
-    - Each operation runs per legal type category and implementation class with authored edge values.
-    - Every obligation has a passing named witness on the core or records missing hardware coverage.
-    - Native and scalar routes use the same inputs and an independent oracle. Report artifact identities and entry counters for each.
-  - [ ] `simd-pack-representation` Run the representation boundaries pack
-    - The pack covers single vectors, exact and remainder composites, preferred species, 64-lane masks, gather and scatter, field pairs, and vector-ceiling and frame-width limits.
-    - Every obligation has a passing named witness on the core or records missing hardware coverage.
-    - Native and scalar routes use the same inputs and an independent oracle. Report artifact identities and entry counters for each.
-  - [ ] `simd-pack-conversions` Run the conversion matrix pack
-    - Every legal conversion pair runs once, plus one witness per distinct implementation class.
-    - Every obligation has a passing named witness on the core or records missing hardware coverage.
-    - Native and scalar routes use the same inputs and an independent oracle. Report artifact identities and entry counters for each.
-  - [ ] `simd-pack-tails` Run the tail semantics pack
-    - Every tail runs on representative species, and structural boundaries run on the rest.
-    - Every obligation has a passing named witness on the core or records missing hardware coverage.
-    - Native and scalar routes use the same inputs and an independent oracle. Report artifact identities and entry counters for each.
-  - [ ] `simd-pack-backend-dialect` Run the backend dialect pack
-    - One compact unit per emitting backend holds every distinct emitted construct.
-    - Every obligation has a passing named witness on the core or records missing hardware coverage.
-    - Native and scalar routes use the same inputs and an independent oracle. Report artifact identities and entry counters for each.
-  - [ ] `simd-pack-platform-abi` Run the platform and ABI packs
-    - One platform and ABI pack runs per required system.
-    - Every obligation has a passing named witness on the core or records missing hardware coverage.
-    - Native and scalar routes use the same inputs and an independent oracle. Report artifact identities and entry counters for each.
-  - [ ] `simd-pack-algorithm-differentials` Run the algorithm differential packs
-    - One algorithm differential runs per backend or tier that can change the algorithm.
-    - Every obligation has a passing named witness on the core or records missing hardware coverage.
-    - Native and scalar routes use the same inputs and an independent oracle. Report artifact identities and entry counters for each.
-- [ ] `wasm-pack-on-core` Run Wasmtime semantic packs and a browser delivery pack
-  - [ ] `wasm-semantic-packs` Run the Wasm semantic packs on a pinned Wasmtime host
-    - A test-only Wasmtime host on a pinned LTS line keeps one engine alive per pack and builds each pack once per distinct lowering.
-    - Run the full SIMD and scalar Wasm semantic packs on Linux, macOS and Windows.
-  - [ ] `wasm-browser-pack` Run the browser delivery pack
-    - Run a browser pack that covers packaging, the worker, JavaScript transport and loading.
+- [ ] `simd-packs` Lay out and run the SIMD packs on the core (**PHASE**)
+  - [ ] `simd-packs-start` Confirm the SIMD routes have landed (**MANUAL**)
+    - The owned backend's E6 SIMD stage is on `core-dev`, and a person confirms on the phase PR that the SIMD packs may start, as the hold on #746 asked.
+  - [ ] `simd-pack-manifest` Lay out the SIMD pack manifest and suite registration
+    - Depends on spec: `landing-stage-2`
+    - `tests/integration/simd/` holds one manifest file per pack, and `tests/groups.lua` and `.github/ci-coverage.json` select every `simd*test` suite there, so each pack below adds only its own files under that directory.
+  - [ ] `simd-packs-on-core` Run the SIMD obligation packs on the core (**PARALLEL**)
+    - [ ] `simd-pack-species` Run the species inventory pack
+      - Every public element and species runs one small kernel with native-entry evidence.
+      - Every obligation has a passing named witness on the core or records missing hardware coverage.
+      - Native and scalar routes use the same inputs and an independent oracle. Report artifact identities and entry counters for each.
+    - [ ] `simd-pack-operations` Run the operation semantics pack
+      - Each operation runs per legal type category and implementation class with authored edge values.
+      - Every obligation has a passing named witness on the core or records missing hardware coverage.
+      - Native and scalar routes use the same inputs and an independent oracle. Report artifact identities and entry counters for each.
+    - [ ] `simd-pack-representation` Run the representation boundaries pack
+      - The pack covers single vectors, exact and remainder composites, preferred species, 64-lane masks, gather and scatter, field pairs, and vector-ceiling and frame-width limits.
+      - Every obligation has a passing named witness on the core or records missing hardware coverage.
+      - Native and scalar routes use the same inputs and an independent oracle. Report artifact identities and entry counters for each.
+    - [ ] `simd-pack-conversions` Run the conversion matrix pack
+      - Every legal conversion pair runs once, plus one witness per distinct implementation class.
+      - Every obligation has a passing named witness on the core or records missing hardware coverage.
+      - Native and scalar routes use the same inputs and an independent oracle. Report artifact identities and entry counters for each.
+    - [ ] `simd-pack-tails` Run the tail semantics pack
+      - Every tail runs on representative species, and structural boundaries run on the rest.
+      - Every obligation has a passing named witness on the core or records missing hardware coverage.
+      - Native and scalar routes use the same inputs and an independent oracle. Report artifact identities and entry counters for each.
+    - [ ] `simd-pack-backend-dialect` Run the backend dialect pack
+      - One compact unit per emitting backend holds every distinct emitted construct.
+      - Every obligation has a passing named witness on the core or records missing hardware coverage.
+      - Native and scalar routes use the same inputs and an independent oracle. Report artifact identities and entry counters for each.
+    - [ ] `simd-pack-platform-abi` Run the platform and ABI packs
+      - One platform and ABI pack runs per required system.
+      - Every obligation has a passing named witness on the core or records missing hardware coverage.
+      - Native and scalar routes use the same inputs and an independent oracle. Report artifact identities and entry counters for each.
+    - [ ] `simd-pack-algorithm-differentials` Run the algorithm differential packs
+      - One algorithm differential runs per backend or tier that can change the algorithm.
+      - Every obligation has a passing named witness on the core or records missing hardware coverage.
+      - Native and scalar routes use the same inputs and an independent oracle. Report artifact identities and entry counters for each.
+- [ ] `wasm-packs` Run the Wasm packs on the core (**PHASE**)
+  - [ ] `wasm-packs-start` Confirm a graph-to-Wasm backend has landed (**MANUAL**)
+    - A graph-to-Wasm backend is specified and on `core-dev`, and a person confirms on the phase PR that the Wasm packs may start, as the hold on #746 asked.
+  - [ ] `wasm-pack-on-core` Run Wasmtime semantic packs and a browser delivery pack
+    - [ ] `wasm-semantic-packs` Run the Wasm semantic packs on a pinned Wasmtime host
+      - A test-only Wasmtime host on a pinned LTS line keeps one engine alive per pack and builds each pack once per distinct lowering.
+      - Run the full SIMD and scalar Wasm semantic packs on Linux, macOS and Windows.
+    - [ ] `wasm-browser-pack` Run the browser delivery pack
+      - Run a browser pack that covers packaging, the worker, JavaScript transport and loading.

@@ -21,7 +21,7 @@ else.
 
 ## Tasks
 
-- [ ] `landing-stage-2-check` Confirm that stage 2 has landed
+- [ ] `landing-stage-2-check` Confirm that stage 2 has landed (**PHASE**)
   - Depends on spec: `nupp-native-runtime`
   - Depends on spec: `core-design-values`
   - Depends on spec: `core-design-frames-and-calls`

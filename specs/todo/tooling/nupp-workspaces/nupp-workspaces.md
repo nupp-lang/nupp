@@ -375,112 +375,114 @@ repo/
 
 ## Tasks
 
-- [x] `workspaces-design` Record the workspace design decisions
-  - A `design.md` beside this spec resolves D1 to D6, including the D3
-    interface artifact and its cache key, the D2 visibility rule, and the
-    exact error codes and messages for each D1 failure.
-  - It shows the smithy-nupp layout written in the new manifests, and says
-    which parts of its `bootstrap.sh` and `check-all.sh` the design
-    replaces.
-  - It describes how the new keys ship under the pinned-image rule in R9.
-  - Each example under Design direction is either confirmed or rewritten to
-    match the decision, including real codes in place of `NUPPxxxx`.
-- [ ] `workspaces-boundaries` Stop at nested manifests
-  - Depends on spec: `landing-stage-2`
-  - The source walk and the project index skip any subdirectory that
-    holds its own `nupp.lua`. Tests cover an outer project with no
-    `include` and one whose include root contains a nested project.
-  - An include root inside another project, such as `../model/src`, is
-    still walked as before.
-  - This repository's root build and check source sets are unchanged,
-    or the PR lists each file that leaves them and why.
-- [ ] `workspaces-foundations` Build the project model (**PARALLEL**)
-  - [ ] `workspaces-project-graph` Resolve project dependencies
-    - [ ] `workspaces-project-deps` Add `kind = "project"` dependencies
-      - Door: one-way: the manifest dependency kind `kind = "project"`
-        and the codes `NUPP0007` and `NUPP0008` are public surface that
-        smithy-nupp's manifests and tooling will rely on, and no existing
-        key or code covers them.
-      - The manifest validator accepts the new dependency kind and rejects
-        a missing manifest, a cycle and a self-dependency with the codes
-        the design names. Tests cover each case.
-      - A three-project chain `a -> b -> c` resolves in that order, and `a`
-        does not list `c`.
-      - A project with no project dependencies has the same source set and
-        build state as before.
-      - A repository test fails when the root `nupp.lua` or any manifest
-        the stage-zero image or `nupp fixpoint` reads uses `workspace`,
-        `test.dependencies`, `test.helpers` or `kind = "project"` while
-        `STAGE0_IMAGE_TAG` predates the release that adds them, and its
-        message names the tag the pin must reach.
-    - [ ] `workspaces-interface-check` Check dependents against the interface
-      - [ ] `workspaces-interface-store` Store dependency interfaces
-        - Checking `a` checks `b` and `c` once each. The `b` and `c`
-          sources are not compiled as `a`'s modules, and a second run with
-          no edits rechecks nothing.
-        - An edit to a private function body in `c` does not recheck `a`.
-          An edit to an exported signature in `c` does.
-      - [ ] `workspaces-visibility` Enforce import visibility across projects
-        - Door: one-way: the import visibility rule and the code
-          `NUPP2103` decide which imports compile, and smithy-nupp's
-          manifests will rely on them; no existing rule or code covers it.
-        - Importing a module from an undeclared transitive dependency fails
-          as the design specifies.
-        - A module name defined in both `a` and `c` reports both paths and
-          both project names.
-  - [ ] `workspaces-discovery` Find the project from any subdirectory
-    - Door: one-way: `--root DIR` is a new flag on every project command,
-      and the nearest-manifest rule changes which root each command picks;
-      smithy-nupp's scripts will call commands from member directories,
-      and no existing flag sets the root.
-    - `check`, `build`, `test`, `run`, `task`, `fmt`, `clean`, `lints` and
-      `doc` run from a subdirectory use the nearest `nupp.lua` above it.
-      Without one they keep today's no-manifest behavior.
-    - Every one of those commands accepts `--root DIR`, and the CLI
-      reference documents it.
-- [ ] `workspaces-composition` Compose projects
-  - [ ] `workspaces-test-deps` Add test-only dependencies
-    - Door: one-way: the manifest keys `test.dependencies` and
-      `test.helpers` are public surface that smithy-nupp's shared test
-      helpers will rely on, and no existing key covers them.
-    - A suite imports a module from `test.dependencies` and from another
-      project's published test helpers. `nupp build` and `nupp check` of
-      that project do not.
-    - A test helper module is not reachable from a project that lists its
-      owner only in `dependencies`.
-  - [ ] `workspaces-members` Add the workspace manifest and fan-out
-    - Door: one-way: the top-level `workspace` key and the `--member` and
-      `--affected` flags are public surface that smithy-nupp's root
-      manifest and CI will rely on, and no existing key or flag covers
-      them.
-    - At a workspace root, `nupp check`, `build`, `test` and `fmt` cover
-      every member in dependency order, run independent members in
-      parallel, and print a per-member result line and a combined exit
-      status.
-    - `--member NAME` limits a run to the named members and their
-      dependencies. `--affected REV` limits it to members whose files, or
-      whose dependencies' files, changed since `REV`.
-    - A glob that matches a directory without `nupp.lua` is ignored. A
-      dependency path outside the workspace still works.
-- [ ] `workspaces-monorepo-fixture` Test a monorepo modeled on smithy-nupp
-  - A checked-in fixture with at least five members, a diamond
-    dependency, shared test helpers and a member outside the root
-    `packages/` glob passes `nupp check`, `build` and `test` from the
-    workspace root and from inside a member.
-  - The test records that each member is checked once per root run.
-- [ ] `workspaces-adoption` Make workspaces usable (**PARALLEL**)
-  - [ ] `workspaces-lsp` Resolve editor imports through declared dependencies
-    - In an editor workspace holding the `a -> b -> c` fixture, go-to
-      definition from `a` into `b` works. An import of an undeclared
-      project's module reports the CLI's diagnostic.
-    - Opening a file in a workspace member uses the member's manifest for
-      lint levels and strictness.
-  - [ ] `workspaces-docs` Document workspaces and project dependencies
-    - `docs/learn/projects/workspaces.md` covers project dependencies, test
-      dependencies, workspaces, discovery and member selection, and links
-      to the build guide and the manifest reference.
-    - The language server guide's "A workspace of packages" section matches
-      the new resolution rule.
-    - Each page has runnable examples for its section, taken from the
-      monorepo fixture where one exists. Each diagnostic code has an
-      example in `docs/reference/diagnostics.md`.
+- [ ] `workspaces-model` Build the workspace project model (**PHASE**)
+  - [x] `workspaces-design` Record the workspace design decisions
+    - A `design.md` beside this spec resolves D1 to D6, including the D3
+      interface artifact and its cache key, the D2 visibility rule, and the
+      exact error codes and messages for each D1 failure.
+    - It shows the smithy-nupp layout written in the new manifests, and says
+      which parts of its `bootstrap.sh` and `check-all.sh` the design
+      replaces.
+    - It describes how the new keys ship under the pinned-image rule in R9.
+    - Each example under Design direction is either confirmed or rewritten to
+      match the decision, including real codes in place of `NUPPxxxx`.
+  - [ ] `workspaces-boundaries` Stop at nested manifests
+    - Depends on spec: `landing-stage-2`
+    - The source walk and the project index skip any subdirectory that
+      holds its own `nupp.lua`. Tests cover an outer project with no
+      `include` and one whose include root contains a nested project.
+    - An include root inside another project, such as `../model/src`, is
+      still walked as before.
+    - This repository's root build and check source sets are unchanged,
+      or the PR lists each file that leaves them and why.
+  - [ ] `workspaces-foundations` Build the project model (**PARALLEL**)
+    - [ ] `workspaces-project-graph` Resolve project dependencies
+      - [ ] `workspaces-project-deps` Add `kind = "project"` dependencies
+        - Door: one-way: the manifest dependency kind `kind = "project"`
+          and the codes `NUPP0007` and `NUPP0008` are public surface that
+          smithy-nupp's manifests and tooling will rely on, and no existing
+          key or code covers them.
+        - The manifest validator accepts the new dependency kind and rejects
+          a missing manifest, a cycle and a self-dependency with the codes
+          the design names. Tests cover each case.
+        - A three-project chain `a -> b -> c` resolves in that order, and `a`
+          does not list `c`.
+        - A project with no project dependencies has the same source set and
+          build state as before.
+        - A repository test fails when the root `nupp.lua` or any manifest
+          the stage-zero image or `nupp fixpoint` reads uses `workspace`,
+          `test.dependencies`, `test.helpers` or `kind = "project"` while
+          `STAGE0_IMAGE_TAG` predates the release that adds them, and its
+          message names the tag the pin must reach.
+      - [ ] `workspaces-interface-check` Check dependents against the interface
+        - [ ] `workspaces-interface-store` Store dependency interfaces
+          - Checking `a` checks `b` and `c` once each. The `b` and `c`
+            sources are not compiled as `a`'s modules, and a second run with
+            no edits rechecks nothing.
+          - An edit to a private function body in `c` does not recheck `a`.
+            An edit to an exported signature in `c` does.
+        - [ ] `workspaces-visibility` Enforce import visibility across projects
+          - Door: one-way: the import visibility rule and the code
+            `NUPP2103` decide which imports compile, and smithy-nupp's
+            manifests will rely on them; no existing rule or code covers it.
+          - Importing a module from an undeclared transitive dependency fails
+            as the design specifies.
+          - A module name defined in both `a` and `c` reports both paths and
+            both project names.
+    - [ ] `workspaces-discovery` Find the project from any subdirectory
+      - Door: one-way: `--root DIR` is a new flag on every project command,
+        and the nearest-manifest rule changes which root each command picks;
+        smithy-nupp's scripts will call commands from member directories,
+        and no existing flag sets the root.
+      - `check`, `build`, `test`, `run`, `task`, `fmt`, `clean`, `lints` and
+        `doc` run from a subdirectory use the nearest `nupp.lua` above it.
+        Without one they keep today's no-manifest behavior.
+      - Every one of those commands accepts `--root DIR`, and the CLI
+        reference documents it.
+- [ ] `workspaces-delivery` Compose projects, test a monorepo and make workspaces usable (**PHASE**)
+  - [ ] `workspaces-composition` Compose projects
+    - [ ] `workspaces-test-deps` Add test-only dependencies
+      - Door: one-way: the manifest keys `test.dependencies` and
+        `test.helpers` are public surface that smithy-nupp's shared test
+        helpers will rely on, and no existing key covers them.
+      - A suite imports a module from `test.dependencies` and from another
+        project's published test helpers. `nupp build` and `nupp check` of
+        that project do not.
+      - A test helper module is not reachable from a project that lists its
+        owner only in `dependencies`.
+    - [ ] `workspaces-members` Add the workspace manifest and fan-out
+      - Door: one-way: the top-level `workspace` key and the `--member` and
+        `--affected` flags are public surface that smithy-nupp's root
+        manifest and CI will rely on, and no existing key or flag covers
+        them.
+      - At a workspace root, `nupp check`, `build`, `test` and `fmt` cover
+        every member in dependency order, run independent members in
+        parallel, and print a per-member result line and a combined exit
+        status.
+      - `--member NAME` limits a run to the named members and their
+        dependencies. `--affected REV` limits it to members whose files, or
+        whose dependencies' files, changed since `REV`.
+      - A glob that matches a directory without `nupp.lua` is ignored. A
+        dependency path outside the workspace still works.
+  - [ ] `workspaces-monorepo-fixture` Test a monorepo modeled on smithy-nupp
+    - A checked-in fixture with at least five members, a diamond
+      dependency, shared test helpers and a member outside the root
+      `packages/` glob passes `nupp check`, `build` and `test` from the
+      workspace root and from inside a member.
+    - The test records that each member is checked once per root run.
+  - [ ] `workspaces-adoption` Make workspaces usable (**PARALLEL**)
+    - [ ] `workspaces-lsp` Resolve editor imports through declared dependencies
+      - In an editor workspace holding the `a -> b -> c` fixture, go-to
+        definition from `a` into `b` works. An import of an undeclared
+        project's module reports the CLI's diagnostic.
+      - Opening a file in a workspace member uses the member's manifest for
+        lint levels and strictness.
+    - [ ] `workspaces-docs` Document workspaces and project dependencies
+      - `docs/learn/projects/workspaces.md` covers project dependencies, test
+        dependencies, workspaces, discovery and member selection, and links
+        to the build guide and the manifest reference.
+      - The language server guide's "A workspace of packages" section matches
+        the new resolution rule.
+      - Each page has runnable examples for its section, taken from the
+        monorepo fixture where one exists. Each diagnostic code has an
+        example in `docs/reference/diagnostics.md`.

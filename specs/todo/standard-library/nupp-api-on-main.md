@@ -47,7 +47,7 @@ glob and any remaining pinned-compiler cleanup.
 
 ## Tasks
 
-- [ ] `public-api-independent-checks` Verify independent public API surfaces (**PARALLEL**)
+- [ ] `public-api-independent-checks` Verify independent public API surfaces (**PARALLEL**) (**PHASE**)
   - [ ] `public-api-browser-lookup` Verify declaration lookup in the embedded browser compiler
     - Depends on spec: `landing-stage-2`
     - A browser integration test sends a compiler request to the current packaged compiler in the browser application and shows that carried imports and the UUID example resolve to the current namespaces.

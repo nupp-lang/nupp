@@ -112,7 +112,7 @@ compiler of its own.
    per-call state are separate.
 8. Below the evaluator, a specialized matcher is an ordinary
    [semantic graph](../compiler/single-ir-cfg/single-ir-cfg.md#design),
-   lowered by the [owned backend](../compiler/single-ir-cfg/nupp-owned-backend.md#design).
+   lowered by the [owned backend](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design).
    Patterns add nothing below the graph.
 9. Regex-to-Pattern translation is deferred. A later frontend may produce the
    same AST; it is not part of this plan.
@@ -367,64 +367,69 @@ acceptance under each task.
 
 ## Tasks
 
-- [ ] `patterns-syntax` Freeze pattern syntax, results and compatibility
-  - Depends on spec: `landing-stage-2`
-  - Door: one-way: plain-string `%{` changes meaning for every existing caller of `string.find`, `match`, `gmatch` and `gsub`, and the frozen pattern language is what user code is written in.
-  - Every language and result decision has a fixture.
-  - Unknown syntax is read the same way by the checker, the static compiler and the runtime parser.
-  - The optional-capture policy is decided and tested for strings and Patterns.
-- [ ] `patterns-parser-ast` Build the shared pattern parser and immutable AST
-  - Door: one-way: `Pattern.ast` is a public, versioned data contract user code reads.
-  - The same text and settings give equivalent ASTs and diagnostics through literal calls, constructor calls and dynamic strings.
-  - Pattern.ast is deeply immutable and unchanged by matching and specialization.
-- [ ] `patterns-matcher` Write the Pattern matcher in Nupp
-  - [ ] `patterns-regular-automaton` Match the regular class in the matcher with a stated work bound
-    - The matcher interprets the Pattern AST, and its results agree with `corepattern.nupp` on Lua-syntax fixtures in the regular class.
-    - Deterministic work counters show the stated bound on hostile ambiguous inputs.
-  - [ ] `patterns-legacy-class` Match balanced and backreference items in the matcher
-    - Results agree with `corepattern.nupp` on Lua-syntax fixtures that use balanced matching or backreferences, and each run stays within the legacy class's budgets.
-  - [ ] `patterns-work-account` Charge the shared work account and use fallible scratch
-    - Every matcher path charges the shared work account and uses fallible scratch.
-- [ ] `patterns-string-and-unicode` Wire string APIs, then implement UTF-8 mode
-  - [ ] `patterns-string-api` Route the string functions through Pattern and the matcher
-    - Door: one-way: adds `string.pattern`, the `Pattern` type, the Pattern overloads of the string functions, the `regularOnly` option and the `PatternLimits` contract, which user code calls and passes.
-    - find, match, gmatch and gsub agree across static and dynamic strings and Patterns on the unspecialized matcher, including exact Lua mode and nested callbacks.
-    - A dynamic pattern is parsed once per cache key, and the cache's retained entries stay under its bound on a stream of distinct patterns.
-    - `regularOnly=true` refuses a legacy-class pattern with a recoverable error, and a `PatternLimits` value with an omitted or non-finite limit is refused.
-  - [ ] `patterns-unicode` Add explicit UTF-8 pattern mode
-    - Door: one-way: adds the public `unicode=true` mode of `string.pattern`, which user code selects.
-    - Static and dynamic results agree for the specified Unicode feature set.
-    - `docs/reference/patterns.md` lists the Unicode table bytes and the package size delta.
-- [ ] `patterns-specialization` Specialize the matcher with the partial evaluator (**PARALLEL**)
-  - [ ] `patterns-static-specialization` Specialize the matcher on static patterns at build time
-    - Depends on spec: `partial-evaluation-compiler`
-    - The evaluator folds field reads of deeply immutable known values, and a static pattern call compiles to the matcher's residual graph with the pattern known, which reads no Pattern AST node.
-    - `docs/learn/performance/patterns.md` records the matcher's residual graph size and instructions run with and without that folding.
-    - A program whose patterns are all static parses and specializes no pattern at startup.
-    - Specialized and unspecialized runs agree on matches, captures, errors, positions and work charged on the semantic fixtures, and two builds of the same input are byte-identical.
-  - [ ] `patterns-dynamic` Stitch dynamic patterns from build-time matcher templates
-    - [ ] `patterns-dynamic-templates` Derive and stitch per-node matcher templates
+- [ ] `patterns-core` Freeze the syntax and build the parser, matcher and string APIs (**PHASE**)
+  - [ ] `patterns-syntax` Freeze pattern syntax, results and compatibility
+    - Depends on spec: `landing-stage-2`
+    - Door: one-way: plain-string `%{` changes meaning for every existing caller of `string.find`, `match`, `gmatch` and `gsub`, and the frozen pattern language is what user code is written in.
+    - Every language and result decision has a fixture.
+    - Unknown syntax is read the same way by the checker, the static compiler and the runtime parser.
+    - The optional-capture policy is decided and tested for strings and Patterns.
+  - [ ] `patterns-parser-ast` Build the shared pattern parser and immutable AST
+    - Door: one-way: `Pattern.ast` is a public, versioned data contract user code reads.
+    - The same text and settings give equivalent ASTs and diagnostics through literal calls, constructor calls and dynamic strings.
+    - Pattern.ast is deeply immutable and unchanged by matching and specialization.
+  - [ ] `patterns-matcher` Write the Pattern matcher in Nupp
+    - [ ] `patterns-regular-automaton` Match the regular class in the matcher with a stated work bound
+      - The matcher interprets the Pattern AST, and its results agree with `corepattern.nupp` on Lua-syntax fixtures in the regular class.
+      - Deterministic work counters show the stated bound on hostile ambiguous inputs.
+    - [ ] `patterns-legacy-class` Match balanced and backreference items in the matcher
+      - Results agree with `corepattern.nupp` on Lua-syntax fixtures that use balanced matching or backreferences, and each run stays within the legacy class's budgets.
+    - [ ] `patterns-work-account` Charge the shared work account and use fallible scratch
+      - Every matcher path charges the shared work account and uses fallible scratch.
+  - [ ] `patterns-string-and-unicode` Wire string APIs, then implement UTF-8 mode
+    - [ ] `patterns-string-api` Route the string functions through Pattern and the matcher
+      - Door: one-way: adds `string.pattern`, the `Pattern` type, the Pattern overloads of the string functions, the `regularOnly` option and the `PatternLimits` contract, which user code calls and passes.
+      - find, match, gmatch and gsub agree across static and dynamic strings and Patterns on the unspecialized matcher, including exact Lua mode and nested callbacks.
+      - A dynamic pattern is parsed once per cache key, and the cache's retained entries stay under its bound on a stream of distinct patterns.
+      - `regularOnly=true` refuses a legacy-class pattern with a recoverable error, and a `PatternLimits` value with an omitted or non-finite limit is refused.
+    - [ ] `patterns-unicode` Add explicit UTF-8 pattern mode
+      - Door: one-way: adds the public `unicode=true` mode of `string.pattern`, which user code selects.
+      - Static and dynamic results agree for the specified Unicode feature set.
+      - `docs/reference/patterns.md` lists the Unicode table bytes and the package size delta.
+- [ ] `patterns-specialization-phase` Specialize the matcher with the partial evaluator (**PHASE**)
+  - [ ] `patterns-specialization-start` Confirm the matcher specialization may start (**MANUAL**)
+    - A person confirms on the phase PR that `patterns-specialization` may start. The task issues of `patterns-dynamic-templates` and `patterns-dynamic-specialization` (#751, #752) carried `hold` from 2026-12-11 with no reason posted.
+  - [ ] `patterns-specialization` Specialize the matcher with the partial evaluator (**PARALLEL**)
+    - [ ] `patterns-static-specialization` Specialize the matcher on static patterns at build time
       - Depends on spec: `partial-evaluation-compiler`
-      - The evaluator derives one template per AST node kind from the matcher at build time, and the bundle runtime carries them.
-      - Typed runtime code stitches a Pattern's templates in AST order, and the stitched code agrees with the unspecialized matcher on matches, captures, errors, positions and work charged on the semantic fixtures.
-    - [ ] `patterns-dynamic-specialization` Publish stitched code for hot dynamic patterns
+      - The evaluator folds field reads of deeply immutable known values, and a static pattern call compiles to the matcher's residual graph with the pattern known, which reads no Pattern AST node.
+      - `docs/learn/performance/patterns.md` records the matcher's residual graph size and instructions run with and without that folding.
+      - A program whose patterns are all static parses and specializes no pattern at startup.
+      - Specialized and unspecialized runs agree on matches, captures, errors, positions and work charged on the semantic fixtures, and two builds of the same input are byte-identical.
+    - [ ] `patterns-dynamic` Stitch dynamic patterns from build-time matcher templates
+      - [ ] `patterns-dynamic-templates` Derive and stitch per-node matcher templates
+        - Depends on spec: `partial-evaluation-compiler`
+        - The evaluator derives one template per AST node kind from the matcher at build time, and the bundle runtime carries them.
+        - Typed runtime code stitches a Pattern's templates in AST order, and the stitched code agrees with the unspecialized matcher on matches, captures, errors, positions and work charged on the semantic fixtures.
+      - [ ] `patterns-dynamic-specialization` Publish stitched code for hot dynamic patterns
+        - Depends on spec: `partial-evaluation-compiler`
+        - With the JIT on, a hot dynamic Pattern's stitched code is published through the bridge's code export with the Pattern as its traced owner, and later calls run it.
+        - With the JIT off, or with the pattern code-size cap exhausted, the unspecialized matcher runs the pattern with the same matches, captures, errors, positions and work charged.
+- [ ] `patterns-finish` Optimize, test, time and adopt Pattern (**PHASE**)
+  - [ ] `nupp-text-patterns-group-3` Optimize and test side by side (**PARALLEL**)
+    - [ ] `patterns-optimization` Optimize the matcher's specialized code
       - Depends on spec: `partial-evaluation-compiler`
-      - With the JIT on, a hot dynamic Pattern's stitched code is published through the bridge's code export with the Pattern as its traced owner, and later calls run it.
-      - With the JIT off, or with the pattern code-size cap exhausted, the unspecialized matcher runs the pattern with the same matches, captures, errors, positions and work charged.
-- [ ] `nupp-text-patterns-group-3` Optimize and test side by side (**PARALLEL**)
-  - [ ] `patterns-optimization` Optimize the matcher's specialized code
+      - Outputs and bounded-work properties of specialized and unspecialized runs are unchanged by optimization.
+      - Each kept optimization has a paired measured benefit on its intended workload.
+    - [ ] `patterns-tests` Test patterns, including the resource gates
+      - [ ] `patterns-semantic-suites` Add the semantic, AST, matcher and specialization suites and equivalence fuzzing
+        - The semantic, AST, matcher and specialization suites and the fuzzing that compares specialized with unspecialized runs, for static and dynamic patterns, run in CI and pass.
+      - [ ] `patterns-resource-gates` Test every resource gate in both matching classes
+        - Every resource gate in the design passes in both matching classes, specialized and unspecialized.
+  - [ ] `patterns-timing` Measure paired timing against `corepattern.nupp` and Rust regex
     - Depends on spec: `partial-evaluation-compiler`
-    - Outputs and bounded-work properties of specialized and unspecialized runs are unchanged by optimization.
-    - Each kept optimization has a paired measured benefit on its intended workload.
-  - [ ] `patterns-tests` Test patterns, including the resource gates
-    - [ ] `patterns-semantic-suites` Add the semantic, AST, matcher and specialization suites and equivalence fuzzing
-      - The semantic, AST, matcher and specialization suites and the fuzzing that compares specialized with unspecialized runs, for static and dynamic patterns, run in CI and pass.
-    - [ ] `patterns-resource-gates` Test every resource gate in both matching classes
-      - Every resource gate in the design passes in both matching classes, specialized and unspecialized.
-- [ ] `patterns-timing` Measure paired timing against `corepattern.nupp` and Rust regex
-  - Depends on spec: `partial-evaluation-compiler`
-  - `docs/learn/performance/patterns.md` records the paired timing of specialized and unspecialized runs against `corepattern.nupp` and Rust regex, in a section separate from the work-counter complexity results.
-- [ ] `patterns-adoption` Complete Pattern adoption and migrate remaining legacy callers
-  - Migrated callers use `string.pattern` and the standard string functions. Verify the package closure stays free of the retired regex provider.
-  - Door: one-way: the published numeric resource profiles are limits user code is written against.
-  - `docs/reference/patterns.md` lists the numeric resource profiles and the regular versus legacy guarantees.
+    - `docs/learn/performance/patterns.md` records the paired timing of specialized and unspecialized runs against `corepattern.nupp` and Rust regex, in a section separate from the work-counter complexity results.
+  - [ ] `patterns-adoption` Complete Pattern adoption and migrate remaining legacy callers
+    - Migrated callers use `string.pattern` and the standard string functions. Verify the package closure stays free of the retired regex provider.
+    - Door: one-way: the published numeric resource profiles are limits user code is written against.
+    - `docs/reference/patterns.md` lists the numeric resource profiles and the regular versus legacy guarantees.

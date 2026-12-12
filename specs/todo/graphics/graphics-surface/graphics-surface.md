@@ -5,13 +5,13 @@ projected: true
 
 # Graphics surface
 
-The [GPU design](gpu-graphics-surface.md) describes graphics transport
-and surface lifetime for `io.gpu`. The [device design](device-surface.md)
-and [window design](window-design.md) cover presentation and input.
+The [GPU design](../../../design/graphics/graphics-surface/gpu-graphics-surface.md) describes graphics transport
+and surface lifetime for `io.gpu`. The [device design](../../../design/graphics/graphics-surface/device-surface.md)
+and [window design](../../../design/graphics/graphics-surface/window-design.md) cover presentation and input.
 
 ## Tasks
 
-- [ ] `graphics-transport-viability` Measure viability of native graphics command transport
+- [ ] `graphics-transport-viability` Measure viability of native graphics command transport (**PHASE**)
   - [ ] `graphics-transport-control` Keep a representative Tecs frame as a fixture
     - Depends on spec: `landing-stage-2`
     - A fixture in this repository holds a representative Tecs frame with its per-frame encoder command count and resource-creation call count, counted separately.

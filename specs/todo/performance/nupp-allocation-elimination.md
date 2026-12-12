@@ -40,7 +40,7 @@ evidence show whether an allocation disappeared.
 3. **Semantic analysis stays in the Nupp graph.** Object identity, field
    uses, escape, effects and recovery are graph facts before lowering. The
    machine IR of the
-   [owned backend](../compiler/single-ir-cfg/nupp-owned-backend.md#design)
+   [owned backend](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design)
    is a CPU representation. No second semantic IR or Rust service is added.
    The [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
    produces graphs this plan's passes consume; its core form is desugared
@@ -214,19 +214,20 @@ The longest chain is 10 leaves (`allocation-pinned-baseline` through
 `scoped-storage-comparison`) because each stage builds on the analysis of the
 one before it, and A0 picks the candidates every pass starts from.
 
-- [x] `allocation-pinned-baseline` Pin an integrated native-core runtime, compiler image, workload inputs, feature settings and source hashes
-  - A checked-in baseline names the runtime, image, inputs, settings and source hashes, and control and candidate use the same core.
-- [ ] `allocation-diagnostic-paths` Measure allocation causes (**PARALLEL**)
-  - [ ] `allocation-attribution` Keep and refine diagnostic attribution
-    - [x] `allocation-baseline-metrics` Record baseline allocation metrics with NUPP_ALLOCATION_STATS=1
-      - The baseline report gives allocations by kind, requested and rounded bytes, external capacity, reclamation, root and child visits and GC time, states the metrics' exclusions, and gives RSS from a separate uninstrumented run.
-    - [x] `allocation-site-attribution` Add allocation-site attribution where kind counts cannot identify candidates
-      - Diagnostic runs attribute allocations to source, function, body and operation, consistently across the interpreter and supported compiled tiers, without counting a failed fast path and its fallback twice.
-    - [x] `allocation-candidate-report` Report allocation candidates and refusal reasons
-      - The analysis report lists each candidate with an explicit refusal reason: unknown call, retained argument, publication, dynamic field, identity, cleanup, suspension, unsupported join or another named reason.
-  - [x] `allocation-workload-profiles` Profile cold compiler check, parser/checker work, repeated incremental work and VM workloads
-    - Profiles cover cold compiler check, parser and checker work, repeated incremental work, six VM workloads and a task/checkpoint workload, and name one real workload and one mechanism fixture for A1.
-- [ ] `allocation-core-tracks` Advance independent allocation improvements (**PARALLEL**)
+- [ ] `allocation-measurement` Pin the baseline and measure allocation causes (**PHASE**)
+  - [x] `allocation-pinned-baseline` Pin an integrated native-core runtime, compiler image, workload inputs, feature settings and source hashes
+    - A checked-in baseline names the runtime, image, inputs, settings and source hashes, and control and candidate use the same core.
+  - [ ] `allocation-diagnostic-paths` Measure allocation causes (**PARALLEL**)
+    - [ ] `allocation-attribution` Keep and refine diagnostic attribution
+      - [x] `allocation-baseline-metrics` Record baseline allocation metrics with NUPP_ALLOCATION_STATS=1
+        - The baseline report gives allocations by kind, requested and rounded bytes, external capacity, reclamation, root and child visits and GC time, states the metrics' exclusions, and gives RSS from a separate uninstrumented run.
+      - [x] `allocation-site-attribution` Add allocation-site attribution where kind counts cannot identify candidates
+        - Diagnostic runs attribute allocations to source, function, body and operation, consistently across the interpreter and supported compiled tiers, without counting a failed fast path and its fallback twice.
+      - [x] `allocation-candidate-report` Report allocation candidates and refusal reasons
+        - The analysis report lists each candidate with an explicit refusal reason: unknown call, retained argument, publication, dynamic field, identity, cleanup, suspension, unsupported join or another named reason.
+    - [x] `allocation-workload-profiles` Profile cold compiler check, parser/checker work, repeated incremental work and VM workloads
+      - Profiles cover cold compiler check, parser and checker work, repeated incremental work, six VM workloads and a task/checkpoint workload, and name one real workload and one mechanism fixture for A1.
+- [ ] `allocation-core-tracks` Advance independent allocation improvements (**PARALLEL**) (**PHASE**)
   - [ ] `allocation-scalar-and-escape` Eliminate local allocations and derive escape facts
     - [ ] `allocation-local-and-summaries` Remove local records and build call summaries (**PARALLEL**)
       - [ ] `allocation-local-record` Remove a provably local record
@@ -272,7 +273,7 @@ one before it, and A0 picks the candidates every pass starts from.
             - [ ] `native-scheduled-task-capture` Capture and restore scheduled tasks in native Core snapshots
               - Door: one-way: adds task and scheduler state to the snapshot format, which a fresh process restores.
               - A task parked at a checkpoint inside a scheduler scope is captured with its scheduler state and restored in the same process and in a fresh one, and it resumes to the same result. Today the checkpoint operations reject `FLAG_TASK` at capture.
-              - Capture follows the snapshot plan's [whole-game capture requirement](../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#requirements), and a task that cannot be captured is refused with a reason rather than dropped.
+              - Capture follows the snapshot plan's [whole-game capture requirement](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#requirements), and a task that cannot be captured is refused with a reason rather than dropped.
             - [ ] `scoped-storage-task-stacks` Task data stacks
               - Door: one-way: adds each task's data stacks to the snapshot format, which a fresh process restores.
               - Each task owns a small fixed number of data stacks beside its frame stack: reserved address space committed on touch, a bump pointer and a guard gap.

@@ -219,7 +219,7 @@ runtime, and the Tecs phase runs on that execution.
 
 ## Tasks
 
-- [ ] `partition-runtime-and-checker` Build workload controls, checker and runtime foundations (**PARALLEL**)
+- [ ] `partition-runtime-and-checker` Build workload controls, checker and runtime foundations (**PARALLEL**) (**PHASE**)
   - [ ] `partition-serial-workloads` Retain serial transform/culling and independent component-update workloads
     - Depends on spec: `landing-stage-2`
     - Retain serial transform/culling and independent component-update workloads over existing spans/SoA columns, with explicit read/write sets and results.
@@ -257,7 +257,7 @@ runtime, and the Tecs phase runs on that execution.
       - [ ] `partition-nested-shutdown` Run nested work and shut down with joined jobs
         - Add the nested-work policy and joined shutdown.
         - `tests/integration/runtime/partitionshutdowntest.nupp` submits nested work with every lane busy and finishes without deadlock, and shuts the runtime down with jobs outstanding and returns only after every job has joined.
-- [ ] `partition-execution` Implement synchronous partition execution, then structured batches
+- [ ] `partition-execution` Implement synchronous partition execution, then structured batches (**PHASE**)
   - [ ] `partition-sync-execution` Implement the synchronous partition operation
     - Implement synchronous partition execution.
     - Jobs update the original storage concurrently with no payload copy and no worker VM entry.
@@ -266,7 +266,7 @@ runtime, and the Tecs phase runs on that execution.
     - Implement structured batches.
     - `tests/integration/runtime/partitionbatchtest.nupp` shows the batch scope joins every submitted job before it releases their loans on scope exit, early return, cancellation and error, and no handle or descriptor escapes the scope.
     - It adds no public name or signature beyond what `partition-operation-surface` settled.
-- [ ] `partition-delivery-checks` Check failure, adopt in Tecs, measure and document (**PARALLEL**)
+- [ ] `partition-delivery-checks` Check failure, adopt in Tecs, measure and document (**PARALLEL**) (**PHASE**)
   - [ ] `partition-cancellation` Test cancellation and partially submitted jobs
     - Test cancellation before start and during work, partial submission failure, nested jobs, runtime shutdown, and result ordering under adversarial scheduling.
     - Every cleanup path ends with zero outstanding storage loans.

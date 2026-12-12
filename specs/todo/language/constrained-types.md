@@ -292,7 +292,7 @@ Each implementation task extends the existing annotation, type-level,
 comptime, effect, runtime and AOT suites, and new language documentation
 needs doctest coverage.
 
-- [ ] `refinement-independent-paths` Advance scalar refinements
+- [ ] `refinement-independent-paths` Advance scalar refinements (**PHASE**)
   - [ ] `scalar-refinement-delivery` Extend checked scalar refinement
     - [ ] `ct-scalar-foundations` Finish the predicate surface and admission positions (**PARALLEL**)
       - [ ] `ct-predicate-handle` Add the predicate handle and its combinators

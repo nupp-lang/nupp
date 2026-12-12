@@ -22,7 +22,7 @@ One older route still exists.
 uses the Nupp legacy emitter. Its remaining call sites include
 `compiler/vm/chunks.nupp`, `tools/vm/project.nupp` and
 `bench/emitbench.nupp`. Review or migrate those consumers before removing
-the emitter. The [opcode retirement design](opcode-retirement.md) records
+the emitter. The [opcode retirement design](../../../design/compiler/single-ir-cfg/opcode-retirement.md) records
 the bytecode compatibility constraints and the removal criteria.
 
 Preserve the validation boundary for untrusted images and loaded programs.
@@ -32,7 +32,7 @@ image decoder and its recorded format guarantees.
 
 ## Tasks
 
-- [ ] `cfg-independent-work` Advance independent CFG work (**PARALLEL**)
+- [ ] `cfg-independent-work` Advance independent CFG work (**PARALLEL**) (**PHASE**)
   - [ ] `cfg-legacy-lowering-retirement` Retire legacy lowering and its opcode handlers
     - [x] `cfg-freeze-core-opcode-ids` Give the native core stable opcode IDs
       - The encoder, admission metadata, and C and native guest dispatch use one authoritative ID definition. Preserve every shipped ID, operand layout, and dispatch mapping in this step.
@@ -48,7 +48,7 @@ image decoder and its recorded format guarantees.
       - The `## Caller migration and removal` section of `specs/todo/compiler/single-ir-cfg/opcode-retirement.md` lists each remaining `lower.emit` reference and its disposition.
     - [ ] `cfg-retire-legacy-lowering` Remove the legacy emitter and unused opcode handlers
       - Door: one-way: removing legacy-only opcode handlers and admission entries makes the runtime reject images that use those instructions.
-      - Use the [opcode retirement design](opcode-retirement.md) to remove unused definitions, handler cases, admission entries, and graph signatures across their consumers. Regenerate derived tables from their source.
+      - Use the [opcode retirement design](../../../design/compiler/single-ir-cfg/opcode-retirement.md) to remove unused definitions, handler cases, admission entries, and graph signatures across their consumers. Regenerate derived tables from their source.
       - Keep supported archived image decoding and dedicated rejection coverage. Exercise retained fixtures, prove cold self-build and core fixpoint, and verify that the shipped opcode IDs stay fixed.
   - [ ] `cfg-regions-and-consumers` Reconcile structured regions and consumers
     - [x] `cfg-structured-regions` Finish structured regions shared by graph consumers
