@@ -24,6 +24,7 @@ local M = {}
 local REFLECTIVE = {
     ["src/nupp/compiler/comptime/generatorworker.nupp"] = "a generator's provider entry, named by the project",
     ["src/nupp/compiler/project/preludecache.nupp"] = "a module a stored prelude image recorded",
+    ["src/nupp/compiler/pe/interpret.nupp"] = "a module the interpreted program itself requires",
     ["src/nupp/compiler/runtime/reflect.nupp"] = "an application declaration named by its runtime type graph",
 }
 
