@@ -985,6 +985,14 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
         chained = 0,
         -- The first word a pair may begin at: the current block's first.
         pairFloor = 1,
+        -- Where each block is selected, and the conditional branches whose
+        -- edge moves are selected after every block: the word, the edge
+        -- and the condition it is taken on.
+        rank = {} as {[integer]: integer},
+        laterWord = {} as {integer},
+        laterEdge = {} as {integer},
+        laterCondition = {} as {integer},
+        blocksEnd = 0,
         -- Whether this path has stored LR in the frame's first word, whether
         -- a call left LR stale, and both as each selected block leaves them.
         lrSaved = false,
@@ -1979,6 +1987,9 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
     -- starts with what all its predecessors leave (entryState).
     track.predecessors = #track.saved > 0 and helpers.predecessorsOf(f) or {}
     for order, block in ipairs(track.emitted) do
+        track.rank[block] = order
+    end
+    for order, block in ipairs(track.emitted) do
         local nextBlock = track.emitted[order + 1] or 0
         local fusedCondition: integer = -1
         -- The selects still to read a comparison's flags.
@@ -2133,6 +2144,14 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
                     if a.nmoves[first] == 0 then
                         localWord[#localWord + 1] = #code.words + 1
                         localBlock[#localBlock + 1] = f.edgeTarget[first] | (((skip ~ 1) + 1) << 32)
+                        emit(arm.b_cond(skip ~ 1, 0))
+                        edge(last, nextBlock)
+                    elseif (track.rank[f.edgeTarget[first]] or 0) > order then
+                        -- An edge forward that moves something does so out
+                        -- of line, so the way on takes no branch.
+                        local later = #track.laterWord + 1
+                        track.laterWord[later], track.laterEdge[later] = #code.words + 1, first
+                        track.laterCondition[later] = skip ~ 1
                         emit(arm.b_cond(skip ~ 1, 0))
                         edge(last, nextBlock)
                     else
@@ -2605,6 +2624,14 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
         track.storedExits[block] = track.stored
         track.lrSavedExits[block], track.lrStaleExits[block] = track.lrSaved, track.lrStale
     end
+    track.blocksEnd = #code.words + 1
+    for later, at in ipairs(track.laterWord) do
+        local word: integer = at
+        local distance: integer = #code.words + 1 - word
+        track.pairFloor = #code.words + 1
+        code.words[word] = arm.b_cond(track.laterCondition[later], distance * 4)
+        edge(track.laterEdge[later], 0)
+    end
     local redirects: {[integer]: integer} = {}
     -- A block that only jumps on, moving nothing, is skipped: branches to it
     -- go where it goes. One that stores its parameters on entry is not.
@@ -2612,7 +2639,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
         local block = track.emitted[order]
         local at = f.blockStart[block]
         local edge = f.firstEdge[at]
-        local after = order < #track.emitted and code.blockWord[track.emitted[order + 1]] or #code.words + 1
+        local after = order < #track.emitted and code.blockWord[track.emitted[order + 1]] or track.blocksEnd
         if at == f.blockEnd[block]
             and colOp[at] == JUMP
             and a.nmoves[edge] == 0
