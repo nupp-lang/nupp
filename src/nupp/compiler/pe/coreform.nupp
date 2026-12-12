@@ -612,8 +612,9 @@ end
 
 -- The place an assignment writes, with its object and key evaluated now.
 -- `stable` binds them to temporaries first, for a target read more than once
--- or written after other values are computed.
-local function place(st: any, out: {any}, node: any, stable: boolean): any
+-- or written after other values are computed. `held` binds a variable they
+-- name too, for a target written after statements that may assign it.
+local function place(st: any, out: {any}, node: any, stable: boolean, held: boolean?): any
     local kind = node.kind
     if kind == "name" then
         local target = name(st, node)
@@ -636,12 +637,12 @@ local function place(st: any, out: {any}, node: any, stable: boolean): any
         refuse(node, "assignment target " .. tostring(kind))
     end
     if stable then
-        if not simple(object) then
+        if not simple(object) or held and object.kind == "var" then
             local t = temp(st, object.type)
             push(out, {kind = "bind", vars = {t}, values = {object}})
             object = var(t, object.type)
         end
-        if not simple(key) then
+        if not simple(key) or held and key.kind == "var" then
             local t = temp(st, key.type)
             push(out, {kind = "bind", vars = {t}, values = {key}})
             key = var(t, key.type)
@@ -1168,8 +1169,9 @@ local function statement(st: any, out: {any}, stat: any): nil
     if kind == "localStmt" then
         locals(st, out, stat)
     elseif kind == "assignStmt" and #stat.targets == 1 and onlyChosen(stat.exprs) then
-        -- `x = switch ... end`: the target's place, the switch, the write.
-        local target = place(st, out, stat.targets[1], true)
+        -- `x = switch ... end` or `x = do ... end`: the target's place, held
+        -- from before its statements run, then they, then the write.
+        local target = place(st, out, stat.targets[1], true, true)
         local chosen = onlyChosen(stat.exprs)
         write(out, target, var(chosenInto(st, out, chosen), chosen.inferredType))
     elseif kind == "assignStmt" and #stat.targets == 1 and #stat.exprs == 1 and stat.exprs[1].kind == "orExitExpr" then
@@ -1181,10 +1183,14 @@ local function statement(st: any, out: {any}, stat: any): nil
         -- stored as any other is.
         assignment(st, out, stat)
     elseif kind == "returnStmt" and onlyChosen(stat.exprs) then
-        -- `return switch ... end`: each arm returns its value.
+        -- `return switch ... end` or `return do ... end`: each arm or yield
+        -- returns its value, prepared for the profile's staged return in a
+        -- function that holds owners, as an or-exit's is.
         chosenStatements(st, out, onlyChosen(stat.exprs), function(body: {any}, value: any): nil
             value.single = true
-            push(body, position(stat, {kind = "return", values = {value}}))
+            local staged = {{kind = "paren", expr = {kind = "nilExpr"}}}
+            local checked = {kind = "returnStmt", exprs = staged, cst.firstToken(stat)}
+            push(body, position(stat, {kind = "return", values = {value}, node = checked, staged = staged}))
         end)
     elseif kind == "yieldStmt" then
         if st.deliver == nil then

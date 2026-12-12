@@ -365,6 +365,27 @@ local function yielded(flag: boolean, x: integer): integer
     end
 end
 
+-- A field written with a do expression's value: the table and the key are
+-- the ones named before its statements ran, which assign both.
+local function placed(): integer
+    local a: {[integer]: integer}, b: {[integer]: integer} = {}, {}
+    local t = a
+    local k: integer = 1
+    t[k] = do
+        t = b
+        k = k + 1
+        yield 7
+    end
+    local c: {[string]: integer}, d: {[string]: integer} = {}, {}
+    local u = c
+    u.x = do
+        u = d
+        yield 5
+    end
+
+    return (a[1] or 0) * 100 + (b[2] or 0) * 10 + (c.x or 0) + (d.x or 0) * 1000
+end
+
 -- The same as the module loads, with a local of its own.
 local settled: integer = do
     local base = yielded(true, 2)
@@ -394,6 +415,7 @@ assert(checked(4) == 8)
 assert(not pcall(checked, 0))
 assert(yielded(true, 3) == -7 and yielded(false, 3) == 13)
 assert(settled == -4)
+assert(placed() == 705)
 assert(limits.LOW + limits.HIGH == 10)
 assert(Shelf(count = 2).count == 2 and Shelf.Label(text = "a").text == "a" and labelled("b") == "b")
 assert(pragmas(2, 3) == 10)

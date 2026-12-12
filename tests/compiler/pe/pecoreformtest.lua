@@ -326,6 +326,41 @@ function M.theInitializerReadsNestedRecordsConstantFieldsAndDoExpressions()
     test.eq(returns, 2)
 end
 
+-- `t[k] = do ... end` holds the table and the key it names from before the
+-- do expression's statements, which may assign them: the store reads
+-- temporaries bound first, as functiongraph captures the address first.
+function M.aDoExpressionAssignedToAFieldHoldsItsPlaceFirst()
+    local source = "local function f(a: {[integer]: integer}, b: {[integer]: integer}): nil\n"
+        .. "    local t = a\n    local k: integer = 1\n    t[k] = do\n        t = b\n        k = k + 1\n"
+        .. "        yield 7\n    end\nend\nreturn f\n"
+    local parsed = parser.parse(source, "peplaced.nupp")
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    for _, diagnostic in ipairs(checker.check(parsed, "peplaced.nupp", env)) do
+        test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+    end
+    local made = coreform.desugar(parsed.root, "peplaced.nupp")
+    local body = made.byName.f.body
+    local order = {}
+    local held = {}
+    local stored
+    for i, s in ipairs(body) do
+        if s.kind == "bind" and made.vars[s.vars[1]].name == "" and s.values[1].kind == "var" then
+            held[s.vars[1]] = made.vars[s.values[1].var].name
+            order[held[s.vars[1]]] = i
+        elseif s.kind == "set" and made.vars[s.var].name ~= "" then
+            order["set " .. made.vars[s.var].name] = i
+        elseif s.kind == "store" then
+            stored = s
+            order.store = i
+        end
+    end
+    test(stored ~= nil, "no store")
+    test.eq(held[stored.object.var], "t")
+    test.eq(held[stored.key.var], "k")
+    test(order.t < order["set t"] and order.k < order["set k"], "the place is held after the body")
+    test(order["set t"] < order.store and order["set k"] < order.store, "the store runs before the body")
+end
+
 -- A yield that does not end its path through a do expression is refused.
 function M.aYieldInsideALoopOfADoExpressionIsRefused()
     local source = "local function f(n: integer): integer\n    local x: integer = do\n"
