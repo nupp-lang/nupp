@@ -145,8 +145,9 @@ What the core already decides, from the native plan's "Snapshots" section and
 - A checkpoint holds logical frames, code identities, roots, arena contents and
   resource recipes. It never holds native stacks, JIT addresses, pointers,
   caches or layouts from another language.
-- Restore starts interpreted, or binds matching ahead-of-time entries after
-  checking code identity. Module initializers do not run again.
+- Restore starts interpreted, or enters the bundle's ahead-of-time code
+  after checking its graph identity and backend version. Module initializers
+  do not run again.
 - Resource restore and validation finish before publication. Failed
   preparation leaves the live runtime intact.
 - The event loop is the recording point for rewind and replay.
@@ -391,8 +392,9 @@ Full keyframes plus forward deltas:
      rediscovered, if they survive until the capture.
   3. Large byte buffers: 4 KiB dirty ranges by page protection, which costs
      nothing per store.
-  Every execution tier must agree. The core derives its JIT and AOT tiers from
-  the interpreter handlers, and the randomized
+  Every execution tier must agree. The core has one compiled tier, built
+  ahead of time or at run time by specializing the interpreter handlers on a
+  function's bytecode, and the randomized
   incremental-versus-full test below is the check on every tier.
 - Immutable snapshot segments, so branches share history without sharing a
   mutable heap.
@@ -447,8 +449,8 @@ divergence, and an externally visible write is never repeated.
   and debugging.
 - Resume from the nearest checkpoint and replay to a source statement
   boundary. Replay for stepping runs in the interpreter, which needs no debug
-  boundaries in compiled code. Native kernels without internal boundaries are
-  single steps.
+  boundaries in compiled code. Vectorized loops and GPU map kernels without
+  internal boundaries are single steps.
 - Use the image's source maps for stepping.
 - Exact replay first requires matching code, target and floating-point
   behavior.

@@ -13,6 +13,19 @@ Nupp handlers, generated C and a C platform bridge. The
 [landing receipt](../../../done/runtime/native-core-landing.md#native-runtime-landing)
 records compiler, bootstrap and runtime acceptance on core-dev.
 
+Amended 2026-12-12: there is one route to machine code, for code built
+ahead of time and code built while a program runs. Source becomes the core
+form, the partial evaluator turns it into the shared graph, the
+[graph stage](../../../todo/compiler/partial-evaluation-compiler.md#graph-stage)
+specializes native graphs, and the
+[owned backend](../../compiler/single-ir-cfg/nupp-owned-backend.md#design)
+emits the code. Where a section below says "the lowering", read the
+evaluator and the graph passes after it; where it says "the JIT" or "AOT",
+read graph-stage code compiled at run time or stored in a bundle at build
+time. Generated C stays the runtime's build until the owned backend builds
+the runtime, and is then deleted. Prototype names and measurements in the
+sections below are history and are kept as written.
+
 Parties include checked graph lowering, image admission, interpreter
 handlers, derived native tiers, collection, scheduling and host
 services. Keep ownership, recovery and lifetime contracts common.
@@ -355,9 +368,9 @@ instruction. An index outside the table takes the default; the verifier
 checks every offset lands on an instruction and the register's class. The
 lowering emits it for a `switch` whose static cases are all small
 non-negative integers, which a closed literal union or an enum-like record
-field numbering provides, and an ordered equality chain otherwise. The JIT
-lowers it to `br_table`, clamping negative and oversized indexes onto the
-default. Prototype: `Op::Switch`, `emit.lua` `emitSwitch`; measured 25%
+field numbering provides, and an ordered equality chain otherwise. Compiled
+code lowers it to a jump table, clamping negative and oversized indexes onto
+the default. Prototype: `Op::Switch`, `emit.lua` `emitSwitch`; measured 25%
 faster than the chain on an eight-way dispatch.
 
 3.8 Debug: every instruction maps to a source position; the map is what the
@@ -494,9 +507,10 @@ returns either continue that chain or publish the changed frame to the same
 frame driver, which selects its native or compiled entry.
 
 Guest instructions select linked Nupp handlers. The shipped handler
-build uses generated C and enters through the native bridge. Cold
-build starts with a digest-verified runtime and seed pair. Future
-compiled tiers preserve the same logical frame behavior.
+build uses generated C and enters through the native bridge, until the
+owned backend builds the runtime. Cold
+build starts with a digest-verified runtime and seed pair. Compiled
+code preserves the same logical frame behavior.
 
 5.2b One frame policy (updated 2026-10-27). Every task runs under the frame
 driver. A call or return that changes the frame settles through that driver,
@@ -554,7 +568,12 @@ derived from the handlers (amended 2026-12-04): handlers and compiled tiers
 both derive from the definitional interpreter of the
 [partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#design).
 An exit also rebuilds inlined frames and materializes virtual objects before
-the interpreter resumes.
+the interpreter resumes. There is one compiled tier (amended 2026-12-12): a
+function's handler graphs specialized on its bytecode by the graph stage and
+lowered by the owned backend, at build time into the bundle or at run time
+after a counter trips. Both are entered the same way and leave through the
+same exits. Per-opcode templates and copy-and-patch stitching are
+superseded.
 
 5.4 Typed registers in compiled code are machine registers and spill slots;
 their values enter the interpreter's frame record only at a park (5.6) or a
@@ -568,7 +587,9 @@ declaration order among float parameters, value parameters its first value
 registers likewise, and so on per class; the result returns in the
 caller's window of its class. The interpreter copies the typed windows on
 a call and delivers typed results unboxed; compiled code passes them in
-machine registers under the platform ABI; the interpreter reaches compiled
+machine registers under the one Nupp convention the owned backend shares
+with the handlers (amended 2026-12-12; platform ABIs apply only at C
+boundaries); the interpreter reaches compiled
 code through a generated boxed wrapper per function, so the handoff stays a
 per-arity trampoline. `CALLDYN` and `PCALL` remain all-value, with the
 callee's own tag checks at entry. Nothing boxes between typed functions.
@@ -705,6 +726,11 @@ and released by the affine rules; a callback invoked after release traps.
 
 ### 7a. Lowering peepholes that the contract expects
 
+Amended 2026-12-12: these are graph passes. The evaluator emits
+straightforwardly and the owned backend does only machine-level work, so
+each item below belongs to the passes between them, and the vector items
+to `graph-vectorize`.
+
 The lowering, not the backend, is responsible for: recognizing the IR's
 1-based float index `int_to_f64(u32_add(cursor, 1))` as the cursor register
 so no conversion runs per access; emitting moves for assignments rather
@@ -826,6 +852,15 @@ verified linked frame entries. Object code obtains runtime addresses from the
 executing VM through the versioned `nupp_vm_runtime_v2` function; no mutable
 process-global address table is shared by workers. Compiled loop backedges honor
 the worker turn budget. VM teardown unregisters stack maps and frees JIT code.
+
+Amended 2026-12-12: linked object code and its `nupp_vm_runtime_v2` binding
+are superseded. Ahead-of-time code is a prefilled code cache: a guest
+function compiled at build time is stored in its bundle, keyed by graph
+identity and backend version, checked at load, and entered and left the
+same way as code compiled at run time (the
+[partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#design)'s
+Decision 11). Bytecode stays authoritative: a load whose compiled code is
+absent or stale runs interpreted with the same results.
 
 10.13 Coroutine resumers and typed generators use saved scheduler frames;
 nested host parking and yield survive whole-VM checkpointing. Standalone graph

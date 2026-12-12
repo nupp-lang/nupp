@@ -9,7 +9,10 @@ projected: true
 
 The accepted runtime runs on [`core-dev`](https://github.com/nupp-lang/nupp/tree/b0b437c80307f3096088327b9a77b3abe4f27331).
 Nupp compiles the core to C and a native C toolchain builds it on all five
-bootstrap targets. Nupp `main` at
+bootstrap targets. That is the runtime's build until the owned backend
+builds it (`owned-runtime` in the
+[partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#tasks)),
+and generated C is then deleted. Nupp `main` at
 [`07a2b3160`](https://github.com/nupp-lang/nupp/tree/07a2b3160bbfd25297fe6e42f0b7b2b43bd165a6) still has
 the Rust workspace. The [rewrite epic](../../planning/rewrite-nupp.md#tasks)
 tracks promotion. The [accepted release milestone](../../../done/runtime/native-core-landing.md#native-runtime-landing)
@@ -40,6 +43,17 @@ owns self-build and frontend speed work.
   [partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#design)
   derives the compiler, the JIT and the handlers from one definitional
   interpreter, and owns the JIT specialization tasks.
+- There is one route to machine code, shared by ahead-of-time builds and
+  the JIT: source, core form, the partial evaluator, the
+  [graph stage](../../compiler/partial-evaluation-compiler.md#graph-stage)
+  and the
+  [owned backend](../../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design).
+  The legacy lowerer and emitter, the CLIF text lowerer and the kernel and
+  GPU emitters are deleted. `functiongraph` remains only for the runtime's
+  native units and for functions the evaluator refuses, until both move to
+  the evaluator. Copy-and-patch stitching goes when tier-up runs through
+  the graph stage (`graph-retire-stitching`). GPU map kernels return
+  through `gpu-map-kernels` and automatic SIMD through `graph-vectorize`.
 - Preserve the checked loader boundary for untrusted program and snapshot
   data. Exercise trusted code through deterministic tests, fault injection
   and runtime stress. Keep the previous pinned image decoder until its
@@ -513,11 +527,11 @@ graph TD
     - Document root tracing and call/return behavior for any scoped or frame-resident storage introduced by the allocation plan.
   - [ ] `backend-quality` Measure the owned machine backend
     - Depends on spec: `landing-stage-1`
-    - Measure target-specific compile time and code quality against generated C for equivalent supported functions.
+    - Measure target-specific compile time and code quality against `clang -O2` on the same graph, through generated C while it exists. Parity is the owned backend's goal: a function that runs slower than clang's is recorded as a defect with its cause.
     - The numbers, functions, targets, host and settings are recorded under `docs/evidence/backend-quality/`.
   - [ ] `graph-optimizations` Measure shared graph optimizations
     - Depends on spec: `landing-stage-1`
-    - Use paired measurements for frame write-back, typed calls and grouped exits. Preserve recovery at the interpreter boundary.
+    - Use paired measurements for frame write-back, typed calls and grouped exits in graph-stage code, built ahead of time and at run time. Preserve recovery at the interpreter boundary.
     - The paired numbers, host and settings are recorded under `docs/evidence/graph-optimizations/`, and the recovery tests at the interpreter boundary pass with each optimization on.
   - [ ] `result-destinations` Support caller-owned result destinations across tiers
     - Depends on spec: `landing-stage-1`
@@ -531,5 +545,5 @@ graph TD
     - Protocol, readiness, cancellation and resource tests pass against the Nupp server, with the public HTTP surface unchanged, and the results are recorded under `docs/evidence/http-server/`.
 - [ ] `target-parity` Verify browser, Wasm, GPU and target-specific delivery (**MANUAL**) (**PHASE**)
   - Depends on spec: `landing-stage-1`
-  - Record real browser and GPU runs and explicit SIMD coverage on each claimed target.
+  - Record real browser and GPU runs and explicit SIMD coverage on each claimed target. GPU runs use the map kernels `gpu-map-kernels` rebuilds over the evaluator's graph, and the vectorizer (`graph-vectorize`) is covered beside explicit SIMD.
   - Where a target promises no-codegen delivery, exercise it with executable memory denied. Claim a console ABI only after testing it with its SDK.
