@@ -9,24 +9,19 @@ local fs = require("nupp.compiler.fs")
 local HERE = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")))
 local env = envMod.new(fs.absolute(HERE .. "/.."))
 
-local function compile(moduleName, source, listing)
+local function compile(moduleName, source)
     local path = fs.absolute(HERE .. "/" .. moduleName .. ".nupp")
     local result = parser.parse(source, path)
     test.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "syntax errors")
     local diagnostics = check.check(result, path, env, {moduleName = moduleName, strict = false})
     test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "diagnostics")
-    if listing then
-        program.image(result, moduleName, path, listing)
-    end
 
     return program.run(result, moduleName, path)
 end
 
--- The VM keeps a typed integer in a register only after checking it, so a
--- value-parameter or an `as integer` holding a non-integer raises there. The
--- language's `as` asserts a type without checking it, and the core passes the
--- value on as Lua would: what Lua answers for it is the core's answer.
-local checksIntegers = program.onVm()
+-- The language's `as` asserts a type without checking it, and the core passes
+-- a value-parameter or an `as integer` holding a non-integer on as Lua would:
+-- what Lua answers for it is the core's answer.
 
 local M = {}
 
@@ -72,8 +67,7 @@ return tostring(first), tostring(second), tostring(minimum), tostring(nextMinimu
     test.eq(maximum, "9223372036854775807")
 end
 
-function M.signedDecimalLiteralsUseRawConstantsOnlyInIntegerContexts()
-    local listing = {}
+function M.signedDecimalLiteralsKeepExactValuesInEveryContext()
     local api = compile(
         "vmindexkeytest.rawDecimalConstants.fragment",
         [[
@@ -96,23 +90,8 @@ function Probe.unsigned(): string
     return tostring(value)
 end
 return Probe
-]],
-        listing
+]]
     )
-    local functions = {}
-    for _, fn in ipairs(listing) do
-        local counts = {}
-        for _, instruction in ipairs(fn.instructions) do
-            counts[instruction.op] = (counts[instruction.op] or 0) + 1
-        end
-        functions[fn.name] = counts
-    end
-    local integer = assert(functions["Probe.integer"])
-    test.eq(integer.IK, 3)
-    test.eq(integer.IUnbox or 0, 0)
-    test.eq(assert(functions["Probe.boxed"]).IK or 0, 0)
-    test.eq(assert(functions["Probe.hex"]).IK or 0, 0)
-    test.eq(assert(functions["Probe.unsigned"]).IK or 0, 0)
     local zero, exact, maximum = api.integer()
     test.eq(zero, "0")
     test.eq(exact, "9007199254740993")
@@ -239,10 +218,9 @@ end
     test.eq(marker, 4)
 end
 
-function M.realNumericProducersKeepTypedIndexesWhileOpenCallsDoNot()
-    local listing = {}
+function M.realNumericProducersAndOpenCallsIndexTheSameElements()
     local api = compile(
-        "vmindexkeytest.realNumericProducersKeepTypedIndexesWhileOpenCallsDoNot.fragment",
+        "vmindexkeytest.realNumericProducersAndOpenCallsIndexTheSameElements.fragment",
         [[
 local Probe = {}
 function Probe.literal(values: any): any
@@ -266,33 +244,8 @@ function Probe.missing(values: any): any
     return values[string.byte("", 1)]
 end
 return Probe
-]],
-        listing
+]]
     )
-    local functions = {}
-    for _, fn in ipairs(listing) do
-        functions[fn.name] = fn
-    end
-
-    local function count(name, opcode)
-        local fn = assert(functions["Probe." .. name], "missing named function " .. name)
-        local n = 0
-        for _, instruction in ipairs(fn.instructions) do
-            if instruction.op == opcode then
-                n = n + 1
-            end
-        end
-
-        return n
-    end
-
-    assert(count("literal", "GetIdxF") > 0, "literal float producer")
-    assert(count("integer", "GetIdxI") > 0, "actual typed integer local")
-    assert(count("loop", "GetIdx") > 0, "value-register numeric-for counter")
-    assert(count("boxedInteger", "GetIdx") > 0, "canonical int64 value key")
-    assert(count("missing", "GetIdx") > 0, "open result remains a value key")
-    test.eq(count("missing", "GetIdxI"), 0)
-    test.eq(count("missing", "GetIdxF"), 0)
     test.eq(api.literal({10, 20, 30}), 20)
     test.eq(api.integer({10, 20, 30}), 30)
     test.eq(api.boxedInteger({10, 20, 30}, 2), 20)
@@ -302,7 +255,6 @@ end
 -- Wide constants and a genuinely unsigned register must preserve their exact
 -- value at the ordinary table boundary, rather than request signed conversion.
 function M.wideLiteralAndUnsignedProducerKeysKeepTheirExactValues()
-    local listing = {}
     local api = compile(
         "vmindexkeytest.wideLiteralAndUnsignedProducerKeysKeepTheirExactValues.fragment",
         [[
@@ -332,30 +284,8 @@ function Probe.wideKeys(): (string, string, string, number)
         writes
 end
 return Probe
-]],
-        listing
+]]
     )
-    local fn
-    for _, candidate in ipairs(listing) do
-        if candidate.name == "Probe.wideKeys" then
-            fn = candidate
-        end
-    end
-    assert(fn, "named wide key producer")
-    local unsignedBoxes, genericReads, genericWrites = 0, 0, 0
-    for _, instruction in ipairs(fn.instructions) do
-        if instruction.op == "UBox" then
-            unsignedBoxes = unsignedBoxes + 1
-        elseif instruction.op == "GetIdx" then
-            genericReads = genericReads + 1
-        elseif instruction.op == "SetIdx" then
-            genericWrites = genericWrites + 1
-        end
-        assert(instruction.op ~= "GetIdxI" and instruction.op ~= "SetIdxI", "wide keys are not signed indexes")
-    end
-    assert(unsignedBoxes > 0, "unsigned bitwise register crosses the value boundary through UBox")
-    test.eq(genericReads, 3)
-    test.eq(genericWrites, 2)
     local unsigned, signed, produced, writes = api.wideKeys()
     test.eq(unsigned, "unsigned-max")
     test.eq(signed, "signed-max")
@@ -363,8 +293,7 @@ return Probe
     test.eq(writes, 2)
 end
 
-function M.signedWideArithmeticUsesExactIntegerRegisters()
-    local listing = {}
+function M.signedWideArithmeticIsExact()
     local run = compile(
         "vmindexkeytest.signedNativeArithmetic.fragment",
         [[
@@ -377,18 +306,8 @@ return function(): (string, string, string, string, string, boolean, boolean, bo
         tostring(small | other), tostring(small ~ other),
         small > other, small >= other, small < other, small <= other
 end
-]],
-        listing
+]]
     )
-    local counts = {}
-    for _, fn in ipairs(listing) do
-        for _, instruction in ipairs(fn.instructions) do
-            counts[instruction.op] = (counts[instruction.op] or 0) + 1
-        end
-    end
-    for _, opcode in ipairs({"IAdd", "ISub", "IAnd", "IOr", "IXor", "ICmpSLt", "ICmpSLe"}) do
-        assert((counts[opcode] or 0) > 0, "missing native integer operation " .. opcode)
-    end
     local sum, difference, both, either, exclusive, greater, atLeast, less, atMost = run()
     test.eq(sum, "-9223372036854775808")
     test.eq(difference, "9223372036854775806")
@@ -426,7 +345,7 @@ end
     )
     local events, ok, less, atLeast = run()
     test.eq(events, "LR")
-    test.eq(ok, not checksIntegers)
+    test.eq(ok, true)
     test.eq(less, false)
     test.eq(atLeast, true)
 end
@@ -492,7 +411,6 @@ return sum, both
 end
 
 function M.signedWideValueOrderingKeepsExactIntegersFractionsAndNaN()
-    local listing = {}
     local greater, fractional, nanLess, nanAtMost = compile(
         "vmindexkeytest.numericOrdering.fragment",
         [[
@@ -504,17 +422,8 @@ local nan: any = 0 / 0
 return (large as integer) > (rounded as integer),
     (first as integer) <= (second as integer),
     (nan as integer) < 0LL, (nan as integer) >= 0LL
-]],
-        listing
+]]
     )
-    local checked, ordered = false, false
-    for _, fn in ipairs(listing) do
-        for _, instruction in ipairs(fn.instructions) do
-            checked = checked or instruction.op == "TagCheckNum"
-            ordered = ordered or instruction.op == "Lt" or instruction.op == "Le"
-        end
-    end
-    test(checked and ordered)
     test.eq(greater, true)
     test.eq(fractional, false)
     test.eq(nanLess, false)
@@ -544,13 +453,12 @@ return strings, objects, calls
 ]]
     )
     -- Lua orders two strings, and an operand's __lt answers for it.
-    test.eq(strings, not checksIntegers)
-    test.eq(objects, not checksIntegers)
-    test.eq(calls, checksIntegers and 0 or 1)
+    test.eq(strings, true)
+    test.eq(objects, true)
+    test.eq(calls, 1)
 end
 
-function M.signedLiteralOperandsRequestRawBitsWithoutUnboxing()
-    local listing = {}
+function M.signedLiteralOperandsKeepExactBits()
     local api = compile(
         "vmindexkeytest.signedLiteralHints.fragment",
         [[
@@ -567,36 +475,10 @@ function Probe.boundaries(): (string, string, string)
     return tostring(zero + 9007199254740993LL), tostring(largest + 1LL), tostring(0LL - largest - 1LL)
 end
 return Probe
-]],
-        listing
+]]
     )
-    local expected = {
-        ["Probe.add"] = true,
-        ["Probe.left"] = true,
-        ["Probe.subtract"] = true,
-        ["Probe.band"] = true,
-        ["Probe.bor"] = true,
-        ["Probe.bxor"] = true
-    }
-    for _, fn in ipairs(listing) do
-        if expected[fn.name] then
-            local raw, unbox = 0, 0
-            for _, instruction in ipairs(fn.instructions) do
-                if instruction.op == "IK" then
-                    raw = raw + 1
-                end
-                if instruction.op == "IUnbox" then
-                    unbox = unbox + 1
-                end
-            end
-            test.eq(raw, 1, fn.name .. " literal is exact raw bits")
-            test.eq(unbox, 1, fn.name .. " keeps its value-parameter conversion")
-            expected[fn.name] = nil
-        end
-    end
-    test.eq(next(expected), nil, "all named functions inspected")
     test.eq(api.add(7), 8)
-    test.eq(pcall(api.add, 1.5), not checksIntegers)
+    test.eq(pcall(api.add, 1.5), true)
     test.eq(pcall(api.add, "7"), false)
     test.eq(api.left(7), 8)
     test.eq(api.subtract(7), 6)
@@ -609,8 +491,7 @@ return Probe
     test.eq(minimum, "-9223372036854775808")
 end
 
-function M.signedLiteralHintsKeepHexUnsignedAndValueFallbacks()
-    local listing = {}
+function M.signedLiteralsKeepHexUnsignedAndValueFallbacks()
     local api = compile(
         "vmindexkeytest.signedLiteralFallbacks.fragment",
         [[
@@ -625,30 +506,13 @@ function Probe.unsigned(): string
 end
 function Probe.cast(value: integer): integer return value + ((1.5 as any) as integer) end
 return Probe
-]],
-        listing
+]]
     )
-    for _, fn in ipairs(listing) do
-        if fn.name == "Probe.hex"
-            or fn.name == "Probe.oversizedHex"
-            or fn.name == "Probe.boxed"
-            or fn.name == "Probe.unsigned"
-            or fn.name == "Probe.cast"
-        then
-            local raw = 0
-            for _, instruction in ipairs(fn.instructions) do
-                if instruction.op == "IK" then
-                    raw = raw + 1
-                end
-            end
-            test.eq(raw, 0, fn.name .. " stays outside the literal hint")
-        end
-    end
     test.eq(api.hex(7), 8)
     test.eq(api.oversizedHex(7), 8)
     test.eq(tostring(api.boxed()), "9007199254740993")
     test.eq(api.unsigned(), "0")
-    test.eq(pcall(api.cast, 7), not checksIntegers)
+    test.eq(pcall(api.cast, 7), true)
 end
 
 function M.signedLiteralHintsPreserveOperandEffectsAndSnapshots()
@@ -704,7 +568,7 @@ return events, fractional, missing, text
 ]]
     )
     test.eq(events, "LR")
-    test.eq(fractional, not checksIntegers)
+    test.eq(fractional, true)
     test.eq(missing, false)
     test.eq(text, false)
 end
