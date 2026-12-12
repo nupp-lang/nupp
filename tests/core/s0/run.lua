@@ -9,6 +9,8 @@
 -- `nupp run` resolves nupp.compiler.s0 to the compiler running it, so the
 -- backend's sources are staged under build/s0cases as `s0lab` first.
 -- NUPP_S0_DISASSEMBLE=1 prints each case's code (clang and llvm-objdump).
+-- NUPP_S0_MEASURE=1 also times the cases that ask to be (`measure`), and
+-- prints the nanoseconds each takes per element (perl's Time::HiRes).
 local ROOT = assert(os.getenv("NUPP_COMPILER_ROOT"), "set NUPP_COMPILER_ROOT")
 local STAGE = ROOT .. "/build/s0cases"
 local OUT = STAGE .. "/out"
@@ -358,6 +360,31 @@ function inspect.isMoveToScratch(word)
     return word & 0xffe0ffff == 0xaa0003f0
 end
 
+-- add vd.2d, vn.2d, vm.2d.
+function inspect.isVectorAdd(word)
+    return word & 0xffe0fc00 == 0x4ee08400
+end
+
+-- ldr qt, [xn, #offset].
+function inspect.isVectorLoad(word)
+    return word & 0xffc00000 == 0x3dc00000
+end
+
+-- ldr qt, [xn, xm].
+function inspect.isVectorLoadIndexed(word)
+    return word & 0xffe0fc00 == 0x3ce06800
+end
+
+-- addp dd, vn.2d.
+function inspect.isVectorPairSum(word)
+    return word & 0xfffffc00 == 0x5ef1b800
+end
+
+-- mov vd.16b, vn.16b (orr vd.16b, vn.16b, vn.16b).
+function inspect.isVectorMove(word)
+    return word & 0xffe0fc00 == 0x4ea01c00
+end
+
 local only = {}
 for _, name in ipairs(arg) do
     only[name] = true
@@ -404,6 +431,63 @@ for _, case in ipairs(cases(inspect)) do
             else
                 failed = failed + 1
                 print("FAIL " .. label .. ": " .. tostring(problem))
+            end
+        end
+    end
+end
+
+-- The seconds one run of the bundle at `path` takes on `values`, process
+-- start included, and what it answers.
+local function timed(path, values)
+    write(path .. ".in", le(values, 8))
+    os.remove(path .. ".out")
+    local status, text = shell(
+        "perl -MTime::HiRes=time -e " .. quote(
+            '$s = time; system(@ARGV) == 0 or exit 1; printf "__seconds__:%.6f\n", time - $s'
+        ) .. " " .. quote(tool) .. " " .. quote(path) .. " " .. quote(path .. ".in") .. " " .. quote(path .. ".out")
+    )
+    local bytes = read(path .. ".out")
+    local seconds = tonumber(text:match("__seconds__:([%d.]+)"))
+    assert(status == 0 and seconds and bytes and #bytes == 16, "timed run " .. tostring(status) .. " " .. text)
+
+    return seconds, word64(bytes, 1)
+end
+
+-- NUPP_S0_MEASURE=1: each case with a `measure` sums its elements
+-- `repeats` times over. The best of three runs, less the best of three that
+-- repeat once (the process, the bridge and the fill), over the elements
+-- summed.
+if os.getenv("NUPP_S0_MEASURE") == "1" then
+    local REPEATS, TRIALS = 4000000, 3
+    for _, case in ipairs(cases(inspect)) do
+        if case.measure and (next(only) == nil or only[case.name]) then
+            local ok, problem = pcall(function()
+                local codes, order = select(case.text, false, case.inline)
+                local path = OUT .. "/" .. case.name .. ".measure.bundle"
+                write(path, (bundle(codes, order, case.entry or order[#order], 2)))
+                local count = case.measure.count
+
+                local function best(repeats)
+                    local least
+                    for _ = 1, TRIALS do
+                        local seconds, value = timed(path, {0, count, repeats})
+                        assert(value == case.measure.result(count, repeats), "measured run gave " .. value)
+                        least = math.min(least or seconds, seconds)
+                    end
+
+                    return least
+                end
+
+                local seconds = best(REPEATS) - best(1)
+                print(
+                    (
+                        "measure %-5s %d elements, %d times: %.3f ns per element (%.3f s)"
+                    ):format(case.name, count, REPEATS, seconds * 1e9 / (count * (REPEATS - 1)), seconds)
+                )
+            end)
+            if not ok then
+                failed = failed + 1
+                print("FAIL measure " .. case.name .. ": " .. tostring(problem))
             end
         end
     end
