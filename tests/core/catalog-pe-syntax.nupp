@@ -35,6 +35,14 @@ local function aliased(x: integer): integer
     return n
 end
 
+-- A local pattern that binds a type only binds nothing at run time.
+local function counted(seed: integer): integer
+    const {type Counter} = require("nupp.core.catalogpesyntaxchecks")
+    local made: Counter = checks.Counter(seed)
+
+    return made.n
+end
+
 -- Short functions, called and passed on.
 local function shortened(x: integer): integer
     local twice = |v: integer| -> v * 2
@@ -336,6 +344,7 @@ assert(checked(4) == 8)
 assert(not pcall(checked, 0))
 assert(pragmas(2, 3) == 10)
 assert(aliased(4) == 5)
+assert(counted(2) == 6)
 assert(shortened(5) == 11)
 assert(leadingZeros(1ULL) == 63)
 assert(leadingZeros(0ULL) == 64)

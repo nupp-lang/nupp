@@ -181,13 +181,32 @@ local function unsupported(node: any, conditional: boolean): string?
     return nil
 end
 
+-- The blocks owner `owner`'s body runs: a function's one, or each block of a
+-- module's chunk; nil for any other body.
+local function bodyBlocks(owner: any): {any}?
+    local body = owner.body
+    if owner.kind == "module" and body ~= nil and body.blocks ~= nil then
+        for _, part in ipairs(body.blocks) do
+            if part.kind ~= "block" then
+                return nil
+            end
+        end
+        return body.blocks
+    end
+    local top = body and body.body
+    if top == nil or top.kind ~= "block" then
+        return nil
+    end
+
+    return {top}
+end
+
 --- Why the evaluator does not build function owner `owner` of catalog `p`,
 --- which acquires cleanups, naming the first cleanup construct it holds that
 --- is not released here; nil when it holds none.
 export function refusal(p: any, owner: any): string?
-    local body = owner.body
-    local top = body and body.body
-    if top == nil or top.kind ~= "block" then
+    local tops = bodyBlocks(owner)
+    if tops == nil then
         return REFUSAL .. ": body that is not a block in " .. tostring(owner.name)
     end
     local walk: function(any, boolean): string?
@@ -227,8 +246,14 @@ export function refusal(p: any, owner: any): string?
 
         return nil
     end
+    for _, top in ipairs(tops as {any}) do
+        local why = walk(top, false)
+        if why ~= nil then
+            return why
+        end
+    end
 
-    return walk(top, false)
+    return nil
 end
 
 -- The owner a value given or returned as checked node `node` carries, as
@@ -749,7 +774,9 @@ export function start(ev: any, profile: any, owner: any): nil
     local moved: {[any]: boolean} = {}
     local refilled: {[any]: boolean} = {}
     local reinits: {[any]: any} = {}
-    moves(owner.body and owner.body.body, moved, refilled, reinits)
+    for _, top in ipairs(bodyBlocks(owner) or {}) do
+        moves(top, moved, refilled, reinits)
+    end
     local state = {entries = {}, byOwner = {}, profile = profile, moved = moved, refilled = refilled, reinits = reinits}
     ev.cleanups = state
     local ctx = ev.ctx

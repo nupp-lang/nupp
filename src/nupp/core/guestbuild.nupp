@@ -1652,8 +1652,15 @@ local function recordRoutes(name: string, pieces: {any}): nil
     local made = route.summary(name, pieces)
     progress(
         (
-            "guest evaluator: %s %d of %d functions, %d through functiongraph\n"
-        ):format(name, made.evaluator, made.functions, made.functiongraph)
+            "guest evaluator: %s %d of %d functions, %d through functiongraph; %d of %d initializers\n"
+        ):format(
+            name,
+            made.evaluator,
+            made.functions,
+            made.functiongraph,
+            made.initializersEvaluator,
+            made.initializers
+        )
     )
     local root = os.getenv("NUPP_COMPILER_ROOT")
     if root == nil or root == "" then
