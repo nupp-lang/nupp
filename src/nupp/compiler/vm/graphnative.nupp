@@ -11,6 +11,7 @@ local classes = graphsignatures.classes
 local nativeArithmetic = graphsignatures.nativeArithmetic
 local nativeClasses = graphsignatures.nativeClasses
 local nativeFloatKinds = graphsignatures.nativeFloatKinds
+local nativeVectorLanes = graphsignatures.nativeVectorLanes
 local operandClass = graphsignatures.operandClass
 local parsed = graphsignatures.parsed
 
@@ -795,6 +796,32 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
         assert(kind == "int64" and #args == 2, "native signed division requires two signed words")
         hasKind(args[1], "int64")
         hasKind(args[2], "int64")
+    elseif op == "NativeVLoad" then
+        local contract = args[3]
+        nativeContract(contract, {source = true, kind = true, width = true, write = true})
+        assert(
+            contract.source == (g.native.abi == "leaf" and "borrowed" or "live")
+            and contract.write == false
+            and contract.kind == "int64x2"
+            and contract.width == 16
+            and kind == "int64x2",
+            "invalid native vector load contract"
+        )
+        hasKind(args[1], "voidptr")
+        hasKind(args[2], "int64")
+    elseif op == "NativeVSplat" then
+        assert(nativeVectorLanes[kind] ~= nil, "native vector splat requires an exact vector kind")
+        nativeInteger(args[1], nativeVectorLanes[kind] as string)
+    elseif op == "NativeVBinary" then
+        assert(nativeVectorLanes[kind] ~= nil and args[3] == "add", "invalid native vector operation")
+        hasKind(args[1], kind)
+        hasKind(args[2], kind)
+    elseif op == "NativeVReduceI" then
+        local lanes = nativeVectorLanes[kinds[args[1]]]
+        assert(
+            lanes ~= nil and args[2] == "add" and (kind == "int64" or kind == "uint64"),
+            "invalid native vector reduction"
+        )
     elseif nativeArithmetic[op] then
         assert(
             op:sub(1, 1) == "F" and nativeFloatKinds[kind]

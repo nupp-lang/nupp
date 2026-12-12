@@ -101,7 +101,8 @@ local machineKinds: {
     uint64 = "i64",
     boolean = "i8",
     float32 = "f32",
-    float64 = "f64"
+    float64 = "f64",
+    int64x2 = "v128"
 }
 
 local function machineKind(kind: any): string
@@ -969,6 +970,74 @@ local function lower(
                 end
                 case "PointerOffset" -> do
                     emit("iadd", result, args[1] + 1, args[2] + 1, nil, "i64", 0, nil)
+                    yield nil
+                end
+                case "NativeVLoad" -> do
+                    assert(unbound, "S0 graph: unbound load requires compiler input")
+                    -- A literal offset the block makes is the load's own.
+                    local literalOffset: int64? = nil
+                    for at = 1, index - 1 do
+                        if block.dst[at] == args[2] and block.op[at] == "NativeConstant" then
+                            literalOffset = literal.integer(block.args[at][1])
+                        end
+                    end
+                    local address: {integer} = {(args[1] as integer) + 1}
+                    if literalOffset == nil then
+                        address[2] = (args[2] as integer) + 1
+                    end
+                    placed(
+                        ir.instruction(
+                            f,
+                            ir.OP_VLOAD,
+                            result as integer,
+                            ir.V128,
+                            address,
+                            literalOffset or 0,
+                            ir.SHAPE_I64X2
+                        )
+                    )
+                    yield nil
+                end
+                case "NativeVSplat" -> do
+                    placed(
+                        ir.instruction(
+                            f,
+                            ir.OP_VSPLAT,
+                            result as integer,
+                            ir.V128,
+                            {},
+                            literal.integer(args[1]),
+                            ir.SHAPE_I64X2
+                        )
+                    )
+                    yield nil
+                end
+                case "NativeVBinary" -> do
+                    placed(
+                        ir.instruction(
+                            f,
+                            ir.OP_VBIN,
+                            result as integer,
+                            ir.V128,
+                            {(args[1] as integer) + 1, (args[2] as integer) + 1},
+                            ir.VECTOR_ADD,
+                            ir.SHAPE_I64X2
+                        )
+                    )
+                    yield nil
+                end
+                case "NativeVReduceI" -> do
+                    placed(
+                        ir.instruction(
+                            f,
+                            ir.OP_VREDUCE,
+                            result as integer,
+                            ir.I64,
+                            {(args[1] as integer) + 1},
+                            ir.VECTOR_ADD,
+                            ir.SHAPE_I64X2
+                        )
+                    )
                     yield nil
                 end
                 case "FrameSlotRead", "FrameSlotWrite" -> do

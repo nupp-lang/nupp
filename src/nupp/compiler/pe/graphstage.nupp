@@ -74,12 +74,16 @@ const PURE: {
     FAdd = true,
     FSub = true,
     FMul = true,
-    FDiv = true
+    FDiv = true,
+    NativeVLoad = true,
+    NativeVSplat = true,
+    NativeVBinary = true,
+    NativeVReduceI = true
 }
 
 -- Pure operations whose result depends on memory, so that two of them
 -- are not one value.
-const READS: {[string]: boolean} = {NativeLoad = true, FrameSlotRead = true, ProgramLoad = true}
+const READS: {[string]: boolean} = {NativeLoad = true, FrameSlotRead = true, ProgramLoad = true, NativeVLoad = true}
 
 local classes = graphsignatures.classes
 local parsed = graphsignatures.parsed
