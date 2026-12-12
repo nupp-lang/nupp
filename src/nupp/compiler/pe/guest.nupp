@@ -21,6 +21,7 @@ module nupp.compiler.pe.guest
 local builder = require("nupp.compiler.pe.builder")
 local cst = require("nupp.compiler.syntax.cst")
 local graph = require("nupp.compiler.vm.graph")
+local namedarguments = require("nupp.compiler.vm.namedarguments")
 local taggedcalls = require("nupp.compiler.vm.taggedcalls")
 local taggedprofile = require("nupp.compiler.vm.taggedprofile")
 
@@ -138,9 +139,25 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     ctx.release = function(handle: any): nil
     end
     ctx.expression = function(node: any, kind: string?): integer
+        if node.kind == "heldPluckSource" then
+            -- The prefix `stagePlucks` holds for the leaves read from it.
+            return ctx.readHeld(node.handle)
+        elseif node.pluckedField and node.obj.kind == "heldPluckSource" then
+            local chosen = ev.profile or profile(ev.options.keepRecords)
+            return chosen.fieldRead(ctx, node, nil)
+        end
+
         return operand(node)
     end
     ctx.operands = function(nodes: {any}, kinds: {string}?): {integer}
+        -- Shared dotted prefixes of pluck arguments are read before their
+        -- leaves, as `functiongraph`'s `operands` stages them.
+        if kinds ~= nil then
+            local plucked, staged = namedarguments.stagePlucks(ctx, nodes, kinds)
+            if staged then
+                return plucked
+            end
+        end
         local out: {integer} = {}
         for i, node in ipairs(nodes) do
             out[i] = operand(node)
