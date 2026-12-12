@@ -137,10 +137,12 @@ Lowering reads things the checker does not. Each is recorded as an edge:
   edits an imported constant and expects a miss.
 - Dependency bodies used for inlining or constant specialization. The core
   chunk compiler does not inline across modules today. A producer that
-  starts to records the body's content digest as an edge. That includes the
+  starts to records the body's content digest as an edge. The
   [partial-evaluation compiler](partial-evaluation-compiler.md#design)'s
-  evaluator, whose specialization cache already keys on body and dependency
-  identity.
+  evaluator is such a producer when it inlines or folds across modules. Its
+  specialization cache keys on body and same-module callee identity, which
+  is not a record edge, so a body it reads from another module is recorded
+  as one.
 - Compiled code kept with a chunk (that spec's `guest-aot`). It is derived
   from the chunk's graph by the graph stage and the owned backend, which are
   compiler code, so the compiler edge covers it.
@@ -217,8 +219,10 @@ replace #286's whole-source key. The compiler bundle carrying
 `nupp.compiler.clif.graph` removes the largest chunk cost on its own, so the
 chunk cache matters most for modules the bundle still leaves out and for
 edits under `src/`, which no longer miss every module. Restoring interfaces
-comes next and only on measured evidence. The plan once ended by moving the
-VM emit cache onto records; that cache is deleted, so the plan ends at the
+comes next and only on measured evidence. The plan once ended with a phase
+`edge-cache-emit` (tasks `edge-cache-emit-session` and
+`edge-cache-emitcache`) that moved the VM emit cache onto records; that
+cache is deleted, so the phase was removed and the plan ends at the
 interfaces decision.
 
 <!-- task-graph -->

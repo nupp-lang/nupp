@@ -204,8 +204,9 @@ Rules at the boundaries:
 
 - **GPU kernels.** `types.admit` in an `@aot(target = "gpu")` body is
   refused at the call, like `NUPP2903`. A constrained type in a kernel
-  signature compiles; the host admits before upload. The refusal is the
-  checker's, so it does not wait on the kernel emitters, which
+  signature compiles; the host admits before upload. The refusal will be
+  the checker's (`ct-region-admissions`), so it does not wait on the kernel
+  emitters, which
   `gpu-map-kernels` in the
   [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#tasks)
   rebuilds.
@@ -250,8 +251,8 @@ order is base membership, then the predicate in normalized order, and a
 failed conjunct stops evaluation. An admission is
 an ordinary call: it adds a possible raise to the function that writes it.
 
-One checked obligation representation serves the core, compiled tiers and
-browser and portable targets. It records the source value, destination
+One checked obligation representation serves the interpreter, compiled
+code and browser and portable targets. It records the source value, destination
 predicate, proof or pending check, facts, effects and source locations.
 The evaluator emits from it into the one graph every tier is built from.
 An optimizer removes an admission only when behavior,

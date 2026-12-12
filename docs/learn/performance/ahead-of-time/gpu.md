@@ -10,9 +10,8 @@ specification.
 ::: warning
 The VM has no GPU provider yet. On it `gpu.available()` answers `false` and
 `gpu.open()` raises "GPU compute is not available on the VM runtime yet", so a
-kernel checks and binds but no device runs it. The build emits no shader
-module for a kernel yet either: the emitters are being rebuilt on the
-compiler's one lowering.
+kernel checks and binds but no device runs it. On every target, the build
+emits no shader module for a kernel yet.
 :::
 
 ```nupp

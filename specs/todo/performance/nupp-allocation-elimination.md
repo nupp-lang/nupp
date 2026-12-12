@@ -46,7 +46,10 @@ evidence show whether an allocation disappeared.
    produces graphs this plan's passes consume; its core form is desugared
    input, not a semantic IR, and escape analysis stays a graph pass.
    Bytecode and all machine code, ahead of time and in the JIT, come from
-   those graphs, so one pass here serves every way of running a function.
+   those graphs once `derived-aot-delete` lands, so one pass here serves
+   every way of running a function. Until then `functiongraph` builds the
+   same graph for the runtime's native units and for functions the
+   evaluator refuses.
 4. **The collector contract holds.** Moving where an object lives does not
    change tagged-pointer, barrier, root, identity, weak-reference or
    persistence behavior. An arena address is never passed as an ordinary
@@ -113,7 +116,7 @@ then loops; a fresh object per iteration stays fresh. Call summaries describe
 argument retention, returned aliases, field mutation, allocation, reentry,
 throwing and suspension. The checker infers, without annotations, whether a
 function can retain each parameter or its result, and stores the fact in
-module interfaces so the interpreter, AOT code and cross-module calls use it.
+module interfaces so the interpreter, compiled code and cross-module calls use it.
 Non-retaining callbacks such as sort comparators and iterator bodies become
 frame-allocation candidates.
 
@@ -176,7 +179,7 @@ Correctness, in order:
 1. Analysis and malformed-proof refusal tests, then emitted-artifact checks
    for removed allocations, preserved checks and materialization sites.
 2. Differential runs with the pass off and on in the interpreter and each
-   supported compiled tier, comparing results, error timing and order,
+   compiled code, built ahead of time and at run time, comparing results, error timing and order,
    mutation and identity observations.
 3. GC stress, roots and barriers, stack growth, fallback, cancellation,
    cleanup, tasks, hot replacement and snapshot restore as each admitted
@@ -324,7 +327,7 @@ one before it, and A0 picks the candidates every pass starts from.
       - [x] `allocation-baseline-metrics` Record baseline allocation metrics with NUPP_ALLOCATION_STATS=1
         - The baseline report gives allocations by kind, requested and rounded bytes, external capacity, reclamation, root and child visits and GC time, states the metrics' exclusions, and gives RSS from a separate uninstrumented run.
       - [x] `allocation-site-attribution` Add allocation-site attribution where kind counts cannot identify candidates
-        - Diagnostic runs attribute allocations to source, function, body and operation, consistently across the interpreter and supported compiled tiers, without counting a failed fast path and its fallback twice.
+        - Diagnostic runs attribute allocations to source, function, body and operation, consistently across the interpreter and compiled code, without counting a failed fast path and its fallback twice.
       - [x] `allocation-candidate-report` Report allocation candidates and refusal reasons
         - The analysis report lists each candidate with an explicit refusal reason: unknown call, retained argument, publication, dynamic field, identity, cleanup, suspension, unsupported join or another named reason.
     - [x] `allocation-workload-profiles` Profile cold compiler check, parser/checker work, repeated incremental work and VM workloads
@@ -349,13 +352,13 @@ one before it, and A0 picks the candidates every pass starts from.
         - [x] `escape-summary-identities` Tie summaries to function-body/dependency identities
           - Hot replacement invalidates summaries that a new body breaks or forces a checked entry, and a test shows a direct call does not keep an old callee's nonretention proof.
         - [x] `escape-parameter-retention` Infer, in the checker, whether each function can retain each parameter
-          - Module interfaces record whether each function can retain each parameter or its result, inferred without annotations, and the interpreter, AOT code and cross-module calls use the fact.
+          - Module interfaces record whether each function can retain each parameter or its result, inferred without annotations, and the interpreter, compiled code and cross-module calls use the fact.
           - Hot replacement checks that a new body keeps the facts its callers rely on, with tests for aliases, mutation, recursion and unknown callbacks.
   - [x] `allocation-exact-integers` Preserve exact signed/unsigned integers in typed registers through arithmetic and understood calls
     - Values are boxed only where an observable generic value is needed, preserving overflow, rounding, shifts and signedness.
     - Immediate NaN-boxed numbers are counted apart from allocated exact-integer objects.
     - Roots and exact values are preserved at interpreter boundaries, and boxing stays before any boundary the current recipes cannot rebuild.
-    - A measured workload shows fewer allocated boxes and helper calls, with tests beyond the exact-double range and across interpreter, JIT and AOT crossings.
+    - A measured workload shows fewer allocated boxes and helper calls, with tests beyond the exact-double range and across crossings between the interpreter and compiled code, built ahead of time and at run time.
 - [ ] `scoped-storage-task-track` Capture scheduled tasks, then give them data stacks (**PHASE**)
   - [x] `native-scheduled-task-capture` Capture and restore scheduled tasks in native Core snapshots
     - Door: one-way: adds task and scheduler state to the snapshot format, which a fresh process restores.
@@ -420,7 +423,7 @@ one before it, and A0 picks the candidates every pass starts from.
   - [x] `allocation-construction-reuse` Reuse construction storage under unique ownership
     - A construction reuses the consumed value's storage when it is uniquely owned (`takes`, or a local owner with no live alias), its layout fits, and it has no weak references, finalizers, identity keys or cleanups.
     - Every needed field of the old value is read before the first new field is written, with temporaries where needed, and the site is refused when that order cannot be kept.
-    - The graph transformation serves the interpreter, JIT and AOT; no free and allocate pair reaches the collector and new fields use the ordinary store barrier.
+    - The graph transformation serves the interpreter and compiled code, built ahead of time and at run time; no free and allocate pair reaches the collector and new fields use the ordinary store barrier.
     - Refused cases name their reason (aliasing, identity use, layout, field order), and results and errors match the non-reusing build in every tier.
   - [ ] `allocation-reuse-consumers` Evaluate independent reuse consumers (**PARALLEL**)
     - [x] `allocation-operator-reuse` Reuse owned operands in operators and compound assignment

@@ -113,8 +113,8 @@ is not necessary to provide the same useful operations.
 
 ### Relationship to other plans
 
-- Native composition uses the existing `@aot` subset, which the VM lowers with
-  the rest of the program. Where a geometry destination form or fixed-layout
+- Native composition uses the existing `@aot` subset, which the compiler
+  lowers with the rest of the program. Where a geometry destination form or fixed-layout
   intermediate falls outside that subset, this spec extends the compiler for
   that measured case only. The scalar library and its reference tests do not
   wait for this work.
@@ -241,10 +241,13 @@ change to Tecs itself is outside this spec.
 CPU scalar and batch SIMD are required. Unsupported Wasm and GPU forms are
 explicit refusals and do not silently change representation. Native code
 for all of it comes from the one route in the
-[partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#tasks):
-vector selection arrives with `graph-vectorize`, and GPU kernels are built
-by `gpu-map-kernels`. The kernel and GPU emitters that existed before are
-deleted, so no task here extends them. General
+[partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#tasks),
+and GPU kernels are built by its `gpu-map-kernels`. Its `graph-vectorize`
+brings only the first integer vector operations: selecting float vectors
+and lowering explicit `simd` onto the graph stage have no task in any spec
+yet, and until one exists batches run on the scalar lane runtime. The
+kernel and GPU emitters that existed before are deleted, so no task here
+extends them. General
 collision and physics algorithms, arbitrary matrix dimensions, operator syntax
 redesign and universal CPU/GPU bit identity are outside this spec.
 
@@ -385,6 +388,7 @@ report the measurements.
     - [ ] `geometry-simd-batches` Run batches over existing AoS spans and SoA fields, with required SIMD where permitted
       - Door: one-way: adds public batch forms over spans and SoA fields, which the retained batch point and bounds fixtures call.
       - Batch forms run over AoS spans and SoA fields, using required SIMD where the operation and arithmetic contract permit it.
+      - Native vector code for the batches needs explicit `simd` lowered through the graph stage, which no spec has a task for yet. The batch forms land on the scalar lane runtime, and the SIMD measurement waits on that task.
     - [ ] `geometry-batch-edge-cases` Cover offsets, tails, empty inputs, disjoint/in-place variants, and unchanged reduction ordering
       - Tests cover offsets, tails, empty inputs, disjoint and in-place variants, and unchanged reduction ordering across supported CPU tiers.
     - [ ] `geometry-destination-effects` Verify the destination/batch forms under existing effect checks
@@ -393,7 +397,7 @@ report the measurements.
     - The scalar library tests pass on the native and browser/portable routes. Wasm AOT is tested on its own when admitted, not inferred from CPU success.
   - [ ] `geometry-gpu-prototype` Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts
     - A GPU transform/dot subset with validated buffer layouts matches the CPU results under its numeric contract, or the subset is refused with a precise unsupported capability.
-    - Kernels are emitted by `gpu-map-kernels` in the partial-evaluation compiler. Until it lands, the subset is refused.
+    - Kernels are emitted by `gpu-map-kernels` in the partial-evaluation compiler, which lands in stage 1 of the landing order, before this stage 3 spec starts. The refusal is for a capability the rebuilt emitters lack, not for their absence.
 - [ ] `geometry-finish` Measure and document the geometry operations (**PHASE**)
   - [ ] `geometry-performance` Measure geometry operations and compare the Tecs control (**PARALLEL**)
     - [ ] `geometry-operation-timing` Measure single operations and long batches

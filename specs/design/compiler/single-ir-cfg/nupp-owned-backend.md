@@ -7,8 +7,8 @@ category: Compiler
 
 ## Design
 
-The owned backend is the one route from a native graph to machine code
-(amended 2026-12-11). It serves code generated while a program runs: the
+The owned backend is the one route from a native graph to machine code.
+It serves code generated while a program runs: the
 [compiled tier](../../../todo/compiler/partial-evaluation-compiler.md#graph-stage), its exits
 into the interpreter and the patchable code its inline caches need. It also
 serves code built ahead of time: guest functions compiled into their bundle,
@@ -28,10 +28,10 @@ fast enough to compile a function the moment it gets hot and good enough
 that nothing needs a C compiler behind it. Use one calling convention for
 interpreter handlers and compiled code.
 
-The bar is `clang -O2` on the same graph (amended 2026-12-12). Before, the
-bar was a baseline JIT and matching an optimizing C compiler was the
-generated-C path's job; with generated C to be retired, no other path is
-left to carry that. The backend meets the bar without becoming an
+The bar is `clang -O2` on the same graph. Until 2026-12-12 the bar was a
+baseline JIT and matching an optimizing C compiler was the generated-C
+path's job; with generated C to be retired, no other path is left to carry
+that. The backend meets the bar without becoming an
 optimizing compiler: what a C compiler found by analysis is done once, in
 the graph stage's passes, and the backend adds only the machine-level work
 below. Whole-program work beyond `-O2` on one graph stays out of scope.
@@ -112,10 +112,10 @@ build baseline work has since shortened that cycle.
    to: typed virtual registers, blocks with arguments, explicit memory widths,
    calls with a named convention, tail calls, exits with recovery maps, and
    patch sites. Only the machine-level work below is done on it.
-2. **One machine IR boundary for run-time code.** The interpreter handlers the
-   tiers derive from, and the derived tiers themselves, lower the shared
-   semantic graph directly to machine IR. There is no fallback backend.
-   Ahead-of-time code takes the same path (amended 2026-12-11).
+2. **One machine IR boundary.** The derived interpreter handlers and the
+   graph stage's compiled functions lower the shared semantic graph directly
+   to machine IR, at run time and ahead of time. There is no fallback
+   backend.
 3. **One register allocator.** Linear scan over SSA, in block order, with
    intervals that have no holes at first and splitting at uses only when a
    measured function needs it. It serves the handlers, the compiled tier and
@@ -164,8 +164,7 @@ build baseline work has since shortened that cycle.
    code-publication export (map, write-protect, flush, free) that the
    [partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#design)'s
    Decision 12 adds. Encoding, relocation and patching policy are Nupp.
-8. **Pulled by the partial-evaluation compiler's tasks** (amended
-   2026-12-12). Backend work beyond what exists lands when a
+8. **Pulled by the partial-evaluation compiler's tasks.** Backend work beyond what exists lands when a
    [partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#tasks)
    task needs it: the graph stage's compiled functions, `guest-aot`,
    `owned-x86-64`, `graph-vectorize` and `owned-runtime`. The baseline
@@ -282,8 +281,9 @@ function of the compiler and the runtime.
 
 E0 to E2 built the backend on the standalone core and are kept as history and
 as the starting point. E3 (an owned AOT `runtime.o` and object writers) was
-dropped when generated C became the AOT path. Ahead-of-time code has since
-come back without object writers: guest code in its bundle (`guest-aot`) and
+dropped while generated C built all ahead-of-time code.
+Ahead-of-time code has since come back to this backend without object
+writers: guest code in its bundle (`guest-aot`) and
 the runtime as assembler data (`owned-runtime`), both tracked in the
 partial-evaluation compiler. The live work is E5, pulled by the graph stage.
 E4 is that spec's `owned-x86-64` and E6 its `graph-vectorize`.
@@ -299,14 +299,14 @@ E4 is that spec's `owned-x86-64` and E6 its `graph-vectorize`.
       and conversions; 44 cases / 88 normal-spill native executions pass.
 - [ ] Extend checked artifacts for float results/F32 and boxed values,
       constants, logical calls/results, closures, heap services and the shared
-      graph operations the derived tier's handlers use. Preserve the semantic
-      graph as authority.
+      graph operations the graph stage's handler graphs use. Preserve the
+      semantic graph as authority.
 - [ ] Complete one Nupp frame/entry/recovery convention across interpreter,
       calls and compiled tiers. Current entry installs context, frame,
       dispatch/import state and arena spill base in the reserved roles.
 
-Exit: the handlers the derived tier's first subset needs execute through
-graph→MIR→owned code.
+Exit: the handler graphs that `graph-function-compile`'s corpus composes
+execute through graph→MIR→owned code.
 
 #### E1: ARM64 encoding and execution
 
@@ -364,9 +364,10 @@ These shorten compile latency and bring the allocator back toward its budget.
 
 #### E5: Compiled tiers on the owned backend
 
+- [x] Lower the per-opcode templates of the stitched baseline to machine IR
+      (`baseline-stitch`). They go with `graph-retire-stitching`.
 - [ ] Lower the graph stage's composed function graphs to machine IR
-      (`graph-function-compile`). The per-opcode templates lowered here for
-      the stitched baseline go with `graph-retire-stitching`.
+      (`graph-function-compile`).
 - [ ] Add exits with recovery maps in register locations and a generic exit stub
       that resumes in the instruction's handler.
 - [ ] Add patch sites of fixed length, with alignment and cache flushing, for
@@ -381,6 +382,8 @@ compile latency and run time reported against the interpreter and against
 
 - [ ] Write the x86-64 target, encoders with golden data, and selection for
       the operations the compiled tiers use, including its machine-level work.
+      The Win64 leaf and stack selection already in `s0/` (`win64leaf.nupp`,
+      `win64stack.nupp`) is the starting point.
 - [ ] Add SysV and Win64 C boundaries, including Win64 shadow space and its
       saved vector registers. Native stack frames exist only at these
       boundaries.
@@ -417,7 +420,7 @@ practical margins.
   graph-stage code does not beat the interpreter on product workloads once
   its compile cost is counted, `graph-function-compile` does not pass and
   the work after it does not start. Decision 8 is there so this is learned
-  before E4, E6 and the owned runtime are built.
+  before E4 and the owned runtime are built.
 - **Parity can pull optimization into the backend.** A workload behind clang
   is fixed in the graph wherever the graph can see the difference, and in
   selection or allocation only when it cannot. The line budgets hold.

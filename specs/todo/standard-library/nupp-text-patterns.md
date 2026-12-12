@@ -101,10 +101,14 @@ compiler of its own.
    parsed, validated and specialized during the build, so static calls
    neither parse nor specialize at startup. A dynamic pattern is parsed at
    run time and specialized by the
-   [graph stage](../compiler/partial-evaluation-compiler.md#graph-stage)
-   the same way it compiles a guest function from its bytecode: it
-   evaluates the matcher's graph with the Pattern AST known, and the owned
-   backend lowers the result on a worker. The program carries the graph
+   [graph stage](../compiler/partial-evaluation-compiler.md#graph-stage):
+   it evaluates the matcher's graph with the Pattern AST known, and the
+   owned backend lowers the result on a worker. This is a second level of
+   specialization over compiling a guest function, where only the bytecode
+   is known: here the matcher's bytecode and the AST it walks are both
+   known. The graph stage folds instruction reads and frame-window slots
+   today, so folding reads of a known, deeply immutable object is a rule
+   that `patterns-dynamic-templates` adds to it. The program carries the graph
    stage and the backend as compiled code, as the partial-evaluation
    compiler's Decision 11 says. Where that tier is off or its budget runs
    out, the unspecialized matcher runs the pattern with the same results.
@@ -245,16 +249,17 @@ matcher.
   [graph stage](../compiler/partial-evaluation-compiler.md#graph-stage).
   The bundle carries the matcher's graph. When a Pattern gets hot, the
   graph stage evaluates that graph with the Pattern's AST known and the
-  subject, start offset and captures unknown. Reads of the deeply
-  immutable AST fold as instruction reads do for bytecode, so the node
+  subject, start offset and captures unknown. With the rule
+  `patterns-dynamic-templates` adds, reads of the deeply immutable AST
+  fold as instruction reads do for bytecode, so the node
   kinds, literal bytes, class sets, repetition bounds and capture slots
   become constants and the walk over the AST becomes jumps. The owned
   backend lowers the result on a worker, and the code is published
   through the bridge's code export, with the Pattern as its traced owner.
   The Pattern's immutability keeps the code valid for its life. Until a
   Pattern's code is published, and wherever the JIT is off, the
-  unspecialized matcher runs it. There are no per-node templates and no
-  stitcher: copy-and-patch was superseded on 2026-12-11.
+  unspecialized matcher runs it. No per-node templates or stitcher are
+  built for patterns.
 - **Budgets.** Static specialization runs under the evaluator's
   deterministic code and work budgets. When one runs out, unrolling a count
   or an alternative stops and the residual code keeps the loop, so the
@@ -460,6 +465,11 @@ graph TD
 of `patterns-dynamic-templates` and `patterns-dynamic-specialization`
 (#751, #752) had from 2026-12-11, with no reason posted.
 
+The slug `patterns-dynamic-templates` is kept from the earlier design, in
+which dynamic patterns were stitched from per-node templates, because a
+slug and its issue (#751) never change. The task now specializes the
+matcher's graph.
+
 - [ ] `patterns-specialization-phase` Specialize the matcher with the partial evaluator (**PHASE**)
   - [ ] `patterns-specialization-start` Confirm the matcher specialization may start (**MANUAL**)
     - A person ticks this task on the phase PR once the owner lets the matcher specialization start.
@@ -473,7 +483,7 @@ of `patterns-dynamic-templates` and `patterns-dynamic-specialization`
     - [ ] `patterns-dynamic` Specialize dynamic patterns through the graph stage
       - [ ] `patterns-dynamic-templates` Specialize the matcher's graph on a dynamic Pattern
         - Depends on spec: `partial-evaluation-compiler`
-        - The bundle carries the matcher's graph, and the graph stage folds reads of a known, deeply immutable Pattern AST. No per-node template and no stitcher is added.
+        - The bundle carries the matcher's graph, and the graph stage gains a rule that folds reads of a known, deeply immutable object, which it applies to the Pattern AST. No per-node template and no stitcher is added.
         - The graph stage specializes the matcher on a Pattern parsed at run time, the owned backend lowers the result, and the code agrees with the unspecialized matcher on matches, captures, errors, positions and work charged on the semantic fixtures.
       - [ ] `patterns-dynamic-specialization` Publish specialized code for hot dynamic patterns
         - Depends on spec: `partial-evaluation-compiler`

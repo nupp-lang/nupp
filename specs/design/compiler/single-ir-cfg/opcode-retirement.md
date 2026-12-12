@@ -56,12 +56,14 @@ With no caller left, `lower.emit` and the emitter went: `vm/legacylower`,
 the GPU emitters (`compiler/gpu/`). `vm/lower.nupp` keeps `functionGraph`
 alone, until the
 [partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#tasks)'s
-`derived-aot-delete` removes it with `functiongraph`. GPU map kernels
-return through that spec's `gpu-map-kernels`, and automatic SIMD through
-its `graph-vectorize`.
+`derived-aot-delete` removes it with `functiongraph`. Deleting the GPU
+emitters removed working WGSL and SPIR-V emission for `@aot` kernels: no
+build emits a shader module until that spec's `gpu-map-kernels` rebuilds
+them. Automatic SIMD returns through its `graph-vectorize`.
 
 Dispositions of removed `lower.emit` callers:
 
+- `project.emit` entry `nupp.compiler.clif.lower` (the CLIF bootstrap tool image): removed with the CLIF text lowerer and its frozen graph adapters; no successor.
 - `tools/cli/compile.nupp` `compile.image`: deleted with its cache `compiler/vm/imagecache.nupp`. Only a process with `__nupp_load_image` loaded its images, and nothing assigns that global since the Rust VM went. `nupp run` compiles through `corechunk.compileProgram`; test callers moved to `compile.check` or the core chunk compiler; the last, `tests/program.lua` `installSourceModules`, went with that file's VM arms (below).
 - `bench/emitbench.nupp` `emit`: deleted. Nothing required it, and the test that loaded its image went with the Rust VM. Core emission is measured by `bench/compiler-reuse` through `corechunk.compileProgram` and `compileModule`.
 - `tests/program.lua` `program.image`: re-pointed, same signature, at the core chunk `program.load` builds (`coreartifact.chunk` for a checked module, else `corechunk.compileProgram`). The `listing` argument is accepted and left empty. `program.names` and the new `program.constants` read the chunk's function constants. `installSourceModules` is deleted, and `onVm` answers false for the five suites that still ask.
@@ -84,13 +86,16 @@ Dispositions of removed `lower.emit` callers:
 
 The older f64 vector operations are the clearest redundant group. The
 compiler uses the typed `VOp`, `VSplatN`, `VExtractN`, and span operations
-for those roles. Keep these operations and their tests while a graph
-consumer beyond the native core bytecode format reads them. The kernel
-emitter that was one such consumer is deleted, so repeat the inventory
-before keeping an operation for a kernel target: `gpu-map-kernels` builds
-kernels from the evaluator's graph, and `graph-vectorize` adds its own
-native-only vector operations to the graph stage. Preserve both signed and
-unsigned integer comparisons.
+for those roles. They were kept for graph consumers beyond the native core
+bytecode format, and the kernel emitter that was the known one is deleted:
+`gpu-map-kernels` builds kernels from the evaluator's graph, and
+`graph-vectorize` adds its own native-only vector operations to the graph
+stage. No other consumer is known, so they are candidates for
+`cfg-retire-legacy-lowering`, which repeats the inventory before removing
+one. Preserve both signed and unsigned integer comparisons. The graph
+image's `gpu` block (`vm/graphimage.nupp`) and the `gpu` field of
+`vm/lowerstate.nupp` are leftovers of the deleted consumer, for
+`gpu-map-kernels` to reuse or remove.
 
 Preserve language behavior when deleting legacy-only operations. Core
 lowering already handles concatenation and exponentiation through library
@@ -107,16 +112,3 @@ keep fixtures that exercise retained compatibility or rejection. Use
 instruction records to check image usage because name pools also hold
 ordinary strings. Regenerate derived tables and verify that removing
 legacy rows leaves the native bytecode IDs unchanged.
-
-The emitter itself went once nothing called `lower.emit`:
-`compiler/vm/legacylower.nupp`, `legacyemit.nupp`, `legacyimage.nupp` and
-`relink.nupp`, with the kernel emitter `compiler/vm/kernels.nupp`, the map
-lowering `compiler/vm/maps.nupp` and the WGSL and SPIR-V emitters under
-`compiler/gpu/`, which only it reached. `compiler/vm/lower.nupp` keeps
-`lower.functionGraph` alone. GPU map kernels return through
-`gpu-map-kernels` and automatic SIMD through `graph-vectorize` in the
-[partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#tasks).
-
-Dispositions of removed callers, one line each:
-
-- `project.emit` entry `nupp.compiler.clif.lower` (the CLIF bootstrap tool image): removed with the CLIF text lowerer and its frozen graph adapters; no successor.

@@ -19,10 +19,11 @@ the common owner of effects, lifetimes, source identity and recovery. The
 records the accepted whole-compiler and runtime gates.
 
 The [checked CFG builder](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/nupp/compiler/vm/functiongraph.nupp)
-(`vm/functiongraph.nupp`, reached through `lower.functionGraph`) was the
-frontend before the evaluator. It stays only for the runtime's native units
-and for user functions the evaluator refuses, emits the same graph, and is
-deleted by the partial-evaluation compiler's `derived-aot-delete` once both
+(`vm/functiongraph.nupp`) was the frontend before the evaluator. It stays
+only for the runtime's native units, reached through `lower.functionGraph`,
+and for user functions the evaluator refuses, reached through
+`programgraph`'s fallback. It emits the same graph, and the
+partial-evaluation compiler's `derived-aot-delete` deletes it once both
 move to the evaluator.
 
 No older route is left. The legacy lowerer and emitter behind `lower.emit`
@@ -91,7 +92,7 @@ graph TD
     - [ ] `cfg-consumer-contracts` Reconcile remaining graph consumer contracts
       - Identify differences in resume/recovery and retained cache consumers. Preserve logical identities, roots and versioned image constraints. The GPU consumer was deleted with the legacy emitter: its contract is settled by the partial-evaluation compiler's `gpu-map-kernels`, which rebuilds it over the evaluator's graph. Hot reload consumers belonged to `cfg-legacy-tooling-cutover`.
       - `docs/evidence/graph-consumer-contracts/` lists each resume/recovery and retained cache consumer difference and its resolution, and a test per consumer covers each resolved difference.
-  - [ ] `cfg-retained-admission` Extend retained graph contracts and raw admission
+  - [x] `cfg-retained-admission` Extend retained graph contracts and raw admission
     - [x] `cfg-closure-transport` Extend closure transport coverage under collection
       - Exercise captures, ownership moves and roots across collection, failure and suspension using executable guests.
     - [x] `cfg-retained-contracts` Validate retained call, type and effect contracts
@@ -99,9 +100,9 @@ graph TD
     - [x] `cfg-raw-admission` Verify raw admission and actual guest execution
       - Exercise malformed register windows, invalid function and signature references, and failure before publication under both normal and spill modes.
 - [x] `cfg-legacy-tooling-cutover` Migrate the remaining tooling consumers (**PHASE**)
-  - Account for hot reload and relinking, VM project emission and packaging, the emission benchmark, and retained developer tools. Preserve supported behavior and move each qualifying benchmark or fixture to its supported successor.
-  - Record the disposition of every `lower.emit` reference and test the supported entry points. No reference is left: the emitter was deleted on branch `graph-specializer-prototype`.
-  - The `## Caller migration and removal` section of `specs/design/compiler/single-ir-cfg/opcode-retirement.md` lists each remaining `lower.emit` reference and its disposition.
+  - Hot reload and relinking, VM project emission and packaging, the emission benchmark and the retained developer tools are each migrated to a supported successor or removed, with supported behavior kept.
+  - No `lower.emit` reference is left and the emitter is deleted. The `## Caller migration and removal` section of `specs/design/compiler/single-ir-cfg/opcode-retirement.md` lists each removed reference and its disposition.
+  - This phase landed ahead of `cfg-consumer-contracts`: the one consumer contract it waited on was the GPU consumer's, which was deleted with the emitter.
 - [ ] `cfg-retire-legacy-lowering` Remove the opcodes and handlers only the legacy emitter used (**PHASE**)
   - Door: one-way: removing legacy-only opcode handlers and admission entries makes the runtime reject images that use those instructions.
   - The emitter itself is gone: `vm/legacylower`, `legacyemit`, `legacyimage`, `relink` and `lower.emit` are deleted, and `vm/lower.nupp` keeps only `functionGraph`.

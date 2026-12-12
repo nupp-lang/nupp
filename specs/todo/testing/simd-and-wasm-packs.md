@@ -27,7 +27,9 @@ packs wait on two routes that don't exist yet:
 - **The Wasm packs wait on a graph-to-Wasm backend, not yet specified.** Wasm
   is unplanned for now.
 
-Neither route is complete in any spec yet, so this spec is in stage 3 of the
+The Wasm route has no task in any spec, and the SIMD route has only
+`graph-vectorize`, which does not lower explicit `simd`, so this spec is
+in stage 3 of the
 [landing order](../planning/rewrite-nupp.md#landing-order), and its first
 task waits on [landing-stage-2](../planning/landing-stage-2.md). Each phase
 starts with a manual task that a person ticks once its route has landed.

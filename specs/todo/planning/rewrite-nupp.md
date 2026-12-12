@@ -15,12 +15,14 @@ The owner accepted the flip at
 The [landing receipt](../../done/runtime/native-core-landing.md#native-runtime-landing)
 records the platform, bootstrap, snapshot and worker coverage.
 
-Generated C is not where this ends. Nupp has one compiler route to machine
-code, shared by ahead-of-time builds and the JIT: source, core form,
-partial evaluator, graph stage, Nupp-owned backend. The
+Generated C is not where this ends. Nupp is moving to one compiler route
+to machine code, shared by ahead-of-time builds and the JIT: source, core
+form, partial evaluator, graph stage, Nupp-owned backend. Today generated
+C still builds the runtime, the JIT still stitches templates and
+`functiongraph` still lowers what the evaluator refuses. The
 [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
-retires generated C once that backend builds the runtime (`owned-runtime`,
-`delete-cemit`).
+retires each (`owned-runtime` and `delete-cemit`, `graph-retire-stitching`,
+`derived-aot-delete`).
 
 ## Design
 
@@ -36,13 +38,8 @@ promotion decision. Explicit SIMD operations stay in the source; the
 partial-evaluation compiler's `graph-vectorize` adds automatic
 vectorization beside them.
 
-Machine code has one route, shared by ahead-of-time builds and the JIT:
-source, core form, the partial evaluator, the graph stage and the owned
-backend. The legacy lowerer and emitter, the CLIF text lowerer and the
-kernel and GPU emitters are deleted. `functiongraph`, copy-and-patch
-stitching and generated C are each deleted by a named
-partial-evaluation-compiler task (`derived-aot-delete`,
-`graph-retire-stitching`, `delete-cemit`).
+The legacy lowerer and emitter, the CLIF text lowerer and the kernel and
+GPU emitters are deleted.
 
 ### How the member plans fit together
 
@@ -52,7 +49,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | Member | Stage | Role in the rewrite |
 | --- | --- | --- |
 | [partial-evaluation-compiler](../compiler/partial-evaluation-compiler.md#design) | 1 | One definitional interpreter, partially evaluated into the compiler, the JIT and the handlers, with one route to machine code through the graph stage and the owned backend. |
-| [single-ir-cfg](../compiler/single-ir-cfg/single-ir-cfg.md#design) | 1 | The one graph front end every function goes through. |
+| [single-ir-cfg](../compiler/single-ir-cfg/single-ir-cfg.md#design) | 1 | The one semantic graph every function lowers to, and the removal of the opcodes only the legacy emitter used. |
 | [shared-incremental-compiler](../compiler/shared-incremental-compiler.md#design) | 1 | Self-build baseline, faster cold and incremental builds, and the shared compiler pilots. |
 | [edge-keyed-compile-cache](../compiler/edge-keyed-compile-cache.md#design) | 1 | Check records and core module chunks kept by what each check read. |
 | [ci-reliability-and-speed](../../done/testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
@@ -138,6 +135,9 @@ These waits come from the specs themselves, and the stages keep them:
   loader against the bytecode that `derived-aot` derives.
 - `backend-quality` in nupp-native-runtime measures the owned backend that
   the graph-stage tasks compile through.
+- `target-parity` in nupp-native-runtime records GPU runs on the kernels
+  `gpu-map-kernels` rebuilds and covers the vectorizer `graph-vectorize`
+  adds, both from partial-evaluation-compiler.
 
 ```mermaid
 graph TD

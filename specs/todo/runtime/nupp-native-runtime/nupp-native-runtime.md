@@ -43,16 +43,18 @@ owns self-build and frontend speed work.
   [partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#design)
   derives the compiler, the JIT and the handlers from one definitional
   interpreter, and owns the JIT specialization tasks.
-- There is one route to machine code, shared by ahead-of-time builds and
-  the JIT: source, core form, the partial evaluator, the
+- The design is one route to machine code, shared by ahead-of-time builds
+  and the JIT: source, core form, the partial evaluator, the
   [graph stage](../../compiler/partial-evaluation-compiler.md#graph-stage)
   and the
   [owned backend](../../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design).
   The legacy lowerer and emitter, the CLIF text lowerer and the kernel and
-  GPU emitters are deleted. `functiongraph` remains only for the runtime's
-  native units and for functions the evaluator refuses, until both move to
-  the evaluator. Copy-and-patch stitching goes when tier-up runs through
-  the graph stage (`graph-retire-stitching`). GPU map kernels return
+  GPU emitters are deleted. Still in the tree until their tasks land:
+  `functiongraph`, for the runtime's native units and for functions the
+  evaluator refuses (`derived-aot-delete`); copy-and-patch stitching, which
+  tier-up enters (`graph-retire-stitching`); and generated C, which builds
+  the runtime's machine code (`owned-runtime`, `delete-cemit`). No guest
+  code is compiled ahead of time until `guest-aot`. GPU map kernels return
   through `gpu-map-kernels` and automatic SIMD through `graph-vectorize`.
 - Preserve the checked loader boundary for untrusted program and snapshot
   data. Exercise trusted code through deterministic tests, fault injection
@@ -527,7 +529,7 @@ graph TD
     - Document root tracing and call/return behavior for any scoped or frame-resident storage introduced by the allocation plan.
   - [ ] `backend-quality` Measure the owned machine backend
     - Depends on spec: `landing-stage-1`
-    - Measure target-specific compile time and code quality against `clang -O2` on the same graph, through generated C while it exists. Parity is the owned backend's goal: a function that runs slower than clang's is recorded as a defect with its cause.
+    - Measure target-specific compile time and code quality against `clang -O2` on the same graph. This task starts after `delete-cemit`, so the clang numbers are the ones recorded under `docs/evidence/backend-quality/` and by `graph-vectorize` while generated C existed, unless the comparison has been given a home that outlives it. Parity is the owned backend's goal: a function that runs slower than clang's is recorded as a defect with its cause.
     - The numbers, functions, targets, host and settings are recorded under `docs/evidence/backend-quality/`.
   - [ ] `graph-optimizations` Measure shared graph optimizations
     - Depends on spec: `landing-stage-1`

@@ -36,11 +36,13 @@ The compiler under measurement has one route to machine code, shared by
 ahead-of-time builds and the JIT: the
 [partial-evaluation compiler](partial-evaluation-compiler.md#design)'s
 evaluator, its graph stage and the owned backend. The self-build still
-compiles the runtime and the compiler as generated C until that spec's
-`guest-aot` and `owned-runtime` move them to the owned backend, and
-`delete-cemit` then removes generated C. Every measurement here names which
-of the two built the compiler, and numbers from either side of that switch
-are not read as one series. Speed work goes into what both keep: checking,
+builds the runtime as generated C and runs the compiler as bytecode on it,
+until that spec's `guest-aot` compiles the compiler bundle through the
+owned backend and `owned-runtime` builds the runtime that way;
+`delete-cemit` then removes generated C. Every measurement here names
+whether the runtime was generated C or owned-backend code, and whether the
+compiler bundle ran as bytecode or as `guest-aot` code, and numbers from
+either side of a switch are not read as one series. Speed work goes into what both keep: checking,
 evaluation, graph passes, pieces and linking.
 
 Build a production daemon only if sharing compiler state across CLI, LSP,
@@ -386,7 +388,7 @@ graph TD
   - Use the cold check and lowering profile to target the longest dependency chain and repeated work. Reuse the existing checker, module pieces and linker. Compare clean and incremental workloads and preserve diagnostics, emitted semantics and bootstrap compatibility.
   - `bench/compiler-reuse/frontend.md` records cold check plus lowering time on the self-build, clean and incremental, before and after the change. The after times are lower than `compiler-build-baseline`'s numbers, and `nupp fixpoint` stays byte-identical.
 - [ ] `cold-rebuild` Reduce cold self-build time (**PHASE**)
-  - Use the phase profile to reduce repeated setup, lowering, code generation or linking work. Measure against the same empty-cache workload and report progress toward 120 seconds, naming whether generated C or the owned backend built the compiler.
+  - Use the phase profile to reduce repeated setup, lowering, code generation or linking work. Measure against the same empty-cache workload and report progress toward 120 seconds, naming whether the runtime was generated C or owned-backend code and whether the compiler bundle ran as bytecode or as `guest-aot` code.
   - Work that only speeds up compiling generated C is out of scope: the partial-evaluation compiler's `guest-aot` moves the compiler bundle to the owned backend and `delete-cemit` removes generated C.
   - Verify the resulting compiler and byte-identical fixpoint from the pinned seed.
 - [ ] `shared-compiler-baseline` Run the compiler retention pilot (**PHASE**)
