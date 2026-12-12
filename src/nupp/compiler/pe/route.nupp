@@ -12,8 +12,9 @@ of the owner's module, and answers nil where the core form or the evaluator
 refuses, so `programgraph.ownerGraph` lowers that owner through
 `functiongraph` as before. A function that acquires cleanups is built by
 the evaluator with the tagged profile's cleanup variant, and one it refuses
-by `functiongraph` with that variant. Module initializers are routed the same way, from the core
-form's initializer, except one that acquires cleanups. A graph the
+by `functiongraph` with that variant. Module initializers are routed the
+same way, from the core form's initializer, one that acquires cleanups
+included. A graph the
 evaluator built meets the gates every owner's graph passes (`refusal`)
 before the profile answers it, so a program compiled whole and one compiled
 a module piece at a time choose the same lowering for the same reason. The
@@ -271,8 +272,9 @@ export function profile(base: any): any
             if chosen == base then
                 return out
             end
-            -- An initializer that acquires cleanups falls back to the
-            -- cleanup variant, which `functiongraph` then lowers it with.
+            -- An initializer that acquires cleanups is routed too, through
+            -- the cleanup variant: `functiongraph` lowers it with that
+            -- variant where the evaluator refuses it.
             local variant = variants[chosen]
             if variant == nil then
                 variant = setmetatable({ownerGraph = out.ownerGraph}, {__index = chosen})
@@ -291,8 +293,8 @@ end
 
 --- What routed profile `chosen` did with `owner` once its graph is built:
 --- true for the evaluator, every reason it was not for any other function
---- or module owner, nil for a module initializer that acquires cleanups or
---- a profile that does not route.
+--- or module owner, nil for a module initializer the profile was not asked
+--- for or a profile that does not route.
 export function taken(chosen: any, owner: any): any
     local routes = chosen.routes
     if routes == nil or owner.kind ~= "function" and owner.kind ~= "module" then
