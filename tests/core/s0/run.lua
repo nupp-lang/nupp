@@ -271,6 +271,16 @@ function inspect.isConditionalSet(word)
     return word & 0xffff0fe0 == 0x1a9f07e0
 end
 
+-- csel xd, xn, xm, cond.
+function inspect.isConditionalSelect(word)
+    return word & 0xffe00c00 == 0x9a800000
+end
+
+-- cmp xn, xm (subs xzr, xn, xm).
+function inspect.isCompare(word)
+    return word & 0xffe0fc1f == 0xeb00001f
+end
+
 -- ldp of two 64-bit registers at a signed offset.
 function inspect.isLoadPair(word)
     return word & 0xffc00000 == 0xa9400000
