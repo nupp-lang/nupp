@@ -337,19 +337,17 @@ local function unchecked(env: any, path: string, source: string): string?
     return nil
 end
 
--- `path` as the chunk compiler is to name it. That compiler names a file
--- with no module statement by what follows a `/src/` in its path before it
--- asks for the project's name, so a project kept below a directory called
--- src would be named by where it is kept: within its project a file is
--- named from the project's root.
-local function withinProject(root: string, path: string): string
-    local prefix = fs.normalize(root) .. "/"
-    local normal = fs.normalize(path)
-    if normal:sub(1, #prefix) == prefix and #normal > #prefix then
-        return normal:sub(#prefix + 1)
+-- `path` from the project at `root`, however the two are spelled, or nil
+-- for a file outside it.
+local function withinProject(root: string, path: string): string?
+    local base = fs.absolute(root)
+    local prefix = base:sub(-1) == "/" and base or base .. "/"
+    local whole = fs.absolute(path)
+    if whole:sub(1, #prefix) == prefix and #whole > #prefix then
+        return whole:sub(#prefix + 1)
     end
 
-    return path
+    return nil
 end
 
 -- The module catalog of `source` at `path` in the project at `root`, checked
@@ -359,11 +357,22 @@ local function described(env: any, root: string, path: string, source: string): 
     if not ok or refusal ~= nil then
         return nil, tostring(refusal)
     end
-    local named = envMod.moduleNameForPath(env, path) or UNNAMED
+    -- The chunk compiler names a file with no module statement by what
+    -- follows a `/src/` in its path before it asks for the project's name,
+    -- so a project kept below a directory called src would be named by where
+    -- it is kept. Within its project a file is named from the project's
+    -- root, and outside it by its own name alone, which names no module.
+    local relative = withinProject(root, path)
+    local named: string? = nil
+    if relative ~= nil then
+        named = envMod.moduleNameForPath(env, fs.join(root, relative as string))
+    end
+    local display = relative or fs.basename(path)
+    named = named or UNNAMED
     -- A module instance is checked in whichever environment the chunk
     -- compiler holds, so this one is lent to it for the call.
     local lowered, catalog, problem = corechunk.inEnvironment(env, function(): (any, any)
-        return corechunk.describeModule(source, withinProject(root, path), nil, named)
+        return corechunk.describeModule(source, display, nil, named)
     end)
     if not lowered then
         return nil, tostring(catalog)
@@ -372,33 +381,15 @@ local function described(env: any, root: string, path: string, source: string): 
     return catalog, problem
 end
 
---- Lists what the source file at `path` in the project at `root` compiles to
---- on the core. `text`, when given, is listed in place of the file's saved
---- contents: an editor's unsaved buffer.
+--- Lists what the module catalog `catalog` of one checked source, which
+--- `path` names in errors, lowers to on the core: what `inspect` lists of a
+--- file once it has checked it.
 ---
---- @param root the project directory the file is checked in
---- @param path the source file, which names it in errors
---- @param text the source to list in place of the file's contents
---- @return the listing, or nil and why there is none
+--- @param catalog the catalog `corechunk.describeModule` made of the source
+--- @param path names the source in a refusal
+--- @return the listing, or nil and why the core does not lower it
 --- @raises never
-export function inspect(root: string, path: string, text: string?): (Listing?, Problem?)
-    local source = text
-    if source == nil then
-        local read, unreadable = fs.readFile(path)
-        if read == nil then
-            return nil, {stage = "read", message = "cannot read " .. path .. ": " .. tostring(unreadable)}
-        end
-        source = read
-    end
-    local env = envMod.new(root)
-    local catalog, refused = described(env, root, path, source as string)
-    if catalog == nil then
-        return nil, {stage = "check", message = refused or (path .. ": does not check")}
-    end
-    -- What the check learned of the modules this one requires is kept, so the
-    -- next listing does not check them again.
-    envMod.persist(env)
-
+export function list(catalog: any, path: string): (Listing?, Problem?)
     -- Lowered as a built program is, each function through the partial
     -- evaluator where it builds it (`nupp.compiler.pe.route`), and derived as
     -- the chunk `nupp run` loads is, which keeps each function's instructions
@@ -428,4 +419,34 @@ export function inspect(root: string, path: string, text: string?): (Listing?, P
         image = table.concat(rows, "\n") .. (#rows > 0 and "\n" or ""),
         mapping = mapping
     }, nil
+end
+
+--- Lists what the source file at `path` in the project at `root` compiles to
+--- on the core. `text`, when given, is listed in place of the file's saved
+--- contents: an editor's unsaved buffer.
+---
+--- @param root the project directory the file is checked in
+--- @param path the source file, which names it in errors
+--- @param text the source to list in place of the file's contents
+--- @return the listing, or nil and why there is none
+--- @raises never
+export function inspect(root: string, path: string, text: string?): (Listing?, Problem?)
+    local source = text
+    if source == nil then
+        local read, unreadable = fs.readFile(path)
+        if read == nil then
+            return nil, {stage = "read", message = "cannot read " .. path .. ": " .. tostring(unreadable)}
+        end
+        source = read
+    end
+    local env = envMod.new(root)
+    local catalog, refused = described(env, root, path, source as string)
+    if catalog == nil then
+        return nil, {stage = "check", message = refused or (path .. ": does not check")}
+    end
+    -- What the check learned of the modules this one requires is kept, so the
+    -- next listing does not check them again.
+    envMod.persist(env)
+
+    return list(catalog, path)
 end
