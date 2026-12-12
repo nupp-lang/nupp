@@ -26,7 +26,7 @@ promotion decision. SIMD operations stay explicit in the source.
 
 ### How the member plans fit together
 
-Each spec with tasks has its own parent issue and lands in the stage the
+Each spec with tasks lands, phase by phase, in the stage the
 [landing order](#landing-order) gives it.
 
 | Member | Stage | Role in the rewrite |
@@ -35,7 +35,7 @@ Each spec with tasks has its own parent issue and lands in the stage the
 | [single-ir-cfg](../compiler/single-ir-cfg/single-ir-cfg.md#design) | 1 | The one graph front end every function goes through. |
 | [shared-incremental-compiler](../compiler/shared-incremental-compiler.md#design) | 1 | Self-build baseline, faster cold and incremental builds, and the shared compiler pilots. |
 | [edge-keyed-compile-cache](../compiler/edge-keyed-compile-cache.md#design) | 1 | Check records and core module chunks kept by what each check read. |
-| [ci-reliability-and-speed](../testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
+| [ci-reliability-and-speed](../../done/testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
 | [cheap-to-change](../../done/testing/cheap-to-change.md#design) | 1 | Test cost budgets and shared test infrastructure. |
 | [landing-stage-1](landing-stage-1.md#design) | 1 | One task that waits on all of stage 1. Stage 2's first tasks wait on it. |
 | [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | 2 | Accepted flip, current architecture and runtime follow-ups. |
@@ -66,12 +66,12 @@ work lands them.
 
 | Design record | Owned by | Role in the rewrite |
 | --- | --- | --- |
-| [nupp-owned-backend](../compiler/single-ir-cfg/nupp-owned-backend.md#design) | partial-evaluation-compiler | Machine IR, selection, allocation and encoding for run-time compiled tiers. |
-| [nupp-runtime-contracts](../runtime/nupp-native-runtime/nupp-runtime-contracts.md#design) | nupp-native-runtime | Value, object, bytecode, collector, execution and suspension contracts. `core-dev` code cites its section numbers. |
-| [core-design-tables-and-objects](../runtime/nupp-native-runtime/core-design-tables-and-objects.md#design) | nupp-native-runtime | Tables, records and object layout. |
-| [core-design-suspension](../runtime/nupp-native-runtime/core-design-suspension.md#design) | nupp-native-runtime | Suspension model. |
-| [vm-snapshots-rewind-tecs](../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design) | nupp-native-runtime | Snapshots, replacement, rewind and the Tecs migration. |
-| [struct-references](../runtime/nupp-native-runtime/struct-references.md#design) | nupp-native-runtime | Struct and reference semantics. |
+| [nupp-owned-backend](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design) | partial-evaluation-compiler | Machine IR, selection, allocation and encoding for run-time compiled tiers. |
+| [nupp-runtime-contracts](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design) | nupp-native-runtime | Value, object, bytecode, collector, execution and suspension contracts. `core-dev` code cites its section numbers. |
+| [core-design-tables-and-objects](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design) | nupp-native-runtime | Tables, records and object layout. |
+| [core-design-suspension](../../design/runtime/nupp-native-runtime/core-design-suspension.md#design) | nupp-native-runtime | Suspension model. |
+| [vm-snapshots-rewind-tecs](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design) | nupp-native-runtime | Snapshots, replacement, rewind and the Tecs migration. |
+| [struct-references](../../design/runtime/nupp-native-runtime/struct-references.md#design) | nupp-native-runtime | Struct and reference semantics. |
 | [nupp-set](../../done/language/nupp-set.md#design) | done | The `Set<T>` contract and its table kind. |
 
 ### Landing order
@@ -95,13 +95,12 @@ Each stage's first tasks name the stage before it with
 [landing-stage-1](landing-stage-1.md) and
 [landing-stage-2](landing-stage-2.md). A first task is a task that waits on
 no other task of its spec, and every later task of the spec waits on one. A
-gate keeps each first task to one blocked-by link.
+gate lets each first task name one spec.
 
 `native-scheduled-task-capture` in nupp-allocation-elimination is the one
 first task with no gate. Its work was already in review when the order was
 set, so it and `scoped-storage-task-stacks`, the task that waits on it, go
-on alongside stage 1. Gating that track would make the stage 1 gate block
-50 issues, GitHub's limit for one issue.
+on alongside stage 1.
 
 These waits come from the specs themselves, and the stages keep them:
 
@@ -187,21 +186,39 @@ graph TD
   nupp_native_runtime --> rewrite_nupp
 ```
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_core_main_delivery["core-main-delivery Validate and promote the native core"]
+    macos_hosted_catalog_followup["macos-hosted-catalog-followup Complete the repaired hosted macOS catalog"]
+    core_main_candidate["core-main-candidate Prepare and validate the native core promotion candidate"]
+    core_main_promotion["core-main-promotion Promote the accepted native core to Nupp main"]
+  end
+  subgraph phase_rewrite_nupp_runtime["rewrite-nupp-runtime Deliver the remaining native runtime work"]
+    rewrite_nupp_runtime["rewrite-nupp-runtime Deliver the remaining native runtime work"]
+  end
+  spec_nupp_native_runtime[["spec nupp-native-runtime"]]
+  macos_hosted_catalog_followup --> core_main_promotion
+  core_main_candidate --> core_main_promotion
+  core_main_promotion --> rewrite_nupp_runtime
+  spec_nupp_native_runtime --> rewrite_nupp_runtime
+```
+<!-- /task-graph -->
+
 ## Tasks
 
-- [ ] `rewrite-nupp-rollout` Advance the release and runtime follow-ups (**PARALLEL**)
-  - [ ] `core-main-delivery` Validate and promote the native core
-    - [ ] `core-main-readiness` Collect promotion evidence (**PARALLEL**)
-      - [ ] `macos-hosted-catalog-followup` Complete the repaired hosted macOS catalog
-        - Run every configured catalog and compiler-workload shard on one exact source revision, including normal and spill coverage. Resolve failures and timeouts and retain the expected-case inventory.
-        - The [Native core CI follow-up](../testing/ci-reliability-and-speed.md#native-core-ci-follow-up) section records the workflow run, covered revision, shard durations and cache reuse.
-      - [ ] `core-main-candidate` Prepare and validate the native core promotion candidate
-        - Reconcile current main and core-dev in a candidate revision. Record its SHA, required CI and native bootstrap evidence.
-        - `specs/done/runtime/native-core-landing.md` records the candidate SHA, its required CI run and its native bootstrap evidence.
-    - [ ] `core-main-promotion` Promote the accepted native core to Nupp main (**MANUAL**)
-      - Door: one-way: advancing main replaces the Rust workspace that main's users build with the native core.
-      - Review both results. If the candidate changes inputs covered by the catalog receipt, rerun the affected shards on the candidate before promotion.
-      - Record the approved candidate and advance Nupp main to that revision.
-  - [ ] `rewrite-nupp-runtime` Deliver the remaining native runtime work
-    - Depends on spec: `nupp-native-runtime`
-    - `specs/done/runtime/nupp-native-runtime/nupp-native-runtime.md` exists on `core-dev`, and its spec parent issue is closed.
+- [ ] `core-main-delivery` Validate and promote the native core (**PHASE**)
+  - [ ] `core-main-readiness` Collect promotion evidence (**PARALLEL**)
+    - [ ] `macos-hosted-catalog-followup` Complete the repaired hosted macOS catalog
+      - Run every configured catalog and compiler-workload shard on one exact source revision, including normal and spill coverage. Resolve failures and timeouts and retain the expected-case inventory.
+      - The [Native core CI follow-up](../../done/testing/ci-reliability-and-speed.md#native-core-ci-follow-up) section records the workflow run, covered revision, shard durations and cache reuse.
+    - [ ] `core-main-candidate` Prepare and validate the native core promotion candidate
+      - Reconcile current main and core-dev in a candidate revision. Record its SHA, required CI and native bootstrap evidence.
+      - `specs/done/runtime/native-core-landing.md` records the candidate SHA, its required CI run and its native bootstrap evidence.
+  - [ ] `core-main-promotion` Promote the accepted native core to Nupp main (**MANUAL**)
+    - Door: one-way: advancing main replaces the Rust workspace that main's users build with the native core.
+    - Review both results. If the candidate changes inputs covered by the catalog receipt, rerun the affected shards on the candidate before promotion.
+    - Record the approved candidate and advance Nupp main to that revision.
+- [ ] `rewrite-nupp-runtime` Deliver the remaining native runtime work (**PHASE**)
+  - Depends on spec: `nupp-native-runtime`
+  - `specs/done/runtime/nupp-native-runtime/nupp-native-runtime.md` exists on `core-dev`.

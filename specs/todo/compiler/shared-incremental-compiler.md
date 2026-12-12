@@ -51,7 +51,7 @@ source revision -> invalidate affected queries -> check
 This is a tooling follow-up to [the runtime migration](../runtime/nupp-native-runtime/nupp-native-runtime.md#design), not
 another completion requirement for that migration. VM patching, task migration,
 and state restoration remain owned by that plan and the
-[snapshot and Tecs plan](../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design).
+[snapshot and Tecs plan](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design).
 
 ### Existing machinery
 
@@ -332,12 +332,37 @@ acceptance from a Lua patch fixture.
 Publish exact revisions, executable/image hashes, scripts, raw measurements,
 query/work counters, aggregate memory, and the threshold verdict together.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_compiler_build_baseline["compiler-build-baseline Measure generated-C self-build and incremental reuse"]
+    compiler_build_baseline["compiler-build-baseline Measure generated-C self-build and incremental reuse"]
+  end
+  subgraph phase_compiler_build_followups["compiler-build-followups Improve current builds and test shared state"]
+    frontend_build_speed["frontend-build-speed Reduce checking and lowering work"]
+    cold_rebuild["cold-rebuild Reduce cold generated-C self-build time"]
+    shared_compiler_baseline["shared-compiler-baseline Run the compiler retention pilot"]
+    sharing_transport["sharing-transport Serve the retained compiler to concurrent clients"]
+    sharing_correctness["sharing-correctness Pass the correctness gate on shared state"]
+    sharing_verdict["sharing-verdict Measure the sharing pilot and record the go/stop verdict"]
+    shared_compiler_production["shared-compiler-production Decide whether to proceed with a production daemon"]
+  end
+  compiler_build_baseline --> frontend_build_speed
+  compiler_build_baseline --> cold_rebuild
+  compiler_build_baseline --> shared_compiler_baseline
+  shared_compiler_baseline --> sharing_transport
+  sharing_transport --> sharing_correctness
+  sharing_correctness --> sharing_verdict
+  sharing_verdict --> shared_compiler_production
+```
+<!-- /task-graph -->
+
 ## Tasks
 
-- [ ] `compiler-build-baseline` Measure generated-C self-build and incremental reuse
+- [ ] `compiler-build-baseline` Measure generated-C self-build and incremental reuse (**PHASE**)
   - Refresh the existing reuse benchmark from the pinned seed with empty compiler caches on a provisioned host. Compare unchanged runs, eligible private edits, public-interface edits that require a rebuild, and compatible cache reuse in a fresh checkout.
   - Publish the workload scripts, revision, host and process limits, per-phase timings, reuse counters and clean-build reference outputs. Use the accepted 388.04-second self-build as a dated comparison.
-- [ ] `compiler-build-followups` Improve current builds and test shared state (**PARALLEL**)
+- [ ] `compiler-build-followups` Improve current builds and test shared state (**PARALLEL**) (**PHASE**)
   - [ ] `frontend-build-speed` Reduce checking and lowering work
     - Use the cold check and lowering profile to target the longest dependency chain and repeated work. Reuse the existing checker, module pieces and linker. Compare clean and incremental workloads and preserve diagnostics, emitted semantics and bootstrap compatibility.
     - `bench/compiler-reuse/frontend.md` records cold check plus lowering time on the self-build, clean and incremental, before and after the change. The after times are lower than `compiler-build-baseline`'s numbers, and `nupp fixpoint` stays byte-identical.

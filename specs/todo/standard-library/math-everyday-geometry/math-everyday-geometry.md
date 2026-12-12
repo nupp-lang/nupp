@@ -243,6 +243,86 @@ explicit refusals and do not silently change representation. General
 collision and physics algorithms, arbitrary matrix dimensions, operator syntax
 redesign and universal CPU/GPU bit identity are outside this spec.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_geometry_baseline["geometry-baseline Prepare the geometry design and comparison workloads"]
+    geometry_controls["geometry-controls Retain representative geometry controls"]
+    geometry_api_layouts["geometry-api-layouts Verify the proposed geometry API and layouts"]
+    geometry_conventions["geometry-conventions Specify the conventions and exceptional-input behavior above with worked examples"]
+    geometry_expressibility["geometry-expressibility Record what current Nupp can express, what materializes, and what AOT refuses"]
+  end
+  subgraph phase_geometry_operation_table["geometry-operation-table Implement the operation table using ordinary checked Nupp and fixed storage."]
+    geometry_vectors["geometry-vectors Implement the vector operations"]
+    geometry_matrices["geometry-matrices Implement the matrix operations"]
+    geometry_quaternions["geometry-quaternions Implement the quaternion operations"]
+    geometry_transforms["geometry-transforms Implement the transform operations"]
+    geometry_bounds["geometry-bounds Implement the bounds operations"]
+  end
+  subgraph phase_geometry_correctness["geometry-correctness Verify independent geometry behavior"]
+    geometry_reference_cases["geometry-reference-cases Add independent numerical reference cases"]
+    geometry_edge_cases["geometry-edge-cases Test floating-point and geometric edge cases"]
+    geometry_tecs_adapter["geometry-tecs-adapter Preserve existing Tecs conventions in a small adapter before any broad port."]
+    geometry_tecs_replacement["geometry-tecs-replacement Replace one real Tecs geometry calculation or add its general-library adapter"]
+  end
+  subgraph phase_geometry_targets["geometry-targets Implement and compare independent target routes"]
+    geometry_core_lowering["geometry-core-lowering Inspect the current core lowering and allocation profile on measured cases."]
+    geometry_borrowed_destinations["geometry-borrowed-destinations Carry borrowed destinations and fixed-layout intermediates through @aot helpers"]
+    geometry_result_identity["geometry-result-identity Preserve returned-result identity when it escapes; eliminate materialized temporaries only where valid"]
+    geometry_simd_batches["geometry-simd-batches Run batches over existing AoS spans and SoA fields, with required SIMD where permitted"]
+    geometry_batch_edge_cases["geometry-batch-edge-cases Cover offsets, tails, empty inputs, disjoint/in-place variants, and unchanged reduction ordering"]
+    geometry_destination_effects["geometry-destination-effects Verify the destination/batch forms under existing effect checks"]
+    geometry_scalar_routes["geometry-scalar-routes Exercise the supported scalar library on current native and browser/portable routes"]
+    geometry_gpu_prototype["geometry-gpu-prototype Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts"]
+  end
+  subgraph phase_geometry_finish["geometry-finish Measure and document the geometry operations"]
+    geometry_operation_timing["geometry-operation-timing Measure single operations and long batches"]
+    geometry_tecs_comparison["geometry-tecs-comparison Compare current Tecs geometry against the library"]
+    geometry_docs["geometry-docs Document geometry operations and layout contracts"]
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  geometry_api_layouts --> geometry_conventions
+  geometry_controls --> geometry_vectors
+  geometry_conventions --> geometry_vectors
+  geometry_expressibility --> geometry_vectors
+  geometry_vectors --> geometry_matrices
+  geometry_matrices --> geometry_quaternions
+  geometry_quaternions --> geometry_transforms
+  geometry_transforms --> geometry_bounds
+  geometry_bounds --> geometry_reference_cases
+  geometry_bounds --> geometry_edge_cases
+  geometry_bounds --> geometry_tecs_adapter
+  geometry_tecs_adapter --> geometry_tecs_replacement
+  geometry_reference_cases --> geometry_core_lowering
+  geometry_edge_cases --> geometry_core_lowering
+  geometry_tecs_replacement --> geometry_core_lowering
+  geometry_core_lowering --> geometry_borrowed_destinations
+  geometry_borrowed_destinations --> geometry_result_identity
+  geometry_reference_cases --> geometry_simd_batches
+  geometry_edge_cases --> geometry_simd_batches
+  geometry_tecs_replacement --> geometry_simd_batches
+  geometry_simd_batches --> geometry_batch_edge_cases
+  geometry_batch_edge_cases --> geometry_destination_effects
+  geometry_reference_cases --> geometry_scalar_routes
+  geometry_edge_cases --> geometry_scalar_routes
+  geometry_tecs_replacement --> geometry_scalar_routes
+  geometry_reference_cases --> geometry_gpu_prototype
+  geometry_edge_cases --> geometry_gpu_prototype
+  geometry_tecs_replacement --> geometry_gpu_prototype
+  geometry_result_identity --> geometry_operation_timing
+  geometry_destination_effects --> geometry_operation_timing
+  geometry_scalar_routes --> geometry_operation_timing
+  geometry_gpu_prototype --> geometry_operation_timing
+  geometry_result_identity --> geometry_tecs_comparison
+  geometry_destination_effects --> geometry_tecs_comparison
+  geometry_scalar_routes --> geometry_tecs_comparison
+  geometry_gpu_prototype --> geometry_tecs_comparison
+  geometry_operation_timing --> geometry_docs
+  geometry_tecs_comparison --> geometry_docs
+  spec_landing_stage_2 --> geometry_api_layouts
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 The longest chain runs API check, conventions, library, native lowering,
@@ -250,7 +330,7 @@ measurement and docs. Each needs the one before: the library is written
 against the checked API, native lowering needs the library, and the docs
 report the measurements.
 
-- [ ] `geometry-baseline` Prepare the geometry design and comparison workloads (**PARALLEL**)
+- [ ] `geometry-baseline` Prepare the geometry design and comparison workloads (**PARALLEL**) (**PHASE**)
   - [x] `geometry-controls` Retain representative geometry controls
     - Fixtures in this repository reproduce the Tecs camera/transform calculations, scalar dot/cross chains and batch point/bounds transforms with their current outputs.
   - [ ] `geometry-api-design` Verify proposed layouts and specify conventions
@@ -261,7 +341,7 @@ report the measurements.
       - Doc tests show each coordinate convention and each exceptional input from the numeric contracts with its expected result.
   - [x] `geometry-expressibility` Record what current Nupp can express, what materializes, and what AOT refuses
     - The Design section lists, per operation area, what ordinary Nupp expresses, what it materializes and what `@aot` refuses, with the diagnostic code. Operator convenience is listed apart from a missing representation.
-- [ ] `geometry-operation-table` Implement the operation table using ordinary checked Nupp and fixed storage.
+- [ ] `geometry-operation-table` Implement the operation table using ordinary checked Nupp and fixed storage. (**PHASE**)
   - [ ] `geometry-vectors` Implement the vector operations
     - Door: one-way: adds the public `math.geometry` namespace with its `f32` and `f64` vector types and operations, which the Tecs camera replacement calls. It starts with the vector row only, and each later row is its own leaf. It is the typed layer over the smaller flat `math.mat4` and `math.vec3` arithmetic in `math-matrix-math.md`, not a second copy of it.
     - `math.geometry` provides the Vectors row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
@@ -277,42 +357,42 @@ report the measurements.
   - [ ] `geometry-bounds` Implement the bounds operations
     - Door: one-way: adds the public `math.geometry` bounds types and operations, which the retained batch bounds fixture calls.
     - `math.geometry` provides the Bounds row of the operation table for the `f32` and `f64` families in ordinary checked Nupp with fixed storage, and each operation has a test.
-- [ ] `geometry-verify` Verify the library and lower it to each target (**PARALLEL**)
-  - [ ] `geometry-correctness` Verify independent geometry behavior (**PARALLEL**)
-    - [ ] `geometry-reference-cases` Add independent numerical reference cases
-      - Analytic cases and independent reference calculations cover multiplication, inversion, rotation, composition, projection and transformed bounds. Exact operations meet their bit contracts and approximate ones meet named error bounds.
-    - [ ] `geometry-edge-cases` Test floating-point and geometric edge cases
-      - Tests cover zeros, subnormals, extreme magnitudes, non-finite inputs, signed zero, singular/ill-conditioned matrices, quaternion antipodes and failure atomicity.
-    - [ ] `geometry-tecs` Match the Tecs conventions
-      - [ ] `geometry-tecs-adapter` Preserve existing Tecs conventions in a small adapter before any broad port.
-        - Door: one-way: adds a public `math.geometry` convention adapter (right-handed, negative-Z, `[0, 1]` depth), which the Tecs camera replacement calls.
-        - A `math.geometry` adapter for the right-handed, negative-Z, `[0, 1]` depth convention reproduces the retained Tecs fixture outputs.
-      - [ ] `geometry-tecs-replacement` Replace one real Tecs geometry calculation or add its general-library adapter
-        - The retained Tecs camera calculation runs through the library and adapter with the same units, conventions, result lifetime and outputs as the fixture.
-  - [ ] `geometry-targets` Implement and compare independent target routes (**PARALLEL**)
-    - [ ] `geometry-native-aggregation` Compose geometry helpers natively
-      - [ ] `geometry-core-lowering` Inspect the current core lowering and allocation profile on measured cases.
-        - A benchmark reports the managed allocations and materialized temporaries of a composed transform on the native core.
-      - [ ] `geometry-borrowed-destinations` Carry borrowed destinations and fixed-layout intermediates through `@aot` helpers
-        - A composed `@aot` transform that calls geometry destination forms checks and runs on the native core. Each case the subset still refuses is listed with its diagnostic code, and the compiler is extended only for a refusal a measured case shows.
-      - [ ] `geometry-result-identity` Preserve returned-result identity when it escapes; eliminate materialized temporaries only where valid
-        - The composed transform's hot path has no per-operation managed allocation or payload repacking. Tests show an escaping returned result keeps its identity.
-    - [ ] `geometry-batch-simd` Run geometry batches with SIMD
-      - [ ] `geometry-simd-batches` Run batches over existing AoS spans and SoA fields, with required SIMD where permitted
-        - Door: one-way: adds public batch forms over spans and SoA fields, which the retained batch point and bounds fixtures call.
-        - Batch forms run over AoS spans and SoA fields, using required SIMD where the operation and arithmetic contract permit it.
-      - [ ] `geometry-batch-edge-cases` Cover offsets, tails, empty inputs, disjoint/in-place variants, and unchanged reduction ordering
-        - Tests cover offsets, tails, empty inputs, disjoint and in-place variants, and unchanged reduction ordering across supported CPU tiers.
-      - [ ] `geometry-destination-effects` Verify the destination/batch forms under existing effect checks
-        - Destination and batch forms pass the existing effect checks, and no form claims `noalloc` that only an optimized build satisfies.
-    - [ ] `geometry-scalar-routes` Exercise the supported scalar library on current native and browser/portable routes
-      - The scalar library tests pass on the native and browser/portable routes. Wasm AOT is tested on its own when admitted, not inferred from CPU success.
-    - [ ] `geometry-gpu-prototype` Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts
-      - A GPU transform/dot subset with validated buffer layouts matches the CPU results under its numeric contract, or the subset is refused with a precise unsupported capability.
-- [ ] `geometry-performance` Measure geometry operations and compare the Tecs control (**PARALLEL**)
-  - [ ] `geometry-operation-timing` Measure single operations and long batches
-    - A benchmark reports single-object gameplay operations and long batches separately, with allocation counts, boundary cost, code size and full transform cost.
-  - [ ] `geometry-tecs-comparison` Compare current Tecs geometry against the library
-    - A benchmark compares the retained hand-written Tecs code, library calls, their native variants and equivalent C at matching precision and order, including what `-O3` already does.
-- [ ] `geometry-docs` Document geometry operations and layout contracts
-  - The docs give supported operations, numeric, layout and alias contracts, examples, an operation/target capability matrix with explicit refusals, and measured outcomes without promising a universal speedup.
+- [ ] `geometry-correctness` Verify independent geometry behavior (**PARALLEL**) (**PHASE**)
+  - [ ] `geometry-reference-cases` Add independent numerical reference cases
+    - Analytic cases and independent reference calculations cover multiplication, inversion, rotation, composition, projection and transformed bounds. Exact operations meet their bit contracts and approximate ones meet named error bounds.
+  - [ ] `geometry-edge-cases` Test floating-point and geometric edge cases
+    - Tests cover zeros, subnormals, extreme magnitudes, non-finite inputs, signed zero, singular/ill-conditioned matrices, quaternion antipodes and failure atomicity.
+  - [ ] `geometry-tecs` Match the Tecs conventions
+    - [ ] `geometry-tecs-adapter` Preserve existing Tecs conventions in a small adapter before any broad port.
+      - Door: one-way: adds a public `math.geometry` convention adapter (right-handed, negative-Z, `[0, 1]` depth), which the Tecs camera replacement calls.
+      - A `math.geometry` adapter for the right-handed, negative-Z, `[0, 1]` depth convention reproduces the retained Tecs fixture outputs.
+    - [ ] `geometry-tecs-replacement` Replace one real Tecs geometry calculation or add its general-library adapter
+      - The retained Tecs camera calculation runs through the library and adapter with the same units, conventions, result lifetime and outputs as the fixture.
+- [ ] `geometry-targets` Implement and compare independent target routes (**PARALLEL**) (**PHASE**)
+  - [ ] `geometry-native-aggregation` Compose geometry helpers natively
+    - [ ] `geometry-core-lowering` Inspect the current core lowering and allocation profile on measured cases.
+      - A benchmark reports the managed allocations and materialized temporaries of a composed transform on the native core.
+    - [ ] `geometry-borrowed-destinations` Carry borrowed destinations and fixed-layout intermediates through `@aot` helpers
+      - A composed `@aot` transform that calls geometry destination forms checks and runs on the native core. Each case the subset still refuses is listed with its diagnostic code, and the compiler is extended only for a refusal a measured case shows.
+    - [ ] `geometry-result-identity` Preserve returned-result identity when it escapes; eliminate materialized temporaries only where valid
+      - The composed transform's hot path has no per-operation managed allocation or payload repacking. Tests show an escaping returned result keeps its identity.
+  - [ ] `geometry-batch-simd` Run geometry batches with SIMD
+    - [ ] `geometry-simd-batches` Run batches over existing AoS spans and SoA fields, with required SIMD where permitted
+      - Door: one-way: adds public batch forms over spans and SoA fields, which the retained batch point and bounds fixtures call.
+      - Batch forms run over AoS spans and SoA fields, using required SIMD where the operation and arithmetic contract permit it.
+    - [ ] `geometry-batch-edge-cases` Cover offsets, tails, empty inputs, disjoint/in-place variants, and unchanged reduction ordering
+      - Tests cover offsets, tails, empty inputs, disjoint and in-place variants, and unchanged reduction ordering across supported CPU tiers.
+    - [ ] `geometry-destination-effects` Verify the destination/batch forms under existing effect checks
+      - Destination and batch forms pass the existing effect checks, and no form claims `noalloc` that only an optimized build satisfies.
+  - [ ] `geometry-scalar-routes` Exercise the supported scalar library on current native and browser/portable routes
+    - The scalar library tests pass on the native and browser/portable routes. Wasm AOT is tested on its own when admitted, not inferred from CPU success.
+  - [ ] `geometry-gpu-prototype` Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts
+    - A GPU transform/dot subset with validated buffer layouts matches the CPU results under its numeric contract, or the subset is refused with a precise unsupported capability.
+- [ ] `geometry-finish` Measure and document the geometry operations (**PHASE**)
+  - [ ] `geometry-performance` Measure geometry operations and compare the Tecs control (**PARALLEL**)
+    - [ ] `geometry-operation-timing` Measure single operations and long batches
+      - A benchmark reports single-object gameplay operations and long batches separately, with allocation counts, boundary cost, code size and full transform cost.
+    - [ ] `geometry-tecs-comparison` Compare current Tecs geometry against the library
+      - A benchmark compares the retained hand-written Tecs code, library calls, their native variants and equivalent C at matching precision and order, including what `-O3` already does.
+  - [ ] `geometry-docs` Document geometry operations and layout contracts
+    - The docs give supported operations, numeric, layout and alias contracts, examples, an operation/target capability matrix with explicit refusals, and measured outcomes without promising a universal speedup.

@@ -30,7 +30,7 @@ core-form evaluator, so an operation means the same thing in both.
 
 The output is always the shared [semantic graph](single-ir-cfg/single-ir-cfg.md#design).
 Below it nothing changes: graph passes, generated C for ahead-of-time code
-and the [owned backend](single-ir-cfg/nupp-owned-backend.md#design) for
+and the [owned backend](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design) for
 run-time code.
 
 ### Prior evidence
@@ -111,7 +111,7 @@ Five layers. Each knows nothing about the ones beside it.
 
 1. **The definitional interpreter is the canonical semantics.** Handlers,
    compiled tiers, exits and the loader's admission tables derive from it.
-   [Runtime contracts 5.3](../runtime/nupp-native-runtime/nupp-runtime-contracts.md#design)
+   [Runtime contracts 5.3](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design)
    and [frames and calls](../runtime/core-design-frames-and-calls.md#design)
    are amended to say so. Equivalence with today's handlers is a migration
    gate, not a permanent obligation.
@@ -273,36 +273,156 @@ time is no slower, all on the same corpus. The lowerer's handling of a
 construct is deleted when the evaluator owns it, so a pause at any point
 leaves both halves working.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_pe_foundations["pe-foundations Build the core form, the graph builder and scalar evaluation"]
+    pe_core_form["pe-core-form Desugar checked syntax into the typed core form"]
+    pe_builder["pe-builder Build graphs with on-demand SSA construction"]
+    pe_scalar_semantics["pe-scalar-semantics Evaluate scalar core constructs"]
+    bounded_specialization["bounded-specialization Add the policy layer and specialization cache"]
+    pe_program_generator["pe-program-generator Generate random programs for differential runs"]
+  end
+  subgraph phase_pe_tiers["pe-tiers Build the compiler, the baseline JIT and the interpreter"]
+    pe_compile_records["pe-compile-records Compile records and tables through the evaluator"]
+    pe_route_functions["pe-route-functions Route supported functions through the evaluator in the real build"]
+    pe_compile_closures_errors["pe-compile-closures-errors Compile closures, errors and cleanup through the evaluator"]
+    pe_compile_casts["pe-compile-casts Compile casts and parameter modes through the evaluator"]
+    pe_compile_suspension["pe-compile-suspension Compile suspension and coroutines through the evaluator"]
+    numeric_loop_specialization["numeric-loop-specialization Specialize statically known numeric loops"]
+    derived_aot_closures["derived-aot-closures Find the core function of every anonymous closure"]
+    derived_aot_module_state["derived-aot-module-state Read module state through the evaluator"]
+    derived_aot_cleanups_scope["derived-aot-cleanups-scope Release owners at return and on error through the evaluator"]
+    derived_aot_cleanups_control["derived-aot-cleanups-control Release owners when control leaves a scope"]
+    derived_aot_cleanups_transfer["derived-aot-cleanups-transfer Return and move owners through the evaluator"]
+    derived_aot_cleanups_drop["derived-aot-cleanups-drop Drop, release and reassign owners through the evaluator"]
+    derived_aot_cleanups["derived-aot-cleanups Build every function that acquires cleanups, but for or-exits, through the evaluator"]
+    derived_aot_varargs["derived-aot-varargs Compile varargs and multiple results through the evaluator"]
+    derived_aot_tagged_hooks["derived-aot-tagged-hooks Lower the remaining tagged profile hooks through the evaluator"]
+    derived_aot_syntax_start["derived-aot-syntax-start Confirm the evaluator routes may go on"]
+    derived_aot_syntax["derived-aot-syntax Compile the remaining statements and expressions through the evaluator"]
+    derived_aot_delete["derived-aot-delete Lower every function through the evaluator and delete functiongraph"]
+    derived_aot_cold_load["derived-aot-cold-load Derive authoritative bytecode in the loader"]
+    pe_comptime["pe-comptime Replace compile-time evaluation with all-known evaluation"]
+    residual_loader["residual-loader Validate residual template loading"]
+    residual_step["residual-step Derive the first handlers from the bytecode step function"]
+    residual_graphs["residual-graphs Replace the shipped handlers with derived ones"]
+    pe_core_seed["pe-core-seed Publish a core seed that builds without the shipped handlers"]
+    residual_shipped_handlers["residual-shipped-handlers Delete the shipped handlers"]
+    baseline_stitch["baseline-stitch Stitch per-opcode templates into compiled functions"]
+    baseline_safepoints["baseline-safepoints Charge, poll and service finalizers in compiled code"]
+    baseline_measure["baseline-measure Measure the baseline JIT"]
+    baseline_publish["baseline-publish Publish compiled code at run time"]
+    baseline_enter["baseline-enter Enter handler-ABI code at an address"]
+    baseline_runtime_templates["baseline-runtime-templates Stitch templates at run time"]
+    baseline_enter_seed["baseline-enter-seed Publish a core seed whose builder lowers native.enter"]
+    baseline_tier["baseline-tier Tier up hot functions in the running runtime"]
+    pe_region_merges["pe-region-merges Accept selections whose arms all leave in the region tree"]
+  end
+  subgraph phase_pe_typed_hot_code["pe-typed-hot-code Compile typed hot code and run the scalar corpus through stitched code"]
+    pe_tier_experiments_start["pe-tier-experiments-start Confirm the tier experiments may start"]
+    typed_hot_code["typed-hot-code Compile typed hot code with guards and exits"]
+    baseline_scalar_corpus["baseline-scalar-corpus Run the scalar corpus through stitched code"]
+  end
+  subgraph phase_pe_specialization["pe-specialization Specialize metamethods, verify shape probes and fuse generators"]
+    metamethod_specialization["metamethod-specialization Specialize metamethod and contract sites"]
+    shape_probes["shape-probes Verify compiled shape probes"]
+    generator_fusion["generator-fusion Fuse generators through inlining and escape analysis"]
+  end
+  subgraph phase_osr_background_jit["osr-background-jit Evaluate guarded inlining and background JIT"]
+    osr_entry["osr-entry Enter compiled code on the stack"]
+    background_jit["background-jit Compile hot functions in the background"]
+  end
+  pe_core_form --> pe_builder
+  pe_builder --> pe_scalar_semantics
+  pe_scalar_semantics --> bounded_specialization
+  bounded_specialization --> pe_program_generator
+  pe_program_generator --> pe_compile_records
+  pe_compile_records --> pe_route_functions
+  pe_route_functions --> pe_compile_closures_errors
+  pe_compile_closures_errors --> pe_compile_casts
+  pe_compile_casts --> pe_compile_suspension
+  pe_compile_suspension --> numeric_loop_specialization
+  numeric_loop_specialization --> derived_aot_closures
+  derived_aot_closures --> derived_aot_module_state
+  derived_aot_module_state --> derived_aot_cleanups_scope
+  derived_aot_cleanups_scope --> derived_aot_cleanups_control
+  derived_aot_cleanups_control --> derived_aot_cleanups_transfer
+  derived_aot_cleanups_transfer --> derived_aot_cleanups_drop
+  derived_aot_cleanups_drop --> derived_aot_cleanups
+  derived_aot_cleanups --> derived_aot_varargs
+  derived_aot_varargs --> derived_aot_tagged_hooks
+  derived_aot_tagged_hooks --> derived_aot_syntax_start
+  derived_aot_syntax_start --> derived_aot_syntax
+  derived_aot_syntax --> derived_aot_delete
+  derived_aot_delete --> derived_aot_cold_load
+  derived_aot_cold_load --> pe_comptime
+  pe_program_generator --> residual_loader
+  residual_loader --> residual_step
+  residual_step --> residual_graphs
+  residual_graphs --> pe_core_seed
+  pe_core_seed --> residual_shipped_handlers
+  residual_step --> baseline_stitch
+  baseline_stitch --> baseline_safepoints
+  baseline_safepoints --> baseline_measure
+  baseline_measure --> baseline_publish
+  baseline_publish --> baseline_enter
+  baseline_enter --> baseline_runtime_templates
+  baseline_runtime_templates --> baseline_enter_seed
+  baseline_enter_seed --> baseline_tier
+  pe_program_generator --> pe_region_merges
+  pe_comptime --> pe_tier_experiments_start
+  residual_shipped_handlers --> pe_tier_experiments_start
+  baseline_tier --> pe_tier_experiments_start
+  pe_region_merges --> pe_tier_experiments_start
+  pe_tier_experiments_start --> typed_hot_code
+  typed_hot_code --> baseline_scalar_corpus
+  baseline_scalar_corpus --> metamethod_specialization
+  metamethod_specialization --> shape_probes
+  shape_probes --> generator_fusion
+  generator_fusion --> osr_entry
+  osr_entry --> background_jit
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 ### Evaluator foundation
 
-- [x] `pe-core-form` Desugar checked syntax into the typed core form
-  - The core form covers the spike subset plus `for` loops and method calls, with variables numbered by checker definitions and type and effect facts attached.
-  - A test interprets the core form of each corpus function with every input known and matches the shipped interpreter's results.
-- [x] `pe-builder` Build graphs with on-demand SSA construction
-  - Block parameters exist only for values read in or after the block, every graph passes `graph.verify`, and the structured region identities `cfg-structured-regions` names are emitted.
-  - Builder time grows linearly with emitted instructions on generated functions of increasing size.
-- [x] `pe-scalar-semantics` Evaluate scalar core constructs
-  - Integers, floats and booleans fold with the runtime contracts' exact numeric rules, including wrapping, signed zero and mixed comparisons.
-  - Locals, branches, loops, calls and recursion produce graphs no larger than `functiongraph`'s on the scalar corpus, and agree with interpretation and with `functiongraph`.
-  - The corpus includes the spike's fixtures, run through its differential harness. On ops, blocks and instructions run, every function is at or under `functiongraph`, and at or under the spike's recorded numbers except where the spike traded one measure for another by unrolling, inlining or branch-free logic.
-- [x] `bounded-specialization` Add the policy layer and specialization cache
-  - Unrolling, inlining and specialization stay within deterministic code and work budgets. Build-time compilation and the JIT fall back to residual code when a budget is exhausted; the all-known profile for explicit `comptime` reports `NUPP2412` instead.
-  - Cache keys include body and dependency identity and compare known values by kind and exact bits. A warm-cache test specializing `1.0 / x` on `+0.0` and `-0.0` in both orders gets both infinities right.
-  - Retained cache entries and bytes stay under a deterministic bound. A stream of fresh keys past it evicts or falls back, and retained size stays bounded.
-  - Two builds of the same input are byte-identical, and inlined calls still charge the per-call budget.
-  - Unrolled loops, loops run at evaluation time and inlined calls record a safepoint with a stack map at every point the interpreter would charge, so a running tier can charge, poll and service finalizers per original iteration. A short-slice test on a model budget parks at the same charge with the same frames and values as the interpreter.
-- [x] `pe-program-generator` Generate random programs for differential runs
-  - Generated core programs run through interpretation, the evaluator and reference Lua 5.5 where they are in the Lua subset, and a failure shrinks to a minimal committed case.
+- [ ] `pe-foundations` Build the core form, the graph builder and scalar evaluation (**PHASE**)
+  - [x] `pe-core-form` Desugar checked syntax into the typed core form
+    - The core form covers the spike subset plus `for` loops and method calls, with variables numbered by checker definitions and type and effect facts attached.
+    - A test interprets the core form of each corpus function with every input known and matches the shipped interpreter's results.
+  - [x] `pe-builder` Build graphs with on-demand SSA construction
+    - Block parameters exist only for values read in or after the block, every graph passes `graph.verify`, and the structured region identities `cfg-structured-regions` names are emitted.
+    - Builder time grows linearly with emitted instructions on generated functions of increasing size.
+  - [x] `pe-scalar-semantics` Evaluate scalar core constructs
+    - Integers, floats and booleans fold with the runtime contracts' exact numeric rules, including wrapping, signed zero and mixed comparisons.
+    - Locals, branches, loops, calls and recursion produce graphs no larger than `functiongraph`'s on the scalar corpus, and agree with interpretation and with `functiongraph`.
+    - The corpus includes the spike's fixtures, run through its differential harness. On ops, blocks and instructions run, every function is at or under `functiongraph`, and at or under the spike's recorded numbers except where the spike traded one measure for another by unrolling, inlining or branch-free logic.
+  - [x] `bounded-specialization` Add the policy layer and specialization cache
+    - Unrolling, inlining and specialization stay within deterministic code and work budgets. Build-time compilation and the JIT fall back to residual code when a budget is exhausted; the all-known profile for explicit `comptime` reports `NUPP2412` instead.
+    - Cache keys include body and dependency identity and compare known values by kind and exact bits. A warm-cache test specializing `1.0 / x` on `+0.0` and `-0.0` in both orders gets both infinities right.
+    - Retained cache entries and bytes stay under a deterministic bound. A stream of fresh keys past it evicts or falls back, and retained size stays bounded.
+    - Two builds of the same input are byte-identical, and inlined calls still charge the per-call budget.
+    - Unrolled loops, loops run at evaluation time and inlined calls record a safepoint with a stack map at every point the interpreter would charge, so a running tier can charge, poll and service finalizers per original iteration. A short-slice test on a model budget parks at the same charge with the same frames and values as the interpreter.
+  - [x] `pe-program-generator` Generate random programs for differential runs
+    - Generated core programs run through interpretation, the evaluator and reference Lua 5.5 where they are in the Lua subset, and a failure shrinks to a minimal committed case.
 
 ### Tiers
 
 The compiler, the first JIT tiers and the derived interpreter need only the
 evaluator foundation, so they run side by side. The Specialized JIT tasks,
 which need records, closures or suspension, follow all of `pe-tiers`.
+So do `typed-hot-code` and `baseline-scalar-corpus`, in the
+`pe-typed-hot-code` phase, since phases land in order: they also wait
+on the hold `derived-aot-syntax-start` carries.
 
-- [ ] `pe-tiers` Build the compiler, the baseline JIT and the interpreter (**PARALLEL**)
+`derived-aot-syntax-start` carries a hold from 2026-12-12: the owner
+folded `derived-aot-delete` into the graph specializer branch, which
+superseded #759 and #763.
+
+- [ ] `pe-tiers` Build the compiler, the baseline JIT and the interpreter (**PARALLEL**) (**PHASE**)
   - [ ] `pe-compiler-track` Compile Nupp through the evaluator
     - [x] `pe-compile-records` Compile records and tables through the evaluator
       - Record and table construction, field access and method calls lower through the evaluator, and the allocation-elimination graph pass removes non-escaping objects from its output.
@@ -343,15 +463,17 @@ which need records, closures or suspension, follow all of `pe-tiers`.
         - [x] `derived-aot-cleanups-drop` Drop, release and reassign owners through the evaluator
           - `drop`, the `release`, `borrow`, `borrowFrom` and `manage` ownership intrinsics, assignment over an owner and automatic re-initialization lower through the evaluator and release in the same order as `functiongraph` and interpretation, on error and on return.
           - The refusals for those constructs are gone, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
-        - [ ] `derived-aot-cleanups` Build every function that acquires cleanups, but for or-exits, through the evaluator
+        - [x] `derived-aot-cleanups` Build every function that acquires cleanups, but for or-exits, through the evaluator
           - Captures that take ownership, closures that own, affine aggregates, partly moved owners, conditional owners and owning temporaries in a condition lower through the evaluator and release in the same order as `functiongraph` and interpretation, on error and on return.
           - The route summary records no `acquires cleanups` refusal but for or-exits, `cleanupGraph` is gone, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
-        - [ ] `derived-aot-varargs` Compile varargs and multiple results through the evaluator
+        - [x] `derived-aot-varargs` Compile varargs and multiple results through the evaluator
           - Variadic parameters, `...` expressions, the tagged `varargPack` hook and calls whose every result a list takes lower through the evaluator and agree with `functiongraph` and interpretation, including `select('#')` and trailing nils.
           - The route summary records none of those refusals, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
-        - [ ] `derived-aot-tagged-hooks` Lower the remaining tagged profile hooks through the evaluator
+        - [x] `derived-aot-tagged-hooks` Lower the remaining tagged profile hooks through the evaluator
           - The tagged `loop`, `select`, `write`, `when`, `trackTemporary` and `afterCall` hooks lower through the evaluator and agree with `functiongraph` and interpretation.
           - The route summary records no `tagged lowering through` refusal.
+        - [ ] `derived-aot-syntax-start` Confirm the evaluator routes may go on (**MANUAL**)
+          - A person ticks this task on the phase PR once the graph specializer work has landed or the owner lifts the hold.
         - [ ] `derived-aot-syntax` Compile the remaining statements and expressions through the evaluator
           - Module expressions, or-exits (including those that release owners), binops outside their checked binop, pragmas, switch expressions, binding conditions, assignment to globals, `goto`, local type aliases, local function statements, `~>>` and unsigned 64-bit literals lower through the evaluator and agree with `functiongraph` and interpretation.
           - The route summary records none of those refusals and no `acquires cleanups` refusal, `route.forOwner`'s cleanup variant is gone, and the evaluator's graphs pass every gate `route.refusal` checks, so no function falls back for a require-site mismatch, an unresolved value or an evaluator error.
@@ -405,25 +527,33 @@ which need records, closures or suspension, follow all of `pe-tiers`.
             - Per-loop-header back-edge counters in `Jmp`, `JmpIf` and `JmpIfNot` request compilation behind `NUPP_CORE_JIT=1`, and the next back edge at a header with compiled code enters it, as contracts 5.3 describes, without the compiler process.
             - Frames, roots, exits and suspensions stay intact: a hot loop tiers up, agrees with the interpreter, and nothing compiles without the variable.
             - The counter's instructions in the derived `Jmp`, `JmpIf` and `JmpIfNot` handlers are measured and reported, and may exceed `residual-graphs`' one-instruction gate as Decision 13 allows; every other handler keeps the gate.
-        - [ ] `typed-hot-code` Compile typed hot code with guards and exits
-          - Measure guards and uncommon exits using representative shapes and fallback paths.
-          - Typed hot functions compile with guards whose failure exits to the interpreter at the same pc, and agree with interpretation on the shape and fallback corpus.
-          - `bench/jit/results.md` records guard and uncommon-exit counts and run time on that corpus.
-    - [ ] `baseline-scalar-corpus` Run the scalar corpus through stitched code
-      - Templates cover the opcodes whose handlers can resume another frame, issued through the native frame contract, and the scalar corpus runs through stitched code linked against the real runtime functions and agrees with interpretation.
-      - Stitched back edges service pending finalizers as the interpreter's `Jmp` does.
   - [x] `pe-region-merges` Accept selections whose arms all leave in the region tree
     - `graph.regions` and the GPU region walk accept a selection with no merge block because every arm returns or jumps out, and the builder test walks the region tree for that shape instead of asserting the missing merge.
 
+`pe-tier-experiments-start` carries the hold that the task issues of
+these tier tasks (#588 to #594) had from 2026-12-11, with no reason
+posted.
+
+- [ ] `pe-typed-hot-code` Compile typed hot code and run the scalar corpus through stitched code (**PHASE**)
+  - [ ] `pe-tier-experiments-start` Confirm the tier experiments may start (**MANUAL**)
+    - A person ticks this task on the phase PR once the owner lets the tier experiments start.
+  - [ ] `typed-hot-code` Compile typed hot code with guards and exits
+    - Measure guards and uncommon exits using representative shapes and fallback paths.
+    - Typed hot functions compile with guards whose failure exits to the interpreter at the same pc, and agree with interpretation on the shape and fallback corpus.
+    - `bench/jit/results.md` records guard and uncommon-exit counts and run time on that corpus.
+  - [ ] `baseline-scalar-corpus` Run the scalar corpus through stitched code
+    - Templates cover the opcodes whose handlers can resume another frame, issued through the native frame contract, and the scalar corpus runs through stitched code linked against the real runtime functions and agrees with interpretation.
+    - Stitched back edges service pending finalizers as the interpreter's `Jmp` does.
 ### Specialized JIT
 
-- [ ] `metamethod-specialization` Specialize metamethod and contract sites
-  - Guard on observed identity and invalidate when assumptions change. Cover dynamic fallback.
-- [ ] `shape-probes` Verify compiled shape probes
-  - Keep probes valid across mutation, replacement and collection.
-- [ ] `generator-fusion` Fuse generators through inlining and escape analysis
-  - Compare yielded values, cleanup and suspension under fused and unfused execution.
-- [ ] `osr-background-jit` Evaluate guarded inlining and background JIT
+- [ ] `pe-specialization` Specialize metamethods, verify shape probes and fuse generators (**PHASE**)
+  - [ ] `metamethod-specialization` Specialize metamethod and contract sites
+    - Guard on observed identity and invalidate when assumptions change. Cover dynamic fallback.
+  - [ ] `shape-probes` Verify compiled shape probes
+    - Keep probes valid across mutation, replacement and collection.
+  - [ ] `generator-fusion` Fuse generators through inlining and escape analysis
+    - Compare yielded values, cleanup and suspension under fused and unfused execution.
+- [ ] `osr-background-jit` Evaluate guarded inlining and background JIT (**PHASE**)
   - [ ] `osr-entry` Enter compiled code on the stack
     - Validate on-stack entry, invalidation and recovery.
     - A test enters compiled code at a loop back edge of a running interpreter frame, invalidates it, and recovers to the interpreter at the same pc with the same frame values.

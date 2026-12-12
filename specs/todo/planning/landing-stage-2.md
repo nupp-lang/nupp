@@ -12,19 +12,36 @@ this spec's one task, so they start once all of stage 2 has landed.
 
 The task waits on every task of the five stage 2 specs, and through them on
 [stage 1](landing-stage-1.md). A first task of a stage 3 spec names this spec
-in a `Depends on spec:` bullet, which gives it one blocked-by link to this
-task. Naming the five specs on each first task instead would give each of
-them 47 links.
+in a `Depends on spec:` bullet, so it waits on one spec instead of five.
 
 The task's PR moves this file to `specs/done/planning/` and changes nothing
 else.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_landing_stage_2_check["landing-stage-2-check Confirm that stage 2 has landed"]
+    landing_stage_2_check["landing-stage-2-check Confirm that stage 2 has landed"]
+  end
+  spec_nupp_native_runtime[["spec nupp-native-runtime"]]
+  spec_core_design_values[["spec core-design-values"]]
+  spec_core_design_frames_and_calls[["spec core-design-frames-and-calls"]]
+  spec_core_design_collector[["spec core-design-collector"]]
+  spec_nupp_allocation_elimination[["spec nupp-allocation-elimination"]]
+  spec_nupp_native_runtime --> landing_stage_2_check
+  spec_core_design_values --> landing_stage_2_check
+  spec_core_design_frames_and_calls --> landing_stage_2_check
+  spec_core_design_collector --> landing_stage_2_check
+  spec_nupp_allocation_elimination --> landing_stage_2_check
+```
+<!-- /task-graph -->
+
 ## Tasks
 
-- [ ] `landing-stage-2-check` Confirm that stage 2 has landed
+- [ ] `landing-stage-2-check` Confirm that stage 2 has landed (**PHASE**)
   - Depends on spec: `nupp-native-runtime`
   - Depends on spec: `core-design-values`
   - Depends on spec: `core-design-frames-and-calls`
   - Depends on spec: `core-design-collector`
   - Depends on spec: `nupp-allocation-elimination`
-  - Each spec named above is under `specs/done/` on `core-dev`, and its spec parent issue is closed.
+  - Each spec named above is under `specs/done/` on `core-dev`.

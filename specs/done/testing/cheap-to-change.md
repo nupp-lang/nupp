@@ -11,7 +11,7 @@ Give a developer quick feedback during an edit, validate finished
 batches with the affected checks, and keep release packaging separate.
 The [native runtime](../runtime/native-core-landing.md#native-runtime-landing)
 runs the packaged test runner. The
-[CI reliability spec](../../todo/testing/ci-reliability-and-speed.md#native-core-ci-follow-up)
+[CI reliability spec](ci-reliability-and-speed.md#native-core-ci-follow-up)
 records the setup sharing and worker timing measured on the core.
 
 ### Feedback and validation

@@ -199,9 +199,20 @@ General heap storage, snapshots, code-owner tracing and eventual reclamation
 still need the full registry/collector contract; retaining the whole run cannot
 close those gates. Target-provenance analysis is not an equality or CSE proof.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_values_raw_loader_lifetime["values-raw-loader-lifetime Bind native raw-loader output to the same authenticated executable/entry lifetime"]
+    values_raw_loader_lifetime["values-raw-loader-lifetime Bind native raw-loader output to the same authenticated executable/entry lifetime"]
+  end
+  spec_landing_stage_1[["spec landing-stage-1"]]
+  spec_landing_stage_1 --> values_raw_loader_lifetime
+```
+<!-- /task-graph -->
+
 ## Tasks
 
-- [ ] `values-raw-loader-lifetime` Bind native raw-loader output to the same authenticated executable/entry lifetime
+- [ ] `values-raw-loader-lifetime` Bind native raw-loader output to the same authenticated executable/entry lifetime (**PHASE**)
   - Depends on spec: `landing-stage-1`
   - A native guest test loads raw-loader output through `nupp.runtime.core.guestloader` and shows a function handle from it resolves only through the authenticated executable and entry catalog that admitted it.
   - The same test shows a chunk whose graph validates but that no authenticated executable admitted is refused before any `FunctionInfo` access.

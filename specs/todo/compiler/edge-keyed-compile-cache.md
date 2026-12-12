@@ -213,29 +213,56 @@ chunk cache matters most for modules the bundle still leaves out and for
 edits under `src/`, which no longer miss every module. Restoring interfaces
 comes last and only on measured evidence.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_edge_cache_foundations["edge-cache-foundations Record reads, keep chunks by edge and prune them"]
+    edge_cache_records["edge-cache-records Record what each check read"]
+    edge_cache_corechunk_session["edge-cache-corechunk-session Check core module instances through an incremental session"]
+    edge_cache_chunk_store["edge-cache-chunk-store Replace the whole-source chunk key with edges"]
+    edge_cache_lifetime["edge-cache-lifetime Prune entries"]
+    edge_cache_verify_schedule["edge-cache-verify-schedule Run verify mode in a scheduled workflow"]
+  end
+  subgraph phase_edge_cache_followups["edge-cache-followups Share the records, measure them and decide on interfaces"]
+    edge_cache_emitcache["edge-cache-emitcache Move the VM emit cache onto the shared records"]
+    edge_cache_measure["edge-cache-measure Measure the chunk cache on the test suites"]
+    edge_cache_interfaces["edge-cache-interfaces Decide whether to restore checked interfaces from records"]
+  end
+  edge_cache_records --> edge_cache_corechunk_session
+  edge_cache_corechunk_session --> edge_cache_chunk_store
+  edge_cache_chunk_store --> edge_cache_lifetime
+  edge_cache_lifetime --> edge_cache_verify_schedule
+  edge_cache_verify_schedule --> edge_cache_emitcache
+  edge_cache_emitcache --> edge_cache_measure
+  edge_cache_measure --> edge_cache_interfaces
+```
+<!-- /task-graph -->
+
 ## Tasks
 
-- [x] `edge-cache-records` Record what each check read
-  - Add `nupp.compiler.project.edges`: a record from an incremental session's query edges (own source, imports' interface digests, project index reads, external inputs, settings), kept under `<outDir>/cache/edges/` when the session persists.
-  - Validation recurses through imports by strongly connected group and checks an import only when its own record does not hold.
-  - Tests in a fresh session: an unchanged project validates every record without a check; a body edit invalidates that module's record only; an interface edit invalidates its readers; an external input edit, a project index change, a settings change and a compiler stamp change each invalidate.
-- [x] `edge-cache-chunks` Keep core module chunks by their edges
-  - [x] `edge-cache-corechunk-session` Check core module instances through an incremental session
-    - `corechunk`'s module-instance environment is an incremental session with stores on, and the wrapped text is checked through it. Diagnostics and chunk bytes are unchanged for the core chunk suites.
-  - [x] `edge-cache-chunk-store` Replace the whole-source chunk key with edges
-    - A chunk entry holds the module-instance check's record, the record factory's source as an external input, the settings `chunkfiles.moduleEntry` lists, and the core compiler identity. `luaload` reuses a chunk whose record holds.
-    - Chunk entries carry an HMAC-SHA-256 under a per-user key in the cache home. A test plants an entry without one and expects a compile.
-    - `modulecachetest` passes. An edit to an unrelated file under `src/` still hits; an edit to an imported constant misses.
-    - `NUPP_COMPILE_CACHE_VERIFY=1` compiles each hit fresh and fails on different bytes. A test plants a chunk with wrong bytes under a valid record and expects the failure.
-- [ ] `edge-cache-lifetime` Prune entries
-  - A persisting session removes entries of modules its index no longer has. A test removes a module and sees its entry go.
-- [ ] `edge-cache-verify-schedule` Run verify mode in a scheduled workflow
-  - A workflow on a twice-daily schedule (and on dispatch) checks out `core-dev`, restores the previous run's chunk cache, and runs the suites that load cached chunks with `NUPP_COMPILE_CACHE_VERIFY=1`. Any mismatch fails the run.
-  - No pull request, push or fixpoint job sets the variable. The CI change classifier and `.github/ci-coverage.json` account for the new workflow, and `cichangeclassifiertest` passes.
-- [ ] `edge-cache-emitcache` Move the VM emit cache onto the shared records
-  - The VM emit cache reads records from `nupp.compiler.project.edges` instead of wrapping `check.check` and `env.loaded`. Its replay counts on the existing emit tests are unchanged.
-- [ ] `edge-cache-measure` Measure the chunk cache on the test suites
-  - `bench/compile-cache/results.md` records before and after suite times for the suites that load modules the compiler bundle does not carry, cold and warm, with verify mode on and off.
-- [ ] `edge-cache-interfaces` Decide whether to restore checked interfaces from records
-  - Measure what a fresh process spends checking modules whose records hold, across `buildtest`, the bundle and builtin suites and `nupp check` of the compiler. If restoring would save more than a second a process, keep interface images in records and install clean ones through `importedModule`, with verify mode comparing interface digests; otherwise record the numbers and close the task.
-  - The `## Interfaces` section of `bench/compile-cache/results.md` records the measured check time per process and the restore or close decision.
+- [ ] `edge-cache-foundations` Record reads, keep chunks by edge and prune them (**PHASE**)
+  - [x] `edge-cache-records` Record what each check read
+    - Add `nupp.compiler.project.edges`: a record from an incremental session's query edges (own source, imports' interface digests, project index reads, external inputs, settings), kept under `<outDir>/cache/edges/` when the session persists.
+    - Validation recurses through imports by strongly connected group and checks an import only when its own record does not hold.
+    - Tests in a fresh session: an unchanged project validates every record without a check; a body edit invalidates that module's record only; an interface edit invalidates its readers; an external input edit, a project index change, a settings change and a compiler stamp change each invalidate.
+  - [x] `edge-cache-chunks` Keep core module chunks by their edges
+    - [x] `edge-cache-corechunk-session` Check core module instances through an incremental session
+      - `corechunk`'s module-instance environment is an incremental session with stores on, and the wrapped text is checked through it. Diagnostics and chunk bytes are unchanged for the core chunk suites.
+    - [x] `edge-cache-chunk-store` Replace the whole-source chunk key with edges
+      - A chunk entry holds the module-instance check's record, the record factory's source as an external input, the settings `chunkfiles.moduleEntry` lists, and the core compiler identity. `luaload` reuses a chunk whose record holds.
+      - Chunk entries carry an HMAC-SHA-256 under a per-user key in the cache home. A test plants an entry without one and expects a compile.
+      - `modulecachetest` passes. An edit to an unrelated file under `src/` still hits; an edit to an imported constant misses.
+      - `NUPP_COMPILE_CACHE_VERIFY=1` compiles each hit fresh and fails on different bytes. A test plants a chunk with wrong bytes under a valid record and expects the failure.
+  - [x] `edge-cache-lifetime` Prune entries
+    - A persisting session removes entries of modules its index no longer has. A test removes a module and sees its entry go.
+  - [x] `edge-cache-verify-schedule` Run verify mode in a scheduled workflow
+    - A workflow on a twice-daily schedule (and on dispatch) checks out `core-dev`, restores the previous run's chunk cache, and runs the suites that load cached chunks with `NUPP_COMPILE_CACHE_VERIFY=1`. Any mismatch fails the run.
+    - No pull request, push or fixpoint job sets the variable. The CI change classifier and `.github/ci-coverage.json` account for the new workflow, and `cichangeclassifiertest` passes.
+- [ ] `edge-cache-followups` Share the records, measure them and decide on interfaces (**PHASE**)
+  - [ ] `edge-cache-emitcache` Move the VM emit cache onto the shared records
+    - The VM emit cache reads records from `nupp.compiler.project.edges` instead of wrapping `check.check` and `env.loaded`. Its replay counts on the existing emit tests are unchanged.
+  - [ ] `edge-cache-measure` Measure the chunk cache on the test suites
+    - `bench/compile-cache/results.md` records before and after suite times for the suites that load modules the compiler bundle does not carry, cold and warm, with verify mode on and off.
+  - [ ] `edge-cache-interfaces` Decide whether to restore checked interfaces from records
+    - Measure what a fresh process spends checking modules whose records hold, across `buildtest`, the bundle and builtin suites and `nupp check` of the compiler. If restoring would save more than a second a process, keep interface images in records and install clean ones through `importedModule`, with verify mode comparing interface digests; otherwise record the numbers and close the task.
+    - The `## Interfaces` section of `bench/compile-cache/results.md` records the measured check time per process and the restore or close decision.
