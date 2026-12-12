@@ -368,9 +368,10 @@ What it shows:
     compiled code has an arena owner the collector traces.
 13. **Tier-up follows contracts 5.3.** Per-loop-header back-edge counters in
     `Jmp` request compilation and the frame driver enters compiled code.
-    A stitched function uses the handler ABI, reads its operands from the
+    A compiled function uses the handler ABI, reads its operands from the
     frame windows, and exits by writing live slots and returning the exit pc
-    to the handler. The counter may take the derived `Jmp`, `JmpIf` and
+    to the handler. The code entered is stitched templates until
+    `graph-retire-stitching` and graph-stage code from then on. The counter may take the derived `Jmp`, `JmpIf` and
     `JmpIfNot` handlers past `residual-graphs`' gate of one instruction over
     the shipped handler. Only the counter's own instructions are exempt, and
     they are measured and reported. Every other handler, and every other
@@ -380,7 +381,10 @@ What it shows:
     and from source otherwise, under the same name and dispatch slot. The
     switch lives in the step function, not in `nupp.lua`, which the pinned
     image reads. Derived graphs are issued through the same native frame and
-    service contracts as shipped handler graphs.
+    service contracts as shipped handler graphs. The switch is complete:
+    every handler is derived and the shipped ones are deleted
+    (`residual-shipped-handlers`). `__core-c` itself goes with `delete-cemit`,
+    when the owned backend lowers the handler graphs.
 
 ### Contracts the evaluator inherits
 
@@ -418,8 +422,12 @@ What it shows:
 - **Measured from the first commit.** Evaluator time per module is reported
   beside `functiongraph`'s on the same functions, through the existing check
   timing, so a slow rule shows up in the commit that adds it.
-- **Second projection for the JIT.** Build-time evaluation of per-construct
-  templates removes the evaluator's own overhead from run-time compilation.
+- **The run-time compiler is compiled ahead of time.** A program that
+  compiles at run time carries the graph stage and the backend as
+  ahead-of-time compiled guest code and runs them on a worker (D11), so a
+  compile costs neither interpretation of the compiler nor the asking task's
+  time. Superseded 2026-12-11: build-time evaluation of per-construct
+  templates.
 
 ### Correct
 
@@ -454,6 +462,13 @@ lowerer and with interpretation, its graphs are no larger, and its compile
 time is no slower, all on the same corpus. The lowerer's handling of a
 construct is deleted when the evaluator owns it, so a pause at any point
 leaves both halves working.
+
+`functiongraph` is the only other lowering left. The legacy lowerer and
+emitter, the CLIF text lowerer and the kernel and GPU emitters are deleted,
+and every build lowers through the evaluator first. `functiongraph` still
+builds the runtime's native units and the user functions the evaluator
+refuses, and `derived-aot-delete` removes it once both go through the
+evaluator.
 
 <!-- task-graph -->
 ```mermaid
@@ -509,7 +524,10 @@ graph TD
     gpu_map_kernels["gpu-map-kernels Emit GPU map kernels from the core lowering"]
     guest_aot["guest-aot Compile guest functions ahead of time"]
     owned_x86_64["owned-x86-64 Build the x86-64 backend"]
-    owned_runtime["owned-runtime Build the runtime through the owned backend and delete generated C"]
+    owned_runtime_arm64["owned-runtime-arm64 Build the ARM64 runtime through the owned backend"]
+    owned_runtime_x86_64["owned-runtime-x86-64 Build the x86-64 runtime through the owned backend"]
+    owned_runtime_seed["owned-runtime-seed Publish a core seed built without generated C"]
+    delete_cemit["delete-cemit Delete generated C"]
   end
   subgraph phase_pe_specialization["pe-specialization Specialize metamethods, verify shape probes and fuse generators"]
     metamethod_specialization["metamethod-specialization Specialize metamethod and contract sites"]
@@ -568,8 +586,11 @@ graph TD
   graph_function_compile --> gpu_map_kernels
   graph_retire_stitching --> guest_aot
   guest_aot --> owned_x86_64
-  owned_x86_64 --> owned_runtime
-  owned_runtime --> metamethod_specialization
+  owned_x86_64 --> owned_runtime_arm64
+  owned_runtime_arm64 --> owned_runtime_x86_64
+  owned_runtime_x86_64 --> owned_runtime_seed
+  owned_runtime_seed --> delete_cemit
+  delete_cemit --> metamethod_specialization
   metamethod_specialization --> shape_probes
   shape_probes --> generator_fusion
   generator_fusion --> osr_entry
@@ -670,7 +691,7 @@ superseded #759 and #763.
           - Module expressions, or-exits (including those that release owners), binops outside their checked binop, pragmas, switch expressions, binding conditions, assignment to globals, `goto`, local type aliases, local function statements, `~>>` and unsigned 64-bit literals lower through the evaluator and agree with `functiongraph` and interpretation.
           - The route summary records none of those refusals and no `acquires cleanups` refusal, `route.forOwner`'s cleanup variant is gone, and the evaluator's graphs pass every gate `route.refusal` checks, so no function falls back for a require-site mismatch, an unresolved value or an evaluator error.
       - [ ] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph`
-        - Every function lowers through the evaluator, and `functiongraph` is deleted.
+        - Every user function and every native unit of the runtime lowers through the evaluator, no route refuses, and `vm/functiongraph.nupp` and `vm/lower.nupp` are deleted.
         - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
       - [ ] `derived-aot-cold-load` Derive authoritative bytecode in the loader
         - The loader derives authoritative bytecode with the same evaluator and policy.

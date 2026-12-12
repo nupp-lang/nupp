@@ -32,6 +32,17 @@ already compile eligible edits in two checker modules individually and
 can reuse a compatible compiler restored from CI cache. Use these paths
 and measurements as controls.
 
+The compiler under measurement has one route to machine code, shared by
+ahead-of-time builds and the JIT: the
+[partial-evaluation compiler](partial-evaluation-compiler.md#design)'s
+evaluator, its graph stage and the owned backend. The self-build still
+compiles the runtime and the compiler as generated C until that spec's
+`guest-aot` and `owned-runtime` move them to the owned backend, and
+`delete-cemit` then removes generated C. Every measurement here names which
+of the two built the compiler, and numbers from either side of that switch
+are not read as one series. Speed work goes into what both keep: checking,
+evaluation, graph passes, pieces and linking.
+
 Build a production daemon only if sharing compiler state across CLI, LSP,
 MCP and hot reload passes the performance and correctness gates below.
 
@@ -205,7 +216,8 @@ covered by compiler cache rules. Different worktrees never share mutable
 graphs. Compatible immutable artifacts may share the existing content cache.
 
 The owner retains query results and compatible emitted module/function
-artifacts. A running target separately owns its loaded-module baseline and
+artifacts, including ahead-of-time code, which is keyed by graph identity
+and backend version (the partial-evaluation compiler's Decision 11). A running target separately owns its loaded-module baseline and
 acknowledged generation. Several targets can consume one source revision while
 running different code. Never expose arbitrary compiler heap objects over IPC.
 
@@ -343,8 +355,8 @@ graph TD
   subgraph phase_frontend_build_speed["frontend-build-speed Reduce checking and lowering work"]
     frontend_build_speed["frontend-build-speed Reduce checking and lowering work"]
   end
-  subgraph phase_cold_rebuild["cold-rebuild Reduce cold generated-C self-build time"]
-    cold_rebuild["cold-rebuild Reduce cold generated-C self-build time"]
+  subgraph phase_cold_rebuild["cold-rebuild Reduce cold self-build time"]
+    cold_rebuild["cold-rebuild Reduce cold self-build time"]
   end
   subgraph phase_shared_compiler_baseline["shared-compiler-baseline Run the compiler retention pilot"]
     shared_compiler_baseline["shared-compiler-baseline Run the compiler retention pilot"]
@@ -373,8 +385,9 @@ graph TD
 - [ ] `frontend-build-speed` Reduce checking and lowering work (**PHASE**)
   - Use the cold check and lowering profile to target the longest dependency chain and repeated work. Reuse the existing checker, module pieces and linker. Compare clean and incremental workloads and preserve diagnostics, emitted semantics and bootstrap compatibility.
   - `bench/compiler-reuse/frontend.md` records cold check plus lowering time on the self-build, clean and incremental, before and after the change. The after times are lower than `compiler-build-baseline`'s numbers, and `nupp fixpoint` stays byte-identical.
-- [ ] `cold-rebuild` Reduce cold generated-C self-build time (**PHASE**)
-  - Use the phase profile to reduce repeated setup, C compilation or linking work. Measure against the same empty-cache workload and report progress toward 120 seconds.
+- [ ] `cold-rebuild` Reduce cold self-build time (**PHASE**)
+  - Use the phase profile to reduce repeated setup, lowering, code generation or linking work. Measure against the same empty-cache workload and report progress toward 120 seconds, naming whether generated C or the owned backend built the compiler.
+  - Work that only speeds up compiling generated C is out of scope: the partial-evaluation compiler's `guest-aot` moves the compiler bundle to the owned backend and `delete-cemit` removes generated C.
   - Verify the resulting compiler and byte-identical fixpoint from the pinned seed.
 - [ ] `shared-compiler-baseline` Run the compiler retention pilot (**PHASE**)
   - Isolate any known baseline defects, including the warm standalone check that accepts an invalid field rename, and use the same compiler algorithms in both routes. Measure direct calls against retained state and record whether the upper bound warrants testing transport.

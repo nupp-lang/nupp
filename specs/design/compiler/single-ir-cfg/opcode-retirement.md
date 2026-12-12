@@ -1,9 +1,10 @@
 # Retire legacy VM opcodes
 
-The native core will assign its own stable opcode IDs and share them across
-encoding, admission, and dispatch. Once the remaining legacy callers move
-to the core compiler, remove the emitter and the handlers that survive only
-to run its output.
+The native core has its own stable opcode IDs, shared across encoding,
+admission, and dispatch. Every legacy caller has moved to the core compiler
+and the legacy lowerer and emitter are deleted. What is left is removing
+the opcode definitions and handlers that survived only to run the emitter's
+output.
 
 The implementation tasks live in the [Single IR spec](../../../todo/compiler/single-ir-cfg/single-ir-cfg.md#tasks).
 
@@ -41,13 +42,23 @@ stages agree byte for byte. This change needs no format or pin update.
 
 ## Caller migration and removal
 
-Account for the legacy CLI and library paths as well as the direct
-`lower.emit` calls. Move the shared bytecode and image inspection path
-first alongside the independent source-chunk work. Then migrate or retire
-the hot-reload, packaging, relinking, and benchmark consumers according to
-their supported entry points. Keep behavior coverage for each supported
-caller, including hot-reload refusal when a change is incompatible and
-source lines in CLI and editor listings.
+The migration accounted for the legacy CLI and library paths as well as the
+direct `lower.emit` calls. The shared bytecode and image inspection path
+moved first, alongside the independent source-chunk work. The hot-reload,
+packaging, relinking, and benchmark consumers were then migrated or retired
+according to their supported entry points. Keep the behavior coverage for
+each supported caller, including hot-reload refusal when a change is
+incompatible and source lines in CLI and editor listings.
+
+With no caller left, `lower.emit` and the emitter went: `vm/legacylower`,
+`legacyemit`, `legacyimage` and `relink`, and with them the kernel emitter
+(`vm/kernels.nupp`), the map lowering only it reached (`vm/maps.nupp`) and
+the GPU emitters (`compiler/gpu/`). `vm/lower.nupp` keeps `functionGraph`
+alone, until the
+[partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#tasks)'s
+`derived-aot-delete` removes it with `functiongraph`. GPU map kernels
+return through that spec's `gpu-map-kernels`, and automatic SIMD through
+its `graph-vectorize`.
 
 Dispositions of removed `lower.emit` callers:
 
@@ -73,9 +84,13 @@ Dispositions of removed `lower.emit` callers:
 
 The older f64 vector operations are the clearest redundant group. The
 compiler uses the typed `VOp`, `VSplatN`, `VExtractN`, and span operations
-for those roles. Keep these operations and their tests. They also serve
-graph and kernel targets beyond the native core bytecode format. Preserve
-both signed and unsigned integer comparisons.
+for those roles. Keep these operations and their tests while a graph
+consumer beyond the native core bytecode format reads them. The kernel
+emitter that was one such consumer is deleted, so repeat the inventory
+before keeping an operation for a kernel target: `gpu-map-kernels` builds
+kernels from the evaluator's graph, and `graph-vectorize` adds its own
+native-only vector operations to the graph stage. Preserve both signed and
+unsigned integer comparisons.
 
 Preserve language behavior when deleting legacy-only operations. Core
 lowering already handles concatenation and exponentiation through library
@@ -85,9 +100,9 @@ with the remaining legacy-only feature families. The implementation
 inventory should identify the active producer, decoder, and test or fixture
 for each surviving operation.
 
-Remove obsolete definitions and handlers after the callers are gone. Keep
-support for archived formats while a pinned or otherwise supported reader
-still needs it. Migrate fixtures that only test language behavior and
+Remove obsolete definitions and handlers now that the callers and the
+emitter are gone. Keep support for archived formats while a pinned or
+otherwise supported reader still needs it. Migrate fixtures that only test language behavior and
 keep fixtures that exercise retained compatibility or rejection. Use
 instruction records to check image usage because name pools also hold
 ordinary strings. Regenerate derived tables and verify that removing
