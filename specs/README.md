@@ -48,9 +48,9 @@ and the list order says which task waits on which.
 
 ## Phase PRs
 
-A spec change goes through a spec PR into `core-dev`. The PR carries the
-task graph comment from spec-to-prs and a review from
-[lens-review](https://github.com/mtdowling/avoozl/blob/v0.7.0/skill/lens-review/SKILL.md).
+A spec change goes through a spec PR into `core-dev`. Its review by
+[lens-review](https://github.com/mtdowling/avoozl/blob/v0.7.0/skill/lens-review/SKILL.md)
+lints each changed spec with the skills' `graph` script.
 After the merge, spec-to-prs opens the draft PR of the spec's first open
 phase, and
 [work-loop](https://github.com/mtdowling/avoozl/blob/v0.7.0/skill/work-loop/SKILL.md)
