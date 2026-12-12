@@ -51,7 +51,7 @@ source lines in CLI and editor listings.
 
 Dispositions of removed `lower.emit` callers:
 
-- `tools/cli/compile.nupp` `compile.image`: deleted with its cache `compiler/vm/imagecache.nupp`. Only a process with `__nupp_load_image` loaded its images, and nothing assigns that global since the Rust VM went. `nupp run` compiles through `corechunk.compileProgram`; test callers moved to `compile.check` or the core chunk compiler.
+- `tools/cli/compile.nupp` `compile.image`: deleted with its cache `compiler/vm/imagecache.nupp`. Only a process with `__nupp_load_image` loaded its images, and nothing assigns that global since the Rust VM went. `nupp run` compiles through `corechunk.compileProgram`; test callers moved to `compile.check` or the core chunk compiler, except `tests/program.lua` `installSourceModules`, which still names `compile.image` behind the same never-set global and goes with that file's VM loader.
 - `bench/emitbench.nupp` `emit`: deleted. Nothing required it, and the test that loaded its image went with the Rust VM. Core emission is measured by `bench/compiler-reuse` through `corechunk.compileProgram` and `compileModule`.
 
 The older f64 vector operations are the clearest redundant group. The
