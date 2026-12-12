@@ -424,7 +424,7 @@ one before it, and A0 picks the candidates every pass starts from.
     - A construction reuses the consumed value's storage when it is uniquely owned (`takes`, or a local owner with no live alias), its layout fits, and it has no weak references, finalizers, identity keys or cleanups.
     - Every needed field of the old value is read before the first new field is written, with temporaries where needed, and the site is refused when that order cannot be kept.
     - The graph transformation serves the interpreter and compiled code, built ahead of time and at run time; no free and allocate pair reaches the collector and new fields use the ordinary store barrier.
-    - Refused cases name their reason (aliasing, identity use, layout, field order), and results and errors match the non-reusing build in every tier.
+    - Refused cases name their reason (aliasing, identity use, layout, field order), and results and errors match the non-reusing build, interpreted and compiled.
   - [ ] `allocation-reuse-consumers` Evaluate independent reuse consumers (**PARALLEL**)
     - [x] `allocation-operator-reuse` Reuse owned operands in operators and compound assignment
       - `a = a | b` on a uniquely owned set dead after the operation updates `a` in place ([Set plan](../language/nupp-set.md#design) decision 7), compound assignment does the same, and a loop growing a set or map this way allocates nothing per step.

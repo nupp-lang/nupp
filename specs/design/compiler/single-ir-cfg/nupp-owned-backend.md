@@ -28,10 +28,8 @@ fast enough to compile a function the moment it gets hot and good enough
 that nothing needs a C compiler behind it. Use one calling convention for
 interpreter handlers and compiled code.
 
-The bar is `clang -O2` on the same graph. Until 2026-12-12 the bar was a
-baseline JIT and matching an optimizing C compiler was the generated-C
-path's job; with generated C to be retired, no other path is left to carry
-that. The backend meets the bar without becoming an
+The bar is `clang -O2` on the same graph: generated C is to be retired, so
+no other path is left to match an optimizing C compiler. The backend meets the bar without becoming an
 optimizing compiler: what a C compiler found by analysis is done once, in
 the graph stage's passes, and the backend adds only the machine-level work
 below. Whole-program work beyond `-O2` on one graph stays out of scope.

@@ -164,8 +164,8 @@ derived handler graph with the instruction known, and:
 No rule names a guest opcode. It has no recovery records beyond the
 written-back window, and takes "calls the runtime" and `options.integers`
 as its only profiles. The owned backend lowers the graph unchanged, as one
-template. `pegraphstagetest` holds it to the shipped handlers on generated
-programs. Only that test and the background compile service
+template. `pegraphstagetest` holds it to the interpreter's derived handlers
+on generated programs. Only tests and the background compile service
 (`nupp.compiler.pe.background`) call it: nothing yet publishes its code
 into a running program.
 
