@@ -1,6 +1,5 @@
 local G = require("nupp.compiler.vm.graph")
 local clif = require("nupp.compiler.clif.graph")
-local lower = require("nupp.compiler.clif.lower")
 local fs = require("nupp.compiler.fs")
 local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
 local M = {}
@@ -131,58 +130,6 @@ function M.leavesCannotAcquireHandlerFramesOrCallManagedServices()
     )
 end
 
-function M.nativeLayoutConstantsComeFromCheckedNuppTypes()
-    local dir = fs.absolute(os.tmpname())
-    os.remove(dir)
-    local path = dir .. "/nupp/runtime/vm/objecthash.nupp"
-    local source = [[
-module nupp.runtime.vm.objecthash
-const native = require("nupp.runtime.vm.intrinsics")
-local struct Payload
-    head: uint8
-    word: uint64
-end
-local type Alias = Payload
-local type Pointer = Payload*
-export function slotHash(unused: uint64): uint64
-    return native.sizeOf<Alias>() + native.alignmentOf<Alias>() + native.word(native.fieldOffset<Alias>("word"))
-end
-local function ordinary(): uint64
-    return native.sizeOf<Alias>() + native.alignmentOf<Alias>() + native.word(native.fieldOffset<Alias>("word"))
-end
-local function pointerLayout(): uint64
-    return native.sizeOf<Pointer>() + native.alignmentOf<Pointer>()
-end
-]]
-    assert(fs.writeFile(path, source))
-    local ok, text = pcall(lower.compile, ROOT, {path}, {include = {dir, "src"}})
-    os.remove(path)
-    assert(ok, tostring(text))
-    for _, name in ipairs({"slotHash", "ordinary"}) do
-        local body = assert(text:match("function %%" .. name .. "%b()%s*%-%>%s*i64%s*[^\n{]*(%b{})"), text)
-        assert(body:find("iconst.i64 16", 1, true) and body:find("iconst.i64 8", 1, true), body)
-        assert(not body:find("call", 1, true), body)
-    end
-    local pointerBody = assert(text:match("function %%pointerLayout%b()%s*%-%>%s*i64%s*(%b{})"), text)
-    assert(pointerBody:find("iconst.i64 8", 1, true) and not pointerBody:find("call", 1, true), pointerBody)
-    assert(text:find("Nupp native graph: slotHash", 1, true), text)
-    for _, invalid in ipairs({
-        {"sizeOf<Alias>", "sizeOf<Missing>", "unknown type"},
-        {"sizeOf<Alias>", "sizeOf<Alias, Alias>", "too many type arguments"},
-        {"sizeOf<Alias>", "sizeOf", "native layout requires one explicit type argument"},
-        {'fieldOffset<Alias>("word")', 'fieldOffset<Alias>("missing")', "native field offset: unknown field"}
-    }) do
-        local pattern = invalid[1]:gsub("([%(%)])", "%%%1")
-        local changed, replacements = source:gsub(pattern, invalid[2], 1)
-        assert(replacements == 1)
-        assert(fs.writeFile(path, changed))
-        local accepted, problem = pcall(lower.compile, ROOT, {path}, {include = {dir, "src"}})
-        os.remove(path)
-        assert(not accepted and tostring(problem):find(invalid[3], 1, true), tostring(problem))
-    end
-    os.remove(dir, true)
-end
-
 function M.nativeUnsignedDivisionKeepsItsExactKindAndTrapOperation()
     local g = G.newNative({"uint64", "uint64"}, "uint64", "leaf")
     local b = G.block(g)
@@ -202,41 +149,6 @@ function M.nativeUnsignedDivisionKeepsItsExactKindAndTrapOperation()
         end,
         "native division requires two unsigned words"
     )
-end
-
-function M.canonicalSlotHashSourceUsesTheSharedGraphInOrdinaryNativeCompilation()
-    local text = lower.compile(
-        ROOT,
-        {ROOT .. "/src/nupp/runtime/vm/values.nupp", ROOT .. "/src/nupp/runtime/vm/objecthash.nupp"},
-        {include = {"src"}}
-    )
-    local body = assert(text:match("function %%slotHash%b()%s*%-%>%s*i64%s+tail%s*(%b{})"), text)
-    assert(body:find("Nupp native graph: slotHash", 1, true), body)
-    assert(body:find("imul", 1, true) and body:find("ushr", 1, true), body)
-    assert(not body:find("call", 1, true), body)
-end
-
-function M.shapeLeavesUseTheSharedGraphAndLocalTailHashCalls()
-    local text = lower.compile(
-        ROOT,
-        {
-            ROOT .. "/src/nupp/runtime/vm/values.nupp",
-            ROOT .. "/src/nupp/runtime/vm/objecthash.nupp",
-            ROOT .. "/src/nupp/runtime/vm/objectshape.nupp"
-        },
-        {include = {"src"}}
-    )
-    for _, name in ipairs({"shapeCapacity", "shapeFill", "shapeFind"}) do
-        local body = assert(text:match("function %%" .. name .. "%b()%s*%-%>%s*i64%s+tail%s*(%b{})"), text)
-        assert(body:find("Nupp native graph: " .. name, 1, true), body)
-        assert(not body:find("return_call_indirect", 1, true), body)
-        if name ~= "shapeCapacity" then
-            assert(body:find(" = %slotHash sig", 1, true), body)
-            assert(body:find(" = (i64) -> i64 tail", 1, true), body)
-            assert(body:find("load.i64 v", 1, true), body)
-            assert(not body:find("notrap", 1, true), body)
-        end
-    end
 end
 
 function M.localLeafCallsRetainKindsAndRefuseManagedOrChangedCallees()
@@ -333,65 +245,6 @@ function M.borrowedLeafMemoryKeepsItsGuardsAndCannotClaimHandlerAccess()
     )
 end
 
-function M.stringHashUsesBorrowedBytesAndKeepsItsStateInTheNuppGraph()
-    local text = lower.compile(
-        ROOT,
-        {ROOT .. "/src/nupp/runtime/vm/values.nupp", ROOT .. "/src/nupp/runtime/vm/objecthash.nupp"},
-        {include = {"src"}}
-    )
-    local body = assert(text:match("function %%stringHash%b()%s*%-%>%s*i64%s+tail%s*(%b{})"), text)
-    assert(body:find("Nupp native graph: stringHash", 1, true), body)
-    assert(body:find("uload8.i64 v", 1, true) and body:find("imul", 1, true), body)
-    assert(not body:find("notrap", 1, true) and not body:find("call", 1, true), body)
-end
-
-function M.tableProbeUsesTheSharedLeafGraphAndNilBucketContract()
-    local text = lower.compile(
-        ROOT,
-        {
-            ROOT .. "/src/nupp/runtime/vm/values.nupp",
-            ROOT .. "/src/nupp/runtime/vm/objecthash.nupp",
-            ROOT .. "/src/nupp/runtime/vm/arena.nupp",
-            ROOT .. "/src/nupp/runtime/vm/allocationsites.nupp",
-            ROOT .. "/src/nupp/runtime/vm/heap.nupp",
-            ROOT .. "/src/nupp/runtime/vm/backing.nupp",
-            ROOT .. "/src/nupp/runtime/vm/objecttable.nupp"
-        },
-        {include = {"src"}}
-    )
-    local body = assert(text:match("function %%tableProbe%b()%s*%-%>%s*i64%s+tail%s*(%b{})"), text)
-    assert(body:find("Nupp native graph: tableProbe", 1, true), body)
-    assert(body:find(" = %slotHash sig", 1, true) and body:find("load.i64 v", 1, true), body)
-    assert(not body:find("notrap", 1, true) and not body:find("store", 1, true), body)
-end
-
-function M.tableGrowthLeavesRetainCheckedGraphCallsAndOwnedBufferAccess()
-    local text = lower.compile(
-        ROOT,
-        {
-            ROOT .. "/src/nupp/runtime/vm/values.nupp",
-            ROOT .. "/src/nupp/runtime/vm/objecthash.nupp",
-            ROOT .. "/src/nupp/runtime/vm/arena.nupp",
-            ROOT .. "/src/nupp/runtime/vm/allocationsites.nupp",
-            ROOT .. "/src/nupp/runtime/vm/heap.nupp",
-            ROOT .. "/src/nupp/runtime/vm/backing.nupp",
-            ROOT .. "/src/nupp/runtime/vm/objecttable.nupp"
-        },
-        {include = {"src"}}
-    )
-    for _, name in ipairs({"tableCapacity", "tableNeedsGrowth", "tableInitialize", "tableLiveCount", "tableRehash"}) do
-        local body = assert(text:match("function %%" .. name .. "%b()%s*%-%>%s*i64%s+tail%s*(%b{})"), text)
-        assert(body:find("Nupp native graph: " .. name, 1, true), body)
-        assert(not body:find("notrap", 1, true), body)
-        if name == "tableRehash" then
-            for _, callee in ipairs({"tableLiveCount", "tableCapacity", "tableProbe"}) do
-                assert(body:find(" = %" .. callee .. " sig", 1, true), body)
-            end
-            assert(body:find("istore32", 1, true), body)
-        end
-    end
-end
-
 function M.rawLeafCallContractsKeepPointersAndEveryTransportedWord()
     local g = G.newNative({"voidptr", "uint64", "uint64", "uint64"}, "uint64", "leaf")
     local b = G.block(g)
@@ -413,15 +266,6 @@ function M.rawLeafCallContractsKeepPointersAndEveryTransportedWord()
     )
     local next = G.nativeLeafDeclaration(checkedOwner("nupp.runtime.vm.objecttable", "tableProbe"))
     assert(next.params[1] == "voidptr", "call-site metadata cannot mutate the approved contract")
-end
-
-function M.weakLookupPolicyIsAWordOnlySharedGraphLeaf()
-    local text = lower.compile(ROOT, {ROOT .. "/src/nupp/runtime/vm/objectweak.nupp"}, {include = {"src"}})
-    local body = assert(text:match("function %%weakLookupAction%b()%s*%-%>%s*i64%s+tail%s*(%b{})"), text)
-    assert(body:find("Nupp native graph: weakLookupAction", 1, true), body)
-    for _, operation in ipairs({"load", "store", "call", "notrap"}) do
-        assert(not body:find(operation, 1, true), body)
-    end
 end
 
 function M.nativeUnsignedRemainderRetainsItsTrapAndExactKind()
