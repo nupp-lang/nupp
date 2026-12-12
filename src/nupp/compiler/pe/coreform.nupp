@@ -719,9 +719,10 @@ local function yieldsLast(stats: {any}, last: boolean, deliver: any): boolean
             return false
         elseif s.kind == "if" and not (yieldsLast(s.yes, tail, deliver) and yieldsLast(s.no, tail, deliver)) then
             return false
-        elseif (s.kind == "loop" or s.kind == "fornum" or s.kind == "forin")
-            and not yieldsLast(s.body or {}, false, deliver)
-        then
+        elseif s.kind == "loop" and not yieldsLast(s.body, false, deliver) then
+            return false
+        elseif (s.kind == "fornum" or s.kind == "forin") and not yieldsLast(s.desugared, false, deliver) then
+            -- Its body is the desugared loop's.
             return false
         end
     end
@@ -844,10 +845,46 @@ local function switchStatements(st: any, out: {any}, node: any, deliver: any): n
     push(out, rest[1])
 end
 
--- The `switch` an expression list of one value is, or nil.
-local function onlySwitch(exprs: {any}?): any
+-- `do ... yield v ... end` node `node` as statements, its value given to
+-- `deliver(out, e)` by the `yield` that runs, as a `do` arm of a switch
+-- gives its own. The block's scope opens at its first statement and closes
+-- after its last, as a `do` statement's does.
+local function doStatements(st: any, out: {any}, node: any, deliver: any): nil
+    local outer = st.deliver
+    st.deliver = deliver
+    local body = settleYields(block(st, node.body), deliver)
+    st.deliver = outer
+    if not yieldsLast(body, true, deliver) then
+        refuse(node, "yield before the end of a do expression")
+    end
+    if #body > 0 then
+        body[1].opens = (body[1].opens or 0) + 1
+        body[#body].closes = (body[#body].closes or 0) + 1
+    end
+    for _, s in ipairs(body) do
+        push(out, s)
+    end
+end
+
+-- The `switch` or `do` expression an expression list of one value is, or
+-- nil: an expression whose value statements give.
+local function onlyChosen(exprs: {any}?): any
     local e = exprs ~= nil and #exprs == 1 and exprs[1] or nil
-    return e ~= nil and e.kind == "switchExpr" and e or nil
+    if e ~= nil and (e.kind == "switchExpr" or e.kind == "doExpr" and e.body ~= nil) then
+        return e
+    end
+
+    return nil
+end
+
+-- `switch` or `do` expression `node` as statements, its value given to
+-- `deliver(out, e)`.
+local function chosenStatements(st: any, out: {any}, node: any, deliver: any): nil
+    if node.kind == "doExpr" then
+        doStatements(st, out, node, deliver)
+    else
+        switchStatements(st, out, node, deliver)
+    end
 end
 
 -- The value of `node`, the first expression a statement evaluates, with an
@@ -888,11 +925,12 @@ local function exitValue(st: any, out: {any}, node: any): any
     return var(temps[protected and 2 or 1], node.inferredType)
 end
 
--- `switch` node `node` as statements whose value variable `r` holds after.
-local function switchInto(st: any, out: {any}, node: any): integer
+-- `switch` or `do` expression `node` as statements whose value variable `r`
+-- holds after.
+local function chosenInto(st: any, out: {any}, node: any): integer
     local r = temp(st, node.inferredType)
     push(out, {kind = "bind", vars = {r}, values = {const(nil)}})
-    switchStatements(st, out, node, function(body: {any}, value: any): nil
+    chosenStatements(st, out, node, function(body: {any}, value: any): nil
         push(body, {kind = "set", var = r, value = value})
     end)
 
@@ -916,10 +954,11 @@ local function locals(st: any, out: {any}, stat: any): nil
     if stat.pattern or (stat.attribs and #stat.attribs > 0) then
         refuse(stat, "local binding pattern or attribute")
     end
-    local chosen = onlySwitch(stat.exprs)
+    local chosen = onlyChosen(stat.exprs)
     if chosen ~= nil and #stat.names == 1 then
-        -- `local x = switch ... end`: the switch, then the binding of its value.
-        local r = switchInto(st, out, chosen)
+        -- `local x = switch ... end` or `local x = do ... end`: its
+        -- statements, then the binding of its value.
+        local r = chosenInto(st, out, chosen)
         local n = declare(st, stat.names[1])
         push(out, position(stat, {kind = "bind", vars = {n}, values = {var(r, chosen.inferredType)}, node = stat}))
         return
@@ -1128,34 +1167,28 @@ local function statement(st: any, out: {any}, stat: any): nil
     local kind = stat.kind
     if kind == "localStmt" then
         locals(st, out, stat)
-    elseif kind == "assignStmt" and not stat.isConst and #stat.targets == 1 and onlySwitch(stat.exprs) then
+    elseif kind == "assignStmt" and #stat.targets == 1 and onlyChosen(stat.exprs) then
         -- `x = switch ... end`: the target's place, the switch, the write.
         local target = place(st, out, stat.targets[1], true)
-        local chosen = onlySwitch(stat.exprs)
-        write(out, target, var(switchInto(st, out, chosen), chosen.inferredType))
-    elseif kind == "assignStmt"
-        and not stat.isConst
-        and #stat.targets == 1
-        and #stat.exprs == 1
-        and stat.exprs[1].kind == "orExitExpr"
-    then
+        local chosen = onlyChosen(stat.exprs)
+        write(out, target, var(chosenInto(st, out, chosen), chosen.inferredType))
+    elseif kind == "assignStmt" and #stat.targets == 1 and #stat.exprs == 1 and stat.exprs[1].kind == "orExitExpr" then
         -- `x = e or return`: the target's place, the or-exit, the write.
         local target = place(st, out, stat.targets[1], true)
         write(out, target, exitValue(st, out, stat.exprs[1]))
     elseif kind == "assignStmt" then
-        if stat.isConst then
-            refuse(stat, "const field declaration")
-        end
+        -- `const t.x = v` among them: a field the checker holds constant,
+        -- stored as any other is.
         assignment(st, out, stat)
-    elseif kind == "returnStmt" and onlySwitch(stat.exprs) then
+    elseif kind == "returnStmt" and onlyChosen(stat.exprs) then
         -- `return switch ... end`: each arm returns its value.
-        switchStatements(st, out, onlySwitch(stat.exprs), function(body: {any}, value: any): nil
+        chosenStatements(st, out, onlyChosen(stat.exprs), function(body: {any}, value: any): nil
             value.single = true
             push(body, position(stat, {kind = "return", values = {value}}))
         end)
     elseif kind == "yieldStmt" then
         if st.deliver == nil then
-            refuse(stat, "yield outside a switch arm")
+            refuse(stat, "yield outside a switch arm or a do expression")
         end
         st.deliver(out, stat.value and expression(st, stat.value) or const(nil))
         out[#out].yields = st.deliver
@@ -1520,6 +1553,25 @@ local function recordValued(stat: any): boolean
     return #(stat.inheritedDefaultNames or {}) > 0
 end
 
+-- The records nested in record declaration `stat`, each declared before it,
+-- innermost first, so its table can publish their constructors by name and
+-- its methods capture them, as `functiongraph` declares them.
+local function nestedRecords(st: any, out: {any}, stat: any): nil
+    for _, entry in ipairs(stat.entries or {}) do
+        if constructions.nestedRecord(entry) then
+            nestedRecords(st, out, entry)
+            local definition = entry.name and entry.name.definition
+            if definition == nil then
+                push(out, position(entry, {kind = "erased", node = entry}))
+            else
+                local n = declare(st, entry.name)
+                st.declared[definition] = n
+                push(out, position(entry, {kind = "record", var = n, node = entry}))
+            end
+        end
+    end
+end
+
 -- A top-level statement of the module initializer: each declaration binds a
 -- variable of the initializer's own, which the functions it makes read as
 -- module state.
@@ -1576,18 +1628,10 @@ local function topLevel(st: any, out: {any}, stat: any): nil
         push(out, position(stat, {kind = "erased", node = stat}))
     elseif kind == "recordDecl" and stat.qualifiers ~= nil and not (stat.name and stat.name.definition) then
         -- `record t.R` naming no binding makes no value of its own.
-        for _, entry in ipairs(stat.entries or {}) do
-            if constructions.nestedRecord(entry) then
-                refuse(entry, "nested record in a module initializer")
-            end
-        end
+        nestedRecords(st, out, stat)
         push(out, position(stat, {kind = "erased", node = stat}))
     elseif kind == "recordDecl" then
-        for _, entry in ipairs(stat.entries or {}) do
-            if constructions.nestedRecord(entry) then
-                refuse(entry, "nested record in a module initializer")
-            end
-        end
+        nestedRecords(st, out, stat)
         local definition = stat.name and stat.name.definition
         if definition == nil then
             refuse(stat, "record the checker did not resolve")
