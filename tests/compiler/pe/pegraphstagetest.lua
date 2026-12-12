@@ -52,6 +52,10 @@ local function composed(s, program, options, timed)
     for k, v in pairs(options or {}) do
         with[k] = v
     end
+    for name in (os.getenv("NUPP_PE_WITHOUT") or ""):gmatch("%a+") do
+        with.disabled = with.disabled or {}
+        with.disabled[name] = true
+    end
     -- The measurements again with the integer tests taken to pass.
     if with.speculate and os.getenv("NUPP_PE_INTEGERS") then
         with.integers = true
