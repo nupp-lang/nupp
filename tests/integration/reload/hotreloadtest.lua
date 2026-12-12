@@ -1039,9 +1039,7 @@ function M.sessionKeepsRawFfiDeclarationsOnTheConservativeFallback()
     local after = before:gsub("int hot_raw", "long hot_raw")
     local dir = temporaryProject({["main.nupp"] = before})
     local path = dir .. "/main.nupp"
-    -- What the session says of the checked module, which is all there is to test
-    -- until the core lowers a raw `ffi.cdef` call.
-    local session = stubbedSession(dir, path, bareChunk, "invoke requires a checked scalar type")
+    local session = loadedCompilerSession(dir, path)
 
     write(path, after)
     session:diskChanged(path, 2)
@@ -1076,10 +1074,7 @@ function M.sessionTracksDeriveProviderFilesystemInputs()
     local dir = temporaryProject({["schema.txt"] = "version one", ["main.nupp"] = source})
     local path = dir .. "/main.nupp"
     local inputPath = require("nupp.compiler.fs").canonical(dir .. "/schema.txt")
-    -- What the session observes of the checked module, which is all there is to
-    -- test until the core's own check of a watched module reads a `derive.file`
-    -- input.
-    local session = stubbedSession(dir, path, bareChunk, "derive.file cannot read")
+    local session = loadedCompilerSession(dir, path)
     local observed = false
     for _, input in ipairs(session:watchedInputs()) do
         if input.path == inputPath and input.kind == "provider-file" then
