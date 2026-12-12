@@ -956,6 +956,85 @@ local function parameters(g: any): integer
     return changes
 end
 
+-- A block parameter every edge gives the same literal is that literal: the
+-- block makes it, and no edge carries it. Each block makes its own
+-- literals, so `parameters` sees a different value on every edge.
+local function literals(g: any): integer
+    local changes: integer = 0
+    local incoming: any = {}
+    for fi, b in ipairs(g.blocks) do
+        for _, e in ipairs(b.term.edges or {}) do
+            local list = incoming[e.target] or {}
+            list[#list + 1] = {from = fi, edge = e}
+            incoming[e.target] = list
+        end
+    end
+    local texts: any = {}
+
+    -- The literal that makes `v` in block `bi`, as text, or nil.
+    local function text(bi: integer, v: integer): string?
+        local known = texts[bi]
+        if known == nil then
+            known = {}
+            local b = g.blocks[bi]
+            for at, dst in ipairs(b.dst) do
+                if dst ~= 0 and (b.op[at] == "NativeConstant" or b.op[at] == "NativeBoolean") then
+                    known[
+                        dst
+                    ] = {
+                        text = b.op[at] .. " " .. tostring(b.args[at][1]) .. " " .. tostring(g.exactTypes[dst]),
+                        at = at
+                    }
+                end
+            end
+            texts[bi] = known
+        end
+
+        return known[v] and known[v].text or nil
+    end
+
+    for bi, b in ipairs(g.blocks) do
+        local p = 1
+        while p <= #b.params do
+            local param = b.params[p]
+            local only: string? = nil
+            local source: any = nil
+            local same = incoming[bi] ~= nil
+            for _, from in ipairs(incoming[bi] or {}) do
+                local v: integer = from.edge.args[p]
+                if v ~= param then
+                    local made = text(from.from, v)
+                    if made == nil or only ~= nil and only ~= made then
+                        same = false
+                    elseif only == nil then
+                        only = made
+                        local fb = g.blocks[from.from]
+                        local at = texts[from.from][v].at
+                        source = {op = fb.op[at], args = fb.args[at]}
+                    end
+                end
+            end
+            if same and source ~= nil and g.exactTypes[param] ~= nil then
+                table.remove(b.params, p)
+                for _, from in ipairs(incoming[bi]) do
+                    table.remove(from.edge.args, p)
+                end
+                table.insert(b.op, 1, source.op)
+                table.insert(b.dst, 1, param)
+                table.insert(b.args, 1, source.args)
+                table.insert(b.pos, 1, 0)
+                table.insert(b.cert, 1, 0)
+                texts[bi] = nil
+                changes = changes + 1
+            else
+                p = p + 1
+            end
+        end
+    end
+
+    return changes
+end
+
 -- Removes from `g` every pure instruction nothing reads and every block
 -- parameter nothing reads. What is read: by an instruction with an effect,
 -- by a terminator, or by something that is.
@@ -2634,6 +2713,7 @@ export const PASSES: any = {
         end
     },
     merge = {name = "merge", run = merge},
+    literals = {name = "literals", run = literals},
     number = {name = "number", run = number},
     unnegate = {name = "unnegate", run = unnegate},
     thread = {name = "thread", run = thread},
@@ -2660,7 +2740,19 @@ const TIDY: any = {name = "tidy", passes = {"merge", "parameters", "prune"}, req
 -- The passes that feed each other, to a fixed point.
 const SIMPLIFY: any = {
     name = "simplify",
-    passes = {"merge", "number", "unnegate", "prune", "split", "thread", "decide", "bits", "forward", "choose"},
+    passes = {
+        "merge",
+        "literals",
+        "number",
+        "unnegate",
+        "prune",
+        "split",
+        "thread",
+        "decide",
+        "bits",
+        "forward",
+        "choose"
+    },
     rounds = 4
 }
 
@@ -2676,7 +2768,7 @@ export const PIPELINES: any = {
         SIMPLIFY,
         {name = "hoist", passes = {"hoist", "prune", "number"}, rounds = 32},
         SIMPLIFY,
-        {name = "shape", passes = {"disjoin", "sink"}, rounds = 12},
+        {name = "shape", passes = {"disjoin", "sink", "literals"}, rounds = 12},
         TIDY
     }
 }
