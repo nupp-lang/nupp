@@ -1000,6 +1000,103 @@ print("done")
     assert(out == "done\n", "requiring a command module loads its grammar, not the compiler:\n" .. out)
 end
 
+-- `nupp bc`: the core instructions a file lowers to, beside its source.
+
+local BC_SOURCE = table.concat(
+    {
+        "local function scale(values: {number}, by: number): number",
+        "    local total = 0",
+        "    for _, value in ipairs(values) do",
+        "        total = total + value * by",
+        "    end",
+        "",
+        "    return total",
+        "end",
+        "",
+        "return scale",
+    },
+    "\n"
+) .. "\n"
+
+local function bcProject(files)
+    local dir = os.tmpname()
+    os.remove(dir)
+    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    files["nupp.lua"] = 'return {include = {"."}}\n'
+    for name, source in pairs(files) do
+        local file = assert(io.open(dir .. "/" .. name, "wb"))
+        file:write(source)
+        file:close()
+    end
+
+    return dir
+end
+
+function M.bcListsTheInstructionsBesideTheSourceLines()
+    local dir = bcProject({["sample.nupp"] = BC_SOURCE})
+    local output, code = captureStatusAt(dir, "bc --width 120 sample.nupp")
+    os.execute("rm -rf '" .. dir .. "'")
+    assert(code == 0, "a file that lowers is listed:\n" .. output)
+    local body = output:match("\n( *4 | [^\n]*)\n")
+    assert(body, "the fourth line is a row:\n" .. output)
+    assert(body:find("total = total + value * by", 1, true), "holding its source: " .. body)
+    assert(body:match(" | %d%d%d%d %u%a+ "), "beside an instruction: " .. body)
+    assert(
+        output:find("\n +| +| %d%d%d%d Mul ") or body:find(" Mul ", 1, true),
+        "the multiplication is on it:\n" .. output
+    )
+    assert(output:match("\n *6 |\n"), "a blank line compiled to nothing:\n" .. output)
+end
+
+function M.bcJsonReportsTheCoreBackendByFunction()
+    local dir = bcProject({["sample.nupp"] = BC_SOURCE})
+    local output, ok = captureJsonAt(dir, "bc --json sample.nupp")
+    os.execute("rm -rf '" .. dir .. "'")
+    assert(ok, "the listing succeeds:\n" .. output)
+    local report = json.decode(output)
+    assert(report.ok == true and report.file == "sample.nupp", output)
+    assert(report.backend == "core", "the core lowered it: " .. tostring(report.backend))
+    assert(#report.diagnostics == 0, output)
+    local scale = nil
+    for _, fn in ipairs(report.functions) do
+        if fn.name == "scale" then
+            scale = fn
+        end
+    end
+    assert(report.functions[1].what == "chunk", "the chunk is listed first")
+    assert(scale and scale.what == "function", "and the function by name")
+    assert(scale.firstLine == 1 and scale.lastLine == 8, "with where it is defined")
+    local onBody = false
+    for index, ins in ipairs(scale.instructions) do
+        assert(ins.pc == index - 1, "an instruction is numbered by its place")
+        assert(ins.text:match("^%d%d%d%d (%S+)") == ins.op, "its text opens with its opcode: " .. ins.text)
+        onBody = onBody or (ins.op == "Mul" and ins.line == 4)
+    end
+    assert(onBody, "the multiplication is on the loop body's line")
+end
+
+function M.bcRefusesAFileThatDoesNotCheck()
+    local dir = bcProject({["broken.nupp"] = "local value: integer = \n"})
+    local text, code = captureStatusAt(dir, "bc broken.nupp")
+    local output, ok = captureJsonAt(dir, "bc --json broken.nupp")
+    local _, missing = captureStatusAt(dir, "bc absent.nupp")
+    os.execute("rm -rf '" .. dir .. "'")
+    assert(code == 1, "a file that does not lower is a failed attempt:\n" .. text)
+    assert(text:find("broken.nupp:", 1, true), "said with where it stopped:\n" .. text)
+    assert(not ok, "and under --json too")
+    local report = json.decode(output)
+    assert(report.ok == false and #report.functions == 0, output)
+    assert(report.diagnostics[1].message:find("broken.nupp:", 1, true), "whose diagnostic says the same:\n" .. output)
+    assert(missing == 1, "a file that is not there is a failed attempt")
+end
+
+function M.bcPublishesItsSchema()
+    local schema = json.decode(captureJson("bc --schema"))
+    assert(schema.properties.backend.enum[1] == "core", "the backend it reports is the core")
+    local fn = schema.properties.functions.items.properties
+    assert(fn.name and fn.what and fn.instructions.items.properties.line, "a function names itself and its lines")
+end
+
 function M.projectLoadingDoesNotLoadCodeGeneration()
     local probe = [[
 require("nupp.tools.build.project")
