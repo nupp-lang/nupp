@@ -1482,13 +1482,19 @@ end
 
 -- What a closure made here captures of binding `key`: the value or cell a
 -- variable of this function holds, or the capture this function's entry
--- bound for one it captures itself.
-local function guestStorage(ev: any, key: any): integer
+-- bound for one it captures itself; nil where it holds neither.
+local function guestHeld(ev: any, key: any): integer?
     local n = ev.varOf[key]
     if n ~= nil and ev.m.vars[n].owner == ev.root.index then
         return lift(ev, nil, builder.read(ev.b, varSlot(ev, n).value))
     end
-    local value = ev.ctx.captures[key]
+
+    return ev.ctx.captures[key]
+end
+
+-- The same, which the closure must capture.
+local function guestStorage(ev: any, key: any): integer
+    local value = guestHeld(ev, key)
     if value == nil then
         return refuse(ev, nil, "capture of a binding the function does not hold: " .. tostring(key.name))
     end
@@ -1563,6 +1569,10 @@ local function guestDeclaration(ev: any, s: any): nil
         guest.lower(ev, "writeBinding", s.node, nil, key, initial, value)
     else
         builder.write(ev.b, slot.value, guest.lower(ev, "initializeBinding", s.node, nil, key, value))
+    end
+    if s.qualified then
+        -- `record t.R`: its table is stored in the table `t` names.
+        guest.lower(ev, "qualifiedRecord", s.node, nil, value)
     end
 end
 
@@ -3373,6 +3383,9 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     ev.p = p
     ev.storage = function(key: any): integer
         return guestStorage(ev, key)
+    end
+    ev.held = function(key: any): integer?
+        return guestHeld(ev, key)
     end
     ev.guestCall, ev.guestStore = guestCall, guestStore
     -- A function that acquires cleanups is lowered with the profile's cleanup

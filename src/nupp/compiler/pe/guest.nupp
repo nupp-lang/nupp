@@ -156,8 +156,15 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     ctx.storage = function(key: any): integer
         return ev.storage(key)
     end
+    -- The value of binding `key` read as the profile reads it, or nil where
+    -- nothing holds it, such as an interface that declares a type only.
     ctx.readname = function(node: any, key: any): integer?
-        return profile(ev.options.keepRecords).readBinding(ctx, node, key, ev.storage(key), nil)
+        local value = ev.held(key)
+        if value == nil then
+            return nil
+        end
+
+        return profile(ev.options.keepRecords).readBinding(ctx, node, key, value, nil)
     end
     ctx.bound = function(key: any): boolean
         return ctx.captures[key] ~= nil

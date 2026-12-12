@@ -1574,8 +1574,14 @@ local function topLevel(st: any, out: {any}, stat: any): nil
         memberFunction(st, out, stat)
     elseif kind == "recordDecl" and not recordValued(stat) or kind == "moduleStmt" or kind == "typeAlias" then
         push(out, position(stat, {kind = "erased", node = stat}))
-    elseif kind == "recordDecl" and stat.qualifiers ~= nil then
-        refuse(stat, "qualified record in a module initializer")
+    elseif kind == "recordDecl" and stat.qualifiers ~= nil and not (stat.name and stat.name.definition) then
+        -- `record t.R` naming no binding makes no value of its own.
+        for _, entry in ipairs(stat.entries or {}) do
+            if constructions.nestedRecord(entry) then
+                refuse(entry, "nested record in a module initializer")
+            end
+        end
+        push(out, position(stat, {kind = "erased", node = stat}))
     elseif kind == "recordDecl" then
         for _, entry in ipairs(stat.entries or {}) do
             if constructions.nestedRecord(entry) then
@@ -1588,7 +1594,7 @@ local function topLevel(st: any, out: {any}, stat: any): nil
         end
         local n = declare(st, stat.name)
         st.declared[definition] = n
-        push(out, position(stat, {kind = "record", var = n, node = stat}))
+        push(out, position(stat, {kind = "record", var = n, node = stat, qualified = stat.qualifiers ~= nil or nil}))
     elseif kind == "cdefStruct" or kind == "cdefFunc" then
         local definition = stat.name and stat.name.definition
         if definition == nil then

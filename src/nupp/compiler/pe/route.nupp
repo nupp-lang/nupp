@@ -220,7 +220,17 @@ export function refusal(p: any, owner: any, g: any, sites: {any}): string?
                     or position.line ~= token.line
                     or position.column ~= token.col
                 then
-                    return "evaluate: graph refused: a require differs from its checked site"
+                    -- Says which, so the summary points at it.
+                    return (
+                        "evaluate: graph refused: a require differs from its checked site (%s %s:%s, checked %s %s:%s)"
+                    ):format(
+                        tostring(constant and constant.value),
+                        tostring(position and position.line),
+                        tostring(position and position.column),
+                        tostring(site and site.module),
+                        tostring(token and token.line),
+                        tostring(token and token.col)
+                    )
                 end
             end
         end
