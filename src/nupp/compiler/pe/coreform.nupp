@@ -691,18 +691,19 @@ local function compound(st: any, out: {any}, stat: any): nil
     write(out, target, operation)
 end
 
--- Whether `yields`, the statements a `do` arm became, give their value only
--- where the arm ends: a `yield` is the last statement of the arm or of an
--- `if` arm that is, and none is in a loop.
-local function yieldsLast(stats: {any}, last: boolean): boolean
+-- Whether `stats`, the statements a `do` arm of `deliver`'s switch became,
+-- give its value only where the arm ends: each of its `yield`s is the last
+-- statement of the arm or of an `if` arm that is, and none is in a loop. A
+-- switch nested in the arm yields to its own.
+local function yieldsLast(stats: {any}, last: boolean, deliver: any): boolean
     for i, s in ipairs(stats) do
         local tail = last and i == #stats
-        if s.yields and not tail then
+        if s.yields == deliver and not tail then
             return false
-        elseif s.kind == "if" and not (yieldsLast(s.yes, tail) and yieldsLast(s.no, tail)) then
+        elseif s.kind == "if" and not (yieldsLast(s.yes, tail, deliver) and yieldsLast(s.no, tail, deliver)) then
             return false
         elseif (s.kind == "loop" or s.kind == "fornum" or s.kind == "forin")
-            and not yieldsLast(s.body or {}, false)
+            and not yieldsLast(s.body or {}, false, deliver)
         then
             return false
         end
@@ -711,17 +712,17 @@ local function yieldsLast(stats: {any}, last: boolean): boolean
     return true
 end
 
--- Whether every path through `stats` leaves it: by a yield, return, break
--- or continue.
-local function leaves(stats: {any}): boolean
+-- Whether every path through `stats` leaves it: by a yield to `deliver`'s
+-- switch, a return, a break or a continue.
+local function leaves(stats: {any}, deliver: any): boolean
     local last = stats[#stats]
     if last == nil then
         return false
-    elseif last.yields or last.kind == "return" or last.kind == "break" or last.kind == "continue" then
+    elseif last.yields == deliver or last.kind == "return" or last.kind == "break" or last.kind == "continue" then
         return true
     end
 
-    return last.kind == "if" and leaves(last.yes) and leaves(last.no)
+    return last.kind == "if" and leaves(last.yes, deliver) and leaves(last.no, deliver)
 end
 
 -- `stats`, a `do` arm's statements, with what follows an `if` one arm of
@@ -729,11 +730,11 @@ end
 -- arm: `if c then yield a end; B; yield b` runs as
 -- `if c then yield a else B; yield b end`. A block scope that closes in
 -- what would move is left as it is.
-local function settleYields(stats: {any}): {any}
+local function settleYields(stats: {any}, deliver: any): {any}
     for i, s in ipairs(stats) do
         if s.kind == "if" then
-            s.yes, s.no = settleYields(s.yes), settleYields(s.no)
-            local stays = leaves(s.yes) and "no" or leaves(s.no) and "yes" or nil
+            s.yes, s.no = settleYields(s.yes, deliver), settleYields(s.no, deliver)
+            local stays = leaves(s.yes, deliver) and "no" or leaves(s.no, deliver) and "yes" or nil
             local balance: integer = 0
             for j = i + 1, #stats do
                 balance = balance + ((stats[j].opens or 0) as integer) - ((stats[j].closes or 0) as integer)
@@ -744,7 +745,7 @@ local function settleYields(stats: {any}): {any}
                     rest[#rest + 1] = stats[j]
                     stats[j] = nil
                 end
-                for _, r in ipairs(settleYields(rest)) do
+                for _, r in ipairs(settleYields(rest, deliver)) do
                     push(s[stays], r)
                 end
                 break
@@ -779,9 +780,9 @@ local function switchStatements(st: any, out: {any}, node: any, deliver: any): n
         end
         local outer = st.deliver
         st.deliver = deliver
-        body = settleYields(block(st, statements))
+        body = settleYields(block(st, statements), deliver)
         st.deliver = outer
-        if not yieldsLast(body, true) then
+        if not yieldsLast(body, true, deliver) then
             refuse(a, "yield before the end of a switch arm")
         end
 
@@ -1127,7 +1128,7 @@ local function statement(st: any, out: {any}, stat: any): nil
             refuse(stat, "yield outside a switch arm")
         end
         st.deliver(out, stat.value and expression(st, stat.value) or const(nil))
-        out[#out].yields = true
+        out[#out].yields = st.deliver
     elseif kind == "compoundAssign" then
         compound(st, out, stat)
     elseif kind == "callStmt" and stat.expr.kind == "orExitExpr" then

@@ -629,6 +629,12 @@ end
 --- outside it is read from before the loop, so a known value stays known.
 --- Temporaries made inside the loop need not be listed.
 export function loop(s: any, writes: any?): any
+    local at = s.current
+    if type(at) == "table" and #at.entries > 1 then
+        -- Paths still to meet meet first: the header reads what the loop
+        -- does not write from its one entry, which must hold every path's.
+        open(s)
+    end
     local header = newBlock(s)
     jumpTo(s, header)
     s.current = header

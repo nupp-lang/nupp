@@ -221,6 +221,12 @@ function M.interpretationAnswersTheFixture()
     test.eq(run("discard", {1, 2, 3}), 6)
     test.eq(run("reassigned", 4), 12)
     test.eq(run("odds", 7), 16)
+    test.eq(run("nestedYields", 1, true), 11)
+    test.eq(run("nestedYields", 2, true), 13)
+    test.eq(run("nestedYields", 1, false), 0)
+    test.eq(run("decoded", 0x7FF9000000000000), nil)
+    test.eq(run("decoded", 0x7FFA000000000000), false)
+    test.eq(run("decoded", 9), 4)
 end
 
 -- A global a plain chunk's function assigns is stored as the profile

@@ -485,6 +485,9 @@ end
 -- `x` as a graph value of `kind`, when it has that kind.
 lift = function(ev: any, node: any, x: any, kind: string?): integer
     if ev.tagged then
+        if isKnown(x) and x.library ~= nil then
+            return guest.lower(ev, "constant", x.library, nil, nil)
+        end
         return isKnown(x) and materialize(ev, x) or x as integer
     end
     if isOptional(x) then
@@ -1778,6 +1781,17 @@ local function guestCall(ev: any, e: any, statement: boolean): any
         return pack(guestTyped(ev, guest.lower(ev, "methodCall", node, nil, nil), e.type))
     end
     node = checkedNode(ev, e, "call")
+    -- A construction the catalog wraps, of a record another module or the
+    -- core form does not declare or of a foreign struct, is the profile's
+    -- from its checked wrapper, as `functiongraph` makes it.
+    local made = construction.of(node)
+    if made ~= nil then
+        if statement then
+            guest.lower(ev, "construction", made, nil, nil)
+            return pack()
+        end
+        return pack(guestTyped(ev, owned(ev, node, guest.lower(ev, "construction", made, nil, nil)), e.type))
+    end
     local fn = e.callee.kind == "var" and ev.facts.functionOf[e.callee.var]
     if graph.spreadsLast(node) then
         -- A last argument giving every result it has, or a pack, is the
@@ -1851,17 +1865,6 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     -- makes as `functiongraph` does.
     local callee = e.callee.kind == "var" and ev.m.vars[e.callee.var]
     if not loads and callee and callee.held then
-        -- So is the construction of a record the core form does not
-        -- declare, whose constructor the profile composes with from the
-        -- checked wrapper.
-        local made = construction.of(node)
-        if made ~= nil then
-            if statement then
-                guest.lower(ev, "construction", made, nil, nil)
-                return pack()
-            end
-            return pack(guestTyped(ev, owned(ev, node, guest.lower(ev, "construction", made, nil, nil)), e.type))
-        end
         loads = true
     end
     if not loads and (e.callee.kind ~= "global" or LIBRARIES[e.callee.name]) then
@@ -1992,7 +1995,13 @@ local function evalExpression(ev: any, e: any): any
         if not LIBRARIES[e.name] then
             refuse(ev, e, "global " .. e.name)
         end
-        return K(_G[e.name])
+        local library = K(_G[e.name])
+        if ev.tagged then
+            -- A guest value of the library itself is the profile's read of
+            -- its name, which `lift` makes; a member of it still folds.
+            library.library = e.node
+        end
+        return library
     elseif kind == "unop" then
         local operand = e.operand
         if e.op == "not" and operand.kind == "binop" and COMPARISON[operand.op] then
