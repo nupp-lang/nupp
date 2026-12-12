@@ -1258,7 +1258,10 @@ function parallelcheck.run(input: any): (any?, string?)
         if not discovering then
             remaining = remaining - 1
         end
-        if not deferCoreLower and not discovering then
+        -- A discovery lane fetching its records counts as idle to `pickReady`,
+        -- so the lowering balance and tree locality still see it; it takes
+        -- its next component only once its records are in.
+        if not deferCoreLower then
             busy[worker] = nil
         end
         release(component)
@@ -1266,8 +1269,17 @@ function parallelcheck.run(input: any): (any?, string?)
 
     -- Admits the discovery records of the component `request` checked, which
     -- its lane sends after the component's interface.
+    -- A lane that stops here is not restarted: its interface is already out,
+    -- and a fresh worker would hold neither these trees nor a bundle its
+    -- readers imported. The cold check is abandoned to the serial compiler.
     local function acceptRecords(worker: integer, component: integer, request: any): nil
-        local answer = requestWorker(worker, {kind = "records"})
+        local answered, answer = pcall(requestWorker, worker, {kind = "records"})
+        if not answered and (tasks.iscancelled(answer) or tostring(answer):match("interrupted!$") ~= nil) then
+            error(answer, 0)
+        end
+        if not answered then
+            error("cold compiler worker lost its checked modules before their records: " .. tostring(answer), 0)
+        end
         admitAnswer(worker, component, answer)
         state.stats.recordMs = (state.stats.recordMs or 0) + (answer.recordMs or 0)
         state.stats.totalMs = (state.stats.totalMs or 0) + (answer.recordMs or 0)

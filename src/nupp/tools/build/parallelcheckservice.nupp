@@ -833,6 +833,7 @@ local function describeRecords(): any
                 problem = "checked inputs changed for core module " .. entry.module.name .. " (" .. tostring(
                     why
                 ) .. ")",
+                diagnostics = entry.module.diagnostics,
             }
         end
         records[entry.module.name] = record
