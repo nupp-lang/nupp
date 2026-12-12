@@ -37,6 +37,7 @@ local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local graph = require("nupp.compiler.vm.graph")
 local guest = require("nupp.compiler.pe.guest")
 local interpret = require("nupp.compiler.pe.interpret")
+local namedarguments = require("nupp.compiler.vm.namedarguments")
 local numeric = require("nupp.compiler.pe.numeric")
 local policy = require("nupp.compiler.pe.policy")
 local taggedstatements = require("nupp.compiler.vm.taggedstatements")
@@ -1418,6 +1419,13 @@ local function operand(ev: any, node: any): integer
     while inner.kind == "paren" do
         inner = inner.expr
     end
+    if inner.kind == "heldPluckSource" then
+        -- A plucked argument's source, staged before its fields are read.
+        return ev.ctx.readHeld(inner.handle)
+    elseif inner.kind == "dotIndex" and inner.obj ~= nil and inner.obj.kind == "heldPluckSource" then
+        -- A field of a staged source, read as the profile reads a field.
+        return guest.lower(ev, "fieldRead", inner, nil, nil)
+    end
     local e = ev.coreOf[inner]
     if e == nil and inner.kind == "name" and inner.token and inner.token.definition then
         local n = ev.varOf[inner.token.definition]
@@ -1712,9 +1720,11 @@ local function guestIndex(ev: any, e: any): any
     end
     local node = e.node
     local prepared = {[node and node.obj or e] = lift(ev, e, object)}
-    if node ~= nil and node.kind == "dotIndex" then
+    -- `t?.name` and `t?.[k]` read as `t.name` and `t[k]` do, where `t` is
+    -- present.
+    if node ~= nil and (node.kind == "dotIndex" or node.kind == "safeIndex") then
         return guestTyped(ev, guest.lower(ev, "fieldRead", node, prepared, nil), e.type)
-    elseif node ~= nil and node.kind == "bracketIndex" then
+    elseif node ~= nil and (node.kind == "bracketIndex" or node.kind == "safeBracket") then
         return guestTyped(ev, guest.lower(ev, "indexRead", node, prepared, nil), e.type)
     end
 
@@ -1804,7 +1814,8 @@ local function spreadsAll(e: any): boolean
         return false
     end
 
-    return e.kind == "vararg" or (node.kind == "call" or node.kind == "methodCall") and graph.expandsResults(node)
+    return e.kind == "vararg"
+        or (node.kind == "call" or node.kind == "methodCall" or node.kind == "safeCall") and graph.expandsResults(node)
 end
 
 -- One value of each expression of `exprs`, as arguments that fill the
@@ -1816,6 +1827,18 @@ local function singles(ev: any, exprs: {any}): any
     end
 
     return out
+end
+
+-- Whether call `node` plucks arguments from a dotted path, whose shared
+-- prefixes are read once, before the fields (`namedarguments.stagePlucks`).
+local function stagesPlucks(node: any): boolean
+    for _, arg in ipairs(node.args.exprs or {}) do
+        if arg.pluckedField and arg.obj.kind == "dotIndex" then
+            return true
+        end
+    end
+
+    return false
 end
 
 -- The call `e`, computed when its callee is a function of the module that
@@ -1844,11 +1867,12 @@ local function guestCall(ev: any, e: any, statement: boolean): any
         return pack(guestTyped(ev, owned(ev, node, guest.lower(ev, "construction", made, nil, nil)), e.type))
     end
     local fn = e.callee.kind == "var" and ev.facts.functionOf[e.callee.var]
-    if graph.spreadsLast(node) then
+    if graph.spreadsLast(node) or stagesPlucks(node) then
         -- A last argument giving every result it has, or a pack, is the
         -- profile's to spread: it evaluates the callee and the arguments, in
         -- order, as it lowers the call. Like a method call, it records no
-        -- safepoint of its own.
+        -- safepoint of its own. So are arguments plucked from a dotted
+        -- path, which the profile's operands stage.
         if statement then
             guest.lower(ev, "statementCall", node)
             return pack()
@@ -1933,6 +1957,22 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     return pack(guestTyped(ev, owned(ev, node, guest.lower(ev, "call", node, prepared, nil)), e.type))
 end
 
+-- A `switch`, `do` or or-exit expression among other operands: its
+-- statements, run where it stands, then its value.
+local function guestSequence(ev: any, e: any): any
+    local t = e.node ~= nil and e.node.inferredType
+    if ev.cleanups ~= nil and type(t) == "table" and t.tag == "affine" then
+        return refuse(ev, e, "owner an expression among other operands gives")
+    end
+    exec(ev, e.stats)
+    if ev.signal ~= nil or not builder.reachable(ev.b) then
+        -- Nothing builds the operands after it where no path runs them.
+        return refuse(ev, e, "expression among other operands that every path leaves")
+    end
+
+    return eval(ev, e.value)
+end
+
 local function guestEval(ev: any, e: any): any
     local kind = e.kind
     if kind == "var" then
@@ -1949,7 +1989,8 @@ local function guestEval(ev: any, e: any): any
         if isKnown(value) then
             return K(value.value == nil)
         end
-        return guest.lower(ev, "isNil", e.node, nil, lift(ev, e, value))
+        -- An equality's answer is a boolean, which a branch tests as it is.
+        return guestTyped(ev, guest.lower(ev, "isNil", e.node, nil, lift(ev, e, value)), BOOLEAN)
     elseif kind == "binop" and (e.node == nil or e.node.kind ~= "binop") then
         return guestMadeBinary(ev, e)
     elseif kind == "binop" then
@@ -1986,6 +2027,12 @@ local function guestEval(ev: any, e: any): any
         -- evaluated here.
         local node = checkedNode(ev, e, "isExpr")
         return guest.lower(ev, "typeTest", node, {[node.expr] = lift(ev, e, eval(ev, e.operand))}, nil)
+    elseif kind == "lowered" then
+        -- A construct the profile lowers whole from its checked node, each
+        -- operand evaluated as the lowering asks for it.
+        return guestTyped(ev, guest.lower(ev, e.hook, e.node, nil, nil), e.type)
+    elseif kind == "seq" then
+        return guestSequence(ev, e)
     elseif kind == "prim" then
         local args = evalList(ev, e.args)
         if not allKnown(args) then
@@ -2143,6 +2190,9 @@ local function loopFacts(ev: any, s: any): any
     local writes: {[integer]: boolean} = {}
     local callees: {[any]: boolean} = {}
     local unknownCallee = false
+    -- Whether an expression of the loop runs statements, which may leave
+    -- the loop from inside it.
+    local sequenced = false
     -- Whether the loop reads what a guest graph knows only as it runs: a
     -- module member or global, a table it makes, a type test or `...`.
     local opaque = false
@@ -2204,6 +2254,18 @@ local function loopFacts(ev: any, s: any): any
         elseif kind == "index" then
             expression(e.object)
             expression(e.key)
+        elseif kind == "lowered" then
+            -- What the profile lowers whole may call anything.
+            opaque, unknownCallee = true, true
+            for _, part in ipairs(e.parts) do
+                expression(part)
+            end
+        elseif kind == "seq" then
+            -- Its statements may leave the loop from inside an expression,
+            -- which a run at evaluation time does not follow.
+            opaque, sequenced = true, true
+            statements(e.stats)
+            expression(e.value)
         end
     end
     statements = function(stats: {any}): nil
@@ -2255,7 +2317,14 @@ local function loopFacts(ev: any, s: any): any
         end
     end
     table.sort(outside)
-    cached = {outside = outside, writes = writes, callees = callees, unknownCallee = unknownCallee, opaque = opaque}
+    cached = {
+        outside = outside,
+        writes = writes,
+        callees = callees,
+        unknownCallee = unknownCallee,
+        opaque = opaque,
+        sequenced = sequenced
+    }
     ev.loopFacts[s] = cached
 
     return cached
@@ -2452,7 +2521,13 @@ local function unroll(ev: any, s: any): (boolean, any)
     local leading = leadingTest(ev, s)
     local exit = builder.label(b)
     -- A `repeat` test reads owners its iteration's scope holds until after it.
-    if leading == nil or ev.spend.profile.unroll == 0 or s.repeats and ev.cleanups ~= nil then
+    -- An exit inside an expression leaves an unrolled iteration with the
+    -- operands after it unbuilt.
+    if leading == nil
+        or ev.spend.profile.unroll == 0
+        or s.repeats and ev.cleanups ~= nil
+        or loopFacts(ev, s).sequenced
+    then
         return false, exit
     end
     local loops = frame(ev).loops
@@ -2919,7 +2994,13 @@ local function conditional(ev: any, s: any): nil
         builder.place(b, after)
         return
     end
-    local test = truth(ev, s, eval(ev, s.test))
+    local value = eval(ev, s.test)
+    if s.residual and ev.tagged and isKnown(value) then
+        -- An or-exit among other operands branches as written, so what
+        -- follows it is built on a path that runs.
+        value = lift(ev, s, value)
+    end
+    local test = truth(ev, s, value)
     if isKnown(test) then
         scope(ev, test.value and s.yes or s.no)
         return
@@ -3128,12 +3209,18 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             guest.lower(ev, "exportNames", s.node)
         elseif kind == "erased" and ev.tagged then
             guest.lower(ev, "erasedStatement", s.node)
+        elseif kind == "outline" and ev.tagged then
+            -- A sendable literal's definition, handed to the worker lanes.
+            guest.lower(ev, "sendableOutline", s.node)
         elseif kind == "eval" and ev.tagged then
             local value = s.value
             local made = value.kind == "let" and value.node ~= nil and value.node.kind == "methodCall" and value.body
                 or value
             if made.kind == "call" then
                 ev.guestCall(ev, made, true)
+            elseif made.kind == "lowered" and (made.hook == "safeCall" or made.hook == "methodCall") then
+                -- An optional call made for its effect.
+                guest.lower(ev, "statementCall", made.node)
             else
                 evalList(ev, {value})
             end
@@ -3455,6 +3542,17 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     ev.ctx = guest.context(ev, p, owner, function(node: any): integer
         return operand(ev, node)
     end)
+    -- Arguments plucked from a dotted path read their shared prefixes once,
+    -- before the fields, as `functiongraph`'s operands stage them.
+    local listed = ev.ctx.operands
+    ev.ctx.operands = function(nodes: any, kinds: any): any
+        local plucked, staged = namedarguments.stagePlucks(ev.ctx, nodes, kinds)
+        if staged then
+            return plucked
+        end
+
+        return listed(nodes, kinds)
+    end
     if ev.profile ~= nil then
         cleanups.start(ev, chosen, owner)
     end

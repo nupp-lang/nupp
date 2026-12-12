@@ -1,13 +1,13 @@
 module nupp.core.catalogpesyntax
 
--- The statements and expressions the partial evaluator compiles last
--- (pesyntaxtest): required modules read as values, pragmas, local type
--- aliases, short functions, unsigned 64-bit literals and `~>>`, and what a
--- module initializer holds besides: do expressions, fields declared constant
--- and nested records. The initializer, lowered as any other, checks each
--- answer. Case
--- peSyntaxLowered builds the same program through functiongraph alone, and
--- both answer the same result.
+-- The statements and expressions the partial evaluator compiles last (pesyntaxtest):
+-- required modules read as values, pragmas, local type aliases, short functions,
+-- unsigned 64-bit literals and `~>>`, what stands among other operands (optional reads
+-- and calls, interpolated and dedented strings, a comptime block, plucked arguments,
+-- switch, do and or-exit expressions), and what a module initializer holds besides: do
+-- expressions, fields declared constant and nested records. The initializer, lowered as
+-- any other, checks each answer. Case peSyntaxLowered builds the same program through
+-- functiongraph alone, and both answer the same result.
 
 const checks = require("nupp.core.catalogpesyntaxchecks")
 
@@ -411,6 +411,173 @@ local function labelled(text: string): string
     return Shelf.Label(text = text).text
 end
 
+-- What stands among other operands: optional reads and calls, interpolated
+-- and dedented strings, a comptime block, named and plucked arguments, and
+-- switch, do and or-exit expressions as operands.
+local record Spot
+    x: integer
+    y: integer
+
+    function sum(self): integer
+        return self.x + self.y
+    end
+end
+
+local function area(x: integer, y: integer, scale: integer?): integer
+    return x * y * (scale or 1)
+end
+
+-- An optional field and an optional index: nil where the receiver is.
+local function safeField(spot: Spot?): integer?
+    return spot?.x
+end
+
+local function safeKey(counts: {[string]: integer}?, key: string): integer?
+    return counts?.[key]
+end
+
+-- The key of an optional index is evaluated only where the receiver is.
+local keyed: integer = 0
+
+local function nextKey(): string
+    keyed = keyed + 1
+    return "a"
+end
+
+local function safeComputed(counts: {[string]: integer}?): integer?
+    return counts?.[nextKey()]
+end
+
+-- An optional call, an optional receiver and an optional method.
+local function safeCalled(f: (function(integer): integer)?, n: integer): integer?
+    return f?.(n)
+end
+
+local function safeSummed(spot: Spot?): integer?
+    return spot?.:sum()
+end
+
+local function safeClosed(file: any): any
+    return file:close?.()
+end
+
+-- Optional calls made for their effect alone.
+local function safeEffects(f: (function(integer): integer)?, spot: Spot?): integer
+    f?.(1)
+    spot?.:sum()
+
+    return 1
+end
+
+-- An optional call whose every result a list takes.
+local function safeResults(f: (function(): (integer, integer))?): (integer?, integer?)
+    local a, b = f?.()
+
+    return a, b
+end
+
+local function interpolated(n: integer, word: string): string
+    return `a ${n} b ${word}!`
+end
+
+local function dedented(): string
+    return dedent[[
+        one
+          two
+    ]]
+end
+
+local function folded(): number
+    local k: number = comptime do
+        return 1 + 2
+    end
+
+    return k
+end
+
+local function namedArea(n: integer): integer
+    return area(2, y = n)
+end
+
+local function plucked(spot: Spot): integer
+    return area({x, y} = spot)
+end
+
+-- Arguments plucked from a path read it once, before its fields.
+local function pluckedPath(holder: {spot: Spot}): integer
+    return area({x, y} = holder.spot, scale = 2)
+end
+
+-- A switch and a do expression as arguments, after one evaluated first.
+local order: string = ""
+
+local function noted(tag: string, value: integer): integer
+    order = order .. tag
+    return value
+end
+
+local function operands(x: integer): integer
+    return area(
+        noted("a", 2),
+        switch x do
+            case 1 -> noted("b", 2)
+            else -> noted("c", 3)
+        end,
+        do
+            local more = noted("d", x)
+            yield more + 1
+        end
+    )
+end
+
+-- A switch inside a condition's arm, run only where the arm is.
+local function guarded(flag: boolean, x: integer): integer
+    return flag and switch x do
+        case 1 -> 10
+        else -> 20
+    end or -1
+end
+
+-- An or-exit among arguments, after one evaluated first.
+local function exits(counts: {[string]: integer}, key: string): integer?
+    return area(noted("e", 1), counts[key] or return)
+end
+
+-- A switch among arguments whose selector is known.
+local function knownSwitch(): integer
+    local k: integer = 1
+
+    return area(2, switch k do
+        case 1 -> 5
+        else -> 6
+    end)
+end
+
+-- `continue` from a switch arm among arguments, in a loop of known bounds.
+local function skipped(values: {integer}): integer
+    local total: integer = 0
+    for index = 1, 3 do
+        total = total + area(1, switch index do
+            case 2 -> do
+                continue
+            end
+            else -> values[index]
+        end)
+    end
+
+    return total
+end
+
+-- `or break` inside an expression of a loop.
+local function summed(values: {integer?}, count: integer): integer
+    local total: integer = 0
+    for index = 1, count do
+        total = total + (values[index] or break)
+    end
+
+    return total
+end
+
 assert(checked(4) == 8)
 assert(not pcall(checked, 0))
 assert(yielded(true, 3) == -7 and yielded(false, 3) == 13)
@@ -450,6 +617,38 @@ assert(squares(3) == 90)
 assert(halved(-16, 2) == -4)
 assert(halved(16, 2) == 4)
 assert(halved(-1, 63) == -1)
+assert(safeField(Spot(x = 3, y = 4)) == 3 and safeField(nil) == nil)
+assert(safeKey({a = 5}, "a") == 5 and safeKey(nil, "a") == nil)
+assert(safeComputed(nil) == nil and keyed == 0 and safeComputed({a = 6}) == 6 and keyed == 1)
+assert(safeCalled(|n: integer| -> n + 1, 4) == 5 and safeCalled(nil, 4) == nil)
+assert(safeSummed(Spot(x = 3, y = 4)) == 7 and safeSummed(nil) == nil)
+assert(safeClosed({close = |_: any| -> 9}) == 9 and safeClosed({}) == nil)
+assert(safeEffects(nil, nil) == 1 and safeEffects(|n: integer| -> n, Spot(x = 1, y = 2)) == 1)
+local first, second = safeResults(function(): (integer, integer)
+    return 1, 2
+end)
+local absent, missing = safeResults(nil)
+assert(first == 1 and second == 2 and absent == nil and missing == nil)
+assert(interpolated(4, "c") == "a 4 b c!")
+assert(dedented() == "    one\n      two\n")
+assert(folded() == 3)
+assert(namedArea(5) == 10 and plucked(Spot(x = 3, y = 4)) == 12)
+local spotReads: integer = 0
+local holder: {spot: Spot} = setmetatable({}, {
+    __index = function(_: any, _: any): Spot
+        spotReads = spotReads + 1
+        return Spot(x = 3, y = 4)
+    end
+}) as any
+assert(pluckedPath(holder) == 24 and spotReads == 1)
+assert(operands(1) == 8 and order == "abd")
+order = ""
+assert(operands(5) == 36 and order == "acd")
+assert(guarded(true, 1) == 10 and guarded(true, 2) == 20 and guarded(false, 1) == -1)
+order = ""
+assert(exits({a = 6}, "a") == 6 and exits({}, "a") == nil and order == "ee")
+assert(knownSwitch() == 10 and skipped({1, 2, 3}) == 4)
+assert(summed({1, 2, nil, 4}, 4) == 3 and summed({1, 2}, 2) == 3)
 
 export const result = checked(
     3

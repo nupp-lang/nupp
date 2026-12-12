@@ -32,14 +32,20 @@ function and a call the effect summary of the body they run.
 
 Expressions are `const`, `var`, `global`, `unop`, `binop`, `cond`, `let`,
 `call`, `prim`, `index`, `new`, `table`, `cast`, `test`, `module`,
-`member` and `vararg`, a variadic function's extra arguments. A module
+`member`, `seq`, `lowered` and `vararg`, a variadic function's extra
+arguments. A `seq` is statements run for the value that follows them: a
+`switch`, `do` or or-exit expression among other operands. A `lowered` is a
+construct the lowering profile owns whole, by the `hook` it names, with the
+operands it evaluates as `parts`: an optional call, an interpolated string,
+a `comptime` block, a sendable closure. A module
 `const` bound to a number reads as that `const`, and one bound to a `require`
 as a `module`; a member of a `module` is a `member`, carrying the checked
 declaration it names, which the evaluator asks the ABI it is bound to about.
 A `closure` makes nested function `fn`, whose reads of variables another
 function holds are its captures. Statements are `bind`, `set`, `store`,
 `eval`, `if`, `loop`, `break`, `continue`, `return` and `function`, which
-binds `var` to a closure of `fn`. A `call`,
+binds `var` to a closure of `fn`. An `if` marked `residual` is made as a
+branch even where its test is known. A `call`,
 `prim` or `vararg` that ends an expression list supplies all its results, as
 in Lua, unless it is `single`, as a parenthesized one is.
 ]]
@@ -50,6 +56,7 @@ local constructions = require("nupp.compiler.vm.construction")
 local graph = require("nupp.compiler.vm.graph")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
 local lexer = require("nupp.compiler.syntax.lexer")
+local namedarguments = require("nupp.compiler.vm.namedarguments")
 local programgraph = require("nupp.compiler.vm.programgraph")
 
 --- The number of the module initializer (`Module.initializer`), which owns
@@ -260,6 +267,8 @@ end
 
 local expression: any
 local block: any
+local chosenInto: any
+local exitValue: any
 
 -- A loop's body. A label that ends it is where `goto` to it continues the
 -- loop, which is the one goto the core form reads.
@@ -447,11 +456,68 @@ local function construction(st: any, node: any): any
     return expressionNode(node, {kind = "new", record = record, fields = fields})
 end
 
+-- Checked `node` as the construct the lowering profile's `hook` lowers
+-- whole, with the core expressions of `operands`, the checked expressions it
+-- evaluates as it does.
+local function lowered(st: any, node: any, hook: string, operands: {any}): any
+    return expressionNode(node, {kind = "lowered", hook = hook, parts = expressions(st, operands)})
+end
+
+-- `t?.name` and `t?.[k]` are `let r = t in cond(not (r == nil), r.name, nil)`: the
+-- key is evaluated only where the receiver is present. The test is the
+-- profile's `isNil`, as a coalescing one is.
+local function safeRead(st: any, node: any): any
+    local object = expression(st, node.obj)
+    local t = temp(st, object.type)
+    local held = var(t, object.type)
+    local test = position(node, {kind = "binop", op = "==", lhs = held, rhs = const(nil)})
+    test.nilTest, test.node = true, node
+    local key = node.kind == "safeIndex" and const(node.name.text) or expression(st, node.expr)
+    local read = expressionNode(node, {kind = "index", object = held, key = key})
+    local present = position(node, {kind = "unop", op = "not", operand = test})
+    local out = expressionNode(node, {kind = "cond", test = present, yes = read, no = const(nil)})
+
+    return expressionNode(node, {kind = "let", var = t, value = object, body = out})
+end
+
+-- An interpolated string's values, which the profile joins with its text.
+local function interpolated(st: any, node: any): any
+    local values: {any} = {}
+    for _, child in ipairs(node) do
+        if not cst.isToken(child) then
+            values[#values + 1] = child
+        end
+    end
+
+    return lowered(st, node, "interpolation", values)
+end
+
+-- A sendable literal's site, whose children after its first read what the
+-- literal captured, or an export handed to a worker call, whose one child
+-- reads it: the closure the worker lanes make of them.
+local function sendable(st: any, node: any): any
+    local reads: {any} = {}
+    for _, child in ipairs(node) do
+        if not cst.isToken(child) then
+            reads[#reads + 1] = child
+        end
+    end
+
+    return lowered(st, node, node.kind, reads)
+end
+
 -- `obj:m(args)` is `let r = obj in call(m, r, args)`: the record method the
 -- checker resolved, or else the receiver's member `m`.
 local function methodCall(st: any, node: any): any
+    namedarguments.normalize(node)
     if node.safeObj or node.safeMethod then
-        refuse(node, "safe method call")
+        -- `obj?.:m()` and `obj:m?.()` test the receiver or the method before
+        -- the call, which the profile's method call does whole.
+        local operands = {node.obj}
+        for _, arg in ipairs(node.args.exprs or {}) do
+            operands[#operands + 1] = arg
+        end
+        return lowered(st, node, "methodCall", operands)
     end
     local receiver = expression(st, node.obj)
     local r = receiver
@@ -533,6 +599,13 @@ expression = function(st: any, node: any): any
             refuse(node, "string literal")
         end
         return expressionNode(node, {kind = "const", value = text})
+    elseif kind == "dedentString" then
+        -- `dedent [[...]]`: the text with its common indentation removed.
+        local text = lexer.literalstring(node.token.text, true)
+        if text == nil then
+            refuse(node, "string literal")
+        end
+        return expressionNode(node, {kind = "const", value = text})
     elseif kind == "trueExpr" or kind == "nilExpr" then
         return expressionNode(node, {kind = "const", value = kind == "trueExpr" or nil})
     elseif kind == "falseExpr" then
@@ -559,6 +632,10 @@ expression = function(st: any, node: any): any
         if node.recordConstruct then
             return construction(st, node)
         end
+        -- Named and plucked arguments are the positional list the checker
+        -- bound them to, which the catalog has made of them when it
+        -- described the program.
+        namedarguments.normalize(node)
         return call(st, node, expression(st, node.obj), expressions(st, node.args.exprs))
     elseif kind == "methodCall" then
         return methodCall(st, node)
@@ -601,6 +678,37 @@ expression = function(st: any, node: any): any
         -- `e is T`: the checked test of the operand's value against `T`,
         -- a record another module declares included.
         return expressionNode(node, {kind = "test", operand = expression(st, node.expr)})
+    elseif kind == "safeIndex" or kind == "safeBracket" then
+        return safeRead(st, node)
+    elseif kind == "safeCall" then
+        -- `f?.(args)` tests the callee before the arguments, which the
+        -- profile's optional call does whole.
+        namedarguments.normalize(node)
+        local operands = {node.obj}
+        for _, arg in ipairs(node.args.exprs or {}) do
+            operands[#operands + 1] = arg
+        end
+        return lowered(st, node, "safeCall", operands)
+    elseif kind == "istring" then
+        return interpolated(st, node)
+    elseif kind == "comptimeExpr" then
+        -- The value the checker computed, which the profile makes.
+        return lowered(st, node, "comptime", {})
+    elseif kind == "sendableSite" or kind == "sendableExport" then
+        return sendable(st, node)
+    elseif kind == "switchExpr" or kind == "doExpr" and node.body ~= nil then
+        -- A `switch` or `do` expression among other operands: its statements
+        -- run where it stands, then its value is read.
+        local stats: {any} = {}
+        local r = chosenInto(st, stats, node)
+        return expressionNode(node, {kind = "seq", stats = stats, value = var(r, node.inferredType)})
+    elseif kind == "orExitExpr" then
+        -- An or-exit among other operands: its test and exit run where it
+        -- stands. The test is made as written even where its operand is
+        -- known, so the operands after it are built on a path that runs.
+        local stats: {any} = {}
+        local value = exitValue(st, stats, node, true)
+        return expressionNode(node, {kind = "seq", stats = stats, value = value})
     end
 
     return refuse(node, "expression " .. tostring(kind))
@@ -893,8 +1001,9 @@ end
 -- the operand's results, leaves with them where the first is falsy, and is
 -- the first; a protected call's (`pcall(f) or return`) tests its status,
 -- leaves with nil and the error, and is its second result. `break` and
--- `continue` leave the loop instead.
-local function exitValue(st: any, out: {any}, node: any): any
+-- `continue` leave the loop instead. With `residual` the test is made even
+-- where its operand is known.
+exitValue = function(st: any, out: {any}, node: any, residual: boolean?): any
     if node.kind ~= "orExitExpr" then
         return expression(st, node)
     end
@@ -921,14 +1030,14 @@ local function exitValue(st: any, out: {any}, node: any): any
     else
         exit = position(node.exitToken, {kind = node.exitKind})
     end
-    push(out, position(node, {kind = "if", test = var(temps[1]), yes = {}, no = {exit}}))
+    push(out, position(node, {kind = "if", test = var(temps[1]), yes = {}, no = {exit}, residual = residual}))
 
     return var(temps[protected and 2 or 1], node.inferredType)
 end
 
 -- `switch` or `do` expression `node` as statements whose value variable `r`
 -- holds after.
-local function chosenInto(st: any, out: {any}, node: any): integer
+chosenInto = function(st: any, out: {any}, node: any): integer
     local r = temp(st, node.inferredType)
     push(out, {kind = "bind", vars = {r}, values = {const(nil)}})
     chosenStatements(st, out, node, function(body: {any}, value: any): nil
@@ -1630,6 +1739,13 @@ local function topLevel(st: any, out: {any}, stat: any): nil
         )
     elseif kind == "funcStmt" then
         memberFunction(st, out, stat)
+    elseif kind == "sendableOutline" then
+        -- The catalog's definition of a sendable literal it moved to the
+        -- module's level, which the profile hands to the worker lanes. Its
+        -- function is numbered with the chunk's others.
+        local literal = stat.literal
+        nested(st, literal.kind == "shortfn" and literal or literal.body, "<function>", nil)
+        push(out, position(stat, {kind = "outline", node = stat}))
     elseif kind == "recordDecl" and not recordValued(stat) or kind == "moduleStmt" or kind == "typeAlias" then
         push(out, position(stat, {kind = "erased", node = stat}))
     elseif kind == "recordDecl" and stat.qualifiers ~= nil and not (stat.name and stat.name.definition) then
