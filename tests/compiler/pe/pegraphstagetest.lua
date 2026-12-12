@@ -24,6 +24,7 @@ local FULL = os.getenv("NUPP_PE_MEASURE") == "1"
 local ITERATIONS = FULL and 10000000 or 1000
 -- A shared machine slows some runs: the least of several is what the code
 -- costs.
+local TEMPLATES = 128
 local ROUNDS = tonumber(os.getenv("NUPP_PE_ROUNDS")) or FULL and 5 or 1
 local COMPILES = FULL and 20 or 1
 local REPORT = paths.root .. "/build/pe-graphstage-measure.md"
@@ -46,7 +47,8 @@ local function composed(s, program, options, timed)
     if not s.graphs[program.code:byte((program.entry or 0) * 16 + 1)] then
         return nil
     end
-    local with = {check = not timed, entry = program.entry, effects = s.effects}
+    -- Compiled code counts no back edges: its function is compiled already.
+    local with = {check = not timed, entry = program.entry, effects = s.effects, context = {[TEMPLATES] = 0}}
     for k, v in pairs(options or {}) do
         with[k] = v
     end
