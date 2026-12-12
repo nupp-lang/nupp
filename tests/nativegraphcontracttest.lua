@@ -1426,4 +1426,61 @@ function M.onlyHandlersEnterCode()
     )
 end
 
+-- A handler that chooses `x | high` where `x & sign` is set and `x`
+-- otherwise, with `x` its first argument (masked to `mask` first, when
+-- given), lowered by the owned backend as a code template and run by its
+-- reference interpreter: the word it continues with.
+local function chosenWord(sign, high, mask, argument)
+    local sink = require("nupp.compiler.s0.nativegraph")
+    local oracle = require("nupp.compiler.s0.oracle")
+    local ir = require("nupp.compiler.s0.ir")
+    local g, b = fresh()
+    local x = G.emitNative(g, b, "NativeWordCast", {1}, "uint64")
+    if mask then
+        x = G.emitNative(g, b, "IAnd", {x, constant(g, b, mask, "uint64")}, "uint64")
+    end
+    local masked = G.emitNative(g, b, "IAnd", {x, constant(g, b, sign, "uint64")}, "uint64")
+    local set = G.emitNative(g, b, "NativeICmp", {masked, constant(g, b, "0", "uint64"), "~="}, "boolean")
+    local raised = G.emitNative(g, b, "IOr", {x, constant(g, b, high, "uint64")}, "uint64")
+    local chosen = G.emitNative(g, b, "NativeSelect", {set, raised, x}, "uint64")
+    local continued = G.emitNative(g, b, "NativeWordCast", {chosen}, "voidptr")
+    b.term = {kind = "dispatch", args = {continued, 2, 3, 4, 5, 6}, edges = {}, pos = 0}
+    G.verify(g)
+    local machine = sink.template(g, "chosen", {"0x1000"}).machine
+    local word
+    local hooks = {
+        call = function(_, _, passed)
+            word = passed[1]
+            return oracle.OK, 0, 0
+        end
+    }
+    local result = oracle.run(machine, {argument, 0, 0, 0, 0, 0}, {bytes = {}, stackBase = 0}, hooks, 1000)
+    assert(result.status == oracle.OK and word ~= nil, "the template did not continue")
+    local shifts = 0
+    for _, op in ipairs(machine.op) do
+        shifts = shifts + (op == ir.opcode("sshr") and 1 or 0)
+    end
+
+    return word, shifts
+end
+
+-- A choice between a word and the word with its high bits set is a sign
+-- extension only of a word that has no high bits: the choice keeps the
+-- bits above the sign of one that does.
+function M.signExtensionIsOnlyOfAMaskedWord()
+    local word, shifts = chosenWord("0x80", "0xffffffffffffff00", nil, 0x1234)
+    assert(word == 0x1234, ("a clear sign bit changed the word: 0x%x"):format(word))
+    assert(shifts == 0, "an unmasked word was sign extended")
+    word = chosenWord("0x80", "0xffffffffffffff00", nil, 0x12b4)
+    assert(word == 0x12b4 | ~0xff, ("a set sign bit: 0x%x"):format(word))
+    -- Masked first, the choice is the low byte sign extended, by two shifts.
+    word, shifts = chosenWord("0x80", "0xffffffffffffff00", "0xff", 0x1234)
+    assert(word == 0x34 and shifts == 1, "a masked word with a clear sign bit")
+    word, shifts = chosenWord("0x80", "0xffffffffffffff00", "0xff", 0x12b4)
+    assert(word == 0xb4 | ~0xff and shifts == 1, "a masked word with a set sign bit")
+    -- A mask wider than the sign leaves bits the shifts would drop.
+    word, shifts = chosenWord("0x80", "0xffffffffffffff00", "0xffff", 0x1234)
+    assert(word == 0x1234 and shifts == 0, "a word masked wider than its sign")
+end
+
 return M

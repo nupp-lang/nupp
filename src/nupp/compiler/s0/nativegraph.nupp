@@ -23,8 +23,9 @@ local comparisons: {
 -- Where operation `index` of `block` is the choice that sign extends the
 -- low bits of a word, as `integerBits` writes it: `p & sign ~= 0` chooses
 -- `p | high` over `p`, `sign` the top bit kept and `high` every bit above
--- it. Returns the word and the number of bits kept. The word is `p`, or
--- what `p` masks to exactly those bits.
+-- it. Returns the word and the number of bits kept. `p` is a word masked
+-- to exactly those bits, and the word is the one it masks: the choice keeps
+-- the bits any other `p` has above its sign, which an extension drops.
 local function signExtension(block: any, index: integer): (integer?, integer)
     local function made(value: any): integer?
         for at = index - 1, 1, -1 do
@@ -76,7 +77,7 @@ local function signExtension(block: any, index: integer): (integer?, integer)
         return block.args[low][1], width
     end
 
-    return kept, width
+    return nil, 0
 end
 
 local floatOps: {
