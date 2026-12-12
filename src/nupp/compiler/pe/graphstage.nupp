@@ -349,7 +349,74 @@ end
 -- can run the instruction from its start instead. A call is the mark of a
 -- path the handler's author kept out of line; a profile would say it of
 -- the paths a program does not take.
-local function coldEdges(h: any, runs: any, taken: any): any
+-- The edge of each branch of `h` that a value which is not an integer
+-- takes, by block: the branch tests an operand's tag against the integer's,
+-- in its own block or in one that passes the answer on.
+local function integerTests(h: any): {[integer]: integer}
+    local MASK: integer = math.tointeger(tonumber("0xffff000000000000")) as integer
+    local INTEGER: integer = 0x7fff000000000000
+    local defs: any = {}
+    for _, b in ipairs(h.blocks) do
+        for at, dst in ipairs(b.dst) do
+            if dst ~= 0 then
+                defs[dst] = {op = b.op[at], args = b.args[at]}
+            end
+        end
+    end
+    -- What each block parameter is, where every edge into it passes the same.
+    local passed: any = {}
+    for _, b in ipairs(h.blocks) do
+        for _, e in ipairs(b.term.edges or {}) do
+            local target = h.blocks[e.target]
+            for i, p in ipairs(target.params) do
+                local v = e.args[i]
+                if passed[p] == nil then
+                    passed[p] = v
+                elseif passed[p] ~= v then
+                    passed[p] = false
+                end
+            end
+        end
+    end
+
+    local function literal(v: integer): integer?
+        local d = defs[v]
+
+        return d and d.op == "NativeConstant" and math.tointeger(tonumber(d.args[1])) or nil
+    end
+
+    local out: {[integer]: integer} = {}
+    for bi, b in ipairs(h.blocks) do
+        if b.term.kind == "branch" then
+            local v = b.term.value
+            local steps: integer = 0
+            while defs[v] == nil and passed[v] and steps < 8 do
+                v = passed[v]
+                steps = steps + 1
+            end
+            local d = defs[v]
+            if d and d.op == "NativeICmp" and (d.args[3] == "==" or d.args[3] == "~=") then
+                local masked, tag = defs[d.args[1]], literal(d.args[2])
+                if masked == nil or masked.op ~= "IAnd" then
+                    masked, tag = defs[d.args[2]], literal(d.args[1])
+                end
+                local tested = masked ~= nil
+                    and masked.op == "IAnd"
+                    and tag == INTEGER
+                    and (literal(masked.args[1]) == MASK or literal(masked.args[2]) == MASK)
+                if tested then
+                    out[bi] = d.args[3] == "==" and 2 or 1
+                end
+            end
+        end
+    end
+
+    return out
+end
+
+-- `assumed`, when given, is the edge of a block's branch taken to be cold
+-- whatever follows it (`integerTests`).
+local function coldEdges(h: any, runs: any, taken: any, assumed: {[integer]: integer}?): any
     local function successors(bi: integer): {any}
         local term = h.blocks[bi].term
         if term.kind ~= "jump" and term.kind ~= "branch" then
@@ -431,6 +498,9 @@ local function coldEdges(h: any, runs: any, taken: any): any
             local open = reached[bi] and cold[bi] == nil and not dirty[bi] and not effect[bi]
             if open and b.term.kind == "branch" and taken[bi] == nil then
                 local first, second = hot[b.term.edges[1].target] == true, hot[b.term.edges[2].target] == true
+                if assumed ~= nil and assumed[bi] ~= nil then
+                    first, second = assumed[bi] ~= 1, assumed[bi] ~= 2
+                end
                 if first ~= second then
                     cold[bi] = {[1] = not first, [2] = not second}
                     found = true
@@ -2045,7 +2115,7 @@ export function compose(
         local lat, runs, taken = evaluate(h, code, base, pc)
         local cold: any = {}
         if options ~= nil and options.speculate then
-            cold = coldEdges(h, runs, taken)
+            cold = coldEdges(h, runs, taken, options.integers and integerTests(h) or nil)
             -- What still runs once the cold edges leave.
             local reached: any = {[1] = true}
             local work: {integer} = {1}

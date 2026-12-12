@@ -223,6 +223,12 @@ came straight back. With the test harness's cell a real one, the check
 that a value is a cell is inlined into `GetCell`, and the `cells` loop
 runs at 1.15 ns (2.34 times the interpreter) with no call left in it.
 
+`options.integers` takes an operand's integer test to pass and leaves to
+the interpreter where it does not: the float and metatable paths call
+nothing, so nothing else marked them cold. It stands in for a type
+profile. `sum` went from 3.04 to 2.09 ns and `sums` from 5.55 to 4.28
+(1.44 and 1.38 times the interpreter).
+
 The graph stage's optimizations run under a pass manager
 (`nupp.compiler.pe.graphpasses`): a pass is a named function that answers
 how many changes it made, a pipeline is stages of pass names run to a fixed

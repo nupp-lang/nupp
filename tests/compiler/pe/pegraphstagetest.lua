@@ -48,6 +48,10 @@ local function composed(s, program, options, timed)
     for k, v in pairs(options or {}) do
         with[k] = v
     end
+    -- The measurements again with the integer tests taken to pass.
+    if with.speculate and os.getenv("NUPP_PE_INTEGERS") then
+        with.integers = true
+    end
     local g, report = graphstage.compose(s.graphs, program.code, 0, #program.code // 16 - 1, with)
 
     return g, report
@@ -102,6 +106,7 @@ function M.test_generated_programs_agree_with_the_interpreter()
     agree(s, programs, nil, "promoted")
     agree(s, programs, {promote = false}, "in memory")
     agree(s, programs, {speculate = true}, "speculating")
+    agree(s, programs, {speculate = true, integers = true}, "speculating on integers")
     -- A cheaper pipeline, a spent budget and a pass left out change how
     -- good the code is, never what it does.
     local few = {}
@@ -513,6 +518,7 @@ function M.test_speculation_leaves_to_the_interpreter()
         end
     end
     agree(s, programs, {speculate = true}, "leaving")
+    agree(s, programs, {speculate = true, integers = true}, "leaving on integers")
     agree(s, programs, nil, "not speculating")
 end
 
