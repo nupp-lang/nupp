@@ -20,6 +20,33 @@ local codetemplate = require("nupp.compiler.pe.codetemplate")
 local templateloader = require("nupp.compiler.pe.templateloader")
 local stitch = require("nupp.compiler.pe.stitch")
 
+-- A float as text `tonumber` reads back exactly, but for the three it does
+-- not read: the infinities and NaN, which have names here.
+local function float(value: number): string
+    if value ~= value then
+        return "nan"
+    elseif value == math.huge then
+        return "inf"
+    elseif value == -math.huge then
+        return "-inf"
+    end
+
+    return string.format("%a", value)
+end
+
+-- The float `float` wrote as `text`.
+local function unfloat(text: string): number?
+    if text == "nan" then
+        return 0 / 0
+    elseif text == "inf" then
+        return math.huge
+    elseif text == "-inf" then
+        return -math.huge
+    end
+
+    return tonumber(text)
+end
+
 -- Plain data as a string: nil, booleans, numbers, strings and tables of
 -- them, with no table reached twice on one path.
 local function write(out: {string}, value: any, open: any): nil
@@ -31,7 +58,7 @@ local function write(out: {string}, value: any, open: any): nil
     elseif kind == "number" and math.type(value) == "integer" then
         out[#out + 1] = "i" .. tostring(value) .. ";"
     elseif kind == "number" then
-        out[#out + 1] = "d" .. string.format("%a", value) .. ";"
+        out[#out + 1] = "d" .. float(value) .. ";"
     elseif kind == "string" then
         out[#out + 1] = "s" .. tostring(#value) .. ":"
         out[#out + 1] = value
@@ -83,7 +110,10 @@ export function decode(text: string): any
         elseif tag == "i" then
             return math.tointeger(tonumber(upto(";")))
         elseif tag == "d" then
-            return tonumber(upto(";"))
+            local value = unfloat(upto(";"))
+            assert(value ~= nil, "background: unknown float")
+
+            return value
         elseif tag == "s" then
             local size = math.tointeger(tonumber(upto(":"))) as integer
             local piece = string.sub(text, at, at + size - 1)
