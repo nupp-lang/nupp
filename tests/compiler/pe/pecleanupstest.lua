@@ -832,33 +832,210 @@ function M.everyPathOutReleases()
     end
 end
 
--- A do expression that yields an owner, and a returned switch that gives
--- one, are refused by name: the value each gives is not passed on to the
--- owner that binds it or to the caller.
-function M.ownersADoExpressionOrAReturnedSwitchGivesAreRefused()
-    local head = SOURCE:sub(1, (SOURCE:find("\n-- A returned owner", 1, true)))
-    for body, reason in pairs({
-        [
-            "local function yielding(id: integer): integer\n    local f = do\n        yield open(id)\n    end\n"
-            .. "    return f.id\nend\n"
-        ] = "owner a do expression yields at 19:5 in yielding",
-        [
-            "local function giving(id: integer): File\n    local n = id + 1\n    return do\n"
-            .. "        yield open(n)\n    end\nend\n"
-        ] = "owner a do expression yields at 20:5 in giving",
-        [
-            "local function choosing(id: integer): File\n    return switch id do\n        case 1 -> open(1)\n"
-            .. "        else -> open(2)\n    end\nend\n"
-        ] = "owner a returned switch gives at 19:5 in choosing"
-    }) do
-        local ok, problem = pcall(
-            program.compile,
-            recordfactory.describe({checked(head .. body)}, NAME),
-            route.profile(tagged.forVersion(8))
-        )
-        test(not ok, "built: " .. reason)
-        test(tostring(problem):find(cleanups.REFUSAL .. ": " .. reason, 1, true), tostring(problem))
+-- Compiles `body`, functions appended to the fixture's opening, routed and
+-- through functiongraph alone, and answers each function's graph by name
+-- both ways with the route each took.
+local function bothWays(body)
+    local head = SOURCE:sub(1, (SOURCE:find("\n-- A file that holds the file it is given.", 1, true)))
+    local chosen = route.profile(tagged.forVersion(8))
+    local mine = program.compile(recordfactory.describe({checked(head .. body)}, NAME), chosen)
+    local theirs = program.compile(recordfactory.describe({checked(head .. body)}, NAME), tagged.forVersion(8))
+    local taken = {}
+    for _, owner in ipairs(mine.catalog.owners) do
+        if owner.kind == "function" then
+            taken[owner.name] = chosen.routes[owner]
+        end
     end
+
+    return byName(mine), byName(theirs), taken
+end
+
+-- Each function of `body` is the evaluator's, which destroys an owner
+-- where functiongraph does and no more often: functiongraph also tests at
+-- run time the owners it already knows are not live.
+local function releasesAsFunctiongraph(body, names)
+    local mine, theirs, taken = bothWays(body)
+    for _, name in ipairs(names) do
+        test.eq(taken[name], true, name .. ": " .. shown(taken[name]))
+        local destroys = count(mine[name], "Destroy")
+        assert(destroys > 0, name .. " releases nothing")
+        assert(destroys <= count(theirs[name], "Destroy"), name .. " destroys more than functiongraph")
+        test.eq(invokes(mine[name]) > 0, invokes(theirs[name]) > 0, name .. " calls")
+    end
+end
+
+-- An owner a do expression yields or a switch gives passes to the local
+-- that binds the value, to the moved owner it refills or to the caller, as
+-- functiongraph transfers it; the function that holds it is built, where
+-- a refusal would fail the build (`route`).
+function M.ownersADoExpressionOrASwitchGivesPassOn()
+    releasesAsFunctiongraph(
+        [[
+local function yielding(id: integer): integer
+    local f = do
+        yield open(id)
+    end
+    return f.id
+end
+
+local function moving(id: integer): integer
+    local f = do
+        local g = open(id)
+        local h = open(id + 1)
+        if id > 1 then
+            yield h
+        end
+        yield g
+    end
+    return f.id
+end
+
+local function giving(id: integer): File
+    local n = id + 1
+    return do
+        local g = open(id)
+        yield open(n)
+    end
+end
+
+local function choosing(id: integer): File
+    local f = open(id + 4)
+    return switch id do
+        case 1 -> open(1)
+        case 2 -> f
+        else -> open(2)
+    end
+end
+
+local function switching(id: integer): integer
+    local f = switch id do
+        case 1 -> open(1)
+        case 2 -> do
+            local g = open(2)
+            yield g
+        end
+        else -> open(3)
+    end
+    return f.id
+end
+
+local function refilling(id: integer): integer
+    local f = open(id)
+    local n = consume(f)
+    f = switch id do
+        case 1 -> open(4)
+        else -> open(5)
+    end
+    local m = consume(f)
+    f = do
+        yield open(id + 5)
+    end
+    return n + m + f.id
+end
+]],
+        {"yielding", "moving", "giving", "choosing", "switching", "refilling"}
+    )
+end
+
+-- A fresh owner a `for`'s controls or a `repeat`'s test make is released
+-- after the loop or as the test ends, and a moved owner assigned nil among
+-- more values than targets stays moved, as in functiongraph.
+function M.temporariesOfLoopControlsAreReleased()
+    releasesAsFunctiongraph(
+        [[
+local function bounded(id: integer): integer
+    local n: integer = 0
+    for i = 1, idOf(open(id)) do
+        n = n + i
+    end
+    return n
+end
+
+local function tested(id: integer): integer
+    local n: integer = 0
+    repeat
+        n = n + 1
+    until idOf(open(n)) >= id
+    return n
+end
+
+local function upto(n: integer): (function(any, integer): integer?, any, integer)
+    return function(_: any, i: integer): integer?
+        if i >= n then
+            return nil
+        end
+        return i + 1
+    end, nil, 0
+end
+
+local function listed(id: integer): integer
+    local n: integer = 0
+    for i in upto(idOf(open(id))) do
+        n = n + i
+    end
+    return n
+end
+
+local function emptied(id: integer): integer
+    local f: File? = open(id)
+    local n: integer = 0
+    if f ~= nil then
+        n = consume(f)
+    end
+    f, n = nil, 2, idOf(open(1))
+    return n
+end
+]],
+        {"bounded", "tested", "listed", "emptied"}
+    )
+end
+
+-- `own.partition` in a function that holds an owner: the parts are views
+-- of a buffer that stays its holder's.
+function M.partitionsInAFunctionThatHoldsOwnersAreTheEvaluators()
+    releasesAsFunctiongraph(
+        [[
+local record Buffer
+    count: integer
+end
+
+local record Part
+    first: integer
+    count: integer
+end
+
+local function bound(exclusive buffer: Buffer, mid: integer): integer
+    local f = open(mid)
+    @unsafe do
+        local left, right = own.partition(
+            buffer,
+            Part(first = 1, count = mid),
+            Part(first = mid + 1, count = buffer.count - mid)
+        )
+        return left.first + left.count + right.first + right.count + f.id
+    end
+end
+]],
+        {"bound"}
+    )
+end
+
+-- What functiongraph refuses too stays refused by name: an owning
+-- temporary in a condition only some paths evaluate.
+function M.temporariesInAConditionAreRefusedAsFunctiongraphRefusesThem()
+    local head = SOURCE:sub(1, (SOURCE:find("\n-- A file that holds the file it is given.", 1, true)))
+    local body = "local function testing(id: integer): integer\n    if idOf(open(id)) > 1 then\n"
+        .. "        return 1\n    end\n    return 0\nend\n"
+    local ok, problem = pcall(
+        program.compile,
+        recordfactory.describe({checked(head .. body)}, NAME),
+        route.profile(tagged.forVersion(8))
+    )
+    test(not ok, "built")
+    test(tostring(problem):find(cleanups.REFUSAL .. ": owning temporary in a condition", 1, true), tostring(problem))
+    ok, problem = pcall(program.compile, recordfactory.describe({checked(head .. body)}, NAME), tagged.forVersion(8))
+    test(not ok, "functiongraph built it")
+    test(tostring(problem):find("owning temporaries in a condition", 1, true), tostring(problem))
 end
 
 function M.callsThatMakeOwnersAreMade()
