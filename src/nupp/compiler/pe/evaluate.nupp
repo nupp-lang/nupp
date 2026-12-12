@@ -463,7 +463,7 @@ local function materialize(ev: any, x: any): integer
     end
     local b = ev.b
     if ev.tagged then
-        id = guest.constant(ev.ctx, v)
+        id = guest.constant(ev.ctx, v, kind)
     elseif kind == "int64" then
         id = builder.emit(b, "NativeConstant", {tostring(v)}, "int64")
     elseif kind == "uint64" then
@@ -1607,6 +1607,86 @@ local function checkedNode(ev: any, e: any, kind: string): any
     return node
 end
 
+-- Whether known `x` is a native word its host value does not say, a
+-- `uint64` or a `voidptr`: the host's operators would compute on a `uint64`
+-- as signed, so an operation on one is the profile's, on the constant of
+-- its kind.
+local function isWord(x: any): boolean
+    return x.kind ~= nil
+end
+
+local function anyWord(values: any): boolean
+    for i = 1, values.n do
+        if isWord(values[i]) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- By module, the functions `unsignedFunctions` found.
+local unsignedByModule: {[any]: {[integer]: boolean}} = setmetatable({}, {__mode = "k"})
+
+-- The functions of the module, by index, that interpreting would run a
+-- `uint64` operation in: one whose body holds one (`Function.unsigned`), one
+-- that makes a function that does, and one that names a function that does.
+local function unsignedFunctions(ev: any): {[integer]: boolean}
+    local m = ev.m
+    local found = unsignedByModule[m]
+    if found ~= nil then
+        return found
+    end
+    found = {}
+    unsignedByModule[m] = found
+    local byIndex: {[integer]: any} = {}
+    -- Each function's index to those of the functions its body names.
+    local names: {[integer]: {integer}} = {}
+    for _, fn in ipairs(m.functions) do
+        byIndex[fn.index] = fn
+        found[fn.index] = fn.unsigned == true or nil
+        local named: {integer} = {}
+        local seen: {[any]: boolean} = {}
+        local visit: any
+        visit = function(x: any): nil
+            if seen[x] then
+                return
+            end
+            seen[x] = true
+            local callee = x.kind == "var" and ev.facts.functionOf[x.var]
+            if callee then
+                named[#named + 1] = callee.index
+            end
+            for key, child in pairs(x) do
+                if type(child) == "table" and not ANNOTATIONS[key] then
+                    visit(child)
+                end
+            end
+        end
+        visit(fn.body)
+        names[fn.index] = named
+    end
+    local changed = true
+    while changed do
+        changed = false
+        for _, fn in ipairs(m.functions) do
+            local marked = found[fn.index] == true
+            for _, index in ipairs(names[fn.index] or {}) do
+                marked = marked or found[index] == true
+            end
+            if marked and not found[fn.index] then
+                found[fn.index], changed = true, true
+            end
+            local parent = fn.parent ~= nil and byIndex[fn.parent]
+            if marked and parent and not found[parent.index] then
+                found[parent.index], changed = true, true
+            end
+        end
+    end
+
+    return found
+end
+
 -- A fold, or nil where folding raises, so the operation is emitted to raise
 -- when it runs.
 local function tryFold(f: any, ...: any): any
@@ -1621,7 +1701,7 @@ end
 local function guestBinary(ev: any, e: any, node: any, op: string, lhs: any, rhs: any): any
     local a = eval(ev, lhs)
     local b = eval(ev, rhs)
-    if isKnown(a) and isKnown(b) then
+    if isKnown(a) and isKnown(b) and not isWord(a) and not isWord(b) then
         local folded = tryFold(numeric.binary, op, a.value, b.value)
         if folded ~= nil then
             return folded
@@ -1638,7 +1718,7 @@ end
 local function guestMadeBinary(ev: any, e: any): any
     local a = eval(ev, e.lhs)
     local b = eval(ev, e.rhs)
-    if isKnown(a) and isKnown(b) then
+    if isKnown(a) and isKnown(b) and not isWord(a) and not isWord(b) then
         local folded = tryFold(numeric.binary, e.op, a.value, b.value)
         if folded ~= nil then
             return folded
@@ -1668,7 +1748,7 @@ local function guestUnary(ev: any, e: any): any
         return equal
     end
     local a = eval(ev, operand)
-    if isKnown(a) then
+    if isKnown(a) and (e.op == "not" or not isWord(a)) then
         local folded = e.op == "not" and K(not numeric.truthy(a.value)) or tryFold(numeric.unary, e.op, a.value)
         if folded ~= nil then
             return folded
@@ -1697,6 +1777,19 @@ local function guestIndex(ev: any, e: any): any
         -- `functiongraph` reads it.
         return guestTyped(ev, guest.lower(ev, "fieldRead", checked, nil, nil), e.type)
     end
+    local columnar = ev.p.columnarByNode
+    if checked ~= nil
+        and columnar ~= nil
+        and columnar[checked] ~= nil
+        and (checked.kind == "dotIndex" or checked.kind == "bracketIndex")
+        and e.object.node == checked.obj
+    then
+        -- A read of a columnar view is the profile's whole: it evaluates the
+        -- view and the row's index the access names, which lie within the
+        -- object, once each.
+        local hook = checked.kind == "dotIndex" and "fieldRead" or "indexRead"
+        return guestTyped(ev, guest.lower(ev, hook, checked, nil, nil), e.type)
+    end
     local requires = ev.p.requireByNode or {}
     if checked ~= nil and checked.kind == "dotIndex" and (requires[checked] or requires[checked.obj]) then
         -- A path the catalog requires a module for (`math.huge`) is read
@@ -1720,6 +1813,11 @@ local function guestIndex(ev: any, e: any): any
     end
     local node = e.node
     local prepared = {[node and node.obj or e] = lift(ev, e, object)}
+    if node ~= nil and node.kind == "bracketIndex" and e.key.node ~= node.expr then
+        -- A key the core form evaluated before the read, as a compound
+        -- assignment's is, once for its read and its store.
+        prepared[node.expr] = lift(ev, e, eval(ev, e.key))
+    end
     -- `t?.name` and `t?.[k]` read as `t.name` and `t[k]` do, where `t` is
     -- present.
     if node ~= nil and (node.kind == "dotIndex" or node.kind == "safeIndex") then
@@ -1901,8 +1999,12 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     -- gives its first, as the arguments fill the callee's parameters.
     local args = singles(ev, e.args)
     -- A call that makes an owner is made, so its release runs when it does.
+    -- Nor is one that computes on `uint64` words, which the interpreter
+    -- would read as signed.
     if fn
         and allKnown(args)
+        and not anyWord(args)
+        and not unsignedFunctions(ev)[fn.index]
         and unobservable(fn)
         and not functioncleanup.freshOwner(node)
         and policy.working(ev.spend)
@@ -2810,7 +2912,10 @@ local function briefLoop(controls: {any}): boolean
         return true
     end
 
-    return (stop - start) / step < RUN_NOW_ITERATIONS
+    -- In floats: an integer distance past the int64 range would wrap to a
+    -- short one.
+
+    return (stop + 0.0 - start) / step < RUN_NOW_ITERATIONS
 end
 
 local function plannedLoop(ev: any, s: any): nil
@@ -3096,7 +3201,17 @@ local function guestValues(ev: any, exprs: {any}, count: integer): any
     -- asks it for them. Every other ownership intrinsic gives one value.
     local node = last ~= nil and not last.single and last.node or nil
     local parts = node ~= nil and node.kind == "call" and node.ownershipIntrinsic == "partition" and count > #exprs
-    if not (spreadsAll(last) or parts) or #exprs > count then
+    -- A call the variables outnumber gives them what it answers as it runs,
+    -- whatever its type says: a chunk's `local a, b = dofile(file)` binds
+    -- both. `functiongraph` asks the profile's `callResults` for them too.
+    local outnumbered = node ~= nil
+        and count > #exprs
+        and (last.kind == "call" or last.kind == "let")
+        and (node.kind == "call" or node.kind == "methodCall")
+        and not construction.bare(node)
+        and node.admitName == nil
+        and node.ownershipIntrinsic == nil
+    if not (spreadsAll(last) or parts or outnumbered) or #exprs > count then
         return evalList(ev, exprs)
     end
     local out: any = {n = count}

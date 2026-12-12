@@ -23,6 +23,7 @@ local cst = require("nupp.compiler.syntax.cst")
 local graph = require("nupp.compiler.vm.graph")
 local namedarguments = require("nupp.compiler.vm.namedarguments")
 local taggedcalls = require("nupp.compiler.vm.taggedcalls")
+local taggedvalues = require("nupp.compiler.vm.taggedvalues")
 local taggedprofile = require("nupp.compiler.vm.taggedprofile")
 
 -- The checked-source graph version the evaluator emits.
@@ -329,10 +330,14 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     })
 end
 
---- A known scalar as the tagged constant the profile would make of it.
-export function constant(ctx: any, value: any): integer
+--- A known scalar as the tagged constant the profile would make of it:
+--- one of `kind` "uint64" the unsigned constant of its word, as the
+--- profile's `literal` makes an unsigned literal.
+export function constant(ctx: any, value: any, kind: string?): integer
     if type(value) == "table" or type(value) == "function" then
         return refuse("a known " .. type(value) .. " as a guest value")
+    elseif kind == "uint64" then
+        return ctx.emit(nil, "K", {taggedvalues.pool(ctx, "uint64", string.format("0x%x", value))}, "tagged")
     end
 
     return taggedcalls.defaultConstant(ctx, nil, value)

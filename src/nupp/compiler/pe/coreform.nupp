@@ -95,7 +95,11 @@ export type Function = {
     col: integer?,
     node: any,
     nested: boolean?,
-    parent: integer?
+    parent: integer?,
+    -- Whether a variable or an expression of the body is a `uint64`, whose
+    -- word a host integer holds without saying so: interpreting the body
+    -- would compute on the word as signed.
+    unsigned: boolean?
 }
 
 --- A record: its stored fields in declaration order and its methods' variables.
@@ -149,6 +153,14 @@ local UNARY: {[string]: boolean} = {["-"] = true, ["not"] = true, ["#"] = true, 
 -- it is reading, or nil when a refusal raises.
 local collected: {string}? = nil
 
+-- Whether the function being desugared holds a `uint64` variable or
+-- expression (`Function.unsigned`).
+local unsigned = false
+
+local function isUnsigned(t: any): boolean
+    return type(t) == "table" and t.tag == "uint64"
+end
+
 -- A refusal names the construct and where it is, so an unsupported program
 -- says what the core form lacks rather than producing a wrong one. While a
 -- function's refusals are collected it is recorded and the construct stands
@@ -179,6 +191,7 @@ end
 -- through a lowering profile look their catalog facts up by.
 local function expressionNode(node: any, out: any): any
     out.type = node.inferredType
+    unsigned = unsigned or isUnsigned(out.type)
     out.node = node
     return position(node, out)
 end
@@ -186,14 +199,15 @@ end
 -- The largest unsigned 64-bit word, in decimal.
 const UINT64_MAX = "18446744073709551615"
 
--- A number literal's value. An unsigned one is its 64-bit word as a host
--- integer, wrapped past the int64 range when written in decimal.
+-- A number literal's value. One with an integer suffix is its 64-bit word
+-- as a host integer, wrapped past the int64 range when written in decimal,
+-- as the catalog's constant of it is (`programgraph`).
 local function number(node: any): any
     local text = node.token.text:gsub("_", "")
     local unsigned = text:match("[Uu][Ll][Ll]$") ~= nil
-    local digits = text:gsub("[Uu]?[Ll][Ll]$", "")
+    local digits, suffixed = text:gsub("[Uu]?[Ll][Ll]$", "")
     local value = tonumber(digits)
-    if unsigned and math.type(value) ~= "integer" and digits:match("^%d+$") then
+    if suffixed > 0 and math.type(value) ~= "integer" and digits:match("^%d+$") then
         digits = digits:gsub("^0+(%d)", "%1")
         if #digits < #UINT64_MAX or #digits == #UINT64_MAX and digits <= UINT64_MAX then
             local word = 0
@@ -205,6 +219,15 @@ local function number(node: any): any
     end
     if value == nil or unsigned and math.type(value) ~= "integer" then
         refuse(node, "number literal " .. text)
+    end
+    -- An integer written where the checker wants a float (`local x: float =
+    -- 1`) is that float, as the catalog's constant of it is.
+    local t = node.inferredType
+    while t ~= nil and (t.tag == "literal" or t.tag == "const") do
+        t = t.tag == "literal" and t.base or t.inner
+    end
+    if t ~= nil and math.type(value) == "integer" and t.tag ~= "integer" and t.tag ~= "int64" and t.tag ~= "uint64" then
+        value = (value as integer) + 0.0
     end
 
     return value
@@ -228,6 +251,7 @@ end
 
 local function newVar(st: any, name: string, definition: any, t: any, owner: integer?): integer
     local n = #st.vars + 1
+    unsigned = unsigned or isUnsigned(t)
     st.vars[n] = {name = name, definition = definition, type = t, owner = owner, state = false}
     if definition ~= nil then
         st.byDefinition[definition] = n
@@ -808,10 +832,17 @@ local function assignment(st: any, out: {any}, stat: any): nil
         write(out, target, expression(st, stat.exprs[1]))
         return
     end
-    -- Every target's place, then every value, then the writes.
+    -- Every target's place, then every value, then the writes, the last
+    -- target's first: a place written twice keeps its leftmost value, as
+    -- Lua and `functiongraph` leave it. Where a target is a variable, one
+    -- a place names is read before it is written.
+    local assigns = false
+    for _, node in ipairs(stat.targets) do
+        assigns = assigns or node.kind == "name"
+    end
     local targets: {any} = {}
     for i, node in ipairs(stat.targets) do
-        targets[i] = place(st, out, node, true)
+        targets[i] = place(st, out, node, true, assigns)
     end
     local temps: {integer} = {}
     for i, target in ipairs(targets) do
@@ -823,8 +854,8 @@ local function assignment(st: any, out: {any}, stat: any): nil
     end
     -- An owner a call's spread results refill is its target's.
     push(out, {kind = "bind", vars = temps, values = values, node = stat})
-    for i, target in ipairs(targets) do
-        write(out, target, var(temps[i], target.type))
+    for i = #targets, 1, -1 do
+        write(out, targets[i], var(temps[i], targets[i].type))
     end
 end
 
@@ -1576,6 +1607,7 @@ local function defineFunction(st: any, fn: any): any
     local body = fn.node
     st.owner = fn.index
     st.loopLabel, st.deliver = nil, nil
+    unsigned = false
     local params: {integer} = {}
     -- Each parameter's ownership mode, `takes`, `borrows` or `exclusive`: a
     -- fact the checker settled, which a tagged graph passes the value for.
@@ -1597,6 +1629,8 @@ local function defineFunction(st: any, fn: any): any
         end
     end
 
+    local statements = body.kind == "shortfn" and body.expr ~= nil and shortBody(st, body) or entered(st, body)
+
     return position(body, {
         index = fn.index,
         name = fn.name,
@@ -1606,7 +1640,8 @@ local function defineFunction(st: any, fn: any): any
         modes = modes,
         -- Type parameters, which a tagged graph erases.
         generic = body.generics ~= nil,
-        body = body.kind == "shortfn" and body.expr ~= nil and shortBody(st, body) or entered(st, body),
+        body = statements,
+        unsigned = unsigned or nil,
         signature = body.signatureType,
         effects = body.effectSummary,
         -- The checked body, which names the function's owner.
