@@ -303,6 +303,10 @@ The compiler, the first JIT tiers and the derived interpreter need only the
 evaluator foundation, so they run side by side. The Specialized JIT tasks,
 which need records, closures or suspension, follow all of `pe-tiers`.
 
+`derived-aot-syntax-start` carries a hold from 2026-12-12: the owner
+folded `derived-aot-delete` into the graph specializer branch, which
+superseded #759 and #763.
+
 - [ ] `pe-tiers` Build the compiler, the baseline JIT and the interpreter (**PARALLEL**) (**PHASE**)
   - [ ] `pe-compiler-track` Compile Nupp through the evaluator
     - [x] `pe-compile-records` Compile records and tables through the evaluator
@@ -353,6 +357,8 @@ which need records, closures or suspension, follow all of `pe-tiers`.
         - [x] `derived-aot-tagged-hooks` Lower the remaining tagged profile hooks through the evaluator
           - The tagged `loop`, `select`, `write`, `when`, `trackTemporary` and `afterCall` hooks lower through the evaluator and agree with `functiongraph` and interpretation.
           - The route summary records no `tagged lowering through` refusal.
+        - [ ] `derived-aot-syntax-start` Confirm the evaluator routes may go on (**MANUAL**)
+          - A person ticks this task on the phase PR once the graph specializer work has landed or the owner lifts the hold.
         - [ ] `derived-aot-syntax` Compile the remaining statements and expressions through the evaluator
           - Module expressions, or-exits (including those that release owners), binops outside their checked binop, pragmas, switch expressions, binding conditions, assignment to globals, `goto`, local type aliases, local function statements, `~>>` and unsigned 64-bit literals lower through the evaluator and agree with `functiongraph` and interpretation.
           - The route summary records none of those refusals and no `acquires cleanups` refusal, `route.forOwner`'s cleanup variant is gone, and the evaluator's graphs pass every gate `route.refusal` checks, so no function falls back for a require-site mismatch, an unresolved value or an evaluator error.
@@ -409,11 +415,13 @@ which need records, closures or suspension, follow all of `pe-tiers`.
   - [x] `pe-region-merges` Accept selections whose arms all leave in the region tree
     - `graph.regions` and the GPU region walk accept a selection with no merge block because every arm returns or jumps out, and the builder test walks the region tree for that shape instead of asserting the missing merge.
 
-### Specialized JIT
+`pe-tier-experiments-start` carries the hold that the task issues of
+these tier tasks (#588 to #594) had from 2026-12-11, with no reason
+posted.
 
-- [ ] `pe-tier-experiments` Compile typed hot code and evaluate the later tier work (**PHASE**)
+- [ ] `pe-typed-hot-code` Compile typed hot code and run the scalar corpus through stitched code (**PHASE**)
   - [ ] `pe-tier-experiments-start` Confirm the tier experiments may start (**MANUAL**)
-    - A person confirms on the phase PR that `typed-hot-code` and the tasks after it may start. Their task issues (#588 to #594) carried `hold` from 2026-12-11 with no reason posted.
+    - A person ticks this task on the phase PR once the owner lets the tier experiments start.
   - [ ] `typed-hot-code` Compile typed hot code with guards and exits
     - Measure guards and uncommon exits using representative shapes and fallback paths.
     - Typed hot functions compile with guards whose failure exits to the interpreter at the same pc, and agree with interpretation on the shape and fallback corpus.
@@ -421,17 +429,20 @@ which need records, closures or suspension, follow all of `pe-tiers`.
   - [ ] `baseline-scalar-corpus` Run the scalar corpus through stitched code
     - Templates cover the opcodes whose handlers can resume another frame, issued through the native frame contract, and the scalar corpus runs through stitched code linked against the real runtime functions and agrees with interpretation.
     - Stitched back edges service pending finalizers as the interpreter's `Jmp` does.
+### Specialized JIT
+
+- [ ] `pe-specialization` Specialize metamethods, verify shape probes and fuse generators (**PHASE**)
   - [ ] `metamethod-specialization` Specialize metamethod and contract sites
     - Guard on observed identity and invalidate when assumptions change. Cover dynamic fallback.
   - [ ] `shape-probes` Verify compiled shape probes
     - Keep probes valid across mutation, replacement and collection.
   - [ ] `generator-fusion` Fuse generators through inlining and escape analysis
     - Compare yielded values, cleanup and suspension under fused and unfused execution.
-  - [ ] `osr-background-jit` Evaluate guarded inlining and background JIT
-    - [ ] `osr-entry` Enter compiled code on the stack
-      - Validate on-stack entry, invalidation and recovery.
-      - A test enters compiled code at a loop back edge of a running interpreter frame, invalidates it, and recovers to the interpreter at the same pc with the same frame values.
-    - [ ] `background-jit` Compile hot functions in the background
-      - Validate publication. Measure scheduling cost and generated code separately.
-      - A test compiles hot functions off the running task, publishes them while the program runs, and the program's results match the no-JIT run.
-      - `bench/jit/results.md` records scheduling cost and generated code size as separate tables.
+- [ ] `osr-background-jit` Evaluate guarded inlining and background JIT (**PHASE**)
+  - [ ] `osr-entry` Enter compiled code on the stack
+    - Validate on-stack entry, invalidation and recovery.
+    - A test enters compiled code at a loop back edge of a running interpreter frame, invalidates it, and recovers to the interpreter at the same pc with the same frame values.
+  - [ ] `background-jit` Compile hot functions in the background
+    - Validate publication. Measure scheduling cost and generated code separately.
+    - A test compiles hot functions off the running task, publishes them while the program runs, and the program's results match the no-JIT run.
+    - `bench/jit/results.md` records scheduling cost and generated code size as separate tables.

@@ -197,20 +197,20 @@ implementation against the shipped client.
     - Depends on spec: `landing-stage-1`
     - Pin representative runtimes, workload inputs and reference controls. Report time and memory with the target, host, and settings.
 ### Runtime and compilation experiments
-- [ ] `runtime-tier-experiments` Advance runtime and compilation experiments (**PARALLEL**) (**PHASE**)
-  - [ ] `gc-measure-then-tune` Measure collection and allocation, then tune the collector
-    - [ ] `gc-measurements` Measure collection and allocation (**PARALLEL**)
-      - [ ] `generational-gc` Measure and verify generational collection
-        - Depends on spec: `landing-stage-1`
-        - Use the shipped minor and incremental modes. Keep full collection and collect-at-every-allocation as controls. Measure minor collection latency, promotion, remembered sets, and retained memory.
-        - The numbers, controls, host and settings are recorded under `docs/evidence/generational-gc/`, and differential tests pass in the minor and incremental modes under collect-at-every-allocation.
-      - [ ] `allocation-fast-path` Measure inline allocation fast paths
-        - Depends on spec: `landing-stage-1`
-        - Preserve collection accounting, safepoints and slow-path behavior while measuring representative cases.
-        - The numbers, cases, host and settings are recorded under `docs/evidence/allocation-fast-path/`, and the collection accounting, safepoint and slow-path tests pass with the fast path on.
-    - [ ] `gc-tuning` Tune the collector after allocation measurements
-      - Compare pause, throughput and resident memory before adopting tuning or compressed references.
-      - The before and after numbers are recorded under `docs/evidence/gc-tuning/`. A change is adopted only when no measured workload gets worse on pause, throughput or resident memory; otherwise the record says why it was not.
+- [ ] `gc-measure-then-tune` Measure collection and allocation, then tune the collector (**PHASE**)
+  - [ ] `gc-measurements` Measure collection and allocation (**PARALLEL**)
+    - [ ] `generational-gc` Measure and verify generational collection
+      - Depends on spec: `landing-stage-1`
+      - Use the shipped minor and incremental modes. Keep full collection and collect-at-every-allocation as controls. Measure minor collection latency, promotion, remembered sets, and retained memory.
+      - The numbers, controls, host and settings are recorded under `docs/evidence/generational-gc/`, and differential tests pass in the minor and incremental modes under collect-at-every-allocation.
+    - [ ] `allocation-fast-path` Measure inline allocation fast paths
+      - Depends on spec: `landing-stage-1`
+      - Preserve collection accounting, safepoints and slow-path behavior while measuring representative cases.
+      - The numbers, cases, host and settings are recorded under `docs/evidence/allocation-fast-path/`, and the collection accounting, safepoint and slow-path tests pass with the fast path on.
+  - [ ] `gc-tuning` Tune the collector after allocation measurements
+    - Compare pause, throughput and resident memory before adopting tuning or compressed references.
+    - The before and after numbers are recorded under `docs/evidence/gc-tuning/`. A change is adopted only when no measured workload gets worse on pause, throughput or resident memory; otherwise the record says why it was not.
+- [ ] `runtime-tier-measurements` Measure frame layouts, backend quality, graph optimizations and result destinations (**PARALLEL**) (**PHASE**)
   - [ ] `frame-layouts` Validate frame and task layout changes
     - Depends on spec: `landing-stage-1`
     - Document root tracing and call/return behavior for any scoped or frame-resident storage introduced by the allocation plan.
@@ -225,10 +225,10 @@ implementation against the shipped client.
   - [ ] `result-destinations` Support caller-owned result destinations across tiers
     - Depends on spec: `landing-stage-1`
     - Verify rooting, aliasing and rollback of partly constructed results.
-  - [ ] `http` Evaluate a Nupp HTTP/1.1 client and server (**PARALLEL**)
-    - [ ] `http-client` Evaluate a Nupp HTTP/1.1 client
-      - Depends on spec: `landing-stage-1`
-      - Protocol, readiness, cancellation and resource tests pass against both the Nupp client and the shipped libcurl client, with the public HTTP surface unchanged, and the comparison is recorded under `docs/evidence/http-client/`.
-    - [ ] `http-server` Evaluate a Nupp HTTP/1.1 server
-      - Depends on spec: `landing-stage-1`
-      - Protocol, readiness, cancellation and resource tests pass against the Nupp server, with the public HTTP surface unchanged, and the results are recorded under `docs/evidence/http-server/`.
+- [ ] `http` Evaluate a Nupp HTTP/1.1 client and server (**PARALLEL**) (**PHASE**)
+  - [ ] `http-client` Evaluate a Nupp HTTP/1.1 client
+    - Depends on spec: `landing-stage-1`
+    - Protocol, readiness, cancellation and resource tests pass against both the Nupp client and the shipped libcurl client, with the public HTTP surface unchanged, and the comparison is recorded under `docs/evidence/http-client/`.
+  - [ ] `http-server` Evaluate a Nupp HTTP/1.1 server
+    - Depends on spec: `landing-stage-1`
+    - Protocol, readiness, cancellation and resource tests pass against the Nupp server, with the public HTTP surface unchanged, and the results are recorded under `docs/evidence/http-server/`.

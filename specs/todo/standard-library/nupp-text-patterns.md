@@ -396,9 +396,13 @@ acceptance under each task.
       - Door: one-way: adds the public `unicode=true` mode of `string.pattern`, which user code selects.
       - Static and dynamic results agree for the specified Unicode feature set.
       - `docs/reference/patterns.md` lists the Unicode table bytes and the package size delta.
+`patterns-specialization-start` carries the hold that the task issues
+of `patterns-dynamic-templates` and `patterns-dynamic-specialization`
+(#751, #752) had from 2026-12-11, with no reason posted.
+
 - [ ] `patterns-specialization-phase` Specialize the matcher with the partial evaluator (**PHASE**)
   - [ ] `patterns-specialization-start` Confirm the matcher specialization may start (**MANUAL**)
-    - A person confirms on the phase PR that `patterns-specialization` may start. The task issues of `patterns-dynamic-templates` and `patterns-dynamic-specialization` (#751, #752) carried `hold` from 2026-12-11 with no reason posted.
+    - A person ticks this task on the phase PR once the owner lets the matcher specialization start.
   - [ ] `patterns-specialization` Specialize the matcher with the partial evaluator (**PARALLEL**)
     - [ ] `patterns-static-specialization` Specialize the matcher on static patterns at build time
       - Depends on spec: `partial-evaluation-compiler`

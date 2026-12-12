@@ -23,5 +23,5 @@ and [window design](../../../design/graphics/graphics-surface/window-design.md) 
   - [ ] `graphics-browser-packet` Decode the packet in a browser
     - A browser JavaScript decoder replays the same packet, and a test shows it decodes the fixture frame and rejects a malformed record with a decode error that names it.
   - [ ] `graphics-transport-decision` Record the GG-1 measurements and decision
-    - `specs/todo/graphics/graphics-surface/gpu-graphics-surface.md` records, for the current renderer, the checked direct builder ABI and the checked packet replay on one offscreen target, the raw samples, declared equivalence margin, verdict under its "Native performance contract" section, allocations, bytes, ABI crossings, command counts and queue submissions.
+    - `specs/design/graphics/graphics-surface/gpu-graphics-surface.md` records, for the current renderer, the checked direct builder ABI and the checked packet replay on one offscreen target, the raw samples, declared equivalence margin, verdict under its "Native performance contract" section, allocations, bytes, ABI crossings, command counts and queue submissions.
     - The same file records the browser packet decoder result and a go or stop decision for native transport.

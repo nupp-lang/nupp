@@ -1,0 +1,9 @@
+name: Minimal
+on:
+  pull_request:
+    types: [closed]
+jobs:
+  close-issue:
+    uses: mtdowling/avoozl/.github/workflows/minimal.yml@v0.6.7
+    permissions:
+      issues: write
