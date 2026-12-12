@@ -2238,8 +2238,7 @@ end
 -- nothing else enters, is made there instead: the other edge does not pay
 -- for it, and the backend makes one compare and branch of the two. The
 -- block takes the operands as parameters in the result's place and makes a
--- literal again. A load that only one edge needs moves the same way, where
--- the block writes nothing after it.
+-- literal again.
 const SINKS: {[string]: boolean} = {NativeICmp = true, IAnd = true}
 
 local function sink(g: any): integer
@@ -2303,15 +2302,7 @@ local function sink(g: any): integer
             if entries[e.target] == 1 and e.target ~= bi and e.target ~= 1 then
                 for i, v in ipairs(e.args) do
                     for at, d in ipairs(b.dst) do
-                        local movable = SINKS[b.op[at]]
-                        if b.op[at] == "NativeLoad" then
-                            -- A load moves past no write.
-                            movable = true
-                            for later = at + 1, #b.op do
-                                movable = movable and not EFFECTS[b.op[later]]
-                            end
-                        end
-                        if moved == 0 and d == v and v > PARAMS and uses[v] == 1 and movable then
+                        if moved == 0 and d == v and v > PARAMS and uses[v] == 1 and SINKS[b.op[at]] then
                             moved, from = i, at
                         end
                     end
