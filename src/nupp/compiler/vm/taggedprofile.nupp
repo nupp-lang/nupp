@@ -2122,6 +2122,17 @@ export function forVersion(version: integer, eliminateRecords: boolean?): any
                     local func = ctx.hold(closure(ctx, entry))
                     local key = ctx.emit(entry, "K", {pool(ctx, "str", name)}, "tagged")
                     ctx.emit(entry, "SetIdx", {ctx.readHeld(held), key, ctx.readHeld(func)}, nil)
+                    -- A method named as a cleanup is registered as it is made.
+                    local registrations = entry.kind == "inlineMethod" and entry.name.cleanupRegistrations or {}
+                    for _, registration in ipairs(registrations) do
+                        local cleanup = ctx.emit(entry, "K", {pool(ctx, "str", registration.cleanup.key)}, "tagged")
+                        ctx.emit(
+                            entry,
+                            "LibCall",
+                            {corelibrary.id("CLEANUP_SET"), cleanup, ctx.readHeld(func)},
+                            "tagged"
+                        )
+                    end
                     ctx.release(func)
                 elseif entry.kind == "recordDecl" and entry.name and ctx.bound(entry.name.definition) then
                     -- The nested record was made first; its table is reached
