@@ -20,8 +20,10 @@ compiler state.
 ### Build speed and shared state
 
 Measure cold and incremental builds once for both efforts. Use the phase
-profile to reduce work in the current compiler. In parallel, measure the
-additional savings from retaining compiler state across clients.
+profile to reduce work in the current compiler. After that speed work lands,
+measure the additional savings from retaining compiler state across clients,
+so the retention pilot never compares an improved emitter against an older
+baseline.
 
 The [reuse benchmark](../../../bench/compiler-reuse/baseline.md) measured
 a 238-second cold self-build, with about 90 seconds in the parallel check, on
@@ -376,7 +378,7 @@ graph TD
   - Verify the resulting compiler and byte-identical fixpoint from the pinned seed.
 - [ ] `shared-compiler-baseline` Run the compiler retention pilot (**PHASE**)
   - Isolate any known baseline defects, including the warm standalone check that accepts an invalid field rename, and use the same compiler algorithms in both routes. Measure direct calls against retained state and record whether the upper bound warrants testing transport.
-  - `bench/compiler-reuse/shared-state.md` records the direct-call and retained-state measurements and whether the upper bound warrants testing transport. When it does not, the same PR records the stop verdict and a spec edit deletes the sharing pilot phase.
+  - `bench/compiler-reuse/shared-state.md` records the direct-call and retained-state measurements and whether the upper bound warrants testing transport. When it does not, the same PR records the stop verdict there, and the stop comment on the phase PR proposes deleting the sharing pilot phase.
 - [ ] `shared-compiler-sharing-pilot` Run the sharing pilot and publish the go/stop verdict (**PHASE**)
   - [ ] `sharing-transport` Serve the retained compiler to concurrent clients
     - Measure disposable transport with concurrent clients.
