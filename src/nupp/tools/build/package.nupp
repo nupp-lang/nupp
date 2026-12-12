@@ -17,6 +17,7 @@ local stable = require("nupp.compiler.stable")
 local deps = require("nupp.tools.build.deps")
 local modulesMod = require("nupp.tools.build.modules")
 local coreSchema = require("nupp.compiler.vm.coregraphschema")
+local coverage = require("nupp.compiler.coverage")
 
 local normalize, join = fs.normalize, fs.join
 local dirname, basename = fs.dirname, fs.basename
@@ -702,12 +703,15 @@ end
 -- A core binary consists of the launcher, a program bundle and the bridge
 -- with its libraries beside that bundle. `options` names the builtins the
 -- target goes without and the target's name, for the refusal of a build
--- that reaches one; the last result is what the package carries of them.
+-- that reaches one, and, for a coverage build, the build's module records,
+-- which receive each instrumented module's sites; the last result is what
+-- the package carries of them.
 function package_.coreBinary(root: string, config: Config, target: Target, outDir: string, output: string, inc: any, digest: function(
     string
 ): string, options: {
     without: {string}?,
-    targetName: string?
+    targetName: string?,
+    modules: {[string]: any}?
 }?): ({[string]: boolean}, string, string, {string}, {string}, {any})
     local host = assert(os.getenv("NUPP_CORE_RUNTIME"), "the core runtime path is unavailable")
     local entry = (target.entries or {})[1] or "nupp.tools.main"
@@ -788,9 +792,53 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
     if embedded ~= nil and embeddedSource ~= nil then
         guestInc.stageCarriedDocument("nupp.embedded", embedded, embeddedSource)
     end
-    local bytes = require(
-        "nupp.core.guestprogramproducer"
-    ).projectBundle(name, path, guestInc, embedded, inspect, rocks)
+    -- A coverage build instruments each module whose sites the build recorded,
+    -- where the bundle compiles it from the same file, and then records the
+    -- sites the lowering numbered: those are what the program's counters are
+    -- filed against.
+    local covered: any = nil
+    const recorded: {[string]: any} = options and options.modules or {}
+    if (config as any)._coverage == true and options ~= nil and options.modules ~= nil then
+        local function absolute(path: string): string
+            return fs.canonical(join(root, path))
+        end
+
+        covered = {
+            path = function(name: string, source: string): string?
+                local record = recorded[name]
+                local manifest = record and record.coverage
+                if manifest
+                and manifest.path
+                and record.sourcePath
+                and absolute(source) == absolute(record.sourcePath)
+                then
+                    return manifest.path
+                end
+
+                return nil
+            end,
+            manifests = {},
+        }
+        coverage.begin(covered)
+    end
+    local built, bytes = pcall(
+        require("nupp.core.guestprogramproducer").projectBundle,
+        name,
+        path,
+        guestInc,
+        embedded,
+        inspect,
+        rocks
+    )
+    if covered ~= nil then
+        coverage.finish()
+        for module, manifest in pairs(covered.manifests as {[string]: any}) do
+            recorded[module].coverage = {path = manifest.path, sites = manifest.sites}
+        end
+    end
+    if not built then
+        error(bytes, 0)
+    end
     local bindings = (config as any)._nativeLibraryBindings or {}
     local libraries, notices = require("nupp.core.guestbuild").packagedLibraryFiles(bytes, bindings)
     local staged: {[string]: string} = {}

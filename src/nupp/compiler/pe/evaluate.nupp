@@ -3128,6 +3128,11 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             guest.lower(ev, "exportNames", s.node)
         elseif kind == "erased" and ev.tagged then
             guest.lower(ev, "erasedStatement", s.node)
+        elseif kind == "probe" then
+            -- A coverage build's count of a site, where this path reaches it.
+            if ev.tagged then
+                guest.lower(ev, "coverageProbe", s.node, nil, s.path, s.key)
+            end
         elseif kind == "eval" and ev.tagged then
             local value = s.value
             local made = value.kind == "let" and value.node ~= nil and value.node.kind == "methodCall" and value.body

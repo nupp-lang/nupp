@@ -1,0 +1,49 @@
+@!internal
+
+--[[
+The counters of a coverage build.
+
+An instrumented module counts a site by storing the site's key in its file's
+counts, which it reads from this module by the file's path
+(`nupp.compiler.coverage`, the tagged profile's `coverageProbe`). Both are
+plain table operations, so a probe is three instructions and no call the
+lowering has to plan; the counting is here. The counts are kept where the
+test runner flushes them from, `_G.__nuppCoverage.hits[path][key]`, looked up
+at each hit so a harness that swaps the global counts into its own.
+]]
+module nupp.runtime.coveragecounter
+
+local function count(path: string, key: string): nil
+    local state: any = rawget(_G, "__nuppCoverage")
+    if type(state) ~= "table" then
+        state = {hits = {}}
+        rawset(_G, "__nuppCoverage", state)
+    end
+    local hits: any = state.hits
+    local file: any = hits[path]
+    if file == nil then
+        file = {}
+        hits[path] = file
+    end
+    file[key] = (file[key] or 0) + 1
+end
+
+-- Each file's counts as a probe sees them: a table that stays empty, whose
+-- every store counts the key stored.
+local files: {[string]: any} = {}
+
+local function fileOf(_: any, path: string): any
+    local file = files[path]
+    if file == nil then
+        file = setmetatable({}, {
+            __newindex = function(_: any, key: string, _: any): nil
+                count(path, key)
+            end
+        })
+        files[path] = file
+    end
+
+    return file
+end
+
+export = setmetatable({}, {__index = fileOf})

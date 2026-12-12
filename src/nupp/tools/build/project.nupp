@@ -641,7 +641,7 @@ local function buildOne(root: string?, opts: project.BuildOptions?): integer
             output,
             session.inc,
             contentDigest,
-            {without = without, targetName = target.name or opts.target or "default"}
+            {without = without, targetName = target.name or opts.target or "default", modules = newState.modules}
         )
         if not ok and type(outputs) == "table" and (outputs as any).builtinRefusals ~= nil then
             -- A builtin the target goes without, reached: one diagnostic for

@@ -261,6 +261,36 @@ end
 local expression: any
 local block: any
 
+-- A coverage build's count of site `id` of the module, with the outcome
+-- `outcome` when the site is a branch: a statement the tagged profile's
+-- `coverageProbe` emits where `node` stands. Nil for a site not numbered.
+local function probe(st: any, node: any, id: integer?, outcome: string?): any
+    if id == nil then
+        return nil
+    end
+
+    return position(node, {
+        kind = "probe",
+        path = st.coverage.manifest.path,
+        key = tostring(id) .. (outcome or ""),
+        node = node
+    })
+end
+
+-- `stats` with the count of site `id` before them.
+local function probed(st: any, stats: {any}, node: any, id: integer?, outcome: string?): {any}
+    local first = probe(st, node, id, outcome)
+    if first == nil then
+        return stats
+    end
+    local out: {any} = {first}
+    for _, s in ipairs(stats) do
+        out[#out + 1] = s
+    end
+
+    return out
+end
+
 -- A loop's body. A label that ends it is where `goto` to it continues the
 -- loop, which is the one goto the core form reads.
 local function loopBlock(st: any, body: any): {any}
@@ -834,14 +864,26 @@ local function switchStatements(st: any, out: {any}, node: any, deliver: any): n
         end
         tests[i], arms[i] = test, arm(a)
     end
+    local sites: any = st.coverage
     local rest: {any} = {}
     if node.elseCase ~= nil then
         rest = arm(node.elseCase)
+        if sites ~= nil then
+            rest = probed(st, rest, node.elseCase, sites.statements[node.elseCase])
+        end
     else
         deliver(rest, const(nil))
     end
     for i = #tests, 1, -1 do
-        rest = {position(node.cases[i], {kind = "if", test = tests[i], yes = arms[i], no = rest})}
+        local a = node.cases[i]
+        local taken = arms[i]
+        if sites ~= nil then
+            -- A coverage build counts the arm's match, then the arm.
+            taken = probed(st, taken, a, sites.statements[a])
+            taken = probed(st, taken, a, sites.branches[a], ":true")
+            rest = probed(st, rest, a, sites.branches[a], ":false")
+        end
+        rest = {position(a, {kind = "if", test = tests[i], yes = taken, no = rest})}
     end
     push(out, rest[1])
 end
@@ -981,6 +1023,9 @@ local function conditional(st: any, out: {any}, stat: any): nil
     local rest: {any} = stat.elseClause and block(st, stat.elseClause.body) or {}
     for i = #stat.clauses, 1, -1 do
         local clause = stat.clauses[i]
+        -- A coverage build counts the way the clause went.
+        local site: integer? = st.coverage ~= nil and st.coverage.branches[clause] or nil
+        rest = probed(st, rest, clause, site, ":false")
         if clause.binding then
             -- `if x = e then`: `x` bound to `e`, the arm taken when it is not
             -- nil, as the tagged profile's `bindingCondition` tests it.
@@ -998,7 +1043,7 @@ local function conditional(st: any, out: {any}, stat: any): nil
                 position(clause, {
                     kind = "if",
                     test = test,
-                    yes = block(st, clause.body),
+                    yes = probed(st, block(st, clause.body), clause, site, ":true"),
                     no = rest
                 })
             }
@@ -1007,7 +1052,7 @@ local function conditional(st: any, out: {any}, stat: any): nil
                 position(clause, {
                     kind = "if",
                     test = expression(st, clause.cond),
-                    yes = block(st, clause.body),
+                    yes = probed(st, block(st, clause.body), clause, site, ":true"),
                     no = rest
                 })
             }
@@ -1294,6 +1339,9 @@ end
 block = function(st: any, node: any): {any}
     local out: {any} = {}
     for _, stat in ipairs(node and node.stats or {}) do
+        if st.coverage ~= nil then
+            push(out, probe(st, stat, st.coverage.statements[stat]))
+        end
         local before = #out
         statement(st, out, stat)
         -- The last statement a checked one became ends it, where a function
@@ -1368,6 +1416,17 @@ local function shortBody(st: any, body: any): {any}
     return {position(body.expr, {kind = "return", values = values, node = node, ends = true})}
 end
 
+-- A statement-bodied function's body, which a coverage build counts the
+-- entry of first.
+local function entered(st: any, body: any): {any}
+    local stats = block(st, body.body)
+    if st.coverage == nil then
+        return stats
+    end
+
+    return probed(st, stats, body, st.coverage.bodies[body.body])
+end
+
 local function defineFunction(st: any, fn: any): any
     local body = fn.node
     st.owner = fn.index
@@ -1402,7 +1461,7 @@ local function defineFunction(st: any, fn: any): any
         modes = modes,
         -- Type parameters, which a tagged graph erases.
         generic = body.generics ~= nil,
-        body = body.kind == "shortfn" and body.expr ~= nil and shortBody(st, body) or block(st, body.body),
+        body = body.kind == "shortfn" and body.expr ~= nil and shortBody(st, body) or entered(st, body),
         signature = body.signatureType,
         effects = body.effectSummary,
         -- The checked body, which names the function's owner.
@@ -1713,6 +1772,9 @@ local function initializer(st: any, root: any): any
             refuse(part, "module initializer block")
         end
         for _, stat in ipairs(part.stats) do
+            if st.coverage ~= nil then
+                push(body, probe(st, stat, st.coverage.statements[stat]))
+            end
             local before = #body
             topLevel(st, body, stat)
             -- As in a block, the statement's temporaries end with it.
@@ -1745,9 +1807,12 @@ end
 --- function whose body holds one keeps a body that refuses to be evaluated
 --- or interpreted, and `refused` maps its checked body to every refusal in
 --- it, in source order.
-export function desugar(root: any, filename: string, refused: {[any]: {string}}?): Module
+--- `sites`, in a coverage build that instruments the module, are its
+--- numbered sites (`nupp.compiler.coverage`), each counted where it stands.
+export function desugar(root: any, filename: string, refused: {[any]: {string}}?, sites: any?): Module
     local st = newState()
     st.filename = filename
+    st.coverage = sites
     for _, part in ipairs(root.blocks) do
         for _, item in ipairs(part.stats) do
             -- An exported declaration is desugared as the local it exports.
