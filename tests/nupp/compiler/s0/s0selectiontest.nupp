@@ -178,16 +178,38 @@ block3():
 ]]
     local framed = compile(deep, false)
     assert(framed.frameBytes > 32768, "S0 select: the frame is in a store's reach")
+    -- The preserved words follow the stack slot, eight scratch words and
+    -- seventeen staging words: x24's first. Each access keeps x16, makes
+    -- the word's page address in it, reaches the word from there and
+    -- reloads x16.
+    local base: integer = (framed.stackOffsets[1] + 40000 + 7) // 8 * 8 + 64 + 17 * 8
+    assert(base > 32760 and base + 5 * 8 <= framed.frameBytes, "S0 select: the preserved words' place")
     local stores: integer = 0
-    local loads: integer = 0
-    for _, word in ipairs(framed.words) do
-        for reg = 24, 28 do
+    for reg = 24, 28 do
+        local offset: integer = base + (reg - 24) * 8
+        local stored: integer = 0
+        local loaded: integer = 0
+        for at, word in ipairs(framed.words) do
             local form = word & ~(0xfff << 10)
-            stores = stores + (form == arm.str(8, reg, 16, 0) and 1 or 0)
-            loads = loads + (form == arm.ldr(8, reg, 16, 0) and 1 or 0)
+            local store = form == arm.str(8, reg, 16, 0)
+            if store or form == arm.ldr(8, reg, 16, 0) then
+                local expected = store and arm.str(8, reg, 16, offset & 4095) or arm.ldr(8, reg, 16, offset & 4095)
+                assert(word == expected, "S0 select: a preserved register's word in a large frame")
+                assert(
+                    framed.words[at - 2] == arm.str(8, 16, 23, 8)
+                    and framed.words[at - 1] == arm.add_imm(64, 16, 23, offset >> 12, 1)
+                    and framed.words[at + 1] == arm.ldr(8, 16, 23, 8),
+                    "S0 select: the address of a preserved register's word"
+                )
+                stored = stored + (store and 1 or 0)
+                loaded = loaded + (store and 0 or 1)
+            end
         end
+        -- The function returns at one place.
+        assert(stored <= 1 and loaded == stored, "S0 select: preserved registers in a large frame")
+        stores = stores + stored
     end
-    assert(stores > 0 and loads == stores, "S0 select: preserved registers in a large frame")
+    assert(stores > 0, "S0 select: no preserved register kept in a large frame")
 
     return "selector entry, spill, cycle, indirect-call, derived-stack refusal and large-frame cases passed"
 end

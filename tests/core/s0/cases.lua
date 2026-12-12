@@ -943,22 +943,45 @@ block3():
             check = function(codes)
                 assert(codes.deep.frameBytes > 32768, "the frame is in a store's reach")
 
-                local function through(load)
-                    return function(word)
-                        for reg = 24, 28 do
-                            local form = load and arm.ldr(8, reg, 16, 0) or arm.str(8, reg, 16, 0)
-                            if word & ~(0xfff << 10) == form then
-                                return true
-                            end
-                        end
+                -- The preserved words follow the stack slot, eight scratch
+                -- words and seventeen staging words: x24's first.
+                local words = codes.deep.words
+                local base = (codes.deep.stackOffsets[1] + 40000 + 7) // 8 * 8 + 64 + 17 * 8
+                assert(base > 32760 and base + 5 * 8 <= codes.deep.frameBytes, "the preserved words' place")
 
-                        return false
+                -- How many times `reg` is stored to (or loaded from) its
+                -- word by exactly: keep x16, make the word's page address
+                -- in it, reach the word from there, reload x16. Any other
+                -- access to `reg` through x16 fails.
+                local function accesses(reg, load)
+                    local offset = base + (reg - 24) * 8
+                    local form = load and arm.ldr or arm.str
+                    local n = 0
+                    for at, word in ipairs(words) do
+                        if word & ~(0xfff << 10) == form(8, reg, 16, 0) then
+                            assert(word == form(8, reg, 16, offset & 4095), "x" .. reg .. " is kept at another word")
+                            assert(words[at - 2] == arm.str(8, 16, 23, 8), "x16 is not kept first")
+                            assert(
+                                words[at - 1] == arm.add_imm(64, 16, 23, offset >> 12, 1),
+                                "x16 is not the page of x" .. reg .. "'s word"
+                            )
+                            assert(words[at + 1] == arm.ldr(8, 16, 23, 8), "x16 is not reloaded")
+                            n = n + 1
+                        end
                     end
+
+                    return n
                 end
 
-                local stores = inspect.count(codes, "deep", through(false))
+                local stores = 0
+                for reg = 24, 28 do
+                    local stored = accesses(reg, false)
+                    assert(stored <= 1, "x" .. reg .. " is stored twice")
+                    -- The function returns at one place.
+                    assert(accesses(reg, true) == stored, "x" .. reg .. " is not loaded as it was stored")
+                    stores = stores + stored
+                end
                 assert(stores > 0, "no preserved register is stored through a made address")
-                assert(inspect.count(codes, "deep", through(true)) == stores, "a stored register is not loaded")
             end
         }
     }
