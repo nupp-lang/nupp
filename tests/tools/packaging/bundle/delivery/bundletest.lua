@@ -117,7 +117,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
     -- The output directory is also where native dependencies build, and their
     -- trees are full of .lua that is examples, tests and scripts, some of which is
     -- not a valid module -- so a program carries what the build compiled, not
-    -- what it finds. This one arrives after the fact, the way cargo's does.
+    -- what it finds. This one arrives after the fact, the way a native build's does.
     assert(os.execute("mkdir -p '" .. dir .. "/build/native/examples'") == 0)
     local intruder = assert(io.open(dir .. "/build/native/examples/tool.lua", "wb"))
     intruder:write("#!/usr/bin/env lua\nprint('not a module')\n")

@@ -88,11 +88,46 @@ export function context(ev: any, p: any, owner: any, operand: any): any
             return builder.emit(b, op, args)
         end)
     end
+    -- A held value is a builder variable, so a lowering may `write` it and
+    -- read it where paths meet. Until it is written it reads as the value it
+    -- held. A value held where no block is open yet (a pending merge) gets no
+    -- variable, since writing one would open the merge early.
     ctx.hold = function(value: integer): any
-        return {value}
+        local handle: any = {value}
+        if type(b.current) == "number" then
+            handle.var = builder.temp(b)
+            builder.write(b, handle.var, value)
+        end
+
+        return handle
     end
     ctx.readHeld = function(handle: any): integer
+        if handle.written then
+            return builder.read(b, handle.var)
+        end
+
         return handle[1]
+    end
+    ctx.write = function(handle: any, value: integer): nil
+        if handle.var == nil or not builder.reachable(b) then
+            return refuse("write of a value held before its block opened")
+        end
+        handle.written = true
+        builder.write(b, handle.var, value)
+    end
+    -- `yes` where `condition` holds, else `no`, joined as `functiongraph`'s
+    -- select joins them.
+    ctx.select = function(node: any, condition: integer, yes: integer, no: integer): integer
+        local var = builder.temp(b)
+        builder.write(b, var, no)
+        at(node, function(): nil
+            local sel = builder.select(b, condition)
+            builder.arm(b, sel, 1)
+            builder.write(b, var, yes)
+            builder.join(b, sel)
+        end)
+
+        return builder.read(b, var)
     end
     ctx.release = function(handle: any): nil
     end
@@ -191,10 +226,49 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     ctx.knownStep = function(node: any): any
         return ev.knownSteps and ev.knownSteps[node]
     end
-    for _, name in ipairs({"varargPack", "when", "select", "write", "trackTemporary", "afterCall", "loop"}) do
-        ctx[name] = function(...: any): any
-            return refuse("tagged lowering through " .. name)
+    -- The pack of extra arguments of a variadic function: its parameter
+    -- after the fixed ones, which every block reads.
+    ctx.varargPack = function(): integer
+        if ev.pack == nil then
+            return refuse("`...` outside a variadic function")
         end
+
+        return ev.pack
+    end
+    -- A guarded operation of the profile's, such as a zero step's raise:
+    -- `action` runs where `condition` holds, or where it does not with
+    -- `unless`, and the paths meet after it as `functiongraph`'s do.
+    ctx.when = function(node: any, condition: integer, action: any, _: boolean?, unless: boolean?): nil
+        at(node, function(): nil
+            local sel = builder.select(b, condition)
+            builder.arm(b, sel, unless and 2 or 1)
+            action(ctx, node)
+            builder.join(b, sel)
+        end)
+    end
+    -- A loop a library form builds, such as table.sort's comparator calls:
+    -- the header evaluates `step`, whose truth goes round again, and `body`
+    -- emits one iteration, as `functiongraph`'s loop does. What either needs
+    -- across iterations it holds, so the loop may write any variable.
+    ctx.loop = function(node: any, step: any, body: any): nil
+        at(node, function(): nil
+            local lp = builder.loop(b)
+            local condition = step(ctx, node)
+            if builder.reachable(b) then
+                builder.test(b, lp, condition)
+                body(ctx, node)
+            end
+            builder.endLoop(b, lp)
+        end)
+    end
+    -- A fresh result owns a cleanup only in a function that acquires
+    -- cleanups, whose context `cleanups` gives its own hooks; elsewhere, as
+    -- in `functiongraph`, tracking it does nothing, and nothing continues
+    -- a call past a failure.
+    ctx.trackTemporary = function(_: any, _: integer): nil
+    end
+    ctx.afterCall = function(_: any, _: integer?, _: integer): integer?
+        return refuse("call continuation outside a function that acquires cleanups")
     end
 
     return setmetatable(ctx, {

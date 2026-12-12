@@ -94,21 +94,6 @@ function M.theFacadeSharesTheApplicationColorPolicy()
     end)
 end
 
-function M.embeddedHostsGetAnEmptyArgumentTable()
-    local previousArgs, previousModule = rawget(_G, "arg"), package.loaded["io.cli"]
-    rawset(_G, "arg", nil)
-    package.loaded["io.cli"] = nil
-    local ok, problem = pcall(function()
-        local cli = require("io.cli")
-        test.eq(type(cli.args), "table")
-        test.eq(next(cli.args), nil)
-        test.eq(rawget(_G, "arg"), nil, "loading CLI helpers must not create a global")
-    end)
-    rawset(_G, "arg", previousArgs)
-    package.loaded["io.cli"] = previousModule
-    assert(ok, problem)
-end
-
 function M.bareArgIsNotACheckedGlobal()
     local parser = require("nupp.compiler.syntax.parser")
     local checker = require("helpers.fragment")
@@ -124,106 +109,6 @@ function M.bareArgIsNotACheckedGlobal()
             or diagnostic.code == "NUPP2105" and diagnostic.msg:find('unknown variable "arg"', 1, true) ~= nil
     end
     test(refused, "bare arg must not expose the CLI library or raw argv")
-end
-
-function M.theTypedFacadeKeepsProvidersAliasesAndShadowing()
-    local parser = require("nupp.compiler.syntax.parser")
-    local checker = require("helpers.fragment")
-    local program = require("program")
-    local loadImage = assert(rawget(_G, "__nupp_load_image"))
-    local environment = require("nupp.compiler.project.env").new(".")
-    local runtime = require("nupp.compiler.runtime")
-
-    local function compile(path, env, name, source)
-        if source == nil then
-            local file = assert(io.open(path, "rb"))
-            source = file:read("*a")
-            file:close()
-        end
-        local parsed = parser.parse(source, path)
-        if #parsed.errors > 0 then
-            return nil, parsed.errors[1].msg
-        end
-        local diags = checker.check(parsed, path, env)
-        if #diags > 0 then
-            return nil, diags[1].msg
-        end
-        local ok, image = pcall(program.image, parsed, name, path)
-        if not ok then
-            return nil, tostring(image)
-        end
-
-        return image
-    end
-
-    local removeLoader = runtime.install(environment, compile, nil, nil, function(image)
-        return loadImage(image)
-    end)
-    local ok, problem = pcall(function()
-        local code, reason = compile("tests/fixtures/argfacade.nupp", environment)
-        test(code, reason)
-        assert(loadImage(code))()
-        local acceptingSource = [[
-local cli = require("io.cli")
-
-@cli(preserveunknown = true)
-@derive(cli.arguments)
-local record Forwarded
-    @cli(arity = "optionalattached", constant = "")
-    profile: string?
-    @cli(constantaliases = {json = "json"})
-    format: "text" | "json" = "text"
-    @cli(arity = "attachedonly")
-    output: string?
-    @cli(remainder = true)
-    arguments: {string} = {}
-end
-
-local value, problem = cli.parse(Forwarded, {"--json", "--profile=fast", "--output=out", "--other", "value"})
-assert(value ~= nil, problem and problem.message)
-assert(value.format == "json" and value.profile == "fast" and value.output == "out")
-assert(#value.arguments == 2 and value.arguments[1] == "--other" and value.arguments[2] == "value")
-local bare = assert(cli.parse(Forwarded, {"--profile"}))
-assert(bare.profile == "")
-local separated, missingAttached = cli.parse(Forwarded, {"--output", "out"})
-assert(separated == nil and missingAttached ~= nil)
-local schema = assert(cli.schema(Forwarded))
-assert(schema.preserveUnknown == true)
-assert(schema.fields[1].arity == "optionalattached" and schema.fields[3].arity == "attachedonly")
-
-@cli(stopatfirstargument = true)
-@derive(cli.arguments)
-local record Stopped
-    flag: boolean = false
-    @cli(remainder = true)
-    arguments: {string} = {}
-end
-local stopped = assert(cli.parse(Stopped, {"program", "--flag"}))
-assert(not stopped.flag and #stopped.arguments == 2 and stopped.arguments[2] == "--flag")
-cli.withcolormode("never", function()
-    local listing: cli.Table = cli.table(io.stdout)
-        :column("count", align = "right", minimumwidth = 4)
-        :column("description")
-        :headings(false)
-        :row()
-        :cell("7")
-        :cell("done", note = " (ok)")
-    assert(listing:tostring() == "   7  done (ok)\n")
-end)
-]]
-        local accepted, failure = compile(
-            "tests/fixtures/arg_annotation_acceptor.nupp",
-            environment,
-            nil,
-            acceptingSource
-        )
-        test(accepted, failure)
-        assert(loadImage(accepted))()
-    end)
-    removeLoader()
-    if not ok then
-        error(problem, 0)
-    end
 end
 
 return M

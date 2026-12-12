@@ -190,7 +190,7 @@ local function survey(m: Module): any
             local callee = e.callee.kind == "var" and functionOf[e.callee.var]
             local rets = callee and callee.signature and callee.signature.rets
             return not (rets and rets[1] and not nullableType(rets[1]))
-        elseif kind == "prim" or kind == "index" or kind == "global" then
+        elseif kind == "prim" or kind == "index" or kind == "global" or kind == "vararg" then
             return true
         end
 
@@ -1186,6 +1186,10 @@ local function call(ev: any, e: any, decision: any?): any
             return knownList(results)
         end
     end
+    if fn.vararg ~= nil then
+        -- A native graph has no pack of extra arguments to pass or read.
+        refuse(ev, e, "call of variadic " .. fn.name .. " in a native graph")
+    end
     builder.position(ev.b, e.line or 0, e.col or 0)
     policy.emitted(ev.spend, builder.emitted(ev.b))
     local how = policy.call(ev.spend, {
@@ -1425,7 +1429,11 @@ end
 local function guestBinding(ev: any, e: any): any
     local v = ev.m.vars[e.var]
     local value = ev.ctx.captures[v.definition]
-    if value == nil and v.owner == nil and e.node ~= nil then
+    if e.node ~= nil and e.node.captureValue then
+        -- What a closure that takes it was given: the profile reads its
+        -- taking slot, as `functiongraph` does.
+        return guestTyped(ev, guest.lower(ev, "constant", e.node, nil, nil), v.type)
+    elseif value == nil and v.owner == nil and e.node ~= nil then
         -- One the module binds without a capture, such as a foreign
         -- function: read as the profile reads it, as `functiongraph` does.
         return guestTyped(ev, guest.lower(ev, "constant", e.node, nil, nil), v.type)
@@ -1481,10 +1489,16 @@ local function guestFunction(ev: any, s: any): nil
         builder.write(ev.b, slot.value, initial)
         local value = guest.lower(ev, "closure", s.node, nil, nil)
         guest.lower(ev, "writeBinding", s.node, nil, key, initial, value)
+        if ev.cleanups ~= nil then
+            cleanups.owns(ev, s.node, value)
+        end
         return
     end
     local value = guest.lower(ev, "closure", s.node, nil, nil)
     builder.write(ev.b, slot.value, guest.lower(ev, "initializeBinding", s.node, nil, key, value))
+    if ev.cleanups ~= nil then
+        cleanups.owns(ev, s.node, value)
+    end
 end
 
 local function checkedNode(ev: any, e: any, kind: string): any
@@ -1658,6 +1672,29 @@ local function owned(ev: any, node: any, value: any): any
     return value
 end
 
+-- Whether `e`, ending a list, gives the list every value it has in a guest
+-- graph: `...`, or a call giving other than one result, unless
+-- parenthesized. The tagged profile lowers such a list from its checked node.
+local function spreadsAll(e: any): boolean
+    local node = e ~= nil and not e.single and e.node or nil
+    if node == nil then
+        return false
+    end
+
+    return e.kind == "vararg" or (node.kind == "call" or node.kind == "methodCall") and graph.expandsResults(node)
+end
+
+-- One value of each expression of `exprs`, as arguments that fill the
+-- parameters of the function they are passed to are given.
+local function singles(ev: any, exprs: {any}): any
+    local out: any = {n = #exprs}
+    for i, e in ipairs(exprs) do
+        out[i] = eval(ev, e)
+    end
+
+    return out
+end
+
 -- The call `e`, computed when its callee is a function of the module that
 -- interpreting cannot betray and every argument is known, and otherwise
 -- lowered as the profile lowers it, for its value or, with `statement`, for
@@ -1684,7 +1721,9 @@ local function guestCall(ev: any, e: any, statement: boolean): any
         end
         return pack(guestTyped(ev, owned(ev, node, guest.lower(ev, "call", node, nil, nil)), e.type))
     end
-    local args = evalList(ev, e.args)
+    -- Otherwise each argument is one value: a last call giving several
+    -- gives its first, as the arguments fill the callee's parameters.
+    local args = singles(ev, e.args)
     -- A call that makes an owner is made, so its release runs when it does.
     if fn
         and allKnown(args)
@@ -1775,6 +1814,9 @@ local function guestEval(ev: any, e: any): any
         return results.n > 0 and results[1] or K(nil)
     elseif kind == "index" then
         return guestIndex(ev, e)
+    elseif kind == "vararg" then
+        -- `...` as one value: the first of the pack.
+        return guest.lower(ev, "vararg", e.node, nil, nil)
     elseif kind == "member" then
         -- A member of a module a constant requires, read as the profile
         -- reads a qualified path: the require, then the member in it.
@@ -1790,7 +1832,10 @@ local function guestEval(ev: any, e: any): any
     elseif kind == "table" then
         return guestTyped(ev, guest.lower(ev, "tableConstructor", checkedNode(ev, e, "tableExpr"), nil, nil), e.type)
     elseif kind == "closure" then
-        return guestTyped(ev, guest.lower(ev, "closure", checkedNode(ev, e, "funcExpr"), nil, nil), e.type)
+        -- A closure that takes a capture owns it until what receives the
+        -- closure takes it.
+        local node = checkedNode(ev, e, "funcExpr")
+        return guestTyped(ev, owned(ev, node, guest.lower(ev, "closure", node, nil, nil)), e.type)
     elseif kind == "test" then
         -- `v is T`, as the profile tests the checked node, with the operand
         -- evaluated here.
@@ -1806,7 +1851,7 @@ local function guestEval(ev: any, e: any): any
     return nil
 end
 
-eval = function(ev: any, e: any): any
+local function evalExpression(ev: any, e: any): any
     local kind = e.kind
     if ev.tagged and kind == "global" and not LIBRARIES[e.name] then
         -- A global or builtin, read as the tagged profile reads one.
@@ -1891,17 +1936,34 @@ eval = function(ev: any, e: any): any
     return refuse(ev, e, "expression " .. tostring(kind))
 end
 
+eval = function(ev: any, e: any): any
+    local x = evalExpression(ev, e)
+    -- A value written into a moved (or never filled) owner takes over its
+    -- release from here, as `functiongraph`'s `expression` hands it on.
+    if ev.cleanups ~= nil
+        and e.node ~= nil
+        and ev.coreOf[e.node] == e
+        and cleanups.refills(ev, e.node)
+        and builder.reachable(ev.b)
+    then
+        local value = lift(ev, e, x)
+        cleanups.reinitialize(ev, e.node, value)
+        return value
+    end
+
+    return x
+end
+
 -- Values of an expression list, the last call or primitive supplying all of
 -- its results.
 evalList = function(ev: any, exprs: {any}): any
     local out: any = {n = #exprs}
     for i, e in ipairs(exprs) do
-        -- A guest call gives the profile's one result, so a list may not
-        -- end in one whose every result it takes, as `local _, n =
-        -- s:gsub(p, r)` and `return f()` do when the call gives other than
-        -- one.
-        local node = ev.tagged and i == #exprs and not e.single and e.node or nil
-        if node ~= nil and (node.kind == "call" or node.kind == "methodCall") and graph.expandsResults(node) then
+        -- A guest call gives the profile's one result, so a list ending in
+        -- one whose every result it takes, or in `...`, is the profile's to
+        -- lower: a binding's (`guestValues`), a return's (`returnFrom`) or
+        -- a call's (`guestCall`).
+        if ev.tagged and i == #exprs and spreadsAll(e) then
             refuse(ev, e, "call whose every result a list takes")
         end
         if i == #exprs and (e.kind == "call" and not e.single or e.kind == "prim") then
@@ -2108,6 +2170,9 @@ local function loopWrites(ev: any, s: any): any
             out[slot.presence] = true
         end
     end
+    if ev.cleanups ~= nil then
+        cleanups.loopWrites(ev, out)
+    end
 
     return out
 end
@@ -2283,7 +2348,11 @@ local function loop(ev: any, s: any): nil
     local loops = frame(ev).loops
     -- Each iteration is a scope, which a `repeat` test is in.
     local iteration = opened(ev)
-    loops[#loops + 1] = {lp = lp, depth = iteration}
+    local top: any = {lp = lp, depth = iteration}
+    if s.repeats and iteration ~= nil then
+        top.body, top.skips = s.body, {}
+    end
+    loops[#loops + 1] = top
     local mark = #ev.undo
     local start = 1
     local leading = leadingTest(ev, s)
@@ -2309,6 +2378,18 @@ local function loop(ev: any, s: any): nil
     exec(ev, s.body, start)
     if not s.repeats then
         closed(ev, iteration)
+    end
+    if top.skips ~= nil and #top.skips > 0 then
+        if builder.reachable(b) then
+            builder.continueLoop(b, lp)
+        end
+        for _, skip in ipairs(top.skips) do
+            builder.place(b, skip.label)
+            if builder.reachable(b) then
+                cleanups.skipped(ev, skip.kept, nil)
+                builder.continueLoop(b, lp)
+            end
+        end
     end
     if lp.continuing ~= 0 or builder.reachable(b) then
         builder.continuing(b, lp)
@@ -2512,11 +2593,9 @@ local function returnFrom(ev: any, s: any): nil
         return
     end
     if ev.tagged and s.node ~= nil then
-        -- `return f()` gives every result the call gives, as the tagged
-        -- profile's return lowers it.
-        local last = s.values[#s.values]
-        local node = last ~= nil and not last.single and last.node or nil
-        if node ~= nil and (node.kind == "call" or node.kind == "methodCall") and graph.expandsResults(node) then
+        -- `return f()` gives every result the call gives, and `return ...`
+        -- the whole pack, as the tagged profile's return lowers them.
+        if spreadsAll(s.values[#s.values]) then
             guest.lower(ev, "returnStatement", s.node)
             return
         end
@@ -2685,7 +2764,18 @@ local function leave(ev: any, s: any, signal: integer): nil
         end
     end
 
-    if top.depth ~= nil then
+    if signal == CONTINUE and top.skips ~= nil then
+        -- A `repeat`'s test reads the body's own owners, which close after
+        -- it: only the scopes this leaves inside the body release here. The
+        -- path waits at a label until the body is built, when the owners
+        -- declared after it are known.
+        local kept = top.bodyDepth as integer
+        local label = builder.label(ev.b)
+        cleanups.leave(ev, kept, nil, "continueStmt", function(): nil
+            builder.jump(ev.b, label)
+            top.skips[#top.skips + 1] = {label = label, kept = kept}
+        end)
+    elseif top.depth ~= nil then
         -- The owners of the scopes it leaves release on its path alone.
         cleanups.leave(ev, top.depth, nil, signal == BREAK and "breakStmt" or "continueStmt", jump)
     else
@@ -2698,21 +2788,21 @@ end
 -- as the tagged profile's `callResults` lowers `local ok, err = pcall(f)`.
 local function guestValues(ev: any, exprs: {any}, count: integer): any
     local last = exprs[#exprs]
-    local node = last ~= nil and not last.single and last.node or nil
-    if node == nil
-        or #exprs > count
-        or node.kind ~= "call" and node.kind ~= "methodCall"
-        or not graph.expandsResults(node)
-    then
+    if not spreadsAll(last) or #exprs > count then
         return evalList(ev, exprs)
     end
     local out: any = {n = count}
     for i = 1, #exprs - 1 do
         out[i] = eval(ev, exprs[i])
     end
-    local results = guest.lower(ev, "callResults", node, nil, count - #exprs + 1)
+    -- `local a, b = ...` reads the pack, as the profile's `callResults` does.
+    local results = guest.lower(ev, "callResults", last.node, nil, count - #exprs + 1)
     for j, value in ipairs(results or {}) do
         out[#exprs - 1 + j] = value
+    end
+    -- The last call was not evaluated as an expression.
+    if last.node.kind == "call" or last.node.kind == "methodCall" then
+        out.spread = last.node
     end
 
     return out
@@ -2722,6 +2812,12 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
     local b = ev.b
     local scope = frame(ev).scope
     local mark = #scope
+    -- The `repeat` whose body these are, in a function that holds owners.
+    local loops = frame(ev).loops
+    local repeating = loops[#loops]
+    if repeating ~= nil and repeating.body ~= stats then
+        repeating = nil
+    end
     -- In a function that holds owners, how many it held as the checked
     -- statement being run started, whose temporaries its end releases.
     local open: integer? = nil
@@ -2750,6 +2846,11 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
         end
         if ev.cleanups ~= nil and open == nil then
             open = cleanups.depth(ev)
+            -- Owners declared before a statement of the body itself, outside
+            -- any `do` block in it, are the body's own.
+            if repeating ~= nil and #blocks == 0 then
+                repeating.bodyDepth = open
+            end
         end
         if ev.cleanups ~= nil then
             for _ = 1, s.opens or 0 do
@@ -2762,7 +2863,7 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             if not builder.reachable(b) then
                 break
             end
-            if ev.cleanups ~= nil and s.node ~= nil and s.node.automaticOwners ~= nil then
+            if ev.cleanups ~= nil and s.node ~= nil and s.node.kind == "localStmt" and cleanups.binds(s.node) then
                 -- A name that owns its value holds it from here.
                 local made: {integer} = {}
                 for j in ipairs(s.vars) do
@@ -2770,6 +2871,13 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
                     values[j] = made[j]
                 end
                 cleanups.bind(ev, s.node, made)
+            elseif ev.cleanups ~= nil and s.node ~= nil and s.node.kind == "assignStmt" and values.spread ~= nil then
+                -- A moved owner the call's results refill holds its result.
+                local j = cleanups.refilledFromResults(ev, s.node, values.spread)
+                if j ~= nil then
+                    values[j] = lift(ev, s, values[j] or K(nil))
+                    cleanups.refillFromResults(ev, values.spread, values[j])
+                end
             end
             for j, n in ipairs(s.vars) do
                 write(ev, s, varSlot(ev, n), values[j] or K(nil), true)
@@ -2897,6 +3005,8 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
     -- fixed.
     if fn.generic then
         refuse(ev, fn, "generic function in a native graph")
+    elseif fn.vararg ~= nil then
+        refuse(ev, fn, "variadic function in a native graph")
     end
     for _, mode in pairs(fn.modes or {}) do
         if mode ~= "borrows" then
@@ -3062,7 +3172,7 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
         return operand(ev, node)
     end)
     if ev.profile ~= nil then
-        cleanups.start(ev, chosen)
+        cleanups.start(ev, chosen, owner)
     end
     if fn.line then
         builder.position(b, fn.line, fn.col or 0)
@@ -3071,7 +3181,18 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
         write(ev, fn, varSlot(ev, n), guestTyped(ev, i, m.vars[n].type), true)
         bindScope(ev, n)
     end
+    if fn.vararg ~= nil then
+        -- The pack of extra arguments is the parameter after the fixed ones,
+        -- which the profile reads `...` from (`guest.context`'s `varargPack`).
+        ev.pack = #fn.params + 1
+    end
     guest.lower(ev, "entryBindings", owner.node)
+    local named = fn.vararg and fn.vararg.var
+    if named ~= nil then
+        -- `...items` binds the pack's table on entry, as `functiongraph` does.
+        write(ev, fn, varSlot(ev, named), guest.lower(ev, "namedVararg", fn.vararg.node), true)
+        bindScope(ev, named)
+    end
     exec(ev, fn.body)
     if builder.reachable(b) and ev.cleanups ~= nil then
         cleanups.ret(ev, owner.node, true)

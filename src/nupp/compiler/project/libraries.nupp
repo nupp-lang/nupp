@@ -203,7 +203,7 @@ export function resolve(root: string, config: any, options: any?): Plan
     end
     local native = {}
     for name, dependency in pairs(config.dependencies or {}) do
-        if dependency.kind == "c" or dependency.kind == "cargo" then
+        if dependency.kind == "c" then
             native[name] = dependency
         end
     end
@@ -322,18 +322,6 @@ export function resolve(root: string, config: any, options: any?): Plan
                 binding.path, binding.reference = at, reference(at)
             else
                 binding.error = ("native library %q has not been built; expected %s"):format(name, at)
-            end
-        end
-        if dependency.kind == "cargo" and target ~= nil then
-            local actual = dependency.target or hostTarget
-            local sameWindowsAbi = actual ~= nil
-                and actual:match("^[^-]+") == target:match("^[^-]+")
-                and actual:find("windows", 1, true)
-                and target:find("windows", 1, true)
-            if actual ~= nil and actual ~= target and not sameWindowsAbi then
-                binding.error = (
-                    "native Cargo library %q targets %s, not %s; set dependencies.%s.target explicitly"
-                ):format(name, actual, target, name)
             end
         end
         bindings[name] = binding

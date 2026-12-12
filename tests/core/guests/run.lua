@@ -204,10 +204,23 @@ local CASES = {
     {"peStateLowered", 0x7FFF00000000184F},
     -- Owners released at return, at the body's end and on error, owners of
     -- a call's later results, statement temporaries, and owners of nested
-    -- scopes released at their ends, at break and at continue, built both
-    -- ways (pecleanupstest).
-    {"peCleanups", 0x7FFF0000018FFFA1},
-    {"peCleanupsLowered", 0x7FFF0000018FFFA1},
+    -- scopes released at their ends, at break and at continue, owners
+    -- returned, moved, taken and taken by own.attemptall, owners dropped,
+    -- lent and refilled, owners closures take, adopted owners, fields
+    -- taken out of a record and owners a protected call answers, built
+    -- both ways (pecleanupstest).
+    {"peCleanups", 0x7FFF63FFFFFFFFA1},
+    {"peCleanupsLowered", 0x7FFF63FFFFFFFFA1},
+    -- Variadic functions, `...`, the pack spread into calls, returns,
+    -- tables and bindings, and lists that take every result of a call,
+    -- built both ways (pevarargstest).
+    {"peVarargs", 0x7FFF002F093C7820},
+    {"peVarargsLowered", 0x7FFF002F093C7820},
+    -- table.sort's and string.gsub's library loops, a numeric loop's
+    -- zero-step refusal and an exact integer chain's fallback, built both
+    -- ways (petaggedhookstest).
+    {"peTaggedHooks", 0x7FFF000009A5617E},
+    {"peTaggedHooksLowered", 0x7FFF000009A5617E},
     -- A hot loop, interpreted here; petieruptest tiers it up.
     {"peTierUp", 0x7FFF000000263928},
     {"callsProtected", 0x7FFF00001E76EFC7},
@@ -889,7 +902,7 @@ local SOURCES = {
 }
 -- Lua text a case loads with `load`, compiled here as that text named so,
 -- kept under the text's own digest.
-local TEXT_SOURCES = {testrunner = {{"tests/cache.lua", "nupp:test-cache"}}}
+local TEXT_SOURCES = {testrunner = {{"tests/cache.lua", "nupp:test-cache"}, {"tests/deal.lua", "nupp:test-deal"}}}
 -- The program arguments a case is run with, after the bridge's own.
 -- The bench entry measures one case, writes its record as JSON on standard
 -- output, and writes the record file it always writes nowhere.

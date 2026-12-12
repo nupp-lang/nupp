@@ -29,7 +29,7 @@ concurrency:
 
 env:
   # Suites that load modules the compiler bundle does not carry.
-  SUITES: nativephysicalgraphtest nativeobjecthashtest pehandlertest nativegraphcliftest nativejittest
+  SUITES: nativephysicalgraphtest nativeobjecthashtest pehandlertest
 
 jobs:
   verify:

@@ -10,7 +10,6 @@ C calls, including the calls that enter libffi itself.
 in `scripts/toolchain.pins`, with matching headers and its own upstream notice.
 It uses the existing target/compiler/configuration cache and integrity checks.
 The matching-header layout/call/closure probe must pass before cache publication.
-No Cargo, rustc, rustup or cargo-c is required to build or consume that artifact.
 There is no system-library fallback. The artifact-relative import
 `@/lib/libnuppffi` is a verified alias for the upstream library. A core bundle
 carries those library bytes at `lib/libnuppffi` with the upstream notice.

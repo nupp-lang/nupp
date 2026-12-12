@@ -36,36 +36,6 @@ local function runScript(body)
     return output
 end
 
-function M.anOrdinaryJsonRequireLoadsLunajsonAndNoAotDecoder()
-    local names = {}
-    for _, name in ipairs(AOT_ONLY) do
-        names[#names + 1] = string.format("%q", name)
-    end
-    local output = runScript(
-        string.format(
-            [[
-        local json = require("serde.json")
-        local value = json.decodevalue('{"a":[1,2,3],"b":"x"}')
-        assert(value.b == "x" and #value.a == 3, "the default provider decodes")
-        assert(json.encodevalue(json.asarray({1, 2})) == "[1,2]", "the default provider encodes")
-        if package.loaded["nupp.runtime.provider.lunajson"] == nil then
-            print("MISSING lunajson")
-        end
-        for _, name in ipairs({%s}) do
-            if package.loaded[name] ~= nil then
-                print("LOADED " .. name)
-            end
-        end
-        print("done")
-    ]],
-            table.concat(names, ", ")
-        )
-    )
-    assert(output:find("done", 1, true), "the spawned check did not finish: " .. output)
-    assert(not output:find("MISSING lunajson", 1, true), "ordinary JSON use did not resolve Lunajson: " .. output)
-    assert(not output:find("LOADED ", 1, true), "ordinary JSON use loaded an AOT-only module: " .. output)
-end
-
 function M.valueBuildingWithoutByteViewsDoesNotLoadStorage()
     local output = runScript(
         [[

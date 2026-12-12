@@ -94,7 +94,7 @@ to `outDir/lib` and bind them relative to the executable,
 so the output can move to another directory. The deployed program does not read
 the build machine's override variable.
 
-A C or Cargo dependency also declares a logical library under its dependency
+A C dependency also declares a logical library under its dependency
 name. It uses the artifact the build actually produced, including a custom
 output filename, and needs no generated binding. This runtime supports shared
 native dependencies; its binary target does not provide static dependency linkage.

@@ -37,7 +37,7 @@ end
 local function broadJobs()
     local jobs = {}
     for _, name in ipairs(classifier().jobs) do
-        if name ~= "proofs" and name ~= "no-rust" and name ~= "macos-smoke" then
+        if name ~= "proofs" and name ~= "macos-smoke" then
             jobs[#jobs + 1] = name
         end
     end
@@ -56,7 +56,7 @@ function M.mergeCandidatesRunOnlyTheApplicableMacosSmoke()
     }) do
         local jobs = ci.withMacosSmoke(ci.classify({path}), false).jobs
         test(not jobs["macos-smoke"], path .. " should leave Mac execution to nightly")
-        test(not jobs["macos-integration"] and not jobs["no-rust"], path .. " should leave the full Mac run to nightly")
+        test(not jobs["macos-integration"], path .. " should leave the full Mac run to nightly")
     end
     for _, path in ipairs({
         "src/nupp/core/guestbuild.nupp",
@@ -70,14 +70,14 @@ function M.mergeCandidatesRunOnlyTheApplicableMacosSmoke()
     }) do
         local jobs = ci.withMacosSmoke(ci.classify({path}), false).jobs
         test(jobs["macos-smoke"], path .. " should run the Mac smoke test")
-        test(not jobs["macos-integration"] and not jobs["no-rust"], path .. " should leave the full Mac run to nightly")
+        test(not jobs["macos-integration"], path .. " should leave the full Mac run to nightly")
     end
     local smoke = ci.withMacosSmoke(ci.classify({}), true)
     test(smoke.jobs["macos-smoke"], "a missing merge diff keeps a Mac smoke check")
     ci.linuxOnly(smoke)
     test(not smoke.jobs["macos-smoke"], "Linux-only mode drops the Mac smoke check")
     local nightly = ci.classify({}).jobs
-    test(nightly["macos-integration"] and nightly["no-rust"] and not nightly["macos-smoke"])
+    test(nightly["macos-integration"] and not nightly["macos-smoke"])
 end
 
 function M.compilerChangeSelectsEveryPlatformAndFixpoint()
@@ -212,8 +212,6 @@ function M.linuxOnlyDropsEveryNonLinuxJob()
     for _, name in ipairs({"macos-integration", "windows-integration", "gpu-windows"}) do
         test(not selection.jobs[name], name .. " should be dropped")
     end
-    local bootstrap = classifier().linuxOnly(classifier().classify({"scripts/core-cli"}))
-    test(not bootstrap.jobs["no-rust"], "no-rust runs on macOS and should be dropped")
     for _, name in ipairs({"fast-checks", "linux-integration", "fixpoint", "gpu-linux"}) do
         test(selection.jobs[name], name .. " should stay")
     end
@@ -552,9 +550,7 @@ function M.toolchainAndWorkflowChangesSelectEverything()
         "scripts/toolchain",
         "scripts/toolchain.pins",
         ".github/workflows/compiler.yml",
-        "nupp.lua",
-        "Cargo.lock",
-        "rust-toolchain.toml"
+        "nupp.lua"
     }) do
         selects(path, broadJobs())
     end
@@ -575,43 +571,6 @@ function M.anEmptyChangeSelectsEverything()
         test(jobs[name], ("an empty change should select %s"):format(name))
     end
     test(not jobs.proofs, "an empty change should skip C proofs")
-end
-
--- The no-Rust lane is a cold macOS machine, so it runs for what a clean
--- bootstrap, build and package run through, and for what could bring a Rust
--- toolchain back into them, rather than for every broad change.
-function M.theNoRustLaneRunsForWhatABootstrapRunsThrough()
-    for _, path in ipairs({
-        "bin/nupp",
-        "scripts/test-no-rust",
-        "scripts/toolchain",
-        "scripts/toolchain.pins",
-        "scripts/core-cli",
-        "scripts/core-bridge",
-        "scripts/native-libraries",
-        "scripts/c-libraries/openssl.sh",
-        "src/nupp/tools/build/package.nupp",
-        "tests/norusttoolchaintest.nupp",
-        "Cargo.lock",
-        "rust-toolchain.toml"
-    }) do
-        selects(path, {"no-rust"})
-    end
-    for _, path in ipairs({
-        "src/nupp/compiler/check/callexpr.nupp",
-        "docs/learn/language/types.md",
-        ".github/workflows/compiler.yml",
-        "nupp.lua",
-        "scripts/format-c",
-        "some/place/nobody/described.txt"
-    }) do
-        doesNotSelect(path, {"no-rust"})
-    end
-    -- The launcher keeps the reach it had while no rule claimed it.
-    selects("bin/nupp", broadJobs())
-    test(classifier().classify({}).jobs["no-rust"], "a run with no diff should run the no-Rust lane")
-    local push = classifier().withoutMacos(classifier().classify({"scripts/core-cli"}))
-    test(not push.jobs["no-rust"], "a push without [ci macos] should leave the no-Rust lane out")
 end
 
 -- A harness proves the C it includes; it does not rebuild the compiler or
@@ -819,29 +778,29 @@ function M.eachKindOfChangeSelectsExactlyWhatCanObserveIt()
         compiler = {
             "src/nupp/compiler/check/callexpr.nupp",
             {"fixpoint", "gpu-linux", "gpu-windows"},
-            {"docs-site", "no-rust"}
+            {"docs-site"}
         },
         runtime = {
             "src/nupp/runtime/scheduler.nupp",
             {"fixpoint", "gpu-linux", "gpu-windows"},
-            {"docs-site", "no-rust"}
+            {"docs-site"}
         },
         browser = {
             "runtime/wasm/loader.mjs",
             {"fixpoint", "windows-integration", "gpu-linux", "gpu-windows"},
-            {"docs-site", "no-rust"}
+            {"docs-site"}
         },
-        gpu = {"src/nupp/gpu/kernel.nupp", {"gpu-linux", "gpu-windows"}, {"docs-site", "no-rust"}},
-        packaging = {"templates/app/main.nupp", {}, {"fixpoint", "gpu-linux", "gpu-windows", "no-rust"}},
+        gpu = {"src/nupp/gpu/kernel.nupp", {"gpu-linux", "gpu-windows"}, {"docs-site"}},
+        packaging = {"templates/app/main.nupp", {}, {"fixpoint", "gpu-linux", "gpu-windows"}},
         toolchain = {
             "scripts/toolchain.pins",
-            {"fixpoint", "windows-integration", "macos-integration", "gpu-linux", "gpu-windows", "no-rust"},
+            {"fixpoint", "windows-integration", "macos-integration", "gpu-linux", "gpu-windows"},
             {}
         },
         harness = {
             "tests/tools/test/runnertest.lua",
             {},
-            {"fixpoint", "gpu-linux", "gpu-windows", "docs-site", "no-rust"}
+            {"fixpoint", "gpu-linux", "gpu-windows", "docs-site"}
         },
         workflow = {
             ".github/workflows/compiler.yml",

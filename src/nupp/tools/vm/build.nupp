@@ -1,7 +1,0 @@
-module nupp.tools.vm.build
-
-local packaging = require("nupp.tools.vm.packaging")
-
-export const available: function(): integer = packaging.available
-export const compilerSelection: function(): integer = packaging.compilerSelection
-export const main: function({string}): integer = packaging.main

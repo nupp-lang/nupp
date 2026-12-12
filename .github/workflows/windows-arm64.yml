@@ -128,12 +128,6 @@ jobs:
           NUPP_NATIVE_JOBS: '4'
           SUITES: ${{ inputs.suites }}
         run: |
-          mkdir -p build/no-rust-tools
-          for tool in cargo rustc rustup cargo-c; do
-            printf '#!/bin/sh\necho "Unexpected Rust tool invocation" >&2\nexit 99\n' > "build/no-rust-tools/$tool"
-            chmod +x "build/no-rust-tools/$tool"
-          done
-          export PATH="$PWD/build/no-rust-tools:$PATH"
           [ "$(sh scripts/stage0-runtime --host)" = aarch64-pc-windows-gnullvm ]
           sh scripts/core-bridge --test
           # The pinned DLLs under the names the bundle was lowered with.

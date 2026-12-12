@@ -11,19 +11,18 @@ asks the evaluator for each function owner's guest graph, from the core form
 of the owner's module, and answers nil where the core form or the evaluator
 refuses, so `programgraph.ownerGraph` lowers that owner through
 `functiongraph` as before. A function that acquires cleanups is built with
-the tagged profile's cleanup variant, by the evaluator when every cleanup
-construct it holds is one the evaluator releases (`cleanups`), and otherwise
-by `functiongraph`, the construct named first among its reasons.
-Either way the profile remembers the path the owner took, which the build
-reads back per owner (`taken`) and summarizes per program (`summary`).
+the tagged profile's cleanup variant, by the evaluator or, where it refuses,
+by `functiongraph`. Either way the profile remembers the path the owner
+took, which the build reads back per owner (`taken`) and summarizes per
+program (`summary`).
 ]]
 module nupp.compiler.pe.route
 
-local cleanups = require("nupp.compiler.pe.cleanups")
 local coreform = require("nupp.compiler.pe.coreform")
 local cst = require("nupp.compiler.syntax.cst")
 local evaluate = require("nupp.compiler.pe.evaluate")
 local coregraphschema = require("nupp.compiler.vm.coregraphschema")
+local functiongraph = require("nupp.compiler.vm.functiongraph")
 local programgraph = require("nupp.compiler.vm.programgraph")
 
 --- The path an owner the evaluator built took.
@@ -97,9 +96,21 @@ export function profile(base: any): any
         return core, refused, problem
     end
 
+    -- Where the evaluator does not build `owner`, `functiongraph` does, with
+    -- the variant `base` gives an owner that acquires cleanups; nil lowers
+    -- it with `base` itself.
+    local function fallback(p: any, owner: any): any
+        local chosen = base.forOwner and base.forOwner(p, owner) or base
+        if chosen == base then
+            return nil
+        end
+
+        return functiongraph.compile(owner, {program = p}, chosen)
+    end
+
     out.ownerGraph = function(p: any, owner: any): any
         if owner.kind ~= "function" then
-            return nil
+            return fallback(p, owner)
         end
         local core, refused, problem = coreOf(p, owner.scope.name)
         local why: {string}? = problem ~= nil and {problem as string} or refused[owner.body]
@@ -113,42 +124,12 @@ export function profile(base: any): any
         end
         routes[owner] = why
 
-        return nil
+        return fallback(p, owner)
     end
-    -- A function that acquires cleanups, built by the evaluator with the
-    -- tagged profile's cleanup variant, or else by `functiongraph` with it.
-    -- The cleanup construct the evaluator does not release comes first among
-    -- its reasons, whatever else refused it.
-    local variants: {[any]: any} = {}
-
-    local function cleanupGraph(p: any, owner: any): any
-        local g = out.ownerGraph(p, owner)
-        local why = g == nil and owner.kind == "function" and cleanups.refusal(p, owner) or nil
-        if why ~= nil then
-            local reasons: {string} = {why as string}
-            for _, other in ipairs(routes[owner]) do
-                if other ~= why then
-                    reasons[#reasons + 1] = other
-                end
-            end
-            routes[owner] = reasons
-        end
-
-        return g
-    end
-
-    out.forOwner = function(p: any, owner: any): any
-        local chosen = base.forOwner and base.forOwner(p, owner) or base
-        if chosen == base then
-            return out
-        end
-        local variant = variants[chosen]
-        if variant == nil then
-            variant = setmetatable({ownerGraph = cleanupGraph, routes = routes, unrouted = chosen}, {__index = chosen})
-            variants[chosen] = variant
-        end
-
-        return variant
+    -- The evaluator picks the cleanup variant of a function that acquires
+    -- cleanups itself (`evaluate.ownerGraph`), and so does `fallback`.
+    out.forOwner = function(_: any, _: any): any
+        return out
     end
 
     return out

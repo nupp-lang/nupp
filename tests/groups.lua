@@ -37,7 +37,6 @@ local groups = {
         "nativefoundationstest",
         "netnativetest",
         "processnativetest",
-        "rustabitest",
         "tlstest",
     },
 
@@ -132,22 +131,14 @@ local groups = {
     [
         "native-runtime"
     ] = {
-        "nativelowertest",
-        "nativelowerscalarhelpertest",
         "nativegraphcontracttest",
         "nativefloatingcontracttest",
         "nativenumbermodeltest",
         "vmfornumtest",
         "nativegraphtest",
-        "nativegraphcliftest",
         "nativeobjecthashtest",
-        "nativeruntimetest",
-        "nativejittest",
-        "nativestringstest",
         "nativetablestest",
         "nativerecordstest",
-        "nativeclosurestest",
-        "nativeheaptest",
         "specializationcontracttest",
         "residualtest"
     },
@@ -193,7 +184,7 @@ tier2test zoneintrinsictest analysisquerytest bundleddeclstest interfaceimagetes
 parallelcheckprotocoltest annotationtest elseiftest lexertest
 parsertest switchtest typedtest binderidentitytest intersectiontest
 narrowingtest narrowtest normalizetest operatortest reflectiontest
-substitutiontest typeleveltest bytestest susinstallationtest benchtest
+substitutiontest typeleveltest susinstallationtest benchtest
 logtest cliargtest fileviewstest nettest mathnamespacetest
 quaterniontest geometrycontrolstest soatest standardostest spiinterfacetest serdetest
 stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
@@ -208,14 +199,14 @@ for name in (
     [[
 aotblockguardtest aotbudgettest aotbuildtest aotchecktest aotclitest
 aotdifferentialtest aotexpressiontest aotincrementaltest aotmixedwidthtest aotnativeonlytest
-aotsimdconditiontest aotsymboltest aotvectorfieldtest apiidentitytest builtinextensiontest
+aotsimdconditiontest aotsymboltest aotvectorfieldtest apiidentitytest 
 effectregiontest effecttransporttest eventschecktest ownershiptest comptimetest
 deriveprovidertest materializeirtest cdeftest cheadertest importctest
 perfbudgettest cachestamptest declaredmoduletest incrementaltest edgestest parallelchecktest
 preludecachetest projectlinktest projecttest targetprofiletest annotatedluatest
 fixedwidthtest browserhosttest browserprovidertest browserworkerstest lua51compattest
 corpustest evalstest selfhosttest timerstest fleettest
-lpegtest ffitest nativefoundationstest rustabitest profiletest
+lpegtest ffitest nativefoundationstest profiletest
 providerconformancetest spirepresentationtest hotreloadguaranteetest hotreloadtest generatedloadtest
 runtimetest simdapiidentitytest simdequivalencedrivertest simdequivalencetest simdfixedlanestest
 simdfleetequivalencetest simdlanetest simdmapinventorytest simdmatrixreporttest simdnativealgorithmdifferentialtest
@@ -228,7 +219,7 @@ serdecontracttest benchprojectstest benchrunnertest bctest absoluteentrytest
 clitest duplicateclitest coveragereporttest coveragetest clidoctest
 diagnosticgoldentest doctest examplestest explaintest
 referencetest fmtclitest fmtcorpustest inlinepathtest fmttreetest
-associatedtoolingtest lspclitest lsptest constructionmigrationtest repositoryscriptstest
+associatedtoolingtest lspclitest lsptest repositoryscriptstest
 runnertest testtimingstest buildprogresstest buildtest
 ]]
 ):gmatch("%S+") do
@@ -281,38 +272,35 @@ end
 -- The surviving core runner uses the same policy after integration.
 for name in (
     [[
-bootstrapresourcestest bootstrapseedtest callargumenttest compilerbackendtest coregraphbudgettest
+callargumenttest compilerbackendtest coregraphbudgettest
 corebuildoutputtest coregraphcatalogtest coregraphcodectest coregraphcontractstest coregraphexecutabletest coreopcodeidstest corepiecetest
 coretaskownershiptest ownedcallablestest corewarnlogtest declaredborrowtest densecstwalktest corelibrarycallstest
 functioncleanuptest graphcallfronttest graphclosuretest graphguestbranchtest graphinvoketest
 guestartifactcallstest guestshardtest imagebytestest iofileargumenttest iofilepositionstest iopathargumenttest
 librarytextstest
-nativecatalogbudgettest nativeclosurestest nativefloatingcontracttest nativegraphcliftest nativegraphcontracttest
-nativegraphswitchtest nativegraphtest nativeheaptest nativejittest nativelowerscalarhelpertest
-nativelowertest nativenumbermodeltest nativeobjecthashtest nativeospagetest nativeownerviewtest nativeproducertest kernelidentitytest
+nativecatalogbudgettest nativefloatingcontracttest nativegraphcontracttest
+nativegraphswitchtest nativegraphtest 
+nativenumbermodeltest nativeobjecthashtest nativeospagetest nativeownerviewtest kernelidentitytest
 nativephysicalgraphtest nativephysicaltest nativepointercalltest nativepointertransporttest
-nativerecordstest nativeruntimetest nativestringstest nativetablestest nativeunittest
+nativerecordstest nativetablestest nativeunittest
 nativevoidleaftest nominaleffectpublicationtest processargumenttest
 programgraphtest recordcallabletest residualtest scalaraliastest scalartypeoftest
 shellsyntaxtest specializationcontracttest taggedtransporttest targetmanifesttest vmalternativeresulttest
-vmasserttest vmclibuildtest vmclilaunchertest vmcolumnarsimdtest vmdefaultmethodtest
-vmemitcachetest vmfornumtest vmimagecachetest vmindexkeytest vmopcodetabletest
-vmpredicatecalltest vmqualifiedcleanuptest vmsimdbindingtest vmspanaccesstest
-vmstandardrootloadertest workerreporttest
+vmasserttest vmcolumnarsimdtest vmdefaultmethodtest
+vmemitcachetest vmfornumtest vmindexkeytest vmopcodetabletest
+vmqualifiedcleanuptest vmspanaccesstest
+workerreporttest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "integration"
 end
 for name in (
-    "bootstrapresourcestest bootstrapseedtest targetmanifesttest vmaotpartstest vmbuildstepstest vmclibuildtest vmclilaunchertest"
+    "targetmanifesttest"
 ):gmatch("%S+") do
     scopes[name] = "delivery"
 end
-scopes.advancestage0test = "delivery"
 scopes.opensslpintest = "delivery"
 scopes.libcurlpintest = "delivery"
--- The no-Rust-toolchain lane's shims and audit (scripts/test-no-rust).
-scopes.norusttoolchaintest = "delivery"
 -- The builtin registry, what a core package stages of it and the strip switch.
 scopes.builtinregistrytest = "component"
 scopes.clibrarypathstest = "component"
@@ -370,7 +358,6 @@ scopes.projectbinarytest = "integration"
 scopes.projectfixpointtest = "integration"
 scopes.projectaottest = "integration"
 scopes.projectclinktest = "integration"
-scopes.projectcargotest = "integration"
 scopes.projectgeneratortest = "integration"
 scopes.projectfilesystemtest = "integration"
 scopes.projectrocktest = "integration"
@@ -763,9 +750,6 @@ packages[
 ] = {cache = false, reason = "C headers, SDKs and system link libraries are external inputs."}
 
 packages["compiler/project/contracts/c"] = {cache = false, reason = "External C compiler, SDK and link libraries."}
-packages[
-    "compiler/project/contracts/cargo"
-] = {cache = false, reason = "External Cargo installation and registry state."}
 packages["compiler/project/contracts/clink"] = {cache = false, reason = "External C compiler, SDK and link libraries."}
 
 packages[
@@ -857,9 +841,8 @@ packages["."] = {cache = false, reason = "Native compiler, core ABI and external
 -- Suites and cases that run on one runtime only, keyed by suite name or by
 -- SUITE/CASE. On any other the runner reports them as not executed, with the
 -- reason, rather than running them: a whole suite is not even loaded, since
--- loading it is often what fails. `vm` ones exercise only the Rust VM, LuaJIT
--- or Cargo; they keep running on hosts the pins have not flipped and go when
--- the VM is deleted. `core` ones need what only the native core provides.
+-- loading it is often what fails. `core` ones need what only the native core
+-- provides.
 local runtimes = {}
 
 local function requires(runtime, reason, names)
@@ -870,152 +853,10 @@ local function requires(runtime, reason, names)
 end
 
 requires(
-    "vm",
-    "the VM's image cache, call contracts and standard-root loader",
-    [[
-vmimagecachetest vmpredicatecalltest vmsimdbindingtest vmstandardrootloadertest
-]]
-)
-requires(
-    "vm",
-    "the Rust VM's CLIF glue (`scripts/vm-cli glue`) and linked runtimes",
-    [[
-nativeclosurestest nativegraphcliftest nativeheaptest nativejittest nativelowerscalarhelpertest nativelowertest
-nativeruntimetest nativestringstest
-]]
-)
-requires(
-    "vm",
-    "the Rust VM's bootstrap seed and the image format it executes (`scripts/bootstrap-seed`)",
-    [[
-rustabitest
-]]
-)
-requires(
-    "vm",
-    "a Markdown renderer loaded from NUPP_MARKDOWN_LIBRARY, where the core links its own",
-    [[
-doctest/htmlSiteNeedsTheCheckoutRenderer
-]]
-)
-requires(
     "core",
     "the core's package generation and sidecar layout",
     [[
 projectnativetest/logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches
-]]
-)
-requires(
-    "vm",
-    "the VM binary's test-build stub, refreshed on every build",
-    [[
-projecttestcommandtest/completedTestBuildRefreshesNativeInputsAndRejectsChangesDuringBuild
-]]
-)
-requires("vm", "LuaJIT's ffi module", [[
-bytestest
-]])
-requires("vm", "a Cargo crate built as a dependency", [[
-projectcargotest
-]])
-requires(
-    "vm",
-    "programs loaded through the VM's image loader (`__nupp_load_image`)",
-    [[
-builtinextensiontest
-cliargtest/theTypedFacadeKeepsProvidersAliasesAndShadowing
-]]
-)
-requires("vm", "an embedded VM host with no argument table", [[
-cliargtest/embeddedHostsGetAnEmptyArgumentTable
-]])
-requires(
-    "vm",
-    "the VM project loader's package loaders and carried implementations",
-    [[
-runtimetest/carriedImplementationsFollowProjectPreloadAndCompiledModules
-runtimetest/cliRunRefusesALuaDependencyThatBreaksItsContract
-runtimetest/declinesRequiresIssuedWhileCompiling
-runtimetest/loadsInitModulesOnlyOnce
-runtimetest/loadsLjppFromProjectRoots
-runtimetest/loadsUncompiledCarriedImplementationsOnce
-runtimetest/preservesPreloadAndPlainLuaLoaders
-runtimetest/preservesRequireCycleErrors
-]]
-)
-requires(
-    "vm",
-    "a LuaJIT process restoring the prelude cache",
-    [[
-preludecachetest/aStoredPreludeFromAnotherIdentityIsNotRestored
-preludecachetest/aStoredPreludeIsNotRestoredOverAnotherIdentity
-preludecachetest/theNextCommandReadsWhatThisOneWrote
-]]
-)
-requires(
-    "vm",
-    "the VM's frozen provider tables and their standard-table projection",
-    [[
-spirepresentationtest/canonicalStorageBindingRetainsTheFrozenProviderAndOperations
-spirepresentationtest/nativeAllocationConsumersUseCanonicalProviderOperations
-]]
-)
-requires(
-    "vm",
-    "a LuaJIT process resolving Lunajson",
-    [[
-jsonfacadedefaulttest/anOrdinaryJsonRequireLoadsLunajsonAndNoAotDecoder
-]]
-)
-requires(
-    "vm",
-    "the trace JIT sinking an emission's argument packs",
-    [[
-eventstest/warmEmissionOfARecordEventAllocatesNothing
-eventstest/warmEmissionOfAStructEventAllocatesNothing
-]]
-)
-requires(
-    "vm",
-    "a VM image loader or the VM-built compiler tree",
-    [[
-apishortnamestest/lowercaseBuilderFunctionsAndLenKeepRuntimeValues
-publicclitest/derivedMetadataNamesInterfacesStably
-publicclitest/primitiveLoadingDoesNotPullInHigherLayers
-]]
-)
-requires("vm", "LuaJIT's browser storage path", [[
-bufferapitest/browserLuaJitUsesTheSamePrivateStorage
-]])
-requires(
-    "vm",
-    "the VM's build tooling: its build-step store, scripts/vm-cli and the bootstrap image loader",
-    [[
-vmbuildstepstest vmclibuildtest
-bootstrapresourcestest/currentNamespaceReaderPreservesPrivatePackageBoundaries
-]]
-)
-requires(
-    "vm",
-    "the VM runner's job and worker hooks",
-    [[
-runnertest/windowsShellUsesArgumentVectorsForNativePipes
-runnertest/workerDurationsIgnoreWallClockAdjustments
-runnertest/workerJobsRefillTheCanonicalArgvBetweenRuns
-]]
-)
-requires(
-    "vm",
-    "the VM's buffer state fields (`_native`, `_data`) read from Lua; the core's buffer state is a record without them",
-    [[
-stdlibtest/closedBufferReleasesItsAllocationWhileMetadataSurvives
-]]
-)
-requires(
-    "vm",
-    "a module required again after its package.loaded entry is cleared; the core starts an image module once and keeps no package.loaded entry for it",
-    [[
-stdlibtest/theJsonModuleLoadsItsNuppProviderOnRequire
 ]]
 )
 requires("core", "the GPU providers, which bind their libraries only on the core", [[
@@ -1040,12 +881,5 @@ requires("core", "the core storage adapter", "snapshotstoragetest")
 requires("core", "serde.yaml's libyaml codec, which writes through the core's C bridge", [[
 yamlbindingtest
 ]])
-requires(
-    "core",
-    "a compiler that runs with no Rust toolchain, which the VM, built by Cargo, is not",
-    [[
-norusttoolchaintest/nuppRunsBesideACrateWithoutTouchingRust
-]]
-)
 
 return groups, {scopes = scopes, scopeGlobs = scopeGlobs, packages = packages, runtimes = runtimes}

@@ -1,0 +1,127 @@
+module nupp.core.catalogpevarargs
+
+-- Variadic functions and multiple results, built by the partial evaluator
+-- (pevarargstest): `...` read as one value, spread into calls, returns,
+-- tables and bindings and counted by `select('#', ...)`, trailing nils
+-- among them, a named pack's table, and lists that take every result of a
+-- call. The initializer, lowered as any other, checks each answer.
+-- Case peVarargsLowered builds the same program through functiongraph
+-- alone, and both answer the same result.
+
+-- How many extra arguments arrive, trailing nils counted.
+local function count(...: any): integer
+    return select("#", ...)
+end
+
+-- `...` as one value: the first, or nil when there is none.
+local function firstOf(...: integer): integer
+    local a = ...
+    if a == nil then
+        return -1
+    end
+
+    return a
+end
+
+-- Parentheses keep one value of the pack.
+local function one(...: integer): any
+    return (...)
+end
+
+-- Two names take the pack's first two values, nil past its end.
+local function pair(...: integer): (integer?, integer?)
+    local a, b = ...
+    return a, b
+end
+
+-- The whole pack, and the pack after a fixed value.
+local function all(...: any): ...any
+    return ...
+end
+
+local function prefixed(head: integer, ...: integer): ...integer
+    return head * 10, ...
+end
+
+-- The pack as a table, alone and after a fixed entry.
+local function sum(...: integer): integer
+    local total: integer = 0
+    for _, v in ipairs({...}) do
+        total = total + v
+    end
+
+    return total + #{0, ...} * 1000
+end
+
+-- The pack spread into a call, alone and after a fixed argument.
+local function forward(...: integer): integer
+    return sum(...) + count(7, ...) * 100000
+end
+
+-- `select(n, ...)`: the pack from its nth value on.
+local function from(n: integer, ...: integer): integer
+    return count(select(n, ...))
+end
+
+-- A named pack is its table, with its count as `n`.
+local function named(...items: integer): integer
+    return (items.n as integer) * 100 + #items
+end
+
+-- A closure that is variadic itself.
+local function adder(base: integer): function(...: any): integer
+    return function(...: any): integer
+        return base + count(...) * 10 + ((...) as integer)
+    end
+end
+
+local function two(): (integer, integer)
+    return 1, 2
+end
+
+local function digits(a: integer, b: integer): integer
+    return a * 10 + b
+end
+
+local function only(a: integer): integer
+    return a
+end
+
+-- As many results as it is given.
+local function ones(...: integer): ...integer
+    return ...
+end
+
+-- Lists that take every result of a call: names past the values, and a
+-- variadic callee's arguments; and arguments that fill their parameters,
+-- which take one each.
+local function spread(): integer
+    local a: integer, b: integer, c: integer = 0, two()
+    return a + b * 10 + c * 100 + count(two()) * 10000 + digits(5, ones(1, 2)) * 100000 + only(ones(1, 2)) * 10000000
+end
+
+assert(count() == 0)
+assert(count(nil) == 1)
+assert(count(1, nil, nil) == 3)
+assert(firstOf() == -1)
+assert(firstOf(4, 5) == 4)
+assert(count(one(1, 2, 3)) == 1)
+local p, q = pair(5)
+assert(p == 5 and q == nil)
+assert(count(all(1, nil)) == 2)
+assert(count(prefixed(3)) == 1)
+local h, i, j = prefixed(3, 4, 5)
+assert(h == 30 and i == 4 and j == 5)
+assert(sum(1, 2, 3) == 4006)
+assert(forward(1, 2) == 303003)
+assert(from(2, 1, 2, 3) == 2)
+assert(named(1, 2, 3) == 303)
+assert(named() == 0)
+assert(adder(100)(5, 6, nil) == 135)
+assert(spread() == 15120210, tostring(spread()))
+
+export const result = count(
+    1,
+    nil,
+    nil
+) + firstOf(4) * 10 + sum(1, 2) * 100 + forward(3) * 1000000 + named(1, 2) + adder(1)(2) + spread()

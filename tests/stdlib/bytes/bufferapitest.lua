@@ -70,42 +70,6 @@ function M.borrowedSpansRetainNativeStorageAcrossCollection()
     assert(weak[1] ~= nil and count == 12 and pointer[0] == 114 and pointer[11] == 115)
 end
 
-function M.browserLuaJitUsesTheSamePrivateStorage()
-    local previous = rawget(_G, "__nuppBrowser")
-    rawset(_G, "__nuppBrowser", {})
-    local ok, problem = pcall(function()
-        local load = require(
-            "helpers.providerstate"
-        ).instance(
-            {
-                ["nupp.io.internal.nativebuffer"] = true,
-                ["nupp.io.internal.bytes"] = true,
-                ["nupp.io.internal.bufferstate"] = true,
-            },
-            {}
-        )
-        local native = load("nupp.io.internal.nativebuffer")
-        if rawget(_G, "__nupp_load_image") then
-            assert(next(native) == nil, "the VM selects the checked buffer implementation")
-            local Buffer = load("nupp.io.internal.bytes").Buffer
-            local value = Buffer.create()
-            value:put("guest", 12)
-            assert(value:get(5) == "guest" and value:tostring() == "12")
-            value:reset():put("guest")
-            assert(value:len() == 5 and value:tostring() == "guest")
-            value:close()
-            assert(value:isreleased())
-        else
-            assert(type(native.new) == "function")
-            local value = native.new()
-            value:put("guest")
-            assert(native.finish(value) == "guest")
-        end
-    end)
-    rawset(_G, "__nuppBrowser", previous)
-    assert(ok, problem)
-end
-
 function M.nativeAndFallbackAgreeOnRandomFifoSequences()
     local isolated = require("helpers.providerstate").instance
     local fallback = isolated({["nupp.io.internal.bytes"] = true, ["nupp.io.internal.bufferstate"] = true}, {

@@ -120,7 +120,7 @@ finished.
 For Tecs, the old frame packet disappears only after a native candidate passes
 the gate. The replacement may be a generic Nupp command packet or direct ABI
 calls. Either way Tecs can delete `framepacket.nupp` (1,345 lines),
-`meshpacket.nupp` (271), `viewpacket.nupp` (131) and `packet.rs` (1,549) only
+`meshpacket.nupp` (271), `viewpacket.nupp` (131) and `packet` (1,549) only
 after parity and performance are proved. This is not a zero-crossing renderer.
 
 ### Native performance contract
@@ -268,7 +268,7 @@ SurfaceTexture: view() -> TextureView borrows (self), present(takes self),
 `currentTexture` cannot answer an unconditional texture. wgpu reports success,
 suboptimal, timeout, occluded, outdated, lost and validation failure, and Tecs
 handles them four different ways at
-`tecs/native/rust/winit-host/src/graphics.rs:1928`: suboptimal draws and flags a
+`tecs/native/rust/winit-host/src/graphics:1928`: suboptimal draws and flags a
 reconfigure, timeout and occluded skip the frame, outdated and lost reconfigure
 and drop a frame, validation is fatal. `AcquisitionResult` must be a
 provider-neutral sum of those outcomes, with documented reconfigure and
@@ -291,7 +291,7 @@ and `SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING`, plus
 raised `max_storage_buffer_binding_size`, `max_buffer_size`,
 `max_binding_array_elements_per_shader_stage` and
 `max_storage_buffers_per_shader_stage`
-(`tecs/native/rust/winit-host/src/graphics.rs:573`).
+(`tecs/native/rust/winit-host/src/graphics:573`).
 
 Note the shape it uses: `adapter.features() & (...)`. Tecs *intersects* its
 wanted features with what the adapter has and degrades, rather than failing on
@@ -447,7 +447,7 @@ retains it, and the surface exists before adapter selection. Additional surfaces
 are out of scope. Browser launch transfers an `OffscreenCanvas`; no Worker
 resolves a selector.
 
-**Native forces an ordering.** `tecs/native/rust/winit-host/src/graphics.rs:559-571`
+**Native forces an ordering.** `tecs/native/rust/winit-host/src/graphics:559-571`
 builds an instance carrying a display handle, then `create_surface(window)`,
 then requests an adapter with `compatible_surface: Some(&surface)`. The surface
 exists before the adapter is chosen. So "open a context, then ask it for a
@@ -586,8 +586,8 @@ something coherent rather than half a bridge.
   dispatch and synchronization. They must remain `unchanged` or `improved`;
   graphics setup may not leak into the headless path.
 - Element-exact rendering parity for GG-7. The existing Tecs render tests
-  (`drawtests.rs`, `shadowtests.rs`, `culltests.rs`, `lightingtests.rs`,
-  `pipelinetests.rs` — 3,568 lines) are the reference for *what* must be
+  (`drawtests`, `shadowtests`, `culltests`, `lightingtests`,
+  `pipelinetests` — 3,568 lines) are the reference for *what* must be
   proved, but they cannot serve as the test suite unchanged: they run end to
   end on a real device while calling Rust internals directly
   (`crate::graphics::{build_passes, cast_source, instance_source, Layouts}`,

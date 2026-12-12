@@ -193,20 +193,6 @@ function M.formerResultClosesAnswerNothing()
     testAssert.eq(select("#", buffer:close()), 0, "a second close is safe")
 end
 
-function M.closedBufferReleasesItsAllocationWhileMetadataSurvives()
-    local buffer = require("bytes").Buffer.create(string.rep("x", 1048576))
-    local state = buffer._state
-    local root = state._native or state._data
-    assert(root ~= nil, "an open buffer holds its allocation")
-    local allocation = setmetatable({root}, {__mode = "v"})
-    root = nil
-    buffer:close()
-    collectgarbage("collect")
-    collectgarbage("collect")
-    assert(buffer:isreleased(), "the closed buffer metadata remains observable")
-    assert(allocation[1] == nil, "a closed buffer must release its allocation root")
-end
-
 function M.portableWideIntegersUseFixedOperations()
     local source = [[
 local a: int64 = 9223372036854775807LL
@@ -2367,72 +2353,6 @@ function M.theUtf8ModuleNeedsNoNativeModule()
     -- and the key would be pointing at the replacement.
     package.loaded["lua-utf8"] = loadedRock
     package.loaded["utf8"] = loadedModule
-    assert(ok, problem)
-end
-
-function M.theJsonModuleLoadsItsNuppProviderOnRequire()
-    local loadedProvider = package.loaded[JSON_PROVIDER]
-    local loadedModule = package.loaded["serde.json"]
-    local loadedValues = package.loaded["nupp.serde.internal.json.values"]
-    package.loaded[JSON_PROVIDER] = nil
-    package.loaded["serde.json"] = nil
-    package.loaded["nupp.serde.internal.json.values"] = nil
-    local ok, problem = pcall(function()
-        local json = require("serde.json")
-        assert(package.loaded[JSON_PROVIDER] ~= nil, "requiring the module loaded the provider contract")
-        assert(json.encodevalue({answer = 42}):find('"answer":42', 1, true))
-        assert(json.encodevalue(json.EMPTY_ARRAY) == "[]")
-        assert(json.encodevalue(json.EMPTY_OBJECT) == "{}")
-        assert(json.encodevalue(json.asarray({})) == "[]")
-        assert(json.decodevalue("[1,null,2]")[2] == 2)
-        assert(json.decodevalue("null", json.NULL) == json.NULL)
-        local buffer = require("bytes").Buffer.create()
-        local name = json.encodedstring('quoted"key')
-        assert(name == json.encodedstring('quoted"key'), "encoded keys are interned")
-        local writer = json.Writer.of(buffer)
-        writer:startobject():key(name):write(json.verified("4.20e1")):endobject()
-        writer:close()
-        assert(buffer:tostring() == [[{"quoted\"key":4.20e1}]])
-
-        local partial = require("bytes").Buffer.create()
-        local streaming = json.Writer.of(partial)
-        streaming:startarray():write(1)
-        streaming:flush()
-        assert(partial:tostring() == "[1", "flush publishes an incomplete batch")
-        streaming:write(json.verified("2")):endarray()
-        streaming:close()
-        assert(partial:tostring() == "[1,2]", "close publishes the completed root")
-        assert(not pcall(streaming.write, streaming, 3), "a closed writer stays stale")
-
-        local incomplete = json.Writer.of(require("bytes").Buffer.create())
-        incomplete:startobject()
-        assert(not pcall(incomplete.close, incomplete), "close rejects an incomplete root")
-        assert(not pcall(incomplete.endobject, incomplete), "a failed consuming close still leaves a terminal writer")
-
-        local replacement = json.Writer.of(require("bytes").Buffer.create())
-        replacement:write(true)
-        replacement:close()
-        assert(not pcall(streaming.write, streaming, false), "a stale identity cannot reach pooled backing state")
-        local invalid = '"\255"'
-        assert(
-            not pcall(function()
-                json.verifiedstring(invalid)
-            end),
-            "a verified key must contain valid UTF-8"
-        )
-        assert(
-            not pcall(function()
-                json.verifiedstring("42")
-            end),
-            "a verified key must be a JSON string"
-        )
-    end)
-    -- The identity the rest of the process holds, restored rather than replaced:
-    -- see `theUtf8ModuleNeedsNoNativeModule`. This one matters more, because the
-    -- test runner decodes every worker's report through this module.
-    package.loaded[JSON_PROVIDER] = loadedProvider
-    package.loaded["serde.json"] = loadedModule
-    package.loaded["nupp.serde.internal.json.values"] = loadedValues
     assert(ok, problem)
 end
 

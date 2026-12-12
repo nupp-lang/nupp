@@ -1,3 +1,8 @@
+-- The deal by recorded time the runner and CI's suite legs share, beside this
+-- file's directory two levels up.
+local here = debug.getinfo(1, "S").source:match("^@(.*)[/\\][^/\\]*$") or "."
+local deal = dofile(here .. "/../../deal.lua")
+
 local function plan(names, cost, audited, requested)
     local order, present, ordinary = {}, {}, 0
     for index, name in ipairs(names) do
@@ -21,38 +26,31 @@ local function plan(names, cost, audited, requested)
         return math.max(1, cost[name] or 1)
     end
 
-    table.sort(order, function(a, b)
-        local ca, cb = weight(a), weight(b)
-        return ca ~= cb and ca > cb or ca == cb and a < b
-    end)
-    local load, members = {}, {}
+    -- Audited cases share the first shard, which also pays for each audit;
+    -- the rest are dealt around that load.
+    local loads, members, first, rest = {0}, {}, {}, {}
     for index = 1, count do
-        load[index], members[index] = 0, {}
+        members[index] = {}
     end
     for name in pairs(present) do
-        load[1] = load[1] + (cost["audit " .. name] or 10)
+        loads[1] = loads[1] + (cost["audit " .. name] or 10)
     end
-
-    local function place(index, name)
-        members[index][#members[index] + 1] = name
-        load[index] = load[index] + weight(name)
-    end
-
     for _, name in ipairs(order) do
+        local item = {name = name, cost = weight(name)}
         if audited[name] then
-            place(1, name)
+            first[#first + 1] = item
+            loads[1] = loads[1] + item.cost
+        else
+            rest[#rest + 1] = item
         end
     end
-    for _, name in ipairs(order) do
-        if not audited[name] then
-            local least = 1
-            for index = 2, count do
-                if load[index] < load[least] then
-                    least = index
-                end
-            end
-            place(least, name)
-        end
+    for _, item in ipairs(deal.longestFirst(first)) do
+        members[1][#members[1] + 1] = item.name
+    end
+    local where, _, sorted = deal.deal(rest, count, loads)
+    for _, item in ipairs(sorted) do
+        local into = members[where[item.name]]
+        into[#into + 1] = item.name
     end
 
     return members

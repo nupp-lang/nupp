@@ -64,13 +64,15 @@ local function bump(): integer
     return counter
 end
 
--- A variadic parameter and an unsigned numeric loop, two constructs the core
--- form lacks, both reported.
-local function widen(value: any, ...: any): integer
+-- An unsigned numeric loop and a goto to its label, constructs the core
+-- form lacks, each reported.
+local function widen(value: any): integer
     local n: integer = 0
     for i = 1ULL, 2ULL do
         n += 1
     end
+    goto done
+    ::done::
     return n
 end
 
@@ -155,7 +157,7 @@ function M.theRestFallBackWithTheirReason()
     test.eq(type(reasons), "table")
     local all = table.concat(reasons, "; ")
     assert(#reasons >= 2, all)
-    assert(all:find("variadic parameter", 1, true), all)
+    assert(all:find("statement gotoStmt", 1, true), all)
     assert(all:find("unsigned numeric for", 1, true), all)
 end
 

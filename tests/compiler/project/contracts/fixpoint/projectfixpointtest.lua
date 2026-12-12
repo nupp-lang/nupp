@@ -48,8 +48,7 @@ end
 -- core: a runtime that answers as the C bridge does when it is given nothing to
 -- run, and otherwise "compiles" by copying the compiler it runs and writing a
 -- runtime output beside it. `mode` decides that output: "same" writes the same
--- bytes every stage, "differ" writes the stage's count, and "vm" reaches for
--- the Rust VM the way a compiler starting a worker would.
+-- bytes every stage and "differ" writes the stage's count.
 local corefixpoint = require("nupp.tools.vm.fixpoint")
 local BUNDLE = "NUPPCORE" .. string.rep("\0", 64) .. "a compiler"
 
@@ -74,8 +73,6 @@ local function coreFixture(mode)
                 ("mode=%s"):format(mode),
                 'if [ "$mode" = differ ]; then',
                 '    printf "runtime %s\\n" "$count" > "$out/runtime/core.o"',
-                'elif [ "$mode" = vm ]; then',
-                '    "$NUPP_VM_BINARY" exec "$NUPP_VM_CLI_IMAGE" nupp.tools.vm.root build',
                 "else",
                 '    printf "runtime\\n" > "$out/runtime/core.o"',
                 "fi",
@@ -86,7 +83,7 @@ local function coreFixture(mode)
     )
     assert(os.execute(("chmod 755 '%s'"):format(runtime)))
     local recipe = {
-        seedRuntime = "vm",
+        seedRuntime = "core",
         compiler = "compiler.bundle",
         runtime = runtime,
         seed = function(directory)
@@ -120,7 +117,7 @@ function M.coreFixpointAgreesOverEveryStageArtifact()
         testAssert.eq(found.image, dir .. "/out/stage3/compiler.bundle", "stage three's compiler is kept")
         testAssert.eq(#found.stages, 3, "every stage is recorded")
         testAssert.eq(found.fixedAt, 3, "stage one differs, so stage three decides")
-        testAssert.eq(found.stages[1].runtime, "vm", "stage one ran on the pinned seed")
+        testAssert.eq(found.stages[1].runtime, "core", "stage one ran on the pinned seed")
         testAssert.eq(found.stages[2].runtime, "core", "stage two ran on the core")
         testAssert.eq(found.stages[3].runtime, "core", "stage three ran on the core")
         assert(found.stages[3].files["runtime/core.o"], "the runtime output is recorded")
@@ -179,20 +176,6 @@ function M.fixpointFailsWhenOnlyARuntimeOutputDiffers()
     testAssert.eq(found.reason, "stages two and three differ at runtime/core.o", "the runtime artifact is named")
 end
 
-function M.coreFixpointRefusesAStageThatRanOnTheRustVm()
-    if noCore then
-        return
-    end
-    local dir, recipe = coreFixture("vm")
-    local found = corefixpoint.runCore(dir, dir .. "/out", quiet, recipe)
-    remove(dir)
-    assert(not found.ok, "a stage that reached for the Rust VM fails the fixpoint")
-    assert(
-        tostring(found.reason):find("^stage 2 ran on the Rust VM: ") ~= nil,
-        "the refusal says which stage: " .. tostring(found.reason)
-    )
-end
-
 function M.coreFixpointRefusesARuntimeThatIsNotTheCore()
     local dir, recipe = coreFixture("same")
     recipe.runtime = "/bin/echo"
@@ -200,24 +183,6 @@ function M.coreFixpointRefusesARuntimeThatIsNotTheCore()
     remove(dir)
     assert(not found.ok, "a runtime that is not the C bridge is refused")
     assert(tostring(found.reason):find("would not run on the core", 1, true), tostring(found.reason))
-end
-
--- A core seed is held to the core like the stages after it.
-function M.coreFixpointRefusesACoreSeedThatRanOnTheRustVm()
-    if noCore then
-        return
-    end
-    local dir, recipe = coreFixture("same")
-    recipe.seedRuntime = "core"
-    recipe.seed = function(directory, env)
-        os.execute(("'%s' exec image"):format(env.NUPP_VM_BINARY))
-        write(directory .. "/compiler.bundle", BUNDLE)
-        return nil
-    end
-    local found = corefixpoint.runCore(dir, dir .. "/out", quiet, recipe)
-    remove(dir)
-    assert(not found.ok, "a core seed that reached for the Rust VM fails the fixpoint")
-    assert(tostring(found.reason):find("^stage 1 ran on the Rust VM: ") ~= nil, tostring(found.reason))
 end
 
 -- The compiler's own recipe builds every stage with scripts/core-self-build,
@@ -316,7 +281,7 @@ end
 
 -- A compiler on the core starts a child compiler, a checkout's bin/nupp, on
 -- the pair scripts/core-cli named rather than through the launcher, which
--- would choose the Rust VM; a compiler off the core still goes through it.
+-- would start; a compiler off the core still goes through it.
 -- A `bin/nupp` with no scripts/core-cli beside it is no checkout's, and runs
 -- as it is named.
 function M.childCompilersRunOnTheCorePair()
@@ -403,19 +368,6 @@ function M.childCompilersRunOnTheCorePair()
     remove(checkout)
     remove(standIn)
     assert(ok, problem)
-end
-
--- Once a host's pin names a core seed, the VM fixpoint has nothing to start
--- from, and no VM seed is fetched in its place.
-function M.vmFixpointRefusesACoreSeed()
-    if noCore then
-        return
-    end
-    local dir = tempProject({["seed/manifest.json"] = '{\n  "format": "nupp-core-seed-1",\n}\n'})
-    local found = corefixpoint.run(dir, dir .. "/out", quiet, "echo " .. dir .. "/seed")
-    remove(dir)
-    assert(not found.ok, "the VM fixpoint refuses a core seed")
-    testAssert.eq(found.reason, "the pinned stage zero is a core seed; run nupp fixpoint --runtime core")
 end
 
 return M

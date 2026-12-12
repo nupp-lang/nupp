@@ -10,9 +10,7 @@ a README.
 
 | Dependency | Pinned at | License | Carried by | Notice |
 | --- | --- | --- | --- | --- |
-| Rust dependency graph | `Cargo.lock` | Mixed permissive licenses | VM runtime | [notices/Rust-dependencies.html](notices/Rust-dependencies.html) |
-| [libffi](https://sourceware.org/libffi/), through `libffi-sys` | `libffi-sys` 4.2.2 | MIT | VM runtime | [notices/libffi-LICENSE.txt](notices/libffi-LICENSE.txt) |
-| [ISA-L](https://github.com/intel/isa-l) | `2.32.1` | BSD-3-Clause | VM runtime, checksums | [license](notices/ISA-L-LICENSE.txt), [CRC notices](notices/ISA-L-CRC-LICENSE.txt) |
+| [ISA-L](https://github.com/intel/isa-l) | `2.32.1` | BSD-3-Clause | Checksums | [license](notices/ISA-L-LICENSE.txt), [CRC notices](notices/ISA-L-CRC-LICENSE.txt) |
 | [Lunajson](https://github.com/grafi-tt/lunajson) | `1.2.3` | MIT | Compiler runtime library | [notices/lunajson-LICENSE.txt](notices/lunajson-LICENSE.txt) |
 | [libffi](https://github.com/libffi/libffi) | `3.8.0` | MIT | Native core foreign calls | [notices/libffi-core-LICENSE.txt](notices/libffi-core-LICENSE.txt) |
 | [libuv](https://libuv.org/) | `1.53.0` | MIT | Native core TCP and DNS | [license](notices/libuv-LICENSE.txt), [Joyent-derived parts](notices/libuv-LICENSE-extra.txt) |
@@ -26,17 +24,6 @@ a README.
 A binary carries only the facilities it links. The notices stay together here
 because each binary's facilities are decided independently, so one set is
 correct for all of them.
-
-The VM runtime is Rust. Its notice deliberately covers every third-party
-package in `Cargo.lock`, including target-specific, build and development
-dependencies, which is broader than any one binary. The `libffi-sys` crate
-builds libffi from the C sources it bundles and links it statically; the Rust
-notice covers the crate, and `libffi-LICENSE.txt` is the C library's own,
-copied from the source that crate bundles. The VM also links the ISA-L static
-archive for persistence. Maintainers refresh the Rust notice with cargo-about
-0.9.2 and `scripts/rust-dependency-notices --write`; ordinary builds and
-releases use the committed result and need neither `cargo-about` nor network
-access.
 
 Lunajson is committed under `src/nupp/runtime/vendor` and compiled into the
 compiler's runtime library. Its notice is repeated here so the release notices
@@ -61,6 +48,5 @@ which LuaJIT includes.
 A copy here that no longer matches the source it came from is worse than none,
 because it is a claim about what was distributed. The C library and LuaJIT
 notices are compared byte for byte against the source just verified by digest,
-the wgpu-native notices are pinned by digest, and the Rust notice is checked
-against `Cargo.lock`. Bumping a pin without updating the notice beside it
+and the wgpu-native notices are pinned by digest. Bumping a pin without updating the notice beside it
 therefore stops the build rather than shipping the wrong text.

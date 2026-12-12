@@ -10,7 +10,8 @@
 # them being told what the others took.
 #
 # The deal is by recorded duration (`TIMINGS`, the runner's suite timings):
-# heaviest first, each to the shard with the least so far. Dealing sorted names
+# heaviest first, each to the shard with the least so far, by the deal the
+# runner itself uses (`tests/deal.lua`). Dealing sorted names
 # in turn left one Linux shard at fifty minutes beside two at thirty, because
 # the slowest suites share prefixes. Every shard of a platform reads the same
 # file -- the one the test runner's cache carries -- so they all deal alike; a
@@ -64,41 +65,14 @@ if [ "$total" -eq 0 ]; then
     exit 1
 fi
 
+unit=suite
+if [ -n "$case_selection" ]; then
+    unit=case
+fi
 mine=$({
     printf '%s\n' "$recorded" | sed 's/^/time /'
-    printf '%s\n' "$listed" | sed 's/^/suite /'
-} | awk -v n="$shards" -v k="$shard" -v cases="$case_selection" '
-    $1 == "time" && NF == 3 && $3 + 0 > 0 { known[$2] = $3; next }
-    $1 == "suite" && NF == 2 { names[++count] = $2 }
-    END {
-        # The median of the suites listed here that have a record.
-        m = 0
-        for (i = 1; i <= count; i++) if (names[i] in known) values[++m] = known[names[i]]
-        for (i = 2; i <= m; i++) { v = values[i]; for (j = i - 1; j >= 1 && values[j] > v; j--) values[j + 1] = values[j]; values[j + 1] = v }
-        median = m > 0 ? values[int((m + 1) / 2)] : 1000
-        for (i = 1; i <= count; i++) {
-            weight[i] = names[i] in known ? known[names[i]] : median
-            order[i] = i
-        }
-        # Heaviest first; names break ties, so every shard sorts alike.
-        for (i = 2; i <= count; i++) {
-            v = order[i]
-            for (j = i - 1; j >= 1 && (weight[order[j]] < weight[v] || weight[order[j]] == weight[v] && names[order[j]] > names[v]); j--) order[j + 1] = order[j]
-            order[j + 1] = v
-        }
-        for (s = 1; s <= n; s++) load[s] = 0
-        sum = 0
-        for (i = 1; i <= count; i++) {
-            best = 1
-            for (s = 2; s <= n; s++) if (load[s] < load[best]) best = s
-            load[best] += weight[order[i]]
-            sum += weight[order[i]]
-            if (best == k) print names[order[i]]
-        }
-        unit = cases == "" ? "suite" : "case"
-        printf "shard %d of %d: about %.0f of %.0f %s-seconds (%d/%d %ss measured)\n",
-            k, n, load[k] / 1000, sum / 1000, unit, m, count, unit > "/dev/stderr"
-    }' | LC_ALL=C sort)
+    printf '%s\n' "$listed" | sed 's/^/name /'
+} | ./bin/nupp run tests/deal.lua "$shard" "$shards" "$unit" | tr -d '\r' | LC_ALL=C sort)
 count=$(printf '%s\n' "$mine" | grep -c . || true)
 echo "shard $shard of $shards: $count of $total suites"
 if [ "$count" -eq 0 ]; then

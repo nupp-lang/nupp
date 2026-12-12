@@ -1,0 +1,931 @@
+{
+  "revision": "c6b8fbc7ab21e049d935f6c90e37ae1d2627265d",
+  "machine": "macOS-26.7.3-arm64-arm-64bit-Mach-O",
+  "jobs": "6",
+  "packages": {
+    "tests": {
+      "suites": 74,
+      "cpu_seconds": 2125.3,
+      "wall_seconds": 518.4,
+      "exit": 0
+    },
+    "tests/compiler/check": {
+      "suites": 24,
+      "cpu_seconds": 509.8,
+      "wall_seconds": 174.1,
+      "exit": 0
+    },
+    "tests/compiler/check/associated": {
+      "suites": 10,
+      "cpu_seconds": 70.5,
+      "wall_seconds": 20.1,
+      "exit": 0
+    },
+    "tests/compiler/check/effects": {
+      "suites": 7,
+      "cpu_seconds": 85.6,
+      "wall_seconds": 36.5,
+      "exit": 0
+    },
+    "tests/compiler/check/effects/channel": {
+      "suites": 1,
+      "cpu_seconds": 18.6,
+      "wall_seconds": 24.0,
+      "exit": 0
+    },
+    "tests/compiler/check/ownership": {
+      "suites": 4,
+      "cpu_seconds": 134.4,
+      "wall_seconds": 104.2,
+      "exit": 0
+    },
+    "tests/compiler/comptime": {
+      "suites": 8,
+      "cpu_seconds": 90.1,
+      "wall_seconds": 70.6,
+      "exit": 0
+    },
+    "tests/compiler/comptime/derive/acceptance/configuration": {
+      "suites": 1,
+      "cpu_seconds": 52.0,
+      "wall_seconds": 57.0,
+      "exit": 0
+    },
+    "tests/compiler/comptime/derive/acceptance/manifest": {
+      "suites": 1,
+      "cpu_seconds": 64.4,
+      "wall_seconds": 71.9,
+      "exit": 0
+    },
+    "tests/compiler/comptime/derive/acceptance/tecs": {
+      "suites": 1,
+      "cpu_seconds": 58.4,
+      "wall_seconds": 62.7,
+      "exit": 0
+    },
+    "tests/compiler/comptime/derive/diagnostics": {
+      "suites": 1,
+      "cpu_seconds": 20.3,
+      "wall_seconds": 27.8,
+      "exit": 0
+    },
+    "tests/compiler/comptime/derive/emission": {
+      "suites": 1,
+      "cpu_seconds": 34.7,
+      "wall_seconds": 41.7,
+      "exit": 0
+    },
+    "tests/compiler/comptime/derive/identity": {
+      "suites": 1,
+      "cpu_seconds": 34.5,
+      "wall_seconds": 88.4,
+      "exit": 0
+    },
+    "tests/compiler/comptime/derive/limits": {
+      "suites": 1,
+      "cpu_seconds": 27.1,
+      "wall_seconds": 36.9,
+      "exit": 0
+    },
+    "tests/compiler/comptime/derive/providers/exported": {
+      "suites": 1,
+      "cpu_seconds": 50.1,
+      "wall_seconds": 144.2,
+      "exit": 0
+    },
+    "tests/compiler/comptime/derive/providers/external": {
+      "suites": 1,
+      "cpu_seconds": 16.4,
+      "wall_seconds": 20.6,
+      "exit": 0
+    },
+    "tests/compiler/comptime/derive/providers/forwarding": {
+      "suites": 1,
+      "cpu_seconds": 30.8,
+      "wall_seconds": 34.7,
+      "exit": 0
+    },
+    "tests/compiler/comptime/derive/providers/internal": {
+      "suites": 1,
+      "cpu_seconds": 32.4,
+      "wall_seconds": 35.1,
+      "exit": 0
+    },
+    "tests/compiler/comptime/derive/providers/public": {
+      "suites": 1,
+      "cpu_seconds": 25.8,
+      "wall_seconds": 28.6,
+      "exit": 0
+    },
+    "tests/compiler/comptime/derive/runtime": {
+      "suites": 1,
+      "cpu_seconds": 34.9,
+      "wall_seconds": 42.3,
+      "exit": 0
+    },
+    "tests/compiler/interop": {
+      "suites": 8,
+      "cpu_seconds": 406.8,
+      "wall_seconds": 72.0,
+      "exit": 0
+    },
+    "tests/compiler/lua": {
+      "suites": 5,
+      "cpu_seconds": 125.9,
+      "wall_seconds": 90.2,
+      "exit": 0
+    },
+    "tests/compiler/lua/budget": {
+      "suites": 1,
+      "cpu_seconds": 79.6,
+      "wall_seconds": 63.0,
+      "exit": 0
+    },
+    "tests/compiler/pe": {
+      "suites": 23,
+      "cpu_seconds": 2069.5,
+      "wall_seconds": 506.7,
+      "exit": 0
+    },
+    "tests/compiler/project": {
+      "suites": 12,
+      "cpu_seconds": 364.7,
+      "wall_seconds": 202.2,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/c": {
+      "suites": 1,
+      "cpu_seconds": 54.4,
+      "wall_seconds": 54.0,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/check": {
+      "suites": 1,
+      "cpu_seconds": 91.1,
+      "wall_seconds": 104.8,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/clink": {
+      "suites": 1,
+      "cpu_seconds": 88.3,
+      "wall_seconds": 46.9,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/compilation": {
+      "suites": 1,
+      "cpu_seconds": 78.5,
+      "wall_seconds": 93.6,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/cross/aggregate": {
+      "suites": 1,
+      "cpu_seconds": 1.1,
+      "wall_seconds": 3.7,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/cross/contracts": {
+      "suites": 1,
+      "cpu_seconds": 1.2,
+      "wall_seconds": 3.7,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/filesystem": {
+      "suites": 1,
+      "cpu_seconds": 3.4,
+      "wall_seconds": 11.6,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/fixpoint": {
+      "suites": 1,
+      "cpu_seconds": 22.8,
+      "wall_seconds": 12.0,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/generators": {
+      "suites": 1,
+      "cpu_seconds": 23.3,
+      "wall_seconds": 25.7,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/hash": {
+      "suites": 1,
+      "cpu_seconds": 3.0,
+      "wall_seconds": 7.5,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/invalidation": {
+      "suites": 1,
+      "cpu_seconds": 13.7,
+      "wall_seconds": 22.5,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/manifest": {
+      "suites": 1,
+      "cpu_seconds": 11.7,
+      "wall_seconds": 42.8,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/materialization/layout/annotations": {
+      "suites": 1,
+      "cpu_seconds": 3.5,
+      "wall_seconds": 9.3,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/materialization/layout/readers": {
+      "suites": 1,
+      "cpu_seconds": 1.4,
+      "wall_seconds": 4.5,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/materialization/products": {
+      "suites": 1,
+      "cpu_seconds": 43.7,
+      "wall_seconds": 59.6,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/modules": {
+      "suites": 1,
+      "cpu_seconds": 8.5,
+      "wall_seconds": 17.2,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/native": {
+      "suites": 1,
+      "cpu_seconds": 55.6,
+      "wall_seconds": 46.9,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/paths": {
+      "suites": 1,
+      "cpu_seconds": 1.3,
+      "wall_seconds": 6.3,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/process": {
+      "suites": 1,
+      "cpu_seconds": 1.2,
+      "wall_seconds": 6.7,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/syntax": {
+      "suites": 1,
+      "cpu_seconds": 1.4,
+      "wall_seconds": 6.9,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/tasks": {
+      "suites": 1,
+      "cpu_seconds": 5.5,
+      "wall_seconds": 14.1,
+      "exit": 0
+    },
+    "tests/compiler/project/contracts/test": {
+      "suites": 1,
+      "cpu_seconds": 44.6,
+      "wall_seconds": 71.2,
+      "exit": 0
+    },
+    "tests/compiler/syntax": {
+      "suites": 6,
+      "cpu_seconds": 140.5,
+      "wall_seconds": 73.6,
+      "exit": 0
+    },
+    "tests/compiler/syntax/lexer": {
+      "suites": 1,
+      "cpu_seconds": 2.0,
+      "wall_seconds": 6.4,
+      "exit": 0
+    },
+    "tests/compiler/types": {
+      "suites": 9,
+      "cpu_seconds": 101.6,
+      "wall_seconds": 65.0,
+      "exit": 0
+    },
+    "tests/compiler/types/oracle": {
+      "suites": 1,
+      "cpu_seconds": 261.3,
+      "wall_seconds": 66.4,
+      "exit": 0
+    },
+    "tests/integration/compiler": {
+      "suites": 2,
+      "cpu_seconds": 61.2,
+      "wall_seconds": 21.7,
+      "exit": 0
+    },
+    "tests/integration/compiler/evals/catalog": {
+      "suites": 1,
+      "cpu_seconds": 69.0,
+      "wall_seconds": 102.7,
+      "exit": 0
+    },
+    "tests/integration/compiler/evals/compiler": {
+      "suites": 1,
+      "cpu_seconds": 15.5,
+      "wall_seconds": 23.7,
+      "exit": 0
+    },
+    "tests/integration/compiler/evals/filesystem": {
+      "suites": 1,
+      "cpu_seconds": 15.3,
+      "wall_seconds": 18.4,
+      "exit": 0
+    },
+    "tests/integration/compiler/evals/semantics": {
+      "suites": 1,
+      "cpu_seconds": 14.8,
+      "wall_seconds": 17.8,
+      "exit": 0
+    },
+    "tests/integration/coroutine": {
+      "suites": 1,
+      "cpu_seconds": 134.8,
+      "wall_seconds": 28.0,
+      "exit": 0
+    },
+    "tests/integration/native": {
+      "suites": 2,
+      "cpu_seconds": 45.8,
+      "wall_seconds": 44.5,
+      "exit": 0
+    },
+    "tests/integration/providers": {
+      "suites": 2,
+      "cpu_seconds": 49.8,
+      "wall_seconds": 61.6,
+      "exit": 0
+    },
+    "tests/integration/reload": {
+      "suites": 2,
+      "cpu_seconds": 75.0,
+      "wall_seconds": 71.7,
+      "exit": 0
+    },
+    "tests/integration/runtime": {
+      "suites": 7,
+      "cpu_seconds": 85.3,
+      "wall_seconds": 59.6,
+      "exit": 0
+    },
+    "tests/integration/simd": {
+      "suites": 3,
+      "cpu_seconds": 184.6,
+      "wall_seconds": 49.7,
+      "exit": 0
+    },
+    "tests/integration/stdlib": {
+      "suites": 2,
+      "cpu_seconds": 126.6,
+      "wall_seconds": 143.0,
+      "exit": 0
+    },
+    "tests/integration/templates/contracts/app": {
+      "suites": 1,
+      "cpu_seconds": 45.6,
+      "wall_seconds": 53.5,
+      "exit": 0
+    },
+    "tests/integration/templates/contracts/game": {
+      "suites": 1,
+      "cpu_seconds": 1.7,
+      "wall_seconds": 4.9,
+      "exit": 0
+    },
+    "tests/integration/templates/contracts/lib": {
+      "suites": 1,
+      "cpu_seconds": 2.4,
+      "wall_seconds": 5.1,
+      "exit": 0
+    },
+    "tests/integration/templates/contracts/manifest": {
+      "suites": 1,
+      "cpu_seconds": 5.0,
+      "wall_seconds": 13.0,
+      "exit": 0
+    },
+    "tests/integration/templates/contracts/paths": {
+      "suites": 1,
+      "cpu_seconds": 3.1,
+      "wall_seconds": 13.9,
+      "exit": 0
+    },
+    "tests/integration/templates/contracts/remote": {
+      "suites": 1,
+      "cpu_seconds": 28.3,
+      "wall_seconds": 19.1,
+      "exit": 0
+    },
+    "tests/integration/templates/contracts/resolution": {
+      "suites": 1,
+      "cpu_seconds": 3.9,
+      "wall_seconds": 11.7,
+      "exit": 0
+    },
+    "tests/integration/templates/contracts/resources": {
+      "suites": 1,
+      "cpu_seconds": 2.7,
+      "wall_seconds": 10.2,
+      "exit": 0
+    },
+    "tests/integration/templates/contracts/sandbox": {
+      "suites": 1,
+      "cpu_seconds": 2.1,
+      "wall_seconds": 9.4,
+      "exit": 0
+    },
+    "tests/integration/templates/contracts/substitution": {
+      "suites": 1,
+      "cpu_seconds": 2.6,
+      "wall_seconds": 10.1,
+      "exit": 0
+    },
+    "tests/integration/templates/contracts/tree": {
+      "suites": 1,
+      "cpu_seconds": 3.3,
+      "wall_seconds": 11.8,
+      "exit": 0
+    },
+    "tests/integration/templates/contracts/variables": {
+      "suites": 1,
+      "cpu_seconds": 2.5,
+      "wall_seconds": 10.1,
+      "exit": 0
+    },
+    "tests/nupp/compiler/s0": {
+      "suites": 6,
+      "cpu_seconds": 71.3,
+      "wall_seconds": 26.2,
+      "exit": 0
+    },
+    "tests/nupp/runtime": {
+      "suites": 1,
+      "cpu_seconds": 9.8,
+      "wall_seconds": 15.7,
+      "exit": 0
+    },
+    "tests/stdlib": {
+      "suites": 1,
+      "cpu_seconds": 28.0,
+      "wall_seconds": 34.1,
+      "exit": 0
+    },
+    "tests/stdlib/assert": {
+      "suites": 1,
+      "cpu_seconds": 4.2,
+      "wall_seconds": 9.2,
+      "exit": 0
+    },
+    "tests/stdlib/bytes": {
+      "suites": 12,
+      "cpu_seconds": 171.3,
+      "wall_seconds": 66.0,
+      "exit": 0
+    },
+    "tests/stdlib/coroutine": {
+      "suites": 5,
+      "cpu_seconds": 94.2,
+      "wall_seconds": 59.5,
+      "exit": 0
+    },
+    "tests/stdlib/debug": {
+      "suites": 3,
+      "cpu_seconds": 122.4,
+      "wall_seconds": 127.9,
+      "exit": 0
+    },
+    "tests/stdlib/events": {
+      "suites": 1,
+      "cpu_seconds": 20.9,
+      "wall_seconds": 27.0,
+      "exit": 0
+    },
+    "tests/stdlib/io": {
+      "suites": 6,
+      "cpu_seconds": 104.4,
+      "wall_seconds": 60.3,
+      "exit": 0
+    },
+    "tests/stdlib/io/cache": {
+      "suites": 1,
+      "cpu_seconds": 2.8,
+      "wall_seconds": 7.9,
+      "exit": 0
+    },
+    "tests/stdlib/io/cli": {
+      "suites": 2,
+      "cpu_seconds": 75.5,
+      "wall_seconds": 58.9,
+      "exit": 0
+    },
+    "tests/stdlib/io/gpu": {
+      "suites": 2,
+      "cpu_seconds": 116.5,
+      "wall_seconds": 35.8,
+      "exit": 0
+    },
+    "tests/stdlib/io/net": {
+      "suites": 4,
+      "cpu_seconds": 378.6,
+      "wall_seconds": 82.6,
+      "exit": 0
+    },
+    "tests/stdlib/io/path": {
+      "suites": 1,
+      "cpu_seconds": 14.2,
+      "wall_seconds": 19.5,
+      "exit": 0
+    },
+    "tests/stdlib/io/process": {
+      "suites": 4,
+      "cpu_seconds": 81.4,
+      "wall_seconds": 47.5,
+      "exit": 0
+    },
+    "tests/stdlib/io/uri": {
+      "suites": 1,
+      "cpu_seconds": 22.0,
+      "wall_seconds": 30.0,
+      "exit": 0
+    },
+    "tests/stdlib/math": {
+      "suites": 4,
+      "cpu_seconds": 37.6,
+      "wall_seconds": 43.9,
+      "exit": 0
+    },
+    "tests/stdlib/nupp": {
+      "suites": 1,
+      "cpu_seconds": 32.9,
+      "wall_seconds": 39.7,
+      "exit": 0
+    },
+    "tests/stdlib/os": {
+      "suites": 2,
+      "cpu_seconds": 47.3,
+      "wall_seconds": 35.3,
+      "exit": 0
+    },
+    "tests/stdlib/package/nupp": {
+      "suites": 1,
+      "cpu_seconds": 36.5,
+      "wall_seconds": 43.8,
+      "exit": 0
+    },
+    "tests/stdlib/serde": {
+      "suites": 2,
+      "cpu_seconds": 87.5,
+      "wall_seconds": 99.5,
+      "exit": 0
+    },
+    "tests/stdlib/serde/contract/bindings": {
+      "suites": 1,
+      "cpu_seconds": 91.7,
+      "wall_seconds": 99.4,
+      "exit": 0
+    },
+    "tests/stdlib/serde/contract/capabilities": {
+      "suites": 1,
+      "cpu_seconds": 11.5,
+      "wall_seconds": 14.9,
+      "exit": 0
+    },
+    "tests/stdlib/serde/contract/checker": {
+      "suites": 1,
+      "cpu_seconds": 8.4,
+      "wall_seconds": 13.6,
+      "exit": 0
+    },
+    "tests/stdlib/serde/contract/debug": {
+      "suites": 1,
+      "cpu_seconds": 18.1,
+      "wall_seconds": 21.7,
+      "exit": 0
+    },
+    "tests/stdlib/serde/contract/documents": {
+      "suites": 1,
+      "cpu_seconds": 111.5,
+      "wall_seconds": 119.7,
+      "exit": 0
+    },
+    "tests/stdlib/serde/contract/protocol": {
+      "suites": 1,
+      "cpu_seconds": 78.6,
+      "wall_seconds": 87.0,
+      "exit": 0
+    },
+    "tests/stdlib/serde/json": {
+      "suites": 4,
+      "cpu_seconds": 120.0,
+      "wall_seconds": 91.4,
+      "exit": 0
+    },
+    "tests/stdlib/serde/xml": {
+      "suites": 11,
+      "cpu_seconds": 311.0,
+      "wall_seconds": 80.2,
+      "exit": 0
+    },
+    "tests/stdlib/serde/yaml": {
+      "suites": 3,
+      "cpu_seconds": 63.4,
+      "wall_seconds": 40.2,
+      "exit": 0
+    },
+    "tests/stdlib/snapshot": {
+      "suites": 2,
+      "cpu_seconds": 31.8,
+      "wall_seconds": 27.5,
+      "exit": 0
+    },
+    "tests/stdlib/sqlite": {
+      "suites": 1,
+      "cpu_seconds": 49.7,
+      "wall_seconds": 57.4,
+      "exit": 0
+    },
+    "tests/stdlib/string": {
+      "suites": 1,
+      "cpu_seconds": 25.1,
+      "wall_seconds": 30.8,
+      "exit": 0
+    },
+    "tests/stdlib/table": {
+      "suites": 3,
+      "cpu_seconds": 12.1,
+      "wall_seconds": 10.9,
+      "exit": 0
+    },
+    "tests/stdlib/types": {
+      "suites": 2,
+      "cpu_seconds": 20.7,
+      "wall_seconds": 24.9,
+      "exit": 0
+    },
+    "tests/stdlib/warn": {
+      "suites": 1,
+      "cpu_seconds": 37.7,
+      "wall_seconds": 44.0,
+      "exit": 0
+    },
+    "tests/tools": {
+      "suites": 1,
+      "cpu_seconds": 1.7,
+      "wall_seconds": 6.3,
+      "exit": 0
+    },
+    "tests/tools/bench": {
+      "suites": 1,
+      "cpu_seconds": 576.3,
+      "wall_seconds": 100.5,
+      "exit": 0
+    },
+    "tests/tools/bench/process/gpu": {
+      "suites": 1,
+      "cpu_seconds": 22.8,
+      "wall_seconds": 27.7,
+      "exit": 0
+    },
+    "tests/tools/bench/process/history": {
+      "suites": 1,
+      "cpu_seconds": 50.6,
+      "wall_seconds": 61.5,
+      "exit": 0
+    },
+    "tests/tools/bench/process/pilot": {
+      "suites": 1,
+      "cpu_seconds": 25.9,
+      "wall_seconds": 30.8,
+      "exit": 0
+    },
+    "tests/tools/bench/process/protocol": {
+      "suites": 1,
+      "cpu_seconds": 24.8,
+      "wall_seconds": 37.1,
+      "exit": 0
+    },
+    "tests/tools/bench/process/records": {
+      "suites": 1,
+      "cpu_seconds": 11.7,
+      "wall_seconds": 20.6,
+      "exit": 0
+    },
+    "tests/tools/bench/process/replication": {
+      "suites": 1,
+      "cpu_seconds": 140.3,
+      "wall_seconds": 160.7,
+      "exit": 0
+    },
+    "tests/tools/bench/process/schema": {
+      "suites": 1,
+      "cpu_seconds": 20.3,
+      "wall_seconds": 39.3,
+      "exit": 0
+    },
+    "tests/tools/bench/process/selection": {
+      "suites": 1,
+      "cpu_seconds": 2.5,
+      "wall_seconds": 14.7,
+      "exit": 0
+    },
+    "tests/tools/bench/process/suite": {
+      "suites": 1,
+      "cpu_seconds": 19.8,
+      "wall_seconds": 28.9,
+      "exit": 0
+    },
+    "tests/tools/cli": {
+      "suites": 3,
+      "cpu_seconds": 100.4,
+      "wall_seconds": 70.2,
+      "exit": 0
+    },
+    "tests/tools/coverage": {
+      "suites": 2,
+      "cpu_seconds": 10.8,
+      "wall_seconds": 23.0,
+      "exit": 0
+    },
+    "tests/tools/docs": {
+      "suites": 9,
+      "cpu_seconds": 208.6,
+      "wall_seconds": 203.6,
+      "exit": 0
+    },
+    "tests/tools/fmt": {
+      "suites": 3,
+      "cpu_seconds": 17.6,
+      "wall_seconds": 19.1,
+      "exit": 0
+    },
+    "tests/tools/fmt/cli/cache": {
+      "suites": 1,
+      "cpu_seconds": 4.9,
+      "wall_seconds": 12.0,
+      "exit": 0
+    },
+    "tests/tools/fmt/cli/options": {
+      "suites": 1,
+      "cpu_seconds": 3.8,
+      "wall_seconds": 11.0,
+      "exit": 0
+    },
+    "tests/tools/fmt/cli/project": {
+      "suites": 1,
+      "cpu_seconds": 3.9,
+      "wall_seconds": 14.1,
+      "exit": 0
+    },
+    "tests/tools/fmt/contracts/layout": {
+      "suites": 1,
+      "cpu_seconds": 1.4,
+      "wall_seconds": 6.1,
+      "exit": 0
+    },
+    "tests/tools/fmt/contracts/syntax": {
+      "suites": 1,
+      "cpu_seconds": 1.6,
+      "wall_seconds": 6.4,
+      "exit": 0
+    },
+    "tests/tools/fmt/contracts/types": {
+      "suites": 1,
+      "cpu_seconds": 1.5,
+      "wall_seconds": 6.5,
+      "exit": 0
+    },
+    "tests/tools/fmt/tree/1": {
+      "suites": 1,
+      "cpu_seconds": 48.0,
+      "wall_seconds": 50.6,
+      "exit": 0
+    },
+    "tests/tools/fmt/tree/2": {
+      "suites": 1,
+      "cpu_seconds": 51.0,
+      "wall_seconds": 53.7,
+      "exit": 0
+    },
+    "tests/tools/fmt/tree/3": {
+      "suites": 1,
+      "cpu_seconds": 43.6,
+      "wall_seconds": 46.3,
+      "exit": 0
+    },
+    "tests/tools/fmt/tree/4": {
+      "suites": 1,
+      "cpu_seconds": 47.6,
+      "wall_seconds": 50.3,
+      "exit": 0
+    },
+    "tests/tools/lsp": {
+      "suites": 4,
+      "cpu_seconds": 293.3,
+      "wall_seconds": 319.5,
+      "exit": 0
+    },
+    "tests/tools/packaging": {
+      "suites": 7,
+      "cpu_seconds": 868.3,
+      "wall_seconds": 258.6,
+      "exit": 0
+    },
+    "tests/tools/packaging/bundle/buffers": {
+      "suites": 1,
+      "cpu_seconds": 62.8,
+      "wall_seconds": 75.2,
+      "exit": 0
+    },
+    "tests/tools/packaging/bundle/channels": {
+      "suites": 1,
+      "cpu_seconds": 81.7,
+      "wall_seconds": 95.7,
+      "exit": 0
+    },
+    "tests/tools/packaging/bundle/dedicated": {
+      "suites": 1,
+      "cpu_seconds": 81.4,
+      "wall_seconds": 95.2,
+      "exit": 0
+    },
+    "tests/tools/packaging/bundle/delivery": {
+      "suites": 1,
+      "cpu_seconds": 1621.3,
+      "wall_seconds": 355.9,
+      "exit": 0
+    },
+    "tests/tools/packaging/bundle/forking": {
+      "suites": 1,
+      "cpu_seconds": 90.3,
+      "wall_seconds": 105.2,
+      "exit": 0
+    },
+    "tests/tools/packaging/bundle/lifetime": {
+      "suites": 1,
+      "cpu_seconds": 75.0,
+      "wall_seconds": 87.4,
+      "exit": 0
+    },
+    "tests/tools/packaging/bundle/providers": {
+      "suites": 1,
+      "cpu_seconds": 63.2,
+      "wall_seconds": 73.3,
+      "exit": 0
+    },
+    "tests/tools/packaging/bundle/scheduler": {
+      "suites": 1,
+      "cpu_seconds": 213.0,
+      "wall_seconds": 128.2,
+      "exit": 0
+    },
+    "tests/tools/packaging/bundle/scope": {
+      "suites": 1,
+      "cpu_seconds": 83.7,
+      "wall_seconds": 96.3,
+      "exit": 0
+    },
+    "tests/tools/packaging/bundle/signature": {
+      "suites": 1,
+      "cpu_seconds": 1.6,
+      "wall_seconds": 3.7,
+      "exit": 0
+    },
+    "tests/tools/packaging/bundle/threads": {
+      "suites": 1,
+      "cpu_seconds": 201.8,
+      "wall_seconds": 114.1,
+      "exit": 0
+    },
+    "tests/tools/repository": {
+      "suites": 7,
+      "cpu_seconds": 262.1,
+      "wall_seconds": 103.6,
+      "exit": 0
+    },
+    "tests/tools/test": {
+      "suites": 8,
+      "cpu_seconds": 188.9,
+      "wall_seconds": 254.0,
+      "exit": 0
+    },
+    "tests/tools/toolchain": {
+      "suites": 3,
+      "cpu_seconds": 200.9,
+      "wall_seconds": 56.8,
+      "exit": 0
+    },
+    "tests/tools/toolchain/progress/cli": {
+      "suites": 1,
+      "cpu_seconds": 4.3,
+      "wall_seconds": 10.9,
+      "exit": 0
+    },
+    "tests/tools/toolchain/progress/reporter": {
+      "suites": 1,
+      "cpu_seconds": 3.6,
+      "wall_seconds": 8.3,
+      "exit": 0
+    }
+  }
+}

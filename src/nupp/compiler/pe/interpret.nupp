@@ -104,6 +104,12 @@ local function call(f: any, e: any): any
     return pack(callee(table.unpack(args, 1, args.n)))
 end
 
+-- Whether `e`, ending an expression list, supplies all its results: a call,
+-- a primitive or `...`, unless parenthesized.
+local function spreads(e: any): boolean
+    return (e.kind == "call" or e.kind == "vararg") and not e.single or e.kind == "prim"
+end
+
 -- A fresh copy of a field's constant default, as each construction makes one.
 local function defaultOf(value: any): any
     if type(value) ~= "table" then
@@ -145,7 +151,7 @@ local function tableOf(f: any, e: any): any
     for i, item in ipairs(e.items) do
         if item.key then
             out[eval(f, item.key)] = eval(f, item.value)
-        elseif i == #e.items and (item.value.kind == "call" or item.value.kind == "prim") then
+        elseif i == #e.items and spreads(item.value) then
             local values = evalList(f, {item.value})
             for j = 1, values.n do
                 out[n + j] = values[j]
@@ -228,18 +234,20 @@ eval = function(f: any, e: any): any
         return closure(f, e.fn)
     elseif kind == "cast" then
         return eval(f, e.operand)
+    elseif kind == "vararg" then
+        return f.varargs[1]
     end
 
     error("interpret: unknown expression " .. tostring(kind))
 end
 
--- Values of an expression list, the last call or primitive supplying all of
--- its results.
+-- Values of an expression list, the last call, primitive or `...` supplying
+-- all of its results.
 evalList = function(f: any, exprs: {any}): any
     local out: any = {n = #exprs}
     for i, e in ipairs(exprs) do
-        if i == #exprs and (e.kind == "call" and not e.single or e.kind == "prim") then
-            local rest = e.kind == "call" and call(f, e) or prim(f, e)
+        if i == #exprs and spreads(e) then
+            local rest = e.kind == "vararg" and f.varargs or e.kind == "call" and call(f, e) or prim(f, e)
             for j = 1, rest.n do
                 out[i + j - 1] = rest[j]
             end
@@ -345,6 +353,18 @@ invoke = function(state: any, fn: any, args: any, outer: any?): any
     f.fn, f.outer = fn, outer
     for i, n in ipairs(fn.params) do
         declare(f, n, args[i])
+    end
+    if fn.vararg ~= nil then
+        -- The arguments past the fixed ones, trailing nils counted; a named
+        -- pack is their table, with the count as `n`.
+        local extra: any = {n = math.max(args.n - #fn.params, 0)}
+        for i = 1, extra.n do
+            extra[i] = args[#fn.params + i]
+        end
+        f.varargs = extra
+        if fn.vararg.var ~= nil then
+            declare(f, fn.vararg.var, table.pack(table.unpack(extra, 1, extra.n)))
+        end
     end
     local stack = state.stack
     stack[#stack + 1] = f

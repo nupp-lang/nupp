@@ -15,10 +15,8 @@ function M.aGameShapedManifestNeedsNoFieldsTheBuildDoesNotHave()
     -- repository; what belongs here is the evidence that it will not need a
     -- build change, checked by the validator rather than by reading.
     --
-    -- The Cargo shape is the part worth pinning down, because the obvious
-    -- spelling is wrong. `source = {git = ..., rev = ...}` is a `c` dependency
-    -- key; a Cargo dependency names a local crate with `manifest`, and that
-    -- crate's own Cargo.toml is what pins the engine.
+    -- The native dependency is a `c` one that names its local sources with
+    -- `path`.
     local manifest = require("nupp.tools.build.manifest")
     local dir = templateDirectory({
         ["template.lua"] = [[return {description = "a game", raw = {"assets/**"}}]],
@@ -28,7 +26,7 @@ function M.aGameShapedManifestNeedsNoFieldsTheBuildDoesNotHave()
          return {
             include = {"src"},
             dependencies = {
-               host = {kind = "cargo", manifest = "host/Cargo.toml", library = "tecs_host"},
+               host = {kind = "c", path = "host"},
             },
             build = {
                outDir = "build",
@@ -48,7 +46,7 @@ function M.aGameShapedManifestNeedsNoFieldsTheBuildDoesNotHave()
          }
       ]],
         ["src/main.nupp"] = "return {}",
-        ["host/Cargo.toml"] = '[package]\nname = "tecs_host"\n',
+        ["host/host.c"] = "int host(void) { return 0; }\n",
         ["assets/sprite.bin"] = "\0\1\2\3",
     })
     local into = tempDirectory()
@@ -67,7 +65,7 @@ function M.aGameShapedManifestNeedsNoFieldsTheBuildDoesNotHave()
     assert(template.write(plan))
     local config, err = manifest.load(into)
     assert(config, "the scaffolded manifest does not validate: " .. tostring(err))
-    testAssert.eq(config.dependencies.host.kind, "cargo", "the cargo dependency stands")
+    testAssert.eq(config.dependencies.host.kind, "c", "the native dependency stands")
     testAssert.eq(config.build.targets.game.stub, "tecs", "and so does a non-default stub")
     testAssert.eq(config.build.targets.game.output, "build/mygame", "with the project name substituted into it")
     remove(dir)

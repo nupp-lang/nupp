@@ -9,16 +9,29 @@ holds, its value and whether it is still live. The live ones a scope declared
 release, last registered first, where it ends (`close`): a block's end, an
 `if` arm's and each loop iteration's. Every path out of a scope releases the
 live ones it leaves: a `break` or `continue` those of the loop's iterations
-(`leave`), and a return, falling off the end and the failure edge after each
-call that may raise every one, the failure edge then raising what landed. The
-tagged profile's cleanup variant emits each release, status check and failure
-as it does for `functiongraph`.
+(`leave`), but a `continue` in a `repeat` only those of the scopes it
+leaves inside the body, whose own owners the `until` test reads and which
+reach it dead where the `continue` skipped them (`skipped`), and a return, falling off the end and the failure edge after each
+call that may raise every one, the failure edge then raising what landed. A
+return keeps the owners it returns, which pass to its caller, unless a
+release before it fails. An owner a local, a call or an intrinsic takes
+(`transfer`, `functiongraph`'s `beforeCall` and `takeArgument`) is theirs
+from there. A `drop` releases its owner there (`dropOwner`), and a value
+written into a moved owner takes it over, live again (`reinitialize`). A
+closure that takes a capture owns it, and a `local function` that does is
+an owner itself (`owns`); a table built to be taken gives its owners to
+the callee; a field taken out of a record that stays ours is cleared there
+(`take`); and a result of a protected call owns its value only where the
+call's other results say so. The tagged profile's cleanup variant emits
+each release, status check and failure as it does for `functiongraph`.
 
-Whether an entry is live is known while the function is built, since every
-owner belongs to the scope that declares it and every temporary to one
-statement, and every path into a place holds the same ones, so no release is
-tested for at run time. A release that leaves clears it on the path that
-leaves, which then ends, and the paths built after it find it live again.
+Whether an entry is live, and the value it holds, are builder variables.
+Liveness is a known Boolean wherever every path into a place agrees on it,
+so a release is tested for at run time only where paths that moved or
+dropped an owner meet paths that did not, as `functiongraph`'s live flags
+are. A release clears its entry for the path
+that releases: where that path ends, the paths built after it find the entry
+as it was.
 
 `refusal` names every other cleanup construct a function holds, which the
 evaluator refuses before it starts and `route` records.
@@ -67,68 +80,65 @@ local function modes(node: any): any
     return t and t.tag == "func" and t.paramPack and (t.paramPack.modes or {}) or nil
 end
 
-const LOOPS: {[string]: boolean} = {whileStmt = true, repeatStmt = true, fornumStmt = true, forinStmt = true}
+-- The ownership intrinsics released here: `drop` runs its owner's release,
+-- `release` takes its argument's obligation, `manage` gives it to the cell it
+-- makes, a borrow passes its value by, and `adopt` makes a fresh owner of it.
+-- `own.attemptall(v, ...)` takes v through `ctx.takeArgument`.
+const INTRINSICS: {
+    [string]: boolean
+} = {drop = true, release = true, borrow = true, borrowFrom = true, manage = true, adopt = true, attemptAll = true}
 
--- Whether a `continue` in `node`, outside the loops and functions it holds,
--- goes round the loop `node` is the body of.
-local function continues(node: any): boolean
-    if type(node) ~= "table" or cst.isToken(node) then
-        return false
-    end
-    local kind = node.kind
-    if kind == "continueStmt" then
-        return true
-    elseif LOOPS[kind] or kind == "funcbody" then
-        return false
-    end
-    for _, child in ipairs(kind == "block" and node.stats or node) do
-        if continues(child) then
-            return true
-        end
-    end
-
-    return false
-end
+-- What an owner is reinitialized from: a fresh result or another owner,
+-- which hands it its obligation.
+const REFILLS: {[string]: boolean} = {call = true, methodCall = true, name = true}
 
 -- What of checked `node` this slice does not release, or nil. `conditional`
 -- when it is in an expression only some paths evaluate.
 local function unsupported(node: any, conditional: boolean): string?
     local kind = node.kind
-    if node.automaticOwnerReinit ~= nil then
-        return "reinitialized owner"
+    -- A field written back is the record's, nil included.
+    if node.automaticOwnerReinit ~= nil
+        and not REFILLS[functioncleanup.source(node).kind]
+        and not (node.automaticOwnerReinit.field ~= nil and functioncleanup.source(node).kind == "nilExpr")
+    then
+        return "owner reinitialized from a " .. tostring(functioncleanup.source(node).kind)
     elseif node.ownerCleanupGuards ~= nil then
-        return "partly moved owner"
-    elseif node.affineAggregate then
-        return "affine aggregate"
-    elseif node.affineInitializer then
-        return "closure that owns"
-    elseif node.ownershipIntrinsic ~= nil then
+        -- `functiongraph` refuses it too.
+        return "drop of a partly moved owner"
+    elseif node.affineInitializer and kind ~= "localFuncStmt" then
+        return "closure that owns, bound by a " .. tostring(kind)
+    elseif node.ownershipIntrinsic ~= nil and not INTRINSICS[node.ownershipIntrinsic] then
         return "ownership intrinsic " .. tostring(node.ownershipIntrinsic)
-    elseif #(node.automaticOwnerMoves or {}) > 0 then
-        return "move into a call"
-    elseif node.automaticOwnerMove ~= nil then
-        return "move of an owner"
-    elseif kind == "funcExpr" and node.body and #(node.body.takenCaptures or {}) > 0 then
-        return "capture that takes ownership"
     elseif kind == "orExitExpr" then
         return "or-exit"
-    elseif kind == "methodCall" and node.takesReceiver then
-        local receiver = functioncleanup.source(node.obj)
-        if receiver and freshOwner(receiver) then
-            return "fresh receiver a method takes"
-        end
     elseif kind == "assignStmt" or kind == "compoundAssign" then
-        for _, target in ipairs(node.targets or {node.target}) do
+        -- An owner is assigned what reinitializes it, or nil once moved: its
+        -- own value, once, where values and targets pair up.
+        local targets = node.targets or {node.target}
+        local exprs = node.exprs or {}
+        -- A last call spread over the targets past it refills one of them,
+        -- the owner the call names.
+        local last = exprs[#exprs]
+        local spreads = #targets > #exprs and last ~= nil and (last.kind == "call" or last.kind == "methodCall")
+        local assigned: {[any]: boolean} = {}
+        local fromResults = false
+        for index, target in ipairs(targets) do
             local definition = target.kind == "name" and target.token and target.token.definition
             if definition and definition.type and definition.type.tag == "affine" then
-                return "assignment over an owner"
-            end
-        end
-    elseif kind == "returnStmt" then
-        for _, value in ipairs(node.exprs or {}) do
-            local source = functioncleanup.source(value)
-            if source and freshOwner(source) then
-                return "returned owner"
+                local spread = spreads and index >= #exprs
+                local written = spread and last or exprs[index]
+                if kind == "compoundAssign"
+                    or #targets ~= #exprs and not spreads
+                    or assigned[definition]
+                    or spread and fromResults
+                then
+                    return "assignment over an owner among several"
+                end
+                assigned[definition] = true
+                fromResults = fromResults or spread
+                if written.automaticOwnerReinit == nil and written.kind ~= "nilExpr" then
+                    return "assignment over an owner"
+                end
             end
         end
     end
@@ -145,28 +155,20 @@ local function unsupported(node: any, conditional: boolean): string?
                     if library ~= "assert" then
                         return "owner among the results a library call spreads"
                     end
-                else
-                    local taken = modes(node)
-                    if taken == nil then
-                        return "owning argument to a call with no closed signature"
-                    elseif taken[index] == "takes" then
-                        return "fresh owner a call takes"
-                    end
+                elseif modes(node) == nil and node.ownershipIntrinsic == nil then
+                    return "owning argument to a call with no closed signature"
+                end
+            elseif source and source.kind == "tableExpr" and source.affineAggregate then
+                -- Its owners pass to the callee only where the callee takes it.
+                local taken = modes(node)
+                if taken == nil or taken[index] ~= "takes" then
+                    return "affine aggregate a call does not take"
                 end
             end
         end
     end
-    -- The until test reads the body's owners, which a `continue` that skips
-    -- some of them leaves live on only some of the paths into it.
-    if kind == "repeatStmt" and node.body and continues(node.body) then
-        for _, stat in ipairs(node.body.stats or {}) do
-            if stat.automaticOwners ~= nil then
-                return "continue in a repeat whose body declares an owner"
-            end
-        end
-    end
     -- A block lists the owners its statements declare.
-    if node.automaticOwners ~= nil and kind ~= "block" then
+    if node.automaticOwners ~= nil and kind ~= "block" and not (kind == "localFuncStmt" and node.affineInitializer) then
         if kind ~= "localStmt" then
             return "owner of a " .. tostring(kind)
         end
@@ -174,8 +176,6 @@ local function unsupported(node: any, conditional: boolean): string?
             local ok, owner = pcall(functioncleanup.localOwner, node, index)
             if not ok then
                 return tostring(owner)
-            elseif owner.conditional then
-                return "conditional owner"
             end
         end
     end
@@ -233,33 +233,95 @@ export function refusal(p: any, owner: any): string?
     return walk(top, false)
 end
 
+-- The owner a value given or returned as checked node `node` carries, as
+-- `functiongraph`'s `expressionOwner` reads it: the owner it moves, or the
+-- fresh result it is; nil for any other.
+local function expressionOwner(node: any): any
+    local source = functioncleanup.source(node)
+    if not source then
+        return nil
+    elseif source.automaticOwnerMove then
+        return functioncleanup.move(source.automaticOwnerMove)
+    elseif freshOwner(source) then
+        return source.statementOwner or source
+    end
+
+    return nil
+end
+
 -- Registers `owner`, whose value `value` checked type `t` owns, made at
--- `site`; `empty` when it holds nothing yet.
-local function register(ev: any, site: any, owner: any, t: any, value: integer, empty: boolean?): nil
+-- `site`; `empty` when it holds nothing yet, and `live` the graph value that
+-- says whether it holds one where only a run can tell. Whether it is live
+-- is a variable of the builder's, so a path that moves it says so on that
+-- path alone, and paths that meet join what they say.
+local function register(ev: any, site: any, owner: any, t: any, value: integer, empty: boolean?, live: integer?): nil
     local state = ev.cleanups
     if state.byOwner[owner] ~= nil then
         error(REFUSAL .. ": an owner registered twice", 0)
     end
     local plan = state.profile.cleanupPlan(ev.ctx, site, t, t.cleanups, owner)
+    local b = ev.b
     local entry = {
         owner = owner,
         site = site,
         plan = plan,
-        value = value,
-        live = not empty,
+        value = builder.temp(b),
+        flag = builder.temp(b),
+        cleared = not builder.reachable(b),
         temporary = freshOwner(site)
     }
+    if builder.reachable(b) then
+        builder.write(b, entry.value, value)
+        builder.write(b, entry.flag, live or {known = true, value = not empty})
+    end
     state.entries[#state.entries + 1] = entry
     state.byOwner[owner] = entry
 end
 
--- `owner`'s obligation is another's from here: its release does not run.
+-- `owner`'s obligation is another's from here, on this path: its release
+-- does not run where only this path reaches.
 local function transfer(ev: any, owner: any): nil
     local entry = ev.cleanups.byOwner[owner]
     if entry == nil then
         error(REFUSAL .. ": a transfer of an owner the function does not hold", 0)
     end
-    entry.live = false
+    if builder.reachable(ev.b) then
+        builder.write(ev.b, entry.flag, {known = true, value = false})
+    end
+end
+
+-- Checked move `move` at `node`, of an owner or of a field of one: an
+-- owner's obligation is another's from here, on this path; a field moved
+-- out of a record that stays ours is cleared there, and the record closes
+-- without it, as `functiongraph`'s `transfer` clears it.
+local function take(ev: any, node: any, move: any): nil
+    local moved = functioncleanup.move(move)
+    if moved.field == nil then
+        transfer(ev, moved)
+        return
+    end
+    local entry = ev.cleanups.byOwner[moved.owner]
+    if entry == nil then
+        error(REFUSAL .. ": a field moved out of an owner the function does not hold", 0)
+    end
+    if builder.reachable(ev.b) then
+        ev.cleanups.profile.clearOwnedField(ev.ctx, node, builder.read(ev.b, entry.value), moved.field)
+    end
+end
+
+-- Whether `entry` is live here: a known Boolean, or the graph value that
+-- says so where only a run can tell, where paths that moved it meet paths
+-- that did not.
+local function liveness(ev: any, entry: any): any
+    if entry.cleared then
+        return false
+    end
+    local x = builder.read(ev.b, entry.flag)
+    if type(x) == "table" then
+        return x.value == true
+    end
+
+    return x
 end
 
 --- A fresh result, `value`, of checked node `node` owns its release until
@@ -281,26 +343,56 @@ export function track(ev: any, node: any, value: integer): nil
     register(ev, node, node.statementOwner or node, functioncleanup.affine(node.inferredType), value)
 end
 
--- Releases `entry` here when it is live. True when it did.
+--- `local function` statement `stat`, whose closure `value` takes what it
+--- captures, owns that closure from here.
+export function owns(ev: any, stat: any, value: integer): nil
+    if not stat.affineInitializer or not builder.reachable(ev.b) then
+        return
+    end
+    local owner = stat.automaticOwners and stat.automaticOwners[1]
+    if owner == nil then
+        error(REFUSAL .. ": a closure that owns lacks its owner", 0)
+    end
+    register(ev, stat, owner, owner.type, value)
+end
+
+-- Runs `entry`'s release where `live`, true or the graph value that says so,
+-- holds.
+local function run(ev: any, entry: any, node: any, reason: string, live: any): nil
+    local profile, ctx, b = ev.cleanups.profile, ev.ctx, ev.b
+    if live == true then
+        profile.cleanupRun(ctx, node, entry.plan, builder.read(b, entry.value), reason)
+        return
+    end
+    local sel = builder.select(b, live)
+    builder.arm(b, sel, 1)
+    profile.cleanupRun(ctx, node, entry.plan, builder.read(b, entry.value), reason)
+    builder.join(b, sel)
+end
+
+-- Releases `entry` here when it is live, or where a run finds it live. True
+-- when it may have.
 local function release(ev: any, entry: any, node: any, reason: string): boolean
-    if not entry.live then
+    local live = liveness(ev, entry)
+    if live == false then
         return false
     end
     -- Cleared before its terminal runs, so the failure edge of a terminal
     -- that raises does not run it again.
-    entry.live = false
-    ev.cleanups.profile.cleanupRun(ev.ctx, node, entry.plan, entry.value, reason)
+    entry.cleared = true
+    run(ev, entry, node, reason, live)
 
     return true
 end
 
--- Releases every live entry past the first `mark`, last first. True when
--- one was released.
-local function unwind(ev: any, node: any, reason: string, mark: integer?): boolean
+-- Releases every live entry past the first `mark`, last first, but those
+-- `retained` holds. True when one may have been released.
+local function unwind(ev: any, node: any, reason: string, mark: integer?, retained: any?): boolean
     local entries = ev.cleanups.entries
     local released = false
     for index = #entries, (mark or 0) + 1, -1 do
-        if release(ev, entries[index], node, reason) then
+        local entry = entries[index]
+        if not (retained and retained[entry]) and release(ev, entry, node, reason) then
             released = true
         end
     end
@@ -308,28 +400,29 @@ local function unwind(ev: any, node: any, reason: string, mark: integer?): boole
     return released
 end
 
--- Whether each entry is live, for the paths built after one that releases.
-local function lives(ev: any): {boolean}
+-- Which entries a path that then ends released, for the paths built after
+-- it, which find them as they were.
+local function cleared(ev: any): {boolean}
     local out: {boolean} = {}
     for index, entry in ipairs(ev.cleanups.entries) do
-        out[index] = entry.live
+        out[index] = entry.cleared
     end
 
     return out
 end
 
-local function relive(ev: any, saved: {boolean}): nil
+local function restore(ev: any, saved: {boolean}): nil
     for index, entry in ipairs(ev.cleanups.entries) do
-        entry.live = saved[index]
+        entry.cleared = saved[index]
     end
 end
 
 -- The failure edge: every owner released, then what landed raised again.
 local function fail(ev: any, node: any): nil
-    local saved = lives(ev)
+    local saved = cleared(ev)
     unwind(ev, node, "failure")
     ev.cleanups.profile.failure(ev.ctx, node)
-    relive(ev, saved)
+    restore(ev, saved)
 end
 
 -- After a call or a release that may raise, whose `success` says whether
@@ -352,6 +445,93 @@ end
 --- How many entries `ev` holds, where a statement starts.
 export function depth(ev: any): integer
     return #ev.cleanups.entries
+end
+
+--- Adds to `writes`, the variables a loop about to start may write, whether
+--- each owner held now that the function moves anywhere is live, which a
+--- move in the loop writes.
+export function loopWrites(ev: any, writes: {[integer]: boolean}): nil
+    local state = ev.cleanups
+    for _, entry in ipairs(state.entries) do
+        if state.moved[entry.owner] then
+            writes[entry.flag] = true
+        end
+        if state.refilled[entry.owner] then
+            writes[entry.value] = true
+        end
+    end
+end
+
+--- Whether the value of checked node `node` reinitializes an owner.
+export function refills(ev: any, node: any): boolean
+    return ev.cleanups.reinits[node] ~= nil
+end
+
+--- `value`, of checked node `node`, reinitializes the owner it is written
+--- to, as `functiongraph`'s `reinitialize` does: the obligation `value`
+--- carries, a fresh result's or a moved owner's, passes to that owner, which
+--- is live again and holds `value`.
+export function reinitialize(ev: any, node: any, value: integer): nil
+    local b = ev.b
+    if not builder.reachable(b) then
+        return
+    end
+    local refilled = ev.cleanups.reinits[node]
+    local taken = expressionOwner(node)
+    if taken ~= nil then
+        take(ev, node, taken)
+    end
+    -- A field written back is the record's, which closes what it holds then.
+    if refilled == false then
+        return
+    end
+    local entry = ev.cleanups.byOwner[refilled]
+    if entry == nil then
+        error(REFUSAL .. ": a reinitialization of an owner the function does not hold", 0)
+    end
+    builder.write(b, entry.value, value)
+    builder.write(b, entry.flag, {known = true, value = true})
+end
+
+--- The index of the target of assignment `stat` that a moved owner is, which
+--- the results of call `node`, spread over the targets from its own index on,
+--- refill; nil when none is.
+export function refilledFromResults(ev: any, stat: any, node: any): integer?
+    local owner = ev.cleanups.reinits[node]
+    local exprs = stat.exprs or {}
+    if not owner or exprs[#exprs] ~= node then
+        return nil
+    end
+    for index = #exprs, #stat.targets do
+        local target = stat.targets[index]
+        if target.kind == "name" and target.token and target.token.definition == owner.entry.definition then
+            return index
+        end
+    end
+
+    return nil
+end
+
+--- `value`, a result of call `node`, which was not evaluated as an
+--- expression, reinitializes the moved owner `refilledFromResults` names:
+--- it is live again and holds `value`. A fresh first result's temporary, if
+--- one holds it, hands it over.
+export function refillFromResults(ev: any, node: any, value: integer): nil
+    local b = ev.b
+    if not builder.reachable(b) then
+        return
+    end
+    local state = ev.cleanups
+    local key = node.statementOwner or node
+    if freshOwner(node) and state.byOwner[key] ~= nil then
+        transfer(ev, key)
+    end
+    local entry = state.byOwner[state.reinits[node]]
+    if entry == nil then
+        error(REFUSAL .. ": a reinitialization of an owner the function does not hold", 0)
+    end
+    builder.write(b, entry.value, value)
+    builder.write(b, entry.flag, {known = true, value = true})
 end
 
 --- Releases the temporaries a statement made since `mark`, where it ends,
@@ -395,23 +575,51 @@ end
 --- `break` or `continue` (`breakStmt` or `continueStmt`), which `jump` then
 --- takes: the live owners they declared release on this path alone.
 export function leave(ev: any, mark: integer, node: any, exit: string, jump: function(): nil): nil
-    local saved = lives(ev)
+    local saved = cleared(ev)
     if unwind(ev, node, exit, mark) then
         settle(ev, node)
     end
     if builder.reachable(ev.b) then
         jump()
     end
-    relive(ev, saved)
+    restore(ev, saved)
+end
+
+--- On the path of a `continue` in a `repeat` body, which kept the first
+--- `kept` entries the body declared and goes to the `until` test: the
+--- owners the body declared after it were never acquired on this path, so
+--- they arrive there dead, holding the profile's missing local, and the
+--- body's end releases them only where the other paths acquired them.
+export function skipped(ev: any, kept: integer, node: any): nil
+    local state = ev.cleanups
+    local b = ev.b
+    for index = kept + 1, #state.entries do
+        local entry = state.entries[index]
+        builder.write(b, entry.value, state.profile.missingLocal(ev.ctx, node, nil))
+        builder.write(b, entry.flag, {known = true, value = false})
+    end
+end
+
+--- Whether `local` statement `stat` binds an owner or takes a field out of
+--- one, which `bind` then sees to.
+export function binds(stat: any): boolean
+    if stat.automaticOwners ~= nil then
+        return true
+    end
+    for _, expr in ipairs(stat.exprs or {}) do
+        local moved = expressionOwner(expr)
+        if moved ~= nil and moved.field ~= nil then
+            return true
+        end
+    end
+
+    return false
 end
 
 --- `local` statement `stat` binds `values`, the graph values of its names:
 --- each name that owns its value registers that owner, taking over the
---- obligation of the fresh result it is given.
+--- obligation of the fresh result or the owner it is given.
 export function bind(ev: any, stat: any, values: {integer}): nil
-    if stat.automaticOwners == nil then
-        return
-    end
     local exprs = stat.exprs or {}
     -- A last call gives the names past it its later results, which they own
     -- from the start, as `functiongraph`'s `spreadCall` reads it.
@@ -422,9 +630,22 @@ export function bind(ev: any, stat: any, values: {integer}): nil
         and not construction.bare(last)
     for index in ipairs(stat.names) do
         local owner = functioncleanup.localOwner(stat, index)
-        if owner then
+        if not owner and index <= #exprs and not (spread and index == #exprs) then
+            -- `local w = p.w` takes an optional field out of a record that
+            -- stays ours: the field is cleared, so the record does not close
+            -- it as well.
+            local moved = expressionOwner(exprs[index])
+            if moved ~= nil and moved.field ~= nil then
+                take(ev, stat, moved)
+            end
+        elseif owner then
             local source = exprs[index] and functioncleanup.source(exprs[index])
-            if source and freshOwner(source) then
+            if stat.syntheticLoopOwner then
+                -- A loop's hidden name was never an owner: what the iterator
+                -- answered passes to the written one.
+            elseif source and source.automaticOwnerMove then
+                take(ev, stat, source.automaticOwnerMove)
+            elseif source and freshOwner(source) then
                 -- A call whose results the names take was made for them, not
                 -- as one value: its temporary starts here, taking over what
                 -- an `assert` it is was given.
@@ -434,36 +655,104 @@ export function bind(ev: any, stat: any, values: {integer}): nil
                 end
                 transfer(ev, key)
             end
-            register(ev, stat, owner, owner.type, values[index], exprs[index] == nil and not spread)
+            -- A result of a pack (`pcall`'s) owns a value only on the
+            -- alternatives whose sibling results say so.
+            local live: integer? = nil
+            if owner.conditional and builder.reachable(ev.b) then
+                live = ev.cleanups.profile.cleanupActivation(ev.ctx, stat, owner.activation, function(
+                    slot: integer
+                ): integer
+                    return values[#exprs + slot - 1]
+                end)
+            end
+            register(ev, stat, owner, owner.type, values[index], exprs[index] == nil and not spread, live)
         end
     end
 end
 
 --- Return statement `node`, or with `falling` the end of the function's body
---- (its owner's node): every value staged, every live owner released, then
---- the return.
+--- (its owner's node): every value staged, every live owner released but
+--- those it returns, which pass to the caller, then the return. A release
+--- that fails releases those too.
 export function ret(ev: any, node: any, falling: boolean): nil
-    local profile = ev.cleanups.profile
+    local state = ev.cleanups
+    local profile = state.profile
     local ctx = ev.ctx
     local stage = profile.stageReturn(ctx, node, falling)
     if stage == nil or not builder.reachable(ev.b) then
         return
     end
-    local saved = lives(ev)
-    if unwind(ev, node, "return") then
+    local retained: {[any]: boolean} = {}
+    for _, value in ipairs(not falling and node.exprs or {}) do
+        local owner = expressionOwner(value)
+        if owner ~= nil and owner.field ~= nil then
+            -- A field moved out of a record that stays ours: the field is
+            -- cleared, and the record closes without it.
+            take(ev, node, owner)
+        elseif owner ~= nil then
+            local entry = state.byOwner[owner]
+            if entry == nil then
+                error(REFUSAL .. ": a returned owner the function does not hold", 0)
+            end
+            retained[entry] = true
+        end
+    end
+    local saved = cleared(ev)
+    if unwind(ev, node, "return", nil, retained) then
         settle(ev, node)
     end
     if builder.reachable(ev.b) then
         profile.finishReturn(ctx, node, stage, stage.values, {})
     end
-    relive(ev, saved)
+    restore(ev, saved)
 end
 
---- Starts holding owners in `ev`, which lowers with `profile`, the tagged
---- profile's cleanup variant, and gives its lowering context the protocol's
---- hooks.
-export function start(ev: any, profile: any): nil
-    local state = {entries = {}, byOwner = {}, profile = profile}
+-- Every owner checked `node`, a function's body, moves or reinitializes:
+-- the owners whose liveness a loop in it may change, and of those the
+-- reinitialized, whose value it may. `reinits` maps each value that
+-- reinitializes an owner, as the evaluator computes it, to that owner.
+local function moves(node: any, into: {[any]: boolean}, refilled: {[any]: boolean}, reinits: {[any]: any}): nil
+    if type(node) ~= "table" or cst.isToken(node) then
+        return
+    end
+    if node.automaticOwnerMove ~= nil then
+        into[node.automaticOwnerMove] = true
+    end
+    for _, move in ipairs(node.automaticOwnerMoves or {}) do
+        into[move] = true
+    end
+    local reinit = node.automaticOwnerReinit
+    if reinit ~= nil and reinit.field == nil then
+        into[reinit.owner], refilled[reinit.owner] = true, true
+        reinits[functioncleanup.source(node)] = reinit.owner
+    elseif reinit ~= nil then
+        reinits[functioncleanup.source(node)] = false
+    end
+    for _, child in ipairs(node.kind == "block" and node.stats or node) do
+        moves(child, into, refilled, reinits)
+    end
+end
+
+-- `drop(owner)` of `entry`: its release runs now where it is live, as its
+-- scope's end would run it, and it is not live from here on this path.
+local function drop(ev: any, entry: any, node: any): nil
+    local live = liveness(ev, entry)
+    if live == false then
+        return
+    end
+    builder.write(ev.b, entry.flag, {known = true, value = false})
+    run(ev, entry, node, "drop", live)
+end
+
+--- Starts holding owners in `ev`, which builds function owner `owner` and
+--- lowers with `profile`, the tagged profile's cleanup variant, and gives
+--- its lowering context the protocol's hooks.
+export function start(ev: any, profile: any, owner: any): nil
+    local moved: {[any]: boolean} = {}
+    local refilled: {[any]: boolean} = {}
+    local reinits: {[any]: any} = {}
+    moves(owner.body and owner.body.body, moved, refilled, reinits)
+    local state = {entries = {}, byOwner = {}, profile = profile, moved = moved, refilled = refilled, reinits = reinits}
     ev.cleanups = state
     local ctx = ev.ctx
     local b = ev.b
@@ -473,22 +762,101 @@ export function start(ev: any, profile: any): nil
     ctx.afterCall = function(node: any, value: integer?, success: integer): integer?
         return afterCall(ev, node, value, success)
     end
-    -- What a call takes `refusal` refused.
-    ctx.beforeCall = function(_: any): nil
-    end
-    ctx.takeArgument = function(argument: any): nil
-        local source = functioncleanup.source(argument)
-        if source and (source.automaticOwnerMove or freshOwner(source)) then
-            error(REFUSAL .. ": an intrinsic that takes an owner", 0)
+    -- Called once the callee and every argument are evaluated, right before
+    -- the call: the owners it moves, a fresh receiver a taking method takes
+    -- and the fresh arguments its signature takes are the callee's from
+    -- here, as `functiongraph`'s `beforeCall` passes them.
+    ctx.beforeCall = function(node: any): nil
+        if not builder.reachable(b) then
+            return
+        end
+        for _, move in ipairs(node.automaticOwnerMoves or {}) do
+            take(ev, node, move)
+        end
+        if node.kind == "methodCall" and node.takesReceiver then
+            local receiver = functioncleanup.source(node.obj)
+            if receiver and freshOwner(receiver) and state.byOwner[receiver.statementOwner or receiver] ~= nil then
+                transfer(ev, receiver.statementOwner or receiver)
+            end
+        end
+        local exprs = node.args and node.args.exprs or {}
+        local taken = modes(node)
+        for index, argument in ipairs(exprs) do
+            local source = functioncleanup.source(argument)
+            -- A library call spreading an owner is `assert`'s, whose result
+            -- holds it (`track`).
+            local spreading = index == #exprs and graph.coreLibraryCall(node) and graph.spreadsLast(node)
+            if source and freshOwner(source) and not spreading and taken and taken[index] == "takes" then
+                transfer(ev, source.statementOwner or source)
+            elseif source and source.kind == "tableExpr" and source.affineAggregate then
+                -- A table built to be taken holds its owners: the callee
+                -- takes the fresh ones with it, as it takes the moved ones.
+                if not taken or taken[index] ~= "takes" then
+                    error(REFUSAL .. ": affine aggregate a call does not take", 0)
+                end
+                for _, field in ipairs(source.fields or {}) do
+                    local value = functioncleanup.source(field.value)
+                    if value and freshOwner(value) and state.byOwner[value.statementOwner or value] ~= nil then
+                        transfer(ev, value.statementOwner or value)
+                    end
+                end
+            end
         end
     end
-    -- A guarded operation of the profile's, such as the release of an
-    -- optional owner: `action` runs where `condition` holds, or where it
-    -- does not with `unless`.
-    ctx.when = function(node: any, condition: integer, action: any, _: boolean?, unless: boolean?): nil
-        local sel = builder.select(b, condition)
-        builder.arm(b, sel, unless and 2 or 1)
-        action(ctx, node)
-        builder.join(b, sel)
+    -- A closure that takes a capture: what the capture's cleanup is, and
+    -- the owner it takes, which is the closure's from here.
+    ctx.captureplan = function(node: any, t: any): any
+        return profile.cleanupPlan(ctx, node, t, t.cleanups)
+    end
+    ctx.takecapture = function(node: any, owner: any): nil
+        if builder.reachable(b) then
+            take(ev, node, owner)
+        end
+    end
+    -- An intrinsic that takes its argument (`own.attemptall(v, ...)`, a
+    -- record field that takes its initializer): v's obligation passes to
+    -- what the intrinsic makes.
+    ctx.takeArgument = function(argument: any): nil
+        local taken = builder.reachable(b) and expressionOwner(argument) or nil
+        if taken ~= nil then
+            take(ev, argument, taken)
+        end
+    end
+    -- `drop(v)`, as `functiongraph`'s `dropOwner` lowers it: an owner the
+    -- function holds releases as `drop` does; any other (a taken parameter,
+    -- a moved value) is destroyed by the cleanups its checked type names,
+    -- and whatever obligation it carried passes to this drop. False when v
+    -- is neither.
+    ctx.dropOwner = function(node: any): boolean
+        local given = node.args and node.args.exprs and node.args.exprs[1]
+        local argument = functioncleanup.source(given)
+        for index = #state.entries, 1, -1 do
+            local entry = state.entries[index]
+            local held = entry.owner
+            local named = argument
+                and argument.kind == "name"
+                and held.token
+                and argument.token
+                and held.token.definition == argument.token.definition
+            if named or held == argument or argument and held == argument.statementOwner then
+                if builder.reachable(b) then
+                    drop(ev, entry, node)
+                end
+                return true
+            end
+        end
+        if not argument or node.ownerType == nil then
+            return false
+        end
+        local value = ctx.expression(given, "tagged")
+        if not builder.reachable(b) then
+            return true
+        end
+        ctx.takeArgument(given)
+        local t = functioncleanup.affine(node.ownerType)
+        local plan = profile.cleanupPlan(ctx, node, t, node.ownerCleanups, node)
+        profile.cleanupRun(ctx, node, plan, value, "drop")
+
+        return true
     end
 end

@@ -1658,16 +1658,13 @@ Examples:
 
     nupp fixpoint
     nupp fixpoint --binary
-    nupp fixpoint --emit-stage0 build/stage0/nupp.image
     nupp fixpoint --runtime core --package-seed build/seed
 
 Usage:
   nupp fixpoint [options]
 
 Options:
-  --emit-stage0 PATH  Write the verified stage-zero image here.
-  --runtime RUNTIME   The runtime stages two and three run on; the pinned stage
-                      zero's by default.
+  --runtime RUNTIME   The runtime stages two and three run on: the native core.
   --package-seed DIR  Package the verified core compiler and runtime pair as a
                       seed archive in this directory, then bootstrap from it
                       cold.
@@ -1680,23 +1677,14 @@ Options:
   --no-color          Never color output
 ```
 
-Each stage is the compiler's root image, lowered from these sources by the
-image before it, and the last two are compared byte for byte. The line names
-the verified image and its digest:
-
-```text
-fixpoint ok: the VM compiler image emits itself byte-identically (build/vm-fixpoint/root.image, 9f2c...)
-```
-
-Stage one is not compared with anything. It is lowered by the stage-zero image
-`selfHost.bootstrap` names -- a published release, a different compiler on
-purpose -- so what it contains is these sources as that release lowers them,
-and the claim starts at stage two. A mismatch keeps the stages for inspection
-and exits 1.
-
-`--emit-stage0` additionally writes the verified image as the stage zero. It is
-the artifact a release publishes for the next checkout to start from, and
-nothing here reads it back. See
+Stage one is built by the pinned core seed; stages two and three are each the
+stage before's compiler running on the C bridge built from these sources.
+Stages two and three are compared over everything they emitted, the compiler
+and every runtime output beside it, and a mismatch names the first file that
+differs. The stages stay under `build/core-fixpoint`, with a `receipt.json`
+of what each ran on and emitted. Stage one is not compared with anything: it
+is these sources as the pinned seed builds them, and the claim starts at stage
+two. A mismatch keeps the stages for inspection and exits 1. See
 [build.md](../learn/projects/build.md#self-hosting) for what `selfHost`
 configures.
 
@@ -1704,19 +1692,6 @@ configures.
 mismatch keeps both stages for inspection and exits 1. See
 [distribution.md](distribution.md) for the payload format whose determinism
 this verifies.
-
-`--runtime core` makes the same claim on the native core. Stage one is built
-by the pinned seed; stages two and three are each the stage before's compiler
-running on the C bridge built from these sources, and none of them may start
-the Rust VM: every variable a compiler or `bin/nupp` would start it by points
-at a stand-in that records the attempt, and a stage that made one is refused.
-Stages two and three are compared over everything they emitted, the compiler
-and every runtime output beside it, and a mismatch names the first file that
-differs. The stages stay under `build/core-fixpoint`, with a `receipt.json`
-of what each ran on and emitted. Without `--runtime`, the fixpoint runs on
-whichever runtime the host's pinned stage zero does (`scripts/stage0-runtime`),
-and on the core when the compiler running it does, as it does under
-`NUPP_RUNTIME=core`.
 
 `--package-seed DIR` then packages stage three's compiler and runtime as a
 release-ready seed archive in `DIR`, with its SHA-256 digest beside it, and

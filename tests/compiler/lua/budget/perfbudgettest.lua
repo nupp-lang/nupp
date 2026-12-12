@@ -89,7 +89,7 @@ end
 local M = {}
 
 -- The project walk visits the checkout's own root, and the output directory sits in
--- it. A native build keeps a Cargo target there: in a checkout that had built one, the
+-- it. A native build keeps its objects there: in a checkout that had built one, the
 -- walk listed a hundred and forty thousand entries to keep four hundred sources, and
 -- that was four fifths of an unchanged `nupp check`. The files under it were always
 -- dropped afterwards, so the answer never showed the cost; what shows it is which

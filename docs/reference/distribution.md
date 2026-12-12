@@ -109,27 +109,7 @@ timestamp, a path from the building machine, or a build counter. Two builds of
 one tree produce byte-identical payloads, which is what the [packaging
 fixpoint](#packaging-fixpoint) below rests on.
 
-The runtime is reproducible to the same standard across checkouts, directories,
-locales, time zones, umasks and users. Rust records the source paths of its
-dependencies and standard library in panic locations, and those sit under the
-building user's `CARGO_HOME` and rustup directory, so `scripts/toolchain`
-remaps them for every crate it builds: the registry to `/cargo`, a vendor
-directory to `/vendor`, and rustup's copy of the standard library back to the
-`/rustc/<commit>` path the Rust release itself records. Where those directories
-are is therefore not part of the build. An ambient `RUSTFLAGS` replaces the
-remapping, as it replaces any `build.rustflags` in Cargo, and is already part of
-the artifact key.
-
 ## The runtime
-
-`scripts/toolchain vm-runtime FACILITIES` builds the runtime a binary is
-stamped onto, linking only the optional native facilities the program's image
-reaches: compression, networking, HTTP, Markdown, and C
-header parsing. A program with vector code is built differently, with
-`scripts/toolchain vm-program FACILITIES PAYLOAD`: its image is compiled ahead
-of time into a runtime that carries no code generator and runs only that image.
-Either way the runtime is built from the compiler's Rust sources, which is why
-building a binary needs a Nupp source checkout.
 
 A runtime with nothing appended is the VM's own runner, which runs the image its
 command line names. A runtime with a payload is that program, and reads none of
@@ -181,35 +161,18 @@ after the output cache and source directory miss. `NUPP_HOST_OFFLINE` accepts
 corresponding false values to allow it. An offline miss names the archive and
 the source-directory setting needed to supply it.
 
-Cargo dependencies use the committed `Cargo.lock` and Cargo checksums rather
-than the archive list above. Provision an offline source tree once, then name it
-for the Rust builds:
-
-```sh
-./scripts/toolchain rust-vendor /opt/nupp-rust-sources
-NUPP_RUST_VENDOR_DIR=/opt/nupp-rust-sources \
-NUPP_HOST_OFFLINE=1 \
-./scripts/toolchain vm-runtime http,net
-```
-
-An offline Rust build without `NUPP_RUST_VENDOR_DIR` fails before Cargo runs.
-
 ## Third-party notices
 
 A stamped binary is a distribution of what its runtime links, so the notices
 ship in
 [`NOTICE.md`](https://github.com/nupp-lang/nupp/blob/main/NOTICE.md)
-and `notices/`. The generated Rust notice covers every third-party package
-in `Cargo.lock`, so one committed notice set is valid for every facility and
-target. Hand the directory over with the binary the way a release archive
-carries a README.
+and `notices/`. One committed notice set is valid for every facility and target. Hand the
+directory over with the binary the way a release archive carries a README.
 
 The LuaJIT source is fetched at build time rather than committed, so nothing
 else in the tree carries its notice. `scripts/toolchain` compares the committed
 copy against the source it has just verified by digest and fails the build when
-they differ. `scripts/rust-dependency-notices --write` refreshes the Cargo
-aggregate; the test suite refuses a lockfile whose third-party package inventory
-is not represented there.
+they differ.
 
 ## Signing for macOS
 
@@ -324,24 +287,8 @@ build/hello.core/<generation>/
 
 The launcher finds the generation relative to itself, and the bridge and its
 libraries find each other relative to the bridge, so a package runs wherever
-it is copied to, with no source checkout, cache or network behind it. Nothing
-in it is built by Cargo: the bridge and the libraries are C, built from pinned
-archives, and the program is the compiler's.
-
-### No Rust toolchain
-
-`scripts/test-no-rust` is the acceptance lane that holds macOS ARM64 to that.
-On a machine whose `PATH` refuses every Rust tool and records every download,
-it starts from empty caches, bootstraps the compiler from the digest-verified
-core seed, checks, builds, tests and packages programs that reach zlib, ISA-L,
-SQLite and libyaml, and then runs each package relocated, offline and with the
-checkout's caches moved aside. It fails if any step called Cargo, rustc,
-rustup or cargo-c, if a download was not one `scripts/toolchain.pins` names, if
-a package's libraries load anything from the build machine, or if a warm
-rerun fetched or rebuilt anything; a Rust crate beside the programs must come
-through untouched. [CONTRIBUTING.md](https://github.com/nupp-lang/nupp/blob/main/CONTRIBUTING.md#building-without-rust)
-says how to run it and what its receipt records. Each other target gains the
-same lane as it moves to the core.
+it is copied to, with no source checkout, cache or network behind it. The bridge and the libraries are C, built from pinned archives, and the
+program is the compiler's.
 
 ## Limits
 
@@ -355,11 +302,11 @@ A distributed binary is deliberately none of these things.
   There is no cross-platform stamping: each platform's binary is built on that
   platform, as each release platform's compiler is built on its own runner.
 - **Stamping does not absorb arbitrary native dependencies.** A binary still
-  ships project C and Rust dependency libraries beside it.
+  ships project C dependency libraries beside it.
 - **C dependencies still need a C compiler.** A project C dependency built from
   sources needs a C compiler on the machine; prebuilt target-indexed C archives
   remain usable without one.
-- **It does not make Nupp a C project either.** On hosts still on the VM the
-  runtime and its native facilities are Rust; on macOS ARM64 they are the
-  core's C bridge and pinned C libraries. The complete ownership and support
+- **It does not make Nupp a C project either.** The runtime and its native
+  facilities are the core's C bridge and pinned C libraries. The complete
+  ownership and support
   matrix is in [Native runtime and support](native-runtime.md).

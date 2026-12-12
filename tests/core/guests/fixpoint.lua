@@ -10,8 +10,8 @@
 -- for the pinned seed's stage one; stages two and three run it on the C bridge
 -- built from these sources. Then the stage-three pair is packaged as a seed
 -- archive, and a cold bootstrap from that archive alone, all three stages on
--- the core, must reach the same stage three. A stage that reaches for the Rust
--- VM, and a seed archive whose digest is not the one named, are refused.
+-- the core, must reach the same stage three. A seed archive whose digest is not
+-- the one named is refused.
 --
 -- Its bundle build is a guest selection, which takes a few minutes and a few
 -- gigabytes the first time the runtime's sources change.
@@ -67,8 +67,8 @@ assert(status == 0, "the host producer did not build the small compiler:\n" .. o
 local SEED_BUNDLE = assert(fs.readFile(ROOT .. "/build/core-guests/fixpointcompiler-normal.bundle"))
 
 -- How a stage's compiler builds the next: OUTPUT COMPILER SOURCE..., after
--- the bridge's own arguments, with `extra` first.
-local function recipe(seedRuntime, seed, extra)
+-- the bridge's own arguments.
+local function recipe(seedRuntime, seed)
     return {
         seedRuntime = seedRuntime,
         seed = seed,
@@ -76,9 +76,6 @@ local function recipe(seedRuntime, seed, extra)
         runtime = BRIDGE,
         command = function(core, compiler, directory)
             local argv = {core, compiler, "/dev/null", "/dev/null"}
-            for _, argument in ipairs(extra or {}) do
-                argv[#argv + 1] = argument
-            end
             argv[#argv + 1] = directory
             argv[#argv + 1] = compiler
             for _, source in ipairs(SOURCES) do
@@ -95,7 +92,7 @@ local function hostSeed(directory)
     return nil
 end
 
-local found = fixpoint.runCore(ROOT, OUT .. "/stages", say, recipe("vm", hostSeed))
+local found = fixpoint.runCore(ROOT, OUT .. "/stages", say, recipe("core", hostSeed))
 check(found.ok, "three stages agree: " .. tostring(found.reason or found.digest))
 check(
     #found.stages == 3 and found.stages[2].runtime == "core" and found.stages[3].runtime == "core",
@@ -108,12 +105,6 @@ for name in pairs(found.ok and found.stages[3].files or {}) do
     end
 end
 check(outputs == #SOURCES, "stage three emitted a runtime output for each source")
-
-local refused = fixpoint.runCore(ROOT, OUT .. "/refused", say, recipe("vm", hostSeed, {"--vm"}))
-check(
-    not refused.ok and tostring(refused.reason):find("^stage 2 ran on the Rust VM: ") ~= nil,
-    "a stage that starts the Rust VM is refused: " .. tostring(refused.reason)
-)
 
 if found.ok then
     local packaged, problem = packaging.coreSeed(ROOT, BRIDGE, found.image, "fixture", OUT .. "/seed")
