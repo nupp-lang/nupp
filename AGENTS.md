@@ -280,7 +280,7 @@ on `PATH` or uses the executable named by `CBMC`. See
   `core-dev` to a merge queue, so a direct push to it is refused. Push your
   branch by name, open its PR, and queue it at once with
   `gh pr merge N --repo nupp-lang/nupp --auto`. No person reviews it, but a
-  review session posts its `review` status (see "Work-loop sessions"). The
+  review session posts its `review` status. The
   queue runs CI on the PR merged with everything ahead of it and merges it
   when `required-ci` and `review` pass. A red `core-dev` is fixed forward, by whoever is
   holding the thread. The run you did here still comes first, which is why
@@ -337,9 +337,9 @@ above.
   [mtdowling/avoozl](https://github.com/mtdowling/avoozl), under `skill/`,
   pinned to tag `v0.7.0` (commit `e0f9cfa83`). Don't copy them into
   `.agents/skills/`.
-- Phase PRs land squashed through the merge queue: queue each with
-  `gh pr merge N --repo nupp-lang/nupp --auto`. To take a moved `core-dev`,
-  merge it into the branch. Never rebase or force push a pushed branch.
+- A phase PR lands through the work loop's `land` script, which marks it
+  ready and queues it in `core-dev`'s squash merge queue. To take a moved
+  `core-dev`, merge it into the branch. Never rebase or force push a pushed branch.
 - CI runs on ready PRs only, not on bare branches or drafts. A draft phase
   PR runs the focused suites locally with `scripts/test-changed
   origin/core-dev` before each checkpoint push; CI runs once it is marked
