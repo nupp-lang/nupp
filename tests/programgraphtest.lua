@@ -249,9 +249,9 @@ return answer
         found = found or token == argument
     end
     assert(found, "intrinsic argument must retain its checked binding")
-    -- The core runs drop; one it does not run, pin, is still refused.
-    intrinsic.operation = "pin"
-    intrinsic.node.ownershipIntrinsic = "pin"
+    -- The core runs drop; one it does not run, a drop that registers
+    -- cleanups, is still refused.
+    intrinsic.node.cleanupRegistrations = {}
     refuses(
         function()
             program.compile(p, guest)
@@ -262,8 +262,9 @@ return answer
         function()
             program.functionGraph(p, owner(p, "answer"), guest)
         end,
-        "intrinsic execution is not established: pin"
+        "intrinsic execution is not established: drop"
     )
+    intrinsic.node.cleanupRegistrations = nil
     intrinsic.operation = "unproven"
     refuses(
         function()
