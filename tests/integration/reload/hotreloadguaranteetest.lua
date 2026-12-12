@@ -2,6 +2,9 @@
 -- enforce them. The runner executes every referenced case in its owning suite;
 -- this suite keeps a documentation edit from relying on a renamed or removed
 -- case without replacing its coverage.
+--
+-- A guarantee with a `gap` is one the watch does not keep today. Its cases hold
+-- what happens instead, and fail when that stops happening.
 
 local suites = {
     cheadertest = require("compiler.interop.cheadertest"),
@@ -29,7 +32,11 @@ local guarantees = {
             {"hotreloadtest", "inlineRecordMethodKeepsItsPublicIdentity"},
         },
     },
-    {claim = "a changed body may add closures", cases = {{"hotreloadtest", "aChangedBodyMayAddAClosure"}},},
+    {
+        claim = "a changed body may add closures",
+        gap = "the core's watch manifest counts a body's effect as its signature, so the session refuses one",
+        cases = {{"hotreloadtest", "aBodyThatAddsAClosureIsRefusedByTheCore"}},
+    },
     {
         claim = "every call after a commit enters the newest body",
         cases = {
@@ -46,7 +53,10 @@ local guarantees = {
     },
     {
         claim = "a patch lands whole or not at all",
-        cases = {{"hotreloadtest", "failedMultiFunctionStagePublishesNothing"}},
+        cases = {
+            {"hotreloadtest", "refusedMultiFunctionEditPublishesNothing"},
+            {"hotreloadtest", "refusedStageOrPublishLeavesTheSessionOnItsGeneration"},
+        },
     },
     {
         claim = "loaded semantic dependencies are rechecked at their dependency boundary",

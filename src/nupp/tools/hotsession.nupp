@@ -96,6 +96,10 @@ type hotSession.WatchedInput = {
 --- Lowers one module to its chunk and manifest, or answers nil and why not. `pin`,
 --- when the session has library artifacts to pin, is applied to the checked tree
 --- before it lowers.
+---
+--- The manifest lists the chunk's functions by identity. One that also spells the
+--- record layouts the chunk uses, as `shapes`, has a reload that changes them
+--- refused as a layout change before any function is compared.
 type hotSession.LowerChunk = function(path: string, module: string, pin: (function(any): nil)?): (any, string?)
 
 --- Loader names whose binary identity the session could not pin, reported once each.
