@@ -6,6 +6,7 @@ const piece = require("nupp.compiler.vm.corepiece")
 const codec = require("nupp.compiler.project.plaincodec")
 const hash = require("nupp.compiler.hash")
 const escapeeffects = require("nupp.compiler.escapeeffects")
+const types = require("nupp.compiler.types")
 
 -- Function operands name definitions before hashing. Locations and numeric
 -- ids can move when a different body gains another nested definition.
@@ -81,6 +82,31 @@ local function escapeProof(summary: any): any
     return {identity = hash.digest(codec.encode(snapshot, true)), summary = snapshot}
 end
 
+-- The stored fields of every record and struct the module declares, in
+-- declaration order with their checked types. Values made by the running
+-- generation keep the layout they were made with, so a body checked against
+-- another cannot take them.
+local function shapes(catalog: any): string
+    local lines: {string} = {}
+    for declaration in pairs(catalog.recordDecls or {}) do
+        local nominal = declaration.resolvedType
+        if nominal ~= nil
+            and nominal.tag == "nominal"
+            and (nominal.declKind == "record" or nominal.declKind == "struct")
+        then
+            local parts: {string} = {nominal.declKind as string, tostring(nominal.name)}
+            for _, field in ipairs(nominal.fieldOrder or {}) do
+                local declared = nominal.byname and nominal.byname[field]
+                parts[#parts + 1] = field .. ":" .. (declared and types.tostring(declared) or "?")
+            end
+            lines[#lines + 1] = table.concat(parts, " ")
+        end
+    end
+    table.sort(lines)
+
+    return table.concat(lines, "\n")
+end
+
 -- A manifest names the local owners of one admitted chunk and the physical
 -- and lexical layouts checked before another chunk can supply their bodies.
 export function describe(catalog: any, code: any, graphs: {any}): any
@@ -148,6 +174,7 @@ export function describe(catalog: any, code: any, graphs: {any}): any
         path = module.path,
         entry = code.entry,
         functions = functions,
+        shapes = shapes(catalog),
         escapeAssumptions = escapeAssumptions,
     }
 end

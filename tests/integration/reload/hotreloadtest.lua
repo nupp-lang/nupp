@@ -137,56 +137,6 @@ local function newSession(dir)
     return session
 end
 
--- A session whose lowering answers `chunk()` rather than lowering the module,
--- for a case about what the session itself decides from a manifest or from the
--- checked module. `refused`, when given, is the part of the message the core's
--- own lowering refuses the module with today: such a module cannot run under a
--- watch, and the case fails once the core lowers it, which is when it belongs
--- on `newSession`.
-local function stubbedSession(dir, path, chunk, refused)
-    local session = hotSession.new(dir, {cache = false}, function()
-        return chunk()
-    end)
-    local initialBuild = session:initial({path})
-    testAssert.eq(
-        initialBuild.kind,
-        "initial",
-        initialBuild.diagnostics and initialBuild.diagnostics[1] and initialBuild.diagnostics[1].msg
-    )
-    session:loaded(initialBuild.entryManifest.module, 1, initialBuild.entryManifest)
-    if refused then
-        compiler.useEnvironment(session.inc.env)
-        local built, problem = compiler.compileWatched(readFile(path), path, "@" .. path, "main", true)
-        assert(built == nil, "the core lowers this module now: run this case through its lowering")
-        assert(tostring(problem):find(refused, 1, true), tostring(problem))
-    end
-
-    return session
-end
-
--- A chunk of nothing but its top level, with the record layouts `shapes` spells.
-local function bareChunk(shapes)
-    return {
-        code = "",
-        manifest = {
-            entry = 0,
-            shapes = shapes,
-            functions = {
-                {
-                    index = 0,
-                    key = "",
-                    name = "main",
-                    chunk = true,
-                    declaration = false,
-                    signature = "",
-                    captures = {},
-                    implementation = "",
-                }
-            },
-        },
-    }
-end
-
 function M.directCallRestartsWhenAnUnchangedCalleeLosesItsEscapeGuarantee()
     local function source(store, callBody)
         return (
@@ -493,46 +443,51 @@ function M.sessionRefusesRecordLayoutChanges()
             "local record Point",
             "   x: number",
             "end",
+            "local struct Pixel",
+            "   red: uint8",
+            "end",
             "local function size(p: Point): number",
             "   return p.x",
             "end",
             "local function measure(): number",
             "   return size(Point(x = 1))",
             "end",
-            "print(measure())",
+            "local function shade(p: Pixel): integer",
+            "   return p.red",
+            "end",
+            "print(measure(), shade ~= nil)",
         },
         "\n"
     )
-    local after = before:gsub("   x: number", "   x: number\n   y: number?")
+    local edits = {
+        {"a record gains a field", "   x: number", "   x: number\n   y: number?"},
+        -- No instruction of the module differs: only the layout says it changed.
+        {"a record field changes type", "   x: number", "   x: integer"},
+        {"a struct field changes width", "   red: uint8", "   red: uint16"},
+        {"a struct gains a field", "   red: uint8", "   red: uint8\n   green: uint8"},
+    }
+    for _, case in ipairs(edits) do
+        local dir = temporaryProject({["main.nupp"] = before})
+        local path = dir .. "/main.nupp"
+        local session = loadedCompilerSession(dir, path)
+        local start, finish = before:find(case[2], 1, true)
+        write(path, before:sub(1, start - 1) .. case[3] .. before:sub(finish + 1))
+        session:diskChanged(path, 2)
+        local result = session:prepare({path})
+        testAssert.eq(result.kind, "restart-required", case[1])
+        testAssert.eq(result.reason.kind, "record-layout", case[1])
+        assert(result.diagnostics[1].msg:find("record layout changed in main", 1, true), result.diagnostics[1].msg)
+        testAssert.eq(session.generation, 1, case[1])
+    end
 
-    -- The core's manifest carries no record layouts. It refuses a record that
-    -- gains a field all the same, by the functions the record's construction
-    -- lowers to.
+    -- A body edit beside unchanged layouts is still a patch.
     local dir = temporaryProject({["main.nupp"] = before})
     local path = dir .. "/main.nupp"
     local session = loadedCompilerSession(dir, path)
-    write(path, after)
+    write(path, (before:gsub("return p.x", "return p.x * 2")))
     session:diskChanged(path, 2)
     local result = session:prepare({path})
-    testAssert.eq(result.kind, "restart-required")
-    testAssert.eq(result.reason.kind, "source-structure")
-    assert(result.diagnostics[1].msg:find("changed in main", 1, true), result.diagnostics[1].msg)
-    testAssert.eq(session.generation, 1)
-
-    -- A lowering that does report layouts has them compared before any function.
-    local shapes = "shape 0 Point x:n"
-    dir = temporaryProject({["main.nupp"] = before})
-    path = dir .. "/main.nupp"
-    session = stubbedSession(dir, path, function()
-        return bareChunk(shapes)
-    end)
-    shapes = "shape 0 Point x:n y:n"
-    write(path, after)
-    session:diskChanged(path, 2)
-    result = session:prepare({path})
-    testAssert.eq(result.kind, "restart-required")
-    testAssert.eq(result.reason.kind, "record-layout")
-    assert(result.diagnostics[1].msg:find("record layout changed in main", 1, true), result.diagnostics[1].msg)
+    testAssert.eq(result.kind, "prepared", result.diagnostics and result.diagnostics[1].msg)
 end
 
 function M.selfRecursionUsesNewPrivateImplementation()
