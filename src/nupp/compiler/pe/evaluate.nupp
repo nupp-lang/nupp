@@ -1502,9 +1502,6 @@ local function guestStorage(ev: any, key: any): integer
     return value
 end
 
--- `local function f`, nested: a closure in `f`'s variable, made after the
--- cell it captures itself through when it is recursive, as `functiongraph`
--- makes it.
 -- Sets each cleanup function statement `s` names in the core's registry,
 -- under its checked key, where the statement binds the function `value`: an
 -- owner whose type names the function is released by that key.
@@ -1515,6 +1512,9 @@ local function registerCleanups(ev: any, s: any, value: any): nil
     end
 end
 
+-- `local function f`, nested: a closure in `f`'s variable, made after the
+-- cell it captures itself through when it is recursive, as `functiongraph`
+-- makes it.
 local function guestFunction(ev: any, s: any): nil
     if s.assigns then
         -- `function f()` assigns the local declared before it, as `f = ...`.
