@@ -2,13 +2,16 @@ module nupp.runtime.core.hostpages
 
 -- The system's pages, as the C library maps them: the page size, and
 -- anonymous private readable and writable mappings, zeroed, made and
--- unmade a whole page at a time. pagemappings, which keeps the ledger of
--- what is mapped, is the only caller (nativeservice holds it to that).
+-- unmade a whole page at a time, and whole pages of a mapping made
+-- inaccessible, a guard gap. pagemappings, which keeps the ledger of what
+-- is mapped, is the only caller of the first two (nativeservice holds it
+-- to that).
 const native = require("nupp.runtime.vm.intrinsics")
 
 cdef function nupp_core_page_size(): uint64
 cdef function nupp_core_map_pages(length: uint64): voidptr
 cdef function nupp_core_release_pages(borrows base: voidptr, length: uint64): uint64
+cdef function nupp_core_guard_pages(borrows base: voidptr, length: uint64): uint64
 
 const LARGEST: uint64 = 0x7fffffffffffffffULL
 -- What unmapPages answers for an extent it refuses before asking the system.
@@ -51,4 +54,22 @@ export function unmapPages(base: voidptr, bytes: uint64): uint64
     end
 
     return nupp_core_release_pages(base, size)
+end
+
+-- Makes the `bytes` at `base`, whole pages of a mapping mapPages made,
+-- inaccessible, so that a touch faults: 0, or the system's error number, or
+-- REFUSED for an extent that is not whole pages from a page boundary.
+export function guardPages(base: voidptr, bytes: uint64): uint64
+    local page = pageSize()
+    local address = native.address(base)
+    if bytes == 0ULL
+        or page == 0ULL
+        or address == 0ULL
+        or (address & (page - 1ULL)) ~= 0ULL
+        or (bytes & (page - 1ULL)) ~= 0ULL
+    then
+        return REFUSED
+    end
+
+    return nupp_core_guard_pages(base, bytes)
 end

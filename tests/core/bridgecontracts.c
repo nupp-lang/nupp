@@ -147,6 +147,30 @@ static void codereadonly (void) {
   assert(!munmap(code, page));
 }
 
+/* A guard gap faults when touched, and the pages before it stay
+ * writable. */
+static void guardgap (void) {
+  size_t page = (size_t)nupp_core_page_size();
+  unsigned char *pages = nupp_core_map_pages(page * 2);
+  assert(pages);
+  assert(nupp_core_guard_pages(pages + page, page) == 0);
+  pages[page - 1] = 1;
+  pid_t child = fork();
+  assert(child >= 0);
+
+  if (!child) {
+    pages[page] = 1;
+    _exit(0);
+  }
+
+  int status;
+  assert(waitpid(child, &status, 0) == child);
+  assert(WIFSIGNALED(status) &&
+         (WTERMSIG(status) == SIGSEGV || WTERMSIG(status) == SIGBUS));
+  assert(pages[page - 1] == 1);
+  assert(nupp_core_release_pages(pages, page * 2) == 0);
+}
+
 /* Code published at run time: refused under the default no-JIT gate; with
  * NUPP_CORE_JIT=1 mapped writable, then executable, not writable and run,
  * then freed. */
@@ -255,6 +279,7 @@ int main (void) {
   abiprobe();
   bundleheaders();
   codereadonly();
+  guardgap();
   codepublication();
   bytesink();
   nupp_test_uv();

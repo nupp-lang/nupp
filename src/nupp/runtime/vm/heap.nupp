@@ -236,7 +236,8 @@ end
 --- of its frame stack (see STACK_CHUNK), each chunk's first and third words
 --- the base and cursor bounding the frame words the walk reads as root
 --- candidates, or is zero. `pages` is that first chunk while the thread
---- holds its stack, which a released thread gives back.
+--- holds its stack, which a released thread gives back. `datastacks`
+--- addresses the thread's data stacks (see DATA_STACKS), or is zero.
 export struct ThreadBody
     body: uint64
     resumer: uint64
@@ -246,6 +247,45 @@ export struct ThreadBody
     segment: uint64
     pages: uint64
     pagebytes: uint64
+    datastacks: uint64
+end
+
+--- A thread's data stacks (the core's `frames.DataStacks`): DATA_STACKS
+--- descriptors of DATA_STACK_BYTES each, every one the base, limit and
+--- cursor of its bump storage and the bytes its reservation maps from base,
+--- the guard gap past limit included. A base of zero is a stack not yet
+--- reserved. The first stack holds tagged values, which the walk reads
+--- from its base to its cursor as root candidates; the others hold raw
+--- bytes.
+export const DATA_STACKS: uint64 = 2ULL
+
+export const DATA_STACK_BYTES: uint64 = 32ULL
+export const DATA_BASE: int64 = 0
+export const DATA_LIMIT: int64 = 8
+export const DATA_CURSOR: int64 = 16
+export const DATA_MAPPED: int64 = 24
+
+--- Unmaps the reservations of the data stacks at `first` and leaves each
+--- descriptor zero.
+export function releaseDataStacks(first: uint64): nil
+    @unsafe do
+        if first == 0ULL then
+            return
+        end
+        local index: uint64 = 0ULL
+        while index < DATA_STACKS do
+            local d = native.pointer(first + index * DATA_STACK_BYTES)
+            local base = native.load64(d, DATA_BASE)
+            if base ~= 0ULL then
+                os.unmapPages(native.pointer(base), native.load64(d, DATA_MAPPED))
+            end
+            native.store64(d, DATA_BASE, 0ULL)
+            native.store64(d, DATA_LIMIT, 0ULL)
+            native.store64(d, DATA_CURSOR, 0ULL)
+            native.store64(d, DATA_MAPPED, 0ULL)
+            index = index + 1ULL
+        end
+    end
 end
 
 --- A chunk's first bytes: class, slot size, slot count and its index in

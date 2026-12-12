@@ -400,6 +400,36 @@ local UNITS = {
 }
 
 UNITS[#UNITS + 1] = {
+    name = "datastackunits",
+    modules = {"datastackunits", "unitentry"},
+    entries = {
+        {"datastackunits", "layout", 0},
+        {"datastackunits", "pushPop", 2},
+        {"datastackunits", "guard", 1},
+        {"datastackunits", "unwind", 1},
+        {"datastackunits", "traced", 2}
+    },
+    cases = function()
+        -- Each answers 0, or the bits of the checks that failed.
+        local cases = {{"layout", {}, 0}, {"pushPop", {1, 1}, 0}, {"pushPop", {300, 1000}, 0}}
+        for which = 0, 1 do
+            cases[#cases + 1] = {"guard", {which}, 0}
+        end
+        -- Return, recovery at a protected call, a landing raise, cancelling.
+        for how = 0, 3 do
+            cases[#cases + 1] = {"unwind", {how}, 0}
+        end
+        for stress = 0, 1 do
+            for _, count in ipairs({0, 2, 400}) do
+                cases[#cases + 1] = {"traced", {count, stress}, 0}
+            end
+        end
+
+        return cases
+    end
+}
+
+UNITS[#UNITS + 1] = {
     name = "rootretirementunits",
     modules = {"rootretirementunits", "unitentry"},
     entries = {

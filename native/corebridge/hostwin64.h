@@ -112,6 +112,13 @@ static uint64_t win64_release_pages (void *base) {
   return VirtualFree(base, 0, MEM_RELEASE) ? 0 : GetLastError();
 }
 
+static uint64_t win64_guard_pages (void *base, size_t bytes) {
+  DWORD previous;
+
+  return VirtualProtect(base, bytes, PAGE_NOACCESS, &previous) ? 0
+                                                               : GetLastError();
+}
+
 /** A broker subscription with no process wait descriptor. */
 static int64_t win64_open_poller (void) {
   return nupp_uv_open(-1);
@@ -370,6 +377,7 @@ static void *find_symbol (void *library, const char *name) {
         {"strftime", (void (*)(void))nuppwinstrftime},
         {"symlink", (void (*)(void))nuppwinsymlink},
         {"time", (void (*)(void))nuppwintime},
+        {"nupp_core_guard_pages", (void (*)(void))win64_guard_pages},
         {"nupp_core_map_pages", (void (*)(void))win64_map_pages},
         {"nupp_core_monotonic_nanos", (void (*)(void))uv_hrtime},
         {"nupp_core_open_poller", (void (*)(void))win64_open_poller},

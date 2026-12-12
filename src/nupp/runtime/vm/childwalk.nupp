@@ -57,6 +57,7 @@ end
 -- candidates (see `candidate`), as a frame word may be raw or stale: phase
 -- 1 + k walks the stack's chunk k (see heap.STACK_CHUNK) from its base to
 -- its cursor. A stack has few chunks, each twice its predecessor or more.
+-- Its values data stack (heap.DATA_STACKS) follows, from base to cursor.
 local function threadNext(body: voidptr, cursor: Cursor*): uint64
     @unsafe do
         local first = native.load64(body, native.fieldOffset<heap.ThreadBody>("segment"))
@@ -67,7 +68,8 @@ local function threadNext(body: voidptr, cursor: Cursor*): uint64
             cursor.phase = 1ULL
             cursor.index = 0ULL
         end
-        while first ~= 0ULL do
+        local walking = first ~= 0ULL
+        while walking do
             local chunk = first
             local k: uint64 = 1ULL
             while chunk ~= 0ULL and k < cursor.phase do
@@ -75,15 +77,26 @@ local function threadNext(body: voidptr, cursor: Cursor*): uint64
                 k = k + 1ULL
             end
             if chunk == 0ULL then
-                return 0ULL
+                walking = false
+            else
+                local base = native.load64(native.pointer(chunk), 0)
+                local top = native.load64(native.pointer(chunk), 16)
+                if base ~= 0ULL and top > base and childRun(base, (top - base) // 8ULL, cursor) ~= 0ULL then
+                    return 1ULL
+                end
+                cursor.phase = cursor.phase + 1ULL
+                cursor.index = 0ULL
             end
-            local base = native.load64(native.pointer(chunk), 0)
-            local top = native.load64(native.pointer(chunk), 16)
+        end
+        -- Past the last chunk, the phase stays put while its values data
+        -- stack runs from base to cursor.
+        local data = native.load64(body, native.fieldOffset<heap.ThreadBody>("datastacks"))
+        if data ~= 0ULL then
+            local base = native.load64(native.pointer(data), heap.DATA_BASE)
+            local top = native.load64(native.pointer(data), heap.DATA_CURSOR)
             if base ~= 0ULL and top > base and childRun(base, (top - base) // 8ULL, cursor) ~= 0ULL then
                 return 1ULL
             end
-            cursor.phase = cursor.phase + 1ULL
-            cursor.index = 0ULL
         end
         return 0ULL
     end

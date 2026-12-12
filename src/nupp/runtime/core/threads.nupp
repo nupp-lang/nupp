@@ -50,6 +50,8 @@ export struct Thread
     segment: uint64
     pages: uint64
     pagebytes: uint64
+    -- `stacks`' address, which the collector reads.
+    datastacks: uint64
     status: uint64
     -- How the resumer takes what the thread yields or returns (a MODE_), the
     -- state and frame it waits in, and the slot and count it wants them in.
@@ -72,6 +74,7 @@ export struct Thread
     resumerlibrary: uint64
     mark: arena.Mark
     state: frames.State
+    stacks: frames.DataStacks
 end
 
 export const FRESH: uint64 = 1ULL
@@ -145,9 +148,10 @@ local function chunkcache(ctx: voidptr): voidptr
     return native.offset(services(ctx), native.fieldOffset<guestscope.Services>("chunks"))
 end
 
--- Gives back the stack of `t`, a thread done with it.
+-- Gives back the stacks of `t`, a thread done with them.
 local function release(ctx: voidptr, t: voidptr): nil
     native.store64(t, native.fieldOffset<Thread>("segment"), 0ULL)
+    heap.releaseDataStacks(native.load64(t, native.fieldOffset<Thread>("datastacks")))
     local pages = native.load64(t, native.fieldOffset<Thread>("pages"))
     if pages ~= 0ULL then
         native.store64(t, native.fieldOffset<Thread>("pages"), 0ULL)
@@ -208,6 +212,13 @@ local function newthread(ctx: voidptr, fn: uint64, initial: uint64): uint64
         native.store64(t, native.fieldOffset<Thread>("transfer"), values.NIL)
         native.store64(t, native.fieldOffset<Thread>("data"), values.NIL)
         native.store64(t, native.fieldOffset<Thread>("status"), initial)
+        local data = native.address(t) + native.fieldOffset<Thread>("stacks")
+        native.store64(t, native.fieldOffset<Thread>("datastacks"), data)
+        native.store64(
+            native.offset(t, native.fieldOffset<Thread>("state")),
+            native.fieldOffset<frames.State>("data"),
+            data
+        )
         collector.initialized(h, o)
 
         return values.TAG_OBJ | native.address(o as voidptr)
@@ -984,6 +995,9 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
     end
     if at ~= 0ULL then
         error("snapshot: coroutine frame count changed")
+    end
+    if frames.dataMark(state) ~= 0ULL then
+        error("snapshot: a coroutine holds data stack storage")
     end
     @unsafe do
         local h = guestvalues.guestheap(ctx)

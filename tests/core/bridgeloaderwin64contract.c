@@ -124,9 +124,11 @@ static void startup_pages_and_clock (void *self) {
       (void *(*)(size_t))find_symbol(self, "nupp_core_map_pages");
   uint64_t (*release)(void *) =
       (uint64_t (*)(void *))find_symbol(self, "nupp_core_release_pages");
+  uint64_t (*guard)(void *, size_t) =
+      (uint64_t (*)(void *, size_t))find_symbol(self, "nupp_core_guard_pages");
   uint64_t (*now)(void) =
       (uint64_t (*)(void))find_symbol(self, "nupp_core_monotonic_nanos");
-  assert(size && pages && release && now);
+  assert(size && pages && release && guard && now);
 
   size_t page = size();
   assert(page && !(page & (page - 1)));
@@ -140,6 +142,10 @@ static void startup_pages_and_clock (void *self) {
   base[page] = 42;
   assert(release(base + page) != 0);
   assert(base[page] == 42);
+  assert(!guard(base + page, page));
+  assert(VirtualQuery(base + page, &info, sizeof(info)) == sizeof(info));
+  assert(info.Protect == PAGE_NOACCESS);
+  assert(base[0] == 0);
   assert(!release(base));
 
   uint64_t before = now();
