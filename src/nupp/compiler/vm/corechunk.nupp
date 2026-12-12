@@ -658,6 +658,9 @@ export function describeModule(
     if pinLibraries ~= nil then
         pinLibraries(tree.root)
     end
+    -- A raw `ffi.cdef(...)` is read by the checker, which leaves its argument
+    -- untyped; the call still passes it as a value.
+    eachArguments(tree.root, untyped)
     requiresThroughEnvironment(tree.root, path)
     local catalog = program.describe(
         {{name = name, path = path, chunkname = source or "@" .. display, parsed = tree, diagnostics = diagnostics}},
