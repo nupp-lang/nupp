@@ -446,6 +446,15 @@ function M.sessionRefusesRecordLayoutChanges()
             "local struct Pixel",
             "   red: uint8",
             "end",
+            "local struct Flags",
+            "   low: uint8 : 3",
+            "   high: uint8 : 5",
+            "end",
+            "local record Sink",
+            "   @writeonly level: integer",
+            "   @readonly value: string",
+            "   @writeonly value: string | integer",
+            "end",
             "local function size(p: Point): number",
             "   return p.x",
             "end",
@@ -465,6 +474,12 @@ function M.sessionRefusesRecordLayoutChanges()
         {"a record field changes type", "   x: number", "   x: integer"},
         {"a struct field changes width", "   red: uint8", "   red: uint16"},
         {"a struct gains a field", "   red: uint8", "   red: uint8\n   green: uint8"},
+        -- The declared types stay: only the packing differs.
+        {"a bitfield changes width", "   low: uint8 : 3", "   low: uint8 : 4"},
+        {"a bitfield loses its width", "   low: uint8 : 3", "   low: uint8"},
+        -- Nothing reads these, so only the type a write takes says they changed.
+        {"a write-only field changes type", "@writeonly level: integer", "@writeonly level: number"},
+        {"a field takes another type", "@writeonly value: string | integer", "@writeonly value: string | number"},
     }
     for _, case in ipairs(edits) do
         local dir = temporaryProject({["main.nupp"] = before})

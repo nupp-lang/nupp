@@ -82,10 +82,30 @@ local function escapeProof(summary: any): any
     return {identity = hash.digest(codec.encode(snapshot, true)), summary = snapshot}
 end
 
+-- One stored field as a layout spells it: the type it reads as, the type it
+-- takes when that differs or nothing reads it, and a bitfield's width.
+local function fieldShape(nominal: any, field: string): string
+    local read = nominal.byname and nominal.byname[field]
+    local write = nominal.writeByname and nominal.writeByname[field]
+    local readText = read and types.tostring(read) or "-"
+    local writeText = write and types.tostring(write) or "-"
+    local text = field .. ":" .. readText
+    if writeText ~= readText then
+        text = text .. "<-" .. writeText
+    end
+    local definition = nominal.fieldDefs and nominal.fieldDefs[field]
+        or nominal.writeFieldDefs and nominal.writeFieldDefs[field]
+    if definition and definition.bitWidth then
+        text = text .. ":" .. tostring(definition.bitWidth)
+    end
+
+    return text
+end
+
 -- The stored fields of every record and struct the module declares, in
--- declaration order with their checked types. Values made by the running
--- generation keep the layout they were made with, so a body checked against
--- another cannot take them.
+-- declaration order with their checked types and bit widths. Values made by
+-- the running generation keep the layout they were made with, so a body
+-- checked against another cannot take them.
 local function shapes(catalog: any): string
     local lines: {string} = {}
     for declaration in pairs(catalog.recordDecls or {}) do
@@ -96,8 +116,7 @@ local function shapes(catalog: any): string
         then
             local parts: {string} = {nominal.declKind as string, tostring(nominal.name)}
             for _, field in ipairs(nominal.fieldOrder or {}) do
-                local declared = nominal.byname and nominal.byname[field]
-                parts[#parts + 1] = field .. ":" .. (declared and types.tostring(declared) or "?")
+                parts[#parts + 1] = fieldShape(nominal, field)
             end
             lines[#lines + 1] = table.concat(parts, " ")
         end
