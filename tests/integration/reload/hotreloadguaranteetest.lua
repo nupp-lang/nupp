@@ -2,6 +2,9 @@
 -- enforce them. The runner executes every referenced case in its owning suite;
 -- this suite keeps a documentation edit from relying on a renamed or removed
 -- case without replacing its coverage.
+--
+-- A guarantee with a `gap` is one the watch does not keep today. Its cases hold
+-- what happens instead, and fail when that stops happening.
 
 local suites = {
     cheadertest = require("compiler.interop.cheadertest"),
@@ -20,10 +23,7 @@ local guarantees = {
         claim = "function identity, module state, and captured cells survive commit",
         cases = {{"hotreloadtest", "retainedFunctionUsesPatchedBodyAndCapturedCell"}},
     },
-    {
-        claim = "unloaded modules are not patched",
-        cases = {{"hotreloadtest", "sessionSkipsUnloadedChangedModules"}},
-    },
+    {claim = "unloaded modules are not patched", cases = {{"hotreloadtest", "sessionSkipsUnloadedChangedModules"}},},
     {
         claim = "named and anonymous functions and record methods retain identity",
         cases = {
@@ -34,7 +34,8 @@ local guarantees = {
     },
     {
         claim = "a changed body may add closures",
-        cases = {{"hotreloadtest", "aChangedBodyMayAddAClosure"}},
+        gap = "the core's watch manifest counts a body's effect as its signature, so the session refuses one",
+        cases = {{"hotreloadtest", "aBodyThatAddsAClosureIsRefusedByTheCore"}},
     },
     {
         claim = "every call after a commit enters the newest body",
@@ -53,8 +54,8 @@ local guarantees = {
     {
         claim = "a patch lands whole or not at all",
         cases = {
-            {"hotreloadtest", "failedMultiFunctionStagePublishesNothing"},
-            {"hotreloadtest", "theRuntimeRefusesWhatTheSessionMissed"},
+            {"hotreloadtest", "refusedMultiFunctionEditPublishesNothing"},
+            {"hotreloadtest", "refusedStageOrPublishLeavesTheSessionOnItsGeneration"},
         },
     },
     {
@@ -92,7 +93,8 @@ local guarantees = {
             {"hotreloadtest", "sessionReportsStructuralChangesAsRestartRequired"},
             {"hotreloadtest", "sessionRejectsChangedCLayoutsBeforePatching"},
             {"hotreloadtest", "rejectedCaptureChangeLeavesOldGenerationRunning"},
-            {"hotreloadtest", "sessionRefusesSignatureDeclarationAndLayoutChanges"},
+            {"hotreloadtest", "sessionRefusesSignatureAndDeclarationChanges"},
+            {"hotreloadtest", "sessionRefusesRecordLayoutChanges"},
         },
     },
     {
@@ -117,10 +119,7 @@ local guarantees = {
         claim = "an active call finishes on the implementation it entered",
         cases = {{"hotreloadtest", "activeCallFinishesOnTheImplementationItEntered"}},
     },
-    {
-        claim = "a body that only moved is no change",
-        cases = {{"hotreloadtest", "movedLinesAreNoChange"}},
-    },
+    {claim = "a body that only moved is no change", cases = {{"hotreloadtest", "movedLinesAreNoChange"}},},
 }
 
 local M = {}

@@ -43,7 +43,9 @@ local function bindingKeys(catalog: any, keys: {string}): {string}
     local result: {string} = {}
     local seen: {[string]: integer} = {}
     for index, binding in ipairs(catalog.bindings) do
-        local name = keys[(binding.owner + 1) as integer] .. "\0" .. binding.token.text
+        -- A variadic pack binds from its parameter node, which has no name.
+        local spelled = binding.pack and "..." or binding.token.text
+        local name = keys[(binding.owner + 1) as integer] .. "\0" .. spelled
         local ordinal = ((seen[name] or 0) + 1) as integer
         seen[name] = ordinal
         result[index] = name .. "\0" .. tostring(ordinal)
