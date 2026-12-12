@@ -125,9 +125,24 @@ themselves. The typed export returns when the pin moves.
 
 PRs: split
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_filesystem_independent_followups["filesystem-independent-followups Advance glob and seed compatibility independently"]
+    filesystem_glob_streaming["filesystem-glob-streaming Stream glob results through the filesystem provider"]
+    filesystem_stage_zero_pin["filesystem-stage-zero-pin Pin stage zero to a release with the os filesystem functions"]
+    filesystem_stage_zero_helpers["filesystem-stage-zero-helpers Retire filesystem helpers retained for stage zero"]
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  filesystem_stage_zero_pin --> filesystem_stage_zero_helpers
+  spec_landing_stage_2 --> filesystem_glob_streaming
+  spec_landing_stage_2 --> filesystem_stage_zero_pin
+```
+<!-- /task-graph -->
+
 ## Tasks
 
-- [ ] `filesystem-independent-followups` Advance glob and seed compatibility independently (**PARALLEL**)
+- [ ] `filesystem-independent-followups` Advance glob and seed compatibility independently (**PARALLEL**) (**PHASE**)
   - [ ] `filesystem-glob-streaming` Stream glob results through the filesystem provider
     - Depends on spec: `landing-stage-2`
     - Door: one-way: `os.glob` changes from returning an array and an error to a raising iterator, which breaks every caller.

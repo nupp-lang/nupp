@@ -8,7 +8,7 @@ category: Runtime
 ## Design
 
 These are the architecture contracts for the
-[native runtime](nupp-native-runtime.md#design). The shipped core uses
+[native runtime](../../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#design). The shipped core uses
 Nupp handlers, generated C and a C platform bridge. The
 [landing receipt](../../../done/runtime/native-core-landing.md#native-runtime-landing)
 records compiler, bootstrap and runtime acceptance on core-dev.
@@ -552,7 +552,7 @@ Calls go to compiled callees directly, or through the frame driver for
 callees not yet compiled or that may suspend. Every compiled tier's code, its exits included, is
 derived from the handlers (amended 2026-12-04): handlers and compiled tiers
 both derive from the definitional interpreter of the
-[partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#design).
+[partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#design).
 An exit also rebuilds inlined frames and materializes virtual objects before
 the interpreter resumes.
 

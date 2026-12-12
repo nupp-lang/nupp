@@ -16,7 +16,7 @@ Tecs `282df34a181e18b45eef17aadd3c3c2e6b9a1f90`
 
 Relationship to other plans:
 
-- [Everyday geometry](math-everyday-geometry.md#design) proposes a typed `math.geometry`
+- [Everyday geometry](../../../todo/standard-library/math-everyday-geometry/math-everyday-geometry.md#design) proposes a typed `math.geometry`
   with `Vec3`, `Mat4`, `Transform3` and bounds. This plan is strictly smaller
   and lands underneath it: the arithmetic in the representation every current
   consumer actually holds. It is not an alternative to that plan and does not
@@ -253,4 +253,4 @@ is the typed surface and the storage question rather than the arithmetic.
 ## Implementation
 
 This document gives design context for
-[Everyday geometry](math-everyday-geometry.md#tasks), which holds the tasks.
+[Everyday geometry](../../../todo/standard-library/math-everyday-geometry/math-everyday-geometry.md#tasks), which holds the tasks.

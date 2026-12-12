@@ -158,15 +158,49 @@ it cannot claim to be both a `Source<Frame>` and a `Source<string>`.
 - **Churn in `serde`.** Its internal contracts are large. Convert one contract
   per change, with its call sites, so each step is reviewable and revertible.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_associated_foundations["associated-foundations Support equality constraints and move the stage-zero pin"]
+    associated_equality_constraints["associated-equality-constraints Support associated-type equality constraints"]
+    associated_pin_move["associated-pin-move Move the stage-zero pin to a release with where clauses"]
+  end
+  subgraph phase_associated_adoption_experiments["associated-adoption-experiments Evaluate independent uses of associated types"]
+    associated_iterable_contract["associated-iterable-contract Add the Iterable contract and adapters"]
+    associated_simd_reducer["associated-simd-reducer Convert simd.Reducer to an associated result type"]
+    associated_serde_contracts["associated-serde-contracts Convert the serde contracts to associated result types"]
+    associated_events_review["associated-events-review Review the events contracts for associated result types"]
+    associated_set_elements["associated-set-elements Evaluate associated element types for Set"]
+  end
+  subgraph phase_associated_adoption_finish["associated-adoption-finish Explain projections and review the adoption"]
+    associated_projection_diagnostics["associated-projection-diagnostics Explain resolved projections in diagnostics and docs"]
+    associated_adoption_review["associated-adoption-review Review associated-type adoption"]
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  associated_equality_constraints --> associated_pin_move
+  associated_pin_move --> associated_iterable_contract
+  associated_pin_move --> associated_simd_reducer
+  associated_simd_reducer --> associated_serde_contracts
+  associated_serde_contracts --> associated_events_review
+  associated_pin_move --> associated_set_elements
+  associated_iterable_contract --> associated_projection_diagnostics
+  associated_events_review --> associated_projection_diagnostics
+  associated_set_elements --> associated_projection_diagnostics
+  associated_projection_diagnostics --> associated_adoption_review
+  spec_landing_stage_2 --> associated_equality_constraints
+```
+<!-- /task-graph -->
+
 ## Tasks
 
-- [ ] `associated-equality-constraints` Support associated-type equality constraints
-  - Depends on spec: `landing-stage-2`
-  - Door: one-way: `where` clause equality constraints are new grammar that library signatures such as `zip` and user code will rely on.
-  - Test checked projection equalities, mismatched call refusals, interface serialization, editor feedback and formatting.
-- [ ] `associated-pin-move` Move the stage-zero pin to a release with where clauses (**MANUAL**)
-  - `STAGE0_IMAGE_TAG` names a release whose compiler parses `where` clauses.
-- [ ] `associated-adoption-experiments` Evaluate independent uses of associated types (**PARALLEL**)
+- [ ] `associated-foundations` Support equality constraints and move the stage-zero pin (**PHASE**)
+  - [ ] `associated-equality-constraints` Support associated-type equality constraints
+    - Depends on spec: `landing-stage-2`
+    - Door: one-way: `where` clause equality constraints are new grammar that library signatures such as `zip` and user code will rely on.
+    - Test checked projection equalities, mismatched call refusals, interface serialization, editor feedback and formatting.
+  - [ ] `associated-pin-move` Move the stage-zero pin to a release with where clauses (**MANUAL**)
+    - `STAGE0_IMAGE_TAG` names a release whose compiler parses `where` clauses.
+- [ ] `associated-adoption-experiments` Evaluate independent uses of associated types (**PARALLEL**) (**PHASE**)
   - [ ] `associated-iterable-contract` Add the Iterable contract and adapters
     - Door: one-way: the exported `Iterable` contract and its `take`, `map`, `filter`, `zip` and `collect` algorithms are new library surface that user code will call.
     - Use arrays, sets, typed generators and readers. Verify inference for take, map, filter, zip and collect.
@@ -183,8 +217,9 @@ it cannot claim to be both a `Source<Frame>` and a `Source<string>`.
   - [ ] `associated-set-elements` Evaluate associated element types for Set
     - Write the same generic Set operations with both designs and compare call sites and constraints.
     - The Set plan, `specs/done/language/nupp-set.md`, records the chosen contract and both versions of `overlap`, `intersect` and `union`.
-- [ ] `associated-projection-diagnostics` Explain resolved projections in diagnostics and docs
-  - Show resolved types in hovers and errors when available. Keep the erasure lint and add a guide for deciding who chooses a type.
-- [ ] `associated-adoption-review` Review associated-type adoption
-  - Count real uses outside the compiler and Tecs and compare the benefit with the implementation and maintenance costs.
-  - `docs/evidence/associated-types-adoption/README.md` gives the use counts, before and after call sites, and the keep or remove decision with its reason. A remove decision is carried out through a new spec, not this task.
+- [ ] `associated-adoption-finish` Explain projections and review the adoption (**PHASE**)
+  - [ ] `associated-projection-diagnostics` Explain resolved projections in diagnostics and docs
+    - Show resolved types in hovers and errors when available. Keep the erasure lint and add a guide for deciding who chooses a type.
+  - [ ] `associated-adoption-review` Review associated-type adoption
+    - Count real uses outside the compiler and Tecs and compare the benefit with the implementation and maintenance costs.
+    - `docs/evidence/associated-types-adoption/README.md` gives the use counts, before and after call sites, and the keep or remove decision with its reason. A remove decision is carried out through a new spec, not this task.

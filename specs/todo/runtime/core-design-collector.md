@@ -281,9 +281,36 @@ then prove the cell/closure cycle, barrier mutation, root removal, reclamation
 and reuse under collect-at-every-allocation, normal and forced-spill modes.
 This review adds no managed-result implementation or native acceptance.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_collector_independent_boundaries["collector-independent-boundaries Verify independent collector boundaries"]
+    collector_header_ops["collector-header-ops Add checked writes, Header uint8/uint32 loads/stores and their exact loaded representation"]
+    collector_typed_pointers["collector-typed-pointers Preserve typed pointer results across lowering"]
+    collector_safepoint_effects["collector-safepoint-effects Define final-core allocation/safepoint effects and root publication/recovery"]
+    collector_closure_ownership["collector-closure-ownership Bind closure function identity to retained, traced code/image ownership."]
+    collector_page_mapping["collector-page-mapping Validate page mapping and collector backing growth"]
+    collector_linked_session["collector-linked-session Add one checked project session for the native linked unit before imported borrowed calls"]
+    collector_target_context["collector-target-context Share one validated physical target context among linked physical leaf graphs"]
+    collector_word_access["collector-word-access Prove unchanged wordAt/setWordAt through a closed checked caller in normal"]
+    collector_borrowed_fields["collector-borrowed-fields Extend permissions to borrowed pointer fields at the checked collector call boundaries"]
+  end
+  spec_landing_stage_1[["spec landing-stage-1"]]
+  collector_header_ops --> collector_typed_pointers
+  collector_safepoint_effects --> collector_closure_ownership
+  collector_linked_session --> collector_target_context
+  collector_target_context --> collector_word_access
+  collector_word_access --> collector_borrowed_fields
+  spec_landing_stage_1 --> collector_header_ops
+  spec_landing_stage_1 --> collector_safepoint_effects
+  spec_landing_stage_1 --> collector_page_mapping
+  spec_landing_stage_1 --> collector_linked_session
+```
+<!-- /task-graph -->
+
 ## Tasks
 
-- [ ] `collector-independent-boundaries` Verify independent collector boundaries (**PARALLEL**)
+- [ ] `collector-independent-boundaries` Verify independent collector boundaries (**PARALLEL**) (**PHASE**)
   - [ ] `collector-typed-ops` Cover typed header and pointer operations
     - [ ] `collector-header-ops` Add checked writes, Header uint8/uint32 loads/stores and their exact loaded representation
       - Depends on spec: `landing-stage-1`

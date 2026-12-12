@@ -19,7 +19,7 @@ across shards, and size package-heavy workers from actual memory
 pressure. Reuse expensive test fixtures when the shared setup preserves
 isolation, negative-path assertions and ownership coverage.
 
-Use the [native landing receipt](../../done/runtime/native-core-landing.md#native-runtime-landing)
+Use the [native landing receipt](../runtime/native-core-landing.md#native-runtime-landing)
 for the cold and warm no-Rust runs and the
 [measurement job](https://github.com/nupp-lang/nupp/actions/runs/46960473712/job/143761729981)
 for the Linux fixture reuse baseline. Compare like workloads and report the platform, suite selection and cache state.
@@ -55,7 +55,7 @@ The four earlier hosted macOS catalog jobs hit their 330-minute limit.
 The follow-up splits the catalog and compiler workloads, emits progress
 per case, and prepares compiled kernels once for reuse across shards.
 The same 72-case shard passed locally in 40m11s cold and 20m23s when a
-fresh checkout restored the kernel cache. The [rollout spec](../planning/rewrite-nupp.md#tasks)
+fresh checkout restored the kernel cache. The [rollout spec](../../todo/planning/rewrite-nupp.md#tasks)
 owns the full hosted run. The measurements below track general CI costs
 and feedback times.
 

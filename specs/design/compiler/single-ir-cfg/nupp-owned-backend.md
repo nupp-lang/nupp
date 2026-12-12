@@ -9,7 +9,7 @@ category: Compiler
 
 The owned backend is the one route from a native graph to machine code
 (amended 2026-12-11). It serves code generated while a program runs: the
-[compiled tier](../partial-evaluation-compiler.md#graph-stage), its exits
+[compiled tier](../../../todo/compiler/partial-evaluation-compiler.md#graph-stage), its exits
 into the interpreter and the patchable code its inline caches need. It also
 serves code built ahead of time: guest functions compiled into their bundle,
 and then the runtime itself. Generated C, which the
@@ -157,10 +157,10 @@ build baseline work has since shortened that cycle.
 7. **The bridge grows by one export.** Executable memory, the macOS JIT write
    toggle and instruction cache flushes stay in the bridge, behind a single
    code-publication export (map, write-protect, flush, free) that the
-   [partial-evaluation compiler](../partial-evaluation-compiler.md#design)'s
+   [partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#design)'s
    Decision 12 adds. Encoding, relocation and patching policy are Nupp.
 8. **Pulled by the derived tier.** Backend work beyond what exists lands when
-   a [partial-evaluation compiler](../partial-evaluation-compiler.md#design) JIT task needs it. The tier's
+   a [partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#design) JIT task needs it. The tier's
    baseline prototype decides whether compiled tiers pay for themselves. The
    backend is not built ahead of that answer.
 
@@ -425,4 +425,4 @@ practical margins.
 ## Implementation
 
 This spec provides design context. Its implementation work is tracked in the
-[partial-evaluation compiler](../partial-evaluation-compiler.md#tasks).
+[partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#tasks).

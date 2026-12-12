@@ -1,15 +1,18 @@
 # Nupp specs
 
-A spec is a Markdown plan whose `## Tasks` list becomes GitHub issues. The
-[Avoozl skills](https://github.com/mtdowling/avoozl/tree/v0.6.7/skill) turn
-each spec into issues and work them through pull requests into `core-dev`.
+A spec is a Markdown plan whose `## Tasks` list names the work and the
+phases it lands in. The
+[Avoozl skills](https://github.com/mtdowling/avoozl/tree/v0.7.0/skill) work
+each phase in one pull request into `core-dev`, and that PR ticks the tasks
+it lands.
 
 ```markdown
 ## Tasks
 
-- [ ] `cache-records` Record what each check read
-  - A body edit invalidates that module's record only.
-- [ ] `cache-measure` Measure the cache on the test suites
+- [ ] `cache-build` Build the edge cache (**PHASE**)
+  - [ ] `cache-records` Record what each check read
+    - A body edit invalidates that module's record only.
+- [ ] `cache-measure` Measure the cache on the test suites (**PHASE**)
   - `bench/compile-cache/results.md` records the suite times.
 ```
 
@@ -24,29 +27,31 @@ core compiler and the work that cuts build and CI time land first.
 
 - [todo](todo/) holds the specs with work left, by category.
 - [done](done/) holds the specs whose tasks have all landed.
-- A design record without tasks sits beside the spec that owns its work.
+- [design](design/) holds the design records without tasks, under the same
+  category path as the spec that owns their work.
 
 ## Format
 
 A spec uses the list form that the
-[spec-to-issues](https://github.com/mtdowling/avoozl/blob/v0.6.7/skill/spec-to-issues/SKILL.md#read-a-list-form-spec)
-skill reads. Each leaf task makes one issue, its plain bullets are its
-acceptance, and the list order says which task waits on which.
+[spec-to-prs](https://github.com/mtdowling/avoozl/blob/v0.7.0/skill/spec-to-prs/SKILL.md#read-a-list-form-spec)
+skill reads. Each leaf is one task, its plain bullets are its acceptance,
+and the list order says which task waits on which.
 
-- A task slug never changes, so a re-sync can match issues to tasks. A new
-  task gets a new slug.
+- Each top-level item ends in `(**PHASE**)` and is one phase: the tasks
+  under it land in one PR, and phases land in list order.
+- A task slug never changes. A new task gets a new slug.
 - `(**PARALLEL**)` on a group lets its tasks run side by side.
-- `(**MANUAL**)` marks a task a person does. Its issue gets `hold`.
+- `(**MANUAL**)` marks a task a person does. The phase PR gets `hold` when
+  it is ready.
 - ``- Depends on spec: `NAME` `` makes a task wait on every task of spec
   `NAME`.
 
-## Issues
+## Phase PRs
 
-A spec change goes through a spec PR into `core-dev`. The PR carries the
-issue graph comment from spec-to-issues and a review from
-[lens-review](https://github.com/mtdowling/avoozl/blob/v0.6.7/skill/lens-review/SKILL.md).
-After the merge, spec-to-issues creates or re-syncs the spec's issues under
-its parent issue, `Spec NAME`.
-[work-loop](https://github.com/mtdowling/avoozl/blob/v0.6.7/skill/work-loop/SKILL.md)
-sessions then claim the issues whose blockers have closed, as
-[AGENTS.md](../AGENTS.md#work-loop-sessions) says.
+A spec change goes through a spec PR into `core-dev`. Its review by
+[lens-review](https://github.com/mtdowling/avoozl/blob/v0.7.0/skill/lens-review/SKILL.md)
+lints each changed spec with the skills' `graph` script.
+After the merge, spec-to-prs opens the draft PR of the spec's first open
+phase, and
+[work-loop](https://github.com/mtdowling/avoozl/blob/v0.7.0/skill/work-loop/SKILL.md)
+sessions build it, as [AGENTS.md](../AGENTS.md#work-loop-sessions) says.

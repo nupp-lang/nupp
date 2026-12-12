@@ -1,7 +1,7 @@
 # Workspaces and project dependencies: design
 
 This records the decisions for D1 to D6 in the
-[workspaces spec](nupp-workspaces.md). Each section gives the decision, the
+[workspaces spec](../../../todo/tooling/nupp-workspaces/nupp-workspaces.md). Each section gives the decision, the
 alternative it replaces, and examples of the resulting manifests, source,
 command output and diagnostics. The last sections cover smithy-nupp, the
 stage-zero pin, and a status for each example in the spec.

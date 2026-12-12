@@ -9,9 +9,9 @@ category: Runtime
 
 Requirements for snapshots, replacement, history, replay and the Tecs migration
 in the native core. The [design](#design) gives the current state, the
-decisions and the reasons. The [native runtime plan](nupp-native-runtime.md#design)
+decisions and the reasons. The [native runtime plan](../../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#design)
 owns the implementation language, compatibility rules and order of work; its
-[tasks](nupp-native-runtime.md#tasks) hold the open work. Rewritten 2026-11-12 to match today's code
+[tasks](../../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#tasks) hold the open work. Rewritten 2026-11-12 to match today's code
 and decisions; the earlier text targeted the frozen Rust VM and is in Git
 history.
 
@@ -59,10 +59,10 @@ Rewritten 2026-11-12 against the code and plans as they are today:
   already contains `nupp-migration` plus 68 later commits, and has 261 `.nupp`
   files and no `.tl` files. The Teal/LuaJIT engine is the local `main` at
   `90e2177d` (2026-07-16), which is behind `origin/main`.
-- The [native runtime plan](nupp-native-runtime.md#design) (direction of
+- The [native runtime plan](../../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#design) (direction of
   2026-10-28),
   the [runtime contracts](nupp-runtime-contracts.md#design), the `core-design-*`
-  notes and [workers and channels](../../standard-library/workers-and-channels.md#design).
+  notes and [workers and channels](../../../todo/standard-library/workers-and-channels.md#design).
 
 This plan supplies the behavior of snapshots, replacement, history, replay and
 the Tecs migration. The native runtime plan owns the implementation language,
@@ -486,7 +486,7 @@ file named by the earlier version of this plan was not found.
 
 #### Delivery order
 
-This plan's steps follow the [native runtime tasks](nupp-native-runtime.md#tasks):
+This plan's steps follow the [native runtime tasks](../../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#tasks):
 
 1. Supervision on the worker foundation: capture, transactional replacement and
    fork, shown from the CLI on the 10,000-entity fixture, with the 60 Hz

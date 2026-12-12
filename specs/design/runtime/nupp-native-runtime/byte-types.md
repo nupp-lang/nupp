@@ -87,7 +87,7 @@ places byte storage and views under bytes, with streams under io.
 The [byte facade](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/bytes/init.nupp)
 and [type declarations](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/bytes/internal/bytestypes.nupp)
 are present in the accepted native core. The
-[worker plan](../../standard-library/workers-and-channels.md#design) records shipped move and channel
+[worker plan](../../../todo/standard-library/workers-and-channels.md#design) records shipped move and channel
 behavior. Validate aliasing, borrow lifetime and copy cost with the
 current provider before claiming the target no-copy model.
 

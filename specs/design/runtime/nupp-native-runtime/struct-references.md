@@ -17,7 +17,7 @@ Source baseline: `codegen-experiment` at `a6a5d00a2`
 
 Related: [runtime contracts](nupp-runtime-contracts.md#design) 1.2, 2.2, 2.9,
 4.2, 7.2; runtime plan G04 (removed);
-[partial escape contracts](../../performance/nupp-allocation-elimination.md#recovery-and-partial-escape-contracts).
+[partial escape contracts](../../../todo/performance/nupp-allocation-elimination.md#recovery-and-partial-escape-contracts).
 
 ### Decision
 

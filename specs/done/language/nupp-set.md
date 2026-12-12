@@ -9,7 +9,7 @@ category: Language
 Status: proposed for the native core. The public contract, built-in Set
 kind and factories below are planned. Keep the current bitset behavior
 while testing any new conformance. The
-[table and object design](../runtime/nupp-native-runtime/core-design-tables-and-objects.md#design)
+[table and object design](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design)
 owns representation, tracing and ordinary table behavior.
 
 ### What it is

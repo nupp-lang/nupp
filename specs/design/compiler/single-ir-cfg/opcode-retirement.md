@@ -5,7 +5,7 @@ encoding, admission, and dispatch. Once the remaining legacy callers move
 to the core compiler, remove the emitter and the handlers that survive only
 to run its output.
 
-The implementation tasks live in the [Single IR spec](single-ir-cfg.md#tasks).
+The implementation tasks live in the [Single IR spec](../../../todo/compiler/single-ir-cfg/single-ir-cfg.md#tasks).
 
 ## Compatibility evidence
 

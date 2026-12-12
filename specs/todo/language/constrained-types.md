@@ -286,13 +286,39 @@ invariants, floating-point and boxed wide ranges, native physical storage
 refinements, implicit higher-order conversion wrappers, `T[low..high]`
 syntax and inline assembly.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_refinement_independent_paths["refinement-independent-paths Advance scalar refinements"]
+    ct_predicate_handle["ct-predicate-handle Add the predicate handle and its combinators"]
+    ct_constrained_stores["ct-constrained-stores Admit constrained stores, decoders and untrusted reads"]
+    ct_admission_tooling["ct-admission-tooling Add the admission quick fix and artifact report"]
+    ct_obligation_emission["ct-obligation-emission Emit admissions from one shared obligation representation"]
+    ct_region_admissions["ct-region-admissions Apply region and target rules to admissions"]
+    ct_interval_prover["ct-interval-prover Discharge admissions with interval and length proofs"]
+    ct_alias_refinement_syntax["ct-alias-refinement-syntax Parse the alias refinement clause and lambda arguments"]
+    ct_const_domains["ct-const-domains Support constrained const domains and cross-tier validation"]
+  end
+  spec_landing_stage_2[["spec landing-stage-2"]]
+  ct_predicate_handle --> ct_admission_tooling
+  ct_constrained_stores --> ct_admission_tooling
+  ct_admission_tooling --> ct_obligation_emission
+  ct_obligation_emission --> ct_region_admissions
+  ct_region_admissions --> ct_interval_prover
+  ct_interval_prover --> ct_alias_refinement_syntax
+  ct_interval_prover --> ct_const_domains
+  spec_landing_stage_2 --> ct_predicate_handle
+  spec_landing_stage_2 --> ct_constrained_stores
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 Each implementation task extends the existing annotation, type-level,
 comptime, effect, runtime and AOT suites, and new language documentation
 needs doctest coverage.
 
-- [ ] `refinement-independent-paths` Advance scalar refinements
+- [ ] `refinement-independent-paths` Advance scalar refinements (**PHASE**)
   - [ ] `scalar-refinement-delivery` Extend checked scalar refinement
     - [ ] `ct-scalar-foundations` Finish the predicate surface and admission positions (**PARALLEL**)
       - [ ] `ct-predicate-handle` Add the predicate handle and its combinators
