@@ -239,6 +239,47 @@ block0(v0: i64, v1: i64, v2: i64):
     pairAllocation.location[5] = pairAllocation.location[4]
     assert(not pcall(check.run, pair, t, pairAllocation))
 
+    -- The registers calls preserve are integer registers, so the floats a
+    -- loop carries round a call take none of them: what the loop only
+    -- reads keeps one each.
+    local saving = target(false)
+    saving.saveAcrossCalls = true
+    for r = 25, 29 do
+        saving.preservedInternal[r] = true
+    end
+    local carried = parse(
+        [[
+function %carried(i64, i64, f64, f64, f64, f64, f64, f64) -> f64 tail {
+    sig0 = (i64) -> i64 tail
+    fn0 = %callee sig0
+block0(v0: i64, v1: i64, v2: f64, v3: f64, v4: f64, v5: f64, v6: f64, v7: f64):
+    v8 = iconst.i64 0
+    jump block1(v8, v2, v3, v4, v5, v6, v7)
+block1(v9: i64, v10: f64, v11: f64, v12: f64, v13: f64, v14: f64, v15: f64):
+    v16 = call fn0(v0)
+    v17 = iadd v9, v16
+    v18 = fadd v10, v11
+    v19 = fadd v11, v12
+    v20 = fadd v12, v13
+    v21 = fadd v13, v14
+    v22 = fadd v14, v15
+    v23 = fadd v15, v10
+    v24 = icmp ult v17, v1
+    brif v24, block1(v17, v18, v19, v20, v21, v22, v23), block2(v18)
+block2(v25: f64):
+    return v25
+}
+]]
+    )
+    local kept = allocate.run(carried, saving)
+    assert(check.run(carried, saving, kept))
+    for v = 1, 2 do
+        assert(
+            kept.acrossLoopCall[v] and saving.preservedInternal[kept.location[v]] == true and kept.saveSlot[v] == 0,
+            "S0 allocation: floats a loop carries took the preserved integer registers"
+        )
+    end
+
     -- A vector takes a float register, moves between two of them on an
     -- edge, and is never given a slot.
     local vectorText = [[
