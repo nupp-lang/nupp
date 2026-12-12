@@ -1532,17 +1532,10 @@ local function split(g: any, analyses: any): integer
     return changes
 end
 
--- The most instructions of a loop `peel` copies.
-const PEEL_LIMIT = 600
-
--- Copies the first loop of `g` once before itself, so that the loop is
--- entered from its own first iteration: what that iteration tested of a
--- value the loop does not change, `decide` then finds decided in the loop.
--- A block reads only its own values and parameters, so a copy of a block
--- needs new names for those and nothing else.
-local function peel(g: any, analyses: any): integer
-    local cfg = analyses.get("flow")
-
+-- The first loop of a graph in reverse postorder: its header and the set
+-- of its blocks, or nil where the graph has none. A loop is the blocks
+-- that reach an edge back to a block that dominates them.
+local function firstLoop(cfg: any): (integer?, {[integer]: boolean})
     local function dominates(h: integer, bi: integer): boolean
         while bi ~= h and bi ~= 1 do
             bi = cfg.idom[bi]
@@ -1576,6 +1569,22 @@ local function peel(g: any, analyses: any): integer
             end
         end
     end
+
+    return header, body
+end
+
+-- The most instructions of a loop `peel` copies.
+const PEEL_LIMIT = 600
+
+-- Copies the first loop of `g` once before itself, so that the loop is
+-- entered from its own first iteration: what that iteration tested of a
+-- value the loop does not change, `decide` then finds decided in the loop.
+-- A block reads only its own values and parameters, so a copy of a block
+-- needs new names for those and nothing else.
+local function peel(g: any, analyses: any): integer
+    local cfg = analyses.get("flow")
+
+    local header, body = firstLoop(cfg)
     if header == nil then
         return 0
     end
@@ -1651,6 +1660,179 @@ local function peel(g: any, analyses: any): integer
     end
 
     return #list
+end
+
+-- Makes before a loop what the loop makes of values it does not change.
+-- A pure operation in the first loop whose operands are literals and
+-- header parameters every back edge passes round unchanged is made once
+-- by each block that enters the loop, and carried round as a parameter of
+-- its own. One operation a run: what read it may be next.
+local function hoist(g: any, analyses: any): integer
+    local cfg = analyses.get("flow")
+    local header, body = firstLoop(cfg)
+    if header == nil then
+        return 0
+    end
+    local top = g.blocks[header as integer]
+    -- Which header parameter a parameter in the loop is, where every way
+    -- into its block brings that one.
+    local carried: {[integer]: integer} = {}
+    local mixed: {[integer]: boolean} = {}
+    local parameter: {[integer]: boolean} = {}
+    local slot: {[integer]: integer} = {}
+    for i, p in ipairs(top.params) do
+        carried[p], slot[p] = p, i
+    end
+    for bi in pairs(body) do
+        for _, p in ipairs(g.blocks[bi].params) do
+            parameter[p] = true
+        end
+    end
+    local changed = true
+    while changed do
+        changed = false
+        for bi in pairs(body) do
+            if bi ~= header then
+                for i, p in ipairs(g.blocks[bi].params) do
+                    for _, from in ipairs(cfg.incoming[bi] or {}) do
+                        local v: integer = from.edge.args[i]
+                        local is = carried[v]
+                        if not mixed[p]
+                            and (not parameter[v] or mixed[v] or is ~= nil and (carried[p] or is) ~= is)
+                        then
+                            mixed[p], carried[p] = true, nil
+                            changed = true
+                        elseif not mixed[p] and is ~= nil and carried[p] == nil then
+                            carried[p] = is
+                            changed = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local kept: {[integer]: boolean} = {}
+    for _, p in ipairs(top.params) do
+        kept[p] = true
+    end
+    for _, from in ipairs(cfg.incoming[header as integer] or {}) do
+        if body[from.from] then
+            for i, p in ipairs(top.params) do
+                kept[p] = kept[p] == true and carried[from.edge.args[i]] == p
+            end
+        end
+    end
+    for bi in pairs(body) do
+        local b = g.blocks[bi]
+        local made: {[integer]: integer} = {}
+        for at, v in ipairs(b.dst) do
+            if v ~= 0 then
+                made[v] = at
+            end
+        end
+        for at, op in ipairs(b.op) do
+            local fixed, varies = false, false
+
+            local function look(v: integer): integer
+                local literal = made[v]
+                if literal ~= nil and (b.op[literal] == "NativeConstant" or b.op[literal] == "NativeBoolean") then
+                    return v
+                elseif v <= PARAMS then
+                    return v
+                elseif carried[v] ~= nil and kept[carried[v] as integer] then
+                    fixed = true
+                else
+                    varies = true
+                end
+
+                return v
+            end
+
+            local movable = b.dst[at] ~= 0
+                and PURE[op]
+                and not READS[op]
+                and op ~= "NativeConstant"
+                and op ~= "NativeBoolean"
+            if movable then
+                mapped(op, b.args[at], look)
+            end
+            if movable and fixed and not varies then
+                local dst: integer = b.dst[at]
+                local kind = g.exactTypes[dst]
+                local name: {[integer]: integer} = {}
+                for inside in pairs(body) do
+                    local id: integer = graph.nativeValue(g, kind)
+                    name[inside] = id
+                    local params = g.blocks[inside].params
+                    params[#params + 1] = id
+                end
+                for fi, fb in ipairs(g.blocks) do
+                    for _, e in ipairs(fb.term.edges or {}) do
+                        if body[e.target] and body[fi] then
+                            e.args[#e.args + 1] = name[fi]
+                        elseif body[e.target] then
+                            -- A way in: this block makes the value, of
+                            -- what it passes for each parameter read.
+                            local literals: {[integer]: integer} = {}
+
+                            local function outside(v: integer): integer
+                                local literal = made[v]
+                                if literal ~= nil and carried[v] == nil then
+                                    local id = literals[v]
+                                    if id == nil then
+                                        id = graph.nativeValue(g, g.exactTypes[v])
+                                        append(fb, b.op[literal], id as integer, b.args[literal])
+                                        literals[v] = id as integer
+                                    end
+
+                                    return id as integer
+                                elseif v <= PARAMS then
+                                    return v
+                                end
+
+                                return e.args[slot[carried[v] as integer]]
+                            end
+
+                            local operands = mapped(op, b.args[at], outside)
+                            local id: integer = graph.nativeValue(g, kind)
+                            append(fb, op, id, operands)
+                            e.args[#e.args + 1] = id
+                        end
+                    end
+                end
+                -- Here it is the parameter that carries it.
+                local own = name[bi] as integer
+
+                local function renamed(v: integer): integer
+                    return v == dst and own or v
+                end
+
+                local ops, dsts, args, pos, cert = {}, {}, {}, {}, {}
+                for i = 1, #b.op do
+                    if i ~= at then
+                        local k = #ops + 1
+                        ops[k], dsts[k], pos[k], cert[k] = b.op[i], b.dst[i], b.pos[i], b.cert[i]
+                        args[k] = mapped(b.op[i], b.args[i], renamed)
+                    end
+                end
+                b.op, b.dst, b.args, b.pos, b.cert = ops, dsts, args, pos, cert
+                local term = b.term
+                if term.value then
+                    term.value = renamed(term.value)
+                end
+                if term.args then
+                    term.args = mappedList(term.args, renamed)
+                end
+                for _, e in ipairs(term.edges or {}) do
+                    e.args = mappedList(e.args, renamed)
+                end
+
+                return 1
+            end
+        end
+    end
+
+    return 0
 end
 
 -- Makes a jump of each branch on a value an earlier branch decided: one
@@ -2462,6 +2644,7 @@ export const PASSES: any = {
     sink = {name = "sink", run = sink},
     choose = {name = "choose", run = choose},
     peel = {name = "peel", run = peel},
+    hoist = {name = "hoist", run = hoist},
     split = {name = "split", run = split},
     parameters = {name = "parameters", run = parameters},
     prune = {name = "prune", run = prune}
@@ -2490,6 +2673,8 @@ export const PIPELINES: any = {
         {name = "promote", passes = {"promote"}, required = true},
         SIMPLIFY,
         {name = "peel", passes = {"peel"}},
+        SIMPLIFY,
+        {name = "hoist", passes = {"hoist", "prune", "number"}, rounds = 32},
         SIMPLIFY,
         {name = "shape", passes = {"disjoin", "sink"}, rounds = 12},
         TIDY
