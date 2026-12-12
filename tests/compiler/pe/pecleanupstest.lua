@@ -392,6 +392,28 @@ local function exiting(id: integer?): integer?
     return n + f.id
 end
 
+-- A do expression returned: each yield returns its value, read before the
+-- file closes, and a file the do expression opens closes first.
+local function picked(id: integer): integer
+    local f = open(id)
+    return do
+        if id > 1 then
+            yield f.id * 10
+        end
+        local g = open(id + 1)
+        yield f.id * 10 + g.id
+    end
+end
+
+-- A switch returned: each arm returns its value the same way.
+local function selected(id: integer): integer
+    local f = open(id)
+    return switch id do
+        case 1 -> f.id * 10
+        else -> f.id
+    end
+end
+
 -- An owner dropped, released at the drop and not again.
 local function dropped(id: integer): integer
     local f = open(id)
@@ -518,13 +540,14 @@ export const result = held(1) + failing(1) + temporary(2) + both(3) + second(4) 
     + maybe(1) + wrapped(1) + dropped(1) + dropping(1) + droppedFresh(1) + refilled(1) + handed(1) + lent(1)
     + captured(1) + uncalled(1) + adopted(1) + unboxed(1) + reboxed(1) + answered(1) + attempted(1)
     + several(1) + spread(1) + iterated(4) + (exiting(1) ?? 0)
+    + picked(1) + selected(1)
     + bundled(1) + bundling(1)
 local t = retained(1)
 ended(4)
 ]]
 
-local function checked()
-    local parsed = parser.parse(SOURCE, PATH)
+local function checked(source)
+    local parsed = parser.parse(source or SOURCE, PATH)
     test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, PATH, env, {
@@ -643,7 +666,9 @@ function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
         "reboxed",
         "answered",
         "attempted",
-        "retained"
+        "retained",
+        "picked",
+        "selected"
     }) do
         test.eq(taken[key], true, key .. ": " .. shown(taken[key]))
     end
@@ -776,7 +801,12 @@ local PATHS = {
     -- anything can fail.
     attempted = 5,
     -- b on return; f on b's release's failure edge.
-    retained = 2
+    retained = 2,
+    -- f on the first yield's return and on the second open's failure edge;
+    -- g, then f, on the second yield's.
+    picked = 1 + 1 + 2,
+    -- f on each arm's return.
+    selected = 2
 }
 
 -- Where an owner is moved on some paths only, whether it is live there is
@@ -799,6 +829,35 @@ function M.everyPathOutReleases()
         local destroys = count(evaluated[name], "Destroy")
         test.eq(destroys, paths, name)
         assert(destroys <= count(functiongraph[name], "Destroy"), name .. " destroys more than functiongraph")
+    end
+end
+
+-- A do expression that yields an owner, and a returned switch that gives
+-- one, are refused by name: the value each gives is not passed on to the
+-- owner that binds it or to the caller.
+function M.ownersADoExpressionOrAReturnedSwitchGivesAreRefused()
+    local head = SOURCE:sub(1, (SOURCE:find("\n-- A returned owner", 1, true)))
+    for body, reason in pairs({
+        [
+            "local function yielding(id: integer): integer\n    local f = do\n        yield open(id)\n    end\n"
+            .. "    return f.id\nend\n"
+        ] = "owner a do expression yields at 19:5 in yielding",
+        [
+            "local function giving(id: integer): File\n    local n = id + 1\n    return do\n"
+            .. "        yield open(n)\n    end\nend\n"
+        ] = "owner a do expression yields at 20:5 in giving",
+        [
+            "local function choosing(id: integer): File\n    return switch id do\n        case 1 -> open(1)\n"
+            .. "        else -> open(2)\n    end\nend\n"
+        ] = "owner a returned switch gives at 19:5 in choosing"
+    }) do
+        local ok, problem = pcall(
+            program.compile,
+            recordfactory.describe({checked(head .. body)}, NAME),
+            route.profile(tagged.forVersion(8))
+        )
+        test(not ok, "built: " .. reason)
+        test(tostring(problem):find(cleanups.REFUSAL .. ": " .. reason, 1, true), tostring(problem))
     end
 end
 

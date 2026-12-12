@@ -231,6 +231,152 @@ function M.typesAndEffectsRideAlong()
     test.eq(dynamic, 2)
 end
 
+local INITIALIZED = [[
+local record Shelf
+    count: integer
+
+    record Label
+        text: string
+    end
+end
+
+local limits = {}
+const limits.HIGH = 9
+
+local settled: integer = do
+    local low = limits.HIGH - 8
+    if low > 1 then
+        yield low
+    end
+    yield limits.HIGH
+end
+
+local function chosen(flag: boolean): integer
+    return do
+        if flag then
+            yield 1
+        end
+        yield 2
+    end
+end
+
+return settled + chosen(true)
+]]
+
+-- A module initializer's nested records, constant fields and do expressions,
+-- and a function's do expression, are core statements: nothing is refused.
+function M.theInitializerReadsNestedRecordsConstantFieldsAndDoExpressions()
+    local parsed = parser.parse(INITIALIZED, "peinitialized.nupp")
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    for _, diagnostic in ipairs(checker.check(parsed, "peinitialized.nupp", env)) do
+        test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+    end
+    local refused = {}
+    local made = coreform.desugar(parsed.root, "peinitialized.nupp", refused)
+    test.eq(next(refused), nil, "a function was refused")
+    test.eq(made.initializerRefused, nil, table.concat(made.initializerRefused or {}, "; "))
+    local body = made.initializer.body
+    -- The nested record is declared before the record that publishes it.
+    local records = {}
+    for _, s in ipairs(body) do
+        if s.kind == "record" then
+            records[#records + 1] = made.vars[s.var].name
+            test.eq(made.vars[s.var].owner, coreform.INITIALIZER)
+        end
+    end
+    test.eq(table.concat(records, " "), "Label Shelf")
+    -- The constant field is a store of its value.
+    local stored
+    for _, s in ipairs(body) do
+        if s.kind == "store" and s.key.value == "HIGH" then
+            stored = s
+        end
+    end
+    test(stored ~= nil, "no store of limits.HIGH")
+    test.eq(stored.value.value, 9)
+    -- The do expression's yields set one variable, each ending its path, and
+    -- the local binds that variable; its block opens and closes a scope.
+    local sets, opens, closes, result = 0, 0, 0, nil
+    walk(body, function(node)
+        if node.kind == "set" and made.vars[node.var].name == "" then
+            sets = sets + 1
+            result = node.var
+        end
+        opens, closes = opens + (node.opens or 0), closes + (node.closes or 0)
+        test(node.kind ~= "refused", "the initializer holds a refusal")
+    end)
+    test.eq(sets, 2, "one set for each yield")
+    test.eq(opens, 1)
+    test.eq(closes, 1)
+    local bound
+    for _, s in ipairs(body) do
+        if s.kind == "bind" and made.vars[s.vars[1]].name == "settled" then
+            bound = s
+        end
+    end
+    test(bound ~= nil, "settled is not bound")
+    test.eq(bound.values[1].var, result)
+    -- `return do ... end` returns from each yield.
+    local returns = 0
+    walk(made.byName.chosen.body, function(node)
+        if node.kind == "return" then
+            returns = returns + 1
+        end
+    end)
+    test.eq(returns, 2)
+end
+
+-- `t[k] = do ... end` holds the table and the key it names from before the
+-- do expression's statements, which may assign them: the store reads
+-- temporaries bound first, as functiongraph captures the address first.
+function M.aDoExpressionAssignedToAFieldHoldsItsPlaceFirst()
+    local source = "local function f(a: {[integer]: integer}, b: {[integer]: integer}): nil\n"
+        .. "    local t = a\n    local k: integer = 1\n    t[k] = do\n        t = b\n        k = k + 1\n"
+        .. "        yield 7\n    end\nend\nreturn f\n"
+    local parsed = parser.parse(source, "peplaced.nupp")
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    for _, diagnostic in ipairs(checker.check(parsed, "peplaced.nupp", env)) do
+        test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+    end
+    local made = coreform.desugar(parsed.root, "peplaced.nupp")
+    local body = made.byName.f.body
+    local order = {}
+    local held = {}
+    local stored
+    for i, s in ipairs(body) do
+        if s.kind == "bind" and made.vars[s.vars[1]].name == "" and s.values[1].kind == "var" then
+            held[s.vars[1]] = made.vars[s.values[1].var].name
+            order[held[s.vars[1]]] = i
+        elseif s.kind == "set" and made.vars[s.var].name ~= "" then
+            order["set " .. made.vars[s.var].name] = i
+        elseif s.kind == "store" then
+            stored = s
+            order.store = i
+        end
+    end
+    test(stored ~= nil, "no store")
+    test.eq(held[stored.object.var], "t")
+    test.eq(held[stored.key.var], "k")
+    test(order.t < order["set t"] and order.k < order["set k"], "the place is held after the body")
+    test(order["set t"] < order.store and order["set k"] < order.store, "the store runs before the body")
+end
+
+-- A yield that does not end its path through a do expression is refused.
+function M.aYieldInsideALoopOfADoExpressionIsRefused()
+    local source = "local function f(n: integer): integer\n    local x: integer = do\n"
+        .. "        for i = 1, n do\n            yield i\n        end\n        yield 0\n    end\n"
+        .. "    return x\nend\nreturn f\n"
+    local parsed = parser.parse(source, "peyield.nupp")
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    checker.check(parsed, "peyield.nupp", env)
+    local ok, problem = pcall(coreform.desugar, parsed.root, "peyield.nupp")
+    test(not ok, "a yield in a loop desugared")
+    test(
+        tostring(problem):find("unsupported yield before the end of a do expression at 2:24", 1, true),
+        tostring(problem)
+    )
+end
+
 function M.unsupportedSyntaxIsRefusedByName()
     local parsed = parser.parse(
         "local function f(x: integer): integer\n    goto done\n    ::done::\n    return x\nend\nreturn f\n",
@@ -239,7 +385,10 @@ function M.unsupportedSyntaxIsRefusedByName()
     checker.check(parsed, "pegoto.nupp", env)
     local ok, problem = pcall(coreform.desugar, parsed.root, "pegoto.nupp")
     test(not ok, "goto desugared")
-    test(tostring(problem):find("unsupported goto other than to the end of its loop at 2:5", 1, true), tostring(problem))
+    test(
+        tostring(problem):find("unsupported goto other than to the end of its loop at 2:5", 1, true),
+        tostring(problem)
+    )
 end
 
 return M

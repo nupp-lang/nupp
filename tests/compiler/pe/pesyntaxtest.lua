@@ -114,7 +114,9 @@ end
 -- the evaluator's and passes the gates functiongraph's does.
 function M.everyFunctionPassesTheBuildsGates()
     local piece
-    for _, made in ipairs(corepiece.compile(recordfactory.describe(checked(), NAME), tagged.forVersion(corepiece.VERSION))) do
+    for _, made in ipairs(
+        corepiece.compile(recordfactory.describe(checked(), NAME), tagged.forVersion(corepiece.VERSION))
+    ) do
         if made.module.name == NAME then
             piece = made
         end
@@ -123,7 +125,11 @@ function M.everyFunctionPassesTheBuildsGates()
     for at, owner in ipairs(piece.owners) do
         local route = piece.routes[at]
         if route ~= false then
-            test.eq(route, true, tostring(owner.key) .. ": " .. (type(route) == "table" and table.concat(route, "; ") or tostring(route)))
+            test.eq(
+                route,
+                true,
+                tostring(owner.key) .. ": " .. (type(route) == "table" and table.concat(route, "; ") or tostring(route))
+            )
         end
     end
 end
@@ -160,7 +166,9 @@ function M.foreignStructsAreConstructedAsTheProfileDoes()
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, "=pestructs.nupp", env, {moduleName = "pestructs", strict = false})
     local input = {name = "pestructs", path = "=pestructs.nupp", parsed = parsed, diagnostics = diagnostics}
-    for _, made in ipairs(corepiece.compile(recordfactory.describe({input}, "pestructs"), tagged.forVersion(corepiece.VERSION))) do
+    for _, made in ipairs(
+        corepiece.compile(recordfactory.describe({input}, "pestructs"), tagged.forVersion(corepiece.VERSION))
+    ) do
         if made.module.name == "pestructs" then
             for at, owner in ipairs(made.owners) do
                 if made.routes[at] ~= false then
@@ -224,6 +232,11 @@ function M.interpretationAnswersTheFixture()
     test.eq(run("nestedYields", 1, true), 11)
     test.eq(run("nestedYields", 2, true), 13)
     test.eq(run("nestedYields", 1, false), 0)
+    test.eq(run("yielded", true, 3), -7)
+    test.eq(run("yielded", false, 3), 13)
+    -- The table and key a do expression's value is stored at are those
+    -- named before its statements assigned them.
+    test.eq(run("placed"), 705)
 end
 
 -- A global a plain chunk's function assigns is stored as the profile

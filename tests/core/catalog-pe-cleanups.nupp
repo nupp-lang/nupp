@@ -346,6 +346,28 @@ local function refilled(id: integer): integer
     return n * 100 + m * 10 + f.id
 end
 
+-- A do expression returned: each yield returns its value, read before the
+-- file closes, and a file the do expression opens closes first.
+local function picked(id: integer): integer
+    local f = files.open(id)
+    return do
+        if id > 1 then
+            yield f.id * 10
+        end
+        local g = files.open(id + 1)
+        yield f.id * 10 + g.id
+    end
+end
+
+-- A switch returned: each arm returns its value the same way.
+local function selected(id: integer): integer
+    local f = files.open(id)
+    return switch id do
+        case 1 -> f.id * 10
+        else -> f.id
+    end
+end
+
 -- A file refilled in an assignment among several closes as its new value.
 local function several(id: integer): integer
     local f = files.open(id)
@@ -748,7 +770,13 @@ files.reset()
 local bundles = bundled(1) == 12 and spent == 0
 ok, problem = pcall(bundling, 3)
 bundles = bundles and not ok and problem == "too big" and spent == 3
-if respreads and looped and spread and bundles then
+files.reset()
+local returned = picked(2) == 20 and files.closed() == 2
+files.reset()
+returned = returned and picked(1) == 12 and files.closed() == 21
+files.reset()
+returned = returned and selected(1) == 10 and selected(3) == 3 and files.closed() == 13
+if respreads and looped and spread and bundles and returned then
     score = score + 549755813888
 end
 seen = 5

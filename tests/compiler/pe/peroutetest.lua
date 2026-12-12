@@ -76,6 +76,39 @@ local function widen(value: any): integer
     return n
 end
 
+-- A do expression, whose yield gives the local its value.
+local function chosen(flag: boolean): integer
+    local picked: integer = do
+        if flag then
+            yield 1
+        end
+        yield 2
+    end
+
+    return picked
+end
+
+-- What the initializer holds besides: a record nested in another, a field
+-- declared constant and a do expression with a local of its own.
+local record Shelf
+    count: integer
+
+    record Label
+        text: string
+    end
+end
+
+local limits = {}
+const limits.HIGH = 9
+
+local settled: integer = do
+    local low = chosen(true)
+    if low > 1 then
+        yield low
+    end
+    yield limits.HIGH
+end
+
 export const result = answer() + sum(1, 2) + bump() + widen(1)
 greet()
 adder(1)
@@ -143,14 +176,15 @@ end
 
 function M.supportedFunctionsAreTheEvaluators()
     local taken = routes()
-    for _, key in ipairs({"twice", "answer", "sum", "say", "greet", "adder", "adder/<function>", "bump"}) do
+    for _, key in ipairs({"twice", "answer", "sum", "say", "greet", "adder", "adder/<function>", "bump", "chosen"}) do
         local route = taken[key]
         test.eq(route, true, key .. ": " .. (type(route) == "table" and table.concat(route, "; ") or tostring(route)))
     end
 end
 
--- The module initializer, which declares a record, exports a function and a
--- constant and keeps module state, is the evaluator's too.
+-- The module initializer, which declares a record and one nested in another,
+-- exports a function and a constant, keeps module state, declares a constant
+-- field and binds a do expression's value, is the evaluator's too.
 function M.theInitializerIsTheEvaluators()
     local first = piece.routes[1]
     test.eq(first, true, type(first) == "table" and table.concat(first, "; ") or tostring(first))

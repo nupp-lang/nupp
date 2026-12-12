@@ -2,8 +2,10 @@ module nupp.core.catalogpesyntax
 
 -- The statements and expressions the partial evaluator compiles last
 -- (pesyntaxtest): required modules read as values, pragmas, local type
--- aliases, short functions, unsigned 64-bit literals and `~>>`. The
--- initializer, lowered as any other, checks each answer. Case
+-- aliases, short functions, unsigned 64-bit literals and `~>>`, and what a
+-- module initializer holds besides: do expressions, fields declared constant
+-- and nested records. The initializer, lowered as any other, checks each
+-- answer. Case
 -- peSyntaxLowered builds the same program through functiongraph alone, and
 -- both answer the same result.
 
@@ -340,8 +342,82 @@ local function halved(x: integer, by: integer): integer
     return x ~>> by
 end
 
+-- A do expression: its statements run, and the yield that runs gives the
+-- value a local binds, an assignment writes and a return answers.
+local function yielded(flag: boolean, x: integer): integer
+    local picked: integer = do
+        if flag then
+            yield x * 2
+        end
+        local more = x + 1
+        yield more * 3
+    end
+    local again: integer = 0
+    again = do
+        yield picked + 1
+    end
+
+    return do
+        if again > 10 then
+            yield again
+        end
+        yield -again
+    end
+end
+
+-- A field written with a do expression's value: the table and the key are
+-- the ones named before its statements ran, which assign both.
+local function placed(): integer
+    local a: {[integer]: integer}, b: {[integer]: integer} = {}, {}
+    local t = a
+    local k: integer = 1
+    t[k] = do
+        t = b
+        k = k + 1
+        yield 7
+    end
+    local c: {[string]: integer}, d: {[string]: integer} = {}, {}
+    local u = c
+    u.x = do
+        u = d
+        yield 5
+    end
+
+    return (a[1] or 0) * 100 + (b[2] or 0) * 10 + (c.x or 0) + (d.x or 0) * 1000
+end
+
+-- The same as the module loads, with a local of its own.
+local settled: integer = do
+    local base = yielded(true, 2)
+    yield base + 1
+end
+
+-- Fields declared constant, stored as any other field is.
+local limits = {}
+const limits.LOW = 1
+const limits.HIGH = 9
+
+-- A record nested in another, whose table publishes its constructor.
+local record Shelf
+    count: integer
+
+    record Label
+        text: string
+    end
+end
+
+-- The nested record made from a function, through the outer's table.
+local function labelled(text: string): string
+    return Shelf.Label(text = text).text
+end
+
 assert(checked(4) == 8)
 assert(not pcall(checked, 0))
+assert(yielded(true, 3) == -7 and yielded(false, 3) == 13)
+assert(settled == -4)
+assert(placed() == 705)
+assert(limits.LOW + limits.HIGH == 10)
+assert(Shelf(count = 2).count == 2 and Shelf.Label(text = "a").text == "a" and labelled("b") == "b")
 assert(pragmas(2, 3) == 10)
 assert(aliased(4) == 5)
 assert(counted(2) == 6)

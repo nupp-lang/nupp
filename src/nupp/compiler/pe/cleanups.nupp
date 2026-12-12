@@ -140,6 +140,18 @@ local function unsupported(node: any, conditional: boolean): string?
             end
         end
     end
+    -- `local x = do ... end`, `x = do ... end` and `return do ... end` give
+    -- the value a `yield` gives: an owner one yields is not passed on here.
+    if (kind == "localStmt" or kind == "assignStmt" or kind == "returnStmt") and #(node.exprs or {}) == 1 then
+        local value = node.exprs[1]
+        local affine = value.inferredType ~= nil and value.inferredType.tag == "affine"
+        if value.kind == "doExpr" and affine then
+            return "owner a do expression yields"
+        elseif value.kind == "switchExpr" and kind == "returnStmt" and affine then
+            -- Each arm returns its value staged, where none is retained.
+            return "owner a returned switch gives"
+        end
+    end
     if kind == "call" and freshOwner(node) and conditional then
         return "owning temporary in a condition"
     end
