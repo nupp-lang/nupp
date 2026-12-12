@@ -1979,8 +1979,14 @@ local function bits(g: any): integer
         for _, b in ipairs(g.blocks) do
             for at, v in ipairs(b.dst) do
                 local op, args = b.op[at], b.args[at]
-                local x: integer = (op == "IAnd" or op == "IOr") and args[1] or op == "NativeSelect" and args[2] or 0
-                local y: integer = (op == "IAnd" or op == "IOr") and args[2] or op == "NativeSelect" and args[3] or 0
+                local copies = op == "NativeWordCast"
+                local x: integer = (op == "IAnd" or op == "IOr" or copies) and args[1]
+                    or op == "NativeSelect" and args[2]
+                    or 0
+                local y: integer = (op == "IAnd" or op == "IOr") and args[2]
+                    or op == "NativeSelect" and args[3]
+                    or copies and args[1]
+                    or 0
                 local xo, xz, yo, yz = ones[x], zeros[x], ones[y], zeros[y]
                 if v == 0 then
                     -- Nothing made.
@@ -2049,7 +2055,85 @@ local function bits(g: any): integer
     if changed then
         return 0
     end
+
+    -- Whether `a == b` is settled by what is known of both: true, false,
+    -- or nil where it is not.
+    local function equal(a: integer, b: integer): boolean?
+        local xo, xz, yo, yz = ones[a], zeros[a], ones[b], zeros[b]
+        if xo == nil or xz == nil or yo == nil or yz == nil then
+            return nil
+        elseif (xo & yz | xz & yo) ~= 0 then
+            return false
+        elseif xz == ~xo and yz == ~yo and xo == yo then
+            return true
+        end
+
+        return nil
+    end
+
+    -- Whether every bit of `v` outside `kept` is known to be `bit`.
+    local function covered(v: integer, kept: integer, known: {[integer]: integer}): boolean
+        local have = known[v]
+
+        return have ~= nil and (have | kept) == -1
+    end
+
     local changes: integer = 0
+    -- A value its operands' bits settle is the operand it equals: a mask
+    -- that clears nothing, an `or` that sets nothing, a select whose test
+    -- is decided.
+    for _, b in ipairs(g.blocks) do
+        local alias: any = {}
+        local truth: {[integer]: boolean} = {}
+
+        local function map(v: integer): integer
+            return alias[v] or v
+        end
+
+        for at, op in ipairs(b.op) do
+            local args = mapped(op, b.args[at], map)
+            b.args[at] = args
+            local dst = b.dst[at]
+            if dst == 0 then
+                -- Nothing made.
+            elseif op == "NativeICmp" and (args[3] == "==" or args[3] == "~=") then
+                local same = equal(args[1], args[2])
+                if same ~= nil then
+                    truth[dst] = same == (args[3] == "==")
+                end
+            elseif op == "NativeSelect" and truth[args[1]] ~= nil then
+                alias[dst] = truth[args[1]] and args[2] or args[3]
+                changes = changes + 1
+            elseif op == "IAnd" or op == "IOr" then
+                local known = op == "IAnd" and zeros or ones
+                local other = op == "IAnd" and ones or zeros
+                for side = 1, 2 do
+                    local x, m = args[side], args[3 - side]
+                    local kept = other[m]
+                    if alias[dst] == nil
+                        and kept ~= nil
+                        and ones[m] ~= nil
+                        and zeros[m] == ~(ones[m] as integer)
+                        and g.exactTypes[x] == g.exactTypes[dst]
+                        and covered(x, kept, known)
+                    then
+                        alias[dst] = x
+                        changes = changes + 1
+                    end
+                end
+            end
+        end
+        local term = b.term
+        if term.value then
+            term.value = map(term.value)
+        end
+        if term.args then
+            term.args = mappedList(term.args, map)
+        end
+        for _, e in ipairs(term.edges or {}) do
+            e.args = mappedList(e.args, map)
+        end
+    end
     for _, b in ipairs(g.blocks) do
         local term = b.term
         if term.kind == "branch" then
