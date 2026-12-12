@@ -469,6 +469,8 @@ local function shared(
     target: allocate.Target,
     values: {integer},
     hint: {integer},
+    passed: {integer},
+    heir: {integer},
     fixed: {integer}
 ): nil
     local held: {[integer]: {integer}} = {}
@@ -490,7 +492,12 @@ local function shared(
     for _, v in ipairs(values) do
         local list = ir.isFloat(f.valueKinds[v]) and target.floatRegisters or target.integerRegisters
         local copied = hint[v] ~= 0 and a.location[hint[v]] or 0
+        local sent = passed[v] ~= 0 and a.location[passed[v]] or 0
         local keep = a.acrossLoopCall[v] == true or a.acrossC[v] and not a.acrossInternal[v]
+        -- A loop's parameter takes a register the value passed back to it
+        -- can keep, where that value is live across a call in the loop.
+        local later = heir[v]
+        local inherits = later ~= 0 and a.acrossLoopCall[later] == true
         local selected: integer = 0
         local rank: integer = 0
         local victimRegister: integer = 0
@@ -519,8 +526,12 @@ local function shared(
             if conflicts == 0 then
                 local score: integer = 1
                 if keep and survives(a, target, v, reg) then
-                    score = 4
+                    score = reg == sent and 6 or 5
+                elseif inherits and survives(a, target, later, reg) then
+                    score = 5
                 elseif reg == fixed[v] then
+                    score = 4
+                elseif reg == sent then
                     score = 3
                 elseif reg == copied then
                     score = 2
@@ -578,8 +589,27 @@ local function registers(f: ir.Function, a: allocate.Allocation, target: allocat
         end
     end
     for i = 1, #f.op do
-        if f.result[i] ~= 0 and f.nargs[i] > 0 then
+        -- A comparison's result is rarely held at all: in its operand's
+        -- register it would keep that from what is made next.
+        if f.result[i] ~= 0 and f.nargs[i] > 0 and f.op[i] ~= ir.OP_ICMP and f.op[i] ~= ir.OP_FCMP then
             hint[f.result[i]] = f.args[f.firstArg[i]]
+        end
+    end
+    -- The parameter a value is passed to, where that parameter is placed
+    -- first: the value a loop passes back round to its header. In the
+    -- header's register the back edge moves nothing.
+    local passed = zeros(#f.valueKinds)
+    local heir = zeros(#f.valueKinds)
+    for e = 1, #f.edgeTarget do
+        local b = f.edgeTarget[e]
+        for p = 0, f.edgeNargs[e] - 1 do
+            local source, dest = f.edgeArgs[f.edgeFirstArg[e] + p], f.params[f.firstParam[b] + p]
+            if passed[source] == 0 and a.start[dest] < a.start[source] then
+                passed[source] = dest
+                if heir[dest] == 0 then
+                    heir[dest] = source
+                end
+            end
         end
     end
     local fixed = placements(f, target)
@@ -592,7 +622,7 @@ local function registers(f: ir.Function, a: allocate.Allocation, target: allocat
         return a.start[x] < a.start[y] or a.start[x] == a.start[y] and x < y
     end)
     if saving then
-        shared(f, a, target, values, hint, fixed)
+        shared(f, a, target, values, hint, passed, heir, fixed)
     end
     local occupied = zeros(96)
     for _, v in ipairs(saving and {} or values) do
