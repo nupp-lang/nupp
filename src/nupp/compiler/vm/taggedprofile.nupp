@@ -1017,7 +1017,10 @@ export function erasedStatement(ctx: any, stat: any, physicalStructs: boolean?):
                 or entry.kind == "typeAlias" or entry.kind == "recordDecl"
                 -- An array part (`{T}` in the body) types the record's integer
                 -- keys; it declares no value.
-                or entry.kind == "arrayPart",
+                or entry.kind == "arrayPart"
+                -- An associated declaration (`associated type Item = string`)
+                -- is a fact for the checker; it declares no value.
+                or entry.kind == "associatedDecl",
                 "unsupported record entry: " .. tostring(entry.kind) .. " in " .. tostring(stat.name and stat.name.text)
             )
         end
