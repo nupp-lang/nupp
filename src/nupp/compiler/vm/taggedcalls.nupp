@@ -1028,10 +1028,10 @@ export function ownership(ctx: any, node: any, count: integer): {integer}?
     end
     if operation == "pin" then
         -- `own.pin(pointer, anchor)` answers the pointer once both are
-        -- evaluated. The core keeps no C pointer values: a pointer into
-        -- managed storage is that storage's own value, the string or struct
-        -- a foreign call passes by its bytes, so it holds what it points
-        -- into for as long as it lives and needs no further edge.
+        -- evaluated. Only a C string is pinned here (programgraph refuses
+        -- the rest): the core keeps it as the string a foreign call passes
+        -- by its bytes, so it holds what it points into for as long as it
+        -- lives and needs no edge to its anchor.
         local present, kinds = {}, {}
         for index = 1, math.min(#args, 2) do
             present[index], kinds[index] = args[index], "tagged"

@@ -272,6 +272,45 @@ function M.associatedDeclarationsEraseCompletely()
     testAssert.eq(blueprints, 1, "only the record's blueprint is left out of the comparison")
 end
 
+-- An interface's own associated declarations reach nothing a chunk holds:
+-- the chunk is, byte for byte, the one the interface without them lowers to.
+-- The record here implements nothing, so its blueprint names no associated
+-- type and nothing is left out of the comparison. Each declaration is blanked
+-- to spaces of its own length, as above.
+function M.anInterfacesAssociatedDeclarationsLeaveTheChunkUnchanged()
+    local function generate(src)
+        local result = parser.parse(src, "test.nupp")
+        testAssert.eq(#result.errors, 0, "syntax errors: " .. (result.errors[1] and result.errors[1].msg or ""))
+        env.loaded = {}
+        local diagnostics = check.check(result, "test.nupp", env)
+        testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+
+        return program.image(result, "test")
+    end
+
+    local interface = {
+        "local interface Reader",
+        "    associated type Item",
+        "    associated type Error = string",
+        "    count: integer",
+        "end",
+        "",
+        "local record Lines",
+        "    count: integer",
+        "end",
+        "",
+        "return Lines",
+    }
+    local blanked = {}
+    for j, line in ipairs(interface) do
+        blanked[j] = line:find("associated type", 1, true) and (" "):rep(#line) or line
+    end
+    local withThem = generate(table.concat(interface, "\n") .. "\n")
+    local without = generate(table.concat(blanked, "\n") .. "\n")
+
+    testAssert.eq(withThem, without, "an associated declaration reached the output")
+end
+
 -- A record holding an associated declaration is built and read as the record
 -- without one is.
 function M.aRecordHoldingAnAssociatedDeclarationRuns()
