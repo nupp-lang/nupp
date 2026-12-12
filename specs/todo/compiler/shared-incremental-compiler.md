@@ -359,7 +359,7 @@ graph TD
 
 ## Tasks
 
-- [ ] `compiler-build-baseline` Measure generated-C self-build and incremental reuse (**PHASE**)
+- [x] `compiler-build-baseline` Measure generated-C self-build and incremental reuse (**PHASE**)
   - Refresh the existing reuse benchmark from the pinned seed with empty compiler caches on a provisioned host. Compare unchanged runs, eligible private edits, public-interface edits that require a rebuild, and compatible cache reuse in a fresh checkout.
   - Publish the workload scripts, revision, host and process limits, per-phase timings, reuse counters and clean-build reference outputs. Use the accepted 388.04-second self-build as a dated comparison.
 - [ ] `compiler-build-followups` Improve current builds and test shared state (**PARALLEL**) (**PHASE**)
