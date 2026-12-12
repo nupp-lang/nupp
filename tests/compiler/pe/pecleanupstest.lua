@@ -292,8 +292,8 @@ local function leadblock(id: integer): integer
     return n
 end
 
--- A repeat test reads the body's owner, and a continue goes to it: the
--- owner releases after the test on both paths.
+-- A repeat test reads the body's owner, and a continue goes to it, past
+-- an owner the body declares after it.
 local function skipping(id: integer): integer
     local n: integer = 0
     repeat
@@ -302,8 +302,94 @@ local function skipping(id: integer): integer
         if n == 1 then
             continue
         end
+        local g = open(id + 1)
+        n = n + g.id - id - 1
     until f.id > n
     return n
+end
+
+-- An owner refilled in an assignment among several, by its own value.
+local function several(id: integer): integer
+    local f = open(id)
+    local n = consume(f)
+    f, n = open(id + 1), n + 1
+    return n + f.id
+end
+
+-- One refilled by a call that gives every target a result.
+local function spread(id: integer): integer
+    local f = open(id)
+    local n = consume(f)
+    f, n = paired(id + 1)
+    return n + f.id
+end
+
+-- Files an iterator hands out, one an iteration.
+local function files(n: integer): (function(any, integer): (integer?, File?), any, integer)
+    return function(_: any, i: integer): (integer?, File?)
+        if i >= n then
+            return nil, nil
+        end
+        return i + 1, open(i + 1)
+    end, nil, 0
+end
+
+-- Each released as its iteration ends, at the break and on check's
+-- failure edge.
+local function iterated(id: integer): integer
+    local total: integer = 0
+    for i, f in files(id) do
+        if i > 2 then
+            break
+        end
+        if f ~= nil then
+            total = total + check(f.id)
+        end
+    end
+    return total
+end
+
+-- Tokens a cleanup function releases, which a table built for a taking
+-- call holds: the callee takes them with it.
+local record Token
+    n: integer
+end
+
+local function spend(takes token: Token): nil
+    closed = closed * 10 + token.n
+end
+
+local type Held = affine(Token, spend)
+
+local function hold(n: integer): Held
+    return @unsafe own.adopt<Held>(Token(n = n))
+end
+
+local function consumeall(takes hs: {Token}): integer
+    local n: integer = 0
+    for _, h in ipairs(hs) do
+        n = n * 10 + h.n
+    end
+    return n
+end
+
+-- A named owner and a fresh one, handed in a table to a taking call.
+local function bundled(id: integer): integer
+    local h = hold(id)
+    return consumeall({h, hold(id + 1)})
+end
+
+-- The first of a table's fresh owners, released where making the second
+-- raises.
+local function bundling(id: integer): integer
+    return consumeall({hold(id), hold(check(id))})
+end
+
+-- An or-exit in a function that holds an owner: refused.
+local function exiting(id: integer?): integer?
+    local f = open(1)
+    local n = id or return
+    return n + f.id
 end
 
 -- An owner dropped, released at the drop and not again.
@@ -431,6 +517,8 @@ export const result = held(1) + failing(1) + temporary(2) + both(3) + second(4) 
     + arm(1) + block(1) + counted(3) + whiling(3) + skipping(3) + leadblock(1) + r.id + k.id + moved(1) + given(1)
     + maybe(1) + wrapped(1) + dropped(1) + dropping(1) + droppedFresh(1) + refilled(1) + handed(1) + lent(1)
     + captured(1) + uncalled(1) + adopted(1) + unboxed(1) + reboxed(1) + answered(1) + attempted(1)
+    + several(1) + spread(1) + iterated(4) + (exiting(1) ?? 0)
+    + bundled(1) + bundling(1)
 local t = retained(1)
 ended(4)
 ]]
@@ -529,6 +617,7 @@ function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
         "block",
         "counted",
         "whiling",
+        "skipping",
         "leadblock",
         "reopen",
         "kept",
@@ -540,6 +629,11 @@ function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
         "dropping",
         "droppedFresh",
         "refilled",
+        "several",
+        "spread",
+        "iterated",
+        "bundled",
+        "bundling",
         "handed",
         "lent",
         "captured",
@@ -574,56 +668,21 @@ function M.releasesAreTheEvaluators()
     test.eq(closes, 4, "File's close, Holder's, Box's and Faulty's")
 end
 
--- A continue in a repeat releases the iteration's owner after the test, as
--- functiongraph does, on the continue's path and the body's end.
-function M.aContinueInARepeatReleasesAfterTheTest()
-    test.eq(routes().skipping, true)
-    local mine = byName(routed).skipping
-    -- f as the test leaves the loop, and as it goes round: functiongraph,
-    -- which tests liveness at run time, destroys at least as often.
-    test.eq(count(mine, "Destroy"), 2, "skipping")
-    assert(count(byName(lowered).skipping, "Destroy") >= 2, "functiongraph releases f")
-    assert(count(mine, "Destroy") > 0, "skipping releases f")
+-- An or-exit in a function that holds an owner is the evaluator's, and
+-- releases the owner on the exit as functiongraph does.
+function M.orExitsThatReleaseAreTheEvaluators()
+    test.eq(routes().exiting, true)
+    local mine = byName(routed).exiting
+    assert(count(mine, "Destroy") > 0, "exiting releases f")
+    assert(count(byName(lowered).exiting, "Destroy") >= count(mine, "Destroy"), "functiongraph releases f as often")
 end
 
--- A function that acquires cleanups and holds a construct the evaluator
--- does not release is no build's: nothing lowers it another way, and the
--- error names the construct.
-function M.aRefusedCleanupConstructIsAnError()
-    local source = [[
-module perefused
-
-local record File is own.Closeable
-    id: integer
-
-    function close(takes self): nil
-        local state = @unsafe own.release(self)
+-- No function is refused for a cleanup construct.
+function M.nothingIsRefused()
+    local made = route.summary(NAME, {piece})
+    for _, entry in ipairs(made.reasons) do
+        assert(not entry.reason:find(cleanups.REFUSAL, 1, true), entry.reason)
     end
-end
-
-local function late(id: integer): integer
-    local n: integer = 0
-    repeat
-        n = n + 1
-        if n == 1 then
-            continue
-        end
-        local f = File(id = id)
-    until n > id
-    return n
-end
-
-export const result = late(2)
-]]
-    local parsed = parser.parse(source, "=perefused.nupp")
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
-    local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
-    checker.check(parsed, "=perefused.nupp", env, {moduleName = "perefused", strict = false, lints = {["unused-binding"] = "off"}})
-    local input = {name = "perefused", path = "=perefused.nupp", parsed = parsed, diagnostics = {}}
-    local ok, problem = pcall(corepiece.compile, recordfactory.describe({input}, "perefused"), tagged.forVersion(corepiece.VERSION))
-    test.eq(ok, false)
-    assert(tostring(problem):find("acquires cleanups was refused", 1, true), tostring(problem))
-    assert(tostring(problem):find("continue in a repeat before an owner it declares", 1, true), tostring(problem))
 end
 
 -- Each path out releases what is live there, once: the evaluator's graph
@@ -654,6 +713,10 @@ local PATHS = {
     -- f at the continue, at the break and as the iteration ends.
     counted = 3,
     whiling = 3,
+    -- f on g's open's failure edge; then g, tested since the continue
+    -- skipped it, and f as the iteration ends after the test, on the path
+    -- that leaves and on the one that goes round.
+    skipping = 1 + 2 + 2,
     -- f as the block ends.
     leadblock = 1,
     -- The returned file is the caller's: none.
@@ -678,6 +741,17 @@ local PATHS = {
     droppedFresh = 1,
     -- f's new file on return; the first, consume's, never.
     refilled = 1,
+    -- The same, refilled among several targets.
+    several = 1,
+    -- f's new file, the call's, on return.
+    spread = 1,
+    -- f as the iteration ends, at the break and on check's failure edge.
+    iterated = 3,
+    -- h on the failure edge of the second hold; then neither, the call's.
+    bundled = 1,
+    -- The first hold's token on check's failure edge and on the second
+    -- hold's.
+    bundling = 1 + 1,
     -- g on the second open's failure edge and on consume's; then f, given
     -- g's file, on return.
     handed = 1 + 1 + 1,

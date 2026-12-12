@@ -337,10 +337,10 @@ which need records, closures or suspension, follow all of `pe-tiers`.
         - [x] `derived-aot-cleanups-control` Release owners when control leaves a scope
           - `break`, `continue`, the end of each loop iteration, nested block scopes, conditions that bind an owner and owners made inside an `if` branch release in the same order as `functiongraph` and interpretation.
           - The refusals for those exits are gone, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
-        - [ ] `derived-aot-cleanups-transfer` Return and move owners through the evaluator
+        - [x] `derived-aot-cleanups-transfer` Return and move owners through the evaluator
           - Returned owners, moves of an owner, moves into calls, fresh owners a call or a taking method's receiver takes, and intrinsics that take an argument's cleanup obligation (`ctx.takeArgument`) pass the obligation on through the evaluator; an owner moved on some paths only keeps a live flag the evaluator folds where it is known and joins where paths meet; they release in the same order as `functiongraph` and interpretation, on error and on return.
           - The refusals for those constructs are gone, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
-        - [ ] `derived-aot-cleanups-drop` Drop, release and reassign owners through the evaluator
+        - [x] `derived-aot-cleanups-drop` Drop, release and reassign owners through the evaluator
           - `drop`, the `release`, `borrow`, `borrowFrom` and `manage` ownership intrinsics, assignment over an owner and automatic re-initialization lower through the evaluator and release in the same order as `functiongraph` and interpretation, on error and on return.
           - The refusals for those constructs are gone, fewer functions fall back to `functiongraph`, and `nupp fixpoint` is byte-identical.
         - [ ] `derived-aot-cleanups` Build every function that acquires cleanups, but for or-exits, through the evaluator
