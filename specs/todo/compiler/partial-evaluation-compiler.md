@@ -414,6 +414,9 @@ graph TD
 The compiler, the first JIT tiers and the derived interpreter need only the
 evaluator foundation, so they run side by side. The Specialized JIT tasks,
 which need records, closures or suspension, follow all of `pe-tiers`.
+So do `typed-hot-code` and `baseline-scalar-corpus`, in the
+`pe-typed-hot-code` phase, since phases land in order: they also wait
+on the hold `derived-aot-syntax-start` carries.
 
 `derived-aot-syntax-start` carries a hold from 2026-12-12: the owner
 folded `derived-aot-delete` into the graph specializer branch, which

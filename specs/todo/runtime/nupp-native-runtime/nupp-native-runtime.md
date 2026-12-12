@@ -72,7 +72,6 @@ implementation against the shipped client.
 graph TD
   subgraph phase_runtime_contracts_tooling["runtime-contracts-tooling Close the FFI, parity and tooling contract gaps"]
     general_ffi["general-ffi Finish native FFI coverage"]
-    target_parity["target-parity Verify browser, Wasm, GPU and target-specific delivery"]
     root_retirement["root-retirement Verify root accounting and retirement"]
     collector_units["collector-units Cover collector edge cases deterministically"]
     io_diagnostics["io-diagnostics Finish file-method error coverage"]
@@ -138,44 +137,41 @@ graph TD
     http_client["http-client Evaluate a Nupp HTTP/1.1 client"]
     http_server["http-server Evaluate a Nupp HTTP/1.1 server"]
   end
+  subgraph phase_target_parity["target-parity Verify browser, Wasm, GPU and target-specific delivery"]
+    target_parity["target-parity Verify browser, Wasm, GPU and target-specific delivery"]
+  end
   spec_landing_stage_1[["spec landing-stage-1"]]
   general_ffi --> value_layouts
-  target_parity --> value_layouts
   root_retirement --> value_layouts
   collector_units --> value_layouts
   io_diagnostics --> value_layouts
   zero_python --> value_layouts
   docs_tools --> value_layouts
   general_ffi --> tls
-  target_parity --> tls
   root_retirement --> tls
   collector_units --> tls
   io_diagnostics --> tls
   zero_python --> tls
   docs_tools --> tls
   general_ffi --> image_identity
-  target_parity --> image_identity
   root_retirement --> image_identity
   collector_units --> image_identity
   io_diagnostics --> image_identity
   zero_python --> image_identity
   docs_tools --> image_identity
   general_ffi --> memory_stress
-  target_parity --> memory_stress
   root_retirement --> memory_stress
   collector_units --> memory_stress
   io_diagnostics --> memory_stress
   zero_python --> memory_stress
   docs_tools --> memory_stress
   general_ffi --> task_runtime
-  target_parity --> task_runtime
   root_retirement --> task_runtime
   collector_units --> task_runtime
   io_diagnostics --> task_runtime
   zero_python --> task_runtime
   docs_tools --> task_runtime
   general_ffi --> reactor
-  target_parity --> reactor
   root_retirement --> reactor
   collector_units --> reactor
   io_diagnostics --> reactor
@@ -328,7 +324,8 @@ graph TD
   backend_quality --> http_server
   graph_optimizations --> http_server
   result_destinations --> http_server
-  spec_landing_stage_1 --> target_parity
+  http_client --> target_parity
+  http_server --> target_parity
   spec_landing_stage_1 --> zero_python
   spec_landing_stage_1 --> docs_tools
   spec_landing_stage_1 --> value_layouts
@@ -367,6 +364,7 @@ graph TD
   spec_landing_stage_1 --> result_destinations
   spec_landing_stage_1 --> http_client
   spec_landing_stage_1 --> http_server
+  spec_landing_stage_1 --> target_parity
 ```
 <!-- /task-graph -->
 
@@ -376,10 +374,6 @@ graph TD
   - [x] `general-ffi` Finish native FFI coverage
     - Verify current native calls for stack arguments, narrow integer extension, small aggregates, callbacks, and Apple variadics.
     - Verify foreign handle lifetime and error propagation on the supported platforms with the current C bridge and libffi.
-  - [ ] `target-parity` Verify browser, Wasm, GPU and target-specific delivery (**MANUAL**)
-    - Depends on spec: `landing-stage-1`
-    - Record real browser and GPU runs and explicit SIMD coverage on each claimed target.
-    - Where a target promises no-codegen delivery, exercise it with executable memory denied. Claim a console ABI only after testing it with its SDK.
   - [x] `root-retirement` Verify root accounting and retirement
     - Exercise root enumeration, accounting and storage retirement under allocation pressure. Collector metadata can make progress independently of collected allocations.
   - [x] `collector-units` Cover collector edge cases deterministically
@@ -535,3 +529,7 @@ graph TD
   - [ ] `http-server` Evaluate a Nupp HTTP/1.1 server
     - Depends on spec: `landing-stage-1`
     - Protocol, readiness, cancellation and resource tests pass against the Nupp server, with the public HTTP surface unchanged, and the results are recorded under `docs/evidence/http-server/`.
+- [ ] `target-parity` Verify browser, Wasm, GPU and target-specific delivery (**MANUAL**) (**PHASE**)
+  - Depends on spec: `landing-stage-1`
+  - Record real browser and GPU runs and explicit SIMD coverage on each claimed target.
+  - Where a target promises no-codegen delivery, exercise it with executable memory denied. Claim a console ABI only after testing it with its SDK.

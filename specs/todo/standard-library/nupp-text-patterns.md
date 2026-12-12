@@ -450,6 +450,7 @@ graph TD
       - Door: one-way: adds the public `unicode=true` mode of `string.pattern`, which user code selects.
       - Static and dynamic results agree for the specified Unicode feature set.
       - `docs/reference/patterns.md` lists the Unicode table bytes and the package size delta.
+
 `patterns-specialization-start` carries the hold that the task issues
 of `patterns-dynamic-templates` and `patterns-dynamic-specialization`
 (#751, #752) had from 2026-12-11, with no reason posted.

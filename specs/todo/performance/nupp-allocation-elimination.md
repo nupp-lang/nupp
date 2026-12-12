@@ -303,8 +303,7 @@ graph TD
 
 ## Tasks
 
-The longest chain is 10 leaves (`allocation-pinned-baseline` through
-`scoped-storage-comparison`) because each stage builds on the analysis of the
+The phases land in order because each stage builds on the analysis of the
 one before it, and A0 picks the candidates every pass starts from.
 
 - [ ] `allocation-measurement` Measure allocation causes and remove local records (**PHASE**)
