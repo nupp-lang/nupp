@@ -47,6 +47,10 @@ What owning the backend buys:
 - **Recovery from register locations,** instead of spilling every live value at
   every safepoint.
 - **Patchable code** for inline caches and call targets.
+- **Parity with clang.** On the same graph the owned backend's code is no
+  slower than `clang -O2`'s: the graph stage's measurement holds each
+  workload to that, and a workload that falls behind is a defect to fix,
+  in the graph where the difference is one the graph can see.
 
 ### Non-goals
 
@@ -55,9 +59,6 @@ What owning the backend buys:
   platform assembler and linker, which the bridge and the bundled C
   libraries need anyway. Guest code lives in its bundle and the loader maps
   it.
-- **Parity with clang.** Compiled code is measured against the interpreter
-  and against generated C on the same workload. The runtime moves to this
-  backend when the owner accepts the measured difference, not at parity.
 - **Semantic optimization in the backend.** That belongs to the graph (see
   "Small" below).
 

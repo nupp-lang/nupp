@@ -505,6 +505,8 @@ graph TD
     graph_specializer["graph-specializer Specialize native graphs"]
     graph_function_compile["graph-function-compile Compile a guest function from its bytecode"]
     graph_retire_stitching["graph-retire-stitching Tier up through the graph stage and delete copy-and-patch"]
+    graph_vectorize["graph-vectorize Vectorize integer reduction loops"]
+    gpu_map_kernels["gpu-map-kernels Emit GPU map kernels from the core lowering"]
     guest_aot["guest-aot Compile guest functions ahead of time"]
     owned_x86_64["owned-x86-64 Build the x86-64 backend"]
     owned_runtime["owned-runtime Build the runtime through the owned backend and delete generated C"]
@@ -562,6 +564,8 @@ graph TD
   pe_region_merges --> graph_specializer
   graph_specializer --> graph_function_compile
   graph_function_compile --> graph_retire_stitching
+  graph_function_compile --> graph_vectorize
+  graph_function_compile --> gpu_map_kernels
   graph_retire_stitching --> guest_aot
   guest_aot --> owned_x86_64
   owned_x86_64 --> owned_runtime
@@ -734,6 +738,13 @@ code beats the interpreter.
     - On `bench/vm/workloads.bench.nupp` the compiled code is faster than the interpreter, by the paired `--against` protocol, and `bench/jit/results.md` records compile time per instruction by pass.
   - [ ] `graph-retire-stitching` Tier up through the graph stage and delete copy-and-patch
     - A hot loop tiers up into graph-stage code behind `NUPP_CORE_JIT=1`, and `pe/codetemplate.nupp`, `pe/stitch.nupp` and `runtime/core/stitcher.nupp` are deleted.
+  - [ ] `graph-vectorize` Vectorize integer reduction loops
+    - The graph stage has native-only vector operations (load, splat, lane-wise binary and reduction) that `graph.verify` checks, and the owned backend selects them: NEON on ARM64, SSE2 on x86-64.
+    - A `vectorize` pass after `rotate` rewrites an innermost counted loop that reduces a contiguous integer array with a wrapping sum into a vector loop and a scalar remainder, and leaves every other loop as it was.
+    - The scalar corpus and generated programs agree with the interpreter with the pass on and off, and a `wsum` workload in `pegraphstagetest` is no slower than `clang -O2` on the same graph.
+  - [ ] `gpu-map-kernels` Emit GPU map kernels from the core lowering
+    - The WGSL and SPIR-V kernel emitters this epic deleted with the legacy lowerer (`compiler/gpu/`, `vm/kernels.nupp`) are rebuilt over the evaluator's graph of a map kernel, and no path builds a kernel from `functiongraph`.
+    - `gpu-conformance` passes on Linux and Windows.
   - [ ] `guest-aot` Compile guest functions ahead of time
     - A bundle carries compiled code for its functions, the loader checks its key and maps it, and a cold load with the code absent or stale runs interpreted with the same results.
     - The compiler bundle is compiled this way: self-build time and the backend's time per machine instruction both drop, and `nupp fixpoint` is byte-identical.
