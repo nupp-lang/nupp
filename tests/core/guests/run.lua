@@ -216,6 +216,11 @@ local CASES = {
     -- built both ways (pevarargstest).
     {"peVarargs", 0x7FFF002F093C7820},
     {"peVarargsLowered", 0x7FFF002F093C7820},
+    -- table.sort's and string.gsub's library loops, a numeric loop's
+    -- zero-step refusal and an exact integer chain's fallback, built both
+    -- ways (petaggedhookstest).
+    {"peTaggedHooks", 0x7FFF000009A5617E},
+    {"peTaggedHooksLowered", 0x7FFF000009A5617E},
     -- A hot loop, interpreted here; petieruptest tiers it up.
     {"peTierUp", 0x7FFF000000263928},
     {"callsProtected", 0x7FFF00001E76EFC7},

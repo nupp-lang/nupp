@@ -1,0 +1,84 @@
+module nupp.core.catalogpetaggedhooks
+
+-- The tagged profile's guarded operations and library loops, built by the
+-- partial evaluator (petaggedhookstest): table.sort's comparator calls and
+-- string.gsub's replacement calls, each a loop the profile builds, a
+-- numeric loop whose step is unknown until it runs, refused when it is
+-- zero, and an exact integer chain with its fallback. The initializer,
+-- lowered as any other, checks each answer. Case peTaggedHooksLowered
+-- builds the same program through functiongraph alone, and both answer the
+-- same result.
+
+-- Three values sorted by a comparator, largest first.
+local function descending(a: integer, b: integer, c: integer): integer
+    local values: {integer} = {a, b, c}
+    table.sort(values, function(x: integer, y: integer): boolean
+        return x > y
+    end)
+
+    return values[1] * 100 + values[2] * 10 + values[3]
+end
+
+-- Every letter replaced by a function's answer.
+local function upper(text: string): string
+    return (string.gsub(text, "%a", function(letter: string): string
+        return letter:upper()
+    end))
+end
+
+-- Words replaced from a table, and how many matched.
+local function renamed(text: string, names: {[string]: string}): (string, integer)
+    return string.gsub(text, "%a+", names)
+end
+
+-- The digits' sum, which the replacement function counts as it is called.
+local function digits(text: string): integer
+    local total: integer = 0
+    string.gsub(text, "%d", function(digit: string): string
+        total = total + (tonumber(digit) as integer)
+        return digit
+    end)
+
+    return total
+end
+
+-- A numeric loop whose step only the caller knows.
+local function stepped(limit: integer, step: integer): integer
+    local total: integer = 0
+    for i = 1, limit, step do
+        total = total + i
+    end
+
+    return total
+end
+
+-- An exact integer chain of two operators on what a closure captures, as
+-- a generator's step advances its state.
+local function chained(seed: integer, factor: integer): integer
+    local state = seed
+
+    local function advance(): integer
+        state = state % 2147483647 * factor
+        return state
+    end
+
+    return advance()
+end
+
+assert(descending(2, 9, 4) == 942)
+assert(descending(1, 1, 3) == 311)
+assert(upper("ab1c") == "AB1C")
+local text, matched = renamed("one two three", {one = "1", three = "3"})
+assert(text == "1 two 3" and matched == 3)
+assert(digits("a1b23") == 6)
+assert(stepped(10, 3) == 22)
+assert(stepped(10, -1) == 0)
+assert(not pcall(stepped, 3, 0))
+assert(chained(5, 48271) == 241355)
+assert(chained(2147483646, 2) == 4294967292)
+
+export const result = descending(
+    3,
+    1,
+    2
+) + #upper("xyz") * 1000 + matched * 10000 + digits("99") * 100000 + stepped(7, 2) * 10000000 + chained(7, 3)
