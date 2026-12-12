@@ -135,10 +135,11 @@ function M.highlightsLongCommentsAcrossSourceLines()
     assert(lua[3]:find("nuppdoc-token-comment", 1, true))
 end
 
--- The VM lowering instruments a module with the sites `nupp.compiler.coverage`
--- numbers, as the Lua generator does, so a report reads either backend's counters
--- against one manifest. These hold the two to the same numbering and the same
--- counts, and an uninstrumented image to exactly what it was.
+-- The core lowering instruments a module with the sites `nupp.compiler.coverage`
+-- numbers, so a report reads its counters against the manifest the build
+-- recorded. These hold both of its function builders, the partial evaluator and
+-- `functiongraph`, to the same counts, and an uninstrumented chunk to exactly
+-- what it was.
 local FIXTURE = table.concat(
     {
         "module sample",
@@ -216,7 +217,6 @@ local function fixturePath()
 end
 
 local checkEnv = nil
-local moduleFixtures = 0
 
 -- A fresh check of `path` as module `name`: each backend annotates the tree it
 -- lowers, so neither is handed one the other has been over. The environment is
@@ -244,75 +244,80 @@ local function checked(path, name, source)
     return result
 end
 
--- LEGACY ONLY, left for the removal of `lower.emit` to decide: coverage
--- instrumentation exists only in the legacy lowering, and the core chunk
--- compiler has no coverage request. `lowered`, `anUninstrumentedImageIsUnchanged`
--- (which still passes, since it only compares emitted bytes) and the two
--- `vm...` cases below (which need an image loader nothing provides, so they
--- are not registered) go or get ported with that decision.
---
--- The image of module `name` at `path`, instrumented when `covered` is true or
--- names a request of its own, and the manifests the request collected.
-local function lowered(path, name, covered, source)
+-- The core chunk of module `name` at `path`, and its sites when `covered`
+-- instruments it. `routed` builds each function with the partial evaluator
+-- where it can, as a build does; otherwise `functiongraph` builds them all.
+local function lowered(path, name, covered, routed, source)
     local result = checked(path, name, source)
-    local request = covered
-    if covered == true then
-        request = {
-            path = function(candidate)
-                return candidate == name and path or nil
-            end,
-            manifests = {},
-        }
+    local coverage = require("nupp.compiler.coverage")
+    local index = covered and coverage.instrument(result.root, path) or nil
+    local version = 8
+    local profile = require("nupp.compiler.vm.taggedprofile").forVersion(version)
+    if routed then
+        profile = require("nupp.compiler.pe.route").profile(profile)
     end
-    local image = require("nupp.compiler.vm.lower").emit(
-        name,
-        {},
-        function(candidate)
-            return candidate == name and path or nil
-        end,
-        function()
-            return result.root
-        end,
-        nil,
-        nil,
-        require("nupp.compiler.targetlayout").hostKey(),
-        request or nil
-    )
+    local ok, bytes = pcall(function()
+        local catalog = require(
+            "helpers.recordfactory"
+        ).describe({{name = name, path = path, parsed = result, diagnostics = {}}}, name)
+        local graphs = require("nupp.compiler.vm.programgraph").compile(catalog, profile)
+        local executable = require("nupp.compiler.vm.coregraphexecutable").fromChecked(graphs, version)
 
-    return image, request and request.manifests or nil
+        return require("nupp.compiler.vm.coreartifact").chunk(executable)
+    end)
+    coverage.clear(result.root)
+    if not ok then
+        error(bytes, 0)
+    end
+
+    return bytes, index and index.manifest or nil, profile
 end
 
-function M.anUninstrumentedImageIsUnchanged()
+function M.anUninstrumentedChunkIsUnchanged()
     local path = fixturePath()
-    local ordinary = lowered(path, "sample", nil)
-    local declined = lowered(path, "sample", {
-        path = function()
-            return nil
-        end,
-        manifests = {},
-    })
-    test.eq(declined, ordinary, "a request instrumenting nothing changes nothing")
-    assert(not ordinary:find("__nuppCoverage", 1, true), "an ordinary image has no probes")
-    assert(not ordinary:find("nupp.runtime.coveragecounter", 1, true), "an ordinary image carries no counters")
-    local instrumented = lowered(path, "sample", true)
-    assert(instrumented:find("__nuppCoverage", 1, true), "an instrumented image probes")
-    assert(instrumented:find("nupp.runtime.coveragecounter", 1, true), "an instrumented image carries its counters")
+    local ordinary = lowered(path, "sample", false, true)
+    assert(not ordinary:find("nupp.runtime.coveragecounter", 1, true), "an ordinary chunk carries no probes")
+    local instrumented, manifest = lowered(path, "sample", true, true)
+    assert(instrumented:find("nupp.runtime.coveragecounter", 1, true), "an instrumented chunk probes")
+    assert(instrumented:find(path, 1, true), "a probe files its hits under the module's path")
+    assert(#manifest.sites > 40, "the fixture's sites are numbered")
+    local again = lowered(path, "sample", false, true)
+    test.eq(again, ordinary, "a module no longer instrumented lowers as it did")
 end
 
--- Counting the same run the same way is what makes one report hold for either
--- backend. The image only runs on the VM; the generated Lua runs on both.
+-- What a built program carries: a store of a key in a file's counts is one
+-- more hit of it where the runner flushes counts from.
+function M.theCountersModuleCountsWhereTheRunnerReads()
+    local counters = require("nupp.runtime.coveragecounter")
+    local outer = rawget(_G, "__nuppCoverage")
+    rawset(_G, "__nuppCoverage", nil)
+    local ok, problem = pcall(function()
+        local file = counters["src/a.nupp"]
+        file["3"] = "3"
+        file["3"] = "3"
+        file["7:true"] = "7:true"
+        test.eq(rawget(file, "3"), nil, "a file's counts stay empty, so every store counts")
+        local hits = rawget(_G, "__nuppCoverage").hits["src/a.nupp"]
+        test.eq(hits["3"], 2, "each store of a key counts it")
+        test.eq(hits["7:true"], 1, "a branch outcome counts under its own key")
+        -- A harness that swaps the global counts into its own.
+        local own = {hits = {}}
+        rawset(_G, "__nuppCoverage", own)
+        file["3"] = "3"
+        test.eq(own.hits["src/a.nupp"]["3"], 1, "counts go where the global is now")
+    end)
+    rawset(_G, "__nuppCoverage", outer)
+    assert(ok, problem)
+end
+
+-- The counts of one run of `run`, filed under `path`, with the process's own
+-- counters, if it has any, left as they were.
 local function countedRun(path, run)
     local outer = rawget(_G, "__nuppCoverage")
-    local previous = outer and outer.hits[path] or nil
-    if outer then
-        outer.hits[path] = nil
-    end
+    rawset(_G, "__nuppCoverage", nil)
     local ok, result = pcall(run)
     local counters = rawget(_G, "__nuppCoverage")
     local hits = counters and counters.hits[path] or {}
-    if outer then
-        outer.hits[path] = previous
-    end
     rawset(_G, "__nuppCoverage", outer)
     if not ok then
         error(result, 0)
@@ -321,85 +326,89 @@ local function countedRun(path, run)
     return result, hits
 end
 
-local function vmImageCountsWhatItRuns()
+-- The fixture instrumented, lowered and run once: what it answered, its
+-- counts, its sites and how many of its functions the evaluator built.
+local function fixtureRun(routed)
     local path = fixturePath()
-    local image, manifests = lowered(path, "sample", true)
-    local _, vmHits = countedRun(path, function()
-        return rawget(_G, "__nupp_load_image")(image)().run()
+    local bytes, manifest, profile = lowered(path, "sample", true, routed)
+    local answer, hits = countedRun(path, function()
+        local module, problem = load(bytes, "@" .. path, "b")
+        assert(problem == nil, problem)
+
+        return module.run()
     end)
+    local evaluated = 0
+    for _, taken in pairs(profile.routes or {}) do
+        evaluated = evaluated + (taken == true and 1 or 0)
+    end
+
+    return answer, hits, manifest, evaluated
+end
+
+local function assertFixtureCounts(hits, manifest)
+    local numbered, byLine = {}, {}
+    for _, site in ipairs(manifest.sites) do
+        numbered[tostring(site.id)] = site
+        if site.kind == "statement" then
+            byLine[site.line] = (byLine[site.line] or 0) + (hits[tostring(site.id)] or 0)
+        end
+    end
     local reached = 0
-    for _, site in ipairs(manifests.sample.sites) do
-        local keys = site.kind == "branch" and {site.id .. ":true", site.id .. ":false"} or {tostring(site.id)}
-        for _, key in ipairs(keys) do
-            reached = reached + ((vmHits[key] or 0) > 0 and 1 or 0)
-        end
+    for key, count in pairs(hits) do
+        local id, outcome = key:match("^(%d+)(.*)$")
+        local site = assert(numbered[id], "the run counted site " .. key .. ", which the build never numbered")
+        test.eq(outcome ~= "", site.kind == "branch", "only a branch counts an outcome: " .. key)
+        assert(count > 0, "a counted site was reached")
+        reached = reached + 1
     end
-    assert(reached > 40, "the run reached the sites it was written to reach")
-    for _, site in ipairs(manifests.sample.sites) do
+    assert(reached > 40, "the run reached the sites it was written to reach, not " .. reached)
+    -- Line numbers are the fixture's: the loop of `run` calls `bump` and
+    -- `classify` five times, and `classify` answers "negative" once.
+    test.eq(byLine[7], 5, "a method body's statement counts each call")
+    test.eq(byLine[13], 1, "a branch's statement counts the times it was taken")
+    test.eq(byLine[22], 3, "a statement after two early returns counts what reached it")
+    test.eq(byLine[50], 3, "a repeat body counts each iteration")
+    test.eq(byLine[53], 3, "a while body counts each iteration")
+    test.eq(byLine[3], 1, "the module's top level counts as it loads")
+    for _, site in ipairs(manifest.sites) do
+        local id = tostring(site.id)
         if site.name == "unused" then
-            test.eq(vmHits[tostring(site.id)], nil, "an uncalled function is not counted")
+            test.eq(hits[id], nil, "an uncalled function is not counted")
+        elseif site.name == "classify" then
+            test.eq(hits[id], 5, "a function counts each entry")
+        elseif site.kind == "branch" and site.line == 12 then
+            test.eq(hits[id .. ":true"], 1, "`n < 0` held once")
+            test.eq(hits[id .. ":false"], 4, "and did not four times")
+        elseif site.kind == "branch" and site.line == 35 then
+            test.eq(hits[id .. ":true"], 1, "a binding clause counts the value it bound")
+            test.eq(hits[id .. ":false"], 1, "and the nil it did not")
+        elseif site.kind == "branch" and site.line == 18 then
+            test.eq(hits[id .. ":true"], 1, "a switch arm counts its match")
+            test.eq(hits[id .. ":false"], 2, "and each value it passed on")
         end
     end
 end
 
--- Loading a real module runs its top level, which the VM lowering opens with
--- statements of its own (the type witnesses' cells) before any the source wrote.
--- Those once reused the register the counts were loaded into, and every count of
--- the module's top level went into the witness table instead.
-local function vmModuleLoadCountsItsTopLevel()
-    local path = ROOT .. "/src/nupp/compiler/types/generics.nupp"
-    local realName = "nupp.compiler.types.generics"
-    local real = require(realName)
-    local identifier, sourceType = real.normalize, real.Normalized
-    local outer = rawget(_G, "__nuppCoverage")
-    moduleFixtures = moduleFixtures + 1
-    local name = "nupp.compiler.coveragefixture.generics" .. moduleFixtures
-    local source = read(path)
-    -- The header follows the module's leading documentation, on a line of its own.
-    local declaration = "\nmodule " .. realName .. "\n"
-    local at = ("\n" .. source):find(declaration, 1, true)
-    assert(at, "the real module declares its header")
-    source = source:sub(1, at - 1) .. "module " .. name .. source:sub(at - 1 + #declaration - 1)
-    local previousFixture = package.loaded[name]
-    local vmHits, manifests
+local EXPECTED = "negative,zero,one,two,many,10,at 2,absent"
 
-    local function compilerUnchanged()
-        test.eq(package.loaded[realName], real, "coverage did not replace the real loaded compiler module")
-        test.eq(require(realName), real)
-        test.eq(real.normalize, identifier, "the real function identity survives")
-        test.eq(real.Normalized, sourceType, "the real nominal declaration survives")
-        test.eq(rawget(_G, "__nuppCoverage"), outer, "the outer counters are restored")
-    end
-
-    local ok, problem = pcall(function()
-        -- Both checks see the rewritten header first. The physical path and
-        -- line count stay unchanged, so all original coverage sites compare.
-        local image
-        image, manifests = lowered(path, name, true, source)
-        _, vmHits = countedRun(path, function()
-            return rawget(_G, "__nupp_load_image")(image)()
-        end)
-        compilerUnchanged()
-    end)
-    package.loaded[name] = previousFixture
-    if not ok then
-        error(problem, 0)
-    end
-    local sites = {}
-    for _, site in ipairs(manifests[name].sites) do
-        sites[tostring(site.id)] = true
-    end
-    local keys = 0
-    for key in pairs(vmHits) do
-        assert(sites[key:match("^(%d+)")], "the VM counted site " .. key .. ", which the lowering never numbered")
-        keys = keys + 1
-    end
-    assert(keys > 50, "loading the module reached its top level")
+function M.functionGraphCountsWhatItRuns()
+    local answer, hits, manifest = fixtureRun(false)
+    test.eq(answer, EXPECTED, "an instrumented module answers what it did")
+    assertFixtureCounts(hits, manifest)
 end
 
-if rawget(_G, "__nupp_load_image") then
-    M.vmImageCountsWhatItRuns = vmImageCountsWhatItRuns
-    M.vmModuleLoadCountsItsTopLevel = vmModuleLoadCountsItsTopLevel
+function M.theEvaluatorCountsWhatFunctionGraphCounts()
+    local answer, hits, manifest, evaluated = fixtureRun(true)
+    test.eq(answer, EXPECTED, "an instrumented module answers what it did")
+    assert(evaluated > 0, "the evaluator built none of the fixture's functions")
+    assertFixtureCounts(hits, manifest)
+    local _, reference = fixtureRun(false)
+    for key, count in pairs(reference) do
+        test.eq(hits[key], count, "the evaluator counts site " .. key .. " as functiongraph does")
+    end
+    for key in pairs(hits) do
+        assert(reference[key], "the evaluator counted site " .. key .. ", which functiongraph does not")
+    end
 end
 
 return M

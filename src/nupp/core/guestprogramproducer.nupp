@@ -213,7 +213,12 @@ export function projectBundle(
         local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
         local trace = require("nupp.tools.build.trace")
         local began = trace.phase("", nil, entry)
+        -- A coverage build's bundle is instrumented: it is neither the
+        -- bundle its inputs name nor one to keep under them.
         local okay, cache = pcall(function(): any
+            if require("nupp.compiler.coverage").request() ~= nil then
+                return nil
+            end
             return require(
                 "nupp.core.projectbundlecache"
             ).open(root, entry, path, inc, guestbuild.checkedProject(root, true), embedded, rocks)

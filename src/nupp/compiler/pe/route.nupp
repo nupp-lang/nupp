@@ -24,6 +24,7 @@ owner (`taken`) and summarizes per program (`summary`).
 module nupp.compiler.pe.route
 
 local coreform = require("nupp.compiler.pe.coreform")
+local coverage = require("nupp.compiler.coverage")
 local cst = require("nupp.compiler.syntax.cst")
 local evaluate = require("nupp.compiler.pe.evaluate")
 local coregraphschema = require("nupp.compiler.vm.coregraphschema")
@@ -203,7 +204,8 @@ export function profile(base: any): any
         if module == nil or module.parsed == nil then
             problem = "core form: the module was not parsed"
         else
-            local ok, result = pcall(coreform.desugar, module.parsed.root, module.path, refused)
+            local sites = coverage.sites(module.parsed.root)
+            local ok, result = pcall(coreform.desugar, module.parsed.root, module.path, refused, sites)
             if ok then
                 core = result
             else

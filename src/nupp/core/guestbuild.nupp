@@ -27,6 +27,7 @@ local executable = require("nupp.compiler.vm.coregraphexecutable")
 local corepiece = require("nupp.compiler.vm.corepiece")
 local corelink = require("nupp.compiler.vm.corelink")
 local route = require("nupp.compiler.pe.route")
+local coverage = require("nupp.compiler.coverage")
 local stepHandlers = require("nupp.compiler.pe.handlers")
 local codetemplate = require("nupp.compiler.pe.codetemplate")
 local templateloader = require("nupp.compiler.pe.templateloader")
@@ -2441,6 +2442,11 @@ local function programCatalog(
         end
         local declared = assert(named, "guest module declaration required: " .. name)
         local syntax = useRequests and {} or syntaxRequests(root, version, parsed)
+        if projectEntry ~= nil and name == fixture and coverage.request() ~= nil then
+            -- A coverage build's program carries the counters its probes
+            -- store into, which no source of it requires.
+            syntax[#syntax + 1] = root .. "/" .. coverage.COUNTERS_SOURCE
+        end
         local diagnostics
         -- A library module is checked in the shared project even for a
         -- program of one fixture, which reaches it only now: an environment
@@ -2802,6 +2808,31 @@ local function compileProgram(
     end
     if version ~= corepiece.VERSION then
         return executable.fromChecked(programgraph.compile(catalog, profile), version)
+    end
+    local covering = projectEntry ~= nil and coverage.request() or nil
+    if covering ~= nil then
+        -- A coverage build instruments each module its request names and is
+        -- compiled whole: an instrumented piece is not the piece its inputs
+        -- name, so none is kept and none reused.
+        for _, module in ipairs(catalog.modules) do
+            local filed = module.parsed ~= nil and covering.path(module.name, module.path) or nil
+            if filed ~= nil then
+                covering.manifests[module.name] = coverage.instrument(module.parsed.root, filed).manifest
+            end
+        end
+        local ok, compiled = pcall(function(): any
+            return executable.fromChecked(programgraph.compile(catalog, profile), version)
+        end)
+        for _, module in ipairs(catalog.modules) do
+            if module.parsed ~= nil then
+                coverage.clear(module.parsed.root)
+            end
+        end
+        if not ok then
+            error(compiled, 0)
+        end
+
+        return compiled
     end
     if projectEntry ~= nil then
         local store = piecestore.project(assert(os.getenv("NUPP_COMPILER_ROOT")))
