@@ -12,9 +12,7 @@ this spec's one task, so they start once all of stage 2 has landed.
 
 The task waits on every task of the five stage 2 specs, and through them on
 [stage 1](landing-stage-1.md). A first task of a stage 3 spec names this spec
-in a `Depends on spec:` bullet, which gives it one blocked-by link to this
-task. Naming the five specs on each first task instead would give each of
-them 47 links.
+in a `Depends on spec:` bullet, so it waits on one spec instead of five.
 
 The task's PR moves this file to `specs/done/planning/` and changes nothing
 else.
@@ -27,4 +25,4 @@ else.
   - Depends on spec: `core-design-frames-and-calls`
   - Depends on spec: `core-design-collector`
   - Depends on spec: `nupp-allocation-elimination`
-  - Each spec named above is under `specs/done/` on `core-dev`, and its spec parent issue is closed.
+  - Each spec named above is under `specs/done/` on `core-dev`.

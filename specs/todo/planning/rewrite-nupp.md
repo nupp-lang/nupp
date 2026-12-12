@@ -26,7 +26,7 @@ promotion decision. SIMD operations stay explicit in the source.
 
 ### How the member plans fit together
 
-Each spec with tasks has its own parent issue and lands in the stage the
+Each spec with tasks lands, phase by phase, in the stage the
 [landing order](#landing-order) gives it.
 
 | Member | Stage | Role in the rewrite |
@@ -95,13 +95,12 @@ Each stage's first tasks name the stage before it with
 [landing-stage-1](landing-stage-1.md) and
 [landing-stage-2](landing-stage-2.md). A first task is a task that waits on
 no other task of its spec, and every later task of the spec waits on one. A
-gate keeps each first task to one blocked-by link.
+gate lets each first task name one spec.
 
 `native-scheduled-task-capture` in nupp-allocation-elimination is the one
 first task with no gate. Its work was already in review when the order was
 set, so it and `scoped-storage-task-stacks`, the task that waits on it, go
-on alongside stage 1. Gating that track would make the stage 1 gate block
-50 issues, GitHub's limit for one issue.
+on alongside stage 1.
 
 These waits come from the specs themselves, and the stages keep them:
 
@@ -204,4 +203,4 @@ graph TD
       - Record the approved candidate and advance Nupp main to that revision.
   - [ ] `rewrite-nupp-runtime` Deliver the remaining native runtime work
     - Depends on spec: `nupp-native-runtime`
-    - `specs/done/runtime/nupp-native-runtime/nupp-native-runtime.md` exists on `core-dev`, and its spec parent issue is closed.
+    - `specs/done/runtime/nupp-native-runtime/nupp-native-runtime.md` exists on `core-dev`.

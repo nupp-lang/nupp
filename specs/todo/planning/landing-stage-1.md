@@ -11,9 +11,8 @@ wait on this spec's one task, so they start once all of stage 1 has landed.
 ## Design
 
 The task waits on every task of the six stage 1 specs. A first task of a
-stage 2 spec names this spec in a `Depends on spec:` bullet, which gives it
-one blocked-by link to this task. Naming the six specs on each first task
-instead would give each of them 14 links.
+stage 2 spec names this spec in a `Depends on spec:` bullet, so it waits on
+one spec instead of six.
 
 `native-scheduled-task-capture` in nupp-allocation-elimination, and
 `scoped-storage-task-stacks` after it, have no gate, as the
@@ -31,4 +30,4 @@ else.
   - Depends on spec: `edge-keyed-compile-cache`
   - Depends on spec: `ci-reliability-and-speed`
   - Depends on spec: `cheap-to-change`
-  - Each spec named above is under `specs/done/` on `core-dev`, and its spec parent issue is closed.
+  - Each spec named above is under `specs/done/` on `core-dev`.
