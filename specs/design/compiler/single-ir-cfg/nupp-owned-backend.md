@@ -23,14 +23,18 @@ does not write object files.
 
 ### Purpose
 
-Generate native code at run time, fast enough to compile a function the
-moment it gets hot and good enough to run well ahead of the interpreter. Use
-one calling convention for interpreter handlers and compiled code.
+Generate native code ahead of time and at run time from the same graph,
+fast enough to compile a function the moment it gets hot and good enough
+that nothing needs a C compiler behind it. Use one calling convention for
+interpreter handlers and compiled code.
 
-The bar is a baseline JIT, the kind LuaJIT sets, not clang `-O3`. Matching
-an optimizing C compiler on AOT code is the generated-C path's job. Trying to
-match it here is what made the earlier backend work slow without paying for
-itself.
+The bar is `clang -O2` on the same graph (amended 2026-12-12). Before, the
+bar was a baseline JIT and matching an optimizing C compiler was the
+generated-C path's job; with generated C to be retired, no other path is
+left to carry that. The backend meets the bar without becoming an
+optimizing compiler: what a C compiler found by analysis is done once, in
+the graph stage's passes, and the backend adds only the machine-level work
+below. Whole-program work beyond `-O2` on one graph stays out of scope.
 
 What owning the backend buys:
 
@@ -114,8 +118,8 @@ build baseline work has since shortened that cycle.
    Ahead-of-time code takes the same path (amended 2026-12-11).
 3. **One register allocator.** Linear scan over SSA, in block order, with
    intervals that have no holes at first and splitting at uses only when a
-   measured function needs it. It serves the handlers, the baseline tier and
-   the optimizing tier. A second allocator needs a measured reason. The
+   measured function needs it. It serves the handlers, the compiled tier and
+   ahead-of-time code. A second allocator needs a measured reason. The
    trace-style backward allocator LuaJIT uses does not fit control flow graphs
    with merges, which every Nupp tier has.
 
@@ -160,10 +164,15 @@ build baseline work has since shortened that cycle.
    code-publication export (map, write-protect, flush, free) that the
    [partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#design)'s
    Decision 12 adds. Encoding, relocation and patching policy are Nupp.
-8. **Pulled by the derived tier.** Backend work beyond what exists lands when
-   a [partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#design) JIT task needs it. The tier's
-   baseline prototype decides whether compiled tiers pay for themselves. The
-   backend is not built ahead of that answer.
+8. **Pulled by the partial-evaluation compiler's tasks** (amended
+   2026-12-12). Backend work beyond what exists lands when a
+   [partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#tasks)
+   task needs it: the graph stage's compiled functions, `guest-aot`,
+   `owned-x86-64`, `graph-vectorize` and `owned-runtime`. The baseline
+   prototype answered the earlier question: stitched templates ran no
+   faster than the interpreter, so the compiled tier is the graph stage's.
+   `graph-function-compile` is the gate now, and nothing after it starts
+   until its code beats the interpreter.
 
 ### Small
 
@@ -204,8 +213,10 @@ Rules that keep it there:
 
 ### Machine-level work
 
-Existing patterns stay. Additions need a measured hot function in a compiled
-tier that shows the win, and belong in selection or allocation.
+Existing patterns stay. Additions need a measurement that shows the win: a
+hot function in compiled code, or a workload where the owned backend's code
+is slower than `clang -O2`'s on the same graph. They belong in selection or
+allocation.
 
 - **Selection patterns over single-use values.** Addressing modes, immediate
   folding and compares fused into branches. On ARM64 also shifted operands,
@@ -230,7 +241,8 @@ tier that shows the win, and belong in selection or allocation.
 ### Fast
 
 Compile speed is a primary goal, because a JIT pays it on every hot function
-while the program waits.
+while the program waits, and an ahead-of-time build pays it on every
+function of the compiler and the runtime.
 
 - **Flat storage.** Keep machine IR in numeric arrays and reuse them between
   functions with explicit reset rules.
@@ -270,8 +282,11 @@ while the program waits.
 
 E0 to E2 built the backend on the standalone core and are kept as history and
 as the starting point. E3 (an owned AOT `runtime.o` and object writers) was
-dropped when generated C became the AOT path. The live work is E5, pulled by
-the derived tier, with E4 and E6 following what it needs.
+dropped when generated C became the AOT path. Ahead-of-time code has since
+come back without object writers: guest code in its bundle (`guest-aot`) and
+the runtime as assembler data (`owned-runtime`), both tracked in the
+partial-evaluation compiler. The live work is E5, pulled by the graph stage.
+E4 is that spec's `owned-x86-64` and E6 its `graph-vectorize`.
 
 #### E0: Machine IR boundary for the standalone core
 
@@ -319,9 +334,9 @@ interpreter.
 - [x] Execute first checked integer programs and bounded control flow with
       normal/forced spills, work/cancellation failures, C ABI and arena guards.
 
-The rest of the standalone-core ladder is carried by generated C. Owned-code
-execution of further handlers is pulled in by E0 and E5 as the derived tier
-needs them.
+The rest of the standalone-core ladder is carried by generated C until
+`owned-runtime` builds the runtime here. Owned-code execution of further
+handlers is pulled in by E0 and E5 as the graph stage needs them.
 
 #### Deferred compiler performance work
 
@@ -349,16 +364,18 @@ These shorten compile latency and bring the allocator back toward its budget.
 
 #### E5: Compiled tiers on the owned backend
 
-- [ ] Point the derived baseline tier at machine IR directly, then the
-      optimizing tier once the baseline pays for itself.
+- [ ] Lower the graph stage's composed function graphs to machine IR
+      (`graph-function-compile`). The per-opcode templates lowered here for
+      the stitched baseline go with `graph-retire-stitching`.
 - [ ] Add exits with recovery maps in register locations and a generic exit stub
       that resumes in the instruction's handler.
 - [ ] Add patch sites of fixed length, with alignment and cache flushing, for
       inline caches and call targets.
 - [ ] Write a Linux perf map for compiled code.
 
-Exit: the derived tiers' differential and recovery tests pass on ARM64, with
-compile latency and run time reported against the interpreter and generated C.
+Exit: the compiled tier's differential and recovery tests pass on ARM64, with
+compile latency and run time reported against the interpreter and against
+`clang -O2` on the same graph.
 
 #### E4: x86-64
 
@@ -373,8 +390,9 @@ legs.
 
 #### E6: SIMD
 
-- [ ] Select and test NEON and SSE/AVX for the vector family, once a compiled
-      tier emits vector operations.
+- [ ] Select and test the graph stage's native-only vector operations
+      (`graph-vectorize`): NEON on ARM64 and SSE2 on x86-64 first, AVX when
+      a measured workload needs it.
 
 Exit: the SIMD correctness matrix passes on both target architectures.
 
@@ -383,8 +401,10 @@ Exit: the SIMD correctness matrix passes on both target architectures.
 Report, per workload:
 
 - Compile latency per function and per machine instruction, split by pass.
-- Run time on the interpreter, on the compiled tier, and as generated C. The
-  tier should sit well clear of the interpreter. Generated C is the ceiling.
+- Run time on the interpreter, on the owned backend's code, and on the same
+  graph through `clang -O2` (`cemit.handlergraph`, while it exists). Owned
+  code should sit well clear of the interpreter and be no slower than
+  clang's.
 - Total time including compilation, which decides whether a tier pays.
 - Comparison with LuaJIT where the runtime plan names a workload.
 
@@ -393,18 +413,26 @@ practical margins.
 
 ### Risks
 
-- **The derived tier may not pay.** If the baseline tier's run-time win does
-  not cover its compile cost on product workloads, E5 stops and the backend
-  stays at its current size. Decision 8 is there so this is learned before
-  E4 and E6 are built.
+- **The compiled tier may not pay.** The stitched baseline did not. If
+  graph-stage code does not beat the interpreter on product workloads once
+  its compile cost is counted, `graph-function-compile` does not pass and
+  the work after it does not start. Decision 8 is there so this is learned
+  before E4, E6 and the owned runtime are built.
+- **Parity can pull optimization into the backend.** A workload behind clang
+  is fixed in the graph wherever the graph can see the difference, and in
+  selection or allocation only when it cannot. The line budgets hold.
+- **The parity measurement runs through generated C.** `cemit.handlergraph`
+  is how the same graph reaches clang today, and `delete-cemit` removes it.
+  The comparison needs a home that outlives generated C before that task
+  lands.
 - **Missing machine patterns can add instructions.** Profile hot compiled code
   and inspect owned output before choosing a tuning change.
 - **Linear scan without splitting may spill too much in large handlers.**
   Measure it. The possible remedy is splitting at uses within the allocator's
   budget.
 - **x86-64 encoding is where the size goes.** Variable-length forms, REX and VEX
-  prefixes. Keep the form list driven by selection's needs, and add AVX only in
-  E6.
+  prefixes. Keep the form list driven by selection's needs, and add vector
+  forms only in E6.
 - **Apple's ARM64 convention differs from AAPCS64** for variadic calls and small
   stack arguments. Only C boundaries see it, and golden tests should cover a
   variadic helper call.
