@@ -349,7 +349,9 @@ end
 --- parameters and no blocks, made by `chosen`, the tagged profile or its
 --- cleanup variant.
 export function start(p: any, owner: any, chosen: any?): any
-    local g = (chosen or profile()).initialize(owner, {program = p})
+    local made = chosen or profile()
+    local initialize = owner.kind == "module" and made.initializeModule or made.initialize
+    local g = initialize(owner, {program = p})
     g.source = {path = owner.scope.path, module = owner.scope.name, name = owner.name}
 
     return g

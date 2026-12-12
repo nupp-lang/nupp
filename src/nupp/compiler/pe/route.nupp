@@ -12,9 +12,10 @@ of the owner's module, and answers nil where the core form or the evaluator
 refuses, so `programgraph.ownerGraph` lowers that owner through
 `functiongraph` as before. A function that acquires cleanups is built by
 the evaluator with the tagged profile's cleanup variant, and one it refuses
-is an error. The profile remembers the path each function owner took,
-which the build reads back per owner (`taken`) and summarizes per program
-(`summary`). Module initializers are not routed.
+is an error. Module initializers are routed the same way, from the core
+form's initializer, except one that acquires cleanups. The profile
+remembers the path each owner took, which the build reads back per owner
+(`taken`) and summarizes per program (`summary`).
 ]]
 module nupp.compiler.pe.route
 
@@ -31,7 +32,10 @@ export const EVALUATOR = "evaluator"
 export const FUNCTIONGRAPH = "functiongraph"
 
 --- Bumped when the summary's shape or meaning changes.
-export const FORMAT = "nupp-evaluator-routes/2"
+export const FORMAT = "nupp-evaluator-routes/3"
+
+--- The key the summary lists a module initializer under.
+export const INITIALIZER = "<module>"
 
 -- A refusal as it is; any other error, which is the evaluator's own fault,
 -- with the evaluator's frames that raised it, innermost first, so the
@@ -100,7 +104,11 @@ export function profile(base: any): any
     -- acquires cleanups is the evaluator's alone: one it refuses is an
     -- error that says why.
     local function fallback(p: any, owner: any, why: {string}): any
-        if p.cleanupOwners ~= nil and p.cleanupOwners[owner.id] and not (p.chunk and not p.chunkModule) then
+        if owner.kind == "function"
+            and p.cleanupOwners ~= nil
+            and p.cleanupOwners[owner.id]
+            and not (p.chunk and not p.chunkModule)
+        then
             error("evaluate: a function that acquires cleanups was refused: " .. table.concat(why, "; "), 0)
         end
 
@@ -108,11 +116,16 @@ export function profile(base: any): any
     end
 
     out.ownerGraph = function(p: any, owner: any): any
-        if owner.kind ~= "function" then
+        if owner.kind ~= "function" and owner.kind ~= "module" then
             return nil
         end
         local core, refused, problem = coreOf(p, owner.scope.name)
-        local why: {string}? = problem ~= nil and {problem as string} or refused[owner.body]
+        local why: {string}? = problem ~= nil and {problem as string} or nil
+        if why == nil and owner.kind == "module" then
+            why = core.initializerRefused
+        elseif why == nil then
+            why = refused[owner.body]
+        end
         if why == nil then
             local ok, g = xpcall(evaluate.ownerGraph, crashed, core, p, owner, nil)
             if ok then
@@ -127,9 +140,23 @@ export function profile(base: any): any
     end
     -- Every function owner is routed, and the evaluator picks the cleanup
     -- variant of one that acquires cleanups itself (`evaluate.ownerGraph`).
-    -- A module initializer is not routed: `base` lowers it as it would.
+    -- A module initializer is routed the same way.
+    local variants: {[any]: any} = {}
     out.forOwner = function(p: any, owner: any): any
-        if owner.kind ~= "function" then
+        if owner.kind == "module" then
+            local chosen = base.forOwner and base.forOwner(p, owner) or base
+            if chosen == base then
+                return out
+            end
+            -- An initializer that acquires cleanups falls back to the
+            -- cleanup variant, which `functiongraph` then lowers it with.
+            local variant = variants[chosen]
+            if variant == nil then
+                variant = setmetatable({ownerGraph = out.ownerGraph}, {__index = chosen})
+                variants[chosen] = variant
+            end
+            return variant
+        elseif owner.kind ~= "function" then
             return base.forOwner and base.forOwner(p, owner) or base
         end
 
@@ -141,16 +168,19 @@ end
 
 --- What routed profile `chosen` did with `owner` once its graph is built:
 --- true for the evaluator, every reason it was not for any other function
---- owner, nil for a module initializer or a profile that does not route.
+--- or module owner, nil for a module initializer that acquires cleanups or
+--- a profile that does not route.
 export function taken(chosen: any, owner: any): any
     local routes = chosen.routes
-    if routes == nil or owner.kind ~= "function" then
+    if routes == nil or owner.kind ~= "function" and owner.kind ~= "module" then
         return nil
     end
     local route = routes[owner]
     routes[owner] = nil
 
-    if route == nil then
+    if route == nil and owner.kind == "module" then
+        return nil
+    elseif route == nil then
         return {"evaluate: no route was recorded"}
     end
 
@@ -225,6 +255,7 @@ end
 --- definition key.
 export function summary(name: string, pieces: {any}): any
     local evaluated, fallen = 0, 0
+    local initialized, initializersFallen = 0, 0
     local counts: {[string]: integer} = {}
     local sole: {[string]: integer} = {}
     local modules: {any} = {}
@@ -232,11 +263,21 @@ export function summary(name: string, pieces: {any}): any
         local functions: {any} = {}
         for at, route in ipairs(piece.routes or {}) do
             local key = piece.owners[at] and piece.owners[at].key
-            if route == true then
+            -- The piece's first owner is its module initializer.
+            local initializer = at == 1
+            if route == true and initializer then
+                initialized += 1
+                functions[#functions + 1] = {key = INITIALIZER, path = EVALUATOR}
+            elseif route == true then
                 evaluated += 1
                 functions[#functions + 1] = {key = key, path = EVALUATOR}
             elseif type(route) == "string" or type(route) == "table" then
-                fallen += 1
+                if initializer then
+                    initializersFallen += 1
+                    key = INITIALIZER
+                else
+                    fallen += 1
+                end
                 local list: {string} = type(route) == "string" and {route as string} or route as {string}
                 -- A function counts once for each kind that refused it.
                 local kinds: {string} = {}
@@ -276,6 +317,9 @@ export function summary(name: string, pieces: {any}): any
         functions = evaluated + fallen,
         evaluator = evaluated,
         functiongraph = fallen,
+        initializers = initialized + initializersFallen,
+        initializersEvaluator = initialized,
+        initializersFunctiongraph = initializersFallen,
         reasons = reasons,
         modules = modules
     }

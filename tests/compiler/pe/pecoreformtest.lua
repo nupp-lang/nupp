@@ -156,11 +156,13 @@ function M.theCoreFormIsOnlyItsOwnConstructs()
 end
 
 function M.variablesAreNumberedByTheirCheckedDefinitions()
-    local numbered = {}
+    -- The functions' numbering and the module initializer's own, each once.
+    local numbered, initialized = {}, {}
     for n, v in ipairs(core.vars) do
+        local seen = v.owner == coreform.INITIALIZER and initialized or numbered
         if v.definition then
-            test(numbered[v.definition] == nil, "definition " .. v.name .. " numbered twice")
-            numbered[v.definition] = n
+            test(seen[v.definition] == nil, "definition " .. v.name .. " numbered twice")
+            seen[v.definition] = n
             test.eq(v.definition.name, v.name, "variable " .. n .. " names its definition")
         end
     end

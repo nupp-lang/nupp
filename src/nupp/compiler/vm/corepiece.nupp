@@ -271,7 +271,7 @@ export function prepare(state: any, index: integer): nil
     unit.output.entry = 0
     local graphs: {any} = {}
     -- By owner, true when the evaluator built its graph, why it did not for
-    -- any other function, and false for the initializer.
+    -- any other owner, and false for one the profile does not route.
     local routes: {any} = {}
     for at, owner in ipairs(owners) do
         graphs[at] = programgraph.ownerGraph(p, owner, state.profile)

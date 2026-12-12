@@ -46,9 +46,15 @@ in Lua, unless it is `single`, as a parenthesized one is.
 module nupp.compiler.pe.coreform
 
 local cst = require("nupp.compiler.syntax.cst")
+local constructions = require("nupp.compiler.vm.construction")
 local graph = require("nupp.compiler.vm.graph")
+local graphcalls = require("nupp.compiler.vm.graphcalls")
 local lexer = require("nupp.compiler.syntax.lexer")
 local programgraph = require("nupp.compiler.vm.programgraph")
+
+--- The number of the module initializer (`Module.initializer`), which owns
+--- the variables its top-level statements declare.
+export const INITIALIZER = -1
 
 --- A numbered variable. `owner` is the function whose frame holds it, or nil
 --- for a module binding: a function, a record or a record method. `state`
@@ -99,7 +105,11 @@ export type Module = {
     byName: {[string]: Function},
     records: {[integer]: Record},
     vars: {Var},
-    requires: {string}?
+    requires: {string}?,
+    -- The module initializer, a function of no parameters, or every refusal
+    -- of it in `initializerRefused`.
+    initializer: any?,
+    initializerRefused: {string}?
 }
 
 local BINARY: {
@@ -492,6 +502,12 @@ end
 -- reads of the variables around it are its captures. `n` is the variable a
 -- `local function` declares, nil for a function expression.
 local function nested(st: any, body: any, name: string, n: integer?): integer
+    -- The module initializer is desugared after every function is numbered:
+    -- a function it makes is the one numbered for its body.
+    local numbered = st.numbered and st.numbered[body]
+    if numbered ~= nil then
+        return numbered
+    end
     local fn = {index = #st.functions + 1, name = name, var = n, node = body, nested = true, parent = st.owner}
     st.functions[fn.index] = fn
 
@@ -1486,6 +1502,169 @@ local function declareUnnumbered(st: any, root: any, found: {[any]: boolean}): b
     return added
 end
 
+-- Whether record declaration `stat` makes a value at run time, as the tagged
+-- profile's `recordValue` makes one: any but an annotation definition or an
+-- interface with no default methods and no nested records.
+local function recordValued(stat: any): boolean
+    if stat.isAnnotationDefinition then
+        return false
+    elseif stat.declKind ~= "interface" then
+        return true
+    end
+    for _, entry in ipairs(stat.entries or {}) do
+        if entry.kind == "inlineMethod" or constructions.nestedRecord(entry) then
+            return true
+        end
+    end
+
+    return #(stat.inheritedDefaultNames or {}) > 0
+end
+
+-- A top-level statement of the module initializer: each declaration binds a
+-- variable of the initializer's own, which the functions it makes read as
+-- module state.
+local function topLevel(st: any, out: {any}, stat: any): nil
+    local kind = stat.kind
+    if kind == "exportStmt" and stat.stat == nil then
+        -- `export = e`: the module's value, which ends the initializer.
+        push(out, position(stat, {kind = "exportValue", node = stat, value = expression(st, stat.value)}))
+    elseif kind == "exportStmt" then
+        -- A named export runs its statement, then stores what it declared.
+        push(out, position(stat, {kind = "export", node = stat}))
+        topLevel(st, out, stat.stat)
+        push(out, position(stat, {kind = "exportNames", node = stat}))
+    elseif kind == "pragmaStmt" then
+        if stat.stat == nil then
+            refuse(stat, "pragma without a statement")
+        end
+        push(out, position(stat, {kind = "pragma", node = stat}))
+        topLevel(st, out, stat.stat)
+    elseif kind == "localFuncStmt" or kind == "funcStmt" and #stat.name == 1 and stat.name.base then
+        local token = kind == "localFuncStmt" and stat.name or stat.name.base
+        local definition = token.definition
+        if definition == nil then
+            refuse(stat, "function the checker did not resolve")
+        end
+        -- A hoisted export's variable holds its cell from the start, and
+        -- `function f()` naming a local declared before it assigns that local.
+        local n = st.declared[definition]
+        local hoisted = st.hoisted[definition] == true
+        local assigns = n ~= nil and not hoisted
+        if assigns and kind == "localFuncStmt" then
+            refuse(stat, "local function redeclaring a module local")
+        end
+        if n == nil then
+            n = declare(st, token)
+            st.declared[definition] = n
+        end
+        push(
+            out,
+            position(stat, {
+                kind = "function",
+                var = n,
+                node = stat,
+                hoisted = hoisted or nil,
+                assigns = assigns or nil
+            })
+        )
+    elseif kind == "funcStmt" then
+        memberFunction(st, out, stat)
+    elseif kind == "recordDecl" and not recordValued(stat) or kind == "moduleStmt" or kind == "typeAlias" then
+        push(out, position(stat, {kind = "erased", node = stat}))
+    elseif kind == "recordDecl" and stat.qualifiers ~= nil then
+        refuse(stat, "qualified record in a module initializer")
+    elseif kind == "recordDecl" then
+        for _, entry in ipairs(stat.entries or {}) do
+            if constructions.nestedRecord(entry) then
+                refuse(entry, "nested record in a module initializer")
+            end
+        end
+        local definition = stat.name and stat.name.definition
+        if definition == nil then
+            refuse(stat, "record the checker did not resolve")
+        end
+        local n = declare(st, stat.name)
+        st.declared[definition] = n
+        push(out, position(stat, {kind = "record", var = n, node = stat}))
+    elseif kind == "cdefStruct" or kind == "cdefFunc" then
+        local definition = stat.name and stat.name.definition
+        if definition == nil then
+            refuse(stat, "foreign declaration the checker did not resolve")
+        end
+        local n = declare(st, stat.name)
+        st.declared[definition] = n
+        push(out, position(stat, {kind = kind == "cdefStruct" and "struct" or "foreign", var = n, node = stat}))
+    elseif kind == "localStmt" then
+        local before = #st.vars
+        locals(st, out, stat)
+        for n = before + 1, #st.vars do
+            local definition = st.vars[n].definition
+            if definition ~= nil then
+                st.declared[definition] = n
+            end
+        end
+    else
+        statement(st, out, stat)
+    end
+end
+
+-- The module initializer of chunk `root`: its top-level statements, run once
+-- as the module loads, as a function of no parameters numbered `INITIALIZER`.
+-- Every function the chunk holds is numbered already.
+local function initializer(st: any, root: any): any
+    st.owner = INITIALIZER
+    st.loopLabel, st.deliver = nil, nil
+    st.numbered, st.declared, st.hoisted = {}, {}, {}
+    for _, fn in ipairs(st.functions) do
+        st.numbered[fn.node] = fn.index
+    end
+    -- The functions the module exports are hoisted: their cells exist from
+    -- the start, so a closure made above one's statement may capture it.
+    local hoisted: {any} = {}
+    local named = false
+    for _, part in ipairs(root.blocks) do
+        for _, stat in ipairs(part.stats or {}) do
+            if graphcalls.exportedStatement(stat) then
+                named = true
+            end
+            local token = graphcalls.hoistedFunctionName(stat)
+            local definition = token and token.definition
+            if definition ~= nil and st.declared[definition] == nil then
+                local n = declare(st, token)
+                st.declared[definition], st.hoisted[definition] = n, true
+                hoisted[#hoisted + 1] = {var = n, node = stat}
+            end
+        end
+    end
+    local body: {any} = {}
+    for _, part in ipairs(root.blocks) do
+        if part.kind ~= "block" or part.stats == nil then
+            refuse(part, "module initializer block")
+        end
+        for _, stat in ipairs(part.stats) do
+            local before = #body
+            topLevel(st, body, stat)
+            -- As in a block, the statement's temporaries end with it.
+            if #body > before then
+                body[#body].ends = true
+            end
+        end
+    end
+    st.numbered, st.declared, st.hoisted = nil, nil, nil
+
+    return position(root, {
+        index = INITIALIZER,
+        name = "<module>",
+        params = {},
+        modes = {},
+        generic = false,
+        body = body,
+        node = root,
+        hoisted = hoisted,
+        named = named
+    })
+end
+
 --- The core form of a checked chunk's declarations, as above, and of every
 --- function their bodies make, nested ones `nested` with their `parent`, and
 --- of every other function the chunk holds (`declareUnnumbered`), which a
@@ -1583,8 +1762,25 @@ export function desugar(root: any, filename: string, refused: {[any]: {string}}?
         end
     end
     table.sort(requires)
+    -- The initializer last, so the variables it declares are its own and no
+    -- function's body reads them.
+    local reasons: {string} = {}
+    collected = refused ~= nil and reasons or nil
+    local ok, made = pcall(initializer, st, root)
+    collected = nil
+    if not ok then
+        reasons[#reasons + 1] = tostring(made)
+    end
 
-    return {functions = functions, byName = byName, records = st.records, vars = st.vars, requires = requires}
+    return {
+        functions = functions,
+        byName = byName,
+        records = st.records,
+        vars = st.vars,
+        requires = requires,
+        initializer = #reasons == 0 and made or nil,
+        initializerRefused = #reasons > 0 and reasons or nil
+    }
 end
 
 --- The exported number constants of a parsed chunk, by name: each one's

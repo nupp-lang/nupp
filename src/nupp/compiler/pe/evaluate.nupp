@@ -41,6 +41,7 @@ local numeric = require("nupp.compiler.pe.numeric")
 local policy = require("nupp.compiler.pe.policy")
 local taggedstatements = require("nupp.compiler.vm.taggedstatements")
 const {type Module} = require("nupp.compiler.pe.coreform")
+local INITIALIZER: integer = require("nupp.compiler.pe.coreform").INITIALIZER
 
 -- How a statement list stopped early in a loop run at evaluation time.
 const BREAK = 1
@@ -1511,6 +1512,12 @@ local function guestFunction(ev: any, s: any): nil
     end
     local slot = varSlot(ev, s.var)
     local key = slot.definition
+    if s.hoisted and ev.hoisted[s.var] then
+        -- A hoisted export's cell, made as the module started.
+        local value = guest.lower(ev, "closure", s.node, nil, nil)
+        guest.lower(ev, "writeBinding", s.node, nil, key, builder.read(ev.b, slot.value), value)
+        return
+    end
     local initial = guest.lower(ev, "recursiveBinding", s.node, nil, key)
     if initial ~= nil then
         builder.write(ev.b, slot.value, initial)
@@ -1525,6 +1532,37 @@ local function guestFunction(ev: any, s: any): nil
     builder.write(ev.b, slot.value, guest.lower(ev, "initializeBinding", s.node, nil, key, value))
     if ev.cleanups ~= nil then
         cleanups.owns(ev, s.node, value)
+    end
+end
+
+-- A module initializer's declaration of `s.var`: a record's table, or a
+-- foreign struct's or foreign function's value, as the profile makes it.
+local function guestDeclaration(ev: any, s: any): nil
+    local slot = varSlot(ev, s.var)
+    local key = slot.definition
+    local chosen = ev.profile or guest.profile(ev.options.keepRecords)
+    local hook = s.kind == "record" and "recordValue" or s.kind == "struct" and "structValue" or "foreignValue"
+    if chosen[hook] == nil then
+        guest.lower(ev, "erasedStatement", s.node)
+        return
+    end
+    local initial: integer? = nil
+    if s.kind == "record" then
+        guest.lower(ev, "erasedStatement", s.node)
+        -- Its methods may name it: then a cell holds it from before they
+        -- are made, as a local function's does.
+        initial = guest.lower(ev, "recursiveBinding", s.node, nil, key)
+        if initial ~= nil then
+            builder.write(ev.b, slot.value, initial)
+        end
+    end
+    local value = guest.lower(ev, hook, s.node, nil, nil)
+    if value == nil or not builder.reachable(ev.b) then
+        return
+    elseif initial ~= nil then
+        guest.lower(ev, "writeBinding", s.node, nil, key, initial, value)
+    else
+        builder.write(ev.b, slot.value, guest.lower(ev, "initializeBinding", s.node, nil, key, value))
     end
 end
 
@@ -3035,6 +3073,16 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
         elseif kind == "function" and ev.tagged then
             guestFunction(ev, s)
             scope[#scope + 1] = s.var
+        elseif (kind == "record" or kind == "struct" or kind == "foreign") and ev.tagged then
+            guestDeclaration(ev, s)
+            scope[#scope + 1] = s.var
+        elseif kind == "export" and ev.tagged or kind == "exportValue" and ev.tagged then
+            -- A named export's statement follows; `export = e` ends the module.
+            guest.lower(ev, "exportStatement", s.node)
+        elseif kind == "exportNames" and ev.tagged then
+            guest.lower(ev, "exportNames", s.node)
+        elseif kind == "erased" and ev.tagged then
+            guest.lower(ev, "erasedStatement", s.node)
         elseif kind == "eval" and ev.tagged then
             local value = s.value
             local made = value.kind == "let" and value.node ~= nil and value.node.kind == "methodCall" and value.body
@@ -3247,6 +3295,34 @@ local function coreNodes(body: {any}): any
     return out
 end
 
+-- What module initializer `fn` does before its first statement, as the
+-- profile starts a module: its qualified loads, its export table, the cells
+-- of the functions it exports, and their forwarders.
+local function initializerEntry(ev: any, chosen: any, fn: any): nil
+    local root, ctx = fn.node, ev.ctx
+    if chosen.qualifiedLoads then
+        guest.lower(ev, "qualifiedLoads", root)
+    end
+    if fn.named and chosen.moduleExports then
+        ctx.exports = ctx.hold(guest.lower(ev, "moduleExports", root))
+    end
+    for _, entry in ipairs(fn.hoisted) do
+        local slot = varSlot(ev, entry.var)
+        local cell = guest.lower(ev, "recursiveBinding", entry.node, nil, slot.definition)
+        if cell ~= nil then
+            builder.write(ev.b, slot.value, cell)
+            ev.hoisted[entry.var] = true
+            bindScope(ev, entry.var)
+        end
+    end
+    if ctx.exports and chosen.exportForwarders then
+        local forwards = guest.lower(ev, "exportForwarders", root)
+        if forwards ~= nil then
+            ctx.forwards = ctx.hold(forwards)
+        end
+    end
+end
+
 --- The guest graph of function owner `owner` of the checked program catalog
 --- `p`, evaluated from module `m`'s core form with every parameter unknown:
 --- the graph `functiongraph` makes through the tagged profile, with the
@@ -3256,7 +3332,16 @@ end
 --- guest semantics.
 export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     local fn: any = nil
-    for _, f in ipairs(m.functions) do
+    local initializing = owner.kind == "module"
+    if initializing then
+        -- A module owner: the initializer, which runs the chunk's top-level
+        -- statements.
+        if m.initializer == nil then
+            error((m.initializerRefused or {"evaluate: no core initializer"})[1], 0)
+        end
+        fn = m.initializer
+    end
+    for _, f in ipairs(initializing and {} or m.functions) do
         if f.node == owner.body or f.var ~= nil and not f.nested and m.vars[f.var].definition == owner.definition then
             fn = f
         end
@@ -3278,7 +3363,9 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     end
     ev.varOf = {}
     for n, v in ipairs(m.vars) do
-        if v.definition ~= nil then
+        -- The initializer's variables are its own: a function reads the
+        -- module binding it captures instead.
+        if v.definition ~= nil and (initializing or v.owner ~= INITIALIZER) then
             ev.varOf[v.definition] = n
         end
     end
@@ -3303,7 +3390,7 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     ev.g, ev.result = g, "tagged"
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
-    ev.types, ev.prepared = {}, {}
+    ev.types, ev.prepared, ev.hoisted = {}, {}, {}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
     local b = builder.new(g, {
         kindOf = function(_: any): string
@@ -3342,8 +3429,14 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
         write(ev, fn, varSlot(ev, named), guest.lower(ev, "namedVararg", fn.vararg.node), true)
         bindScope(ev, named)
     end
+    if initializing then
+        initializerEntry(ev, chosen, fn)
+    end
     exec(ev, fn.body)
-    if builder.reachable(b) and ev.cleanups ~= nil then
+    if builder.reachable(b) and initializing and ev.cleanups == nil then
+        -- A module with named exports answers its export table.
+        guest.lower(ev, "fallthrough", fn.node)
+    elseif builder.reachable(b) and ev.cleanups ~= nil then
         cleanups.ret(ev, owner.node, true)
     elseif builder.reachable(b) then
         guest.ret(ev, {})
@@ -3457,7 +3550,7 @@ export function programProfile(m: Module, options: any?, evaluated: any?): any
     local out: any = setmetatable({}, {__index = base})
     local record = evaluated or {}
     out.ownerGraph = function(p: any, owner: any): any
-        if owner.kind ~= "function" or owner.scope.name ~= (options and options.module) then
+        if owner.kind ~= "function" and owner.kind ~= "module" or owner.scope.name ~= (options and options.module) then
             return nil
         end
         local ok, g = xpcall(ownerGraph, debug.traceback, m, p, owner, options)

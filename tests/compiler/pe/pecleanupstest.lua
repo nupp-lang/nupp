@@ -649,7 +649,7 @@ function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
     end
     -- So are the closures, those that take what they capture included.
     for key, route in pairs(taken) do
-        -- The module's initializer has no route.
+        -- The module's initializer, which acquires cleanups, among them.
         if route ~= false then
             test.eq(route, true, tostring(key) .. ": " .. shown(route))
         end

@@ -149,9 +149,20 @@ function M.supportedFunctionsAreTheEvaluators()
     end
 end
 
+-- The module initializer, which declares a record, exports a function and a
+-- constant and keeps module state, is the evaluator's too.
+function M.theInitializerIsTheEvaluators()
+    local first = piece.routes[1]
+    test.eq(first, true, type(first) == "table" and table.concat(first, "; ") or tostring(first))
+    local made = route.summary(NAME, {piece})
+    test.eq(made.initializers, 1)
+    test.eq(made.initializersEvaluator, 1)
+    test.eq(made.initializersFunctiongraph, 0)
+end
+
 function M.theRestFallBackWithTheirReason()
     local taken = routes()
-    test.eq(piece.routes[1], false, "the initializer takes no route")
+
     -- Every refusal of the core form is recorded, not only the first.
     local reasons = taken.widen
     test.eq(type(reasons), "table")
