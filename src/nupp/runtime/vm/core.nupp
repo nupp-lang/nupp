@@ -2,8 +2,7 @@ module nupp.runtime.vm.core
 
 -- The native interpreter core's leaf handlers cover moves, constants,
 -- arithmetic, comparisons, branches, cells, upvalues, lengths and array reads.
--- They lower through `nupp.compiler.clif.lower` in handler mode. Back edges
--- and frame transitions continue through the frame policy in `calls`.
+-- Back edges and frame transitions continue through the frame policy in `calls`.
 const native = require("nupp.runtime.vm.intrinsics")
 const program = require("nupp.runtime.vm.program")
 const slots = require("nupp.runtime.vm.slots")

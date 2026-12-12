@@ -70,3 +70,7 @@ keep fixtures that exercise retained compatibility or rejection. Use
 instruction records to check image usage because name pools also hold
 ordinary strings. Regenerate derived tables and verify that removing
 legacy rows leaves the native bytecode IDs unchanged.
+
+Dispositions of removed callers, one line each:
+
+- `project.emit` entry `nupp.compiler.clif.lower` (the CLIF bootstrap tool image): removed with the CLIF text lowerer and its frozen graph adapters; no successor.

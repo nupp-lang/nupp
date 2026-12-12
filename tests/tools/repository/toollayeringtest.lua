@@ -135,7 +135,7 @@ function M.theReadingFindsEachShapeOfEdge()
 end
 
 -- Core sources may use the checked graph frontend, but never the frozen tools.
-local FROZEN_PREFIXES = {"nupp.compiler.vm.legacy", "nupp.compiler.clif.legacy", "nupp.compiler.vm.convert"}
+local FROZEN_PREFIXES = {"nupp.compiler.vm.legacy", "nupp.compiler.vm.convert"}
 
 local function frozenName(value)
     for _, prefix in ipairs(FROZEN_PREFIXES) do
@@ -236,17 +236,9 @@ function M.theCoreBoundaryReadingRejectsFrozenImportsAndEmitAliases()
         return #coreReaches(text, "src/nupp/runtime/core/example.nupp")
     end
 
-    for _, name in ipairs({
-        "legacylower",
-        "legacyemit",
-        "legacyimage",
-        "legacygraph",
-        "legacynativegraph",
-        "convert"
-    }) do
+    for _, name in ipairs({"legacylower", "legacyemit", "legacyimage", "convert"}) do
         assert(count('local tool = require("nupp.compiler.vm.' .. name .. '")') > 0, name)
     end
-    assert(count('return require("nupp.compiler.clif.legacygraph")') > 0, "frozen CLIF adapter")
     assert(count('return pcall(require, "nupp.compiler.vm.legacylower")') > 0, "protected import")
     assert(count('return require("nupp.compiler.vm." .. name)') > 0, "computed compiler module")
     assert(count('return require(name)') > 0, "unproven dynamic import")
