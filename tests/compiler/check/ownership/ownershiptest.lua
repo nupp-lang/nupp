@@ -4610,12 +4610,43 @@ function M.pinsProveAndAnchorManagedPointers()
         )
     )
     testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
-    -- The legacy lowering passed a pinned argument as its C pointer. The core
-    -- does not execute `own.pin` yet and says so; when it does, this becomes
-    -- the run that shows the pinned pointer reaching the C function.
-    local lowered, refusal = pcall(program.image, result, "ownership-test")
-    assert(not lowered, "the core executes own.pin: assert what the pinned call passes")
-    assert(tostring(refusal):find("intrinsic execution is not established: pin", 1, true), tostring(refusal))
+    -- Pinned arguments lower to their C pointers.
+    program.image(result, "ownership-test")
+
+    -- And reach the C function as them: a pin is its pointer, here the string
+    -- it points into, once its anchor has been evaluated. The fragment above
+    -- lowers and does not run, since the core carries no `ffi` module for its
+    -- `ffi.cast`; this one states the same derivation with a static cast,
+    -- which the checker cannot prove, inside a function that holds a cleanup.
+    local length, number, anchored, closed = runGenerated(
+        table.concat(
+            {
+                "cdef function strlen(retains value: cstring): integer",
+                "cdef function atoi(releases value: cstring): integer",
+                "local anchored, closed = 0, 0",
+                "local function close(takes value: integer): nil closed = closed + value end",
+                "local function open(): affine(integer, close) return 7 end",
+                "local function measure(text: string): (integer, integer)",
+                "   local owner = open()",
+                "   local function anchor(): string",
+                "      anchored = anchored + 1",
+                "      return text",
+                "   end",
+                "   local handle: pinned(cstring) = @unsafe own.pin(text as cstring, anchor())",
+                "   local length = strlen(handle)",
+                "   return length, atoi(handle)",
+                "end",
+                "local length, number = measure('4217')",
+                "return length, number, anchored, closed",
+            },
+            "\n"
+        ),
+        "ownership-pin"
+    )
+    testAssert.eq(length, 4, "the pinned string's length in C")
+    testAssert.eq(number, 4217, "the pinned string's bytes in C")
+    testAssert.eq(anchored, 1, "the anchor is evaluated once")
+    testAssert.eq(closed, 7, "the function's owner still closes")
 
     testAssert.eq(
         codes(

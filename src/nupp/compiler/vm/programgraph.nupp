@@ -252,7 +252,9 @@ local executableintrinsics: {[string]: boolean} = {
     region = true,
     partition = true,
     -- A managed cell is made by coremanaged's factory (managedcalls).
-    manage = true
+    manage = true,
+    -- A pin is its pointer (taggedcalls.ownership).
+    pin = true
 }
 
 -- Whether the core runs ownership intrinsic call `node`: an executable one,

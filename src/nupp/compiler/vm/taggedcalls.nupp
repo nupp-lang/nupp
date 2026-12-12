@@ -1026,6 +1026,26 @@ export function ownership(ctx: any, node: any, count: integer): {integer}?
         end
         return results
     end
+    if operation == "pin" then
+        -- `own.pin(pointer, anchor)` answers the pointer once both are
+        -- evaluated. The core keeps no C pointer values: a pointer into
+        -- managed storage is that storage's own value, the string or struct
+        -- a foreign call passes by its bytes, so it holds what it points
+        -- into for as long as it lives and needs no further edge.
+        local present, kinds = {}, {}
+        for index = 1, math.min(#args, 2) do
+            present[index], kinds[index] = args[index], "tagged"
+        end
+        local operands = #present > 0 and ctx.operands(present, kinds) or {}
+        if operands == nil then
+            return nil
+        end
+        local results = {}
+        for index = 1, count do
+            results[index] = index == 1 and operands[1] or ctx.emit(node, "Nil", {}, "tagged")
+        end
+        return results
+    end
     local sources = operation == "partition" and {args[2], args[3]} or {operation == "region" and args[2] or args[1]}
     local present, kinds = {}, {}
     for index = 1, math.min(count, #sources) do
