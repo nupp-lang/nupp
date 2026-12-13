@@ -1164,6 +1164,89 @@ function M.sessionPinsLogicalLibrariesWithoutASeparateReloadMapping()
     testAssert.eq(result.reason.kind, "native-artifact")
 end
 
+function M.projectLogicalLibrariesPinAndObserveTheirCompanions()
+    local libraries = require("nupp.compiler.project.libraries")
+    local fs = require("nupp.compiler.fs")
+    local physics, companion = libraries.filename("physics"), libraries.filename("companion")
+    for _, edited in ipairs({physics, companion}) do
+        local dir = temporaryProject({
+            [
+                "nupp.lua"
+            ] = 'return { libraries = { physics = { search = {"."}, dependencies = {"companion"} }, companion = { search = {"."} } } }',
+            [physics] = "physics generation one",
+            [companion] = "companion generation one",
+            -- The authored name is an escaped literal, decoded as the checker decodes it.
+            [
+                "main.nupp"
+            ] = 'cdef function hot_logical_value(): int32 from "\\112hysics"\n'
+            .. "local function value(): number return hot_logical_value() end\nreturn value\n",
+        })
+        local session = hotSession.new(dir, {cache = false})
+        local built = session:initial({dir .. "/main.nupp"})
+        testAssert.eq(built.kind, "initial")
+        local notices = session:loaded(built.entryManifest.module, 1, built.entryManifest)
+        testAssert.eq(#notices.unverifiedLibraries, 0, "declared logical libraries have pinned identities")
+        local watched = {}
+        for _, input in ipairs(session:watchedInputs()) do
+            if input.kind == "native-artifact" then
+                watched[input.path] = true
+            end
+        end
+        assert(watched[fs.absolute(dir .. "/" .. physics)], "the selected library is watched")
+        assert(watched[fs.absolute(dir .. "/" .. companion)], "its declared companion is watched")
+        local path = fs.absolute(dir .. "/" .. edited)
+        write(path, "native generation two")
+        session:diskChanged(path, 2)
+        local prepared = session:prepare({path})
+        testAssert.eq(prepared.kind, "restart-required")
+        testAssert.eq(prepared.reason.kind, "native-artifact")
+        testAssert.eq(prepared.reason.path, path)
+    end
+end
+
+function M.rawDefaultLibraryNameCanBePinned()
+    local dir = temporaryProject({
+        ["nupp.lua"] = 'return { hotreload = { libraries = { ["<default>"] = "pinned.bin" } } }',
+        ["pinned.bin"] = "native bytes",
+        [
+            "main.nupp"
+        ] = 'cdef function hot_raw_default(): int32 from "<default>"\n'
+        .. "local function value(): number return hot_raw_default() end\nreturn value\n",
+    })
+    local session = hotSession.new(dir, {cache = false})
+    local built = session:initial({dir .. "/main.nupp"})
+    testAssert.eq(built.kind, "initial")
+    local notices = session:loaded(built.entryManifest.module, 1, built.entryManifest)
+    testAssert.eq(#notices.unverifiedLibraries, 0, "a literal loader name is a library a pin can name")
+    assert(built.entryCode:find(session.libraryPaths["<default>"], 1, true), "the module loads the pinned artifact")
+end
+
+function M.explicitHotLibraryPinsOverrideLogicalResolutionIncludingMissingFiles()
+    local name = require("nupp.compiler.project.libraries").filename("physics")
+    for _, missing in ipairs({false, true}) do
+        local files = {
+            [
+                "nupp.lua"
+            ] = 'return { libraries = { physics = {search = {"."}} }, hotreload = { libraries = {physics = "pinned.bin"} } }',
+            ["pinned.bin"] = "explicit development artifact",
+            [
+                "main.nupp"
+            ] = 'cdef function hot_explicit_pin(): int32 from "physics"\n'
+            .. "local function value(): number return hot_explicit_pin() end\nreturn value\n",
+        }
+        if not missing then
+            files[name] = "ordinary selected artifact"
+        end
+        local dir = temporaryProject(files)
+        local session = hotSession.new(dir, {cache = false})
+        local built = session:initial({dir .. "/main.nupp"})
+        testAssert.eq(built.kind, "initial", "an explicit pin supplies the watch-mode resolution")
+        assert(built.entryCode:find(session.libraryPaths.physics, 1, true), "the module loads the pinned artifact")
+        local selected = require("nupp.compiler.fs").canonical(dir .. "/" .. name)
+        assert(not built.entryCode:find(selected, 1, true), "the logical resolution is replaced")
+    end
+end
+
 function M.headerWatchPathsCollapseDuplicateSpellingsButKeepConsumers()
     local dir = temporaryProject({
         ["api.h"] = "int hot_duplicate(void);\n",

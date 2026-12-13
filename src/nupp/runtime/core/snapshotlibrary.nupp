@@ -17,3 +17,4 @@ export const SNAPSHOT_RESTORE_THREAD: uint64 = 249ULL
 export const SNAPSHOT_NEW_THREAD: uint64 = 250ULL
 export const SNAPSHOT_FILL_THREAD: uint64 = 251ULL
 export const SNAPSHOT_STEP_THREAD: uint64 = 252ULL
+export const SNAPSHOT_DATA_STACK: uint64 = 255ULL

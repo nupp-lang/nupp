@@ -409,7 +409,9 @@ UNITS[#UNITS + 1] = {
         {"datastackunits", "unwind", 1},
         {"datastackunits", "traced", 2},
         {"datastackunits", "commits", 1},
-        {"datastackunits", "running", 1}
+        {"datastackunits", "running", 1},
+        {"datastackunits", "snapshot", 2},
+        {"datastackunits", "refusals", 1}
     },
     cases = function()
         -- Each answers 0, or the bits of the checks that failed.
@@ -433,6 +435,21 @@ UNITS[#UNITS + 1] = {
         -- and in one.
         for _, steps in ipairs({1, 3, 100000}) do
             cases[#cases + 1] = {"running", {steps}, 0}
+        end
+        -- A parked thread's stacks through a checkpoint image: restored
+        -- while the original is mapped and after it is given back, plain,
+        -- collecting at every allocation and across an incremental cycle.
+        for how = 0, 1 do
+            for mode = 0, 2 do
+                cases[#cases + 1] = {"snapshot", {how, mode}, 0}
+            end
+        end
+        -- Each damage is refused for its own reason: a word, marks at
+        -- capture, bounds, frames, marks, a mark past the stacks, then
+        -- references past a cursor, onto a kept word and onto a held
+        -- window slot.
+        for which = 0, 8 do
+            cases[#cases + 1] = {"refusals", {which}, 0}
         end
 
         return cases
