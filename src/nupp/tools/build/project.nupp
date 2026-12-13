@@ -713,22 +713,10 @@ local function buildOne(root: string?, opts: project.BuildOptions?): integer
         mine[#mine + 1] = output
     end
     table.sort(mine)
-    -- Retiring a case alias must not remove a file still owned by this target.
-    local caseOwnedOutputs: {[string]: boolean} = {}
-    if package.config:sub(1, 1) == "\\" then
-        for output in pairs(newState.outputs) do
-            caseOwnedOutputs[fs.absolute(output):lower()] = true
-        end
-    end
     -- A launcher or a running program can still be opening an older core
     -- generation's sidecars. Keep them until the output directory is cleaned.
     local coreSidecars = coreBinary and primaryArtifact and primaryArtifact .. ".core/" or nil
-    for _, output in ipairs(oldState.targets[targetKey] or {}) do
-        local retained = coreSidecars ~= nil and output:sub(1, #coreSidecars) == coreSidecars
-        if not retained and not newState.outputs[output] and not caseOwnedOutputs[fs.absolute(output):lower()] then
-            os.remove(output)
-        end
-    end
+    project.retireOutputs(oldState.targets[targetKey] or {}, newState.outputs, coreSidecars)
     newState.targets[targetKey] = mine
     -- What the build produced, for a caller that has to report it rather than leave it
     -- on disk to be discovered. Same shape of favour as opts.diagnostics.
@@ -800,6 +788,25 @@ local function buildOne(root: string?, opts: project.BuildOptions?): integer
     end
 
     return 0
+end
+
+--- Removes the `previous` outputs of a target that `outputs` no longer has,
+--- except those under `retainedPrefix`. On Windows, differently cased paths
+--- name one file, so retiring a case alias keeps an output the target still
+--- owns through another spelling.
+function project.retireOutputs(previous: {string}, outputs: {[string]: boolean}, retainedPrefix: string?): nil
+    local caseOwnedOutputs: {[string]: boolean} = {}
+    if package.config:sub(1, 1) == "\\" then
+        for output in pairs(outputs) do
+            caseOwnedOutputs[fs.absolute(output):lower()] = true
+        end
+    end
+    for _, output in ipairs(previous) do
+        local retained = retainedPrefix ~= nil and output:sub(1, #retainedPrefix) == retainedPrefix
+        if not retained and not outputs[output] and not caseOwnedOutputs[fs.absolute(output):lower()] then
+            os.remove(output)
+        end
+    end
 end
 
 --- Builds one selected platform or every configured platform. The per-platform loop
