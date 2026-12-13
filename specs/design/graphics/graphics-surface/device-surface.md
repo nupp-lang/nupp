@@ -26,14 +26,17 @@ Input, gamepads and audio each require measurements and lifetime
 coverage.
 
 On native, the provider is SDL3, a pinned prebuilt library reached through
-`cdef` declarations, with a polling event API. Where the event loop lives
-and how it resumes a parked program is an open question in the
-[window design](window-design.md#platform-driver). Preserve host-supplied
-surfaces for embedding. Compare native providers on event delivery,
-embedded use and package size, with SDL3 as the provider `io.window` is
-built on. Tecs is switching its windowing from winit to SDL3 as well. The
-winit references below describe the Rust host Tecs has at its baseline
-commit.
+`cdef` declarations, with a polling event API. `io.window` is built on it,
+as the [window design](window-design.md#what-this-specifies) says, and so
+are the windowed keyboard and pointer. SDL3 also has gamepad and audio
+device subsystems, so `io.gamepad` and the audio device are built on the
+same pinned library unless their measurements show a reason not to. Where
+the event loop lives and how it resumes a parked program is an open
+question in the [window design](window-design.md#platform-driver).
+Preserve host-supplied surfaces for embedding. Record SDL3's event
+delivery, embedded use and package size. Tecs is switching its windowing
+from winit to SDL3 as well. The winit and `gilrs` references below
+describe the Rust host Tecs has at its baseline commit.
 
 ### Scope
 
@@ -87,8 +90,8 @@ then measure input, gamepad and audio consumers separately.
 
 ### Provider cost
 
-Use the native package closure to keep optional device libraries
-out of programs that do not need them. Verify both the absence
+Use the native package closure to keep SDL3 out of programs that do not
+need it. Verify both the absence
 of those imports in a headless package and actual presentation in
 a package using the selected provider. Keep the Nupp surface stable
 across changes to the provider.
@@ -100,7 +103,7 @@ required by the platform. The program presents; an OS-owned or
 embedding-owned loop requests each redraw. Worker code sends work to that loop without borrowing expired
 window state. Verify resize, close, cancellation and device teardown.
 
-Record native library pins, package size, build latency, notices and
+Record the SDL3 pin, package size, build latency, notices and
 the core's no-Rust and offline behavior. Keep the provider outside
 the closure of programs that do not use a window.
 
