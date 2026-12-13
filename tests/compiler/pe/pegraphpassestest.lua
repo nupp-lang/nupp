@@ -1,0 +1,377 @@
+-- The graph stage's passes one at a time (nupp.compiler.pe.graphstage):
+-- each case builds a small graph, runs one pass over it alone, and holds
+-- the graph to answering what it answered and leaving the memory it left.
+-- The graphs are run by the model of the native operations (graphrun.lua).
+-- pegraphstagetest runs the whole pipeline over derived handlers, which
+-- make only the shapes the handlers have; these are the shapes a pass
+-- allows, whether or not a handler makes them yet.
+local test = require("assert")
+local paths = require("helpers.paths")
+local graph = require("nupp.compiler.vm.graph")
+local graphstage = require("nupp.compiler.pe.graphstage")
+local graphrun = dofile(paths.tests .. "/compiler/pe/graphrun.lua")
+local M = {}
+
+local CONTEXT = 0x100
+-- The context's words: one a case reads once, a bound, and the word a loop
+-- reads and writes.
+local INPUT, BOUND, WORD = 0, 8, 16
+local LOAD = {kind = "int64", signed = true, source = "borrowed", width = 8, write = false}
+local STORE = {kind = "int64", signed = true, source = "borrowed", width = 8, write = true}
+
+-- A leaf graph of the handler's six parameters, the fifth the context,
+-- and what builds it: `emit`, `literal`, `load` and `store` of a context
+-- word, `block` of as many parameters (of `kind`, an integer otherwise),
+-- and the terminators.
+local function builder()
+    local g = graph.newNative({"voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr"}, "int64", "leaf")
+    local make = {g = g}
+
+    function make.emit(b, op, args, kind)
+        return graph.emitNative(g, b, op, args, kind)
+    end
+
+    function make.literal(b, value)
+        return make.emit(b, "NativeConstant", {tostring(value)}, "int64")
+    end
+
+    function make.load(b, offset, contract)
+        return make.emit(b, "NativeLoad", {5, make.literal(b, offset), contract or LOAD}, "int64")
+    end
+
+    function make.store(b, offset, value, contract)
+        make.emit(b, "NativeStore", {5, make.literal(b, offset), value, contract or STORE})
+    end
+
+    function make.block(count, kind)
+        local b = graph.block(g)
+        for i = 1, count do
+            b.params[i] = graph.nativeValue(g, kind or "int64")
+        end
+
+        return b
+    end
+
+    function make.jump(b, to, args)
+        b.term = {kind = "jump", edges = {{target = to.id, args = args}}, pos = 0}
+    end
+
+    function make.branch(b, value, yes, yesArgs, no, noArgs)
+        b.term = {
+            kind = "branch",
+            value = value,
+            edges = {{target = yes.id, args = yesArgs}, {target = no.id, args = noArgs}},
+            pos = 0
+        }
+    end
+
+    function make.answer(b, value)
+        b.term = {kind = "return", value = value, edges = {}, pos = 0}
+    end
+
+    return make
+end
+
+-- `g` through pass `name` alone, once, held to leaving every block reading
+-- only its own values: how many changes the pass made.
+local function ran(g, name)
+    local report = graphstage.optimize(g, {pipeline = {{name = name, passes = {name}}}, check = true})
+    return report.passes[name].changes
+end
+
+-- What `g` answers over a context of `words`, and the context it leaves.
+local function answer(g, words)
+    local memory = {}
+    for offset, word in pairs(words) do
+        memory[CONTEXT + offset] = word
+    end
+
+    return graphrun.run(g, {0, 0, 0, 0, CONTEXT, 0}, nil, 100000, memory), memory
+end
+
+-- Holds `g` to answering and leaving what `reference` does, over each
+-- context of `contexts`.
+local function same(g, reference, contexts, label)
+    for at, words in ipairs(contexts) do
+        local expected, left = answer(reference, words)
+        local got, memory = answer(g, words)
+        test.eq(got, expected, ("%s: context %d"):format(label, at))
+        for address, word in pairs(left) do
+            test.eq(memory[address], word, ("%s: context %d, word at %d"):format(label, at, address))
+        end
+    end
+end
+
+local function count(b, name)
+    local found = 0
+    for _, op in ipairs(b.op) do
+        if op == name then
+            found = found + 1
+        end
+    end
+
+    return found
+end
+
+-- A loop whose header loads the context's word and adds it to a sum, ten
+-- times round, and answers the sum. The header goes on to a second block,
+-- which goes back to it. `shape` says what else the loop does:
+--   own      the header goes back to itself every other time round
+--   bumps    the header stores the word and one, after it loads it
+--   stores   the second block stores the sum as the word
+--   narrow   the loads and stores are of the word's low four bytes
+--   unsigned the second block loads the word's low four bytes unsigned and
+--            adds them to the sum, where the header loads them signed
+local function summing(shape)
+    local make = builder()
+    local emit, literal = make.emit, make.literal
+    local width = (shape.narrow or shape.unsigned) and 4 or 8
+    local load = {kind = "int64", signed = true, source = "borrowed", width = width, write = false}
+    local store = {kind = "int64", signed = true, source = "borrowed", width = width, write = true}
+
+    local entry, head, second, done = make.block(0), make.block(2), make.block(2), make.block(1)
+    local zero = literal(entry, 0)
+    make.jump(entry, head, {zero, zero})
+
+    local i, sum = head.params[1], head.params[2]
+    local word = make.load(head, WORD, load)
+    if shape.bumps then
+        make.store(head, WORD, emit(head, "IAdd", {word, literal(head, 1)}, "int64"), store)
+    end
+    local added = emit(head, "IAdd", {sum, word}, "int64")
+    local stepped = emit(head, "IAdd", {i, literal(head, 1)}, "int64")
+    if shape.own then
+        local low = emit(head, "IAnd", {stepped, literal(head, 1)}, "int64")
+        local odd = emit(head, "NativeICmp", {low, literal(head, 0), "~="}, "boolean")
+        make.branch(head, odd, head, {stepped, added}, second, {stepped, added})
+    else
+        make.jump(head, second, {stepped, added})
+    end
+
+    i, sum = second.params[1], second.params[2]
+    if shape.stores then
+        -- More than four bytes hold, so a narrow store keeps only part.
+        make.store(second, WORD, emit(second, "IAdd", {sum, literal(second, 0x300000000)}, "int64"), store)
+    end
+    if shape.unsigned then
+        local unsigned = {kind = "int64", signed = false, source = "borrowed", width = 4, write = false}
+        sum = emit(second, "IAdd", {sum, make.load(second, WORD, unsigned)}, "int64")
+    end
+    local more = emit(second, "NativeICmp", {i, literal(second, 10), "<"}, "boolean")
+    make.branch(second, more, head, {i, sum}, done, {sum})
+    make.answer(done, done.params[1])
+
+    return make.g, head
+end
+
+-- Contexts whose word is small, negative in its low four bytes, and wider
+-- than four bytes.
+local WORDS = {{[WORD] = 5}, {[WORD] = 0xfffffff0}, {[WORD] = 0x7000000012}}
+
+function M.test_carry_passes_round_the_word_a_header_loads()
+    for _, shape in ipairs({{}, {own = true}, {stores = true}, {stores = true, own = true}, {unsigned = true}}) do
+        local label = next(shape) or "plain"
+        local g, head = summing(shape)
+        test.eq(ran(g, "carry"), 1, label .. ": taken")
+        test.eq(count(head, "NativeLoad"), 0, label .. ": the header loads nothing")
+        test.eq(#head.params, 3, label .. ": the header takes the word")
+        same(g, summing(shape), WORDS, label)
+    end
+end
+
+-- The header's own way back passes the word as the header leaves it: what
+-- it stored, not what it loaded.
+function M.test_carry_passes_what_the_header_stored_round_its_own_edge()
+    for _, shape in ipairs({{bumps = true, own = true}, {bumps = true}, {bumps = true, own = true, stores = true}}) do
+        local label = shape.stores and "stores" or shape.own and "own" or "bumps"
+        local g, head = summing(shape)
+        test.eq(ran(g, "carry"), 1, label .. ": taken")
+        test.eq(count(head, "NativeLoad"), 0, label .. ": the header loads nothing")
+        same(g, summing(shape), WORDS, label)
+    end
+end
+
+-- A store of fewer bytes than its value has leaves memory holding part of
+-- the value, and a load of other signedness reads another word.
+function M.test_carry_passes_only_the_word_a_load_would_read()
+    for _, shape in ipairs({{narrow = true, stores = true}, {narrow = true, bumps = true, own = true}}) do
+        local label = shape.bumps and "narrow bump" or "narrow store"
+        local g = summing(shape)
+        ran(g, "carry")
+        same(g, summing(shape), WORDS, label)
+    end
+    -- The second block's unsigned load is not the header's signed one: the
+    -- block takes the word from the header and still loads its own.
+    local g, head = summing({unsigned = true})
+    test.eq(ran(g, "carry"), 1, "unsigned: taken")
+    test.eq(#g.blocks[head.id + 1].params, 3, "unsigned: the second block takes the word")
+    same(g, summing({unsigned = true}), WORDS, "unsigned")
+end
+
+-- A loop that counts to the context's bound, adding to a sum each time
+-- round a product: of a word the entry loaded and three, or where `varies`
+-- of the count and three. It tests the count in its header and steps it in
+-- a second block.
+local function multiplying(varies)
+    local make = builder()
+    local emit, literal = make.emit, make.literal
+    local entry, head, body, done = make.block(0), make.block(4), make.block(4), make.block(1)
+    local zero = literal(entry, 0)
+    make.jump(entry, head, {zero, zero, make.load(entry, INPUT), make.load(entry, BOUND)})
+
+    local p = head.params
+    local more = emit(head, "NativeICmp", {p[1], p[4], "<"}, "boolean")
+    make.branch(head, more, body, {p[1], p[2], p[3], p[4]}, done, {p[2]})
+
+    p = body.params
+    local product = emit(body, "NativeIMul", {varies and p[1] or p[3], literal(body, 3)}, "int64")
+    local added = emit(body, "IAdd", {p[2], product}, "int64")
+    local stepped = emit(body, "IAdd", {p[1], literal(body, 1)}, "int64")
+    make.jump(body, head, {stepped, added, p[3], p[4]})
+    make.answer(done, done.params[1])
+
+    return make.g, entry, body
+end
+
+local COUNTS = {
+    {[INPUT] = 7, [BOUND] = 0},
+    {[INPUT] = 7, [BOUND] = 1},
+    {[INPUT] = -3, [BOUND] = 2},
+    {[INPUT] = 11, [BOUND] = 9}
+}
+
+function M.test_hoist_makes_before_a_loop_what_the_loop_does_not_change()
+    local g, entry, body = multiplying(false)
+    test.eq(ran(g, "hoist"), 1, "taken")
+    test.eq(count(body, "NativeIMul"), 0, "the loop multiplies nothing")
+    test.eq(count(entry, "NativeIMul"), 1, "the entry multiplies once")
+    same(g, multiplying(false), COUNTS, "hoist")
+    -- What is left reads the count or the sum.
+    test.eq(ran(g, "hoist"), 0, "taken once")
+
+    local varying = multiplying(true)
+    test.eq(ran(varying, "hoist"), 0, "a product of the count is left")
+end
+
+function M.test_peel_copies_a_loop_before_itself()
+    local g, entry = multiplying(false)
+    local head = entry.term.edges[1].target
+    test.eq(ran(g, "peel"), 2, "both blocks copied")
+    test.eq(#g.blocks, 6, "two blocks added")
+    test.eq(entry.term.edges[1].target, 5, "the entry enters the copy")
+    for _, e in ipairs(g.blocks[6].term.edges) do
+        test.eq(e.target, head, "the copy goes round into the loop")
+    end
+    same(g, multiplying(false), COUNTS, "peel")
+end
+
+-- A loop that counts in the low sixteen bits of a word it passes round
+-- with a tag above them, from the context's word to ten, and answers the
+-- count: the header masks the tag off, the second block puts it on.
+-- Where `bare` the second block passes the count round with no tag.
+local function tagged(bare)
+    local make = builder()
+    local emit, literal = make.emit, make.literal
+    local entry, head, body, done = make.block(0), make.block(1), make.block(1), make.block(1)
+    make.jump(entry, head, {make.load(entry, INPUT)})
+
+    local counted = emit(head, "IAnd", {head.params[1], literal(head, 0xffff)}, "int64")
+    local more = emit(head, "NativeICmp", {counted, literal(head, 10), "<"}, "boolean")
+    make.branch(head, more, body, {counted}, done, {counted})
+
+    local stepped = emit(body, "IAdd", {body.params[1], literal(body, 1)}, "int64")
+    local passed = bare and stepped or emit(body, "IOr", {stepped, literal(body, 0x70000)}, "int64")
+    make.jump(body, head, {passed})
+    make.answer(done, done.params[1])
+
+    return make.g, head, body
+end
+
+function M.test_rotate_masks_at_a_loops_end_what_its_header_masked()
+    local contexts = {{[INPUT] = 0}, {[INPUT] = 0x30004}, {[INPUT] = 10}, {[INPUT] = 0x5ffff}}
+    local g, head, body = tagged(false)
+    test.eq(ran(g, "rotate") > 0, true, "taken")
+    test.eq(count(head, "IAnd"), 0, "the header masks nothing")
+    test.eq(count(body, "IAnd"), 1, "the second block masks what it tagged")
+    same(g, tagged(false), contexts, "rotate")
+
+    local bare = tagged(true)
+    test.eq(ran(bare, "rotate"), 0, "a word passed round with no tag is left")
+end
+
+-- A block that tests a flag and answers the context's word and a hundred,
+-- or less a hundred, entered three ways: with the flag a literal, with the
+-- truth the entry branched on, and with a word nothing is known of.
+local function flagged()
+    local make = builder()
+    local emit, literal = make.emit, make.literal
+    local entry, set, other, test1 = make.block(0), make.block(1), make.block(1), make.block(2)
+    local direct, yes, no = make.block(2, "boolean"), make.block(1), make.block(1)
+    -- `direct` takes a truth and a word.
+    direct.params[2] = graph.nativeValue(make.g, "int64")
+
+    local word = make.load(entry, INPUT)
+    local negative = emit(entry, "NativeICmp", {word, literal(entry, 0), "<"}, "boolean")
+    make.branch(entry, negative, set, {word}, other, {word})
+
+    -- A literal flag, and a word that is more than twenty or not.
+    make.jump(set, test1, {literal(set, 1), set.params[1]})
+    local big = emit(other, "NativeICmp", {other.params[1], literal(other, 20), ">"}, "boolean")
+    make.branch(other, big, direct, {big, other.params[1]}, test1, {other.params[1], other.params[1]})
+
+    local flag = emit(test1, "NativeICmp", {test1.params[1], literal(test1, 0), "~="}, "boolean")
+    make.branch(test1, flag, yes, {test1.params[2]}, no, {test1.params[2]})
+    make.branch(direct, direct.params[1], yes, {direct.params[2]}, no, {direct.params[2]})
+
+    make.answer(yes, emit(yes, "IAdd", {yes.params[1], literal(yes, 100)}, "int64"))
+    make.answer(no, emit(no, "ISub", {no.params[1], literal(no, 100)}, "int64"))
+
+    return make.g, {set = set, other = other, test = test1, direct = direct, yes = yes}
+end
+
+function M.test_thread_sends_an_edge_past_a_branch_it_decides()
+    local g, blocks = flagged()
+    test.eq(ran(g, "thread"), 2, "two edges threaded")
+    test.eq(blocks.set.term.edges[1].target, blocks.yes.id, "a literal flag decides")
+    test.eq(blocks.other.term.edges[1].target, blocks.yes.id, "a branch's own truth decides")
+    test.eq(blocks.other.term.edges[2].target, blocks.test.id, "a word nothing is known of does not")
+    same(g, flagged(), {{[INPUT] = -5}, {[INPUT] = 0}, {[INPUT] = 7}, {[INPUT] = 21}}, "thread")
+    test.eq(ran(g, "thread"), 0, "taken once")
+end
+
+-- A word with a tag put on, tested for being zero: it never is. Where
+-- `bare` the word has no tag. What is not zero answers its low byte
+-- masked again to sixteen bits, which clears nothing.
+local function testing(bare)
+    local make = builder()
+    local emit, literal = make.emit, make.literal
+    local entry, none, some = make.block(0), make.block(0), make.block(1)
+    local word = make.load(entry, INPUT)
+    local tagged = bare and word or emit(entry, "IOr", {word, literal(entry, 0x7fff000000000000)}, "int64")
+    local nothing = emit(entry, "NativeICmp", {tagged, literal(entry, 0), "=="}, "boolean")
+    make.branch(entry, nothing, none, {}, some, {tagged})
+    make.answer(none, literal(none, -1))
+
+    local low = emit(some, "IAnd", {some.params[1], literal(some, 0xff)}, "int64")
+    local again = emit(some, "IAnd", {low, literal(some, 0xffff)}, "int64")
+    make.answer(some, again)
+
+    return make.g, entry, some, low
+end
+
+function M.test_bits_decides_a_test_the_bits_of_a_word_settle()
+    local contexts = {{[INPUT] = 0}, {[INPUT] = 0x1234}, {[INPUT] = -1}}
+    local g, entry, some, low = testing(false)
+    test.eq(ran(g, "bits"), 2, "a branch and a mask")
+    test.eq(entry.term.kind, "jump", "the branch is a jump")
+    test.eq(entry.term.edges[1].target, some.id, "to where a word that is not zero goes")
+    test.eq(some.term.value, low, "the second mask is the first")
+    same(g, testing(false), contexts, "bits")
+
+    local bare, bareEntry = testing(true)
+    test.eq(ran(bare, "bits"), 1, "bare: the mask alone")
+    test.eq(bareEntry.term.kind, "branch", "a word nothing is known of is still tested")
+    same(bare, testing(true), contexts, "bare")
+end
+
+return M

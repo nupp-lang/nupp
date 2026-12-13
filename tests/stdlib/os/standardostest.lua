@@ -173,10 +173,7 @@ return describe(facts), monotonic, wall, random, ordered, bytes
     test.eq(#parsed.errors, 0)
     local diagnostics = checker.check(parsed, "system-services.nupp", env)
     test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
-    if program.onVm() then
-        local image = program.image(parsed, "systemservices")
-        assert(program.names(image, "nupp.runtime.standardos"))
-    end
+    assert(program.names(program.image(parsed, "systemservices"), "nupp.runtime.standardos"))
     assert(
         parsed.effects["runtime.system"]
         and parsed.effects["runtime.clocks"]

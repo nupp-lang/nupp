@@ -392,6 +392,28 @@ local function exiting(id: integer?): integer?
     return n + f.id
 end
 
+-- A do expression returned: each yield returns its value, read before the
+-- file closes, and a file the do expression opens closes first.
+local function picked(id: integer): integer
+    local f = open(id)
+    return do
+        if id > 1 then
+            yield f.id * 10
+        end
+        local g = open(id + 1)
+        yield f.id * 10 + g.id
+    end
+end
+
+-- A switch returned: each arm returns its value the same way.
+local function selected(id: integer): integer
+    local f = open(id)
+    return switch id do
+        case 1 -> f.id * 10
+        else -> f.id
+    end
+end
+
 -- An owner dropped, released at the drop and not again.
 local function dropped(id: integer): integer
     local f = open(id)
@@ -518,13 +540,14 @@ export const result = held(1) + failing(1) + temporary(2) + both(3) + second(4) 
     + maybe(1) + wrapped(1) + dropped(1) + dropping(1) + droppedFresh(1) + refilled(1) + handed(1) + lent(1)
     + captured(1) + uncalled(1) + adopted(1) + unboxed(1) + reboxed(1) + answered(1) + attempted(1)
     + several(1) + spread(1) + iterated(4) + (exiting(1) ?? 0)
+    + picked(1) + selected(1)
     + bundled(1) + bundling(1)
 local t = retained(1)
 ended(4)
 ]]
 
-local function checked()
-    local parsed = parser.parse(SOURCE, PATH)
+local function checked(source)
+    local parsed = parser.parse(source or SOURCE, PATH)
     test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, PATH, env, {
@@ -643,14 +666,16 @@ function M.ownersOfTheBodyAndTemporariesAreTheEvaluators()
         "reboxed",
         "answered",
         "attempted",
-        "retained"
+        "retained",
+        "picked",
+        "selected"
     }) do
         test.eq(taken[key], true, key .. ": " .. shown(taken[key]))
     end
     -- So are the closures, those that take what they capture included.
     for key, route in pairs(taken) do
-        -- The module's initializer has no route.
-        if key ~= "exiting" and route ~= false then
+        -- The module's initializer, which acquires cleanups, among them.
+        if route ~= false then
             test.eq(route, true, tostring(key) .. ": " .. shown(route))
         end
     end
@@ -668,20 +693,17 @@ function M.releasesAreTheEvaluators()
     test.eq(closes, 4, "File's close, Holder's, Box's and Faulty's")
 end
 
--- A function the evaluator refuses is built by `functiongraph` with the
--- cleanup variant still, so its owners release as they did.
-function M.refusedFunctionsReleaseThroughFunctiongraph()
-    local routedExiting = byName(routed).exiting
-    test.eq(count(routedExiting, "Destroy"), count(byName(lowered).exiting, "Destroy"), "exiting")
-    assert(count(routedExiting, "Destroy") > 0, "exiting releases f")
+-- An or-exit in a function that holds an owner is the evaluator's, and
+-- releases the owner on the exit as functiongraph does.
+function M.orExitsThatReleaseAreTheEvaluators()
+    test.eq(routes().exiting, true)
+    local mine = byName(routed).exiting
+    assert(count(mine, "Destroy") > 0, "exiting releases f")
+    assert(count(byName(lowered).exiting, "Destroy") >= count(mine, "Destroy"), "functiongraph releases f as often")
 end
 
--- Only the or-exit is refused, by name, and no function for acquiring
--- cleanups.
-function M.onlyOrExitsAreRefused()
-    local reasons = routes().exiting
-    test.eq(type(reasons), "table", "exiting: " .. shown(reasons))
-    assert(reasons[1]:find("orExitExpr", 1, true), "exiting: " .. reasons[1])
+-- No function is refused for a cleanup construct.
+function M.nothingIsRefused()
     local made = route.summary(NAME, {piece})
     for _, entry in ipairs(made.reasons) do
         assert(not entry.reason:find(cleanups.REFUSAL, 1, true), entry.reason)
@@ -736,10 +758,13 @@ local PATHS = {
     -- h on return; the construction takes the open's file before anything
     -- can fail.
     wrapped = 1,
-    -- f at the drop, and not on return.
-    dropped = 1,
-    -- f at the drop, and where it was not dropped, on return.
-    dropping = 1 + 1,
+    -- f at the drop, and not on return; and, since a function that drops
+    -- asks whether a release failed where `functiongraph` does, where the
+    -- open's statement ends.
+    dropped = 1 + 1,
+    -- f at the drop, and where it was not dropped, on return; and where the
+    -- open's statement ends, as in `dropped`.
+    dropping = 1 + 1 + 1,
     -- The fresh file at the drop, and not as the statement ends.
     droppedFresh = 1,
     -- f's new file on return; the first, consume's, never.
@@ -779,7 +804,12 @@ local PATHS = {
     -- anything can fail.
     attempted = 5,
     -- b on return; f on b's release's failure edge.
-    retained = 2
+    retained = 2,
+    -- f on the first yield's return and on the second open's failure edge;
+    -- g, then f, on the second yield's.
+    picked = 1 + 1 + 2,
+    -- f on each arm's return.
+    selected = 2
 }
 
 -- Where an owner is moved on some paths only, whether it is live there is
@@ -805,8 +835,348 @@ function M.everyPathOutReleases()
     end
 end
 
+-- Compiles `body`, functions appended to the fixture's opening, routed and
+-- through functiongraph alone, and answers each function's graph by name
+-- both ways with the route each took.
+local function bothWays(body)
+    local head = SOURCE:sub(1, (SOURCE:find("\n-- A file that holds the file it is given.", 1, true)))
+    local chosen = route.profile(tagged.forVersion(8))
+    local mine = program.compile(recordfactory.describe({checked(head .. body)}, NAME), chosen)
+    local theirs = program.compile(recordfactory.describe({checked(head .. body)}, NAME), tagged.forVersion(8))
+    local taken = {}
+    for _, owner in ipairs(mine.catalog.owners) do
+        if owner.kind == "function" then
+            taken[owner.name] = chosen.routes[owner]
+        end
+    end
+
+    return byName(mine), byName(theirs), taken
+end
+
+-- Each function of `body` is the evaluator's, which destroys an owner
+-- where functiongraph does and no more often: functiongraph also tests at
+-- run time the owners it already knows are not live.
+local function releasesAsFunctiongraph(body, names)
+    local mine, theirs, taken = bothWays(body)
+    for _, name in ipairs(names) do
+        test.eq(taken[name], true, name .. ": " .. shown(taken[name]))
+        local destroys = count(mine[name], "Destroy")
+        assert(destroys > 0, name .. " releases nothing")
+        assert(destroys <= count(theirs[name], "Destroy"), name .. " destroys more than functiongraph")
+        test.eq(invokes(mine[name]) > 0, invokes(theirs[name]) > 0, name .. " calls")
+    end
+end
+
+-- An owner a do expression yields or a switch gives passes to the local
+-- that binds the value, to the moved owner it refills or to the caller, as
+-- functiongraph transfers it; the function that holds it is built, where
+-- a refusal would fail the build (`route`).
+function M.ownersADoExpressionOrASwitchGivesPassOn()
+    releasesAsFunctiongraph(
+        [[
+local function yielding(id: integer): integer
+    local f = do
+        yield open(id)
+    end
+    return f.id
+end
+
+local function moving(id: integer): integer
+    local f = do
+        local g = open(id)
+        local h = open(id + 1)
+        if id > 1 then
+            yield h
+        end
+        yield g
+    end
+    return f.id
+end
+
+local function giving(id: integer): File
+    local n = id + 1
+    return do
+        local g = open(id)
+        yield open(n)
+    end
+end
+
+local function choosing(id: integer): File
+    local f = open(id + 4)
+    return switch id do
+        case 1 -> open(1)
+        case 2 -> f
+        else -> open(2)
+    end
+end
+
+local function switching(id: integer): integer
+    local f = switch id do
+        case 1 -> open(1)
+        case 2 -> do
+            local g = open(2)
+            yield g
+        end
+        else -> open(3)
+    end
+    return f.id
+end
+
+local function refilling(id: integer): integer
+    local f = open(id)
+    local n = consume(f)
+    f = switch id do
+        case 1 -> open(4)
+        else -> open(5)
+    end
+    local m = consume(f)
+    f = do
+        yield open(id + 5)
+    end
+    return n + m + f.id
+end
+]],
+        {"yielding", "moving", "giving", "choosing", "switching", "refilling"}
+    )
+end
+
+-- A fresh owner a `for`'s controls or a `repeat`'s test make is released
+-- after the loop or as the test ends, and a moved owner assigned nil among
+-- more values than targets stays moved, as in functiongraph.
+function M.temporariesOfLoopControlsAreReleased()
+    releasesAsFunctiongraph(
+        [[
+local function bounded(id: integer): integer
+    local n: integer = 0
+    for i = 1, idOf(open(id)) do
+        n = n + i
+    end
+    return n
+end
+
+local function tested(id: integer): integer
+    local n: integer = 0
+    repeat
+        n = n + 1
+    until idOf(open(n)) >= id
+    return n
+end
+
+local function upto(n: integer): (function(any, integer): integer?, any, integer)
+    return function(_: any, i: integer): integer?
+        if i >= n then
+            return nil
+        end
+        return i + 1
+    end, nil, 0
+end
+
+local function listed(id: integer): integer
+    local n: integer = 0
+    for i in upto(idOf(open(id))) do
+        n = n + i
+    end
+    return n
+end
+
+local function emptied(id: integer): integer
+    local f: File? = open(id)
+    local n: integer = 0
+    if f ~= nil then
+        n = consume(f)
+    end
+    f, n = nil, 2, idOf(open(1))
+    return n
+end
+]],
+        {"bounded", "tested", "listed", "emptied"}
+    )
+end
+
+-- `own.partition` in a function that holds an owner: the parts are views
+-- of a buffer that stays its holder's.
+function M.partitionsInAFunctionThatHoldsOwnersAreTheEvaluators()
+    releasesAsFunctiongraph(
+        [[
+local record Buffer
+    count: integer
+end
+
+local record Part
+    first: integer
+    count: integer
+end
+
+local function bound(exclusive buffer: Buffer, mid: integer): integer
+    local f = open(mid)
+    @unsafe do
+        local left, right = own.partition(
+            buffer,
+            Part(first = 1, count = mid),
+            Part(first = mid + 1, count = buffer.count - mid)
+        )
+        return left.first + left.count + right.first + right.count + f.id
+    end
+end
+]],
+        {"bound"}
+    )
+end
+
+-- What functiongraph refuses too stays refused, by its refusal: an owning
+-- temporary in a condition only some paths evaluate.
+function M.temporariesInAConditionAreRefusedAsFunctiongraphRefusesThem()
+    local head = SOURCE:sub(1, (SOURCE:find("\n-- A file that holds the file it is given.", 1, true)))
+    local body = "local function testing(id: integer): integer\n    if idOf(open(id)) > 1 then\n"
+        .. "        return 1\n    end\n    return 0\nend\n"
+    local ok, problem = pcall(
+        program.compile,
+        recordfactory.describe({checked(head .. body)}, NAME),
+        route.profile(tagged.forVersion(8))
+    )
+    test(not ok, "built")
+    test(tostring(problem):find("owning temporaries in a condition", 1, true), tostring(problem))
+    ok, problem = pcall(program.compile, recordfactory.describe({checked(head .. body)}, NAME), tagged.forVersion(8))
+    test(not ok, "functiongraph built it")
+    test(tostring(problem):find("owning temporaries in a condition", 1, true), tostring(problem))
+end
+
 function M.callsThatMakeOwnersAreMade()
     assert(invokes(byName(routed).known) >= 1, "open(3) runs when the program does")
+end
+
+-- The operation of graph `g` that makes `value`, and its arguments.
+local function made(g, value)
+    for _, block in ipairs(g.blocks) do
+        for at, dst in ipairs(block.dst) do
+            if dst == value and dst ~= 0 then
+                return block.op[at], block.args[at]
+            end
+        end
+    end
+end
+
+-- The string a core library call `id` is given as its key in graph `g`,
+-- for each such call, and the operation and arguments that make the value
+-- it is given after the key.
+local function keyed(g, id)
+    local out = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "LibCall" and block.args[at][1] == id then
+                local key, pooled = made(g, block.args[at][2])
+                test.eq(key, "K")
+                local constant = g.constants[pooled[1] + 1]
+                test.eq(constant.kind, "str")
+                local value, args = made(g, block.args[at][3])
+                out[#out + 1] = {key = constant.value, op = value, args = args}
+            end
+        end
+    end
+
+    return out
+end
+
+-- The graphs of `complete`'s program: its module initializer's, and its
+-- functions' by name with the owner each is.
+local function owned(complete)
+    local initializer, functions, ids = nil, {}, {}
+    for index, owner in ipairs(complete.catalog.owners) do
+        local g = complete.graphs[index]
+        if owner.kind == "module" and owner.scope.name == NAME then
+            initializer = g
+        elseif owner.kind == "function" and g.module == NAME then
+            functions[owner.name], ids[owner.name] = g, owner.id
+        end
+    end
+
+    return initializer, functions, ids
+end
+
+-- A function a type names as its cleanup (`affine(Token, spend)`) is found
+-- by its key where an owner of that type is released: an initializer the
+-- evaluator builds sets it there as it binds the function, as
+-- functiongraph's does: under the key `release` looks it up by, and the
+-- closure of `spend` itself. The initializer here holds no owner, so it is
+-- the evaluator's; case peCleanups runs `bundling` to that release.
+function M.theInitializerRegistersTheCleanupFunctionsTypesName()
+    local source = [[
+module pecleanups
+
+local record Token
+    n: integer
+end
+
+local spent: integer = 0
+
+local function spend(takes token: Token): nil
+    spent = spent * 10 + token.n
+end
+
+local type Held = affine(Token, spend)
+
+local function hold(n: integer): Held
+    return @unsafe own.adopt<Held>(Token(n = n))
+end
+
+local function release(n: integer): nil
+    local held = hold(n)
+end
+
+-- One that names itself, so is read through its own cell.
+local function drain(takes token: Token): nil
+    local again = drain
+    spent = spent * 10 + token.n
+end
+
+local type Drained = affine(Token, drain)
+
+-- One exported.
+export function settle(takes token: Token): nil
+    spent = spent * 10 + token.n
+end
+
+local type Settled = affine(Token, settle)
+
+export const result = spent
+]]
+    local built
+    for _, made in ipairs(
+        corepiece.compile(recordfactory.describe({checked(source)}, NAME), tagged.forVersion(corepiece.VERSION))
+    ) do
+        if made.module.name == NAME then
+            built = made
+        end
+    end
+    -- The piece's first owner is its module initializer.
+    test.eq(built.routes[1], true)
+    local evaluated = program.compile(
+        recordfactory.describe({checked(source)}, NAME),
+        route.profile(tagged.forVersion(8))
+    )
+    local graphed = program.compile(recordfactory.describe({checked(source)}, NAME), tagged.forVersion(8))
+    local library = require("nupp.compiler.vm.corelibrary")
+    for _, complete in ipairs({graphed, evaluated}) do
+        local initializer, functions, ids = owned(complete)
+        local sets = keyed(initializer, library.id("CLEANUP_SET"))
+        test.eq(#sets, 3)
+        -- Each value set is the closure of the function its key names: a
+        -- closure's first argument is the owner it runs.
+        local keys = {}
+        for _, set in ipairs(sets) do
+            local name = set.key:match("(%a+)$")
+            test.eq(set.op .. " of " .. name, "Closure of " .. name)
+            test.eq(set.args[1], ids[name])
+            keys[name] = set.key
+        end
+        test(keys.spend and keys.drain and keys.settle, "a cleanup function is not set")
+        -- The owner `release` holds is released by that key.
+        local gets = keyed(functions.release, library.id("CLEANUP_GET"))
+        test(#gets >= 1, "release looks no cleanup function up")
+        for _, get in ipairs(gets) do
+            test.eq(get.key, keys.spend)
+        end
+    end
 end
 
 function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()

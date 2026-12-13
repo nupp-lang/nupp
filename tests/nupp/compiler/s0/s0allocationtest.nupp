@@ -239,5 +239,136 @@ block0(v0: i64, v1: i64, v2: i64):
     pairAllocation.location[5] = pairAllocation.location[4]
     assert(not pcall(check.run, pair, t, pairAllocation))
 
+    -- The registers calls preserve are integer registers, so the floats a
+    -- loop carries round a call take none of them: what the loop only
+    -- reads keeps one each.
+    local saving = target(false)
+    saving.saveAcrossCalls = true
+    for r = 25, 29 do
+        saving.preservedInternal[r] = true
+    end
+    local carried = parse(
+        [[
+function %carried(i64, i64, f64, f64, f64, f64, f64, f64) -> f64 tail {
+    sig0 = (i64) -> i64 tail
+    fn0 = %callee sig0
+block0(v0: i64, v1: i64, v2: f64, v3: f64, v4: f64, v5: f64, v6: f64, v7: f64):
+    v8 = iconst.i64 0
+    jump block1(v8, v2, v3, v4, v5, v6, v7)
+block1(v9: i64, v10: f64, v11: f64, v12: f64, v13: f64, v14: f64, v15: f64):
+    v16 = call fn0(v0)
+    v17 = iadd v9, v16
+    v18 = fadd v10, v11
+    v19 = fadd v11, v12
+    v20 = fadd v12, v13
+    v21 = fadd v13, v14
+    v22 = fadd v14, v15
+    v23 = fadd v15, v10
+    v24 = icmp ult v17, v1
+    brif v24, block1(v17, v18, v19, v20, v21, v22, v23), block2(v18)
+block2(v25: f64):
+    return v25
+}
+]]
+    )
+    local kept = allocate.run(carried, saving)
+    assert(check.run(carried, saving, kept))
+    for v = 1, 2 do
+        assert(
+            kept.acrossLoopCall[v] and saving.preservedInternal[kept.location[v]] == true and kept.saveSlot[v] == 0,
+            "S0 allocation: floats a loop carries took the preserved integer registers"
+        )
+    end
+
+    -- A vector takes a float register, moves between two of them on an
+    -- edge, and is never given a slot.
+    local vectorText = [[
+function %vector(i64, i64) -> i64 tail {
+block0(v0: i64, v1: i64):
+    v2 = vsplat.i64x2 0
+    v3 = iconst.i64 0
+    jump block1(v3, v2)
+block1(v4: i64, v5: v128):
+    v6 = vload.i64x2 v0, v4
+    v7 = vbin.i64x2 add v5, v6
+    v8 = iconst.i64 16
+    v9 = iadd v4, v8
+    v10 = icmp ult v9, v1
+    brif v10, block1(v9, v7), block2(v7)
+block2(v11: v128):
+    v12 = vload.i64x2 v0+32
+    v13 = vbin.i64x2 add v11, v12
+    v14 = vreduce.i64x2 add v13
+    return v14
+}
+]]
+    local wide = target(false)
+    local vectors = parse(vectorText)
+    local va = allocate.run(vectors, wide)
+    assert(check.run(vectors, wide, va))
+    for v, kind in ipairs(vectors.valueKinds) do
+        assert(kind ~= ir.V128 or va.location[v] >= 65 and va.saveSlot[v] == 0)
+    end
+    for m, kind in ipairs(va.moveKind) do
+        assert(kind ~= ir.V128 or va.moveSource[m] >= 65 and va.moveTarget[m] >= 65)
+    end
+    local kept = va.location[6]
+    va.location[6] = -1
+    va.spillSlots = math.max(va.spillSlots, 1)
+    assert(not pcall(check.run, vectors, wide, va))
+    va.location[6] = 1
+    assert(not pcall(check.run, vectors, wide, va))
+    va.location[6] = kept
+    assert(check.run(vectors, wide, va))
+    -- A swap of two vectors goes through the float scratch.
+    first = #a.moveSource + 1
+    allocate.parallel({65, 73}, {73, 65}, {ir.V128, ir.V128}, t, a)
+    assert(#a.moveSource - first + 1 == 3 and a.moveTarget[first] == 96 and a.moveKind[first] == ir.V128)
+    -- With no register left for it, a vector is refused rather than spilled.
+    local none = target(true)
+    none.floatRegisters = {}
+    assert(not pcall(allocate.run, parse(vectorText), none))
+    -- So is one live across a call, of either convention.
+    for _, convention in ipairs({"tail", "system_v"}) do
+        local across = (
+            [[
+function %%across(i64) -> i64 tail {
+    sig0 = (i64) -> i64 %s
+    fn0 = %%callee sig0
+block0(v0: i64):
+    v1 = vload.i64x2 v0
+    v2 = call fn0(v0)
+    v3 = vreduce.i64x2 add v1
+    v4 = iadd v2, v3
+    return v4
+}
+]]
+        ):format(convention)
+        local ok, problem = pcall(allocate.run, parse(across), wide)
+        assert(not ok and tostring(problem):find("live across a call", 1, true), tostring(problem))
+        -- The checker finds it by its own dataflow, whatever the allocator said.
+        local twin = across:gsub("vload.i64x2 v0", "iadd v0, v0"):gsub("vreduce.i64x2 add v1", "iadd v1, v1")
+        local scalar = parse(twin)
+        local sa = allocate.run(scalar, wide)
+        local crossing = parse(across)
+        ok, problem = pcall(check.run, crossing, wide, sa)
+        assert(not ok and tostring(problem):find("live across a call", 1, true), tostring(problem))
+    end
+    -- A vector dead before the call is fine.
+    local early = parse(
+        [[
+function %before(i64) -> i64 tail {
+    sig0 = (i64) -> i64 system_v
+    fn0 = %callee sig0
+block0(v0: i64):
+    v1 = vload.i64x2 v0
+    v2 = vreduce.i64x2 add v1
+    v3 = call fn0(v2)
+    return v3
+}
+]]
+    )
+    assert(check.run(early, wide, allocate.run(early, wide)))
+
     return "S0 allocation cases passed"
 end

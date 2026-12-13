@@ -65,7 +65,8 @@ export function newNative(parameterKinds: {string}, resultKind: string, abi: str
     local params = {}
     g.exactTypes = {}
     for i, kind in ipairs(parameterKinds) do
-        local class = assert(nativeClasses[kind], "native parameter requires an exact scalar kind")
+        assert(graphsignatures.nativeScalar(kind), "native parameter requires an exact scalar kind")
+        local class = nativeClasses[kind]
         params[i] = kind
         g.types[i], g.slots[i], g.exactTypes[i] = class, g.counts[class], kind
         g.counts[class] = g.counts[class] + 1

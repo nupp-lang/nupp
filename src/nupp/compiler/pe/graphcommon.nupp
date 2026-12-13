@@ -1,0 +1,392 @@
+--[[
+What the graph stage's passes share (nupp.compiler.pe.graphstage): the
+handler ABI's parameters, which operations are pure, how an instruction is
+appended and its operands renamed, and the analyses of a closed-block graph
+a pass may ask for.
+]]
+module nupp.compiler.pe.graphcommon
+
+local graph = require("nupp.compiler.vm.graph")
+local graphsignatures = require("nupp.compiler.vm.graphsignatures")
+
+--- The handler ABI's parameters: the pc, and how many there are.
+export const PC = 1
+
+export const PARAMS = 6
+
+--- Operations with no effect, which go when nothing reads their result.
+export const PURE: {
+    [string]: boolean
+} = {
+    NativeConstant = true,
+    NativeBoolean = true,
+    NativeAddress = true,
+    NativePointer = true,
+    NativeWordCast = true,
+    NativeAsWord = true,
+    NativeICmp = true,
+    NativeSelect = true,
+    PointerOffset = true,
+    ProgramLoad = true,
+    FrameSlotRead = true,
+    IAdd = true,
+    ISub = true,
+    IAnd = true,
+    IOr = true,
+    IXor = true,
+    INot = true,
+    IShl = true,
+    IShrU = true,
+    NativeIMul = true,
+    NativeLoad = true,
+    NativeFCmp = true,
+    NativeFloatBits = true,
+    NativeFloatFromBits = true,
+    NativeIntToFloat = true,
+    FAdd = true,
+    FSub = true,
+    FMul = true,
+    FDiv = true,
+    NativeVLoad = true,
+    NativeVSplat = true,
+    NativeVBinary = true,
+    NativeVReduceI = true
+}
+
+--- Pure operations whose result depends on memory, so that two of them
+--- are not one value.
+export const READS: {
+    [string]: boolean
+} = {NativeLoad = true, FrameSlotRead = true, ProgramLoad = true, NativeVLoad = true}
+
+local classes = graphsignatures.classes
+local parsed = graphsignatures.parsed
+
+--- Whether operand `index` of an operation with signature `sig` is a value.
+export function valueOperand(sig: any, index: integer): boolean
+    local class = sig.args[index] or (sig.variadic and (sig.variadicClass or "a"))
+    return classes[class] ~= nil or class == "a"
+end
+
+export function shallow(t: any): any
+    local out: any = {}
+    for k, v in pairs(t) do
+        out[k] = v
+    end
+
+    return out
+end
+
+--- Whether `a` is below `b`, both unsigned.
+export function ult(a: integer, b: integer): boolean
+    return (a ~ math.mininteger) < (b ~ math.mininteger)
+end
+
+--- The kinds a literal is written in.
+export const LITERAL_KINDS: {[string]: boolean} = {uint64 = true, int64 = true, boolean = true}
+
+export function append(b: any, op: string, dst: integer, args: any): nil
+    local at = #b.op + 1
+    b.op[at], b.dst[at], b.args[at], b.pos[at], b.cert[at] = op, dst, args, 0, 0
+end
+
+export function constantText(value: integer, kind: string): string
+    if kind == "int64" or value >= 0 then
+        return tostring(value)
+    end
+
+    return string.format("0x%x", value)
+end
+
+--- A constant of `kind` appended to block `b` of `g`.
+export function constant(g: any, b: any, value: integer, kind: string): integer
+    local id = graph.nativeValue(g, kind)
+    if kind == "boolean" then
+        append(b, "NativeBoolean", id, {value ~= 0})
+    else
+        append(b, "NativeConstant", id, {constantText(value, kind)})
+    end
+
+    return id
+end
+
+--- Every value operand of `args` through `map`.
+export function mapped(op: string, args: any, map: any): any
+    local sig = parsed[op]
+    local out: any = {}
+    for i, a in ipairs(args) do
+        if type(a) == "number" and valueOperand(sig, i) then
+            out[i] = assert(map(a), "graphstage: an operand with no value")
+        else
+            out[i] = a
+        end
+    end
+
+    return out
+end
+
+export function mappedList(values: any, map: any): any
+    local out: any = {}
+    for i, v in ipairs(values) do
+        out[i] = assert(map(v), "graphstage: an operand with no value")
+    end
+
+    return out
+end
+
+--- The definition of every value of `g`: its block, and its instruction or
+--- its parameter position.
+export function definitions(g: any): any
+    local defs: any = {}
+    for bi, b in ipairs(g.blocks) do
+        for p, v in ipairs(b.params) do
+            defs[v] = {block = bi, param = p}
+        end
+        for at, v in ipairs(b.dst) do
+            if v ~= 0 then
+                defs[v] = {block = bi, at = at}
+            end
+        end
+    end
+
+    return defs
+end
+
+--- Every value a terminator reads, but its edges' arguments.
+export function termValues(term: any): {integer}
+    local out: {integer} = {}
+    if term.value then
+        out[#out + 1] = term.value
+    end
+    if term.kind ~= "jump" and term.kind ~= "branch" then
+        for _, v in ipairs(term.args or {}) do
+            out[#out + 1] = v
+        end
+    end
+
+    return out
+end
+
+--- Reads every value of terminator `term` through `map`, its edges'
+--- arguments included.
+export function renameTerm(term: any, map: any): nil
+    if term.value then
+        term.value = map(term.value)
+    end
+    if term.args then
+        term.args = mappedList(term.args, map)
+    end
+    for _, e in ipairs(term.edges or {}) do
+        e.args = mappedList(e.args, map)
+    end
+end
+
+--- A copy of terminator `term` that reads its values through `map`, with
+--- edges of its own: to the blocks `to` names where it is given, and to the
+--- same ones where not.
+export function copiedTerm(term: any, map: any, to: any?): any
+    local copy = shallow(term)
+    if copy.value then
+        copy.value = map(copy.value)
+    end
+    if copy.args then
+        copy.args = mappedList(copy.args, map)
+    end
+    if copy.edges then
+        local edges: {any} = {}
+        for i, e in ipairs(copy.edges) do
+            edges[i] = {target = to ~= nil and to(e.target) or e.target, args = mappedList(e.args, map)}
+        end
+        copy.edges = edges
+    end
+
+    return copy
+end
+
+--- Gives block `nb` the instructions and the terminator of block `b`, each
+--- value named as `map` names it and each edge sent where `to` says
+--- (`copiedTerm`).
+export function copyInto(b: any, nb: any, map: any, to: any?): nil
+    for at, op in ipairs(b.op) do
+        append(nb, op, b.dst[at] ~= 0 and map(b.dst[at]) or 0, mapped(op, b.args[at], map))
+    end
+    local term = copiedTerm(b.term, map, to)
+    term.pos = 0
+    nb.term = term
+end
+
+--- Takes out of block `b` each instruction `gone` holds.
+export function remove(b: any, gone: {[integer]: boolean}): nil
+    local op, dst, args, pos, cert = {}, {}, {}, {}, {}
+    for i = 1, #b.op do
+        if not gone[i] then
+            local n = #op + 1
+            op[n], dst[n], args[n], pos[n], cert[n] = b.op[i], b.dst[i], b.args[i], b.pos[i], b.cert[i]
+        end
+    end
+    b.op, b.dst, b.args, b.pos, b.cert = op, dst, args, pos, cert
+end
+
+--- Takes instruction `at` out of block `b`, whose result is `own` to
+--- whatever of the block read it.
+export function replace(b: any, at: integer, own: integer): nil
+    local dst = b.dst[at]
+
+    local function renamed(v: integer): integer
+        return v == dst and own or v
+    end
+
+    for i, op in ipairs(b.op) do
+        b.args[i] = mapped(op, b.args[i], renamed)
+    end
+    remove(b, {[at] = true})
+    renameTerm(b.term, renamed)
+end
+
+--- The instruction of block `b` that makes each value the block makes.
+export function madeIn(b: any): {[integer]: integer}
+    local made: {[integer]: integer} = {}
+    for at, v in ipairs(b.dst) do
+        if v ~= 0 then
+            made[v] = at
+        end
+    end
+
+    return made
+end
+
+--- The literal value `v` is in block `b`, or nil.
+export function literalIn(b: any, v: integer): integer?
+    for k, dst in ipairs(b.dst) do
+        if dst == v then
+            if b.op[k] ~= "NativeConstant" then
+                return nil
+            end
+
+            return math.tointeger(tonumber(b.args[k][1]))
+        end
+    end
+
+    return nil
+end
+
+--- What is wrong with `g` as a closed-block graph, if anything: an edge to
+--- no block or with the wrong number of arguments, or a value read that is
+--- neither made earlier in its block nor a parameter of the block or of the
+--- function.
+export function malformed(g: any): string?
+    for bi, b in ipairs(g.blocks) do
+        local has: any = {}
+        for _, p in ipairs(b.params) do
+            has[p] = true
+        end
+
+        local function reads(v: any, what: string): string?
+            if type(v) == "number" and v > PARAMS and not has[v] then
+                return "block " .. tostring(bi) .. " " .. what .. " reads " .. tostring(v) .. " from outside"
+            end
+
+            return nil
+        end
+
+        for at, op in ipairs(b.op) do
+            local sig = parsed[op]
+            for i, a in ipairs(b.args[at]) do
+                local problem = valueOperand(sig, i) and reads(a, op) or nil
+                if problem ~= nil then
+                    return problem
+                end
+            end
+            has[b.dst[at]] = true
+        end
+        for _, v in ipairs(termValues(b.term)) do
+            local problem = reads(v, "terminator")
+            if problem ~= nil then
+                return problem
+            end
+        end
+        for _, e in ipairs(b.term.edges or {}) do
+            local to = g.blocks[e.target]
+            if to == nil or #to.params ~= #e.args then
+                return "block " .. tostring(bi) .. " edge does not fit block " .. tostring(e.target)
+            end
+            for _, v in ipairs(e.args) do
+                local problem = reads(v, "edge")
+                if problem ~= nil then
+                    return problem
+                end
+            end
+        end
+    end
+
+    return nil
+end
+
+--- The blocks of `g` in reverse postorder from the entry, and the edges into
+--- each block as `{from = block, edge = edge}`.
+export function flow(g: any): any
+    local incoming: any = {}
+    local order: {integer} = {}
+    local seen: {[integer]: boolean} = {[1] = true}
+    -- An explicit stack: a block and the next of its edges to follow.
+    local stack: {any} = {{block = 1, next = 1}}
+    while #stack > 0 do
+        local top = stack[#stack]
+        local edges = g.blocks[top.block].term.edges or {}
+        if top.next > #edges then
+            order[#order + 1] = top.block
+            stack[#stack] = nil
+        else
+            local e = edges[top.next]
+            top.next = top.next + 1
+            local list = incoming[e.target] or {}
+            list[#list + 1] = {from = top.block, edge = e}
+            incoming[e.target] = list
+            if not seen[e.target] then
+                seen[e.target] = true
+                stack[#stack + 1] = {block = e.target, next = 1}
+            end
+        end
+    end
+    local rpo: {integer} = {}
+    local position: {[integer]: integer} = {}
+    for i = #order, 1, -1 do
+        rpo[#rpo + 1] = order[i]
+        position[order[i]] = #rpo
+    end
+    -- Each block's immediate dominator (Cooper, Harvey and Kennedy).
+    local idom: {[integer]: integer} = {[1] = 1}
+    local changed = true
+    while changed do
+        changed = false
+        for i = 2, #rpo do
+            local bi = rpo[i]
+            local best: integer? = nil
+            for _, from in ipairs(incoming[bi] or {}) do
+                local p: integer = from.from
+                if idom[p] ~= nil then
+                    if best == nil then
+                        best = p
+                    else
+                        local a, b = p, best as integer
+                        while a ~= b do
+                            while position[a] > position[b] do
+                                a = idom[a]
+                            end
+                            while position[b] > position[a] do
+                                b = idom[b]
+                            end
+                        end
+                        best = a
+                    end
+                end
+            end
+            if best ~= nil and idom[bi] ~= best then
+                idom[bi] = best as integer
+                changed = true
+            end
+        end
+    end
+
+    return {incoming = incoming, rpo = rpo, idom = idom}
+end

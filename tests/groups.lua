@@ -219,7 +219,7 @@ serdecontracttest benchprojectstest benchrunnertest bctest absoluteentrytest
 clitest duplicateclitest coveragereporttest coveragetest clidoctest
 diagnosticgoldentest doctest examplestest explaintest
 referencetest fmtclitest fmtcorpustest inlinepathtest fmttreetest
-associatedtoolingtest coreinspectiontest lspclitest lsptest repositoryscriptstest
+associatedtoolingtest lspclitest lsptest repositoryscriptstest
 runnertest testtimingstest buildprogresstest buildtest
 ]]
 ):gmatch("%S+") do
@@ -273,7 +273,7 @@ end
 for name in (
     [[
 callargumenttest compilerbackendtest coregraphbudgettest
-corebuildoutputtest coregraphcatalogtest coregraphcodectest coregraphcontractstest coregraphexecutabletest coreopcodeidstest corepiecetest
+corebuildoutputtest coregraphcatalogtest coregraphcodectest coregraphcontractstest coregraphexecutabletest coreopcodeidstest corepiecetest coreinspecttest
 coretaskownershiptest ownedcallablestest corewarnlogtest declaredborrowtest densecstwalktest corelibrarycallstest
 functioncleanuptest graphcallfronttest graphclosuretest graphguestbranchtest graphinvoketest
 guestartifactcallstest guestshardtest imagebytestest iofileargumenttest iofilepositionstest iopathargumenttest
@@ -287,16 +287,14 @@ nativevoidleaftest nominaleffectpublicationtest processargumenttest
 programgraphtest recordcallabletest residualtest scalaraliastest scalartypeoftest
 shellsyntaxtest specializationcontracttest taggedtransporttest targetmanifesttest vmalternativeresulttest
 vmasserttest vmcolumnarsimdtest vmdefaultmethodtest
-vmemitcachetest vmfornumtest vmindexkeytest vmopcodetabletest
+vmfornumtest vmindexkeytest vmopcodetabletest
 vmqualifiedcleanuptest vmspanaccesstest
 workerreporttest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "integration"
 end
-for name in (
-    "targetmanifesttest"
-):gmatch("%S+") do
+for name in ("targetmanifesttest"):gmatch("%S+") do
     scopes[name] = "delivery"
 end
 scopes.opensslpintest = "delivery"

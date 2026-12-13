@@ -147,6 +147,30 @@ static void codereadonly (void) {
   assert(!munmap(code, page));
 }
 
+/* A guarded page refuses a read: a write to a pipe from it fails with
+ * EFAULT, in this process, while one from the byte before it succeeds.
+ * Committing the page makes it readable and writable again. */
+static void guardgap (void) {
+  size_t page = (size_t)nupp_core_page_size();
+  unsigned char *pages = nupp_core_map_pages(page * 2);
+  int pipefd[2];
+  assert(pages);
+  assert(!pipe(pipefd));
+  assert(nupp_core_guard_pages(pages + page, page) == 0);
+  pages[page - 1] = 1;
+  errno = 0;
+  assert(write(pipefd[1], pages + page, 1) == -1 && errno == EFAULT);
+  assert(write(pipefd[1], pages + page - 1, 1) == 1);
+  assert(nupp_core_commit_pages(pages + page, page) == 0);
+  pages[page] = 2;
+  assert(write(pipefd[1], pages + page, 1) == 1);
+  unsigned char read_back[2];
+  assert(read(pipefd[0], read_back, 2) == 2);
+  assert(read_back[0] == 1 && read_back[1] == 2);
+  assert(!close(pipefd[0]) && !close(pipefd[1]));
+  assert(nupp_core_release_pages(pages, page * 2) == 0);
+}
+
 /* Code published at run time: refused under the default no-JIT gate; with
  * NUPP_CORE_JIT=1 mapped writable, then executable, not writable and run,
  * then freed. */
@@ -255,6 +279,7 @@ int main (void) {
   abiprobe();
   bundleheaders();
   codereadonly();
+  guardgap();
   codepublication();
   bytesink();
   nupp_test_uv();

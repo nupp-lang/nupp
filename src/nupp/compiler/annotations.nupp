@@ -442,7 +442,7 @@ local BUILTINS = {
         arguments = "typed",
         targets = {"function"},
         builtin = true,
-        doc = "Reserves a required whole-function ahead-of-time compilation contract. A build's `aot` policy decides what happens with it: off (default) or require, which compiles `@aot(target = \"gpu\")` kernels.",
+        doc = "Reserves a required whole-function ahead-of-time compilation contract. A build's `aot` policy decides what happens with it: off (default) or require, which checks and binds `@aot(target = \"gpu\")` kernels. Compiling a kernel for a device is not available until spec task `gpu-map-kernels`.",
         docsPath = "docs/api.md#annotation-aot",
     },
 }

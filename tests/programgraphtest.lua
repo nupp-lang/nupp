@@ -249,9 +249,9 @@ return answer
         found = found or token == argument
     end
     assert(found, "intrinsic argument must retain its checked binding")
-    -- The core runs drop; one it does not run, pin, is still refused.
-    intrinsic.operation = "pin"
-    intrinsic.node.ownershipIntrinsic = "pin"
+    -- The core runs drop; one it does not run, a drop that registers
+    -- cleanups, is still refused.
+    intrinsic.node.cleanupRegistrations = {}
     refuses(
         function()
             program.compile(p, guest)
@@ -262,8 +262,9 @@ return answer
         function()
             program.functionGraph(p, owner(p, "answer"), guest)
         end,
-        "intrinsic execution is not established: pin"
+        "intrinsic execution is not established: drop"
     )
+    intrinsic.node.cleanupRegistrations = nil
     intrinsic.operation = "unproven"
     refuses(
         function()
@@ -1037,6 +1038,21 @@ function M.namedArgumentsDescribeTwice()
     for _ = 1, 2 do
         assert(program.compile(recordfactory.describe({input}, input.name), tagged.forVersion(8)))
     end
+end
+
+-- A constructor is named once for its checked declaration: describing the
+-- tree again (the guest build's inventory of a case whose program is already
+-- built) leaves the first program's construction callsites naming it.
+function M.constructionCallsitesKeepTheirConstructorAcrossDescriptions()
+    local input = checked(
+        "local record Box\n    value: integer\n"
+        .. "    constructor(self, value: integer)\n        self.value = value\n    end\nend\n"
+        .. "return Box(4).value"
+    )
+    local first = recordfactory.describe({input}, input.name)
+    local second = recordfactory.describe({input}, input.name)
+    test.eq(program.verify(first), true)
+    test.eq(program.verify(second), true)
 end
 
 -- A project checks a tree it shares across programs again, which declares a

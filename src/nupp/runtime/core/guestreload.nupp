@@ -71,10 +71,6 @@ local function sameConvention(c: voidptr, before: uint64, after: uint64): boolea
             a,
             native.fieldOffset<catalog.Signature>("variadic")
         ) ~= native.load64(b, native.fieldOffset<catalog.Signature>("variadic"))
-        or native.load64(
-            old,
-            native.fieldOffset<catalog.Function>("effect")
-        ) ~= native.load64(new, native.fieldOffset<catalog.Function>("effect"))
     then
         return false
     end

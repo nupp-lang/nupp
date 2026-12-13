@@ -339,7 +339,7 @@ return {
     remove(dir)
 end
 
-function M.imageCompilationKeepsARecursiveEntryInItsPendingModule()
+function M.checkingKeepsARecursiveEntryInItsPendingModule()
     local dir = tempProject({
         ["nupp.lua"] = 'return {include = {"src"}}\n',
         [
@@ -376,9 +376,9 @@ export = {commandType = entry.commandType, ready = true}
     local env = compilerEnv.new(dir, {cache = false})
     local path = dir .. "/src/example/entry.nupp"
     local diagnostics = {}
-    local image = require("nupp.tools.cli.compile").image(path, env, "example.entry", diagnostics)
+    local checked = require("nupp.tools.cli.compile").check(path, env, {moduleName = "example.entry"}, diagnostics)
     testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
-    assert(type(image) == "string" and #image > 0, "the recursive entry compiles to its native image")
+    assert(checked ~= nil, "the recursive entry checks")
     assert(env.loaded["example.entry"] == env.loadedPaths[path], "the entry keeps one module record")
     assert(not env.loaded["example.entry"].inProgress, "the entry check completes")
     os.execute("rm -rf " .. string.format("%q", dir))

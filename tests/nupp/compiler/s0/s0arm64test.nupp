@@ -758,6 +758,35 @@ export function golden(): string
     return "748 assembler golden cases across 74 scalar forms"
 end
 
+-- The 128-bit forms, each word as the system assembler encodes the text
+-- beside it (clang -c, then objdump).
+export function vectorGolden(): string
+    assert(arm64.ldr_q(3, 5, 32) == 0x3dc008a3, "ldr q3, [x5, #32]")
+    assert(arm64.ldr_q(31, 0, 0) == 0x3dc0001f, "ldr q31, [x0]")
+    assert(arm64.ldr_q(0, 1, 65520) == 0x3dfffc20, "ldr q0, [x1, #65520]")
+    assert(arm64.ldr_q_reg(3, 5, 7) == 0x3ce768a3, "ldr q3, [x5, x7]")
+    assert(arm64.ldr_q_reg(31, 30, 0) == 0x3ce06bdf, "ldr q31, [x30, x0]")
+    assert(arm64.movi_zero(4) == 0x6f00e404, "movi v4.2d, #0")
+    assert(arm64.movi_zero(31) == 0x6f00e41f, "movi v31.2d, #0")
+    assert(arm64.add_2d(1, 2, 3) == 0x4ee38441, "add v1.2d, v2.2d, v3.2d")
+    assert(arm64.add_2d(31, 0, 30) == 0x4efe841f, "add v31.2d, v0.2d, v30.2d")
+    assert(arm64.addp_d(1, 2) == 0x5ef1b841, "addp d1, v2.2d")
+    assert(arm64.addp_d(31, 30) == 0x5ef1bbdf, "addp d31, v30.2d")
+    assert(arm64.fmov_to_int(64, 3, 31) == 0x9e6603e3, "fmov x3, d31")
+    assert(arm64.mov_16b(1, 2) == 0x4ea21c41, "mov v1.16b, v2.16b")
+    assert(arm64.mov_16b(31, 0) == 0x4ea01c1f, "mov v31.16b, v0.16b")
+    assert(not pcall(arm64.ldr_q, 0, 0, 8))
+    assert(not pcall(arm64.ldr_q, 0, 0, 65536))
+    assert(not pcall(arm64.ldr_q, 32, 0, 0))
+    assert(not pcall(arm64.ldr_q_reg, 0, 0, 32))
+    assert(not pcall(arm64.movi_zero, 32))
+    assert(not pcall(arm64.add_2d, 0, 32, 0))
+    assert(not pcall(arm64.addp_d, -1, 0))
+    assert(not pcall(arm64.mov_16b, 0, 32))
+
+    return "14 assembler golden cases across 6 vector forms, 8 refused"
+end
+
 export function refusals(): string
     assert(not pcall(arm64.add_reg, 64, -1, 0, 0, 0))
     assert(not pcall(arm64.add_reg, 64, 0, 32, 0, 0))
@@ -860,7 +889,10 @@ export function registers(): string
         table.concat(target.cAllocatableIntegerPreserved, ",") == "25,26,27,28,29",
         "exact cAllocatableIntegerPreserved bank"
     )
-    assert(table.concat(target.internalIntegerPreserved, ",") == "", "exact internalIntegerPreserved bank")
+    assert(
+        table.concat(target.internalIntegerPreserved, ",") == "25,26,27,28,29",
+        "exact internalIntegerPreserved bank"
+    )
     assert(table.concat(target.internalFloatPreserved, ",") == "", "exact internalFloatPreserved bank")
     local reserved: {[integer]: boolean} = {}
     for _, physical in ipairs(target.reserved) do
@@ -883,7 +915,7 @@ export function registers(): string
     assert(target.IMAGE == 22 and target.SPILL == 23)
     assert(reserved[target.CONTEXT + 1] and reserved[target.FRAME + 1])
     assert(reserved[target.DISPATCH + 1] and reserved[target.IMAGE + 1] and reserved[target.SPILL + 1])
-    assert(#target.internalIntegerPreserved == 0 and #target.internalFloatPreserved == 0)
+    assert(#target.internalIntegerPreserved == 5 and #target.internalFloatPreserved == 0)
     assert(#target.cIntegerPreserved == 11 and #target.cFloatPreserved == 8)
     for _, physical in ipairs(target.cAllocatableIntegerPreserved) do
         assert(seen[physical] and physical >= 25 and physical <= 29)

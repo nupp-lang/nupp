@@ -128,7 +128,6 @@ local function step(line)
         or label == "running generators"
         or label == "saving what this run worked out"
         or label == "bundling dist"
-        or label == "building the VM program runtime"
         or label:match("^checking [%w_./%-]+$") ~= nil
         or label:match("^generating [%w_./%-]+$") ~= nil
         or label:match("^[%w_.%-]+$") ~= nil

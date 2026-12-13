@@ -1,0 +1,508 @@
+--[[
+The graph stage's vectorizer (nupp.compiler.pe.graphstage, pass
+`vectorize`): a counted loop that sums a contiguous array of 64-bit
+integers, wrapping, is entered through a loop that sums it two lanes at a
+time, four vectors an iteration, and is itself left to sum what remains.
+
+The loop it takes is an innermost one of one block, or of a block that
+tests and a block that goes round, in which:
+
+- a parameter of the header is its index, which each time round is itself
+  and one; one is the sum, which each time round is itself and a word the
+  loop loads; and every other one goes round unchanged;
+- the word is loaded at an address the loop does not change, at the index
+  times eight;
+- the loop goes round while the index, before or after its step, is below
+  a value the loop does not change; and
+- nothing else in it reads memory or has an effect.
+
+Such a loop does nothing but read until it leaves, so any number of its
+first iterations may be run another way as long as it is then entered with
+the index and the sum those iterations leave. Wrapping addition may be
+done in any order, so the vector loop's four sums of two lanes each, added
+together, are the sum the scalar loop makes of the same words. The scalar
+loop is unchanged: it runs the rest, at least its last iteration where it
+tests after its body, and makes whatever leaves the loop. Every other loop
+is left as it was.
+]]
+module nupp.compiler.pe.vectorize
+
+local graph = require("nupp.compiler.vm.graph")
+
+-- The vectors an iteration of the vector loop loads, each into a sum of
+-- its own, and the bytes of one. An iteration sums eight words, two a
+-- vector: `ROUND_SHIFT` is the logarithm of that, `WORD_SHIFT` of a word's
+-- bytes.
+const VECTORS = 4
+const VECTOR_BYTES = 16
+const ROUND_SHIFT = 3
+const WORD_SHIFT = 3
+
+-- What a loop may hold besides its one load: operations that read no
+-- memory, have no effect and cannot fail.
+const QUIET: {
+    [string]: boolean
+} = {
+    NativeConstant = true,
+    NativeBoolean = true,
+    NativeAddress = true,
+    NativePointer = true,
+    NativeWordCast = true,
+    NativeAsWord = true,
+    NativeICmp = true,
+    NativeSelect = true,
+    PointerOffset = true,
+    IAdd = true,
+    ISub = true,
+    IAnd = true,
+    IOr = true,
+    IXor = true,
+    INot = true,
+    IShl = true,
+    IShrU = true,
+    NativeIMul = true
+}
+
+-- The relation that holds where `relation` does not.
+const NEGATED: {
+    [string]: string
+} = {["<"] = ">=", [">="] = "<", [">"] = "<=", ["<="] = ">", ["=="] = "~=", ["~="] = "=="}
+
+local function append(b: any, op: string, dst: integer, args: any): integer
+    local at = #b.op + 1
+    b.op[at], b.dst[at], b.args[at], b.pos[at], b.cert[at] = op, dst, args, 0, 0
+
+    return dst
+end
+
+-- An operation of `kind` appended to block `b` of `g`: its result.
+local function make(g: any, b: any, op: string, args: any, kind: string): integer
+    return append(b, op, graph.nativeValue(g, kind), args)
+end
+
+local function literal(g: any, b: any, value: integer): integer
+    return make(g, b, "NativeConstant", {tostring(value)}, "int64")
+end
+
+-- A block of `g` with a parameter of each of `kinds`.
+local function blockOf(g: any, kinds: {string}): any
+    local b = graph.block(g)
+    for i, kind in ipairs(kinds) do
+        b.params[i] = graph.nativeValue(g, kind)
+    end
+
+    return b
+end
+
+-- The innermost loops of `g` this pass looks at, by header: each is its
+-- header alone, which branches to itself, or its header and a `latch` only
+-- the header enters, which jumps back. `continues` is the header's edge
+-- that stays in the loop, `back` the edge to the header and `entering`
+-- the edges into the header from outside.
+local function loops(g: any, cfg: any): {any}
+    local found: {any} = {}
+    for _, hi in ipairs(cfg.rpo) do
+        local h = g.blocks[hi]
+        local term = h.term
+        if hi ~= 1 and term.kind == "branch" and #term.edges == 2 then
+            for side = 1, 2 do
+                local continues, leaves = term.edges[side], term.edges[3 - side]
+                local li: integer = continues.target
+                local latch: any = nil
+                local back: any = nil
+                if li == hi and leaves.target ~= hi then
+                    back = continues
+                elseif li ~= hi and li ~= 1 and leaves.target ~= li and leaves.target ~= hi then
+                    local l = g.blocks[li]
+                    local entered = cfg.incoming[li] or {}
+                    if #entered == 1
+                        and l.term.kind == "jump"
+                        and #l.term.edges == 1
+                        and l.term.edges[1].target == hi
+                    then
+                        latch, back = l, l.term.edges[1]
+                    end
+                end
+                if back ~= nil then
+                    local entering: {any} = {}
+                    local backs = 0
+                    for _, from in ipairs(cfg.incoming[hi] or {}) do
+                        if from.edge == back then
+                            backs = backs + 1
+                        else
+                            entering[#entering + 1] = from
+                        end
+                    end
+                    if backs == 1 and #entering > 0 then
+                        found[
+                            #found + 1
+                        ] = {
+                            header = h,
+                            latch = latch,
+                            continues = continues,
+                            continuesOnTrue = side == 1,
+                            back = back,
+                            entering = entering
+                        }
+                    end
+                end
+            end
+        end
+    end
+
+    return found
+end
+
+-- The most floats a loop may carry round and still be vectorized.
+const CARRIED_FLOATS = 8
+
+-- What `loop` of `g` is as a sum this pass vectorizes, or nil: the places
+-- among the header's parameters of its `index` and its `sum`, the `base`
+-- and the `bound` as values the header reads (parameters of the header or
+-- of the function, or for the bound a literal, which is then
+-- `boundLiteral`'s text), the load's contract, and `late`, which is one
+-- where the loop tests the index after its step.
+local function reduction(g: any, loop: any): any
+    local h, latch = loop.header, loop.latch
+    local kinds = g.exactTypes
+    local place: {[integer]: integer} = {}
+    for i, p in ipairs(h.params) do
+        place[p] = i
+    end
+    -- A latch parameter is what the header passes it.
+    local passed: {[integer]: integer} = {}
+    if latch ~= nil then
+        for i, p in ipairs(latch.params) do
+            passed[p] = loop.continues.args[i]
+        end
+    end
+
+    local function resolve(v: integer): integer
+        return passed[v] or v
+    end
+
+    -- The operation that makes each value of the loop, and that nothing in
+    -- it but one load reads memory or has an effect.
+    local made: {[integer]: any} = {}
+    local loads = 0
+    for _, b in ipairs({h, latch}) do
+        for at, op in ipairs(b.op) do
+            if op == "NativeLoad" then
+                loads = loads + 1
+            elseif not QUIET[op] then
+                return nil
+            end
+            if b.dst[at] ~= 0 then
+                made[b.dst[at]] = {op = op, args = b.args[at]}
+            end
+        end
+    end
+    if loads ~= 1 then
+        return nil
+    end
+
+    -- The literal `v` is, if it is one.
+    local function literalOf(v: integer): integer?
+        local m = made[v]
+        if m ~= nil and m.op == "NativeConstant" then
+            return math.tointeger(tonumber(m.args[1]))
+        end
+
+        return nil
+    end
+
+    -- The operands of `v` where it is `op` of two, resolved.
+    local function operandsOf(v: integer, op: string): (integer?, integer?)
+        local m = made[v]
+        if m ~= nil and m.op == op then
+            return resolve(m.args[1]), resolve(m.args[2])
+        end
+
+        return nil, nil
+    end
+
+    -- What each parameter is the next time round: itself, itself and one
+    -- (the index), or itself and the loaded word (the sum).
+    local index: integer? = nil
+    local sum: integer? = nil
+    local stepped: integer = 0
+    local word: integer = 0
+    local unchanged: {[integer]: boolean} = {}
+    for i, p in ipairs(h.params) do
+        local next = resolve(loop.back.args[i])
+        if next == p then
+            unchanged[p] = true
+        else
+            local x, y = operandsOf(next, "IAdd")
+            if x == nil or x ~= p and y ~= p then
+                return nil
+            end
+            local other: integer = x == p and (y as integer) or (x as integer)
+            if literalOf(other) == 1 and index == nil then
+                index, stepped = i, next
+            elseif made[other] ~= nil and made[other].op == "NativeLoad" and sum == nil then
+                sum, word = i, other
+            else
+                return nil
+            end
+        end
+    end
+    if index == nil or sum == nil then
+        return nil
+    end
+    local indexValue: integer = h.params[index as integer]
+    if kinds[indexValue] ~= "int64" or kinds[h.params[sum as integer]] ~= kinds[word] then
+        return nil
+    end
+    -- A vector cannot be spilled, and the vector loop holds five beside
+    -- every float the loop carries: a loop that carries many is left.
+    local floats: integer = 0
+    for _, p in ipairs(h.params) do
+        if kinds[p] == "float64" then
+            floats = floats + 1
+        end
+    end
+    if floats > CARRIED_FLOATS then
+        return nil
+    end
+
+    -- Whether the loop leaves `v` as it found it: a parameter that goes
+    -- round unchanged, a parameter of the function or a literal.
+    local function fixed(v: integer): boolean
+        return unchanged[v] == true or v <= g.nparams or literalOf(v) ~= nil
+    end
+
+    -- The word: eight bytes at a fixed base, at the index times eight.
+    local load = made[word]
+    local contract = load.args[3]
+    local base = resolve(load.args[1])
+    if contract.width ~= 8
+        or contract.kind ~= "int64" and contract.kind ~= "uint64"
+        or contract.write
+        or contract.field ~= nil
+        or not fixed(base)
+        or kinds[base] ~= "voidptr"
+    then
+        return nil
+    end
+    local offset = resolve(load.args[2])
+    local shifted, shift = operandsOf(offset, "IShl")
+    local a, b = operandsOf(offset, "NativeIMul")
+    local scaled = shifted == indexValue and literalOf(shift as integer) == 3
+        or a == indexValue and literalOf(b as integer) == 8
+        or b == indexValue and a ~= nil and literalOf(a as integer) == 8
+    if not scaled then
+        return nil
+    end
+    -- The test: round again while the index is below a fixed bound.
+    local test = made[h.term.value]
+    if test == nil or test.op ~= "NativeICmp" then
+        return nil
+    end
+    local relation: string = test.args[3]
+    if not loop.continuesOnTrue then
+        relation = NEGATED[relation] as string
+    end
+    local left, right = resolve(test.args[1]), resolve(test.args[2])
+    if relation == ">" then
+        left, right, relation = right, left, "<"
+    end
+    if relation ~= "<" or left ~= indexValue and left ~= stepped or not fixed(right) or kinds[right] ~= "int64" then
+        return nil
+    end
+
+    return {
+        index = index,
+        sum = sum,
+        base = base,
+        bound = right,
+        boundLiteral = made[right] ~= nil and made[right].args[1] or nil,
+        late = left == stepped and 1 or 0,
+        contract = contract,
+        place = place
+    }
+end
+
+-- Enters `loop` of `g`, which is sum `r`, through a vector loop: a guard
+-- the blocks that entered the header now enter, which goes to the header
+-- as they did unless the index is at least zero and enough below the bound
+-- for the vector loop to go round once; a block that starts the vector
+-- loop; the vector loop; and a block that hands the header the index and
+-- the sum the vector loop leaves. Each carries the header's parameters: a
+-- block reads no other's values.
+local function enter(g: any, loop: any, r: any): nil
+    local h = loop.header
+    local kinds: {string} = {}
+    for i, p in ipairs(h.params) do
+        kinds[i] = g.exactTypes[p]
+    end
+    local count = #kinds
+    local sumKind: string = kinds[r.sum]
+
+    -- The kinds of a block's parameters: `before`, the header's, `after`.
+    local function around(before: {string}, after: {string}): {string}
+        local out: {string} = {}
+        for _, list in ipairs({before, kinds, after}) do
+            for _, kind in ipairs(list) do
+                out[#out + 1] = kind
+            end
+        end
+
+        return out
+    end
+
+    -- The header's parameters as block `b` carries them, after `skip` of
+    -- its own.
+    local function carried(b: any, skip: integer): {integer}
+        local out: {integer} = {}
+        for i = 1, count do
+            out[i] = b.params[skip + i]
+        end
+
+        return out
+    end
+
+    -- `first`, then `values`, then `last`.
+    local function listed(first: {integer}, values: {integer}, last: {integer}): {integer}
+        local out: {integer} = {}
+        for _, list in ipairs({first, values, last}) do
+            for _, v in ipairs(list) do
+                out[#out + 1] = v
+            end
+        end
+
+        return out
+    end
+
+    -- A fixed value of the loop as block `b` reads it, `params` being the
+    -- header's parameters there.
+    local function fixedIn(b: any, params: {integer}, v: integer, text: string?): integer
+        if text ~= nil then
+            return make(g, b, "NativeConstant", {text}, g.exactTypes[v])
+        end
+
+        return r.place[v] ~= nil and params[r.place[v]] or v
+    end
+
+    local sums: {string} = {}
+    for i = 1, VECTORS do
+        sums[i] = "int64x2"
+    end
+    local leading: {string} = {"voidptr", "int64"}
+    for _, kind in ipairs(sums) do
+        leading[#leading + 1] = kind
+    end
+    local guard = blockOf(g, kinds)
+    local start = blockOf(g, around({}, {"int64"}))
+    local body = blockOf(g, around(leading, {"int64"}))
+    local finish = blockOf(g, around(sums, {"int64"}))
+    -- The guard. The index is at least zero and below the bound, so the
+    -- bound less the index does not wrap: it is how many times the loop
+    -- goes round from here, less one where the loop tests the index after
+    -- its step.
+    local params = carried(guard, 0)
+    local index = params[r.index]
+    local bound = fixedIn(guard, params, r.bound, r.boundLiteral)
+    local zero = literal(g, guard, 0)
+    local positive = make(g, guard, "NativeICmp", {index, zero, ">="}, "boolean")
+    local below = make(g, guard, "NativeICmp", {index, bound, "<"}, "boolean")
+    local span = make(g, guard, "ISub", {bound, index}, "int64")
+    if r.late == 1 then
+        span = make(g, guard, "ISub", {span, literal(g, guard, 1)}, "int64")
+    end
+    local rounds = make(g, guard, "IShrU", {span, literal(g, guard, ROUND_SHIFT)}, "int64")
+    local some = make(g, guard, "NativeICmp", {rounds, zero, "~="}, "boolean")
+    local inRange = make(g, guard, "IAnd", {positive, below}, "boolean")
+    guard.term = {
+        kind = "branch",
+        value = make(g, guard, "IAnd", {inRange, some}, "boolean"),
+        edges = {{target = start.id, args = listed({}, params, {rounds})}, {target = h.id, args = params}},
+        pos = 0
+    }
+    -- The start: the address of the first word, and sums of nothing.
+    params = carried(start, 0)
+    local total: integer = start.params[count + 1]
+    local offset = make(g, start, "IShl", {params[r.index], literal(g, start, WORD_SHIFT)}, "int64")
+    local pointer = make(g, start, "PointerOffset", {fixedIn(start, params, r.base, nil), offset}, "voidptr")
+    local nothing = make(g, start, "NativeVSplat", {"0"}, "int64x2")
+    local first: {integer} = {pointer, total}
+    for i = 1, VECTORS do
+        first[2 + i] = nothing
+    end
+    start.term = {kind = "jump", edges = {{target = body.id, args = listed(first, params, {total})}}, pos = 0}
+    -- The vector loop: each sum and the vector at its place, the address
+    -- past them, and round again while rounds are left.
+    params = carried(body, 2 + VECTORS)
+    pointer, total = body.params[1], body.params[2 + VECTORS + count + 1]
+    local added: {integer} = {}
+    for i = 1, VECTORS do
+        local loaded = make(
+            g,
+            body,
+            "NativeVLoad",
+            {
+                pointer,
+                literal(g, body, (i - 1) * VECTOR_BYTES),
+                {kind = "int64x2", source = r.contract.source, width = VECTOR_BYTES, write = false}
+            },
+            "int64x2"
+        )
+        added[i] = make(g, body, "NativeVBinary", {body.params[2 + i], loaded, "add"}, "int64x2")
+    end
+    local nextPointer = make(g, body, "PointerOffset", {pointer, literal(g, body, VECTORS * VECTOR_BYTES)}, "voidptr")
+    local left = make(g, body, "ISub", {body.params[2], literal(g, body, 1)}, "int64")
+    body.term = {
+        kind = "branch",
+        value = make(g, body, "NativeICmp", {left, literal(g, body, 0), "~="}, "boolean"),
+        edges = {
+            {
+                target = body.id,
+                args = listed(listed({nextPointer, left}, added, {}), params, {
+                    total
+                })
+            },
+            {target = finish.id, args = listed(added, params, {total})}
+        },
+        pos = 0
+    }
+    -- The finish: the sums as one, its lanes as one word, added to the sum
+    -- the loop was entered with, and the index past the words summed.
+    params = carried(finish, VECTORS)
+    total = finish.params[VECTORS + count + 1]
+    local all: integer = finish.params[1]
+    for i = 2, VECTORS do
+        all = make(g, finish, "NativeVBinary", {all, finish.params[i], "add"}, "int64x2")
+    end
+    local reduced = make(g, finish, "NativeVReduceI", {all, "add"}, sumKind)
+    local words = make(g, finish, "IShl", {total, literal(g, finish, ROUND_SHIFT)}, "int64")
+    params[r.sum] = make(g, finish, "IAdd", {params[r.sum], reduced}, sumKind)
+    params[r.index] = make(g, finish, "IAdd", {params[r.index], words}, "int64")
+    finish.term = {kind = "jump", edges = {{target = h.id, args = params}}, pos = 0}
+    for _, from in ipairs(loop.entering) do
+        from.edge.target = guard.id
+    end
+end
+
+--- Enters each loop of `g` that sums an array of integers through a vector
+--- loop, and answers how many.
+export function run(g: any, analyses: any): integer
+    local cfg = analyses.get("flow")
+    local changes: integer = 0
+    for _, loop in ipairs(loops(g, cfg)) do
+        -- A loop the pass has entered so already is left: what hands it the
+        -- vector loop's sum reduces one.
+        local entered = false
+        for _, from in ipairs(loop.entering) do
+            for _, op in ipairs(g.blocks[from.from].op) do
+                entered = entered or op == "NativeVReduceI"
+            end
+        end
+        local r = not entered and reduction(g, loop) or nil
+        if r ~= nil then
+            enter(g, loop, r)
+            changes = changes + 1
+        end
+    end
+
+    return changes
+end

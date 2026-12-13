@@ -43,9 +43,12 @@ local function checked()
 end
 
 local input = checked()
+-- The catalog first, as the build describes a program before it routes it
+-- (`route`): describing gives a function statement that names a local
+-- declared before it that local's declaration, which the core form reads.
+local catalog = recordfactory.describe({input}, NAME)
 local core = coreform.desugar(input.parsed.root, PATH)
 local evaluated = {}
-local catalog = recordfactory.describe({input}, NAME)
 local built = program.compile(catalog, evaluate.programProfile(core, {module = NAME, path = PATH}, evaluated))
 
 function M.everyFunctionOwnerIsBuiltByTheEvaluator()

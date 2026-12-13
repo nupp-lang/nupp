@@ -1118,28 +1118,10 @@ end
     testAssert.eq(codes, "NUPP2137")
 end
 
-local function compiledSwitch(source, expectedTable)
-    local result, diagnostics = checked(source)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "switch source checks")
-    local listing = {}
-    program.image(result, "switch_table_test", "switch-table-test.nupp", listing)
-    local images = {}
-    for i, entry in ipairs(listing) do
-        images[i] = entry.image
-    end
-    local text = table.concat(images, "\n")
-    testAssert.eq(text:find("  Switch ", 1, true) ~= nil, expectedTable, text)
-    if not expectedTable then
-        assert(text:find("  Eq ", 1, true), text)
-    end
-
-    return program.run(result, "switch_table_test", "switch-table-test.nupp")
-end
-
--- No switch shape lowers to a jump table today: negative minima with holes, named
--- constants read through one selector evaluation, sparse labels, and a floating
--- selector all compile to equality tests and answer the same.
-function M.switchesLowerToEqualityTests()
+-- Negative minima with holes, named constants read through one selector
+-- evaluation, sparse labels, and a floating selector all answer as a chain of
+-- equality tests would.
+function M.switchesAnswerAsEqualityTestsWould()
     for _, case in ipairs({
         {
             [[
@@ -1203,7 +1185,9 @@ return f(2.0) + f(2.5)
             60,
         },
     }) do
-        testAssert.eq(compiledSwitch(case[1], false), case[2], case[1])
+        local result, diagnostics = checked(case[1])
+        testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "switch source checks")
+        testAssert.eq(program.run(result, "switch_table_test", "switch-table-test.nupp"), case[2], case[1])
     end
 end
 

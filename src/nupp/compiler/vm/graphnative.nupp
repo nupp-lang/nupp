@@ -9,8 +9,9 @@ local service = require("nupp.compiler.vm.nativeservice")
 local graphsignatures = require("nupp.compiler.vm.graphsignatures")
 local classes = graphsignatures.classes
 local nativeArithmetic = graphsignatures.nativeArithmetic
-local nativeClasses = graphsignatures.nativeClasses
+local nativeScalar = graphsignatures.nativeScalar
 local nativeFloatKinds = graphsignatures.nativeFloatKinds
+local nativeVectorLanes = graphsignatures.nativeVectorLanes
 local operandClass = graphsignatures.operandClass
 local parsed = graphsignatures.parsed
 
@@ -97,7 +98,7 @@ export function nativeLeafDeclaration(fn: any, context: any?, call: any?, caller
         if pointer and pointer.params[index] then
             kind = pointer.params[index].machineKind
         end
-        assert(nativeClasses[kind], "native leaf checked parameter kind")
+        assert(nativeScalar(kind), "native leaf checked parameter kind")
         params[index] = kind
     end
     local signature = body.signatureType
@@ -283,7 +284,7 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
                 and index % 1 == 0
                 and index >= 1
                 and index <= #declaration.params
-                and nativeClasses[parameter],
+                and nativeScalar(parameter),
                 "native leaf exact parameter kind"
             )
         end
@@ -392,7 +393,7 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
         assert(type(declaration.params) == "table" and #declaration.params == #args - 1, "native helper argument count")
         for index = 1, #declaration.params do
             local parameter = declaration.params[index]
-            assert(nativeClasses[parameter], "native helper requires exact parameter kinds")
+            assert(nativeScalar(parameter), "native helper requires exact scalar parameter kinds")
             hasKind(args[index + 1], parameter)
         end
         for index in pairs(declaration.params) do
@@ -402,8 +403,7 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
             )
         end
         assert(
-            declaration.result == "nil" and dst == 0
-            or nativeClasses[declaration.result] and kind == declaration.result,
+            declaration.result == "nil" and dst == 0 or nativeScalar(declaration.result) and kind == declaration.result,
             "native helper result kind mismatch"
         )
         local normal = declaration.normalReturn
@@ -653,7 +653,7 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
         assert(kind == "uint64", "native boolean conversion produces a word")
     elseif op == "NativeSelect" then
         hasKind(args[1], "boolean")
-        assert(nativeClasses[kind], "native selection requires an exact result kind")
+        assert(nativeScalar(kind), "native selection requires an exact scalar kind")
         hasKind(args[2], kind)
         hasKind(args[3], kind)
     elseif op == "NativeWordCast" then
@@ -795,6 +795,37 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
         assert(kind == "int64" and #args == 2, "native signed division requires two signed words")
         hasKind(args[1], "int64")
         hasKind(args[2], "int64")
+    elseif op == "NativeVLoad" then
+        local contract = args[3]
+        nativeContract(contract, {source = true, kind = true, width = true, write = true})
+        assert(
+            contract.source == (g.native.abi == "leaf" and "borrowed" or "live")
+            and contract.write == false
+            and contract.kind == "int64x2"
+            and contract.width == 16
+            and kind == "int64x2",
+            "invalid native vector load contract"
+        )
+        hasKind(args[1], "voidptr")
+        hasKind(args[2], "int64")
+    elseif op == "NativeVSplat" then
+        assert(nativeVectorLanes[kind] ~= nil, "native vector splat requires an exact vector kind")
+        nativeInteger(args[1], nativeVectorLanes[kind] as string)
+        -- Zero is the one literal the backends make a vector of.
+        assert(tonumber(args[1]) == 0, "native vector splat requires a zero literal")
+    elseif op == "NativeVBinary" then
+        assert(nativeVectorLanes[kind] ~= nil and args[3] == "add", "invalid native vector operation")
+        hasKind(args[1], kind)
+        hasKind(args[2], kind)
+    elseif op == "NativeVReduceI" then
+        -- One vector and its operator (the signature holds the count), to
+        -- a word as wide as a lane: a wrapping sum is the same bits signed
+        -- or not, so the result is either integer kind of that width.
+        local lanes = nativeVectorLanes[kinds[args[1]]]
+        assert(
+            lanes == "int64" and args[2] == "add" and (kind == "int64" or kind == "uint64"),
+            "invalid native vector reduction"
+        )
     elseif nativeArithmetic[op] then
         assert(
             op:sub(1, 1) == "F" and nativeFloatKinds[kind]

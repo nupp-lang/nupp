@@ -1,0 +1,22 @@
+--[[
+The entry of a compile service (nupp.compiler.pe.backgroundservice): a
+dedicated worker that compiles what it is sent. It is a module of its own
+because a worker's entry is named by the module that exports it.
+]]
+module nupp.compiler.pe.backgroundworker
+
+local background = require("nupp.compiler.pe.background")
+
+--- Answers every request received, in order, until the requests are
+--- closed. The worker's state lives as long as it does, so it is sent the
+--- handler graphs once (`background.request`).
+export function serve(takes requests: coroutine.Receiver<string>, takes answers: coroutine.Sender<string>): nil
+    local input, output = requests, answers
+    while true do
+        local kind, text = input:receive()
+        if kind ~= "value" then
+            break
+        end
+        output:send(background.compile(text as string))
+    end
+end

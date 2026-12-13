@@ -255,13 +255,26 @@ local executableintrinsics: {[string]: boolean} = {
     manage = true
 }
 
+-- Whether the pointer `own.pin` call `node` pins holds what it points into
+-- by being it: a C string, which the core keeps as the string itself. Any
+-- other pointer is a bare address there, a number, which cannot hold the
+-- anchor the pin is for, so that pin is not run.
+local function pinsItsOwnStorage(node: any): boolean
+    local pointer = node.args and node.args.exprs and node.args.exprs[1]
+    local kind = pointer and taggedvalues.typeKind(pointer.inferredType)
+
+    return kind == "cstring" or kind == "string"
+end
+
 -- Whether the core runs ownership intrinsic call `node`: an executable one,
--- or a `drop`, which runs its owner's cleanups then.
+-- a `drop`, which runs its owner's cleanups then, or a `pin` of a pointer
+-- that is its own anchor.
 local function executable(node: any): boolean
     local operation = node.ownershipIntrinsic
 
     return executableintrinsics[operation] == true
         or operation == "drop" and not node.cleanupRegistrations
+        or operation == "pin" and pinsItsOwnStorage(node)
         or operation == "attemptAll"
 end
 
@@ -1386,18 +1399,23 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             -- A constructor has no name: it is given a synthetic one, which its
             -- construction callsites name.
             if node.kind == "constructorDecl" and inlineRecords[node] then
-                local record = inlineRecords[node].name
-                local token: any = {
-                    kind = "name",
-                    text = "constructor",
-                    line = record.line,
-                    col = record.col,
-                    offset = record.offset,
-                    trivia = {}
-                }
-                token.definition = {lexical = true, token = token, functionDepth = 0, constant = true}
-                node.coreDefinition = token.definition
-                declaration = token
+                -- The name is made once for the checked declaration: a later
+                -- description of the same tree names the constructor as the
+                -- programs already built from it do.
+                if node.coreDefinition == nil then
+                    local record = inlineRecords[node].name
+                    local token: any = {
+                        kind = "name",
+                        text = "constructor",
+                        line = record.line,
+                        col = record.col,
+                        offset = record.offset,
+                        trivia = {}
+                    }
+                    token.definition = {lexical = true, token = token, functionDepth = 0, constant = true}
+                    node.coreDefinition = token.definition
+                end
+                declaration = node.coreDefinition.token
             end
             if declaration then
                 child.definition = need(declaration.definition, "checked function declaration required")
