@@ -30,6 +30,7 @@ local sendableoutline = require("nupp.compiler.vm.sendableoutline")
 local recordfacts = require("nupp.compiler.vm.recordfacts")
 local localrecord = require("nupp.compiler.vm.localrecord")
 local recordscalars = require("nupp.compiler.vm.recordscalars")
+local coverage = require("nupp.compiler.coverage")
 export const booleanKind = "tagged"
 local binding = taggedvalues.binding
 local catalog = taggedvalues.catalog
@@ -1017,7 +1018,10 @@ export function erasedStatement(ctx: any, stat: any, physicalStructs: boolean?):
                 or entry.kind == "typeAlias" or entry.kind == "recordDecl"
                 -- An array part (`{T}` in the body) types the record's integer
                 -- keys; it declares no value.
-                or entry.kind == "arrayPart",
+                or entry.kind == "arrayPart"
+                -- An associated declaration (`associated type Item = string`)
+                -- is a fact for the checker; it declares no value.
+                or entry.kind == "associatedDecl",
                 "unsupported record entry: " .. tostring(entry.kind) .. " in " .. tostring(stat.name and stat.name.text)
             )
         end
@@ -1092,6 +1096,21 @@ local function logSite(ctx: any, node: any): nil
         true
     )
     ctx.release(logModule)
+end
+
+--- A coverage build's probe at `node`: one more hit of site `key` of the file
+--- at `path`. The program's counters module answers the file's counts by its
+--- path, and a store of the key there counts it (`nupp.runtime.coveragecounter`),
+--- so a probe is table operations alone and plans no call.
+export function coverageProbe(ctx: any, node: any, path: string, key: string): nil
+    local function text(value: string): integer
+        return ctx.emit(node, "K", {pool(ctx, "str", value)}, "tagged")
+    end
+
+    local counters = ctx.emit(node, "LibCall", {corelibrary.id("MODULE_REQUIRE"), text(coverage.COUNTERS)}, "tagged")
+    local file = ctx.emit(node, "GetIdx", {counters, text(path)}, "tagged")
+    local site = text(key)
+    ctx.emit(node, "SetIdx", {file, site, site}, nil)
 end
 
 local function compactTagged(g: any): nil
@@ -2122,6 +2141,17 @@ export function forVersion(version: integer, eliminateRecords: boolean?): any
                     local func = ctx.hold(closure(ctx, entry))
                     local key = ctx.emit(entry, "K", {pool(ctx, "str", name)}, "tagged")
                     ctx.emit(entry, "SetIdx", {ctx.readHeld(held), key, ctx.readHeld(func)}, nil)
+                    -- A method named as a cleanup is registered as it is made.
+                    local registrations = entry.kind == "inlineMethod" and entry.name.cleanupRegistrations or {}
+                    for _, registration in ipairs(registrations) do
+                        local cleanup = ctx.emit(entry, "K", {pool(ctx, "str", registration.cleanup.key)}, "tagged")
+                        ctx.emit(
+                            entry,
+                            "LibCall",
+                            {corelibrary.id("CLEANUP_SET"), cleanup, ctx.readHeld(func)},
+                            "tagged"
+                        )
+                    end
                     ctx.release(func)
                 elseif entry.kind == "recordDecl" and entry.name and ctx.bound(entry.name.definition) then
                     -- The nested record was made first; its table is reached
@@ -2367,44 +2397,12 @@ export function forVersion(version: integer, eliminateRecords: boolean?): any
             ctx.block = nil
         end
 
-        -- A bare return follows its checked result pack. A last call
-        -- supplies as many results as the function declares, as Lua passes
-        -- every result of `return f()` on.
-        profile.returnStatement = function(ctx: any, stat: any): nil
-            if #stat.exprs == 0 then
-                if taggedcalls.emptyreturn(ctx.fn.signature, version >= 8) then
-                    emptyReturn(ctx, stat)
-                    return
-                end
-                local value = ctx.emit(stat, "Nil", {}, "tagged")
-                ctx.block.term = {kind = "return", value = value, edges = {}, pos = ctx.position(stat)}
-                ctx.block = nil
-                return
-            end
-            local last = stat.exprs[#stat.exprs]
-            -- `return a, ...` gives the fixed values, then the whole pack.
-            if last.kind == "vararg" then
-                local fixed, kinds = {}, {}
-                for index = 1, #stat.exprs - 1 do
-                    fixed[index], kinds[index] = stat.exprs[index], "tagged"
-                end
-                need(#fixed <= 16, "a return gives at most sixteen results")
-                local values = ctx.operands(fixed, kinds)
-                if values == nil then
-                    return
-                end
-                local pack = ctx.varargPack()
-                ctx.block.term = {
-                    kind = "return",
-                    value = values[1] or pack,
-                    values = #values > 0 and values or nil,
-                    spread = pack,
-                    edges = {},
-                    pos = ctx.position(stat)
-                }
-                ctx.block = nil
-                return
-            end
+        -- How return `stat`, whose `last` value is not `...`, takes what
+        -- that value gives: whether it forwards every result of a call,
+        -- and otherwise the count of results it takes from a call that
+        -- gives the results the function declares past the values before
+        -- it, or nil.
+        local function returnTail(ctx: any, stat: any, last: any): (boolean, integer?)
             local declared: integer = ctx.fn.signature and #ctx.fn.signature.rets or 1
             local lastSite = catalog(ctx).callByNode[last]
             -- A construction or layout query always answers one value.
@@ -2445,6 +2443,64 @@ export function forVersion(version: integer, eliminateRecords: boolean?): any
                     or libraryLast == "xpcall"
                     or graph.selectsValues(last)
                 )
+            local spread: integer? = spreads and declared > #stat.exprs and declared - #stat.exprs + 1 or nil
+
+            return openReturn == true, spread
+        end
+
+        -- Whether return `stat` takes more from its last value than that
+        -- value alone: the statement is then lowered whole
+        -- (`returnStatement`), not from values evaluated one each.
+        profile.returnForwards = function(ctx: any, stat: any): boolean
+            local last = stat.exprs[#stat.exprs]
+            if last == nil then
+                return false
+            elseif last.kind == "vararg" then
+                return true
+            end
+            local openReturn, spread = returnTail(ctx, stat, last)
+
+            return openReturn or spread ~= nil
+        end
+        -- A bare return follows its checked result pack. A last call
+        -- supplies as many results as the function declares, as Lua passes
+        -- every result of `return f()` on.
+        profile.returnStatement = function(ctx: any, stat: any): nil
+            if #stat.exprs == 0 then
+                if taggedcalls.emptyreturn(ctx.fn.signature, version >= 8) then
+                    emptyReturn(ctx, stat)
+                    return
+                end
+                local value = ctx.emit(stat, "Nil", {}, "tagged")
+                ctx.block.term = {kind = "return", value = value, edges = {}, pos = ctx.position(stat)}
+                ctx.block = nil
+                return
+            end
+            local last = stat.exprs[#stat.exprs]
+            -- `return a, ...` gives the fixed values, then the whole pack.
+            if last.kind == "vararg" then
+                local fixed, kinds = {}, {}
+                for index = 1, #stat.exprs - 1 do
+                    fixed[index], kinds[index] = stat.exprs[index], "tagged"
+                end
+                need(#fixed <= 16, "a return gives at most sixteen results")
+                local values = ctx.operands(fixed, kinds)
+                if values == nil then
+                    return
+                end
+                local pack = ctx.varargPack()
+                ctx.block.term = {
+                    kind = "return",
+                    value = values[1] or pack,
+                    values = #values > 0 and values or nil,
+                    spread = pack,
+                    edges = {},
+                    pos = ctx.position(stat)
+                }
+                ctx.block = nil
+                return
+            end
+            local openReturn, spread = returnTail(ctx, stat, last)
             if openReturn then
                 local fixed, kinds = {}, {}
                 for index = 1, #stat.exprs - 1 do
@@ -2482,7 +2538,6 @@ export function forVersion(version: integer, eliminateRecords: boolean?): any
                 ctx.block = nil
                 return
             end
-            local spread: integer? = spreads and declared > #stat.exprs and declared - #stat.exprs + 1 or nil
             if #stat.exprs == 1 and not spread then
                 return returnStatement(ctx, stat)
             end

@@ -221,6 +221,19 @@ local CASES = {
     -- ways (petaggedhookstest).
     {"peTaggedHooks", 0x7FFF000009A5617E},
     {"peTaggedHooksLowered", 0x7FFF000009A5617E},
+    -- Required modules read as values, pragmas, local type aliases, short
+    -- functions, unsigned 64-bit literals and `~>>`, built both ways
+    -- (pesyntaxtest).
+    {"peSyntax", 0x7FFF0045EE5930DE},
+    {"peSyntaxLowered", 0x7FFF0045EE5930DE},
+    -- Or-exits that return, break and continue, a protected call's among
+    -- them, and the owners each releases, built both ways (peorexitstest).
+    -- A library held as a value, read by its name (catalog-pe-library), built
+    -- both ways.
+    {"peLibrary", 0x7FFF000000000049},
+    {"peLibraryLowered", 0x7FFF000000000049},
+    {"peOrExits", 0x7FFF00009B36B212},
+    {"peOrExitsLowered", 0x7FFF00009B36B212},
     -- A hot loop, interpreted here; petieruptest tiers it up.
     {"peTierUp", 0x7FFF000000263928},
     {"callsProtected", 0x7FFF00001E76EFC7},

@@ -8,8 +8,6 @@ local compileAt = fixture.compileAt
 local compile = fixture.compile
 local firstDeclaration = fixture.firstDeclaration
 
-local program = require("helpers.derive").program
-
 local M = {}
 
 function M.recheckingADerivedDeclarationIsIdempotent()
@@ -100,16 +98,41 @@ local record Mapped entries: {[integer]: string} end
 @derive(types.debug)
 local record Mapped entries: {[string]: string} end
 ]],
-        -- The same file spelled from the suite's own directory: a file outside
-        -- the project is another module, and an image names its module.
+        -- The same file spelled from the suite's own directory.
         HERE .. "/../mapped.nupp"
     )
     testAssert.eq(#alternateDiagnostics, 0, "alternate path diagnostics")
-    testAssert.eq(
-        program.image(alternateParsed, "derive_test"),
-        program.image(stringParsed, "derive_test"),
-        "the image depends on the invocation path spelling"
-    )
+
+    -- What a derived record's runtime is keyed by, read off the two checked
+    -- trees: the recipe, the declaration's keys and each generated member's
+    -- identity. None may hold the path the file was checked at.
+    local function identities(parsed)
+        local declaration = firstDeclaration(parsed)
+        local nominal = assert(declaration.hoistedType)
+        local found = {
+            recipe = assert(declaration.deriveRecipe.fingerprint),
+            recipeKey = assert(declaration.deriveRecipe.key),
+            derive = assert(nominal.deriveKey),
+            runtime = assert(nominal.runtimeDeclarationKey),
+        }
+        local members = 0
+        for _, definitions in ipairs({nominal.derivedDefinitions, nominal.derivedStaticDefinitions}) do
+            for name, definition in pairs(definitions or {}) do
+                members = members + 1
+                found["member " .. name] = assert(definition.generatedIdentity)
+                found["member recipe " .. name] = assert(definition.generatedRecipeFingerprint)
+            end
+        end
+        assert(members > 0, "the derive generated no member")
+
+        return found
+    end
+
+    local spelled = identities(stringParsed)
+    testAssert.deepeq(identities(alternateParsed), spelled, "a derive identity depends on the invocation path spelling")
+    for name, value in pairs(spelled) do
+        assert(not tostring(value):find("spelling", 1, true), name .. " holds the path the file was checked at")
+    end
 end
 
 return M

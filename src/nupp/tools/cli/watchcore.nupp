@@ -52,12 +52,13 @@ local function stage(session: any, result: any): (Publish?, string?)
     end, nil
 end
 
+--- Opens a watching run of the program at `path`, in the project of the working
+--- directory: `run` starts it with `debug.reload` attached, and `finish` puts back
+--- what `run` replaced.
 export function open(path: string, compiler: any): (any, {any}?)
-    local session: any = hotSession.new(fs.absolute("."), {})
     local entryPath = fs.absolute(path)
-    local previousEnv = compiler.environmentInUse()
-    compiler.useEnvironment(session.inc.env)
-    session.lowerChunk = function(source: string, module: string, pin: (function(any): nil)?): (any, string?)
+
+    local function lowerChunk(source: string, module: string, pin: (function(any): nil)?): (any, string?)
         local text, problem = fs.readFile(source)
         if text == nil then
             return nil, tostring(problem)
@@ -66,6 +67,10 @@ export function open(path: string, compiler: any): (any, {any}?)
 
         return compiler.compileWatched(text, source, "@" .. source, entry and "main" or module, entry, pin)
     end
+
+    local session: any = hotSession.new(fs.absolute("."), {}, lowerChunk)
+    local previousEnv = compiler.environmentInUse()
+    compiler.useEnvironment(session.inc.env)
     local initial = session:initial({entryPath})
     if initial.kind ~= "initial" then
         compiler.useEnvironment(previousEnv)

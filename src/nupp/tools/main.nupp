@@ -23,11 +23,8 @@ end
 -- of this compiler gets loaded. It is a cache and answers nothing when it has
 -- nothing to answer with, so a checkout without one, or with a stale one, simply
 -- loads the way it always did.
--- What the VM CLI's root sets up too: the trivia store the parser writes into,
--- and the loader that answers `load`, `loadstring` and `loadfile` with chunks
--- the VM lowers, which reading a manifest needs.
+-- What the CLI's root sets up too: the trivia store the parser writes into.
 require("nupp.compiler.syntax.triviaarena").install(require("nupp.compiler.syntax.triviaarena.table"))
-require("nupp.compiler.vm.chunks").install()
 
 local carriesResources, resources = pcall(require, "nupp.embedded")
 if carriesResources and type(resources) == "table" then

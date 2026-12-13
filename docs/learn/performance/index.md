@@ -4,13 +4,11 @@ order: 600
 
 # Performance
 
-A Nupp program runs on the Nupp VM. The compiler lowers checked source to VM
-bytecode, and the types it proved choose the instructions: a value the checker
-knows is a `number` or an integer is kept unboxed in a typed register, while
-one it does not know stays a tagged value the instruction has to inspect.
+A Nupp program runs on the Nupp core. The compiler lowers checked source to
+core instructions, one function at a time.
 
-`nupp bc` prints the bytecode a file lowers to, beside the source line each
-instruction came from:
+`nupp bc` prints the instructions a file lowers to, beside the source line
+each one came from:
 
 ```bash
 nupp bc src/sum.nupp
@@ -30,17 +28,24 @@ end
 print(sum({1.0, 2.0, 3.0}))
 ```
 
-the listing shows float-register instructions, `GetIdxF` reading an element
-and `FAdd` accumulating it, rather than generic table reads and additions:
+the listing shows the loop body as two instructions, `GetIdx` reading an
+element and `Add` accumulating it:
 
 ```text
-  4 |         total = total + values[i]            | 0007 GetIdxF 3 1 0
-    |                                              | 0008 Add 2 2 3
-    |                                              | 0009 FAdd 0 0 3
+  4 |         total = total + values[i]            | 0006 GetIdx 6 1 4
+    |                                              | 0007 Add 7 7 6
+  5 |     end
 ```
 
-That answers what an annotation cost, or bought, the same way on every machine
-and with no warm-up. `nupp bc --json` returns the same listing by function.
+Each row is the instruction's index in its function, its opcode and its
+operands. Where an operand only numbers something, a `;` names it: the
+constant a `K` loads, as in `0004 K 7 2  ; 0.0`, or the instruction a jump
+goes to, as in `0015 Jmp -10  ; -> 0006`. A line that compiled to nothing,
+such as `end`, has nothing beside it.
+
+The listing is the same on every machine and needs no warm-up, so it answers
+what a construct lowers to. `nupp bc --json` returns the same listing by
+function, with `backend` set to `"core"`.
 
 ## Optimization passes
 

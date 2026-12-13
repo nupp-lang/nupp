@@ -176,7 +176,43 @@ local function choices(): boolean
     return true
 end
 
+-- A function statement naming a typed local declared before it assigns
+-- that local, which a closure made in between already calls through the
+-- cell they share.
+local function finishing(id: integer): integer
+    local finish: function(integer): nil
+    local n: integer = 0
+
+    local function twice(x: integer): nil
+        finish(x)
+        finish(x)
+    end
+
+    function finish(x: integer): nil
+        n = n + x
+    end
+
+    twice(id)
+    finish(id)
+
+    return n
+end
+
+-- The same of the module's own local, called by a function declared
+-- between the two.
+local later: function(integer): integer
+
+local function early(x: integer): integer
+    return later(x) + 1
+end
+
+function later(x: integer): integer
+    return x * 2
+end
+
 assert(choices())
+assert(finishing(3) == 9, finishing(3))
+assert(early(4) == 9, early(4))
 
 local add5 = adder(5)
 local next = counter(10)

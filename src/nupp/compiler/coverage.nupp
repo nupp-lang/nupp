@@ -68,6 +68,36 @@ const STATEMENTS: {
     yieldStmt = true,
 }
 
+--- The module an instrumented program carries for its counters
+--- (`nupp.runtime.coveragecounter`). A probe reads the file's counts from it
+--- by path and stores the site's key there, which the module counts.
+export const COUNTERS = "nupp.runtime.coveragecounter"
+
+-- The compiler carries the counters too, so a chunk it instruments and loads
+-- into its own process counts there.
+const _COUNTERS_REQUIRES = "@requires-dynamically nupp.runtime.coveragecounter"
+
+--- The source of that module below the compiler's root, as a build requests
+--- a runtime module it carries.
+export const COUNTERS_SOURCE = "src/nupp/runtime/coveragecounter"
+
+--- What a coverage build asks of the lowering: `path` names the file a
+--- module's hits are filed under, or nil for a module left uninstrumented,
+--- and `manifests` receives each instrumented module's sites by module name.
+export type Request = {
+    path: function(name: string, source: string): string?,
+    manifests: {[string]: any}
+}
+
+-- The request of the build this process is making, if it is a coverage build.
+local requested: Request? = nil
+
+-- The sites of each instrumented module by its checked root, which the
+-- lowering reads back for the module it lowers. Whether any was ever made, so
+-- an ordinary build asks nothing.
+local instrumented: {[any]: any} = setmetatable({}, {__mode = "k"})
+local any = false
+
 --- Whether a block's child is a statement coverage counts.
 export function isStatement(node: any): boolean
     if not node or cst.isToken(node) then
@@ -209,4 +239,58 @@ export function enumerate(root: any, path: string?): Index
     visit(root)
 
     return index
+end
+
+--- Starts a coverage build in this process: the program built until `finish`
+--- carries the counters module and instruments the modules `request` names.
+export function begin(request: Request): nil
+    requested = request
+end
+
+--- Ends the coverage build `begin` started.
+export function finish(): nil
+    requested = nil
+end
+
+--- The request of the coverage build this process is making, or nil.
+export function request(): Request?
+    return requested
+end
+
+--- Marks the checked module rooted at `root` instrumented: every lowering of
+--- it from here on counts the sites this numbers, filed under `path`.
+export function instrument(root: any, path: string?): Index
+    local index = enumerate(root, path)
+    instrumented[root] = index
+    any = true
+
+    return index
+end
+
+--- Leaves the checked module rooted at `root` uninstrumented again.
+export function clear(root: any): nil
+    instrumented[root] = nil
+end
+
+--- The sites of the checked module rooted at `root`, when it is instrumented.
+export function sites(root: any): Index?
+    if not any then
+        return nil
+    end
+
+    return instrumented[root]
+end
+
+--- The sites of module `name` of checked program `p`, when it is instrumented.
+export function ofModule(p: any, name: string): Index?
+    if not any or p == nil or p.modules == nil then
+        return nil
+    end
+    for _, module in ipairs(p.modules) do
+        if module.name == name then
+            return module.parsed ~= nil and instrumented[module.parsed.root] or nil
+        end
+    end
+
+    return nil
 end

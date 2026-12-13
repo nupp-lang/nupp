@@ -1,8 +1,8 @@
 --[[
 What a source file compiles to, answered for the buffer rather than the file.
 
-`nupp bc` lists the VM bytecode for a saved file. The language server can
-produce the same artifact from an unsaved buffer.
+`nupp bc` lists the core's instructions for a saved file. The language server
+can produce the same artifact from an unsaved buffer.
 
 Two requests, for the two costs. `nupp/artifacts` asks what is available at a
 position and is answered from the check the session has already done, so a
@@ -11,12 +11,10 @@ and lowers the buffer to do it, so a client asks it when somebody opened
 something.
 
 Two kinds. `bytecode` is the instructions laid out against the source, line N
-holding what line N compiled to. `image` is the module's own text in the image
-the VM loads: every function's header, constants, line table and code. Both
-carry their correspondence to the source as entries, read from the line table
-the lowering records for every instruction.
-
-The compiler produces both artifacts on either runtime.
+holding what line N compiled to. `image` is the module's own code as text:
+every function's header, constants, line table and instructions. Both carry
+their correspondence to the source as entries, read from the line table the
+lowering records for every instruction (nupp.compiler.vm.coreinspect).
 ]]
 module nupp.tools.lsp.artifacts
 
@@ -100,39 +98,44 @@ function artifacts.install(s: artifacts.Session): artifacts.Api
         return uri, doc, offset
     end
 
-    --- Lowers the buffer to a VM image: the entry module's functions, with each
-    --- instruction's source line, and the image text they occupy.
+    --- Lowers the buffer on the core: the entry module's functions, with each
+    --- instruction's source line, the text image they occupy and the source
+    --- line each of its rows stands for.
     ---
     --- The lowering is given the buffer's text rather than the path, so what opens
     --- is what the editor shows. A fresh environment per resolution is the only
     --- thing that stays correct when a dependency changed under a session that
     --- has been open for a day.
-    local function inspect(kind: string, doc: any, path: string): ({any}?, string?, any?)
-        local ok, functions, image = pcall(
-            require("nupp.tools.vm.project").inspect,
+    local function inspect(kind: string, doc: any, path: string): (any?, any?)
+        local ok, listing, refused = pcall(
+            require("nupp.compiler.vm.coreinspect").inspect,
             s.currentRoot or ".",
             path,
             doc.text
         )
         if not ok then
-            return nil, nil, unavailable(kind, "not-lowered", tostring(functions))
+            return nil, unavailable(kind, "not-lowered", tostring(listing))
+        end
+        if listing == nil then
+            return nil, unavailable(kind, "not-lowered", refused and refused.message or "the file did not lower")
         end
 
-        return functions as {any}, image as string, nil
+        return listing, nil
     end
 
     local function bytecodeArtifact(doc: any, path: string): any
-        local functions, _, refused = inspect("bytecode", doc, path)
-        if refused ~= nil then
+        local listing, refused = inspect("bytecode", doc, path)
+        if listing == nil then
             return refused
         end
+        local functions = listing.functions as {any}
         local count = 0
-        for _, fn in ipairs(functions as {any}) do
+        for _, fn in ipairs(functions) do
             count = count + #fn.instructions
         end
         -- Laid out against the source, not beside it: the editor already has the
         -- file in the pane next to this one.
-        local rendered, mappings = require("nupp.tools.bytecodelisting").aligned(functions as {any}, doc.text)
+        local rendered, mappings = require("nupp.tools.bytecodelisting").aligned(functions, doc.text)
         local entries = wire.array({})
         for _, mapping in ipairs(mappings) do
             entries[#entries + 1] = mapping
@@ -148,39 +151,25 @@ function artifacts.install(s: artifacts.Session): artifacts.Api
             -- to several instructions keeps the first on its own row and indents
             -- the rest, so the two panes line up once those rows are folded.
             mapping = {kind = "lines-collapsible", entries = entries},
-            metadata = {backend = "vm"},
-            summary = {functions = #(functions as {any}), instructions = count},
+            metadata = {backend = listing.backend},
+            summary = {functions = #functions, instructions = count},
         }
     end
 
     local function imageArtifact(doc: any, path: string): any
-        local functions, image, refused = inspect("image", doc, path)
-        if refused ~= nil then
+        local listing, refused = inspect("image", doc, path)
+        if listing == nil then
             return refused
         end
         -- Each instruction row of a function's text stands for the line its
         -- line table names; a header stands for where the function starts.
+        -- The listing says which row is which, so the text is not read back.
         local entries = wire.array({})
-        local fnIndex: integer, pc: integer, generated: integer = 0, 0, 0
-        local current: any = nil
-        for row in (image as string):gmatch("([^\n]*)\n") do
-            generated = generated + 1
-            if row:sub(1, 9) == "function " then
-                fnIndex = fnIndex + 1
-                current = (functions as {any})[fnIndex]
-                pc = 0
-                local first = current and current.instructions[1]
-                if first and (first.line or 0) >= 1 then
-                    entries[#entries + 1] = {generatedLine = generated, sourceLine = first.line, role = "derived"}
-                end
-            elseif current and row:match("^  %u") then
-                pc = pc + 1
-                local ins = current.instructions[pc]
-                if ins and (ins.line or 0) >= 1 then
-                    entries[#entries + 1] = {generatedLine = generated, sourceLine = ins.line, role = "exact"}
-                end
-            end
+        for _, mapping in ipairs(listing.mapping as {any}) do
+            entries[#entries + 1] = mapping
         end
+        local image = listing.image as string
+        local _, generated = image:gsub("\n", "\n")
 
         return {
             kind = "image",
@@ -189,8 +178,8 @@ function artifacts.install(s: artifacts.Session): artifacts.Api
             languageId = LANGUAGES.image,
             text = image,
             mapping = {kind = "lines", entries = entries},
-            metadata = {backend = "vm"},
-            summary = {functions = #(functions as {any}), lines = generated},
+            metadata = {backend = listing.backend},
+            summary = {functions = #(listing.functions as {any}), lines = generated},
         }
     end
 

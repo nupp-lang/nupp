@@ -9,9 +9,43 @@ category: Runtime
 
 These are the architecture contracts for the
 [native runtime](../../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#design). The shipped core uses
-Nupp handlers, generated C and a C platform bridge. The
+Nupp handlers, generated C and a C platform bridge; the
+[partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#design)
+replaces generated C with the owned backend (`owned-runtime`). The
 [landing receipt](../../../done/runtime/native-core-landing.md#native-runtime-landing)
 records compiler, bootstrap and runtime acceptance on core-dev.
+
+The design is one route to machine code, for code built ahead of time and
+code built while a program runs. Source becomes the
+core form, the partial evaluator turns it into the shared graph, the
+[graph stage](../../../todo/compiler/partial-evaluation-compiler.md#graph-stage)
+specializes native graphs, and the
+[owned backend](../../compiler/single-ir-cfg/nupp-owned-backend.md#design)
+emits the code. Three older parts are still in the tree until their
+partial-evaluation-compiler tasks land: `functiongraph`, for the runtime's
+native units and functions the evaluator refuses (`derived-aot-delete`);
+copy-and-patch stitching, which is what tier-up enters today
+(`graph-retire-stitching`); and generated C, which builds the runtime
+(`delete-cemit`). No guest code is compiled ahead of time until
+`guest-aot`.
+
+How to read the older terms in the sections below:
+
+- "The lowering" that produces a graph is the evaluator and the graph
+  passes after it. "The lowering" that emits bytecode instructions, as in
+  section 3 and 5.3, is the shared graph-to-bytecode step
+  `coregraphexecutable.derive`.
+- "The JIT", "AOT", "frame JIT and frame AOT entries" and "JIT/AOT policy"
+  are graph-stage code, compiled at run time or stored in a bundle at build
+  time.
+- "The typed tier", "all three tiers" and "the C core" (2.12, 2.13, 10.4)
+  name the tiers of the Rust VM. Read them as compiled code and the
+  interpreter.
+- "Kernel" and "kernel IR" (3.4a, 3.4b) name the deleted kernel emitter's
+  input. Read them as a function's graph.
+
+Prototype names and measurements in the sections below are history and are
+kept as written.
 
 Parties include checked graph lowering, image admission, interpreter
 handlers, derived native tiers, collection, scheduling and host
@@ -355,9 +389,10 @@ instruction. An index outside the table takes the default; the verifier
 checks every offset lands on an instruction and the register's class. The
 lowering emits it for a `switch` whose static cases are all small
 non-negative integers, which a closed literal union or an enum-like record
-field numbering provides, and an ordered equality chain otherwise. The JIT
-lowers it to `br_table`, clamping negative and oversized indexes onto the
-default. Prototype: `Op::Switch`, `emit.lua` `emitSwitch`; measured 25%
+field numbering provides, and an ordered equality chain otherwise. Compiled
+code sends negative and oversized indexes to the default, by a jump table
+or a compare chain; the owned backend selects no jump table yet. Prototype
+(Cranelift `br_table`): `Op::Switch`, `emit.lua` `emitSwitch`; measured 25%
 faster than the chain on an eight-way dispatch.
 
 3.8 Debug: every instruction maps to a source position; the map is what the
@@ -494,9 +529,10 @@ returns either continue that chain or publish the changed frame to the same
 frame driver, which selects its native or compiled entry.
 
 Guest instructions select linked Nupp handlers. The shipped handler
-build uses generated C and enters through the native bridge. Cold
-build starts with a digest-verified runtime and seed pair. Future
-compiled tiers preserve the same logical frame behavior.
+build uses generated C and enters through the native bridge, until the
+owned backend builds the runtime. Cold
+build starts with a digest-verified runtime and seed pair. Compiled
+code preserves the same logical frame behavior.
 
 5.2b One frame policy (updated 2026-10-27). Every task runs under the frame
 driver. A call or return that changes the frame settles through that driver,
@@ -554,7 +590,12 @@ derived from the handlers (amended 2026-12-04): handlers and compiled tiers
 both derive from the definitional interpreter of the
 [partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#design).
 An exit also rebuilds inlined frames and materializes virtual objects before
-the interpreter resumes.
+the interpreter resumes. There is one compiled tier: a
+function's handler graphs specialized on its bytecode by the graph stage and
+lowered by the owned backend, at build time into the bundle or at run time
+after a counter trips. Both are entered the same way and leave through the
+same exits. Until `graph-retire-stitching` lands, tier-up enters
+copy-and-patch stitched templates instead.
 
 5.4 Typed registers in compiled code are machine registers and spill slots;
 their values enter the interpreter's frame record only at a park (5.6) or a
@@ -567,8 +608,11 @@ type. Float parameters are the callee's first float registers in
 declaration order among float parameters, value parameters its first value
 registers likewise, and so on per class; the result returns in the
 caller's window of its class. The interpreter copies the typed windows on
-a call and delivers typed results unboxed; compiled code passes them in
-machine registers under the platform ABI; the interpreter reaches compiled
+a call and delivers typed results unboxed; compiled code follows the one
+Nupp convention the owned backend shares with the handlers (platform ABIs
+apply only at C boundaries), under which typed
+values travel in the frame windows today and in machine registers between
+compiled functions once typed calls land; the interpreter reaches compiled
 code through a generated boxed wrapper per function, so the handoff stays a
 per-arity trampoline. `CALLDYN` and `PCALL` remain all-value, with the
 callee's own tag checks at entry. Nothing boxes between typed functions.
@@ -705,7 +749,13 @@ and released by the affine rules; a callback invoked after release traps.
 
 ### 7a. Lowering peepholes that the contract expects
 
-The lowering, not the backend, is responsible for: recognizing the IR's
+The evaluator emits straightforwardly, so the items below are graph
+passes, with two exceptions that are selection patterns of the owned
+backend: testing a comparison's machine condition in a branch, and fusing
+add-of-mul. The vector items belong to `graph-vectorize` and
+`vector-loop-shapes`.
+
+Between them, the graph passes and those two patterns are responsible for: recognizing the IR's
 1-based float index `int_to_f64(u32_add(cursor, 1))` as the cursor register
 so no conversion runs per access; emitting moves for assignments rather
 than arithmetic identities; hoisting splats of uniforms and other
@@ -817,15 +867,21 @@ cleanup and propagated through nested resumers. Called or dropped affine closure
 consume their captured cleanup obligations exactly once. Conditional field moves
 are tested by lexical cleanup slot, not by value equality.
 
-10.12 AOT heap-frame entries use `(frame, pc) -> boundary_pc`, just as the frame
-JIT. The linked host binds entries, constants and helpers after verifying the
-image digest. A no-JIT process may park and resume through these entries without
-allocating executable memory. Compiled helper context, current closure and GC
-helper-frame roots are thread-local. Workers use their own JIT or the parent's
-verified linked frame entries. Object code obtains runtime addresses from the
-executing VM through the versioned `nupp_vm_runtime_v2` function; no mutable
-process-global address table is shared by workers. Compiled loop backedges honor
-the worker turn budget. VM teardown unregisters stack maps and frees JIT code.
+10.12 Ahead-of-time code is a prefilled code cache. A guest function
+compiled at build time is stored in its bundle, keyed by graph identity and
+backend version, checked at load, and entered and left the same way as code
+compiled at run time (the
+[partial-evaluation compiler](../../../todo/compiler/partial-evaluation-compiler.md#design)'s
+Decision 11). No object code is linked into the host, and no process-global
+address table is shared by workers. Bytecode stays authoritative: a load
+whose compiled code is absent or stale runs interpreted with the same
+results. The loader maps bundled code, which needs executable memory. Where
+executable memory is denied the bundled code is not mapped and the program
+runs interpreted, on a runtime linked as assembler data. Workers enter the
+same mapped code as their parent. Compiled helper context, current closure
+and GC helper-frame roots are thread-local. Compiled loop backedges honor
+the worker turn budget. VM teardown unregisters stack maps and frees
+compiled code.
 
 10.13 Coroutine resumers and typed generators use saved scheduler frames;
 nested host parking and yield survive whole-VM checkpointing. Standalone graph

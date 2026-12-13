@@ -46,6 +46,53 @@ local function literalEdge(f: ir.Function, target: allocate.Target, parameter: i
         and not ir.isFloat(f.valueKinds[parameter])
 end
 
+-- The values live on entry to block `b`, given what is live into each
+-- block so far, by a walk back over it. `atCall` is shown what is live
+-- across each call: after it, its results apart.
+local function walkBack(
+    f: ir.Function,
+    read: {boolean},
+    target: allocate.Target,
+    live: {{boolean}},
+    b: integer,
+    atCall: (function(at: integer, values: {boolean}): nil)?
+): {boolean}
+    local values: {boolean} = {}
+    for i = f.blockEnd[b], f.blockStart[b], -1 do
+        for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
+            local into = f.edgeTarget[e]
+            for v = 1, #f.valueKinds do
+                if live[into][v] then
+                    values[v] = true
+                end
+            end
+            for p = 0, f.edgeNargs[e] - 1 do
+                local parameter, value = f.params[f.firstParam[into] + p], f.edgeArgs[f.edgeFirstArg[e] + p]
+                if read[parameter] and not literalEdge(f, target, parameter, value) then
+                    values[value] = true
+                end
+            end
+        end
+        if f.result[i] ~= 0 then
+            values[f.result[i]] = false
+        end
+        if f.result2[i] ~= 0 then
+            values[f.result2[i]] = false
+        end
+        if atCall ~= nil and (f.op[i] == ir.opcode("call") or f.op[i] == ir.opcode("call_indirect")) then
+            atCall(i, values)
+        end
+        for p = f.firstArg[i], f.firstArg[i] + f.nargs[i] - 1 do
+            values[f.args[p]] = true
+        end
+    end
+    for p = f.firstParam[b], f.firstParam[b] + f.nparams[b] - 1 do
+        values[f.params[p]] = false
+    end
+
+    return values
+end
+
 -- Independent backwards dataflow is intentionally confined to the checker.
 -- It neither consumes production intervals nor trusts production live-in sets.
 local function liveIn(f: ir.Function, read: {boolean}, target: allocate.Target): {{boolean}}
@@ -57,35 +104,7 @@ local function liveIn(f: ir.Function, read: {boolean}, target: allocate.Target):
     while changed do
         changed = false
         for b = #f.blockStart, 1, -1 do
-            local values: {boolean} = {}
-            for i = f.blockEnd[b], f.blockStart[b], -1 do
-                for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
-                    local into = f.edgeTarget[e]
-                    for v = 1, #f.valueKinds do
-                        if live[into][v] then
-                            values[v] = true
-                        end
-                    end
-                    for p = 0, f.edgeNargs[e] - 1 do
-                        local parameter, value = f.params[f.firstParam[into] + p], f.edgeArgs[f.edgeFirstArg[e] + p]
-                        if read[parameter] and not literalEdge(f, target, parameter, value) then
-                            values[value] = true
-                        end
-                    end
-                end
-                if f.result[i] ~= 0 then
-                    values[f.result[i]] = false
-                end
-                if f.result2[i] ~= 0 then
-                    values[f.result2[i]] = false
-                end
-                for p = f.firstArg[i], f.firstArg[i] + f.nargs[i] - 1 do
-                    values[f.args[p]] = true
-                end
-            end
-            for p = f.firstParam[b], f.firstParam[b] + f.nparams[b] - 1 do
-                values[f.params[p]] = false
-            end
+            local values = walkBack(f, read, target, live, b, nil)
             for v = 1, #f.valueKinds do
                 if values[v] and not live[b][v] then
                     live[b][v], changed = true, true
@@ -97,9 +116,24 @@ local function liveIn(f: ir.Function, read: {boolean}, target: allocate.Target):
     return live
 end
 
+-- No vector is live across a call, whatever register it is in: one a call
+-- preserves keeps only its low half, and a vector has no save slot.
+local function vectorsAvoidCalls(f: ir.Function, read: {boolean}, target: allocate.Target, live: {{boolean}}): nil
+    for b = 1, #f.blockStart do
+        walkBack(f, read, target, live, b, function(at: integer, values: {boolean}): nil
+            for v, kind in ipairs(f.valueKinds) do
+                assert(kind ~= ir.V128 or not values[v], "S0 checker: a vector value is live across a call")
+            end
+        end)
+    end
+end
+
 function check.run(f: ir.Function, target: allocate.Target, a: allocate.Allocation): boolean
     local read = readParameters(f)
     local live = liveIn(f, read, target)
+    if ir.hasVectors(f) then
+        vectorsAvoidCalls(f, read, target, live)
+    end
     for v, slot in ipairs(a.saveSlot) do
         assert(
             slot == 0 or a.location[v] > 0 and slot <= a.spillSlots and target.saveAcrossCalls == true,
@@ -117,7 +151,11 @@ function check.run(f: ir.Function, target: allocate.Target, a: allocate.Allocati
         if f.valueKinds[v] ~= 0 then
             local location = a.location[v]
             assert(location ~= 0 and (location < 0 or valid[location]), "S0 checker: unavailable register")
-            assert(location < 0 or ir.isFloat(f.valueKinds[v]) == (location >= 65), "S0 checker: register class")
+            assert(location < 0 or ir.floatBank(f.valueKinds[v]) == (location >= 65), "S0 checker: register class")
+            assert(
+                f.valueKinds[v] ~= ir.V128 or location > 0 and a.saveSlot[v] == 0,
+                "S0 checker: a vector value is spilled"
+            )
             assert(location >= 0 or -location <= a.spillSlots, "S0 checker: invalid spill slot")
         end
     end
@@ -171,7 +209,8 @@ function check.run(f: ir.Function, target: allocate.Target, a: allocate.Allocati
                 end
                 for m = a.firstMove[e], a.firstMove[e] + a.nmoves[e] - 1 do
                     local s, d = a.moveSource[m], a.moveTarget[m]
-                    assert(d < 0 or ir.isFloat(a.moveKind[m]) == (d >= 65), "S0 checker: move destination class")
+                    assert(d < 0 or ir.floatBank(a.moveKind[m]) == (d >= 65), "S0 checker: move destination class")
+                    assert(a.moveKind[m] ~= ir.V128 or d > 0 and s > 0, "S0 checker: a vector move through a slot")
                     if s == 0 then
                         -- A literal made where it goes: what its definition makes.
                         local made = a.moveLiteral[m]
@@ -182,7 +221,7 @@ function check.run(f: ir.Function, target: allocate.Target, a: allocate.Allocati
                         after[slot(d)] = f.result[made]
                     else
                         assert(after[slot(s)] ~= nil, "S0 checker: move reads undefined location")
-                        assert(s < 0 or ir.isFloat(a.moveKind[m]) == (s >= 65), "S0 checker: move source class")
+                        assert(s < 0 or ir.floatBank(a.moveKind[m]) == (s >= 65), "S0 checker: move source class")
                         after[slot(d)] = after[slot(s)]
                     end
                 end

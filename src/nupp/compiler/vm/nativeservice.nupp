@@ -1648,6 +1648,14 @@ local function arenaValueKey(g: any, value: integer, active: any?): string
     error("native service: Arena constructor value has no definition", 0)
 end
 
+--- Whether `recordArena` keeps the operations of service graph `g`, by the
+--- block and place the native profile emits them at.
+export function recordsOperations(g: any): boolean
+    local item = graphs[g]
+
+    return item ~= nil and (item.managedResult ~= nil or arenaHome(item) ~= nil)
+end
+
 -- Called only by the existing common profile's emission callback. Retain
 -- source/row identity for the mapping and pointer chain, plus checked stores.
 export function recordArena(ctx: any, node: any, op: string, args: any): nil
@@ -3921,11 +3929,15 @@ local function buildX64Startup(systemV: boolean): any
     local input = unit.x64StartupProgram(startupOwner, context)
     local rootNode = input.parsed.root
     local programName, taggedName, executableName = "programgraph", "taggedprofile", "coregraphexecutable"
+    local routeName = "route"
     local program: any = require("nupp.compiler.vm." .. programName)
     local tagged: any = require("nupp.compiler.vm." .. taggedName)
     local executable: any = require("nupp.compiler.vm." .. executableName)
+    local route: any = require("nupp.compiler.pe." .. routeName)
+    -- Lowered as a built program is: through the partial evaluator where it
+    -- builds the owner.
     local programGraph = executable.fromChecked(
-        program.compile(program.describe({input}, input.name), tagged.forVersion(8)),
+        program.compile(program.describe({input}, input.name), route.profile(tagged.forVersion(8))),
         8
     )
     local entry = executable.checkedOwner(programGraph, programGraph.semantic.entry)

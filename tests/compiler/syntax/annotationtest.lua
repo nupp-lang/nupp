@@ -752,8 +752,12 @@ function M.annotationDefinitionsAndApplicationsErase()
     )
     local codes, result = checked(src)
     testAssert.eq(codes, "")
+    -- The definition declares no runtime value: nothing in the chunk is named
+    -- for it. (The type snapshot the core carries for `User` records the
+    -- application, as data.)
     local image = program.image(result, "test")
-    assert(not image:find("documentation", 1, true), image)
+    assert(not program.names(image, "documentation"), "the annotation definition has no runtime name")
+    assert(not program.names(image, "A user"), "the application constructs no runtime value")
 end
 
 function M.annotationStructsDoNotPublishRuntimeConstructors()
