@@ -198,10 +198,13 @@ control is taken only when guest code compiles natively and a guest `cdef`
 call is a direct call. GG-7 then reruns it, as below.
 
 **The control's runtime is stated.** The Tecs control at the baseline commit
-is built with the Nupp release that commit pins and runs inside Tecs's Rust
-host. That release compiles Nupp ahead of time with the backend that
-`core-dev` deleted, so the control does not run on the core runtime in this
-repository. The fixture task records the exact release. If Tecs cannot run
+builds against the Nupp source commit its CI pins (`NUPP_REF`
+`e9b4f25d144a1dc717a7b29b16f94890e3c6963c`). It builds the Tecs code as a
+`.nuppc` component and runs it inside Tecs's Rust host through the embedding
+library (`libnupp`) that commit's `scripts/toolchain host-library` stages.
+That runtime is not the core runtime in this repository. The fixture task
+records the exact Nupp commit and runtime, and the harness task stores the
+control's counters as a record captured from that run. If Tecs cannot run
 on the core runtime when the timing verdict is taken, the comparison is
 candidate against candidate, plus an absolute per-frame CPU budget declared
 before the run.
@@ -585,7 +588,9 @@ time and memory. Retain the shader and scene controls.
 
 On native, extend the pinned wgpu-native provider
 (`src/nupp/runtime/provider/wgpu.nupp`) through checked `cdef`
-declarations. Keep graphics handle, surface and command
+declarations. The render-side functions live in a module of their own
+(`src/nupp/runtime/provider/wgpurender.nupp`), so a compute-only program
+does not load them. Keep graphics handle, surface and command
 lifetime in the provider, and keep compute closure working. Use shared
 descriptors and target-specific transport where it improves measured
 rendering. Extend the browser provider through its own handle and
@@ -708,7 +713,8 @@ because that decision fixes what they build.
     direct-call candidate, over the same checked `cdef` declarations. Both
     replay the fixtures on one offscreen target and produce the same
     readback hash.
-  - In one shared harness, run the control and both candidates. Apply the
+  - In one shared harness, run both candidates and read the recorded
+    control. Apply the
     native performance contract above: record the deterministic counters
     and the counter verdict, and record raw timing samples with their
     execution tier and call mechanism.
