@@ -641,8 +641,17 @@ function hotSession.new(root: string?, opts: table?, lowerChunk: hotSession.Lowe
     self.libraryPaths = {}
     self.libraryConfiguredPaths = {}
     self.libraryPaths, self.libraryConfiguredPaths = hotSession.libraries(self.inc.env.config, self.inc.env.rootDir)
-    for _, binding in pairs(self.inc.env.nativeLibraryBindings or {}) do
-        if binding.path and not binding.error then
+    local explicit, spelled = {}, {}
+    for name, path in pairs(self.libraryPaths) do
+        explicit[name], spelled[name] = path, self.libraryConfiguredPaths[name]
+    end
+    for name, binding in pairs(self.inc.env.nativeLibraryBindings or {}) do
+        -- An explicit reload pin replaces its logical library's resolution,
+        -- including one whose file is missing.
+        if explicit[name] ~= nil and binding.reference ~= "<default>" then
+            self.libraryPaths[binding.reference] = explicit[name]
+            self.libraryConfiguredPaths[binding.reference] = spelled[name]
+        elseif binding.path and not binding.error then
             self.libraryPaths[binding.reference] = fs.canonical(binding.path)
             self.libraryConfiguredPaths[binding.reference] = binding.path
         end
@@ -651,20 +660,39 @@ function hotSession.new(root: string?, opts: table?, lowerChunk: hotSession.Lowe
     return self
 end
 
+-- The value a library string literal names, escapes decoded as the checker
+-- decodes them.
 local function stringLiteral(text)
     if type(text) ~= "string" then
         return nil
     end
-    return text:match('^"(.*)"$') or text:match("^'(.*)'$") or text:match("^%[=+%[(.*)%]=+%]$")
+    local literal = loadstring("return " .. text)
+    if not literal then
+        return nil
+    end
+    local ok, value = pcall(literal)
+
+    return ok and type(value) == "string" and value or nil
+end
+
+-- A logical library bound statically loads through no loader.
+local function linkedLibrary(node: any): boolean
+    return node.nativeLibraryName ~= nil and node.resolvedLibrary == "<default>"
+end
+
+-- The loader name a declaration was authored with: a logical library's own
+-- name before the path its binding resolved to.
+local function authoredLibrary(node: any): string?
+    return node.nativeLibraryName or node.fromLib and stringLiteral(node.fromLib.text) or node.resolvedLibrary
 end
 
 local function nativeUses(parsed)
     local uses = {}
 
-    local function add(name, dynamic, node)
+    local function add(name, dynamic, node, resolved)
         local first = node and node[1]
         local line = first and cst.isToken(first) and first.line or 1
-        uses[#uses + 1] = {name = name, dynamic = dynamic, line = line}
+        uses[#uses + 1] = {name = name, dynamic = dynamic, line = line, resolved = resolved}
     end
 
     local function visit(node)
@@ -672,8 +700,8 @@ local function nativeUses(parsed)
             return
         end
         if (node.kind == "cdefFunc" or node.kind == "cdefStruct") and node.fromLib then
-            if not (node.nativeLibraryName and node.resolvedLibrary == "<default>") then
-                add(node.resolvedLibrary or stringLiteral(node.fromLib.text), false, node)
+            if not linkedLibrary(node) then
+                add(authoredLibrary(node), false, node, node.resolvedLibrary)
             end
         elseif node.cheaderLib then
             add(node.cheaderLib, false, node)
@@ -688,6 +716,34 @@ local function nativeUses(parsed)
     end
 
     visit(parsed and parsed.root)
+
+    return uses
+end
+
+-- The uses with the companion libraries their logical bindings declare,
+-- transitively, each once. A companion loads with the library that names it,
+-- so replacing either one needs a restart.
+local function withCompanions(uses, bindings)
+    local included = {}
+    for _, use in ipairs(uses) do
+        if use.name then
+            included[use.name] = true
+        end
+    end
+    local index = 1
+    while index <= #uses do
+        local use = uses[index]
+        -- `rawget`, because looking a standard library up builds it.
+        local binding = use.name and rawget(bindings, use.name) or nil
+        for _, child in ipairs(binding and binding.dependencies or {}) do
+            local dependency = rawget(bindings, child)
+            if not included[child] and dependency and dependency.reference ~= "<default>" then
+                included[child] = true
+                uses[#uses + 1] = {name = child, dynamic = false, line = use.line, resolved = dependency.reference}
+            end
+        end
+        index = index + 1
+    end
 
     return uses
 end
@@ -736,11 +792,15 @@ function Session:semanticSnapshot(path, checked, module)
         for _, input in ipairs(result.result and result.result.externalInputs or {}) do
             addInput(snapshot, input, currentModule)
         end
-        for _, use in ipairs(nativeUses(result.result)) do
+        for _, use in ipairs(withCompanions(nativeUses(result.result), self.inc.env.nativeLibraryBindings or {})) do
             local name = use.name
-            local mapped = name and self.libraryPaths[name] or nil
+            local key = name
+            if not (key and self.libraryPaths[key]) and use.resolved and self.libraryPaths[use.resolved] then
+                key = use.resolved
+            end
+            local mapped = key and self.libraryPaths[key] or nil
             if mapped then
-                local configuredPath = self.libraryConfiguredPaths[name]
+                local configuredPath = self.libraryConfiguredPaths[key]
                 local resolved = fs.canonical(configuredPath)
                 local bytes = self.inc.externalFile(configuredPath)
                 if resolved ~= configuredPath then
@@ -839,17 +899,23 @@ end
 -- Pin the declaration operands and the direct calls to the exact artifacts
 -- the session observes.
 local function pinLibraries(tree: any, libraries: {[string]: string}): nil
+    -- Symbols whose declaration names the loader's default by a literal a pin
+    -- names: a call's identity alone does not tell one from a linked library.
+    local defaults: {[string]: string} = {}
+
     local function pin(node)
         if type(node) ~= "table" or cst.isToken(node) then
             return
         end
         if node.kind == "cdefFunc" or node.kind == "cdefStruct" then
-            local name = node.resolvedLibrary or node.fromLib and stringLiteral(node.fromLib.text)
-            if node.nativeLibraryName and name == "<default>" then
-                name = nil
+            local path: string? = nil
+            if not linkedLibrary(node) then
+                local name = authoredLibrary(node)
+                path = name and libraries[name] or node.resolvedLibrary and libraries[node.resolvedLibrary] or nil
             end
-            local path = name and libraries[name]
             if path then
+                -- The pin supplies the file a logical binding could not find.
+                node.nativeLibraryProblem = nil
                 local token = {}
                 for key, value in pairs(node.fromLib) do
                     token[key] = value
@@ -857,13 +923,23 @@ local function pinLibraries(tree: any, libraries: {[string]: string}): nil
                 token.value = path
                 node.fromLib = token
                 node.resolvedLibrary = path
+                local symbol = type(node.cdefIdentity) == "string"
+                    and node.cdefIdentity:match("^function%z<default>%z(.*)$")
+                if symbol then
+                    defaults[symbol] = path
+                end
             end
         elseif node.cdefCall and node.cdefIdentity then
             -- A direct call lowers from its checked identity, independently
             -- of the declaration that supplies its function value.
-            local name = node.cdefIdentity:match("^function%z(.-)%z")
-            if name ~= nil and name ~= "<default>" then
-                node.pinnedForeignLibrary = libraries[name]
+            local name, symbol = node.cdefIdentity:match("^function%z(.-)%z(.*)$")
+            if name ~= nil then
+                node.pinnedForeignLibrary = name == "<default>" and defaults[symbol]
+                    or name ~= "<default>" and libraries[name]
+                    or nil
+                if node.pinnedForeignLibrary ~= nil then
+                    node.nativeLibraryProblem = nil
+                end
             end
         end
         for _, child in ipairs(node) do
