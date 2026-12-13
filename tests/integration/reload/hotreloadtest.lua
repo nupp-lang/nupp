@@ -225,12 +225,14 @@ local left = nil
 local function enter(dir)
     local calls = rawget(_G, "__NUPP_TEST_HOST_CALLS")
     if not (calls and calls.chdir and calls.setenv) or rawget(_G, "__NUPP_TEST_CAPTURE") ~= nil then
-        return
+        return false
     end
     left = left or {directory = fs.absolute("."), pwd = os.getenv("PWD") or false}
     assert(calls.chdir(dir) == 0, "cannot enter " .. dir)
     calls.setenv("PWD", dir, 1)
     fs.forgetWorkingDirectory()
+
+    return true
 end
 
 local function leave()
@@ -1130,7 +1132,11 @@ function M.aDerivedMethodAnswersItsProviderFile()
     )
     local dir = temporaryProject({["schema.txt"] = "version one\0\255 and more", ["main.nupp"] = source})
     local path = dir .. "/main.nupp"
-    enter(dir)
+    -- The provider's file is named from the project root, which a watching
+    -- run takes from the working directory.
+    if not enter(dir) then
+        return require("assert").suite.skip("this run cannot change its working directory")
+    end
     local watched, diagnostics = require("nupp.tools.cli.watchcore").open(path, compiler)
     if not watched then
         error("initial hot build failed: " .. tostring(diagnostics[1] and diagnostics[1].msg))
