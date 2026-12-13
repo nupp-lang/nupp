@@ -119,7 +119,7 @@ end
 --- answers it now, and its image, which is nil when it does not encode. A
 --- module installed from another check answers from what was installed;
 --- any other is checked, unless it already was.
-export function interfaceOf(inc: any, name: string, path: string): (string, any?)
+local function interfaceOf(inc: any, name: string, path: string): (string, any?)
     local known = encoding(inc)
     local semantic = inc.q:get("importedModule", name)
     local answer = semantic
@@ -537,11 +537,24 @@ export function holds(records: Records, inc: any, record: Record, own: string?):
     return decide.decide(record.path)
 end
 
---- What installing kept interfaces in a session did.
-export type Restored = {
-    --- The modules installed, by name.
+-- What installing kept interfaces in a session did.
+local type Restored = {
+    -- The modules installed, by name.
     names: {[string]: boolean},
     count: integer
+}
+
+--- Installs kept interfaces in one session (`restorer`).
+export type Restorer = {
+    --- Installs what the record of the module at this path read, where it holds.
+    settle: function(string): nil,
+
+    --- Takes the named module's installed interface back out.
+    release: function(string): nil,
+
+    --- How many interfaces are installed now, and which.
+    installed: function(): integer,
+    isInstalled: function(string): boolean
 }
 
 -- Whether every nominal declared elsewhere that `image` names is one session
@@ -579,7 +592,7 @@ end
 --- With `verify` set (`NUPP_COMPILE_CACHE_VERIFY=1`), each module is also
 --- checked before its interface is installed, and a digest that differs from
 --- the record's raises an error naming the module and what its record read.
-export function restorer(records: Records, inc: any, verify: boolean?): any
+export function restorer(records: Records, inc: any, verify: boolean?): Restorer
     local restored: Restored = {names = {}, count = 0}
     local excluded: {[string]: boolean} = {}
     local nominals = inc.env.projectNominals or {}
@@ -627,10 +640,23 @@ export function restorer(records: Records, inc: any, verify: boolean?): any
                 return false
             end
         end
+        -- What decoding adds to the session's nominals is taken back out when the
+        -- group is refused, so a refused image leaves no declaration behind.
+        local added: {string} = {}
+        local tracked = setmetatable({}, {
+            __index = nominals,
+            __newindex = function(_: any, key: any, value: any)
+                nominals[key] = value
+                added[#added + 1] = key
+            end,
+        })
         for _, record in ipairs(group) do
-            local ok, decoded = pcall(interfaceimage.decode, record.image, {nominals = nominals})
+            local ok, decoded = pcall(interfaceimage.decode, record.image, {nominals = tracked})
             local semantic = ok and type(decoded) == "table" and (decoded as any)[record.name as string] or nil
             if semantic == nil then
+                for _, key in ipairs(added) do
+                    nominals[key] = nil
+                end
                 return false
             end
             semantic.path = record.path
@@ -676,5 +702,14 @@ export function restorer(records: Records, inc: any, verify: boolean?): any
         end
     end
 
-    return {settle = settle, release = release, restored = restored}
+    return {
+        settle = settle,
+        release = release,
+        installed = function(): integer
+            return restored.count
+        end,
+        isInstalled = function(name: string): boolean
+            return restored.names[name] == true
+        end,
+    }
 end

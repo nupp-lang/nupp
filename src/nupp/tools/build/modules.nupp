@@ -1211,7 +1211,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
             ) .. "\0" .. tostring(newState.configHash) .. "\0" .. contentDigest(stable(target)),
         }
     end
-    local restoring: any = nil
+    local restoring: edges.Restorer? = nil
 
     -- Before `name` at `path` is checked: the interfaces its last check read are
     -- installed where their records hold, and its own is taken back out.
@@ -1219,11 +1219,10 @@ local function buildModules(root: string, outDir: string, config: Config, target
         if edgeRecords == nil then
             return
         end
-        if restoring == nil then
-            restoring = edges.restorer(edgeRecords, inc, os.getenv("NUPP_COMPILE_CACHE_VERIFY") == "1")
-        end
-        restoring.release(name)
-        restoring.settle(inc.modulePath(name) or normalize(path))
+        local active = restoring or edges.restorer(edgeRecords, inc, os.getenv("NUPP_COMPILE_CACHE_VERIFY") == "1")
+        restoring = active
+        active.release(name)
+        active.settle(inc.modulePath(name) or normalize(path))
     end
 
     --- What a module's record is keyed on: its substitute when it has one, and the
@@ -2071,7 +2070,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
     -- Every check the session made, the ones a module's reader needed included,
     -- and the interfaces installed from records instead.
     stats.sessionChecks = inc.q.stats.checkModule or 0
-    stats.restoredInterfaces = restoring ~= nil and restoring.restored.count or 0
+    stats.restoredInterfaces = restoring ~= nil and (restoring as edges.Restorer).installed() or 0
     local factCounts, seenFacts = {}, {}
     local factConsumers, uniqueFacts, selectionChanges = 0, 0, 0
     for _, name in ipairs(order) do
