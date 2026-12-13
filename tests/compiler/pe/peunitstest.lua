@@ -21,6 +21,7 @@ local M = {}
 
 -- Units of this suite's own, built in the runtime's session.
 local FIXTURE = "nupp.runtime.core.peunits"
+local FIXTURE_PATH = paths.root .. "/tests/compiler/pe/units/nupp/runtime/core/peunits.nupp"
 -- Units neither lowering builds, with what the evaluator refuses each for
 -- and where, as a pattern: one reads a foreign function as a value, and the
 -- rest do what `functiongraph` refuses of a unit.
@@ -37,7 +38,8 @@ local FIXTURE_ROOTS = {
     "nullResult",
     "nullBinding",
     "stagedAcrossBlocks",
-    "ownerFromCall"
+    "ownerFromCall",
+    "ownerHeldToReturn"
 }
 
 local REPORT = paths.root .. "/build/pe-units-measure.md"
@@ -53,13 +55,7 @@ local function runtime()
         return routed
     end
     local fixtures, roots, handlers = guestbuild.runtimeUnits(paths.root, false)
-    fixtures[
-        #fixtures + 1
-    ] = {
-        moduleName = FIXTURE,
-        path = paths.root .. "/tests/compiler/pe/units/nupp/runtime/core/peunits.nupp",
-        include = "tests/compiler/pe/units"
-    }
+    fixtures[#fixtures + 1] = {moduleName = FIXTURE, path = FIXTURE_PATH, include = "tests/compiler/pe/units"}
     for _, name in ipairs(FIXTURE_ROOTS) do
         roots[#roots + 1] = {FIXTURE, name}
     end
@@ -542,6 +538,31 @@ function M.aScopedUnitThatMakesAnOwnerIsRefused()
     assert(item.profile ~= basegraph, "the unit is not scoped")
     local route = units.taken(item.owner)
     assert(tostring(route):find("evaluate: unsupported owner in a scoped unit", 1, true), tostring(route))
+end
+
+-- One with no statement call after the owner is made is refused where the
+-- call that makes it answers: nothing later in the unit refuses it, so this
+-- holds the check the evaluator makes of a value call's result.
+function M.aScopedUnitThatHoldsAnOwnerToItsReturnIsRefusedWhereItIsMade()
+    local r = runtime()
+    local item = assert(r.resolved[FIXTURE .. ".ownerHeldToReturn"])
+    assert(item.profile ~= basegraph, "the unit is not scoped")
+    local line, column, within = 0, nil, false
+    for text in (fs.readFile(FIXTURE_PATH) .. "\n"):gmatch("(.-)\n") do
+        line = line + 1
+        if within then
+            column = text:find("strings.open(", 1, true)
+        end
+        within = within or text:find("function ownerHeldToReturn", 1, true) ~= nil
+        if column then
+            break
+        end
+    end
+    assert(column, "the fixture opens no builder")
+    test.eq(
+        units.taken(item.owner),
+        ("evaluate: unsupported owner in a scoped unit at %d:%d in ownerHeldToReturn"):format(line, column)
+    )
 end
 
 -- Only a refusal sends a unit to `functiongraph`: what else the evaluator
