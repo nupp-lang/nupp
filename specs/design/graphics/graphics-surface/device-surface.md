@@ -25,9 +25,12 @@ explicit. The initial deliverable is the
 Input, gamepads and audio each require measurements and lifetime
 coverage.
 
-On native, evaluate an optional provider that can be packaged through
-the C toolchain and checked bindings. Preserve host-supplied surfaces
-for embedding. Compare native providers on event delivery, embedded use and package size.
+On native, the provider is a pinned prebuilt library reached through
+`cdef` declarations, with a polling event API. Where the event loop lives
+and how it resumes a parked program is an open question in the
+[window design](window-design.md#platform-driver). Preserve host-supplied
+surfaces for embedding. Compare native providers on event delivery,
+embedded use and package size.
 
 ### Scope
 
@@ -43,6 +46,11 @@ a standalone native app needs a window provider to supply the
 An embedding host can supply the lease directly. A browser host
 supplies the canvas and transfers it to the rendering worker.
 
+The program presents by consuming its `SurfaceTexture`. The driver only
+requests the next redraw. The [window design](window-design.md#frames) and
+the [GPU design](gpu-graphics-surface.md#surfaces-and-windows) say the
+same.
+
 Offscreen rendering remains available to applications that never
 open a window.
 
@@ -54,8 +62,10 @@ and nothing else:
 - a native provider that opens one window and registers itself as the surface
   source the GPU plan already specifies, so `nupp run` can present;
 - `frames()`, because presentation needs a boundary on both targets; and
-- close, resize and scale-factor events, because a surface that cannot be
-  resized is not usable.
+- close, size and scale factor, because a surface that cannot be resized
+  is not usable. The [window design](window-design.md#what-the-frame-answers-and-why-there-are-no-events)
+  supersedes the event form of this bullet: size and scale are level state
+  read through `revision`, and close ends `frames()`.
 
 Specified in [Design: the minimal window](window-design.md#design).
 
@@ -83,8 +93,8 @@ across changes to the provider.
 ### Native loop and packaging
 
 Keep window, surface and presentation operations on the event thread
-required by the platform. Present from an OS-owned or embedding-owned
-loop. Worker code sends work to that loop without borrowing expired
+required by the platform. The program presents; an OS-owned or
+embedding-owned loop requests each redraw. Worker code sends work to that loop without borrowing expired
 window state. Verify resize, close, cancellation and device teardown.
 
 Record native library pins, package size, build latency, notices and
@@ -120,6 +130,11 @@ Edges are not read in the loop body; they are observed once before it, through
 ```nupp
 window.events:observe(window.id, Resized, |event| -> resize(event), "surface")
 ```
+
+The [window design](window-design.md#what-the-frame-answers-and-why-there-are-no-events)
+supersedes this `Resized` example. A window's size is level state read
+through `revision`, so the minimal window has no resize event. Observation
+through `events` applies to the keyboard and pointer edges below.
 
 What that buys over callbacks, in order of how much it matters for a fifty-line
 program:
@@ -295,8 +310,9 @@ above finds does not stand on the Tecs argument.
 This is the one that is actually missing, and it fits the surviving
 justification far better than the windowed pair does.
 
-`src/nupp/cli/internal/terminal.nupp` is 249 lines and output-only: styles,
-color mode, `isatty` through FFI. **Nupp cannot read a keypress at all** — not
+`src/nupp/cli/internal/terminal.nupp` is output-only: styles and color
+mode, with `isatty` through FFI in `terminalhost.nupp` beside it.
+**Nupp cannot read a keypress at all** — not
 an arrow key, not an escape, not a ctrl chord. A tool that wants a picker, a
 prompt that ESC cancels, or a progress display that responds to a key has no
 way to do it, and the tool suite is named as one of Nupp's strongest areas
@@ -305,12 +321,13 @@ tool wanting a keypress is a much more common need in this work than a one-off
 program wanting a window.
 
 It is also the cheapest item in this document. Raw mode is `tcsetattr` through
-the FFI the same file already uses, and above it sits escape-sequence decoding,
+the same FFI, and above it sits escape-sequence decoding,
 bracketed paste, and a resize signal. No new dependency, no window, no question
 about who owns the main thread, and no bootstrap risk beyond the ordinary.
 
 Terminal input is native-only and can ship independently of the window and
-gamepad APIs.
+gamepad APIs. It does not depend on the graphics surface, and it is to get
+its own spec instead of tasks under this one.
 
 **Ranked by the surviving justification, terminal input comes first** — ahead
 of gamepad, because more of the work this language is judged against is CLI
@@ -338,13 +355,13 @@ capture layers, latched edges — as distinct from the device events they fold.
 
 ### Enabling work
 
-The public browser effect channel (GG-0 in the GPU plan) remains the first
-step and is shared with it. `response.await(kind, payload)` is seventeen lines
-and `@!internal`, so today a program cannot define its own host effect kind
-without reaching into a module it is not supposed to. Making it public is what
-lets each module here be prototyped out-of-tree — inside Tecs, against its own
-host — and promoted into Nupp on evidence rather than on argument. Prefer that
-order for everything in this document.
+The public host channel exists. `os.host` (`src/os/host.nupp`) lets a
+program bind a host request kind it names and await the answer, and in the
+browser it moves one binary record batch per frame. Nothing answers host
+requests on the VM runtime. The channel is what lets each module here be
+prototyped out-of-tree, inside Tecs against its own host, and promoted into
+Nupp on evidence. Prefer that order for everything in this document. The
+GPU plan's GG-0 records the same channel.
 
 Follow the `io.gpu` split between a public facade and runtime provider
 binding. Use `package.providers` and `package.select` where a device API
@@ -352,9 +369,10 @@ supports user-package provider discovery.
 
 ### Open questions
 
-- Does `frame()` yield a timestep, or does the program read a clock? Tecs
-  passes `dt` into `iterate`; a `frame()` that answers the elapsed time is the
-  obvious translation but it bakes a policy about fixed steps.
+- Closed by the [window design](window-design.md#frames): `frames()` yields
+  `deltaSeconds`, with zero for the first frame and for a resumed one, and
+  window size is level state read through `revision`. A fixed-step policy
+  stays the program's business.
 - Can a windowed Nupp program still be a `nupp run` process on every platform,
   or does macOS force a distinct packaged entry point?
 - Can an audio ring buffer use shared storage and a `bytes.span` view

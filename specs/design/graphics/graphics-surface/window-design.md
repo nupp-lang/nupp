@@ -18,17 +18,24 @@ Date: 2026-09-20
 
 `io.window` is the proposed minimal window surface for Nupp native programs.
 It covers one window, a platform-affine frame pump and a safe graphics
-surface lease. Choose and validate a native provider compatible with
-generated-C delivery. The winit examples describe the original
-prototype. The [device plan](device-surface.md#native-loop-and-packaging)
-records the current provider criteria.
+surface lease. The native provider is a pinned prebuilt library reached
+through `cdef` declarations, with a polling event API, in the way the GPU
+provider reaches wgpu-native. The winit examples describe the original
+prototype in Tecs. The
+[device plan](device-surface.md#native-loop-and-packaging) records the
+provider criteria.
 
 ### Platform driver
 
-The platform driver owns its event thread and resumes the Nupp program
-from a frame callback. A parked frame leaves that callback without
+The platform driver polls the provider library's events and resumes the
+Nupp program once per frame. A parked frame returns to the driver without
 drawing. The driver resumes it when ready without counting a second
 frame delta. Mobile and browser providers use their OS or page loop.
+
+Where the event loop lives when `nupp run` is the host process, and how it
+resumes a parked program, is an open question. The loop could sit in the
+runtime's own scheduler, in the provider library, or on the thread a
+platform reserves for its events. The contract below holds under each.
 
 Decide on window-capable execution before running the program.
 Determine whether a resolved module may open a window, and specify how
@@ -122,10 +129,11 @@ inline — acquire, encode, submit, present — so that returning from
 does not have that problem because *its Nupp code does not draw*: it records
 commands and Rust issues them after `iterate` answers `Continue`.
 
-Which of those two this surface is, is not this design's call. It is exactly
-what GG-1 measures — "a Nupp direct native builder ABI" against "a Nupp
-binary-packet native replay" — so the transport decision settles it, and this
-design must work under either. The park protocol does.
+Which of those two this surface is, is not this design's call. The GPU
+design's GG-1 decision record states what each transport requires of the
+frame pump: direct calls draw inline while a surface texture is held, and a
+packet can acquire and present outside the Nupp body. This design must work
+under either. The park protocol does.
 
 **The one rule that survives: do not park while holding an acquired surface
 texture.** Holding a swapchain image across a suspension stalls the compositor,
@@ -157,17 +165,16 @@ which means nothing as a timestep.
    state — size, scale, closed — so the body sees a settled snapshot.
 2. On `RedrawRequested`, the driver resumes the program. If it parks, the
    driver stops here and re-enters next tick with a zero delta.
-3. When the body completes a frame, the driver presents and asks for the next
-   redraw.
+3. The body presents by consuming its `SurfaceTexture`. When the body
+   completes a frame, the driver asks for the next redraw. The driver never
+   presents.
 
 Pacing comes from `request_redraw` and the platform's own scheduling, which is
 the display's refresh — not from `present`, whose timing depends on a
 user-chosen present mode, and which a window drawing into a texture it reads
 back never calls at all.
 
-In the browser the same pass is `requestAnimationFrame`, where the runtime
-already treats a frame effect as turn-beginning and stops the deadline clock
-(`runtime/wasm/app-runtime.mjs:710`).
+In the browser the same pass is `requestAnimationFrame`.
 
 **Occlusion and suspension.** An occluded or minimized window, and a
 backgrounded browser tab, stop producing frames: `nextFrame` parks and does not
@@ -292,12 +299,12 @@ What would change it, in order:
 2. A browser launch protocol carrying more than one `OffscreenCanvas`.
 3. An answer for differing refresh rates. One coroutine cannot park on two
    windows, so the obvious shape is a task per window — but a window that
-   borrows anything cannot be captured by a spawned child, since
-   `tasks.nupp:1125` refuses "a closure holding a borrowed affine capture,
-   because the borrow's proof ends when this call returns and the child
-   outlives that". Whether a child opens its own window, or ownership is
-   arranged some other way, is unsettled and has to be settled before the
-   feature, not alongside it.
+   borrows anything cannot be captured by a spawned child. The `spawn`
+   documentation in `src/nupp/tasks.nupp` says "A closure holding a borrowed
+   affine capture is refused, because the borrow's proof ends when this call
+   returns and the child outlives that." Whether a child opens its own
+   window, or ownership is arranged some other way, is unsettled and has to
+   be settled before the feature, not alongside it.
 
 Designing for multiple windows now would put all three unknowns into a public
 signature. Designing for one leaves them where they belong.
@@ -367,7 +374,9 @@ So anything that must survive is written when it changes; the close path is a
 last chance rather than the plan. SDL's callbacks have the same property and
 hide it no better.
 
-**`winit` will break again.** Two of its three large breaks were the
+**The provider library will break again.** The Tecs prototype uses `winit`,
+and its history shows the risk any pinned library carries. Two of its three
+large breaks were the
 application and event-loop structure — 0.20's move to `EventLoop::run` and
 0.30's to `ApplicationHandler` — which `nextFrame` hides entirely. The third was
 the 0.29 keyboard correction, which this surface does not touch and which a
@@ -385,6 +394,10 @@ edges, so that module is where `events` first earns its place.
 
 ### Open questions
 
+- Where does the event loop live when `nupp run` is the host process, and
+  how does it resume a parked program? The GPU design's open question 6 is
+  the same gap seen from the surface side: nothing yet opens the window or
+  creates the platform layer for a program with no embedding host.
 - Does the browser provider report CSS pixels or device pixels? Native reports
   both, so the browser must multiply by `devicePixelRatio`; the question is
   only whether a fractional ratio is rounded, and where.
@@ -404,7 +417,8 @@ The proposed [graphics surface](gpu-graphics-surface.md#surfaces-and-windows)
 lease is acquired after opening a window and before selecting the
 adapter. Configure the surface at the current pixel size, then build
 the shader and pipeline once. On each frame, reconfigure after a
-resize, build and submit the render pass, and present. Close or
+resize, build and submit the render pass, and present by consuming the
+`SurfaceTexture`. The driver only requests the next redraw. Close or
 cancellation releases the frame, surface lease and window in scope
 order. This sequence is an acceptance example for the proposed APIs.
 

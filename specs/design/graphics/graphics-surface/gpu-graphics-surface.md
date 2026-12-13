@@ -7,15 +7,27 @@ category: Graphics
 
 ## Design
 
-Status: proposed; ready for GG-0 and GG-1. GG-1 is the viability gate before
+Status: proposed; ready for GG-1. GG-1 is the viability gate before
 production graphics work.
 
 Date: 2026-09-20
 
-Source baseline: Nupp `3182575387693a9ab2145404247a459a7df11d63`,
-Tecs `282df34a181e18b45eef17aadd3c3c2e6b9a1f90`
+Source baseline: Nupp `core-dev` at
+`2c69b1145caa18c37d830295a1c630cbd3e6b1ec`, Tecs
+`282df34a181e18b45eef17aadd3c3c2e6b9a1f90`. Citations into `tecs/` name
+files at that Tecs commit.
 
-Current source basis: [the core compute provider](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/nupp/runtime/provider/wgpu.nupp) uses checked calls to pinned wgpu-native. Graphics and presentation remain proposed. Use native core measurements for the viability gate and check the currently pinned Tecs control.
+Current source basis: the native provider is Nupp code that calls the
+pinned wgpu-native C library through checked `cdef` declarations.
+`src/nupp/runtime/provider/wgpu.nupp` declares the C functions,
+`src/nupp/runtime/provider/wgpumemory.nupp` declares the C struct layouts,
+and `src/nupp/runtime/provider/gpudevice.nupp` adds resource kind checks,
+stale-handle rejection and byte-range validation over them. The repository
+has no Rust. Compilation is one route: the partial evaluator builds a graph
+and the Nupp-owned backend emits machine code from it. Generated C is
+scheduled for deletion by the `delete-cemit` task of the
+[compiler plan](../../../todo/compiler/partial-evaluation-compiler.md#tasks).
+Graphics and presentation remain proposed.
 
 Relationship to other plans:
 
@@ -24,6 +36,10 @@ Relationship to other plans:
   path into a planner. This plan adds a *graphics* path beside it. They share
   the device, the buffer type and the provider selection, and nothing else.
   Neither blocks the other.
+- The compiler plan's `gpu-map-kernels` task rebuilds the WGSL emitter over
+  the evaluator's graph. That emitter is the shared shader emitter: the
+  generated-kernel compute path returns with it, and the typed shader work
+  under [Shaders](#shaders) builds on it.
 
 ### Decision
 
@@ -51,11 +67,14 @@ the [device surface](device-surface.md#design). Match the WebGPU
 descriptor vocabulary where the native and browser implementations
 agree. Establish feature and limit negotiation at the device boundary.
 
-Tecs provides the first measured frame. Its prototype used storage
-buffers for vertex data, so vertex layout descriptors can wait for a
-consumer. Count live commands and resource creation before freezing
-the public shape. Keep the native compute route headless and measure
-it after adding graphics.
+Tecs provides the first measured frame. Its renderer pulls geometry from
+storage buffers, so that frame exercises no vertex buffer layout. Vertex
+buffer layouts and `setVertexBuffer` are in the GG-2 and GG-3 scope all the
+same, because most WebGPU programs use them. A second, non-Tecs fixture
+written directly against this API uses one, so the measured surface is not
+only the part Tecs happens to need. Count live commands and resource
+creation before freezing the public shape. Keep the native compute route
+headless and measure it after adding graphics.
 
 ### Transport is provider-specific
 
@@ -63,23 +82,24 @@ This is the finding that shapes the design, and it is not visible from the API
 surface.
 
 Every browser GPU operation today is a JSON effect through the suspension
-channel: `response.await("gpu", {operation = "runtime-create-buffer", ...})` at
-`src/nupp/runtime/browser/webgpu/internal.nupp:201`, and the same shape at
-`:237`, `:315`, `:343`, `:357`. The effects layer states the contract at
-`src/nupp/runtime/browser/effects.g.nupp:4`: "Browser effects cross the one
-yieldable Lua/Wasm boundary as JSON."
+channel: `response.await("gpu", {operation = "runtime-create-buffer", ...})` in
+`src/nupp/runtime/browser/webgpu/internal.nupp`, and the same shape there
+for compile, dispatch, upload, download and synchronize. The effects layer
+states the contract at `src/nupp/runtime/browser/effects.nupp:4`: "Browser
+effects cross the one yieldable Lua/Wasm boundary as JSON."
 
-Bulk data already avoids JSON — uploads take a linear-memory lease
-(`:309-323`) — but every *call* is a round trip with a park. A render frame
+Bulk data already avoids JSON: uploads and dispatch words take a
+linear-memory lease (`awaitLease` in the same file). Every *call* is still
+a round trip with a park. A render frame
 with ten passes and a handful of pipeline and bind-group changes each is on the
 order of a hundred crossings; at 60Hz that is thousands of JSON round trips per
 second through a yield boundary. Per-call WebGPU over the current effect
 channel will not hold a frame rate.
 
-The public `CommandEncoder` model is portable; its transport is deliberately
-not. WebGPU is record-then-submit, but forcing both providers through the same
-byte encoding would add encode, decode and handle-lookup work to native before
-it had earned its place.
+The public `CommandEncoder` model is portable. WebGPU is
+record-then-submit, so one recorded form of a submit can serve every
+provider. Whether native also keeps a second lowering that skips the
+recorded form is a measured question, answered below.
 
 The browser provider therefore splits the surface as follows:
 
@@ -92,23 +112,48 @@ The browser provider therefore splits the surface as follows:
   Nupp-owned binary packet and crosses once per submit. JavaScript validates and
   decodes it into WebGPU calls.
 
-Native starts with two measured prototypes, not a predetermined transport:
+The packet encoder and a native replayer are built in every case. The
+browser needs the packet, and a native replayer of the same packet is what
+gives capture and replay and byte-level golden tests that need no GPU (see
+[The packet format](#the-packet-format)). They are part of the design, not
+a candidate that can lose.
 
-- **Direct builder ABI.** The native provider owns the wgpu encoder and pass
-  state; Nupp methods make narrow ABI calls that mutate it without building or
-  decoding an intermediate packet.
-- **Binary packet.** Nupp records the same compact packet the browser needs;
-  native validates and replays it once per submit.
+The open native question is whether a second lowering earns its place:
 
-GG-1 compares both with the current Tecs path, which already builds one
-Tecs-specific frame packet in Nupp and decodes it in Rust. The cheaper native
-route wins only if the full frame is unchanged or faster under the native
-performance gate below. If neither does, Tecs keeps its current Rust renderer;
-the browser packet is not imposed on native for architectural symmetry.
+- **Packet replay.** Nupp records the packet. Nupp provider code validates
+  it and replays it once per submit as checked `cdef` calls to wgpu-native.
+- **Direct calls.** Each encoder and pass method is a checked `cdef` call to
+  wgpu-native at the moment the program makes it. Generation checks on the
+  handles are written in Nupp and run before the call. There is no
+  intermediate packet and no new C shim: this candidate adds Nupp code and
+  `cdef` declarations only.
+
+Direct calls on native are the optional second lowering, and a measurement
+must justify them. GG-1 compares both candidates with the current Tecs
+path, which builds one Tecs-specific frame packet in Nupp and decodes it in
+Tecs's Rust renderer. If direct calls do not justify a second code path,
+native ships packet replay alone. If only direct calls pass the gate
+against the control, native ships direct calls for the frame path and keeps
+the replayer for capture, replay and tests. If neither passes, Tecs keeps
+its current Rust renderer.
+
+The two transports require different things of the frame pump, and the
+[window design](window-design.md#frames) must work under either:
+
+- **Direct calls draw inline.** The Nupp frame body acquires the surface
+  texture, encodes, submits and presents while it holds that texture. The
+  rule against parking while a surface texture is held covers the whole
+  draw.
+- **A packet can acquire and present outside the Nupp body.** The body
+  records a packet whose records include the acquire and the present, and
+  the provider replays it after the body returns. The platform image is
+  held only for the replay.
+
+The GG-1 decision record states which of these each transport requires.
 
 On the browser, ordering is part of correctness. `handleBrowserEffects`
-currently dispatches one yielded batch through `Promise.all`
-(`runtime/wasm/app-runtime.mjs:638`), so resource creation, release and submit
+currently settles the requests of one yielded batch through `Promise.all`
+(`runtime/wasm/app-runtime.mjs`), so resource creation, release and submit
 can otherwise overtake one another across coroutines. Every GPU operation for
 one context — create, write, release, packet replay, submit, acquire and present
 — is appended to a per-context promise queue in effect-arrival order.
@@ -118,49 +163,85 @@ destruction waits until dependent objects and in-flight submissions have
 finished.
 
 For Tecs, the old frame packet disappears only after a native candidate passes
-the gate. The replacement may be a generic Nupp command packet or direct ABI
-calls. Either way Tecs can delete `framepacket.nupp` (1,345 lines),
+the gate. The replacement may be the Nupp command packet or direct calls. Either way Tecs can delete `framepacket.nupp` (1,345 lines),
 `meshpacket.nupp` (271), `viewpacket.nupp` (131) and `packet` (1,549) only
 after parity and performance are proved. This is not a zero-crossing renderer.
 
 ### Native performance contract
 
 Native performance is a hard constraint, not a benchmark deferred until the
-port is complete. The baseline is the Tecs Rust renderer at the source commit
-named above, including its existing Nupp frame-packet build and one Nupp-to-Rust
-crossing. GG-1 uses the same representative scenes, warmed resources and
-pipelines, adapter, build mode and machine for three native paths:
+port is complete. The control is the Tecs Rust renderer at the source commit
+named above, including its existing Nupp frame-packet build and one
+Nupp-to-Rust crossing. GG-1 uses one fixed command stream, warmed resources
+and pipelines, and the same adapter and machine for three native paths:
 
-1. the current Tecs packet and Rust renderer;
-2. the Nupp graphics API over a direct native builder ABI;
-3. the Nupp graphics API over binary packet encode, validation and replay.
+1. the current Tecs packet and Rust renderer, as the control;
+2. the Nupp graphics API over direct calls;
+3. the Nupp graphics API over packet encode, validation and replay.
 
-The co-primary metrics are CPU frame time from Tecs frame construction through
-`queue.submit` and steady-state presented frame time. GPU timestamps and queue
-completion are recorded separately so changed queue depth cannot disguise cost
-on either processor. Report command-build, boundary, decode/replay and submit
-time separately, plus allocations, bytes encoded, ABI crossings, command count
-and queue submissions per frame. Both primary metrics must pass.
+**The GG-1 gate is the deterministic counters.** For the fixed command
+stream, each candidate records C crossings, packet bytes, allocations and
+queue submissions per frame, and both candidates produce the same readback
+hash on the offscreen target. These numbers do not depend on how the Nupp
+side is executed, so GG-1 can decide on them. The counter verdict passes a
+candidate that adds no steady-state allocation and no queue submission over
+the control.
 
-Runs are warmed, serialized and interleaved. Before the comparison, declare a
-practical equivalence margin from the product tolerance, capped at 1%; pilot
-noise determines the sample count, not the margin. Exact equality cannot be
-proved with noisy timings, so "no performance hit" means an `unchanged` or
-`improved` duration verdict inside that narrow declared bound, no increase in
-steady-state allocations, and no additional queue submission. `Inconclusive`
-is not a pass. A statistically detected regression of any size, or an interval
-that permits more than the margin, rejects the candidate.
+**Timings are recorded with their execution tier and call mechanism.**
+Guest C calls go through libffi today
+(`src/nupp/runtime/core/guestforeign.nupp`,
+`src/nupp/runtime/core/foreignabi.nupp`), so a timing taken on this tree
+measures libffi marshalling on every crossing. Each recorded sample names
+the execution tier of the Nupp side (interpreted or compiled natively) and
+the call mechanism (libffi or a direct call). The timing verdict against the
+control is taken only when guest code compiles natively and a guest `cdef`
+call is a direct call. GG-7 then reruns it, as below.
 
-GG-7 may start only with a passing transport. The same gate is rerun after the
-complete port because the prototype cannot represent all core-side engine
-work. A failed gate retains the existing renderer until a passing transport
-is available. Existing native compute
-benchmarks also remain unchanged, since the graphics path is additive and may
-not slow `io.gpu.open()`, kernel dispatch or synchronization.
+**The control's runtime is stated.** The Tecs control at the baseline commit
+is built with the Nupp release that commit pins and runs inside Tecs's Rust
+host. That release compiles Nupp ahead of time with the backend that
+`core-dev` deleted, so the control does not run on the core runtime in this
+repository. The fixture task records the exact release. If Tecs cannot run
+on the core runtime when the timing verdict is taken, the comparison is
+candidate against candidate, plus an absolute per-frame CPU budget declared
+before the run.
+
+The timing metric at GG-1 is CPU frame time from frame construction through
+`queue.submit`. Presented frame time belongs to the GG-7 rerun: an offscreen
+replay presents nothing, so it cannot measure it. GPU timestamps and queue
+completion are recorded separately so changed queue depth cannot disguise
+cost on either processor. Report command-build, boundary, decode/replay and
+submit time separately.
+
+Timing runs are warmed, serialized and interleaved. Before the comparison,
+declare a practical equivalence margin from the product tolerance, capped at
+1%; pilot noise determines the sample count, not the margin. Exact equality
+cannot be proved with noisy timings, so "no performance hit" means an
+`unchanged` or `improved` duration verdict inside that narrow declared
+bound. `Inconclusive` is not a pass. A statistically detected regression of
+any size, or an interval that permits more than the margin, rejects the
+candidate.
+
+GG-7 may start only with a transport that passes the counter verdict. The
+complete port reruns the whole gate, counters and timings, with presented
+frame time as a second primary metric, because the prototype cannot
+represent all core-side engine work. A failed gate retains the existing
+renderer until a passing transport is available.
+
+Existing native compute benchmarks also remain unchanged, since the graphics
+path is additive and may not slow `io.gpu.open()`, kernel dispatch or
+synchronization. On this tree that gate has a narrower meaning. Nothing
+emits a shader, native `io.gpu.open()` raises
+(`src/nupp/runtime/provider/nativegpu.nupp`), and the generated-kernel path
+returns with the compiler plan's `gpu-map-kernels` task. Until that task
+lands, the gate is that the provider-level compute tests
+(`tests/stdlib/io/gpu/gpudevicetest.lua`) and the `gpu-conformance` jobs
+stay green, and that a compute-only program loads no graphics module. Once
+`gpu-map-kernels` lands, the gate is the benchmark comparison as written.
 
 ### Surfaces and windows
 
-The [current native compute provider](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/nupp/runtime/provider/wgpu.nupp)
+The native compute provider (`src/nupp/runtime/provider/gpudevice.nupp`)
 opens without a presentation surface. The proposed graphics provider
 creates its first surface before selecting the adapter. Keep the
 compute entry point available for headless use.
@@ -188,10 +269,16 @@ in the Worker transfer list, and registers it in the Worker's host registry. A
 custom host may register an already-owned `OffscreenCanvas` through the same
 host contract. A DOM selector is never accepted in the Worker.
 
-On native, Tecs retains its `Arc<Window>` and owned display handle. D-1 below
-defines the runtime-scoped host registration ABI that lets `nupp-native-gpu`
-use their raw platform handles without exposing them to Nupp or passing Rust
-wgpu objects across a binary boundary.
+On native, an embedding host such as Tecs keeps its window and display
+objects. D-1 below defines the registration that lets the Nupp provider
+build a wgpu-native surface from their platform handles without exposing
+the handles to checked Nupp code.
+
+The program presents. `SurfaceTexture:present` consumes the acquired
+texture, and nothing else presents it. A window driver only requests the
+next redraw; it never presents on the program's behalf. The
+[window design](window-design.md#frames) and the
+[device design](device-surface.md#presentation) say the same.
 
 ### The Nupp API surface
 
@@ -255,8 +342,9 @@ CommandEncoder: beginRenderPass(exclusive self, descriptor),
                 copyBufferToBuffer, copyTextureToBuffer, clearBuffer,
                 finish(takes self) -> affine CommandBuffer
 RenderPass:     setPipeline, setBindGroup(index, group, dynamicOffsets?),
-                setIndexBuffer, setViewport, draw, drawIndirect,
-                drawIndexedIndirect, finish(takes self)
+                setVertexBuffer(slot, buffer, offset?, size?),
+                setIndexBuffer, setViewport, draw, drawIndexed,
+                drawIndirect, drawIndexedIndirect, finish(takes self)
 ComputePass:    setPipeline, setBindGroup, dispatchWorkgroups(x, y, z),
                 finish(takes self)
 Surface:        configure(configuration), capabilities(),
@@ -282,6 +370,15 @@ buffer, and `submit` transfers them to the in-flight submission. `releaseX`
 invalidates the public handle immediately but defers physical destruction until
 dependent objects and submitted work release their pins. This rule is shared by
 native and browser registries.
+
+`releaseX` consumes its handle, so use after release through the released
+binding is a check error. Generation checks remain for the handles a
+program reaches another way: through a retained reference such as a bind
+group entry, through a packet, and through a capture file.
+
+GG-3 aims for a frame body that passes `@noalloc` on the Nupp side. That
+needs trusted `@effects` contracts on the pass and encoder `cdef`
+declarations, and descriptor storage allocated before the frame loop.
 
 #### Adapter capabilities and device requests
 
@@ -321,7 +418,7 @@ current compute defaults; graphics negotiation does not silently change it.
 Resource constructors and pipeline creation raise a `GpuError` with operation,
 object label and provider diagnostic when validation fails. Shader-module
 errors also carry normalized severity, message, source line and column from
-wgpu/naga or WebGPU `getCompilationInfo()`. Browser pipeline creation uses the
+wgpu-native or WebGPU `getCompilationInfo()`. Browser pipeline creation uses the
 asynchronous validation path; native and browser both use error scopes so an
 authored error is attributed to the call that caused it.
 
@@ -332,8 +429,13 @@ same queue for an application that wants an explicit frame boundary. Device
 loss changes the context to a terminal `lost` state carrying reason and message;
 all operations except `status`, `pollError`, `driver`, `capabilities` and `drop`
 then raise. Recovery means dropping the context and reopening it; a surface
-context reacquires a source lease from the host registry. Handles from the lost
-generation cannot be reused.
+context reacquires a source lease from the host registry. Every operation
+refuses a handle from the lost generation.
+
+Pipelines and shader modules keep the description that created them. One
+rebuild routine recreates them from those descriptions on a reopened
+context, and the same routine serves device-loss reopen, snapshot restore
+and later shader hot reload.
 
 #### Descriptor and result records, about twenty-eight
 
@@ -349,8 +451,12 @@ the texture-copy pair `TexelCopyTextureInfo` / `TexelCopyBufferLayout`, plus
 `DeviceRequest`, `DeviceCapabilities`, `DeviceStatus`, `AcquisitionResult`,
 `GpuError` and `ShaderDiagnostic`.
 
-No vertex buffer layout types: all ten Tecs render pipelines declare
-`buffers: &[]` and pull geometry from storage buffers.
+`VertexState` carries `VertexBufferLayout` and `VertexAttribute` records.
+All ten Tecs render pipelines declare `buffers: &[]` and pull geometry from
+storage buffers, so the second fixture is what exercises them.
+
+Descriptor records stay plain typed values with no `any` fields, so a later
+evaluator pass can fold a descriptor built from constants.
 
 #### Enumerations, measured rather than guessed
 
@@ -369,6 +475,7 @@ What Tecs actually uses, counted from `tecs/native/rust/winit-host/src`:
 | `BlendFactor` | `One`, plus what premultiplied-alpha blending needs |
 | `LoadOp` / `StoreOp` | `Clear`, `Load` / `Store`, `Discard` |
 | `IndexFormat` | `Uint32` |
+| `VertexFormat` / `VertexStepMode` | none in Tecs; the second fixture's |
 | `TextureSampleType` | `Float`, `Depth` |
 | `SamplerBindingType` | `Filtering`, `NonFiltering`, `Comparison` |
 | `BufferBindingType` | `Uniform`, `Storage` |
@@ -380,6 +487,11 @@ Ship the complete WebGPU enumerations anyway. They are a closed standard set
 and a hand-picked subset means revisiting this list for every new consumer.
 What the measured column decides is the *validation* burden: these are the
 values that must be exercised.
+
+Enumeration constants and struct declarations are generated from the pinned
+wgpu-native headers, so a pin change cannot leave a stale value behind.
+Function signatures stay hand-written, because their ownership and effect
+contracts are not in the headers.
 
 What a backend accepts is a separate question from what the enumeration
 defines, and the two must not be conflated. A device enables only the features
@@ -411,10 +523,52 @@ Five, and two of them are not cosmetic:
    enumerations through `io.gpu`. Keep implementation declarations in
    `nupp.gpu.api`, the private module.
 
-The generated-kernel path — `compileGenerated`, `bindKernel`, `dispatchWords`,
-`dispatchPacked` — is untouched and keeps working. That does leave two ways to
-run compute: positional slots for compiler-generated kernels, explicit bind
-groups for hand-written ones. See the open questions.
+The generated-kernel path (`compileGenerated`, `bindKernel`,
+`dispatchwords`, `dispatchpacked`) keeps its API, and nothing drives it on
+this tree. The WGSL, SPIR-V and kernel emitters are gone, so nothing emits a
+shader, and native `io.gpu.open()` raises
+(`src/nupp/runtime/provider/nativegpu.nupp`). The path returns with the
+compiler plan's `gpu-map-kernels` task. Graphics work does not change its
+declarations. That leaves two ways to bind compute: positional slots for
+compiler-generated kernels, explicit bind groups for hand-written ones. See
+open question 4.
+
+### Shaders
+
+Hand-written WGSL is a permanent input. A program may always hand
+`shaderModule` WGSL source it wrote, and nothing below removes that.
+
+Two steps add checking on top of it:
+
+1. **Typed shader interfaces.** One Nupp struct declaration yields the WGSL
+   struct and binding declarations, the `BindGroupLayoutEntry` values, and a
+   host-side packer that follows WGSL alignment. A shader module opts in
+   one interface at a time, so a module that declares nothing keeps working
+   as hand-written WGSL.
+2. **Shader entry points as checked Nupp functions.** A vertex, fragment or
+   compute entry point is a checked Nupp function lowered to WGSL from the
+   evaluator's graph. This is its own phase after `gpu-map-kernels`.
+
+The shared emitter is the one the compiler plan's
+[`gpu-map-kernels`](../../../todo/compiler/partial-evaluation-compiler.md#tasks)
+task builds. It emits compute entry points first. Vertex and fragment entry
+points are the follow-on phase this section names, and they reuse that
+emitter and its verifier profile.
+
+### The packet format
+
+The packet is a versioned format that can be written to a file. A packet
+file carries its WGSL source and the adapter features it requires. One
+format then serves four uses: browser replay, native replay, capture and
+replay of a recorded frame, and byte-level golden tests that need no GPU.
+
+A decoder refuses a version it does not know, a record that runs past its
+bounds or breaks alignment, and a handle whose generation is stale, and its
+error names the offending record.
+
+Pixel tests on a software adapter are promised only after lavapipe's
+support for the fixture's features (BC compression and binding arrays) is
+checked. The byte-level tests do not depend on that.
 
 ### Browser embedding
 
@@ -429,9 +583,9 @@ Keep Tecs's current renderer as the comparison until the viability and
 behavior gates pass. Record the Tecs revision, command count, CPU frame
 time and memory. Retain the shader and scene controls.
 
-On native, extend the
-[pinned wgpu-native provider](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/nupp/runtime/provider/wgpu.nupp)
-through checked bindings. Keep graphics handle, surface and command
+On native, extend the pinned wgpu-native provider
+(`src/nupp/runtime/provider/wgpu.nupp`) through checked `cdef`
+declarations. Keep graphics handle, surface and command
 lifetime in the provider, and keep compute closure working. Use shared
 descriptors and target-specific transport where it improves measured
 rendering. Extend the browser provider through its own handle and
@@ -453,42 +607,60 @@ then requests an adapter with `compatible_surface: Some(&surface)`. The surface
 exists before the adapter is chosen. So "open a context, then ask it for a
 surface" is not a valid sequence for the first surface — surface creation has
 to precede or be part of context creation, and `context:surface(handle)` can
-only ever mean an additional surface on an already-compatible adapter. wgpu
-also retains the window source, and an unsafe raw handle must outlive the
-surface, so the native registration ABI must carry a lifetime obligation rather
-than returning an unretained raw handle.
+only ever mean an additional surface on an already-compatible adapter. A
+platform handle must also outlive the surface built from it, so the native
+registration must carry a lifetime obligation instead of handing out an
+unretained handle.
 
 **The browser needs launch-protocol work.** The app runs in a Worker, and
-`runtime/wasm/browser-entry.mjs:25` posts `{id, type: "run", manifest}` with no
-transfer list; `canvas` does not appear anywhere in `runtime/wasm/*.mjs`. A
+`runtime/wasm/browser-entry.mjs` posts its `run` message with no transfer
+list; `canvas` does not appear anywhere in `runtime/wasm/*.mjs`. A
 canvas selector cannot resolve in a Worker. The HTML model requires
 transferring an `OffscreenCanvas` into the Worker on the transfer list. GG-6
 adds that documented host contract.
 
-**Native registration is a runtime-scoped, versioned host ABI.** The host
-registers one `NativeSurfaceSourceV1` containing:
+**Native registration is written over wgpu-native's C surface-source
+descriptors.** wgpu-native creates a surface from a `WGPUSurfaceDescriptor`
+whose chain names one platform source: `WGPUSurfaceSourceMetalLayer`,
+`WGPUSurfaceSourceWindowsHWND`, `WGPUSurfaceSourceXlibWindow`,
+`WGPUSurfaceSourceXCBWindow` or `WGPUSurfaceSourceWaylandSurface`. Their
+layouts are declared as `cdef struct`s in
+`src/nupp/runtime/provider/wgpumemory.nupp` beside the existing ones, and
+the header layout probe (`tests/fixtures/wgpu/abi.c`) holds them to the
+pinned headers. No Rust crate and no `raw-window-handle` type is involved.
 
-- a tagged Nupp-owned representation of the platform window and display handles
-  needed on AppKit, Win32, X11/XCB or Wayland;
-- opaque host userdata plus non-throwing `retain` and `release` callbacks; and
+The host registers one `NativeSurfaceSourceV1` containing:
+
+- a platform tag and the handle fields of the matching surface-source
+  descriptor;
+- opaque host userdata plus non-throwing `retain` and `release` callbacks;
+  and
 - a registration label for diagnostics.
 
-Registration copies the tagged handle payload, retains the userdata once and
+Registration copies the handle fields, retains the userdata once and
 returns an opaque registration token. `acquireSurfaceSource` leases that
-runtime's registration. `openGraphicsForSurface` translates the copied payload
-to `raw-window-handle` inside `nupp-native-gpu`, creates the surface with wgpu's
-unsafe raw-handle entry point, and keeps the userdata retained through the
-surface lifetime. Unregister marks the entry unavailable to new leases; actual
-release waits for every lease and context to drop. Runtime teardown performs
-the same deferred unregister. Registration and first open occur on the host
-event thread where the platform requires it.
+runtime's registration. `openGraphicsForSurface` fills the surface-source
+descriptor from the copied fields, calls `wgpuInstanceCreateSurface`, and
+keeps the userdata retained through the surface lifetime. Nupp provider
+code holds that lifetime obligation: it releases the userdata only after
+the surface is released. Unregister marks the entry unavailable to new
+leases; actual release waits for every lease and context to drop. Runtime
+teardown performs the same deferred unregister. Registration and first open
+occur on the host event thread where the platform requires it.
 
-No Rust `Window`, `Arc`, wgpu object or raw-window-handle enum crosses the C ABI.
-The only unsafe claim is localized in `nupp-native-gpu`: the copied OS handles
-remain valid while the retained userdata lives. Tests pair every retain with one
-release, cover unregister during an active context, reject an unknown ABI
-version or platform tag, and verify that a failed surface/device open releases
-its lease. GG-1 still uses an offscreen target; GG-2 and GG-3 remain headless.
+No platform handle reaches checked Nupp code. The one unsafe claim sits in
+the provider: the copied OS handles remain valid while the retained
+userdata lives. Tests pair every retain with one release, cover unregister
+during an active context, reject an unknown version or platform tag, and
+verify that a failed surface or device open releases its lease. GG-1 still
+uses an offscreen target; GG-2 and GG-3 remain headless.
+
+**Who opens the window when `nupp run` is the host process is not yet
+designed.** An embedding host such as Tecs registers a source it already
+owns. A plain `nupp run` program has no host that owns a window, creates
+the platform layer (a `CAMetalLayer` on macOS, for one) or runs the
+platform event loop. The [window design](window-design.md#platform-driver)
+names the provider criteria, and open question 6 records the gap.
 
 #### D-2. Linear values in a module built on borrow-and-release
 
@@ -514,42 +686,54 @@ open question 3 and is not part of this work.
 
 ### Milestones
 
-GG-1 uses an offscreen target and an internal prototype builder. D-1 is
-implemented in GG-4; D-2 is reflected in GG-3's signatures.
+GG-1 uses an offscreen target and internal prototypes. D-1 is implemented
+in GG-4; D-2 is reflected in GG-3's signatures.
 
-- **GG-0.** *Superseded by host channel (removed; see Git history) HC-2, which also
-  generalizes it to native hosts.* Public browser effect channel: a supported way for a program to
-  send a host effect of a kind it named and await the reply, replacing the
-  `@!internal` `response.await`. Independent of everything below, useful on its
-  own, and the prerequisite for Tecs owning its canvas, input and audio without
-  Nupp growing any of them.
+The [todo spec](../../../todo/graphics/graphics-surface/graphics-surface.md#tasks)
+schedules GG-1 only. GG-2 to GG-8 get tasks after the GG-1 decision,
+because that decision fixes what they build.
+
+- **GG-0.** A host channel exists. `os.host` (`src/os/host.nupp`) lets a
+  program send a host request of a kind it named and await the answer, and
+  in the browser it moves one binary record batch per frame
+  (`src/nupp/runtime/browser/hostwire.nupp`). Nothing answers host requests
+  on the VM runtime. Open question 7 asks whether the browser GPU packet is
+  a kind on that channel.
 - **GG-1.** Measure before choosing the native transport.
-  - Instrument a representative Tecs frame and count actual per-frame encoder
-    commands and resource-creation calls separately.
-  - In one throwaway harness, run the current Tecs renderer, a Nupp direct
-    native builder ABI, and a Nupp binary-packet native replay against the same
-    offscreen target. Apply the native performance contract above; record the
-    raw samples, verdict, equivalence margin and deterministic counters here.
-  - Exercise the same packet through a browser JavaScript decoder to establish
-    its independent browser viability. Browser performance cannot make a
-    failing native packet acceptable.
+  - Pin the fixture: a representative Tecs scene at the Tecs baseline
+    commit and its stored command stream, with per-frame encoder commands
+    and resource-creation calls counted separately. Add a second, small
+    fixture written directly against this API that uses a vertex buffer.
+  - Build the versioned packet encoder and its native replayer, and the
+    direct-call candidate, over the same checked `cdef` declarations. Both
+    replay the fixtures on one offscreen target and produce the same
+    readback hash.
+  - In one shared harness, run the control and both candidates. Apply the
+    native performance contract above: record the deterministic counters
+    and the counter verdict, and record raw timing samples with their
+    execution tier and call mechanism.
+  - Feed the captured packet to a browser JavaScript decoder. This records
+    format conformance, not viability: the decoder shows that JavaScript
+    reads the bytes Nupp wrote and refuses a malformed record. Browser
+    viability waits on GG-6.
 
   The packet prototype carries what a real one would: bounds and alignment
-  checks, schema/build identity, generation-checked handles, resource pinning,
-  and decode errors naming the offending record. The direct prototype includes
-  validation and handle lookup too; comparing an unsafe fast sketch with a
-  checked packet would answer the wrong question.
+  checks, a format version, generation-checked handles, resource pinning,
+  and decode errors naming the offending record. The direct prototype
+  includes validation and handle lookup too; comparing an unsafe fast sketch
+  with a checked packet would answer the wrong question.
 
   This milestone can conclude that the plan is not viable, and it is the
   cheapest place to learn that.
 - **GG-2.** Native graphics resources: textures, samplers, bind groups and
-  layouts, pipeline layouts, shader modules, render and compute pipelines.
+  layouts, pipeline layouts, shader modules, render and compute pipelines,
+  with vertex buffer layouts in the render pipeline descriptor.
   Add device negotiation, normalized validation/shader errors, dependency
   retention and generation-checked registries. Extend the compute ABI without
   changing the no-argument compute `open()` path.
 - **GG-3.** Command encoding over the native transport selected by GG-1:
-  render and compute passes, draws including indirect, viewport, copies,
-  affine transitions, submit and in-flight resource pins. Do not implement both
+  render and compute passes, `setVertexBuffer`, draws including indirect,
+  viewport, copies, affine transitions, submit and in-flight resource pins. Do not implement both
   production transports merely because both were prototyped.
 - **GG-4.** Implement the D-1 native surface-source registration ABI, then
   `openGraphicsForSurface`, configure, acquire, present/discard and device-loss
@@ -559,32 +743,45 @@ implemented in GG-4; D-2 is reflected in GG-3's signatures.
   detail (`src/nupp/gpu/api.nupp` is `@!internal` today, and
   `src/io/gpu/init.nupp` calls shader source a compiler detail). Small,
   independently useful, and a prerequisite for Tecs authoring its own shaders
-  through Nupp.
+  through Nupp. Typed shader interfaces (see [Shaders](#shaders)) are the
+  opt-in layer over it.
 - **GG-6.** Browser provider raised to match: `OffscreenCanvas` launch and
   registration, per-context ordered GPU effect queue, binary command-packet
   validation/replay, dependency pins, error scopes and device-loss state.
+  Blocked on a graph-to-Wasm backend being specified. Nothing emits Wasm
+  and none is planned: the
+  [SIMD and Wasm packs spec](../../../todo/testing/simd-and-wasm-packs.md#design)
+  says its Wasm packs wait on a backend that is not yet specified, and the
+  [owned-backend design](../../compiler/single-ir-cfg/nupp-owned-backend.md#design)
+  covers ARM64 and x86-64 only.
 - **GG-7.** Tecs native adoption: drive the renderer from Nupp over the passing
   GG-1 transport and keep winit for window and input. Delete the old packet only
   after rendering parity and the final native performance gate pass.
 - **GG-8.** Tecs browser bring-up, gated on the non-GPU capabilities above
-  existing.
+  existing. Blocked with GG-6 on a graph-to-Wasm backend being specified.
 
-GG-0 stands alone. GG-1 is a cross-provider prototype. GG-2 through GG-5 are
-native-only and deliver a usable graphics API by themselves; GG-6 makes it a
-complete browser platform mirror.
+GG-1 is a native prototype plus a format check in JavaScript. GG-2 through
+GG-5 are native-only and deliver a usable graphics API by themselves; GG-6
+makes it a complete browser platform mirror.
 Stopping after GG-5, or after GG-6 without the Tecs milestones, leaves
 something coherent rather than half a bridge.
 
 ### Verification
 
-- GG-1's native comparison is the first gate and the completed GG-7 renderer
-  reruns it as the final gate. Record workload, machine, raw samples,
-  equivalence margin, verdicts, allocations, bytes, ABI crossings, command
-  counts and queue submissions in this file. `Unchanged` or `improved` is
-  required; `inconclusive` and `regressed` both stop native adoption.
+- GG-1's counter verdict is the first gate and the completed GG-7 renderer
+  reruns the whole gate as the final one. Record workload, machine, raw
+  samples with execution tier and call mechanism, equivalence margin,
+  verdicts, allocations, packet bytes, C crossings, command counts and queue
+  submissions in this file. At GG-7, `unchanged` or `improved` is required;
+  `inconclusive` and `regressed` both stop native adoption.
+- The packet has byte-level golden tests that need no GPU: encoding the
+  fixture's command stream produces the stored bytes, and the decoder
+  refuses each malformed form by name.
 - Existing native compute benchmarks cover `io.gpu.open()`, generated-kernel
-  dispatch and synchronization. They must remain `unchanged` or `improved`;
-  graphics setup may not leak into the headless path.
+  dispatch and synchronization. They must remain `unchanged` or `improved`
+  once `gpu-map-kernels` restores that path; until then the provider-level
+  compute tests and `gpu-conformance` stand in, as the native performance
+  contract says. Graphics setup may not leak into the headless path.
 - Element-exact rendering parity for GG-7. The existing Tecs render tests
   (`drawtests`, `shadowtests`, `culltests`, `lightingtests`,
   `pipelinetests` — 3,568 lines) are the reference for *what* must be
@@ -629,30 +826,42 @@ something coherent rather than half a bridge.
 
 ### Open questions
 
-1. Whether the browser command-packet format is versioned and stable, or an
-   internal detail both sides of one build agree on. Internal is simpler and
-   correct for a single repository; versioned is required the moment a Nupp
-   program targets a runtime it was not built with. If GG-1 selects packet
-   replay on native, it uses the same answer rather than a second format.
-2. Whether bind group layouts should be inferred from shader reflection rather
-   than declared. Nothing in Nupp parses WGSL — `wgslemit.nupp` only emits it —
-   so declarations start unchecked against their shaders. naga is already a
-   dependency of the native gpu crate and could supply reflection; the browser
-   has no equivalent, which makes this asymmetric.
+1. Decided: the packet is a versioned format that can be written to a file
+   with its WGSL source and required adapter features. See
+   [The packet format](#the-packet-format). Native replay and browser
+   replay read the same format.
+2. Bind group layouts start unchecked against their shaders, because
+   nothing in Nupp parses WGSL. The answer is not reflection. It is the two
+   steps under [Shaders](#shaders): typed shader interfaces generate the
+   WGSL declarations, the layout entries and the packer from one Nupp
+   struct, and later a checked Nupp function is the entry point itself.
+   Hand-written WGSL that opts into neither stays unchecked until the
+   provider validates the pipeline.
 3. Whether the existing compute `Kernel` and `Binding` should become affine.
    Graphics needs affine state transitions now; changing the working generated
    compute surface is a separate compatibility decision.
-4. Whether the two compute paths should be reconciled. After this work,
-   `compileGenerated`/`bindKernel` binds positionally for compiler-generated
-   kernels while `computePipeline` binds through explicit bind groups. The
-   generated path could in principle be re-expressed over the explicit one,
-   leaving one mechanism; whether that is worth disturbing a working path is a
-   separate question from whether both should exist.
+4. The direction for the two compute binding mechanisms is set. The
+   emitter that `gpu-map-kernels` rebuilds targets explicit bind groups and
+   per-stage entry points. Positional slots are kept only as a
+   compatibility form of the existing compute API
+   (`compileGenerated`/`bindKernel`), expressed over the explicit
+   mechanism.
 5. Whether Tecs's render graph should stay a Tecs concept or whether a general
    pass/target graph belongs beside the GPU surface. Per the scope section above,
    it stays in Tecs — but `tecs/src/tecs/gpu/passes.nupp` is 772 lines of
    declaration-and-validation that any WebGPU program would want, and this is
    the most plausible place for the line to be argued.
+6. Who opens the window and creates the platform layer when `nupp run` is
+   the host process. D-1 covers a host that already owns a window. Where
+   the event loop lives in a plain `nupp run` program, and how it resumes a
+   parked program, is not designed.
+7. Whether the browser GPU packet is a kind on the `os.host` channel
+   instead of a second format with its own promise queue. `os.host`
+   already moves one binary record batch per frame and orders it; a GPU
+   kind would reuse that ordering, and a separate queue would duplicate it.
+8. Whether graphics must wait on `landing-stage-2`. The todo spec's first
+   task depends on it. Loosening that dependency is the owner's decision
+   and is not made here.
 
 ## Implementation
 
