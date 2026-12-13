@@ -1393,6 +1393,11 @@ local function call(ev: any, e: any, decision: any?): any
             results.n = results.n - 1
             return knownList(results)
         end
+        if ev.unit ~= nil and ev.options.call and type(f) == "table" and construction.bare(e.node) then
+            -- A struct the unit's own module declares, made in its frame:
+            -- the construction the native profile lowers.
+            return ev.options.call(primitiveRules(ev, e), nil, args, e)
+        end
         return refuse(ev, e, "call of a library function on unknown arguments")
     end
     builder.position(ev.b, e.line or 0, e.col or 0)

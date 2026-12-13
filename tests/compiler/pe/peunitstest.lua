@@ -59,7 +59,8 @@ local FIXTURE_ROOTS = {
     "ownerBesideFailingCall",
     "signedAgainstWord",
     "narrowAgainstLiteral",
-    "aboveHalf"
+    "aboveHalf",
+    "localStruct"
 }
 
 -- The units of the runtime whose failure the native profile prepares, by
@@ -683,6 +684,30 @@ function M.aDivisionOfTwoWordsFoldsUnsigned()
     test.eq(1, answer(machine, 0x7ffffffffffffff9), "a word above half of the constant")
     test.eq(2, answer(machine, 0x7ffffffffffffff8), "half of the constant")
     test.eq(1, answer(machine, -1), "the highest word")
+end
+
+-- The operations of the graph the evaluator built of fixture `name`, each
+-- with the kind of its value.
+local function operations(r, name)
+    local item = r.resolved[FIXTURE .. "." .. name]
+    assert(units.taken(item.owner) == true, name .. " is not the evaluator's: " .. tostring(units.taken(item.owner)))
+    local out = {}
+    for _, block in ipairs(item.graph.blocks) do
+        for at, op in ipairs(block.op) do
+            out[#out + 1] = op .. ":" .. tostring(item.graph.exactTypes[block.dst[at]])
+        end
+    end
+
+    return " " .. table.concat(out, " ") .. " "
+end
+
+-- A struct the unit's own module declares is made in the unit's frame, as
+-- one another module declares is: the native profile's local, from the
+-- values the evaluator computed, read back through its address.
+function M.aStructOfTheUnitsModuleIsMadeInItsFrame()
+    local r = runtime()
+    assert(operations(r, "localStruct"):find(" NativeLocal:voidptr ", 1, true), operations(r, "localStruct"))
+    test.eq(8, answer(fixture(r, "localStruct"), 5), "the two fields of the struct")
 end
 
 -- A scoped unit that receives an owner is refused for that, whatever else

@@ -410,3 +410,19 @@ export function negatedAbsentParameter(p: Link*?): uint64
         return 7ULL
     end
 end
+
+local struct Held
+    word: uint64
+    count: uint64
+end
+
+-- A struct this module declares, made in the unit's frame from a value
+-- only a run knows and read back through its address.
+export function localStruct(word: uint64): uint64
+    local storage = Held(word, 3ULL)
+    @unsafe do
+        local held = storage as Held*
+
+        return held.word + held.count
+    end
+end
