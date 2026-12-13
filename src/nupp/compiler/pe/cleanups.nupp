@@ -157,12 +157,19 @@ local function unsupportedInUnit(node: any): string?
         -- lent, so `functiongraph` builds no unit whose call takes one.
         local taken = modes(node)
         local takes = #(node.automaticOwnerMoves or {}) > 0 or kind == "methodCall" and node.takesReceiver == true
+        local lent = false
         for index, argument in ipairs(node.args and node.args.exprs or {}) do
             local source = functioncleanup.source(argument)
-            takes = takes or source ~= nil and freshOwner(source) and taken ~= nil and taken[index] == "takes"
+            local fresh = source ~= nil and freshOwner(source)
+            local given = fresh and taken ~= nil and taken[index] == "takes"
+            takes = takes or given
+            lent = lent or fresh and not given
         end
         if takes then
             return "call that takes an owner in a scoped unit"
+        elseif lent then
+            -- The native profile lends an owner by the name that holds it.
+            return "owner lent to a call before a name holds it in a scoped unit"
         end
     end
     if kind == "returnStmt" then

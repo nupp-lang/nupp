@@ -38,6 +38,7 @@ local UNBUILT = {
     nilWord = "^evaluate: unsupported nil in a variable of kind uint64 at %d+:%d+ ",
     unnarrowedCast = "^evaluate: unsupported cast the native profile refuses %(pointer cast requires nonnullable source%) at %d+:%d+ ",
     ownerTakenByCall = "^evaluate: unsupported function that acquires cleanups: call that takes an owner in a scoped unit at %d+:%d+ ",
+    ownerLentUnnamed = "^evaluate: unsupported function that acquires cleanups: owner lent to a call before a name holds it in a scoped unit at %d+:%d+ ",
     forOwner = "^evaluate: unsupported numeric for in a native unit at %d+:%d+ "
 }
 local FIXTURE_ROOTS = {
@@ -718,8 +719,8 @@ end
 -- where the word is read; a cast of a pointer that may be nil; and a
 -- pointer read behind a nil test written with `not`, whose graph holds no
 -- null guard the physical verifier reads; of a unit that holds an owner, a
--- call that takes it; and a numeric `for`. Every unit that is not refused
--- so is named.
+-- call that takes it and a call lent one no name holds; and a numeric
+-- `for`. Every unit that is not refused so is named.
 function M.whatFunctiongraphRefusesOfAUnitIsRefused()
     local r = runtime()
     local problems = {}

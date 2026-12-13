@@ -208,6 +208,17 @@ export function ownerTakenByCall(ctx: voidptr, text: uint64): uint64
     end
 end
 
+-- A fresh owner lent to a call with no name to hold it: the native profile
+-- lends an owner by its name.
+export function ownerLentUnnamed(ctx: voidptr, text: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+
+        return strings.appendString(h, strings.open(h, state as strings.Builder*), text)
+    end
+end
+
 -- A numeric `for`, which the native profile does not lower, here around an
 -- owner of each iteration.
 export function forOwner(ctx: voidptr, text: uint64): uint64
