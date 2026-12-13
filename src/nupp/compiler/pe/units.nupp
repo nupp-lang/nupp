@@ -39,6 +39,7 @@ its own, which `graph` raises as it is.
 module nupp.compiler.pe.units
 
 const {type Module} = require("nupp.compiler.pe.coreform")
+local constructions = require("nupp.compiler.vm.construction")
 local coreform = require("nupp.compiler.pe.coreform")
 local evaluate = require("nupp.compiler.pe.evaluate")
 local finalframe = require("nupp.compiler.vm.nativeframecontract")
@@ -408,12 +409,20 @@ export function lowered(d: any, rules: any, args: any, e: any): any
 
         return rules.refuse("operand outside the call")
     end)
+    local made = constructions.of(n)
+    if made ~= nil then
+        -- A struct another module declares, made in the unit's frame: the
+        -- native profile's local, whose address a cast of its binding takes.
+        ctx.block = rules.block()
+        return pack(hooked(rules, "construction", nativegraph.construction, ctx, made, nil))
+    end
     if rules.statement then
         nativegraph.statementCall(ctx, n)
         carried(d, rules)
         return pack()
     end
-    local value = nativegraph.call(ctx, n, nil)
+    -- `borrowFrom` answers the pointer it is given, which says its kind.
+    local value = nativegraph.call(ctx, n, n.ownershipIntrinsic == "borrowFrom" and "voidptr" or nil)
     carried(d, rules)
     if value == nil then
         return pack()
@@ -519,7 +528,8 @@ local function externals(d: any): any
     return function(e: any, callee: boolean?): any
         if e.global then
             -- `error(message)`: the raise the native lowering makes of it.
-            if e.name ~= "error" then
+            -- `borrowFrom(pointer, source)`: its view of the pointer.
+            if e.name ~= "error" and not (e.name == "borrowFrom" and callee) then
                 return nil
             end
             return primitive(function(rules: any, args: any, call: any): any

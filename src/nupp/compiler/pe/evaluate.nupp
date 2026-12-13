@@ -377,6 +377,16 @@ end
 local lift: any
 local presenceOf: any
 
+-- A known integer where a unit wants a `uint64`: the word the checker
+-- typed its literal as, which `functiongraph` makes of the literal.
+local function unitWord(x: any): any
+    if isKnown(x) and x.kind == nil and math.type(x.value) == "integer" then
+        return typed(x.value, "uint64")
+    end
+
+    return x
+end
+
 -- Writes `x` to variable `slot`; `initial` when the write declares it, which
 -- for a variable in a cell makes the cell.
 local function write(ev: any, node: any, slot: any, x: any, initial: boolean?): nil
@@ -436,6 +446,9 @@ local function write(ev: any, node: any, slot: any, x: any, initial: boolean?): 
         end
         return
     end
+    if ev.unit ~= nil and (slot.kind or typeKind(slot.type)) == "uint64" then
+        x = unitWord(x)
+    end
     if slot.presence ~= nil then
         builder.write(b, slot.presence, presenceOf(ev, x))
     end
@@ -492,7 +505,8 @@ local function materialize(ev: any, x: any): integer
     elseif kind == "uint64" then
         id = builder.emit(b, "NativeConstant", {string.format("0x%x", v)}, "uint64")
     elseif kind == "voidptr" then
-        local word = builder.emit(b, "NativeConstant", {string.format("0x%x", v)}, "uint64")
+        -- The null pointer is the word a physical graph proves a nil by.
+        local word = builder.emit(b, "NativeConstant", {v == 0 and "0" or string.format("0x%x", v)}, "uint64")
         id = builder.emit(b, "NativePointer", {word}, "voidptr")
     elseif kind == "boolean" then
         id = builder.emit(b, "NativeBoolean", {v}, "boolean")
@@ -525,6 +539,8 @@ lift = function(ev: any, node: any, x: any, kind: string?): integer
     if kind == "voidptr" and isKnown(x) and x.value == nil then
         -- A native pointer that is nil is the null pointer.
         x = typed(0, "voidptr")
+    elseif kind == "uint64" and ev.unit ~= nil then
+        x = unitWord(x)
     end
     if kind ~= nil and kindOf(ev, x) ~= kind then
         refuse(ev, node, kindOf(ev, x) .. " where " .. kind .. " is wanted")
@@ -976,7 +992,11 @@ local function signatureKinds(ev: any, node: any, fn: any, known: {[integer]: an
     end
     local rets = fn.signature and fn.signature.rets or {}
     local result = "nil"
-    if #rets > 1 or rets[1] and nullableType(rets[1]) and not (ev.unit ~= nil and typeKind(rets[1]) == "voidptr") then
+    if #rets == 1 and rets[1].tag == "nil" and ev.unit ~= nil then
+        -- A unit declared to answer `nil` answers nothing.
+    elseif #rets > 1
+        or rets[1] and nullableType(rets[1]) and not (ev.unit ~= nil and typeKind(rets[1]) == "voidptr")
+    then
         refuse(ev, node, "result of " .. fn.name .. " without a native kind")
     elseif rets[1] then
         result = typeKind(rets[1]) or refuse(ev, node, "result of " .. fn.name .. " without a native kind")
