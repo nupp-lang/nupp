@@ -92,6 +92,32 @@ export function contentDigest(text: string): string
     return digest(text)
 end
 
+-- Records name a module's file as `fs.normalize` spells it: a session can reach
+-- one file as `./src/x.nupp` from one caller and `src/x.nupp` from another.
+local normalize = fs.normalize
+
+-- Session `inc`'s check memo of the file at `path` (normalized), under either
+-- spelling it may have been asked by.
+local function memoOf(inc: any, path: string): any
+    local byPath = inc.q.memo.checkModule
+    if byPath == nil then
+        return nil
+    end
+
+    return byPath[path] or byPath["./" .. path]
+end
+
+-- The path of module `name` (whose file is `path`, normalized) as session `inc`
+-- spells it, which its declarations' identities are keyed by.
+local function spelling(inc: any, name: string, path: string): string
+    local asked = inc.modulePath(name)
+    if asked ~= nil and normalize(asked as string) == normalize(path) then
+        return asked as string
+    end
+
+    return path
+end
+
 -- Per session: its project paths sorted, as an image is encoded against them,
 -- the module name of each path, and the interface digest already worked out
 -- for each answer, keyed by the table that answered.
@@ -105,7 +131,7 @@ local function encoding(inc: any): any
         local names: {[string]: string} = {}
         for name, path in pairs(index.modules or {}) do
             paths[#paths + 1] = path
-            names[path] = name
+            names[normalize(path)] = name
         end
         table.sort(paths)
         known = {index = index, paths = paths, names = names, digests = setmetatable({}, {__mode = "k"})}
@@ -124,8 +150,10 @@ local function interfaceOf(inc: any, name: string, path: string): (string, any?)
     local semantic = inc.q:get("importedModule", name)
     local answer = semantic
     if semantic == nil then
-        semantic = inc.moduleSemantic(name, path)
-        local memo = inc.q.memo.checkModule and inc.q.memo.checkModule[path]
+        -- Asked under the session's own spelling, so the file is not checked a
+        -- second time under another.
+        semantic = inc.moduleSemantic(name, spelling(inc, name, path))
+        local memo = memoOf(inc, normalize(path))
         answer = memo and memo.value or nil
     end
     local kept = answer ~= nil and known.digests[answer] or nil
@@ -146,7 +174,7 @@ local function interfaceOf(inc: any, name: string, path: string): (string, any?)
     })
     local result: any = {digest = "unencodable:" .. tostring({}), image = nil}
     if ok and type(image) == "table" then
-        result.digest = digest(interfacetext.text(image, path))
+        result.digest = digest(interfacetext.text(image, spelling(inc, name, path)))
         -- Named for the module and what it says rather than the process that
         -- encoded it, so images kept from different runs never share a namespace.
         image.fingerprint = "edges:" .. name .. ":" .. result.digest
@@ -176,7 +204,8 @@ export function recordOf(inc: any, path: string, source: string, deps: {any}): (
     }}} = {}
 
     local function module(name: string): nil
-        modules[name] = inc.modulePath(name) or false
+        local resolved = inc.modulePath(name)
+        modules[name] = resolved ~= nil and normalize(resolved as string) or false
     end
 
     for _, dep in ipairs(deps) do
@@ -204,6 +233,7 @@ export function recordOf(inc: any, path: string, source: string, deps: {any}): (
             reads[#reads + 1] = {name = name, key = key, value = value as string}
         end
     end
+    path = normalize(path)
     local imports: {[string]: string} = {}
     for name, resolved in pairs(modules) do
         if type(resolved) == "string" and resolved ~= path then
@@ -230,13 +260,13 @@ export type Records = {
 }
 
 local function recordFile(records: Records, path: string): string
-    return records.directory .. "/records/" .. digest(path) .. ".buf"
+    return records.directory .. "/records/" .. digest(normalize(path)) .. ".buf"
 end
 
 --- The record kept for the module at `path`, or nil.
 export function lookup(records: Records, path: string): Record?
     local value = storeMod.openValue(recordFile(records, path), records.stamp).value
-    if type(value) ~= "table" or value.format ~= FORMAT or value.path ~= path then
+    if type(value) ~= "table" or value.format ~= FORMAT or value.path ~= normalize(path) then
         return nil
     end
     if type(value.source) ~= "string" or type(value.reads) ~= "table" or type(value.modules) ~= "table" then
@@ -274,7 +304,7 @@ export function checkedRecord(inc: any, path: string): (Record?, string?)
     end
     -- Plain Lua answers a reader through more than its interface, so it is
     -- always checked where it is read, as parallel check workers do.
-    local name = encoding(inc).names[path]
+    local name = encoding(inc).names[normalize(path)]
     if name ~= nil and not path:match("%.lua$") then
         local interface, image = interfaceOf(inc, name as string, path)
         if image ~= nil then
@@ -356,7 +386,8 @@ local function fresh(inc: any, record: Record, own: string?): (boolean, string?)
         end
     end
     for name, path in pairs(record.modules) do
-        if (inc.modulePath(name) or false) ~= path then
+        local now = inc.modulePath(name)
+        if (now ~= nil and normalize(now as string) or false) ~= path then
             return false, record.path .. " read " .. name .. ", which resolves elsewhere now"
         end
     end
@@ -388,6 +419,7 @@ local function decider(
     local counter: integer = 0
 
     local function recordAt(path: string): Record?
+        path = normalize(path)
         local known = found[path]
         if known == nil then
             known = lookup(records, path) or false
@@ -498,6 +530,7 @@ local function decider(
     end
 
     local function decide(path: string): (boolean, string?)
+        path = normalize(path)
         if index[path] == nil then
             connect(path)
         end
@@ -607,7 +640,7 @@ export function restorer(records: Records, inc: any, verify: boolean?): Restorer
     local function verifyRecord(record: Record): nil
         local name = record.name as string
         local checked = interfaceOf(inc, name, record.path)
-        local kept = digest(interfacetext.text(record.image, record.path))
+        local kept = digest(interfacetext.text(record.image, spelling(inc, name, record.path)))
         if checked ~= record.interface or kept ~= record.interface then
             local reads: {string} = {}
             for dep, path in pairs(record.modules) do
@@ -640,7 +673,9 @@ export function restorer(records: Records, inc: any, verify: boolean?): Restorer
             end
             if verify then
                 verifyRecord(record)
-            elseif digest(interfacetext.text(image, record.path)) ~= record.interface then
+            elseif digest(
+                interfacetext.text(image, spelling(inc, name as string, record.path))
+            ) ~= record.interface then
                 return false
             end
             if not namesHold(image, nominals) then
@@ -666,7 +701,7 @@ export function restorer(records: Records, inc: any, verify: boolean?): Restorer
                 end
                 return false
             end
-            semantic.path = record.path
+            semantic.path = spelling(inc, record.name as string, record.path)
             semantics[record.name as string] = semantic
         end
         inc.importModules(semantics)
@@ -681,7 +716,7 @@ export function restorer(records: Records, inc: any, verify: boolean?): Restorer
     -- A module asked to settle, or one the session already checked, is checked
     -- here whatever its record says.
     local function checkedHere(path: string): boolean
-        local memo = inc.q.memo.checkModule and inc.q.memo.checkModule[path]
+        local memo = memoOf(inc, path)
 
         return excluded[path] == true or memo ~= nil and memo.value ~= nil
     end
@@ -689,6 +724,7 @@ export function restorer(records: Records, inc: any, verify: boolean?): Restorer
     local decide = decider(records, inc, {}, checkedHere, install)
 
     local function settle(path: string): nil
+        path = normalize(path)
         excluded[path] = true
         local record = decide.recordAt(path)
         if record == nil then
@@ -711,7 +747,7 @@ export function restorer(records: Records, inc: any, verify: boolean?): Restorer
 
     local function enter(path: string, name: string?, itself: boolean): nil
         if itself then
-            if not checkedHere(path) then
+            if not checkedHere(normalize(path)) then
                 decide.decide(path)
             end
             return
@@ -720,12 +756,6 @@ export function restorer(records: Records, inc: any, verify: boolean?): Restorer
             release(name as string)
         end
         settle(path)
-        -- A record is kept under the path its check was asked by, which can be
-        -- spelled differently from the one asked now (`./src/x` and `src/x`).
-        local resolved = name ~= nil and inc.modulePath(name) or nil
-        if resolved ~= nil and resolved ~= path and decide.recordAt(path) == nil then
-            settle(resolved as string)
-        end
     end
 
     return {
