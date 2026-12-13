@@ -17,6 +17,17 @@ evaluator computed. So a unit's loads, stores, service calls and failure
 exits are what `functiongraph` makes of the same calls, and the evaluator
 adds what it knows: folded constants and decided branches.
 
+A unit of a physical graph holds typed pointers, each a `voidptr` with a
+checked descriptor beside it (nupp.compiler.vm.nativephysical). The
+evaluator gives a typed pointer, a struct and an owner that kind, and
+lowers what touches one through the native profile's own hooks
+(`initializeBinding`, `writeBinding`, `readBinding`, `cast`, `fieldRead`,
+`assignmentTarget`, `assignTarget`, `returnStatement`), given the operands
+it computed; the builder carries each descriptor with its value. What a
+hook refuses the evaluator refuses, and a built graph the verifier refuses
+is refused too, so `functiongraph` builds every unit whose descriptors the
+builder's layout of values would part from what was issued against them.
+
 The evaluator refuses a unit by raising "evaluate: unsupported ..." (or the
 core form's "core form: unsupported ..."), and `graph` gives only a refused
 unit to `functiongraph`. Anything else the evaluator raises is a fault of
@@ -31,8 +42,10 @@ const {type Module} = require("nupp.compiler.pe.coreform")
 local coreform = require("nupp.compiler.pe.coreform")
 local evaluate = require("nupp.compiler.pe.evaluate")
 local finalframe = require("nupp.compiler.vm.nativeframecontract")
+local graphs = require("nupp.compiler.vm.graph")
 local lower = require("nupp.compiler.vm.lower")
 local nativegraph = require("nupp.compiler.vm.nativegraph")
+local physical = require("nupp.compiler.vm.nativephysical")
 local service = require("nupp.compiler.vm.nativeservice")
 local unit = require("nupp.compiler.vm.nativeunit")
 
@@ -53,23 +66,20 @@ local function need(ok: any, message: string): any
 end
 
 -- What the evaluator refuses of a unit's physical sidecar, the descriptors
--- its graph keeps by value: nil when it holds none. A scoped unit holds no
--- owner, since its calls transfer none and its return releases none; and
--- the builder renumbers values, so it carries no descriptor at all.
+-- its graph keeps by value: nil when it refuses none. A scoped unit holds no
+-- owner, since its calls transfer none and its return releases none.
 local function sidecar(d: any): string?
     local held = d.g.nativePhysical
-    if held == nil or next(held.values) == nil then
+    if held == nil or d.profile == nil then
         return nil
     end
-    if d.profile ~= nil then
-        for _, descriptor in pairs(held.values) do
-            if descriptor.checkedType ~= nil and descriptor.checkedType.tag == "affine" then
-                return "owner in a scoped unit"
-            end
+    for _, descriptor in pairs(held.values) do
+        if descriptor.checkedType ~= nil and descriptor.checkedType.tag == "affine" then
+            return "owner in a scoped unit"
         end
     end
 
-    return "physical pointer value in a built graph"
+    return nil
 end
 
 -- Refuses, through `rules`, a unit whose graph now holds what `sidecar`
@@ -201,6 +211,178 @@ local function context(d: any, rules: any, owner: any, operand: any): (any, any)
     return ctx, failure
 end
 
+-- Whether `why`, raised under a hook of the native profile, is the
+-- profile's refusal of the construct rather than a fault.
+local function profileRefusal(why: any): boolean
+    return type(why) == "string" and (why:find("^native graph: ") ~= nil or why:find("^native physical: ") ~= nil)
+end
+
+-- `lower(...)`, a lowering the native profile makes of construct `what`.
+-- What the profile refuses the evaluator refuses, so `functiongraph`, which
+-- asks the same hook, says so of the unit.
+local function hooked(rules: any, what: string, lower: any, ...: any): any
+    local ok, made = pcall(lower, ...)
+    if ok then
+        return made
+    elseif profileRefusal(made) then
+        return rules.refuse(
+            what .. " the native profile refuses (" .. (tostring(made):gsub("^native %a+: ", "")) .. ")"
+        )
+    end
+    error(made, 0)
+end
+
+-- The checked value an assignment statement of `d`'s owner writes to each
+-- of its targets, by target, found once.
+local function written(d: any, target: any): any
+    if d.assigned == nil then
+        d.assigned = {}
+        for _, node in pairs(unit.occurrences(d.owner)) do
+            if node.kind == "assignStmt" then
+                for index, place in ipairs(node.targets) do
+                    d.assigned[place] = node.exprs[index]
+                end
+            end
+        end
+    end
+
+    return d.assigned[target]
+end
+
+-- The evaluator's hooks for a unit (`options.unit` of
+-- nupp.compiler.pe.evaluate): the kind of a checked type the physical
+-- profile gives one, and each construct that holds a typed pointer lowered
+-- by the native profile's own hook, the one `functiongraph` calls, given
+-- the evaluator's operands.
+local function hooks(d: any): any
+    local owner = d.owner
+
+    local function described(value: any): any
+        return d.g.nativePhysical ~= nil and type(value) == "number" and d.g.nativePhysical.values[value] or nil
+    end
+
+    -- The context of a hook that asks for `operand(kind)` alone.
+    local function one(rules: any, operand: any): any
+        local ctx: any
+        ctx = context(d, rules, owner, function(_: any, kind: string?): integer
+            -- A cast names the local whose address it takes, which the
+            -- read of that local answers to.
+            local outer = d.address
+            d.address = ctx.localAddressNode
+            local value = operand(kind)
+            d.address = outer
+
+            return value
+        end)
+
+        return ctx
+    end
+
+    local made: any = {}
+    made.kind = function(t: any): string?
+        if d.g == nil or d.g.nativePhysical == nil then
+            return nil
+        elseif physical.pointerType(t) then
+            return "voidptr"
+        end
+        local kind = nativegraph.kind(t)
+        if kind == "nominal" and t.declKind == "struct" then
+            return "voidptr"
+        elseif kind == "int32" or kind == "uint32" then
+            return kind
+        end
+
+        return nil
+    end
+    made.merged = physical.copyValue
+    made.parameter = function(rules: any, index: integer, value: integer): integer
+        local parameter = owner.body.params[index]
+        local key = parameter.name and (parameter.name.definition or parameter.name) or parameter
+        local ctx = context(d, rules, owner, function(): any
+            return rules.refuse("operand of a parameter binding")
+        end)
+
+        return hooked(rules, "parameter binding", nativegraph.initializeBinding, ctx, parameter, key, value)
+    end
+    made.read = function(rules: any, node: any, key: any, value: integer): integer
+        if node.kind ~= "name" or described(value) == nil then
+            return value
+        end
+        local ctx = context(d, rules, owner, function(): any
+            return rules.refuse("operand of a binding read")
+        end)
+        ctx.localAddressNode = d.address
+
+        return hooked(rules, "binding read", nativegraph.readBinding, ctx, node, key, value, nil)
+    end
+    made.bind = function(rules: any, node: any, key: any, value: integer, previous: any): integer
+        local before = described(previous)
+        if described(value) == nil and before == nil then
+            return value
+        elseif node == nil then
+            return rules.refuse("pointer bound without its checked statement")
+        end
+        local ctx = context(d, rules, owner, function(): any
+            return rules.refuse("operand of a binding")
+        end)
+        if previous == nil then
+            return hooked(rules, "binding", nativegraph.initializeBinding, ctx, node, key, value)
+        elseif type(previous) ~= "number" then
+            return rules.refuse("pointer assigned over a value the evaluator knows")
+        end
+
+        return hooked(rules, "assignment", nativegraph.writeBinding, ctx, node, key, previous, value)
+    end
+    made.cast = function(rules: any, node: any, operand: any): integer
+        return hooked(rules, "cast", nativegraph.cast, one(rules, operand), node, nil)
+    end
+    -- Whether `node`, a field access, reads or writes through a pointer.
+    made.fielded = function(node: any): boolean
+        local checked = node.obj.inferredType
+        local raw = checked and (checked.tag == "borrowed" or checked.tag == "affine") and checked.inner or checked
+        return raw ~= nil and nativegraph.kind(raw) == "ptr"
+    end
+    made.field = function(rules: any, node: any, operand: any): integer
+        return hooked(rules, "field read", nativegraph.fieldRead, one(rules, operand), node, nil)
+    end
+    made.store = function(rules: any, node: any, receiver: any, value: any): nil
+        local rhs = written(d, node)
+        if rhs == nil then
+            rules.refuse("field store outside its checked assignment")
+        end
+        local ctx = one(rules, receiver)
+        local target = hooked(rules, "field store", nativegraph.assignmentTarget, ctx, node, rhs)
+        local stored = value(target.kind)
+        hooked(rules, "field store", nativegraph.assignTarget, ctx, node, target, target.receiver, stored)
+    end
+
+    return made
+end
+
+-- The return of a unit that is no scoped leaf: the native profile's
+-- return of a physical value, which checks the pointer the function
+-- answers and views a written `nil` as its result type, and a plain return
+-- of anything else.
+local function plainReturn(d: any, rules: any, owner: any, value: integer?, node: any, falling: boolean): nil
+    local g = d.g
+    if falling and g.native.result ~= "nil" then
+        -- Code the checker proved unreachable still ends in a return.
+        local kind = g.native.result
+        value = rules.lift(rules.typed(kind == "boolean" and false or 0, kind), kind)
+    end
+    if falling or g.nativePhysical == nil or value == nil or node == nil or node.kind ~= "returnStmt" then
+        rules.finish({kind = "return", value = value})
+        return
+    end
+    local ctx = context(d, rules, owner, function(_: any, _: string?): integer
+        return value as integer
+    end)
+    local held: any = {op = {}}
+    ctx.block = held
+    hooked(rules, "return", nativegraph.returnStatement, ctx, node)
+    rules.finish(need(held.term, "return made no terminator"))
+end
+
 --- The lowering of one evaluated call `e` by the native lowering's rule for
 --- it: a context that answers each operand with the value the evaluator
 --- computed, and the evaluator's builder for what it emits. `d` holds the
@@ -263,6 +445,21 @@ local function scopedReturn(d: any, rules: any, owner: any, value: integer?, nod
     ctx.block = block
     profile.finishReturn(ctx, node, stage, stage.values, plan)
     rules.finish(need(block.term, "staged return made no terminator"))
+end
+
+-- A written `break` or `continue` of a scoped leaf: the scope's status
+-- checked where it leaves, as `functiongraph` checks it once the scopes the
+-- transfer leaves have released their owners, of which the evaluator's
+-- scoped leaf holds none.
+local function scopedLeave(d: any, rules: any, owner: any, node: any): nil
+    local ctx, failure = context(d, rules, owner, function(): any
+        return rules.refuse("operand of a loop transfer")
+    end)
+    ctx.block = rules.block()
+    local success = d.profile.cleanupStatus(ctx, node)
+    rules.unless(success, function(): any
+        return failure(node)
+    end)
 end
 
 -- Per unit session, each module's core form, the refusals of each function
@@ -395,7 +592,8 @@ export function evaluated(owner: any, options: any, profile: any): any
         owners = held.owners,
         constants = held.constants,
         foreign = held.foreign,
-        profile = scoped and profile or nil
+        profile = scoped and profile or nil,
+        owner = owner
     }
     -- What the unit receives, before anything is evaluated.
     local received = sidecar(d)
@@ -412,9 +610,17 @@ export function evaluated(owner: any, options: any, profile: any): any
         call = function(rules: any, callee: any, args: any, e: any): any
             return lowered(d, rules, args, e)
         end,
-        returns = scoped and function(rules: any, value: integer?, node: any, falling: boolean): nil
-            scopedReturn(d, rules, owner, value, node, falling)
+        unit = hooks(d),
+        leaves = scoped and function(rules: any, node: any): nil
+            scopedLeave(d, rules, owner, node)
         end or nil,
+        returns = function(rules: any, value: integer?, node: any, falling: boolean): nil
+            if scoped then
+                scopedReturn(d, rules, owner, value, node, falling)
+            else
+                plainReturn(d, rules, owner, value, node, falling)
+            end
+        end,
         entry = function(rules: any): nil
             local ctx: any = {g = g, fn = owner}
             ctx.emit = function(_: any, op: string, a: any, kind: string?): integer?
@@ -435,7 +641,18 @@ export function evaluated(owner: any, options: any, profile: any): any
         end
     })
 
-    return need(out.graph, "unsupported unit the evaluator did not build")
+    local built = need(out.graph, "unsupported unit the evaluator did not build")
+    if built.nativePhysical ~= nil and next(built.nativePhysical.values) ~= nil then
+        -- What was issued against a pointer's descriptor must still name it
+        -- once the builder has laid the values out: a graph the verifier
+        -- refuses is `functiongraph`'s to build.
+        local ok, why = pcall(graphs.verify, built)
+        if not ok then
+            error("evaluate: unsupported physical graph the verifier refuses (" .. tostring(why) .. ")", 0)
+        end
+    end
+
+    return built
 end
 
 -- By owner, true for the evaluator's or why `functiongraph` built it.

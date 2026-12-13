@@ -97,11 +97,20 @@ local function refuse(ev: any, node: any, what: string): any
     error("evaluate: unsupported " .. what .. at .. " in " .. ev.root.name, 0)
 end
 
+-- The kind the ABI the running evaluation is bound to gives a checked type
+-- the evaluator gives none (`options.unit.kind`): a typed pointer's, a
+-- struct's and an owner's in a physical native graph.
+local abiKind: any = nil
+
 -- The native kind of a checked type, or nil when it has none. An optional
 -- scalar has its non-nil member's kind.
 local function typeKind(t: any): string?
     if t == nil then
         return nil
+    end
+    local given = abiKind ~= nil and abiKind(t) or nil
+    if given ~= nil then
+        return given
     end
     local tag = t.tag
     if tag == "union" and t.hasNil and t.members then
@@ -407,6 +416,11 @@ local function write(ev: any, node: any, slot: any, x: any, initial: boolean?): 
         end
         builder.write(b, slot.presence, K(false))
         local kind = slot.kind or typeKind(slot.type)
+        if ev.unit ~= nil and kind ~= "voidptr" then
+            -- A unit has no scalar that may be nil, as `functiongraph`
+            -- has none.
+            refuse(ev, node, "nil in a variable of kind " .. tostring(kind))
+        end
         if kind == "int64" then
             builder.write(b, slot.value, K(0))
         elseif kind == "float64" then
@@ -416,6 +430,9 @@ local function write(ev: any, node: any, slot: any, x: any, initial: boolean?): 
         elseif kind == "voidptr" then
             -- A native pointer that is nil is the null pointer.
             builder.write(b, slot.value, typed(0, "voidptr"))
+        else
+            -- No word of the kind stands for nil.
+            refuse(ev, node, "nil in a variable of kind " .. tostring(kind))
         end
         return
     end
@@ -505,6 +522,10 @@ lift = function(ev: any, node: any, x: any, kind: string?): integer
         -- A native pointer that may be nil is the pointer, null where nil.
         x = x.some
     end
+    if kind == "voidptr" and isKnown(x) and x.value == nil then
+        -- A native pointer that is nil is the null pointer.
+        x = typed(0, "voidptr")
+    end
     if kind ~= nil and kindOf(ev, x) ~= kind then
         refuse(ev, node, kindOf(ev, x) .. " where " .. kind .. " is wanted")
     end
@@ -582,6 +603,11 @@ end
 -- Whether a binding is true in Lua's sense: known, or a boolean graph value.
 local function truth(ev: any, node: any, x: any): any
     x = decided(ev, x)
+    if ev.unit ~= nil and (isOptional(x) and kindOf(ev, x.some) or not knownNil(x) and kindOf(ev, x)) == "voidptr" then
+        -- A unit tests a pointer against nil, as `functiongraph` has no
+        -- truth of one.
+        refuse(ev, node, "pointer used as a truth value")
+    end
     if isKnown(x) and x.kind == "voidptr" and not ev.tagged then
         return K(x.value ~= 0)
     elseif isKnown(x) then
@@ -937,7 +963,9 @@ local function signatureKinds(ev: any, node: any, fn: any, known: {[integer]: an
     local kinds: {string} = {}
     for i, n in ipairs(fn.params) do
         local kind = typeKind(ev.m.vars[n].type)
-        if kind == nil or kind == "nil" or nullableType(ev.m.vars[n].type) then
+        -- A unit's pointer that may be nil is the pointer, null where nil.
+        local pointer = ev.unit ~= nil and kind == "voidptr"
+        if kind == nil or kind == "nil" or nullableType(ev.m.vars[n].type) and not pointer then
             refuse(ev, node, "parameter " .. i .. " of " .. fn.name .. " without a native kind")
         end
         if kind == "float64" and (known == nil or known[i] == nil) then
@@ -948,7 +976,7 @@ local function signatureKinds(ev: any, node: any, fn: any, known: {[integer]: an
     end
     local rets = fn.signature and fn.signature.rets or {}
     local result = "nil"
-    if #rets > 1 or rets[1] and nullableType(rets[1]) then
+    if #rets > 1 or rets[1] and nullableType(rets[1]) and not (ev.unit ~= nil and typeKind(rets[1]) == "voidptr") then
         refuse(ev, node, "result of " .. fn.name .. " without a native kind")
     elseif rets[1] then
         result = typeKind(rets[1]) or refuse(ev, node, "result of " .. fn.name .. " without a native kind")
@@ -1435,6 +1463,24 @@ local function moduleBinding(ev: any, e: any): any
     return K(value)
 end
 
+-- The value of core expression `operand`, an operand of the construct `e`
+-- a unit's hook lowers, as a graph value of `kind`. A pointer the evaluator
+-- knows has no checked descriptor, so only a written `nil` is one.
+local function unitOperand(ev: any, e: any, operand: any, kind: string?): integer
+    local x = eval(ev, operand)
+    if isKnown(x) and (kind == "voidptr" or x.kind == "voidptr") then
+        local written = operand.node
+        while written ~= nil and written.kind == "paren" do
+            written = written.expr
+        end
+        if operand.kind ~= "const" or written == nil or written.kind ~= "nilExpr" then
+            refuse(ev, e, "pointer the evaluator knows where a checked one is wanted")
+        end
+    end
+
+    return lift(ev, e, x, kind)
+end
+
 -- `cond(test, yes, no)`. An arm that is only a variable or a constant is
 -- written before the branch, so it needs no block of its own.
 -- `e as T`. A tagged cast is static, the operand's value, as the profile's
@@ -1442,6 +1488,13 @@ end
 local function cast(ev: any, e: any): any
     if ev.tagged then
         return guestTyped(ev, eval(ev, e.operand), e.type)
+    end
+    if ev.unit ~= nil and e.node ~= nil then
+        -- A unit's cast is the native profile's: a view of a pointer, or a
+        -- projected integer widened to a word.
+        return ev.unit.cast(primitiveRules(ev, e), e.node, function(kind: string?): integer
+            return unitOperand(ev, e, e.operand, kind)
+        end)
     end
     local from, to = typeKind(e.operand.type), typeKind(e.type)
     if from == nil or from ~= to then
@@ -2273,6 +2326,47 @@ local function guestEval(ev: any, e: any): any
     return nil
 end
 
+-- A unit's read of a named binding: the value as the native profile reads
+-- it where `e` names it, which refines a pointer's checked type.
+local function unitRead(ev: any, e: any, x: any): any
+    local definition = ev.m.vars[e.var].definition
+    local id = isOptional(x) and x.some or x
+    if definition == nil or type(id) ~= "number" then
+        return x
+    end
+    local made = ev.unit.read(primitiveRules(ev, e), e.node, definition, id)
+    if made == id then
+        return x
+    elseif isOptional(x) then
+        return {optional = true, present = x.present, some = made}
+    end
+
+    return made
+end
+
+-- A unit's write of `x` to the named binding of core variable `n` by
+-- statement `s`, `initial` where it declares it: the value as the native
+-- profile binds it, which views a pointer as the binding's checked type.
+local function unitBound(ev: any, s: any, n: integer, x: any, initial: boolean): any
+    local definition = ev.m.vars[n].definition
+    local id = isOptional(x) and x.some or x
+    if definition == nil or type(id) ~= "number" then
+        return x
+    end
+    local previous: any = nil
+    if not initial then
+        previous = builder.read(ev.b, varSlot(ev, n).value)
+    end
+    local made = ev.unit.bind(primitiveRules(ev, s), s.node, definition, id, previous)
+    if made == id then
+        return x
+    elseif isOptional(x) then
+        return {optional = true, present = x.present, some = made}
+    end
+
+    return made
+end
+
 local function evalExpression(ev: any, e: any): any
     local kind = e.kind
     if ev.tagged and kind == "global" and not LIBRARIES[e.name] then
@@ -2308,6 +2402,9 @@ local function evalExpression(ev: any, e: any): any
     elseif kind == "var" then
         if ev.m.vars[e.var].owner == nil then
             return moduleBinding(ev, e)
+        end
+        if ev.unit ~= nil and e.node ~= nil then
+            return unitRead(ev, e, read(ev, varSlot(ev, e.var)))
         end
         return read(ev, varSlot(ev, e.var))
     elseif kind == "global" then
@@ -2353,6 +2450,13 @@ local function evalExpression(ev: any, e: any): any
     elseif kind == "prim" then
         return prim(ev, e)[1]
     elseif kind == "index" then
+        if ev.unit ~= nil and e.node ~= nil and e.node.kind == "dotIndex" and ev.unit.fielded(e.node) then
+            -- A field of what a pointer names, read as the native profile
+            -- reads it.
+            return ev.unit.field(primitiveRules(ev, e), e.node, function(kind: string?): integer
+                return unitOperand(ev, e, e.object, kind)
+            end)
+        end
         local object = eval(ev, e.object)
         local key = eval(ev, e.key)
         if isKnown(object) and isKnown(key) and type(object.value) == "table" then
@@ -2687,7 +2791,7 @@ end
 -- where the budget runs out first the rest of it is left a loop.
 local function runStatic(ev: any, s: any): boolean
     local loops = frame(ev).loops
-    loops[#loops + 1] = {static = true}
+    loops[#loops + 1] = {static = true, repeats = s.repeats}
     local finished = false
     while true do
         -- Each iteration is a scope, which a `repeat` test is in.
@@ -2761,7 +2865,7 @@ local function unroll(ev: any, s: any): (boolean, any)
         return false, exit
     end
     local loops = frame(ev).loops
-    local top: any = {unrolled = true, exit = exit, next = nil, depth = opened(ev)}
+    local top: any = {unrolled = true, exit = exit, next = nil, depth = opened(ev), repeats = s.repeats}
     loops[#loops + 1] = top
     local finished = false
     local iterations: integer = 0
@@ -2823,7 +2927,7 @@ local function loop(ev: any, s: any): nil
     local loops = frame(ev).loops
     -- Each iteration is a scope, which a `repeat` test is in.
     local iteration = opened(ev)
-    local top: any = {lp = lp, depth = iteration}
+    local top: any = {lp = lp, depth = iteration, repeats = s.repeats}
     if s.repeats and iteration ~= nil then
         top.body, top.skips = s.body, {}
     end
@@ -3297,7 +3401,13 @@ local function leave(ev: any, s: any, signal: integer): nil
     local top = loops[#loops]
     if top == nil then
         refuse(ev, s, s.kind .. " outside a loop")
-    elseif top.static then
+    end
+    if ev.options.leaves ~= nil and s.node ~= nil and not (top.repeats and s.node.kind == "continueStmt") then
+        -- What the ABI the evaluation is bound to does where a written
+        -- `break` or `continue` leaves: a scoped unit checks its scope.
+        ev.options.leaves(primitiveRules(ev, s), s.node)
+    end
+    if top.static then
         -- Each scope it leaves releases its owners as its run ends.
         ev.signal = signal
         return
@@ -3476,7 +3586,11 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
                 end
             end
             for j, n in ipairs(s.vars) do
-                write(ev, s, varSlot(ev, n), values[j] or K(nil), true)
+                local value = values[j] or K(nil)
+                if ev.unit ~= nil then
+                    value = unitBound(ev, s, n, value, true)
+                end
+                write(ev, s, varSlot(ev, n), value, true)
                 scope[#scope + 1] = n
             end
         elseif kind == "set" and ev.tagged and (captured(ev, s.var) or ev.m.vars[s.var].owner == nil) then
@@ -3486,6 +3600,8 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             refuse(ev, s, "write of module state " .. ev.m.vars[s.var].name)
         elseif kind == "set" and ev.cleanups ~= nil then
             write(ev, s, varSlot(ev, s.var), delivered(ev, s, eval(ev, s.value)))
+        elseif kind == "set" and ev.unit ~= nil then
+            write(ev, s, varSlot(ev, s.var), unitBound(ev, s, s.var, eval(ev, s.value), false))
         elseif kind == "set" then
             write(ev, s, varSlot(ev, s.var), eval(ev, s.value))
         elseif kind == "function" and ev.tagged then
@@ -3546,6 +3662,26 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             guest.lower(ev, "checkedPragma", s.node)
         elseif kind == "pragma" then
             -- The statement the pragma scopes follows it.
+        elseif kind == "store"
+            and ev.unit ~= nil
+            and not s.global
+            and s.node ~= nil
+            and s.node.kind == "dotIndex"
+            and ev.unit.fielded(s.node)
+        then
+            -- A field of what a pointer names, written as the native
+            -- profile writes it: the receiver, then the value, then the
+            -- store.
+            ev.unit.store(
+                primitiveRules(ev, s),
+                s.node,
+                function(kind: string?): integer
+                    return unitOperand(ev, s, s.object, kind)
+                end,
+                function(kind: string?): integer
+                    return unitOperand(ev, s, s.value, kind)
+                end
+            )
         elseif kind == "store" and ev.tagged and s.global then
             ev.guestStore(ev, s)
         elseif kind == "store" and ev.tagged and s.member then
@@ -3600,8 +3736,9 @@ local function zero(kind: string): any
 end
 
 -- The evaluation of one specialization, without the cache.
-local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: any, p: any): any
+local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, options: any, p: any): any
     local ev: any = {m = m, root = fn, options = options, offset = #m.vars, calls = {}, sizes = {}}
+    ev.unit = options.unit
     ev.spend = policy.start(p)
     ev.facts = survey(m)
     ev.state = interpret.instance(m)
@@ -3666,6 +3803,17 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
     -- function's owner, takes the place of a fresh one.
     local g = options.graph or graph.newNative(dynamic, result, options.abi or "leaf")
     ev.g, ev.result = g, result
+    if options.graph ~= nil and ev.unit ~= nil then
+        -- The graph a unit's owner was issued says its kinds too.
+        for i, kind in ipairs(dynamic) do
+            if g.exactTypes[i] ~= kind then
+                refuse(ev, fn, "parameter " .. i .. " of " .. fn.name .. " the ABI gives another kind")
+            end
+        end
+        if g.native.result ~= result then
+            refuse(ev, fn, "result of " .. fn.name .. " the ABI gives another kind")
+        end
+    end
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
@@ -3678,7 +3826,8 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
         end,
         materialize = function(_: any, x: any): integer
             return materialize(ev, x)
-        end
+        end,
+        merged = ev.unit ~= nil and ev.unit.merged or nil
     })
     ev.b = b
     if fn.line then
@@ -3689,7 +3838,10 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
         if known[i] == nil or everything then
             param = param + 1
         end
-        if known[i] == nil then
+        if known[i] == nil and ev.unit ~= nil then
+            -- A unit's parameter as the native profile binds it.
+            write(ev, fn, varSlot(ev, n), ev.unit.parameter(primitiveRules(ev, fn), i, param))
+        elseif known[i] == nil then
             write(ev, fn, varSlot(ev, n), param)
         else
             write(ev, fn, varSlot(ev, n), K(known[i]))
@@ -3713,6 +3865,18 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
     stats.spent, stats.exhausted = ev.spend.work, ev.spend.exhausted
 
     return {graph = g, calls = ev.calls, stats = stats, fallback = everything or nil}
+end
+
+local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: any, p: any): any
+    local outer = abiKind
+    abiKind = options.unit ~= nil and options.unit.kind or nil
+    local ok, out = pcall(evaluateBound, m, fn, known, options, p)
+    abiKind = outer
+    if not ok then
+        error(out, 0)
+    end
+
+    return out
 end
 
 -- Every checked node a core expression came from, mapped to the outermost

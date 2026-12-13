@@ -28,7 +28,7 @@ local FIXTURE_ROOTS = {"nullLoad", "presentLoad", "nullSlot", "nullResult", "nul
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
 -- The fewest units the evaluator builds: the count only goes up.
-local FLOOR = 500
+local FLOOR = 1100
 
 local routed
 
@@ -170,12 +170,16 @@ end
 
 local VARIANTS, POLICIES = 6, 3
 
+-- The steps a run is given, and the steps one that ran out is given again:
+-- a loop over the whole image ends at its bounds.
+local FUEL, LONG_FUEL = 20000, 2000000
+
 -- What `machine` does given the arguments of `variant`, with every call it
 -- makes answering by `policy` (zero, one, or an address that moves on with
 -- each call): its status and result, the calls it made with their
 -- arguments, in order, and the memory below the stack it left. A stack
 -- address reads as "stack", since two lowerings lay their slots out apart.
-local function behaviour(machine, variant, policy)
+local function behaviour(machine, variant, policy, fuel)
     local memory = {bytes = table.move(image, 1, BYTES, 1, {}), stackBase = STACK}
     local trace = {}
     local hooks = {
@@ -195,9 +199,9 @@ local function behaviour(machine, variant, policy)
             return oracle.OK, (#trace * 72) % STACK, 0
         end
     }
-    local result = oracle.run(machine, arguments(machine.nparams[1], variant), memory, hooks, 20000)
+    local result = oracle.run(machine, arguments(machine.nparams[1], variant), memory, hooks, fuel or FUEL)
     if result.status == oracle.FUEL or result.status == oracle.UNSUPPORTED then
-        return nil
+        return nil, result
     end
     local word = result.word >= STACK and result.word < BYTES and "stack" or tostring(result.word)
 
@@ -228,7 +232,8 @@ local function reference(r, name)
 end
 
 local function describe(text)
-    return (text:match("^(.-\n.-\n.-)\n") or text):gsub("\n", "; ")
+    local out = (text:match("^(.-\n.-\n.-)\n") or text):gsub("\n", "; ")
+    return #out > 600 and out:sub(1, 600) .. "..." or out
 end
 
 -- Every unit the evaluator builds answers as `functiongraph`'s unit of the
@@ -238,7 +243,7 @@ end
 -- both run to an end, which a failed load or a trap is.
 function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
     local r = runtime()
-    local compared, runs, skipped, differing = 0, 0, {}, {}
+    local compared, runs, skipped, differing, differs = 0, 0, {}, {}, {}
     -- Runs that answered, and runs that made a call.
     local answered, calling = 0, 0
     for _, owner in ipairs(r.owners) do
@@ -247,16 +252,19 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
             local mine = selected(r, name, r.resolved[name].graph)
             local ok, theirs = pcall(reference, r, name)
             assert(ok, name .. ": functiongraph does not build it: " .. tostring(theirs))
-            local ran = 0
+            local ran, ended = 0, nil
             for variant = 1, VARIANTS do
                 for policy = 1, POLICIES do
                     local a, result = behaviour(mine, variant, policy)
                     local b = behaviour(theirs, variant, policy)
+                    ended = ended or a == nil and result.status or nil
                     if a ~= nil and b ~= nil then
                         ran = ran + 1
                         answered = answered + (result.status == oracle.OK and 1 or 0)
                         calling = calling + (a:find("^[^\n]*\n[^\n]*\n[^\n]") and 1 or 0)
-                        if a ~= b and #differing < 20 then
+                        if a ~= b and not differs[name] then
+                            -- The first run of a unit that differs says how.
+                            differs[name] = true
                             differing[
                                 #differing + 1
                             ] = (
@@ -266,10 +274,21 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
                     end
                 end
             end
+            if ran == 0 and ended == oracle.FUEL then
+                -- No run ended within the steps the others need.
+                local a = behaviour(mine, 1, 1, LONG_FUEL)
+                local b = behaviour(theirs, 1, 1, LONG_FUEL)
+                if a ~= nil and b ~= nil then
+                    ran = 1
+                    if a ~= b then
+                        differing[#differing + 1] = name .. " (arguments 1, callees 1, run long)"
+                    end
+                end
+            end
             if ran > 0 then
                 compared, runs = compared + 1, runs + ran
             else
-                skipped[#skipped + 1] = name
+                skipped[#skipped + 1] = name .. " (status " .. tostring(ended) .. ")"
             end
         end
     end
@@ -298,7 +317,15 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
             "peunitstest: %d of %d evaluator-built units compared with functiongraph over %d runs"
         ):format(compared, r.summary.evaluator, runs)
     )
-    assert(#differing == 0, "units differ from functiongraph's:\n" .. table.concat(differing, "\n"))
+    assert(
+        #differing == 0,
+        #differing .. " units differ from functiongraph's:\n" .. table.concat(
+            differing,
+            "\n",
+            1,
+            math.min(#differing, 20)
+        )
+    )
     assert(compared == r.summary.evaluator, #skipped .. " units ran to no end: " .. table.concat(skipped, ", "))
 end
 
@@ -322,8 +349,7 @@ end
 
 -- A native pointer compared with nil is a test of its word, for a loaded
 -- pointer, a call's result and a binding of one: nil is the null pointer,
--- which only running the unit tells. (A parameter compared with nil has no
--- native kind, so the evaluator builds no such unit.)
+-- which only running the unit tells.
 function M.aNativePointerComparedWithNilIsTested()
     local r = runtime()
     local zeros = {}
