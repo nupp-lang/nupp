@@ -552,6 +552,13 @@ export type Restorer = {
     --- Takes the named module's installed interface back out.
     release: function(string): nil,
 
+    --- What a session is told before it may check the module at this path
+    --- (`Inc.beforeCheck`): with the name of the module, and whether only the
+    --- module's callable facts are read. A module that is read only is installed
+    --- itself where its record holds; one that is checked is taken back out, and
+    --- what it read is installed.
+    enter: function(string, string?, boolean): nil,
+
     --- How many interfaces are installed now, and which.
     installed: function(): integer,
     isInstalled: function(string): boolean
@@ -702,9 +709,29 @@ export function restorer(records: Records, inc: any, verify: boolean?): Restorer
         end
     end
 
+    local function enter(path: string, name: string?, itself: boolean): nil
+        if itself then
+            if not checkedHere(path) then
+                decide.decide(path)
+            end
+            return
+        end
+        if name ~= nil then
+            release(name as string)
+        end
+        settle(path)
+        -- A record is kept under the path its check was asked by, which can be
+        -- spelled differently from the one asked now (`./src/x` and `src/x`).
+        local resolved = name ~= nil and inc.modulePath(name) or nil
+        if resolved ~= nil and resolved ~= path and decide.recordAt(path) == nil then
+            settle(resolved as string)
+        end
+    end
+
     return {
         settle = settle,
         release = release,
+        enter = enter,
         installed = function(): integer
             return restored.count
         end,

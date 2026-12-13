@@ -212,6 +212,12 @@ export record Inc
     --- for a query this cannot fingerprint.
     dependencyFingerprint: function(name: string, key: any, digest: function(string): string): string?
 
+    --- Sets what the session is told before an entry point here may start a check from
+    --- outside any query: the path about to be checked, its module name, and whether
+    --- the module itself is only read (a callable fact of it) rather than checked. A
+    --- caller installs kept interfaces there (`nupp.compiler.project.edges`).
+    beforeCheck: function(hook: (function(string, string?, boolean): nil)?): nil
+
     --- Writes back what this run worked out that the next one can reuse.
     ---
     --- Nothing depends on it being called: skipping it costs the next command the work
@@ -1365,8 +1371,27 @@ export function new(rootDir: string, opts: table?): Inc
         return result
     end
 
+    -- Told before an entry point may start a check outside any query
+    -- (`beforeCheck`); never while it is itself being told.
+    local checkHook: (function(string, string?, boolean): nil)? = nil
+    local hooking = false
+
+    local function entering(path: string?, itself: boolean): nil
+        local hook = checkHook
+        if hook == nil or path == nil or hooking or #q.stack > 0 then
+            return
+        end
+        hooking = true
+        local ok, problem = pcall(hook, path as string, checkedModuleName(path as string), itself)
+        hooking = false
+        if not ok then
+            error(problem, 0)
+        end
+    end
+
     -- Full result for a file: parse + check diagnostics, parse result.
     local function apiCheckFile(path: string): CheckResult
+        entering(path, false)
         -- A walk abandoned partway, by a cancelled request, would leave modules marked
         -- as walked that were never checked; the next one starts over.
         local walked, problem = pcall(checkFromTheBottom, path)
@@ -1445,6 +1470,7 @@ export function new(rootDir: string, opts: table?): Inc
 
     -- The keys of the `kinds` queries checking `path` read, sorted.
     local function checkReads(path: string, kinds: {[string]: boolean}): {string}
+        entering(path, false)
         q:get("checkModule", path)
         local byPath = q.memo.checkModule
         local memo = byPath and byPath[path]
@@ -1583,6 +1609,7 @@ export function new(rootDir: string, opts: table?): Inc
     end
 
     local function apiProjectDependencies(path: string): {any}
+        entering(path, false)
         local checked = q:get("checkModule", path)
         local byPath = q.memo.checkModule
         local memo = byPath and byPath[path]
@@ -1618,6 +1645,14 @@ export function new(rootDir: string, opts: table?): Inc
         if not PROJECT_QUERY[name] then
             return nil
         end
+        -- A callable fact is answered by checking the module it is of.
+        local named = type(key) == "string" and key:match("^([^%z]+)") or nil
+        if named ~= nil
+            and (name == "moduleCallGuarantees" or name == "moduleCallGuarantee" or name == "moduleCallableFact")
+        then
+            entering(modulePath(q, named as string), true)
+        end
+
         return projectFingerprint(name, key)
     end
 
@@ -1641,6 +1676,7 @@ export function new(rootDir: string, opts: table?): Inc
         path: string,
         fingerprint: string
     }}
+        entering(path, false)
         q:get("checkModule", path)
         local byPath = q.memo.checkModule
         local memo = byPath and byPath[path]
@@ -1769,6 +1805,9 @@ export function new(rootDir: string, opts: table?): Inc
         externalInputs = apiExternalInputs,
         externalInputFingerprint = externalFingerprint,
         persist = apiPersist,
+        beforeCheck = function(hook: (function(string, string?, boolean): nil)?): nil
+            checkHook = hook
+        end,
         checkParsed = apiCheckParsed,
         dependencyFingerprint = apiDependencyFingerprint,
         deriveStats = apiDeriveStats

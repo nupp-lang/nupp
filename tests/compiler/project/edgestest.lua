@@ -244,6 +244,42 @@ function M.aRecordWhoseImageDigestDiffersInstallsNothing()
     end)
 end
 
+-- A session told before each check (`beforeCheck`) installs what a check
+-- reads however the check is asked for, not only through `checkFile`.
+local function hookedSession(root, records)
+    local inc = session(root)
+    local restoring = edges.restorer(records, inc)
+    inc.beforeCheck(restoring.enter)
+
+    return inc, restoring
+end
+
+function M.aModuleReadOnlyThroughALuaModuleIsInstalled()
+    fixture(function(root, records)
+        local glue = root .. "/src/glue.lua"
+        assert(fs.writeFile(glue, "local middle = require('middle')\nreturn { value = middle.value }\n"))
+        local first = session(root)
+        first.moduleDependencies(glue)
+        edges.keepChecked(records, first, {})
+        assert(edges.lookup(records, glue), "the Lua module's reads are recorded")
+        local inc, restoring = hookedSession(root, records)
+        testAssert.eq(table.concat(inc.moduleDependencies(glue), ","), "middle")
+        testAssert.eq(restoring.isInstalled("middle"), true, "what it reads is installed")
+        testAssert.eq(restoring.isInstalled("leaf"), true)
+        testAssert.eq(inc.q.stats.checkModule, 1, "the Lua module alone is checked")
+    end)
+end
+
+function M.aModuleWhoseFactsAreReadIsInstalled()
+    fixture(function(root, records)
+        checkAndKeep(root, records, {"top"})
+        local inc, restoring = hookedSession(root, records)
+        inc.projectDependencyFingerprint("moduleCallGuarantees", "leaf\0one")
+        testAssert.eq(restoring.isInstalled("leaf"), true, "the module the fact is of is installed")
+        testAssert.eq(inc.q.stats.checkModule or 0, 0, "and not checked")
+    end)
+end
+
 function M.verifyModeFailsOnAWrongImage()
     fixture(function(root, records)
         checkAndKeep(root, records, {"top"})

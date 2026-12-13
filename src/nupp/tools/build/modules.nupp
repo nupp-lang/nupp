@@ -1211,18 +1211,15 @@ local function buildModules(root: string, outDir: string, config: Config, target
             ) .. "\0" .. tostring(newState.configHash) .. "\0" .. contentDigest(stable(target)),
         }
     end
+    -- Before the session may check a module, by whichever path asks it to (a
+    -- compile, a runtime module's dependencies, a callable fact of a module): the
+    -- interfaces its last check read are installed where their records hold, and
+    -- its own is taken back out (`edges.restorer`).
     local restoring: edges.Restorer? = nil
-
-    -- Before `name` at `path` is checked: the interfaces its last check read are
-    -- installed where their records hold, and its own is taken back out.
-    local function restoreFor(name: string, path: string): nil
-        if edgeRecords == nil then
-            return
-        end
-        local active = restoring or edges.restorer(edgeRecords, inc, os.getenv("NUPP_COMPILE_CACHE_VERIFY") == "1")
+    if edgeRecords ~= nil then
+        local active = edges.restorer(edgeRecords, inc, os.getenv("NUPP_COMPILE_CACHE_VERIFY") == "1")
         restoring = active
-        active.release(name)
-        active.settle(inc.modulePath(name) or normalize(path))
+        inc.beforeCheck(active.enter)
     end
 
     --- What a module's record is keyed on: its substitute when it has one, and the
@@ -1736,7 +1733,6 @@ local function buildModules(root: string, outDir: string, config: Config, target
     local function compile(name, path, sourceHash)
         local external = path:match("%.d%.nupp$") ~= nil
             or envMod.isDependencyTypePath(inc.env, path) and not linkedModules[name]
-        restoreFor(name, path)
         local result = inc.checkFile(path)
         stats.checkedModules = stats.checkedModules + 1
         local compiled = modules.compileChecked({
@@ -2116,6 +2112,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
     -- one somebody is about to check again.
     report:at("persist")
     report:step("saving what this run worked out")
+    inc.beforeCheck(nil)
     inc.persist()
     if edgeRecords ~= nil then
         local kept = edgeRecords
