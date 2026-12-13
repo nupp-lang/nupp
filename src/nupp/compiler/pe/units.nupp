@@ -33,7 +33,8 @@ protocol (nupp.compiler.pe.cleanups), which the native profile's cleanup
 variant lowers as it does for `functiongraph`: the owner's release where its
 scope ends, on every return that does not answer it and on the failure edge
 of each call, and the scope's status asked after. A unit that receives an
-owner is `functiongraph`'s.
+owner is `functiongraph`'s, unless the owner is a formal it takes that has
+no terminal, as an owner's own terminal takes it: nothing releases that.
 
 The native profile has no numeric `for`, so `functiongraph` builds no unit
 that writes one, and neither does the evaluator.
@@ -80,17 +81,46 @@ local function need(ok: any, message: string): any
     return ok
 end
 
+-- The descriptor of formal `index` of `d`'s unit where the unit takes it
+-- as an owner with no terminal, as an owner's own terminal takes it, or
+-- nil: nothing releases that one, as the unit returns or where a call of
+-- its fails (`nativephysical.takesEntry`), and a call that takes it on is
+-- refused where it is made (`ctx.beforeCall`).
+local function takenFormal(d: any, index: integer): any
+    local held = d.g.nativePhysical
+    local descriptor = held ~= nil and held.signature and held.signature.params[index] or nil
+    local checked = descriptor and descriptor.checkedType
+    if checked
+        and checked.tag == "affine"
+        and #(checked.cleanups or {}) == 0
+        and d.owner.parameterModes ~= nil
+        and d.owner.parameterModes[index] == "takes"
+    then
+        return descriptor
+    end
+
+    return nil
+end
+
 -- What the evaluator refuses of a unit's physical sidecar, the descriptors
 -- its graph keeps by value: nil when it refuses none. A scoped unit that
 -- does not hold owners by the cleanup protocol (`d.held`) holds none, since
--- its calls transfer none and its return releases none.
+-- its calls transfer none and its return releases none, but for a formal
+-- it takes that nothing releases (`takenFormal`).
 local function sidecar(d: any): string?
     local held = d.g.nativePhysical
     if held == nil or d.profile == nil or d.held ~= nil then
         return nil
     end
+    local kept: {[any]: boolean} = {}
+    for index in ipairs(d.owner.body.params) do
+        local descriptor = takenFormal(d, index)
+        if descriptor ~= nil then
+            kept[descriptor] = true
+        end
+    end
     for _, descriptor in pairs(held.values) do
-        if descriptor.checkedType ~= nil and descriptor.checkedType.tag == "affine" then
+        if descriptor.checkedType ~= nil and descriptor.checkedType.tag == "affine" and not kept[descriptor] then
             return "owner in a scoped unit"
         end
     end
@@ -366,6 +396,11 @@ local function hooks(d: any): any
         return (written.kind == "name" or written.kind == "dotIndex") and (kind == "int64" or kind == "uint64")
     end
     made.merged = physical.copyValue
+    -- Whether the unit may take formal `index`: only an owner nothing
+    -- releases.
+    made.takes = function(index: integer): boolean
+        return takenFormal(d, index) ~= nil
+    end
     made.parameter = function(rules: any, index: integer, value: integer): integer
         local parameter = owner.body.params[index]
         local key = parameter.name and (parameter.name.definition or parameter.name) or parameter

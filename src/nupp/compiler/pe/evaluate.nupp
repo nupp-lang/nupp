@@ -3957,8 +3957,9 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
     elseif fn.vararg ~= nil then
         refuse(ev, fn, "variadic function in a native graph")
     end
-    for _, mode in pairs(fn.modes or {}) do
-        if mode ~= "borrows" then
+    for index, mode in pairs(fn.modes or {}) do
+        -- A unit's hooks say which formal it may take (`options.unit`).
+        if mode ~= "borrows" and not (mode == "takes" and options.unit ~= nil and options.unit.takes(index)) then
             refuse(ev, fn, "parameter mode " .. mode .. " in a native graph")
         end
     end

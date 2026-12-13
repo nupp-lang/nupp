@@ -816,29 +816,36 @@ end
 
 -- A scoped unit that receives an owner is refused for that, whatever else
 -- the evaluator makes of it: its calls transfer no owner and its return
--- releases none.
-function M.aScopedUnitThatReceivesAnOwnerIsRefused()
+-- releases none. The one it builds takes an owner that has no terminal,
+-- as an owner's own terminal takes it, which nothing releases.
+function M.aScopedUnitThatReceivesAnOwnerIsRefusedButItsTerminal()
     local r = runtime()
-    local receiving, refused = 0, 0
+    local terminals = 0
     for _, owner in ipairs(r.owners) do
         local name = owner.scope.name .. "." .. owner.name
         local item = r.resolved[name]
         local physical = item.graph.nativePhysical
-        local owns = false
-        for _, descriptor in pairs(physical and physical.signature and physical.signature.params or {}) do
-            owns = owns or type(descriptor) == "table" and descriptor.checkedType.tag == "affine"
+        local owns, released = false, false
+        for index, descriptor in pairs(physical and physical.signature and physical.signature.params or {}) do
+            if type(descriptor) == "table" and descriptor.checkedType.tag == "affine" then
+                owns = true
+                released = released
+                    or #(descriptor.checkedType.cleanups or {}) > 0
+                    or owner.parameterModes[index] ~= "takes"
+            end
         end
         if owns and item.profile ~= basegraph and owner.nativeABI == "leaf" then
-            receiving = receiving + 1
             local route = units.taken(owner)
-            assert(route ~= true, name .. " receives an owner and the evaluator built it")
-            if tostring(route):find("evaluate: unsupported owner in a scoped unit", 1, true) then
-                refused = refused + 1
+            if released then
+                assert(route ~= true, name .. " receives an owner it releases and the evaluator built it")
+                assert(tostring(route):find("evaluate: unsupported owner in a scoped unit", 1, true), tostring(route))
+            else
+                terminals = terminals + 1
+                assert(route == true, name .. " is not the evaluator's: " .. tostring(route))
             end
         end
     end
-    assert(receiving > 0, "no scoped unit of the runtime receives an owner")
-    test.eq(receiving, refused, "scoped units that receive an owner, refused for it")
+    assert(terminals > 0, "no scoped unit of the runtime takes an owner nothing releases")
 end
 
 -- What `functiongraph` refuses of a unit the evaluator refuses too, and
@@ -968,6 +975,16 @@ end
 
 local function released(r, name, answers, fails, retained)
     return releasedIn(r, FIXTURE .. "." .. name, answers, fails, retained)
+end
+
+-- A terminal the evaluator builds calls what `functiongraph`'s does, where
+-- its call fails and where it does not, and releases nothing of its own.
+local TERMINAL = "nupp.runtime.core.corestrings.close"
+
+function M.aTerminalReleasesNothingOfItsOwn()
+    local r = runtime()
+    test.eq(releasedIn(r, TERMINAL), "release -> 0")
+    test.eq(releasedIn(r, TERMINAL, nil, "release"), "release -> 0")
 end
 
 -- A scoped unit that makes an owner releases it as it returns, on each
