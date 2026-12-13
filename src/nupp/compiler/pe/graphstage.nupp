@@ -399,10 +399,21 @@ export function clean(g: any): nil
     optimize(g, {disabled = {promote = true}})
 end
 
+-- The count of `measure` an operation adds to.
+const MEASURED: {
+    [string]: string
+} = {
+    FrameSlotRead = "slotReads",
+    FrameSlotWrite = "slotWrites",
+    ProgramLoad = "programLoads",
+    NativeLeafCall = "calls",
+    NativeHelperCall = "calls"
+}
+
 --- What a graph holds: its blocks, its instructions, and how many of them
 --- read or write the frame's windows, read the instruction, call and leave.
 export function measure(g: any): any
-    local out = {
+    local out: any = {
         blocks = #g.blocks,
         instructions = 0,
         slotReads = 0,
@@ -414,14 +425,9 @@ export function measure(g: any): any
     for _, b in ipairs(g.blocks) do
         out.instructions = out.instructions + #b.op
         for _, op in ipairs(b.op) do
-            if op == "FrameSlotRead" then
-                out.slotReads = out.slotReads + 1
-            elseif op == "FrameSlotWrite" then
-                out.slotWrites = out.slotWrites + 1
-            elseif op == "ProgramLoad" then
-                out.programLoads = out.programLoads + 1
-            elseif op == "NativeLeafCall" or op == "NativeHelperCall" then
-                out.calls = out.calls + 1
+            local counted = MEASURED[op]
+            if counted ~= nil then
+                out[counted] = out[counted] + 1
             end
         end
         if b.term.kind ~= "jump" and b.term.kind ~= "branch" then

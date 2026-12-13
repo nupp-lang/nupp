@@ -344,40 +344,45 @@ export function bits(g: any): integer
             end
         end
 
+        -- What is known of `v`, which `op` makes of `x` and `y`, each a value
+        -- or 0 for none.
+        local function join(v: integer, op: string, x: integer, y: integer): nil
+            local xo, xz, yo, yz = ones[x], zeros[x], ones[y], zeros[y]
+            if xo ~= nil and xz ~= nil and yo ~= nil and yz ~= nil then
+                if op == "IAnd" then
+                    set(v, xo & yo, xz | yz)
+                elseif op == "IOr" then
+                    set(v, xo | yo, xz & yz)
+                else
+                    set(v, xo & yo, xz & yz)
+                end
+            elseif x == 0 and ones[v] == nil then
+                set(v, 0, 0)
+            end
+        end
+
         for _, b in ipairs(g.blocks) do
             for at, v in ipairs(b.dst) do
                 local op, args = b.op[at], b.args[at]
-                local copies = op == "NativeWordCast" or op == "NativeAsWord"
-                local x: integer = (op == "IAnd" or op == "IOr" or copies) and args[1]
-                    or op == "NativeSelect" and args[2]
-                    or 0
-                local y: integer = (op == "IAnd" or op == "IOr") and args[2]
-                    or op == "NativeSelect" and args[3]
-                    or copies and args[1]
-                    or 0
-                local xo, xz, yo, yz = ones[x], zeros[x], ones[y], zeros[y]
-                if v == 0 then
-                    -- Nothing made.
-                elseif op == "NativeConstant" then
-                    local k = math.tointeger(tonumber(args[1]))
-                    if k ~= nil then
-                        set(v, k as integer, ~(k as integer))
+                if v ~= 0 then
+                    -- A truth is zero or one. A word that is another, or one
+                    -- of two, has the bits both have; any other operation
+                    -- makes a value nothing is known of.
+                    local _ = switch op do
+                        case "NativeConstant" -> do
+                            local k = math.tointeger(tonumber(args[1]))
+                            if k ~= nil then
+                                set(v, k as integer, ~(k as integer))
+                            end
+                            yield nil
+                        end
+                        case "NativeBoolean" -> set(v, args[1] and 1 or 0, args[1] and -2 or -1)
+                        case "NativeICmp", "NativeFCmp" -> set(v, 0, -2)
+                        case "IAnd", "IOr" -> join(v, op, args[1], args[2])
+                        case "NativeSelect" -> join(v, op, args[2], args[3])
+                        case "NativeWordCast", "NativeAsWord" -> join(v, op, args[1], args[1])
+                        else -> join(v, op, 0, 0)
                     end
-                elseif op == "NativeBoolean" then
-                    set(v, args[1] and 1 or 0, args[1] and -2 or -1)
-                elseif op == "NativeICmp" or op == "NativeFCmp" then
-                    -- A truth is zero or one.
-                    set(v, 0, -2)
-                elseif xo ~= nil and xz ~= nil and yo ~= nil and yz ~= nil then
-                    if op == "IAnd" then
-                        set(v, xo & yo, xz | yz)
-                    elseif op == "IOr" then
-                        set(v, xo | yo, xz & yz)
-                    else
-                        set(v, xo & yo, xz & yz)
-                    end
-                elseif x == 0 and ones[v] == nil then
-                    set(v, 0, 0)
                 end
             end
             -- What the branch's test says of a value on the edge taken
@@ -641,53 +646,73 @@ export function bits(g: any): integer
             return alias[v] or v
         end
 
+        -- A comparison the bits decide is that truth. A truth as a word,
+        -- compared for being one or for not being zero, is the truth.
+        local function compared(at: integer, dst: integer, args: any): nil
+            local holds = decided(args)
+            if holds ~= nil then
+                truth[dst] = holds as boolean
+            end
+            local one = ones[args[2]] ~= nil and zeros[args[2]] == ~(ones[args[2]] as integer) and ones[args[2]]
+            local wanted = args[3] == "==" and 1 or args[3] == "~=" and 0 or -1
+            for k = 1, at - 1 do
+                if b.dst[k] == args[1] and b.op[k] == "NativeAsWord" and one == wanted then
+                    alias[dst] = b.args[k][1]
+                    changes = changes + 1
+                end
+            end
+        end
+
+        -- A mask that clears nothing of an operand, or an `or` that sets
+        -- nothing of one, is the operand.
+        local function absorbed(dst: integer, op: string, args: any): nil
+            local known = op == "IAnd" and zeros or ones
+            local other = op == "IAnd" and ones or zeros
+            for side = 1, 2 do
+                local x, m = args[side], args[3 - side]
+                local kept = other[m]
+                if alias[dst] == nil
+                    and kept ~= nil
+                    and ones[m] ~= nil
+                    and zeros[m] == ~(ones[m] as integer)
+                    and g.exactTypes[x] == g.exactTypes[dst]
+                    and covered(x, kept, known)
+                then
+                    alias[dst] = x
+                    changes = changes + 1
+                end
+            end
+        end
+
         for at, op in ipairs(b.op) do
             local args = mapped(op, b.args[at], map)
             b.args[at] = args
             local dst = b.dst[at]
-            if dst == 0 then
-                -- Nothing made.
-            elseif op == "NativeICmp" then
-                local holds = decided(args)
-                if holds ~= nil then
-                    truth[dst] = holds as boolean
-                end
-                -- A truth as a word, compared for being one or for not
-                -- being zero, is the truth.
-                local one = ones[args[2]] ~= nil and zeros[args[2]] == ~(ones[args[2]] as integer) and ones[args[2]]
-                local wanted = args[3] == "==" and 1 or args[3] == "~=" and 0 or -1
-                for k = 1, at - 1 do
-                    if b.dst[k] == args[1] and b.op[k] == "NativeAsWord" and one == wanted then
-                        alias[dst] = b.args[k][1]
-                        changes = changes + 1
+            if dst ~= 0 then
+                local _ = switch op do
+                    case "NativeICmp" -> compared(at, dst, args)
+                    case "NativeSelect" -> do
+                        if truth[args[1]] ~= nil then
+                            alias[dst] = truth[args[1]] and args[2] or args[3]
+                            changes = changes + 1
+                        elseif signExtended(b, at, args) ~= 0 then
+                            -- The low 48 bits of a value that fits them, sign
+                            -- extended, are the value.
+                            alias[dst] = signExtended(b, at, args)
+                            changes = changes + 1
+                        end
+                        yield nil
                     end
-                end
-            elseif op == "NativeSelect" and truth[args[1]] ~= nil then
-                alias[dst] = truth[args[1]] and args[2] or args[3]
-                changes = changes + 1
-            elseif op == "NativeSelect" and signExtended(b, at, args) ~= 0 then
-                -- The low 48 bits of a value that fits them, sign
-                -- extended, are the value.
-                alias[dst] = signExtended(b, at, args)
-                changes = changes + 1
-            elseif op == "IAnd" and unmasked(b, at, args) then
-                changes = changes + 1
-            elseif op == "IAnd" or op == "IOr" then
-                local known = op == "IAnd" and zeros or ones
-                local other = op == "IAnd" and ones or zeros
-                for side = 1, 2 do
-                    local x, m = args[side], args[3 - side]
-                    local kept = other[m]
-                    if alias[dst] == nil
-                        and kept ~= nil
-                        and ones[m] ~= nil
-                        and zeros[m] == ~(ones[m] as integer)
-                        and g.exactTypes[x] == g.exactTypes[dst]
-                        and covered(x, kept, known)
-                    then
-                        alias[dst] = x
-                        changes = changes + 1
+                    case "IAnd" -> do
+                        if unmasked(b, at, args) then
+                            changes = changes + 1
+                        else
+                            absorbed(dst, op, args)
+                        end
+                        yield nil
                     end
+                    case "IOr" -> absorbed(dst, op, args)
+                    else -> nil
                 end
             end
         end
