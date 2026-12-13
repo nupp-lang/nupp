@@ -119,12 +119,14 @@ chunk's own record and every import's record hold, the chunk is loaded and
 nothing is checked. When an import changed, that import is checked and its
 new interface digest compared, so a body edit in an import still hits.
 
-**Checked interfaces, later.** A record can also keep the module's interface
-image, which a later session would install through the `importedModule`
-input that parallel check workers already use instead of checking the
-module. The measurements above put that saving at a few seconds a process,
-so it is a follow-up task that goes ahead only if a measurement shows it is
-worth its risk.
+**Checked interfaces.** A record also keeps the module's interface image and
+interface digest, and a project check session writes records when it
+persists, as the core chunk session does. A later session installs the
+interface of an import whose record holds through the `importedModule` input
+that parallel check workers already use, instead of checking the module.
+With the compiler unchanged and two modules to redo, `nupp check` of the
+compiler spent 65.5 s of its 74.1 s checking reused modules again for their
+interfaces, so restoring them is worth its risk.
 
 ### Lowering reads
 
@@ -218,12 +220,12 @@ Records come first, because the chunk key reads them. Chunks follow; they
 replace #286's whole-source key. The compiler bundle carrying
 `nupp.compiler.clif.graph` removes the largest chunk cost on its own, so the
 chunk cache matters most for modules the bundle still leaves out and for
-edits under `src/`, which no longer miss every module. Restoring interfaces
-comes next and only on measured evidence. The plan once ended with a phase
-`edge-cache-emit` (tasks `edge-cache-emit-session` and
-`edge-cache-emitcache`) that moved the VM emit cache onto records; that
-cache is deleted, so the phase was removed and the plan ends at the
-interfaces decision.
+edits under `src/`, which no longer miss every module. Measuring the chunk
+cache and the interface check time comes next, then restoring interfaces.
+The plan once ended with a phase `edge-cache-emit` (tasks
+`edge-cache-emit-session` and `edge-cache-emitcache`) that moved the VM emit
+cache onto records; that cache is deleted, so the phase was removed and the
+plan ends at the restore.
 
 <!-- task-graph -->
 ```mermaid
@@ -239,12 +241,16 @@ graph TD
     edge_cache_measure["edge-cache-measure Measure the chunk cache on the test suites"]
     edge_cache_interfaces["edge-cache-interfaces Decide whether to restore checked interfaces from records"]
   end
+  subgraph phase_edge_cache_restore["edge-cache-restore Restore checked interfaces from records"]
+    edge_cache_interface_restore["edge-cache-interface-restore Install interfaces from records that hold"]
+  end
   edge_cache_records --> edge_cache_corechunk_session
   edge_cache_corechunk_session --> edge_cache_chunk_store
   edge_cache_chunk_store --> edge_cache_lifetime
   edge_cache_lifetime --> edge_cache_verify_schedule
   edge_cache_verify_schedule --> edge_cache_measure
   edge_cache_measure --> edge_cache_interfaces
+  edge_cache_interfaces --> edge_cache_interface_restore
 ```
 <!-- /task-graph -->
 
@@ -268,9 +274,15 @@ graph TD
   - [x] `edge-cache-verify-schedule` Run verify mode in a scheduled workflow
     - A workflow on a twice-daily schedule (and on dispatch) checks out `core-dev`, restores the previous run's chunk cache, and runs the suites that load cached chunks with `NUPP_COMPILE_CACHE_VERIFY=1`. Any mismatch fails the run.
     - No pull request, push or fixpoint job sets the variable. The CI change classifier and `.github/ci-coverage.json` account for the new workflow, and `cichangeclassifiertest` passes.
-- [ ] `edge-cache-followups` Measure the records and decide on interfaces (**PHASE**)
-  - [ ] `edge-cache-measure` Measure the chunk cache on the test suites
+- [x] `edge-cache-followups` Measure the records and decide on interfaces (**PHASE**)
+  - [x] `edge-cache-measure` Measure the chunk cache on the test suites
     - `bench/compile-cache/results.md` records before and after suite times for the suites that load modules the compiler bundle does not carry, cold and warm, with verify mode on and off.
-  - [ ] `edge-cache-interfaces` Decide whether to restore checked interfaces from records
-    - Measure what a fresh process spends checking modules whose records hold, across `buildtest`, the bundle and builtin suites and `nupp check` of the compiler. If restoring would save more than a second a process, keep interface images in records and install clean ones through `importedModule`, with verify mode comparing interface digests; otherwise record the numbers and close the task.
+  - [x] `edge-cache-interfaces` Decide whether to restore checked interfaces from records
+    - Measure what a fresh process spends checking modules whose records hold, across `buildtest`, the bundle and builtin suites and `nupp check` of the compiler, and decide to restore when it saves more than a second a process.
     - The `## Interfaces` section of `bench/compile-cache/results.md` records the measured check time per process and the restore or close decision.
+- [ ] `edge-cache-restore` Restore checked interfaces from records (**PHASE**)
+  - [ ] `edge-cache-interface-restore` Install interfaces from records that hold
+    - Records carry the module's interface image and its interface digest. A project check session writes records when it persists, as the core chunk session does.
+    - A session installs the interface of an import whose record holds through `importedModule` rather than checking it. `edges.holds` cuts off at an import whose interface digest is unchanged.
+    - After a private body edit with the compiler unchanged, `nupp check` redoes the edited module and its readers and checks no reused module again. `bench/compile-cache/results.md` records the time against the numbers above.
+    - `NUPP_COMPILE_CACHE_VERIFY=1` also checks each restored module and fails on a different interface digest. A test plants a record with a wrong image and expects the failure.

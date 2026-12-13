@@ -50,6 +50,8 @@ export struct Thread
     segment: uint64
     pages: uint64
     pagebytes: uint64
+    -- `stacks`' address, which the collector reads.
+    datastacks: uint64
     status: uint64
     -- How the resumer takes what the thread yields or returns (a MODE_), the
     -- state and frame it waits in, and the slot and count it wants them in.
@@ -72,6 +74,7 @@ export struct Thread
     resumerlibrary: uint64
     mark: arena.Mark
     state: frames.State
+    stacks: frames.DataStacks
 end
 
 export const FRESH: uint64 = 1ULL
@@ -145,9 +148,10 @@ local function chunkcache(ctx: voidptr): voidptr
     return native.offset(services(ctx), native.fieldOffset<guestscope.Services>("chunks"))
 end
 
--- Gives back the stack of `t`, a thread done with it.
+-- Gives back the stacks of `t`, a thread done with them.
 local function release(ctx: voidptr, t: voidptr): nil
     native.store64(t, native.fieldOffset<Thread>("segment"), 0ULL)
+    heap.releaseDataStacks(native.load64(t, native.fieldOffset<Thread>("datastacks")))
     local pages = native.load64(t, native.fieldOffset<Thread>("pages"))
     if pages ~= 0ULL then
         native.store64(t, native.fieldOffset<Thread>("pages"), 0ULL)
@@ -208,6 +212,13 @@ local function newthread(ctx: voidptr, fn: uint64, initial: uint64): uint64
         native.store64(t, native.fieldOffset<Thread>("transfer"), values.NIL)
         native.store64(t, native.fieldOffset<Thread>("data"), values.NIL)
         native.store64(t, native.fieldOffset<Thread>("status"), initial)
+        local data = native.address(native.offset(t, native.fieldOffset<Thread>("stacks")))
+        native.store64(t, native.fieldOffset<Thread>("datastacks"), data)
+        native.store64(
+            native.offset(t, native.fieldOffset<Thread>("state")),
+            native.fieldOffset<frames.State>("data"),
+            data
+        )
         collector.initialized(h, o)
 
         return values.TAG_OBJ | native.address(o as voidptr)
@@ -426,6 +437,16 @@ export function yieldable(ctx: voidptr): uint64
     return values.FALSE
 end
 
+-- Registers the roots of a thread (body `t`) that starts running
+-- (`stacks.root`); `stacks.unroot` ends them.
+local function rooted(h: heap.Heap*, t: voidptr): nil
+    stacks.root(
+        h,
+        native.load64(t, native.fieldOffset<Thread>("segment")),
+        native.address(native.offset(t, native.fieldOffset<Thread>("stacks")))
+    )
+end
+
 -- The context runs `thread` (body `t`), which `frame` resumed at `pc`.
 local function switchin(ctx: voidptr, frame: voidptr, pc: voidptr, thread: uint64, t: voidptr): nil
     @unsafe do
@@ -442,8 +463,8 @@ local function switchin(ctx: voidptr, frame: voidptr, pc: voidptr, thread: uint6
         local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
         native.store64(frame, native.fieldOffset<frames.Frame>("resumePC"), (native.address(pc) - code) // 16ULL + 1ULL)
         native.store64(services(ctx), native.fieldOffset<guestscope.Services>("running"), thread)
-        -- Its frames, as far as they reach.
-        collector.registerChain(h, native.load64(t, native.fieldOffset<Thread>("segment")))
+        -- Its frames, as far as they reach, and its data.
+        rooted(h, t)
         native.store64(ctx, context.STATE, native.address(native.offset(t, native.fieldOffset<Thread>("state"))))
     end
 end
@@ -458,10 +479,9 @@ local function switchout(ctx: voidptr, thread: uint64, t: voidptr, after: uint64
             native.store64(scope, native.fieldOffset<guestscope.Services>("quantumOwner"), 0ULL)
             native.store64(ctx, context.REMAINING, context.UNLIMITED)
         end
-        -- Its frame range was the last registered: the threads running nest.
-        heap.wordsPop(h.ranges)
-        heap.wordsPop(h.ranges)
-        -- Its frames changed without the barrier while it ran.
+        -- Its ranges were the last registered: the threads running nest.
+        stacks.unroot(h)
+        -- Its frames and data changed without the barrier while it ran.
         collector.rescan(h, native.pointer(thread & values.PAYLOAD) as heap.Header*)
         native.store64(t, native.fieldOffset<Thread>("status"), after)
         local resumer = native.load64(t, native.fieldOffset<Thread>("resumer"))
@@ -985,6 +1005,9 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
     if at ~= 0ULL then
         error("snapshot: coroutine frame count changed")
     end
+    if frames.dataMark(state) ~= 0ULL then
+        error("snapshot: a coroutine holds data stack storage")
+    end
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         local pack = guestscope.newTable(ctx)
@@ -1404,7 +1427,7 @@ local function rewind(
             native.store64(native.pointer(bodyof(outer)), native.fieldOffset<Thread>("status"), NORMAL)
             native.store64(body, native.fieldOffset<Thread>("status"), RUNNING)
             native.store64(services(ctx), native.fieldOffset<guestscope.Services>("running"), thread)
-            collector.registerChain(h, native.load64(body, native.fieldOffset<Thread>("segment")))
+            rooted(h, body)
             native.store64(ctx, context.STATE, native.address(native.offset(body, native.fieldOffset<Thread>("state"))))
         end
     end
@@ -1448,8 +1471,7 @@ local function parkChain(ctx: voidptr, outer: uint64, inner: uint64, parkedState
         while at ~= outer do
             local body = native.pointer(bodyof(at))
             stacks.trim(native.offset(body, native.fieldOffset<Thread>("state")))
-            heap.wordsPop(h.ranges)
-            heap.wordsPop(h.ranges)
+            stacks.unroot(h)
             collector.rescan(h, native.pointer(at & values.PAYLOAD) as heap.Header*)
             local childState = native.chooseWord(parkedState == QUANTUM_PAUSED, QUANTUM_CHILD, PARKED)
             native.store64(body, native.fieldOffset<Thread>("status"), childState)
