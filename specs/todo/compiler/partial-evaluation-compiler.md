@@ -771,12 +771,15 @@ A group is ticked once every task under it is.
         - Parameter and local bindings, reads that refine a pointer's checked type, pointer casts, field reads and stores, local constructions and physical returns lower through the native profile's own hooks (`initializeBinding`, `writeBinding`, `readBinding`, `cast`, `construction`, `fieldRead`, `assignTarget`, `returnStatement`), given the evaluator's operands, as `guest` lowers a tagged construct.
         - A scoped leaf that holds owners releases them through the cleanup profile's plan, in `functiongraph`'s order, on return and on failure.
         - The unit route summary records no `without a native kind`, `physical pointer value`, `cast from` or `function-body binding` refusal.
+        - The evaluator refuses what `functiongraph` refuses in a unit: a pointer used as a truth value, a nil written to a `uint64?` local (refused with its source position, not raised from the builder), and a cast of an un-narrowed `voidptr?`. `peunitstest` holds a fixture for each.
+        - `peunitstest` holds a fixture for a scoped unit that makes an owner through a call result, and one that fails its staged-return proof when `builder.finish` copies an operand list; today only `pepublishtest` catches the second.
       - [ ] `derived-aot-units-proofs` Build the units whose proofs record the lowering through the evaluator
         - The final frame producers (`nativeframecontract`) and the services that keep their operations by block and place (`recordArena`) record what the evaluator emits, so their owners no longer refuse.
         - The step function's own handler unit is built by the evaluator with its opcode unknown, and the remaining scalar refusals (a word compared with an integer, a store statement, a `takes` parameter) are closed.
         - The unit route summary records no unit through `functiongraph`.
       - [ ] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph`
         - Every user function and every native unit of the runtime lowers through the evaluator and no route refuses.
+        - A watched chunk reports the top level changed when the value of a top-level local nothing reads is edited, as the `functiongraph` build did, and reports no change for a rename of one.
         - `vm/functiongraph.nupp`, `vm/lower.nupp`, `programgraph`'s fallback to `functiongraph.compile` and `nativegraph.compile` are deleted.
         - `nupp fixpoint` is byte-identical from the pinned stage-zero image, and self-build time is within 5% of the generated-C baseline in the native core landing receipt.
       - [ ] `derived-aot-cold-load` Derive authoritative bytecode in the loader

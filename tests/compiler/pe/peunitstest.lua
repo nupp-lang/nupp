@@ -140,8 +140,13 @@ for word = 0, BYTES // 8 - 1 do
     end
 end
 
+-- The one word of the image that holds zero, so a unit given its address,
+-- or the address of the word before it, loads a null pointer.
+local NULL_WORD = 3264
+
 -- The arguments of run `variant` of a unit of `count` parameters: addresses
--- of words, zeros (null pointers), and small odd numbers.
+-- of words, zeros (null pointers), addresses a null is loaded from, and
+-- small odd numbers.
 local function arguments(count, variant)
     local out = {}
     for index = 1, count do
@@ -151,6 +156,10 @@ local function arguments(count, variant)
             out[index] = 0
         elseif variant == 3 then
             out[index] = index % 2 == 0 and 0 or 512 + 8 * index
+        elseif variant == 5 then
+            out[index] = NULL_WORD
+        elseif variant == 6 then
+            out[index] = NULL_WORD - 8
         else
             out[index] = 2 * index + 1
         end
@@ -159,7 +168,7 @@ local function arguments(count, variant)
     return out
 end
 
-local VARIANTS, POLICIES = 4, 3
+local VARIANTS, POLICIES = 6, 3
 
 -- What `machine` does given the arguments of `variant`, with every call it
 -- makes answering by `policy` (zero, one, or an address that moves on with
