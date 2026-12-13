@@ -53,7 +53,10 @@ in the [window design](window-design.md#open-questions).
 supplies the window and the platform layer. It does not render.
 
 The initial deliverable is the [minimal window](window-design.md#design)
-and a real presented frame. Tecs moves onto these modules, which removes
+with its surface source registered and leased. The first frame presented
+into it comes from whichever consumer of that lease is ready first: a
+foreign renderer library at DS-3, or `io.gpu` at GG-4. Tecs moves onto
+these modules, which removes
 its Rust window host, its gamepad crate and the device half of its audio
 crate. [What this does to Tecs](#what-this-does-to-tecs) gives the
 inventory.
@@ -157,9 +160,16 @@ run time, so its closure is not one file. On GNOME, Wayland window
 decorations depend on libdecor being installed
 ([README-wayland](https://wiki.libsdl.org/SDL3/README-wayland)).
 
-The `cdef` declarations assume SDL 3.2.12 or newer, the release that added
-the whole-tick fields of the wheel event
+The `cdef` declarations assume SDL 3.4.0 or newer. Three facilities the
+designs use set that floor. The whole-tick fields of the wheel event need
+3.2.12
 ([SDL_MouseWheelEvent](https://wiki.libsdl.org/SDL3/SDL_MouseWheelEvent)).
+`SDL_HINT_VIDEO_METAL_AUTO_RESIZE_DRAWABLE` needs 3.4.0
+([SDL_hints.h](https://raw.githubusercontent.com/libsdl-org/SDL/release-3.4.22/include/SDL3/SDL_hints.h)).
+The live-resize marker in `data1` of `SDL_EVENT_WINDOW_EXPOSED` is in the
+3.4 headers and not in the 3.2.12 ones
+([3.4.22](https://raw.githubusercontent.com/libsdl-org/SDL/release-3.4.22/include/SDL3/SDL_events.h),
+[3.2.12](https://raw.githubusercontent.com/libsdl-org/SDL/release-3.2.12/include/SDL3/SDL_events.h)).
 An ABI probe holds the declared layouts to the pinned headers, as
 `tests/fixtures/wgpu/abi.c` does for wgpu-native.
 
@@ -172,18 +182,21 @@ build latency, and the core's no-Rust and offline behavior.
 
 SDL3 offers two entry styles: a plain poll loop, and optional main
 callbacks (`SDL_AppInit`, `SDL_AppIterate`, `SDL_AppEvent`, `SDL_AppQuit`).
-SDL3 documents the callbacks as optional on desktop. They are its answer
-for platforms where the application cannot own `main` (Emscripten, iOS),
-for compositor-driven frame timing on Wayland, and for the window drag that
-stalls a poll loop
+SDL3 documents the callbacks as optional on desktop. Emscripten requires
+them. iOS prefers a `main` that returns, and SDL3's iOS notes also show an
+ordinary `main` with a poll loop
+([README-ios](https://raw.githubusercontent.com/libsdl-org/SDL/release-3.4.22/docs/README-ios.md)).
+The callbacks are also SDL3's answer for compositor-driven frame timing on
+Wayland and for the window drag that stalls a poll loop
 ([README-main-functions](https://wiki.libsdl.org/SDL3/README-main-functions),
 [AppFreezeDuringDrag](https://wiki.libsdl.org/SDL3/AppFreezeDuringDrag)).
 
 The public shape of a Nupp program is the same under either: a loop that
 parks at the frame boundary. C has no way to suspend a function and Nupp
 does, so a Nupp program does not need its loop turned into four callbacks.
-On desktop the driver beneath it is the poll loop. A mobile SDL3 provider
-would have to use SDL3's callbacks under the same `frames()` contract.
+On desktop the driver beneath it is the poll loop. Which entry style a
+mobile SDL3 provider uses is part of the open mobile question, and either
+one sits under the same `frames()` contract.
 
 ```nupp
 with window = io.window.open({title = "…", width = 1280, height = 720})
@@ -297,12 +310,19 @@ What that buys over a queue of tagged records:
   type, so a provider emitting one the core does not know about is
   ordinary, where it would be a breaking change to a union.
 
-**In the browser the saving is larger.** Every browser event crosses the
-effect channel as JSON. Because the source knows whether anything is
-observing a type at an address, the provider can decline to subscribe to
-what nothing observes. A program that never observes pointer motion never
-ships pointer motion across the boundary at all. A drained queue cannot do
-this, because the decision to ignore an event is made after it has crossed.
+**In the browser the saving can be larger, and it needs an addition to
+`events`.** Every browser event crosses the effect channel as JSON. A
+provider that knows whether anything observes a type at an address can
+decline to subscribe to what nothing observes, so a program that never
+observes pointer motion never ships pointer motion across the boundary. A
+drained queue cannot do this, because the decision to ignore an event is
+made after it has crossed. `events` does not expose that knowledge today:
+`Observers.byAddress` is private, `bus:count()` is a total, and `observe`
+has no registration hook, as the
+[window design](window-design.md#what-the-frame-answers-and-why-there-are-no-events)
+records. A count per type and address, or a registration hook, is
+[enabling work](#enabling-work) for the browser provider. The native
+provider does not need it.
 
 Two consequences to accept:
 
@@ -327,7 +347,8 @@ So one internal SDL runtime module owns three things: subsystem
 initialization (`SDL_InitSubSystem`, per subsystem, when a device module
 first needs it), the main-thread pump, and the routing of each drained
 event to the source of the module it belongs to. Two modules never drain
-the same queue, and `io.gamepad` works with no `io.window` loaded.
+the same queue, and `io.gamepad` works with no `io.window` loaded. The
+module is part of DS-1, because every device module depends on it.
 
 Each device module has its own source: `io.gamepad` addressed by pad slot,
 the window's source addressed by window. A gamepad belongs to no window,
@@ -373,14 +394,20 @@ on another thread
 program that learns of them only at the top of the next frame may be gone
 before that frame.
 
-C cannot enter Nupp, so the watch is a C bridge keeper. It copies the event
-type into a record, and the driver reads that record at its next drain. The
-provider surfaces the three as level state on the device surface. Nupp code
-does not run inside the watch. A program therefore cannot rely on running
-code between the platform's warning and its termination, which is why
-durable state is written when it changes. Whether the program gets one
-bounded resume after a background warning is part of the mobile question,
-since desktop systems rarely send these.
+C cannot enter Nupp, so the watch is a keeper in the C bridge, and it is a
+new one. The existing keepers in `native/corebridge/main.c` have
+wgpu-native's callback shapes and run inside the call that settled the
+request (`src/nupp/runtime/provider/wgpu.nupp`). An SDL3 event watch has
+its own signature and may run on another thread, so the record it writes
+must be safe to write from that thread. The new keeper sets one atomic flag
+per lifecycle event and does nothing else, and the driver reads the flags
+on the main thread at its next drain. It is added with the SDL runtime
+module in DS-1. The provider surfaces the three as level state on the
+device surface. Nupp code does not run inside the watch. A program
+therefore cannot rely on running code between the platform's warning and
+its termination, which is why durable state is written when it changes.
+Whether the program gets one bounded resume after a background warning is
+part of the mobile question, since desktop systems rarely send these.
 
 ### Windowed input: keyboard, pointer, touch and text
 
@@ -459,9 +486,16 @@ mouse grab and relative mode.
 The wheel event takes SDL3's shape
 ([SDL_MouseWheelEvent](https://wiki.libsdl.org/SDL3/SDL_MouseWheelEvent)):
 a fractional amount on each axis, whole ticks beside it, and a direction
-flag that SDL3 has already normalized. SDL3 does not say whether the source
-counted lines or pixels. The browser provider converts the DOM's
-`deltaMode` into that shape, and the conversion factor is an open question.
+flag. SDL3 does not normalize the amounts. When the flag is
+`SDL_MOUSEWHEEL_FLIPPED` the amounts have the opposite sign, and a program
+multiplies them by -1 to get them back. The Nupp event promises the amounts
+as SDL3 reports them, which follow the user's scroll setting as the DOM's
+wheel deltas do, with the flag beside them. The provider does not multiply,
+and a program that wants the physical direction of the wheel applies the
+flag itself. SDL3 does not say whether the source counted lines or pixels.
+The browser provider converts the DOM's `deltaMode` into that shape and
+reports the flag as not flipped, and the conversion factor is an open
+question.
 
 #### Touch
 
@@ -521,12 +555,16 @@ no video subsystem.
   So the provider opens each pad when `SDL_EVENT_GAMEPAD_ADDED` arrives,
   assigns it a free slot, and frees the slot on
   `SDL_EVENT_GAMEPAD_REMOVED`. The slot is the address a program observes.
-- **Background input is on.** SDL3 withholds joystick events while the
-  application is in the background unless
-  `SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS` is set before initialization
+- **Input while unfocused is a decision for windowed programs only.** A
+  program with no window always receives pad events. SDL3 withholds them
+  only when the program has windows and none has keyboard focus
+  ([SDL_joystick.c](https://raw.githubusercontent.com/libsdl-org/SDL/release-3.4.22/src/joystick/SDL_joystick.c)),
+  and `SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS`, which can be set at any
+  time, lifts that
   ([hint](https://wiki.libsdl.org/SDL3/SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS)).
-  The provider sets it, because a program with no window is never in the
-  foreground.
+  The provider sets the hint, so a windowed program receives pad input
+  while unfocused. `tecs-gamepad` has no focus test, so this keeps what
+  Tecs does today. Whether a program can turn it off is an open question.
 - **Hotplug is required.** SDL3 says applications should always support
   it ([CategoryGamepad](https://wiki.libsdl.org/SDL3/CategoryGamepad)), and
   the slot table is how.
@@ -563,9 +601,24 @@ decides which is Nupp's.**
 
 Tecs uses the second. Its mixer is Rust and runs in the device callback
 today, on a thread that may not enter the VM or allocate
-(`tecs/native/rust/tecs-audio/src/device.rs`). Handing that mixer's fill
-function to an SDL3 stream keeps the mixer and its latency and removes
-cpal.
+(`tecs/native/rust/tecs-audio/src/device.rs`). The two callbacks differ in
+shape. cpal hands its callback a buffer to fill. SDL3 hands a stream
+callback the stream and the byte counts it wants and no buffer, and the
+callback supplies data by calling `SDL_PutAudioStreamData` itself. So the
+move is an adapter and not a renamed function:
+
+- The Rust library exports one C function with SDL3's stream callback
+  signature. It mixes the requested amount into a buffer allocated before
+  the stream starts and puts that buffer on the stream.
+- The Rust library therefore binds one SDL3 symbol,
+  `SDL_PutAudioStreamData`, and no other part of SDL3.
+- Nupp's audio module opens and owns the device stream, because the SDL
+  runtime module owns audio subsystem initialization. It passes the
+  library's exported function and the mixer's pointer as the callback and
+  its userdata, and it resumes, pauses and destroys the stream.
+
+That keeps the mixer and its latency and removes cpal from playback. The
+Tecs migration plan has to carry the adapter and the one bound symbol.
 
 The push form has two properties its design must state: the lead time of
 audio it keeps queued, and what is heard when the pushing task falls
@@ -670,21 +723,35 @@ not wait on the GG-1 transport decision. It is not scheduled yet: the
 says why.
 
 - **DS-1.** The SDL3 pin and its fetch script, modeled on
-  `scripts/wgpu-native.pins.json`, and `cdef` declarations with an ABI
-  probe.
+  `scripts/wgpu-native.pins.json`, `cdef` declarations with an ABI probe,
+  and the
+  [SDL runtime module](#one-vocabulary-and-one-pump-per-process):
+  per-subsystem initialization, the main-thread pump, event routing to a
+  module's source, and the lifecycle keeper in the C bridge. Acceptance is
+  that a test initializes the events subsystem, pumps, and routes a pushed
+  event, and that a headless program loads no SDL3 library.
 - **DS-2.** The minimal `io.window` on SDL3 with the deterministic test
   provider, the surface-source registry, and the D-1 native registration.
-  Acceptance is a presented frame.
+  Nothing presents at DS-2, because both consumers of the lease come
+  later. Acceptance is what DS-2 can prove alone: a window opens on macOS,
+  Windows, X11 and Wayland, `frames()` runs and ends on close, size and
+  scale changes raise `revision`, a source is registered, leased and
+  released, and the deferred teardown order holds. The frame loop and the
+  lease order are tested on the deterministic provider.
 - **DS-3.** Lending the registered surface to a foreign renderer library.
-  Acceptance is a shared-library renderer presenting into the window on
-  macOS, Windows, X11 and Wayland.
+  Acceptance is a shared-library renderer presenting a frame into the
+  window on macOS, Windows, X11 and Wayland. This is the first presented
+  frame of the device track.
 - **DS-4.** Window control.
 - **DS-5.** Windowed keyboard, pointer, touch and text input.
 - **DS-6.** `io.gamepad`.
 - **DS-7.** The audio output device.
 
-DS-6 and DS-7 depend on DS-1 only. Terminal input is outside this track and
-has its own spec.
+DS-6 and DS-7 depend on DS-1 and on no window milestone. Each also waits
+on the answer to the open question of where the pump point is for a
+program with no window, because DS-1's pump has only the frame loop to run
+from until that is answered. Terminal input is outside this track and has
+its own spec.
 
 ### Enabling work
 
@@ -696,6 +763,11 @@ program bind a host request kind it names and await the answer, and in the
 browser it moves one binary record batch per frame. Nothing answers host
 requests on the VM runtime, and the native device modules do not use it.
 The GPU plan's GG-0 records the same channel.
+
+The browser provider's saving from unobserved events needs `events` to
+report observation per type and address, or to call a hook when an
+observer registers. That is a change to a core module, and it belongs to
+the browser provider's design, not to the native track.
 
 Follow the `io.gpu` split between a public facade and runtime provider
 binding. Use `package.providers` and `package.select` where a device API
@@ -712,6 +784,8 @@ supports user-package provider discovery.
   [window design](window-design.md#open-questions).
 - Where is the pump point for a program that uses `io.gamepad` or the audio
   device and opens no window?
+- Can a windowed program ask not to receive pad input while it is
+  unfocused? The provider's default is to deliver it.
 - Do keyboard and pointer live under an `io.input` module or under
   `io.window`? `io.gamepad` is beside either.
 - What does the Nupp push audio device promise for lead time, and what is

@@ -43,8 +43,8 @@ its native replayer are built in every case, since the browser needs the
 packet. Direct calls on native are the optional second lowering that the
 measurements must justify.
 
-The device track of the device design (DS-1 to DS-7: the SDL3 pin and
-bindings, the minimal `io.window` with the surface registration, lending
+The device track of the device design (DS-1 to DS-7: the SDL3 pin,
+bindings and runtime module, the minimal `io.window` with the surface registration, lending
 the surface to a foreign renderer, window control, windowed input,
 `io.gamepad` and the audio output device) has no tasks yet. It does not
 depend on `graphics-transport-decision`, and the Tecs migration needs it

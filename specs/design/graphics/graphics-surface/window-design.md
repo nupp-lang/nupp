@@ -70,8 +70,9 @@ The driver uses the poll loop. It does not use the main callbacks, and it
 does not resume a frame from an event watch, because each would have C
 resume Nupp code. The one event watch the provider installs is a keeper for
 the lifecycle events the
-[device design](device-surface.md#lifecycle-events) describes. It records
-level state and does nothing else.
+[device design](device-surface.md#lifecycle-events) describes. It is a new
+keeper in the C bridge with SDL3's watch signature. It sets atomic flags
+the driver reads on the main thread and does nothing else.
 
 **Startup.** `nupp run` does not use `SDL_main`. On the first `open`, the
 provider calls `SDL_SetMainReady` and then initializes the video subsystem
@@ -82,12 +83,6 @@ internal SDL runtime module owns initialization, the pump and the routing of
 events to each device module. The
 [device design](device-surface.md#one-vocabulary-and-one-pump-per-process)
 describes it.
-
-**Window-capable execution is decided before the program runs.** Determine
-whether a resolved module may open a window, and specify how dynamic
-imports may widen that effect. The initial native launcher can select the
-platform driver when the resolved effect requires it and refuse a newly
-discovered window effect during execution.
 
 What is open is narrow: how the driver waits without blocking the other
 tasks on the main thread, whether macOS needs a packaged entry point, and
@@ -260,7 +255,8 @@ the gesture is handed a zero delta.
 SDL3 offers two remedies, and both run application code from C. The first
 is the main callbacks. The second is an event watch (`SDL_AddEventWatch`)
 that redraws when it sees `SDL_EVENT_WINDOW_EXPOSED`, whose `data1` is 1
-for a live-resize expose. A watch callback may also run on another thread
+for a live-resize expose from SDL 3.4 on. A watch callback may also run on
+another thread
 ([SDL_AddEventWatch](https://wiki.libsdl.org/SDL3/SDL_AddEventWatch)).
 Either remedy would need a keeper that resumes a Nupp frame from inside
 SDL, which the rule under [Platform driver](#platform-driver) excludes.
@@ -600,12 +596,18 @@ device.
   frame body that acquires on the main thread can block there in
   `nextDrawable`. The GPU design records the same risk for GG-4.
 - What does the driver use when a display reports no refresh rate?
-- Is a mobile provider built on SDL3? If it is, it must use SDL3's main
-  callbacks there, because iOS wants `main` to return, and that needs the
-  keeper this design avoids on desktop.
+- Is a mobile provider built on SDL3, and with which entry style? SDL3
+  says Emscripten requires the main callbacks and that iOS would rather
+  `main` returned
+  ([README-main-functions](https://wiki.libsdl.org/SDL3/README-main-functions)),
+  and its iOS notes also show an ordinary `main` that runs a loop
+  ([README-ios](https://raw.githubusercontent.com/libsdl-org/SDL/release-3.4.22/docs/README-ios.md)).
+  The callbacks would need the keeper this design avoids on desktop. A
+  poll loop would not.
 - Who writes the Metal layer's drawable size? SDL3's Metal view resizes the
   drawable on a pixel-size change unless
-  `SDL_HINT_VIDEO_METAL_AUTO_RESIZE_DRAWABLE` is off, and `Surface:configure`
+  `SDL_HINT_VIDEO_METAL_AUTO_RESIZE_DRAWABLE`, a hint SDL 3.4.0 added, is
+  off, and `Surface:configure`
   writes it too. Either turn the hint off or verify that both write the
   same pixel size.
 - How are `width` and `height` rounded when the pixel size is not a whole

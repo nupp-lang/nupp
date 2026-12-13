@@ -54,8 +54,9 @@ a pinned, prebuilt C library reached through `cdef` and kept out of the
 package closure of a program that opens no window. SDL3 supplies the window
 and the platform layer. It does not render.
 
-This completes a platform API Nupp already exposes half of. Browser Tecs is the
-first consumer and the proof that the surface is real, not the reason for it.
+This completes a platform API Nupp already exposes half of. Tecs on native
+is the first consumer and the proof that the surface is real, not the
+reason for it. Browser Tecs follows when a Wasm backend exists (GG-8).
 
 ### Shared graphics model
 
@@ -830,7 +831,8 @@ signatures.
 
 The [todo spec](../../../todo/graphics/graphics-surface/graphics-surface.md#tasks)
 schedules GG-1 only. GG-2 to GG-8 get tasks after the GG-1 decision,
-because that decision fixes what they build.
+because that decision fixes what they build. The first GG-1 task depends on
+the `landing-stage-2` spec.
 
 - **GG-0.** A host channel exists. `os.host` (`src/os/host.nupp`) lets a
   program send a host request of a kind it named and await the answer, and
@@ -878,7 +880,10 @@ because that decision fixes what they build.
 - **GG-4.** The `io.gpu` consumer of D-1: `openGraphicsForSurface` over the
   source `io.window` registered, configure, acquire, present/discard and
   device-loss recovery. Native only. It depends on DS-2 of the device
-  track, and it measures the main-thread acquire on macOS.
+  track, and it measures the main-thread acquire on macOS. DS-2 registers
+  and leases the source and presents nothing, so the first frame `io.gpu`
+  presents into a window is this milestone's acceptance. It adds the
+  surface-source layouts that `wgpumemory.nupp` lacks.
 - **GG-5.** Public shader path: re-export `ArtifactSet` from the `io.gpu`
   facade so hand-written WGSL is a supported input rather than an internal
   detail (`src/nupp/gpu/api.nupp` is `@!internal` today, and
@@ -992,16 +997,13 @@ something coherent rather than half a bridge.
    instead of a second format with its own promise queue. `os.host`
    already moves one binary record batch per frame and orders it; a GPU
    kind would reuse that ordering, and a separate queue would duplicate it.
-6. Whether graphics must wait on `landing-stage-2`. The todo spec's first
-   task depends on it. Loosening that dependency is the owner's decision
-   and is not made here.
-7. Where the lease and lending operations live. A foreign renderer should
+6. Where the lease and lending operations live. A foreign renderer should
    not need the graphics half of `io.gpu` to get its lease. The candidates
    are a method on the window and a small module both consumers reach,
    with `io.gpu.acquireSurfaceSource` kept as the default-source
    convenience. A lease per window would also remove the one-default-source
    limit that stands against multiple windows.
-8. Whether an `io.gpu` frame body may acquire on the main thread on macOS,
+7. Whether an `io.gpu` frame body may acquire on the main thread on macOS,
    or whether the acquire moves to another thread as in the Tecs host.
    GG-4 measures it.
 
