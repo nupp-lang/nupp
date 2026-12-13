@@ -7,7 +7,7 @@ category: Planning
 Stage 2 of the [landing order](rewrite-nupp.md#landing-order) lands the
 runtime contracts the compiler emits against and the table memory
 operations. Stage 3's first tasks wait on this spec's one task, so they start
-once all of stage 2 has landed.
+once the six stage 2 specs have landed.
 
 ## Design
 

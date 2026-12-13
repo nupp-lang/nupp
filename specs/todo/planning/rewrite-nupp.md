@@ -61,7 +61,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [core-design-collector](../runtime/core-design-collector.md#design) | 2 | Collector. |
 | [nupp-allocation-elimination](../performance/nupp-allocation-elimination.md#design) | 2 | Allocation and recovery contracts for the performance phase. |
 | [nupp-table-memory](../standard-library/nupp-table-memory.md#design) | 2 | `table.fill`, `table.reserve` and capacity inspection. |
-| [landing-stage-2](landing-stage-2.md#design) | 2 | One task that waits on all of stage 2. Stage 3's first tasks wait on it. |
+| [landing-stage-2](landing-stage-2.md#design) | 2 | One task that waits on the six stage 2 specs. Stage 3's first tasks wait on it. |
 | [constrained-types](../language/constrained-types.md#design) | 3 | Constrained types through refinement predicates. |
 | [associated-types-adoption](../language/associated-types-adoption.md#design) | 3 | Associated types where the library needs them. |
 | [nupp-api-on-main](../standard-library/nupp-api-on-main.md#design) | 3 | Public API ownership, landed batches and current follow-ups. |
@@ -101,7 +101,7 @@ tooling work. Specs in one stage run side by side.
 | Stage | Specs | Why this place |
 | --- | --- | --- |
 | 1 | partial-evaluation-compiler, single-ir-cfg, shared-incremental-compiler, edge-keyed-compile-cache, ci-reliability-and-speed, cheap-to-change | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
-| 2 | nupp-native-runtime, core-design-values, core-design-frames-and-calls, core-design-collector, nupp-allocation-elimination, nupp-table-memory | These contracts verify or tune what stage 1 builds: loader-derived bytecode, admission, frame layouts, the owned backend and exit recovery. nupp-table-memory builds its table operations on the core's table storage, which needs only stage 1. The `worker-core-channels` phase of workers-and-channels lands here too, so its channel stress test runs while the partial-evaluation compiler's background compile workers are built. |
+| 2 | nupp-native-runtime, core-design-values, core-design-frames-and-calls, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune what stage 1 builds: loader-derived bytecode, admission, frame layouts, the owned backend and exit recovery. nupp-table-memory builds its table operations on the core's table storage, which needs only stage 1. The `worker-core-channels` phase of workers-and-channels lands here too, so its channel stress test covers the worker lanes right after stage 1 lands the partial-evaluation compiler's background compile workers. landing-stage-2 does not wait on that phase. |
 | 3 | The fifteen language, library, concurrency, graphics, tooling and test pack specs, counting workers-and-channels, whose `worker-core-checkpoints` phase stays in stage 3 | None of stage 1 or 2 waits on them. |
 
 The rollout tasks below are release work, so they start now in any stage.
@@ -167,11 +167,11 @@ graph TD
     core_design_frames_and_calls["core-design-frames-and-calls"]
     core_design_collector["core-design-collector"]
     nupp_table_memory["nupp-table-memory"]
-    workers_and_channels_channels["workers-and-channels channels phase"]
     nupp_native_runtime ~~~ nupp_allocation_elimination
     core_design_values ~~~ core_design_frames_and_calls
-    core_design_collector ~~~ nupp_table_memory ~~~ workers_and_channels_channels
+    core_design_collector ~~~ nupp_table_memory
   end
+  workers_and_channels_channels["workers-and-channels channels phase"]
   spec_landing_stage_2[["spec landing-stage-2"]]
   subgraph stage3["Stage 3: language, library, graphics, tooling and test packs"]
     subgraph language["Language"]
@@ -207,6 +207,7 @@ graph TD
     library ~~~ tools
   end
   stage1 --> spec_landing_stage_1 --> stage2
+  spec_landing_stage_1 --> workers_and_channels_channels
   stage2 --> spec_landing_stage_2 --> stage3
   partial_evaluation_compiler --> nupp_text_patterns
   workers_and_channels_channels --> workers_and_channels
