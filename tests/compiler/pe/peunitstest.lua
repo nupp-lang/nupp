@@ -66,7 +66,8 @@ local FIXTURE_ROOTS = {
     "narrowBinding",
     "narrowAssigned",
     "mergedPointer",
-    "mergedInLoop"
+    "mergedInLoop",
+    "pairAssigned"
 }
 
 -- The units of the runtime whose failure the native profile prepares, by
@@ -801,6 +802,16 @@ function M.aMergedPointerIsReadPastTheBlockThatMergesIt()
         }),
         "the second link from the second turn on"
     )
+end
+
+-- A typed pointer assigned beside another value in one statement is bound
+-- by that statement, as the native profile binds each of its names.
+function M.aPointerIsAssignedBesideAnotherValue()
+    local r = runtime()
+    local first, second = wordAt(64), wordAt(72)
+    local assigned = fixture(r, "pairAssigned")
+    test.eq(wordAt(first + 8), answers(assigned, {64, 1}), "the first link's value")
+    test.eq(wordAt(second + 8) + 7, answers(assigned, {64, 7}), "the second link's value and the word")
 end
 
 -- A scoped unit that receives an owner is refused for that, whatever else

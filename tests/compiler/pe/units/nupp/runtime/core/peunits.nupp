@@ -503,3 +503,16 @@ export function mergedInLoop(pair: Pair*, count: uint64): uint64
         return sum
     end
 end
+
+-- A typed pointer assigned beside another value in one statement.
+export function pairAssigned(pair: Pair*, word: uint64): uint64
+    @unsafe do
+        local at = pair.first
+        local seen = 0ULL
+        if word == 7ULL then
+            at, seen = pair.second, word
+        end
+
+        return at.value + seen
+    end
+end

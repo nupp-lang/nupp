@@ -128,8 +128,9 @@ local function walk(node, visit)
         visit(node)
     end
     -- A checked node rides along as a type does; it is not a construct.
+    -- Neither is the checked assignment a write of several is part of.
     for key, child in pairs(node) do
-        if key ~= "type" and key ~= "effects" and key ~= "signature" and key ~= "node" then
+        if key ~= "type" and key ~= "effects" and key ~= "signature" and key ~= "node" and key ~= "assigned" then
             walk(child, visit)
         end
     end

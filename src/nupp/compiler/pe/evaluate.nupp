@@ -2495,7 +2495,7 @@ local function unitBound(ev: any, s: any, n: integer, x: any, initial: boolean):
     if not initial then
         previous = builder.read(ev.b, varSlot(ev, n).value)
     end
-    local made = ev.unit.bind(primitiveRules(ev, s), s.node, definition, id, previous)
+    local made = ev.unit.bind(primitiveRules(ev, s), s.node or s.assigned, definition, id, previous)
     if made == id then
         return x
     elseif isOptional(x) then
