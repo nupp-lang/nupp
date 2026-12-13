@@ -222,10 +222,7 @@ replace #286's whole-source key. The compiler bundle carrying
 chunk cache matters most for modules the bundle still leaves out and for
 edits under `src/`, which no longer miss every module. Measuring the chunk
 cache and the interface check time comes next, then restoring interfaces.
-The plan once ended with a phase `edge-cache-emit` (tasks
-`edge-cache-emit-session` and `edge-cache-emitcache`) that moved the VM emit
-cache onto records; that cache is deleted, so the phase was removed and the
-plan ends at the restore.
+The plan ends at the restore: no VM emit cache exists to move onto records.
 
 <!-- task-graph -->
 ```mermaid

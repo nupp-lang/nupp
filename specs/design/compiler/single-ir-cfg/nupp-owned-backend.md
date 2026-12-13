@@ -52,7 +52,11 @@ What owning the backend buys:
 - **Parity with clang.** On the same graph the owned backend's code is no
   slower than `clang -O2`'s: the graph stage's measurement holds each
   workload to that, and a workload that falls behind is a defect to fix,
-  in the graph where the difference is one the graph can see.
+  in the graph where the difference is one the graph can see. Clang
+  compiles a C rendering of the graph that the partial-evaluation
+  compiler's `clang-comparison` keeps as a test tool outside
+  `compiler/cemit/`, with the clang version pinned, so the comparison does
+  not depend on generated C.
 
 ### Non-goals
 
@@ -284,7 +288,8 @@ Ahead-of-time code has since come back to this backend without object
 writers: guest code in its bundle (`guest-aot`) and
 the runtime as assembler data (`owned-runtime`), both tracked in the
 partial-evaluation compiler. The live work is E5, pulled by the graph stage.
-E4 is that spec's `owned-x86-64` and E6 its `graph-vectorize`.
+E4 is that spec's `owned-x86-64`, and E6 is its `graph-vectorize`,
+`vector-x86-64`, `vector-loop-shapes` and `simd-native-route`.
 
 #### E0: Machine IR boundary for the standalone core
 
@@ -391,9 +396,11 @@ legs.
 
 #### E6: SIMD
 
-- [ ] Select and test the graph stage's native-only vector operations
-      (`graph-vectorize`): NEON on ARM64 and SSE2 on x86-64 first, AVX when
-      a measured workload needs it.
+- [ ] Select and test the graph stage's native-only vector operations:
+      NEON on ARM64 (`graph-vectorize`) and SSE2 on x86-64
+      (`vector-x86-64`) first, AVX when a measured workload needs it.
+- [ ] Select float lanes and vector stores (`vector-loop-shapes`), and the
+      operations explicit `nupp.simd` values need (`simd-native-route`).
 
 Exit: the SIMD correctness matrix passes on both target architectures.
 
@@ -403,9 +410,10 @@ Report, per workload:
 
 - Compile latency per function and per machine instruction, split by pass.
 - Run time on the interpreter, on the owned backend's code, and on the same
-  graph through `clang -O2` (`cemit.handlergraph`, while it exists). Owned
-  code should sit well clear of the interpreter and be no slower than
-  clang's.
+  graph through a pinned `clang -O2`. Clang compiles the C rendering of
+  the graph that `clang-comparison` keeps as a test tool, and
+  `cemit.handlergraph` until that task lands. Owned code should sit well
+  clear of the interpreter and be no slower than clang's.
 - Total time including compilation, which decides whether a tier pays.
 - Comparison with LuaJIT where the runtime plan names a workload.
 
@@ -422,10 +430,12 @@ practical margins.
 - **Parity can pull optimization into the backend.** A workload behind clang
   is fixed in the graph wherever the graph can see the difference, and in
   selection or allocation only when it cannot. The line budgets hold.
-- **The parity measurement runs through generated C.** `cemit.handlergraph`
-  is how the same graph reaches clang today, and `delete-cemit` removes it.
-  The comparison needs a home that outlives generated C before that task
-  lands.
+- **The parity measurement must not depend on generated C.**
+  `cemit.handlergraph` is how the same graph reaches clang, and
+  `delete-cemit` removes it. `clang-comparison` comes before `delete-cemit`
+  in the same phase and keeps the C rendering as a test tool with a pinned
+  clang, and `delete-cemit` is accepted only with the clang column still
+  reported.
 - **Missing machine patterns can add instructions.** Profile hot compiled code
   and inspect owned output before choosing a tuning change.
 - **Linear scan without splitting may spill too much in large handlers.**

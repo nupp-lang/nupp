@@ -173,7 +173,9 @@ into a running program.
 
 Nanoseconds per iteration, owned backend and `clang -O2` in the same run,
 Apple M5 Pro. "clang" is the same composed graph through
-`cemit.handlergraph`. The first three loops and `cells` are
+`cemit.handlergraph`; `clang-comparison` moves that C rendering out of
+`compiler/cemit/` into a test tool, so the comparison stays when
+`delete-cemit` lands. The first three loops and `cells` are
 `pemeasuretest`'s; `sum` and `sums` are integer `Add`, `Lt` and `JmpIf`;
 `wsum` sums an array of 64-bit words and is timed per word. "Speculating"
 is `options.integers`, which takes an operand's integer test to pass and
@@ -581,12 +583,22 @@ graph TD
     owned_runtime_x86_64["owned-runtime-x86-64 Build the x86-64 runtime through the owned backend"]
   end
   subgraph phase_owned_runtime["owned-runtime Publish a seed built without generated C and delete generated C"]
+    clang_comparison["clang-comparison Keep the clang -O2 comparison outside generated C"]
     owned_runtime_accept["owned-runtime-accept Accept the owned runtime's measured difference"]
     owned_runtime_seed["owned-runtime-seed Publish a core seed built without generated C"]
     delete_cemit["delete-cemit Delete generated C"]
   end
   subgraph phase_gpu_map_kernels["gpu-map-kernels Emit GPU map kernels from the core lowering"]
     gpu_map_kernels["gpu-map-kernels Emit GPU map kernels from the core lowering"]
+  end
+  subgraph phase_vector_x86_64["vector-x86-64 Select the vector operations on x86-64"]
+    vector_x86_64["vector-x86-64 Select the vector operations on x86-64"]
+  end
+  subgraph phase_vector_loop_shapes["vector-loop-shapes Vectorize float reductions, map loops and the other integer reductions"]
+    vector_loop_shapes["vector-loop-shapes Vectorize float reductions, map loops and the other integer reductions"]
+  end
+  subgraph phase_simd_native_route["simd-native-route Compile explicit nupp.simd values to the vector operations"]
+    simd_native_route["simd-native-route Compile explicit nupp.simd values to the vector operations"]
   end
   subgraph phase_pe_specialization["pe-specialization Specialize metamethods, verify shape probes and fuse generators"]
     metamethod_specialization["metamethod-specialization Specialize metamethod and contract sites"]
@@ -650,11 +662,15 @@ graph TD
   guest_aot --> owned_x86_64
   owned_x86_64 --> owned_runtime_arm64
   owned_runtime_arm64 --> owned_runtime_x86_64
-  owned_runtime_x86_64 --> owned_runtime_accept
+  owned_runtime_x86_64 --> clang_comparison
+  clang_comparison --> owned_runtime_accept
   owned_runtime_accept --> owned_runtime_seed
   owned_runtime_seed --> delete_cemit
   delete_cemit --> gpu_map_kernels
-  gpu_map_kernels --> metamethod_specialization
+  gpu_map_kernels --> vector_x86_64
+  vector_x86_64 --> vector_loop_shapes
+  vector_loop_shapes --> simd_native_route
+  simd_native_route --> metamethod_specialization
   metamethod_specialization --> shape_probes
   shape_probes --> generator_fusion
   generator_fusion --> osr_entry
@@ -694,11 +710,9 @@ and the Specialized JIT tasks follow all of `pe-tiers`, since phases land
 in order, so they also wait on the hold `derived-aot-syntax-start`
 carries.
 
-`derived-aot-syntax-start` carries a hold from 2026-12-12: the owner
-folded the remaining evaluator routes and `derived-aot-delete` into the
-graph specializer branch, which superseded #759 and #763. The
-`derived-aot-syntax` work lands on that branch, and a person ticks the
-start task on its PR.
+`derived-aot-syntax-start` is the owner's hold. The remaining evaluator
+routes and `derived-aot-delete` land on the graph specializer branch, and
+a person ticks the start task on that branch's PR.
 
 The stitched baseline (`pe-baseline-track`) is built and closed. Compiled
 code is the graph stage's (Decision 10), and `graph-retire-stitching`
@@ -839,12 +853,24 @@ beats the interpreter. Each phase below is one PR. `gpu-map-kernels` needs
 only the evaluator's graph, and it comes after `owned-runtime` so that
 removing generated C does not wait on it.
 
-`pe-tier-experiments-start` carries the hold that the task issues of the
-tier experiments (#588 to #594) had from 2026-12-11, with no reason
-posted. Its tasks then, `typed-hot-code` and `baseline-scalar-corpus`, are
-replaced by the phases after it: a typed function is the graph stage's
-with type facts, and stitched code is retired. The hold stays the owner's
-to lift.
+`graph-vectorize` vectorizes one loop shape on ARM64. The rest of the
+vector work is the three phases at the end of this list:
+`vector-x86-64` selects the vector operations on x86-64 and so follows
+`owned-x86-64`, `vector-loop-shapes` adds float reductions, map loops and
+the other integer reductions, and `simd-native-route` compiles explicit
+`nupp.simd` values to the same operations. They come after
+`gpu-map-kernels` so that removing generated C does not wait on them.
+
+The owned backend is held to `clang -O2` on the same graph. The C
+rendering of a graph that clang compiles is `cemit.handlergraph` until
+`clang-comparison` keeps one as a test tool outside `compiler/cemit/`;
+`delete-cemit` follows it in the same phase, so the comparison is never
+without a home.
+
+`pe-tier-experiments-start` is the owner's hold on the phases after it,
+and the owner lifts it. Those phases are the tier experiments (#588 to
+#594): a typed function is the graph stage's with type facts, and no
+phase builds on stitched code.
 
 - [ ] `graph-stage` Compile a guest function through the graph stage and the owned backend (**PHASE**)
   - [ ] `pe-tier-experiments-start` Confirm the tier experiments may start (**MANUAL**)
@@ -861,7 +887,7 @@ to lift.
   - A hot loop tiers up into graph-stage code behind `NUPP_CORE_JIT=1`, agrees with the interpreter, and nothing compiles without the variable.
   - `pe/codetemplate.nupp`, `pe/stitch.nupp` and `runtime/core/stitcher.nupp` are deleted, with the template modules that only they used.
 - [ ] `graph-vectorize` Vectorize integer reduction loops (**PHASE**)
-  - The graph stage has native-only vector operations (load, splat, lane-wise binary and reduction) that `graph.verify` checks, and the owned backend selects them: NEON on ARM64, SSE2 on x86-64.
+  - The graph stage has native-only vector operations (load, splat, lane-wise binary and reduction) that `graph.verify` checks, and the owned backend selects them with NEON on ARM64. The pass runs only for a target whose backend selects them.
   - A `vectorize` pass after `rotate` rewrites an innermost counted loop that reduces a contiguous integer array with a wrapping sum into a vector loop and a scalar remainder, and leaves every other loop as it was.
   - The scalar corpus and generated programs agree with the interpreter with the pass on and off, and a `wsum` workload in `pegraphstagetest` is no slower than `clang -O2` on the same graph.
 - [ ] `guest-aot` Compile guest functions ahead of time (**PHASE**)
@@ -877,6 +903,11 @@ to lift.
   - The runtime's native graphs go through the graph stage and the owned backend on Linux x64 and Windows x64, linked as assembler data, and the full suite passes there.
   - `docs/evidence/backend-quality/` records the same measurements for x86-64.
 - [ ] `owned-runtime` Publish a seed built without generated C and delete generated C (**PHASE**)
+  - [ ] `clang-comparison` Keep the `clang -O2` comparison outside generated C
+    - A C rendering of a native graph lives under `tests/` or `bench/` as a tool that only tests and benchmarks load: it requires no module under `compiler/cemit/`, and no module under `src/` requires it.
+    - `scripts/toolchain.pins` names the clang version the comparison uses, and the measurement refuses to report a clang number from any other version.
+    - `pegraphstagetest` compiles its measured loops (`toggle`, `moves`, `branchy`, `sum`, `sums`, `cells` and `wsum`) with that `clang -O2` from the rendering of the same graph the owned backend compiles, without requiring `nupp.compiler.cemit.handlergraph`, and reports owned backend, clang and their ratio for each loop.
+    - `docs/evidence/backend-quality/` records each loop through `cemit.handlergraph` and through the rendering in one paired run, and the two clang numbers agree within the run's margin.
   - [ ] `owned-runtime-accept` Accept the owned runtime's measured difference (**MANUAL**)
     - A person ticks this task on the phase PR once the owner accepts the differences from the generated-C runtime that `docs/evidence/backend-quality/` records.
   - [ ] `owned-runtime-seed` Publish a core seed built without generated C (**MANUAL**)
@@ -885,9 +916,26 @@ to lift.
   - [ ] `delete-cemit` Delete generated C
     - Door: one-way: removes `scripts/core-c` and the `--c-runtime` option of `scripts/core-bridge`, and the generated-C runtime that seeds before `owned-runtime-seed` build with.
     - `compiler/cemit/`, `scripts/core-c` and the `--c-runtime` bridge option are gone, and `nupp fixpoint` is byte-identical from the new seed.
+    - With `compiler/cemit/` gone, `pegraphstagetest` still compiles its measured loops with the pinned `clang -O2` from `clang-comparison`'s C rendering of the same graph and reports the clang column for each.
 - [ ] `gpu-map-kernels` Emit GPU map kernels from the core lowering (**PHASE**)
   - The WGSL and SPIR-V kernel emitters deleted with the legacy lowerer (`compiler/gpu/`, `vm/kernels.nupp`) are rebuilt over the evaluator's graph of a map kernel, and no path builds a kernel from `functiongraph`.
   - `gpu-conformance` passes on Linux and Windows.
+- [ ] `vector-x86-64` Select the vector operations on x86-64 (**PHASE**)
+  - The owned backend's x86-64 target selects the graph stage's vector operations (load, splat, lane-wise binary and reduction) with SSE2, each form has golden encoding data, and the Win64 C boundary saves the vector registers its convention names.
+  - The `vectorize` pass runs on x86-64, and the scalar corpus and generated programs agree with the interpreter with the pass on and off on Linux x64 and Windows x64.
+  - `pegraphstagetest`'s `wsum` on x86-64 is no slower than the pinned `clang -O2` on the same graph, measured through `clang-comparison`'s rendering, and `docs/evidence/backend-quality/` records the run.
+- [ ] `vector-loop-shapes` Vectorize float reductions, map loops and the other integer reductions (**PHASE**)
+  - The graph stage's vector operations gain float64 lanes and a store that `graph.verify` checks, and the owned backend selects them on ARM64 and x86-64.
+  - The `vectorize` pass rewrites an innermost counted loop that stores an element-wise result of contiguous arrays into a contiguous array. It proves the destination does not overlap a source or guards on it at loop entry, and a test with overlapping arrays gets the scalar loop's result.
+  - It rewrites integer reductions by wrapping sum over 8, 16 and 32-bit elements and by `and`, `or`, `xor`, minimum and maximum.
+  - It rewrites a float64 sum only where a named relaxation contract permits reassociation. Without one the loop stays scalar, and a test shows its result is bit-identical with the pass on and off.
+  - The scalar corpus and generated programs agree with the interpreter with the pass on and off, with empty arrays, lengths that leave a remainder, NaN and signed zero among the cases.
+  - `pegraphstagetest` has one workload for each shape, and each is no slower than the pinned `clang -O2` on the same graph through `clang-comparison`'s rendering.
+- [ ] `simd-native-route` Compile explicit `nupp.simd` values to the vector operations (**PHASE**)
+  - Operations on explicit `nupp.simd` values reach the graph stage as its vector operations, for the integer and float lanes the standard surface declares, and the owned backend selects them on ARM64 and x86-64.
+  - Compiled code calls the scalar lane runtime (`src/nupp/compiler/vm/scalarlanes.nupp`) only for an operation or width the target does not select. A test lists those and shows that compiled code for every other operation makes no such call.
+  - Compiled and interpreted runs of the suites under `tests/integration/simd/` agree bit for bit, and the interpreter keeps the scalar lane runtime.
+  - A float operation is never reassociated or contracted unless a named relaxation contract permits it, and a test compares lane results with the scalar operations in their documented order.
 
 ### Specialized JIT
 
