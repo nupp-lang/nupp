@@ -280,6 +280,22 @@ function M.aModuleWhoseFactsAreReadIsInstalled()
     end)
 end
 
+-- The compiler carries `nupp.vm.storagebinding` as a declaration that requires
+-- `nupp.runtime.contracts`; in this project that module is the project's own.
+function M.aCarriedDeclarationsProjectImportIsInstalled()
+    fixture(function(root, records)
+        assert(fs.mkdir(root .. "/src/nupp"))
+        assert(fs.mkdir(root .. "/src/nupp/runtime"))
+        assert(fs.writeFile(root .. "/src/nupp/runtime/contracts.nupp", "module nupp.runtime.contracts\nexport type CstorageProvider = {name: string}\n"))
+        checkAndKeep(root, records, {"nupp/runtime/contracts"})
+        assert(edges.lookup(records, root .. "/src/nupp/runtime/contracts.nupp"), "the project module is recorded")
+        local inc, restoring = hookedSession(root, records)
+        inc.projectDependencyFingerprint("moduleCallableFact", "nupp.vm.storagebinding\0allocbytes\0callableEffects")
+        testAssert.eq(restoring.isInstalled("nupp.runtime.contracts"), true, "what the carried declaration requires is installed")
+        testAssert.eq(inc.q.stats.checkModule or 0, 0, "loading the declaration checked no project module")
+    end)
+end
+
 function M.verifyModeFailsOnAWrongImage()
     fixture(function(root, records)
         checkAndKeep(root, records, {"top"})

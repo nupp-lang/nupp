@@ -18,6 +18,7 @@ module nupp.compiler.project.incremental
 
 local query = require("nupp.compiler.project.query")
 local parser = require("nupp.compiler.syntax.parser")
+local headerMod = require("nupp.compiler.project.header")
 local cst = require("nupp.compiler.syntax.cst")
 local check = require("nupp.compiler.check")
 local envMod = require("nupp.compiler.project.env")
@@ -1389,6 +1390,30 @@ export function new(rootDir: string, opts: table?): Inc
         end
     end
 
+    -- Before module `name` is read only (its callable facts): a project module is
+    -- offered as itself. A carried one answers from the declaration
+    -- `bundledModule` loads, and loading it checks what its header requires, so
+    -- each of those is offered the same way, transitively (`seen` stops cycles).
+    local function enteringModule(name: string, seen: {[string]: boolean}): nil
+        if seen[name] or checkHook == nil or #q.stack > 0 then
+            return
+        end
+        seen[name] = true
+        local target = modulePath(q, name)
+        if target ~= nil then
+            entering(target, true)
+            return
+        end
+        local text = env.bundledModuleText and env.bundledModuleText(name) or nil
+        if text == nil then
+            return
+        end
+        local header = headerMod.of(name, name, parser.parse(text as string, name))
+        for _, required in ipairs(header.dependencies or {}) do
+            enteringModule(required, seen)
+        end
+    end
+
     -- Full result for a file: parse + check diagnostics, parse result.
     local function apiCheckFile(path: string): CheckResult
         entering(path, false)
@@ -1650,22 +1675,7 @@ export function new(rootDir: string, opts: table?): Inc
         if named ~= nil
             and (name == "moduleCallGuarantees" or name == "moduleCallGuarantee" or name == "moduleCallableFact")
         then
-            local target = modulePath(q, named as string)
-            if target ~= nil then
-                entering(target, true)
-            elseif checkHook ~= nil and #q.stack == 0 then
-                -- A carried declaration answers it, and loading one checks the
-                -- project modules it requires, so those are offered instead.
-                -- shortcut: its requires are read off the carried text by pattern,
-                -- which a computed name escapes (that module is then checked); use
-                -- the declaration's header when one is kept for carried text.
-                local text = require(
-                    "nupp.compiler.bundled"
-                ).source("/" .. (named as string):gsub("%.", "/") .. ".d.nupp")
-                for required in (text or ""):gmatch("require%(%s*[\"']([^\"']+)[\"']%s*%)") do
-                    entering(modulePath(q, required as string), true)
-                end
-            end
+            enteringModule(named as string, {})
         end
 
         return projectFingerprint(name, key)
