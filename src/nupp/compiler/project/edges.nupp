@@ -304,7 +304,11 @@ export function checkedRecord(inc: any, path: string): (Record?, string?)
     end
     -- Plain Lua answers a reader through more than its interface, so it is
     -- always checked where it is read, as parallel check workers do.
+    -- A file the index does not list under this path (a require that names it in
+    -- other letter case, on a file system that ignores case) is named the way the
+    -- session checked it.
     local name = encoding(inc).names[normalize(path)]
+        or require("nupp.compiler.project.env").moduleNameForPath(inc.env, path)
     if name ~= nil and not path:match("%.lua$") then
         local interface, image = interfaceOf(inc, name as string, path)
         if image ~= nil then
