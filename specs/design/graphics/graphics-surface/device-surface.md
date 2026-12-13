@@ -312,7 +312,7 @@ justification far better than the windowed pair does.
 
 `src/nupp/cli/internal/terminal.nupp` is output-only: styles and color
 mode, with `isatty` through FFI in `terminalhost.nupp` beside it.
-**Nupp cannot read a keypress at all** — not
+**Nupp cannot read a keypress at all**: not
 an arrow key, not an escape, not a ctrl chord. A tool that wants a picker, a
 prompt that ESC cancels, or a progress display that responds to a key has no
 way to do it, and the tool suite is named as one of Nupp's strongest areas
