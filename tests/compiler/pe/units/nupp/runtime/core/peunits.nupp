@@ -426,3 +426,12 @@ export function localStruct(word: uint64): uint64
         return held.word + held.count
     end
 end
+
+cdef function nupp_pe_units_flag(word: int64, flag: int32): uint64
+
+-- A literal passed where a foreign function takes 32 bits.
+export function narrowLiteral(p: Mixed*): uint64
+    @unsafe do
+        return nupp_pe_units_flag(p.wide, 1)
+    end
+end

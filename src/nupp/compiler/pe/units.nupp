@@ -467,7 +467,8 @@ export function lowered(d: any, rules: any, args: any, e: any): any
     ctx = context(d, rules, owner, function(node: any, kind: string?): integer?
         for i, x in ipairs(exprs) do
             if x == node then
-                return rules.lift(args[i], kind)
+                -- A literal is a constant of the 32-bit kind the callee takes.
+                return rules.lift(rules.literal(node, args[i], kind), kind)
             end
         end
         if node == n then

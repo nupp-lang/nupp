@@ -60,7 +60,8 @@ local FIXTURE_ROOTS = {
     "signedAgainstWord",
     "narrowAgainstLiteral",
     "aboveHalf",
-    "localStruct"
+    "localStruct",
+    "narrowLiteral"
 }
 
 -- The units of the runtime whose failure the native profile prepares, by
@@ -708,6 +709,35 @@ function M.aStructOfTheUnitsModuleIsMadeInItsFrame()
     local r = runtime()
     assert(operations(r, "localStruct"):find(" NativeLocal:voidptr ", 1, true), operations(r, "localStruct"))
     test.eq(8, answer(fixture(r, "localStruct"), 5), "the two fields of the struct")
+end
+
+-- What `machine` answers given `argument` and the calls it makes, each
+-- with its arguments, where every call answers `word`.
+local function called(machine, argument, word)
+    local memory = {bytes = table.move(image, 1, BYTES, 1, {}), stackBase = STACK}
+    local trace = {}
+    local hooks = {
+        call = function(_, _, passed)
+            trace[#trace + 1] = "(" .. table.concat(passed, ",") .. ")"
+            return oracle.OK, word, 0
+        end
+    }
+    local result = oracle.run(machine, {argument}, memory, hooks, 1000)
+    test.eq(oracle.OK, result.status)
+
+    return table.concat(trace, " ") .. " -> " .. result.word
+end
+
+-- A literal given to a foreign function that takes 32 bits is a constant
+-- of that kind, as `functiongraph` lowers it, beside the field the unit
+-- loads.
+function M.aLiteralIsAConstantOfTheThirtyTwoBitsItIsGivenTo()
+    local r = runtime()
+    local made = operations(r, "narrowLiteral")
+    assert(made:find(" NativeConstant:int32 ", 1, true), made)
+    local mine = called(fixture(r, "narrowLiteral"), 64, 9)
+    test.eq(mine, called(reference(r, FIXTURE .. ".narrowLiteral"), 64, 9))
+    assert(mine:find("," .. wordAt(64) .. ",1%)"), mine)
 end
 
 -- A scoped unit that receives an owner is refused for that, whatever else

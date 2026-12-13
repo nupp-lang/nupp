@@ -387,6 +387,9 @@ local function unitWord(x: any): any
     return x
 end
 
+-- The kinds of 32 bits a unit's physical graph projects.
+const NARROW_KINDS: {[string]: boolean} = {int32 = true, uint32 = true}
+
 -- Writes `x` to variable `slot`; `initial` when the write declares it, which
 -- for a variable in a cell makes the cell.
 local function write(ev: any, node: any, slot: any, x: any, initial: boolean?): nil
@@ -950,6 +953,34 @@ local function unitCompared(ev: any, e: any, a: any, b: any): any
     return typed(b.value, kind)
 end
 
+-- `x`, the value of checked expression `written`, where a unit's source
+-- gives it to what holds `kind`: an integer literal is a constant of a
+-- 32-bit kind where that is the kind, as the native profile lowers the
+-- literal in a physical graph (`nativegraph.literal`), and anything else is
+-- as it was.
+local function unitLiteral(ev: any, written: any, x: any, kind: string?): any
+    if ev.unit == nil
+        or kind == nil
+        or not NARROW_KINDS[kind]
+        or ev.g.nativePhysical == nil
+        or not isKnown(x)
+        or x.kind ~= nil
+        or math.type(x.value) ~= "integer"
+        or x.value < 0
+        or x.value > NARROW_MOST
+    then
+        return x
+    end
+    while written ~= nil and written.kind == "paren" do
+        written = written.expr
+    end
+    if written == nil or written.kind ~= "number" then
+        return x
+    end
+
+    return typed(x.value, kind as string)
+end
+
 -- `not t` as a unit's source writes it of a pointer's nil test `t`, or of
 -- such a `not`: the test compared with false, as `functiongraph` writes
 -- it, and never the pointer's other test or the test itself. The physical
@@ -1350,7 +1381,10 @@ local function primitiveRules(ev: any, node: any): any
         -- The function whose body the call is in, and whether its value is
         -- discarded (a call statement).
         within = ev.frames[#ev.frames].fn,
-        statement = ev.statement == node
+        statement = ev.statement == node,
+        literal = function(written: any, x: any, kind: string?): any
+            return unitLiteral(ev, written, x, kind)
+        end
     }
 end
 
