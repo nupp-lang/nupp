@@ -955,9 +955,6 @@ local function buildOne(root: string?, opts: project.BuildOptions?): integer
     return 0
 end
 
---- Builds one selected platform or every configured platform. The per-platform loop
---- lives above `buildOne` so each result commits its own state and a later failure does
---- not invalidate an earlier output.
 --- Removes the `previous` outputs of a target that `outputs` no longer has,
 --- except those under `retainedPrefix`. On Windows, differently cased paths
 --- name one file, so retiring a case alias keeps an output the target still
@@ -977,6 +974,9 @@ function project.retireOutputs(previous: {string}, outputs: {[string]: boolean},
     end
 end
 
+--- Builds one selected platform or every configured platform. The per-platform loop
+--- lives above `buildOne` so each result commits its own state and a later failure does
+--- not invalidate an earlier output.
 function project.build(root: string?, opts: project.BuildOptions?): integer
     root, opts = root or ".", (opts or {}) as project.BuildOptions
     if opts.platform ~= "all" then
