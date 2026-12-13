@@ -40,9 +40,9 @@ end
 
 -- The lists a registered module has to be in, as sets of module names.
 local function standardLists(root)
-    local envText = read(root .. "/src/nupp/compiler/project/env.nupp")
+    local mapText = read(root .. "/src/nupp/compiler/project/carried.nupp")
     local pathMap = {}
-    for name in envText:gmatch('%["([%w_%.]+)"%]%s*=%s*"/') do
+    for name in mapText:gmatch('%["([%w_%.]+)"%]%s*=%s*"/') do
         pathMap[name] = true
     end
     local manifest = assert(loadfile(root .. "/nupp.lua"))()
@@ -62,7 +62,7 @@ local function standardLists(root)
     end
 
     return {
-        {label = "the env.nupp module path map", names = pathMap},
+        {label = "the carried.nupp module path map", names = pathMap},
         {label = "the nupp.lua compiler pack", names = pack},
         {label = "standardsurface.nupp", names = classified},
     }
@@ -298,14 +298,14 @@ local SEEDED = {
 function M.theListCheckReportsWhatIsMissing()
     local problems = listProblems(SEEDED, FIXTURES, {nuppseeded = {name = "seeded"}})
     local text = table.concat(problems, "\n")
-    assert(text:find("seededbuiltin is missing from the env.nupp module path map", 1, true), text)
+    assert(text:find("seededbuiltin is missing from the carried.nupp module path map", 1, true), text)
     assert(text:find("seededbuiltin.reader is missing from standardsurface.nupp", 1, true), text)
     assert(text:find("nupp.runtime.provider.seeded is missing from the nupp.lua compiler pack", 1, true), text)
     assert(text:find("library nuppseeded is file seeded in libraries.STANDARD, not nupp_seeded", 1, true), text)
     local missing = listProblems(SEEDED, FIXTURES, {})
     assert(table.concat(missing, "\n"):find("library nuppseeded is missing from libraries.STANDARD", 1, true))
     -- What every list has is not reported.
-    assert(not text:find("seededbuiltin.reader is missing from the env.nupp", 1, true), text)
+    assert(not text:find("seededbuiltin.reader is missing from the carried.nupp", 1, true), text)
 end
 
 function M.theScanReportsEachWayOfReachingABuiltin()
