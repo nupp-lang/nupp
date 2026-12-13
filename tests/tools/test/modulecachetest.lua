@@ -141,6 +141,22 @@ function M.aModuleKeepsOneChunk()
     end)
 end
 
+function M.keepingAChunkLeavesAnotherProcesssStagingFile()
+    keptFixture(function(corechunk, directory, path, key, text, chunk)
+        local edges = require("nupp.compiler.project.edges")
+        local prefix = directory .. "/chunks/" .. edges.contentDigest(path) .. "-"
+        -- What another process keeping the same module has staged but not yet
+        -- renamed into place (`fs.writeFile`), beside an older chunk.
+        local staged = prefix .. "other.buf.123-456.tmp"
+        local stale = prefix .. "older.buf"
+        assert(fs.writeFile(staged, "staged"))
+        assert(fs.writeFile(stale, "old"))
+        corechunk.keepModule(directory, path, key, text, chunk)
+        test.eq(fs.exists(stale), false, "keeping the chunk dropped the module's older one")
+        test.eq(fs.exists(staged), true, "the other process's staging file is still there")
+    end)
+end
+
 function M.aRemovedModulesChunkIsGoneAfterTheNextKeep()
     keptFixture(function(corechunk, directory, path, key, text, chunk)
         local edges = require("nupp.compiler.project.edges")
