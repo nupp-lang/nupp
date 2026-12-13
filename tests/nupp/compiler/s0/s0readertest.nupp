@@ -110,10 +110,11 @@ block2(v11: v128):
         assert(vectors.aux[at] == ir.SHAPE_I64X2)
     end
     assert(ir.isVector(ir.V128) and ir.floatBank(ir.V128) and not ir.isFloat(ir.V128))
-    -- A vector reaches only the vector operations, and a lane shape or an
-    -- operator the backend has no form for is refused.
+    -- A vector reaches only the vector operations, and a lane shape, a
+    -- literal or an operator the backend has no form for is refused.
     local refused = {
         "v2 = vsplat.i32x4 0\n    return v0",
+        "v2 = vsplat.i64x2 1\n    return v0",
         "v2 = vsplat.i64x2 0\n    v3 = vreduce.i64x2 mul v2\n    return v3",
         "v2 = vsplat.i64x2 0\n    v3 = iadd v2, v2\n    return v0",
         "v2 = vsplat.i64x2 0\n    store v2, v0\n    return v0",

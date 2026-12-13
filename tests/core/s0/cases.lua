@@ -962,6 +962,84 @@ block0(v0: i64):
             end
         },
         {
+            -- Two selects of one comparison both read its flags, across
+            -- the add of a literal between them: it is compared once and
+            -- never made a value.
+            name = "sharedselects",
+            text = [[
+function %both(i64, i64, i64, i64) -> i64 tail {
+block0(v0: i64, v1: i64, v2: i64, v3: i64):
+    v4 = icmp ult v0, v1
+    v5 = select v4, v2, v3
+    v6 = iconst.i64 100
+    v7 = iadd v5, v6
+    v8 = select v4, v3, v2
+    v9 = iconst.i64 1000
+    v10 = imul v7, v9
+    v11 = iadd v10, v8
+    return v11
+}
+]],
+            runs = {
+                {args = {1, 2, 3, 4}, result = 103004},
+                {args = {2, 1, 3, 4}, result = 104003},
+                {args = {-1, 1, 3, 4}, result = 104003}
+            },
+            check = function(codes)
+                assert(inspect.count(codes, "both", inspect.isConditionalSet) == 0, "the selects' test is a value")
+                assert(inspect.count(codes, "both", inspect.isConditionalSelect) == 2, "a select of each choice")
+                assert(inspect.count(codes, "both", inspect.isCompare) == 1, "the selects compare once")
+            end
+        },
+        {
+            -- A word at a literal index, scaled by a shift or by a
+            -- multiplication, is read and written at that offset from its
+            -- base: the index is never made, shifted or added.
+            name = "literalindex",
+            text = [[
+function %indexed(i64, i64) -> i64 tail {
+    ss0 = explicit_slot 64, align = 16
+block0(v0: i64, v1: i64):
+    v2 = stack_addr.i64 ss0
+    v3 = iconst.i64 5
+    v4 = iconst.i64 3
+    v5 = ishl v3, v4
+    v6 = iadd v2, v5
+    store v0, v6
+    v7 = iconst.i64 2
+    v8 = iconst.i64 8
+    v9 = imul v7, v8
+    v10 = iadd v2, v9
+    store v1, v10
+    store v1, v2+48
+    store v0, v2+24
+    v11 = load.i64 v2+40
+    v12 = load.i64 v2+16
+    v13 = iconst.i64 6
+    v14 = ishl v13, v4
+    v15 = iadd v2, v14
+    v16 = load.i64 v15
+    v17 = iconst.i64 3
+    v18 = imul v17, v8
+    v19 = iadd v2, v18
+    v20 = load.i64 v19
+    v21 = bxor v11, v20
+    v22 = bxor v12, v16
+    v23 = bor v21, v22
+    v24 = isub v11, v12
+    v25 = iadd v24, v23
+    return v25
+}
+]],
+            runs = {{args = {7, 3}, result = 4}, {args = {100, 1}, result = 99}},
+            check = function(codes)
+                assert(inspect.count(codes, "indexed", inspect.isShiftImmediate) == 0, "a literal index is shifted")
+                assert(inspect.count(codes, "indexed", inspect.isMultiply) == 0, "a literal index is multiplied")
+                assert(inspect.count(codes, "indexed", inspect.isAddShifted) == 0, "a literal index is added")
+                assert(inspect.count(codes, "indexed", inspect.isMoveWide) == 0, "a literal index is made")
+            end
+        },
+        {
             -- A branch on a comparison something else reads too still
             -- branches on its flags.
             name = "sharedflags",

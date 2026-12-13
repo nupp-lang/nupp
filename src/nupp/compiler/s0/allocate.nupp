@@ -631,24 +631,18 @@ local function registers(f: ir.Function, a: allocate.Allocation, target: allocat
         local victim: integer = 0
         local copied = hint[v] ~= 0 and a.location[hint[v]] or 0
         local placedAt = fixed[v]
-        -- Saving, a value that only C calls cross keeps a register they
-        -- preserve when one is free, and needs no save then.
-        local keep = saving and (a.acrossLoopCall[v] == true or a.acrossC[v] and not a.acrossInternal[v])
         local rank: integer = 0
         for _, reg in ipairs(list) do
             local old = occupied[reg]
             if old ~= 0 and a.finish[old] < a.start[v] then
                 occupied[reg], old = 0, 0
             end
-            if saving
-                or (not a.acrossInternal[v] or target.preservedInternal[reg])
-                and (not a.acrossC[v] or target.preservedC[reg])
-            then
+            -- Not saving, a value takes only a register every call it
+            -- crosses preserves.
+            if survives(a, target, v, reg) then
                 if old == 0 then
                     local score: integer = 1
-                    if keep and survives(a, target, v, reg) then
-                        score = 4
-                    elseif reg == placedAt then
+                    if reg == placedAt then
                         score = 3
                     elseif reg == copied then
                         score = 2
@@ -1202,7 +1196,8 @@ local function crossings(f: ir.Function, a: allocate.Allocation, preserved: inte
     -- path from one of its iterations to the next, where a save and a
     -- reload would be; what was made before the loop is only read in it,
     -- and reloads off that path. So the loop's own values come first, and
-    -- the others take what is left, the most used first.
+    -- the others take what is left, the most used first. They are integer
+    -- registers (`preserved` counts those): a float takes none of them.
     local own: integer = 0
     local others: {integer} = {}
     local uses: {integer} = zeros(#f.valueKinds)
@@ -1210,7 +1205,7 @@ local function crossings(f: ir.Function, a: allocate.Allocation, preserved: inte
         uses[value] = uses[value] + 1
     end
     for v = 1, #f.valueKinds do
-        if a.acrossLoopCall[v] then
+        if a.acrossLoopCall[v] and not ir.floatBank(f.valueKinds[v]) then
             local d = f.definitions[v]
             local block: integer = d < 0 and -d or 0
             if d > 0 then
