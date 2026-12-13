@@ -133,6 +133,12 @@ export record Inc
     --- Checks a module whose dependencies the caller has already made ready.
     checkReadyFile: function(path: string): CheckResult
 
+    --- Checks a module as `checkReadyFile` does, and a check of it made inside a
+    --- require cycle entered elsewhere, which read an interface still growing, is
+    --- made again against the finished one even in a session that does not settle
+    --- cycles: what a record of what the check read needs.
+    settleFile: function(path: string): CheckResult
+
     --- The overlay-aware project declaration and module index.
     projectIndex: function(): any
 
@@ -1347,7 +1353,7 @@ export function new(rootDir: string, opts: table?): Inc
     -- the module as `unknown`. Asked for its interface first, the re-entrant edge
     -- finds the interface query itself active instead, which memoizes nothing, and
     -- the outer query records the finished answer.
-    local function checkEntered(path: string): CheckResult
+    local function checkEntered(path: string, settle: boolean?): CheckResult
         local name = checkedModuleName(path)
         if name ~= nil and modulePath(q, name as string) == path then
             q:get("moduleInterface", name as string)
@@ -1359,7 +1365,7 @@ export function new(rootDir: string, opts: table?): Inc
         -- is what an unfinished interface gets wrong; its dependents are then
         -- validated against the new answer. Catalog lowering also reads selected
         -- signatures and packs, even for calls that pass against an open interface.
-        if result and result.partial and #q.stack == 0 and (settleCycles or refuses(result.diags)) then
+        if result and result.partial and #q.stack == 0 and (settle or settleCycles or refuses(result.diags)) then
             settling = {path = path, roots = result.partial}
             local rechecked, again = pcall(q.recompute, q, "checkModule", path)
             settling = nil
@@ -1808,6 +1814,9 @@ export function new(rootDir: string, opts: table?): Inc
         diskChanged = apiDiskChanged,
         checkFile = apiCheckFile,
         checkReadyFile = apiCheckReadyFile,
+        settleFile = function(path: string): CheckResult
+            return checkEntered(path, true)
+        end,
         projectIndex = apiProjectIndex,
         projectFiles = apiProjectFiles,
         fileText = apiFileText,

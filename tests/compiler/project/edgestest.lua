@@ -145,6 +145,29 @@ function M.aMissingRecordIsCheckedForItsReaders()
     end)
 end
 
+-- A file the project index lists under no path the session checked it by (a
+-- require in other letter case, where the file system ignores case) is named
+-- as the session names it, so its record still carries its interface.
+function M.aFileTheIndexDoesNotNameIsRecordedUnderTheSessionsName()
+    fixture(function(root, records)
+        local inc = session(root)
+        local leaf = root .. "/src/leaf.nupp"
+        inc.checkFile(leaf)
+        local modules = {}
+        for name, path in pairs(inc.projectIndex().modules) do
+            if name ~= "leaf" then
+                modules[name] = path
+            end
+        end
+        local unlisted = setmetatable({projectIndex = function()
+            return {modules = modules}
+        end}, {__index = inc})
+        local record = assert(edges.checkedRecord(unlisted, leaf))
+        testAssert.eq(record.name, "leaf", "named by the session")
+        assert(type(record.image) == "table" and type(record.interface) == "string", "with its interface")
+    end)
+end
+
 -- The diagnostics of checking `name` in `inc` that are errors.
 local function errorsOf(inc, root, name)
     local errors = {}
@@ -293,6 +316,31 @@ function M.aCarriedDeclarationsProjectImportIsInstalled()
         inc.projectDependencyFingerprint("moduleCallableFact", "nupp.vm.storagebinding\0allocbytes\0callableEffects")
         testAssert.eq(restoring.isInstalled("nupp.runtime.contracts"), true, "what the carried declaration requires is installed")
         testAssert.eq(inc.q.stats.checkModule or 0, 0, "loading the declaration checked no project module")
+    end)
+end
+
+-- A `nupp check` session, or a parallel check worker, does not settle cycles:
+-- pong, checked inside ping's cycle, keeps the check that read ping half done.
+-- Its record is made from a check against the finished cycle, so a later
+-- reader installs both rather than checking them again.
+function M.aModuleCheckedInsideACycleIsRecordedWhereCyclesAreNotSettled()
+    fixture(function(root, records)
+        local reader = "module reader\nlocal ping = require('ping')\nexport function run(): integer return ping.ping() end\n"
+        assert(fs.writeFile(root .. "/src/reader.nupp", reader))
+        local inc = incremental.new(root, {config = {include = {"src"}}, cacheDir = root .. "/cache"})
+        inc.checkFile(root .. "/src/reader.nupp")
+        local pong = root .. "/src/pong.nupp"
+        local memo = assert(inc.q.memo.checkModule[pong], "pong was checked under its own path")
+        assert(memo.value.partial ~= nil, "pong was checked inside ping's cycle")
+        local record = assert(edges.checkedRecord(inc, pong), "pong is recorded")
+        testAssert.eq(record.name, "pong", "with its interface")
+        edges.keepChecked(records, inc, {})
+        assert(fs.writeFile(root .. "/src/reader.nupp", (reader:gsub("return ping.ping%(%)", "return ping.ping() + 0"))))
+        local again, restoring = hookedSession(root, records)
+        testAssert.eq(errorsOf(again, root, "reader"), "")
+        testAssert.eq(restoring.isInstalled("ping"), true, "the cycle is installed")
+        testAssert.eq(restoring.isInstalled("pong"), true)
+        testAssert.eq(again.q.stats.checkModule, 1, "the reader alone is checked")
     end)
 end
 

@@ -288,8 +288,17 @@ end
 
 --- The record of session `inc`'s finished check of the module at `path`, with
 --- its interface image, or nil and why there is none.
+---
+--- A module checked inside a require cycle entered elsewhere read an interface
+--- still growing, which is no record of what it reads; it is checked again
+--- against the finished one first, as a session that settles cycles does when
+--- the module is asked for itself.
 export function checkedRecord(inc: any, path: string): (Record?, string?)
     local memo = inc.q.memo.checkModule and inc.q.memo.checkModule[path]
+    if memo and memo.value and memo.value.partial then
+        pcall(inc.settleFile, path)
+        memo = inc.q.memo.checkModule[path]
+    end
     local value = memo and memo.value
     if not value or value.moduleType == nil or value.partial then
         return nil, "its check was partial or failed"
@@ -322,10 +331,8 @@ end
 --- Keeps a record of every module session `inc` checked whole in this process,
 --- once each (`written` remembers which), from its check's own dependencies.
 ---
---- A module checked inside a require cycle entered elsewhere read an interface
---- still growing, which is no record of what it reads; it is checked again
---- against the finished one first, as a session that settles cycles does when
---- the module is asked for itself.
+--- Every such module (`checkedRecord`) is checked again before any record is
+--- made, so a reader's record names the finished interfaces it reads.
 export function keepChecked(records: Records, inc: any, written: {[string]: boolean}): nil
     local partial: {string} = {}
     for path, memo in pairs(inc.q.memo.checkModule or {}) do
@@ -335,7 +342,7 @@ export function keepChecked(records: Records, inc: any, written: {[string]: bool
     end
     table.sort(partial)
     for _, path in ipairs(partial) do
-        pcall(inc.checkReadyFile, path)
+        pcall(inc.settleFile, path)
     end
     -- Making a record asks each import's interface digest, which checks an import
     -- nothing checked yet; that one is kept too, on the next pass, or it would be
