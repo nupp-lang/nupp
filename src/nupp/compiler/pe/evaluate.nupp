@@ -510,6 +510,9 @@ local function materialize(ev: any, x: any): integer
         id = builder.emit(b, "NativePointer", {word}, "voidptr")
     elseif kind == "boolean" then
         id = builder.emit(b, "NativeBoolean", {v}, "boolean")
+    elseif kind == "int32" or kind == "uint32" then
+        -- A literal a unit compares a 32-bit field with, as the field's kind.
+        id = builder.emit(b, "NativeConstant", {tostring(v)}, kind)
     elseif kind == "float64" then
         local word = builder.emit(b, "NativeConstant", {string.format("0x%016x", numeric.bits(v))}, "uint64")
         id = builder.emit(b, "NativeFloatFromBits", {word}, "float64")
@@ -779,7 +782,7 @@ local function compare(ev: any, node: any, op: string, a: any, b: any): any
         refuse(ev, node, "comparison of a value that may be nil")
     end
     local ka, kb = kindOf(ev, a), kindOf(ev, b)
-    if ka == kb and (ka == "int64" or ka == "boolean" and op == "==") then
+    if ka == kb and (ka == "int64" or ka == "int32" or ka == "uint32" or ka == "boolean" and op == "==") then
         return emit(ev, "NativeICmp", {lift(ev, node, a), lift(ev, node, b), op}, "boolean")
     elseif ka == kb and ka == "float64" then
         return emit(ev, "NativeFCmp", {lift(ev, node, a), lift(ev, node, b), op}, "boolean")
@@ -881,7 +884,15 @@ local INVERSE: {[string]: string} = {["=="] = "~=", ["<"] = ">=", ["<="] = ">", 
 local function compareNot(ev: any, node: any, op: string, a: any, b: any): any
     if not (isKnown(a) and isKnown(b)) and not isOptional(a) and not isOptional(b) then
         local ka, kb = kindOf(ev, a), kindOf(ev, b)
-        if ka == kb and (ka == "int64" or ka == "uint64" or (ka == "boolean" or ka == "voidptr") and op == "==") then
+        if ka == kb
+            and (
+                ka == "int64"
+                or ka == "uint64"
+                or ka == "int32"
+                or ka == "uint32"
+                or (ka == "boolean" or ka == "voidptr") and op == "=="
+            )
+        then
             return emit(ev, "NativeICmp", {lift(ev, node, a), lift(ev, node, b), INVERSE[op]}, "boolean")
         elseif ka == kb and ka == "float64" and op == "==" then
             return emit(ev, "NativeFCmp", {lift(ev, node, a), lift(ev, node, b), "~="}, "boolean")
@@ -904,6 +915,39 @@ local function compareNot(ev: any, node: any, op: string, a: any, b: any): any
     end
 
     return negate(ev, t)
+end
+
+-- The most a literal a unit compares a 32-bit value with may be, so that it
+-- reads alike as either 32-bit kind.
+const NARROW_MOST = 0x7fffffff
+
+-- `b`, the right operand of core comparison `e` whose left operand is `a`,
+-- as a unit compares it: a known integer compared with an unknown value of
+-- another integer kind is a constant of that value's kind, where the native
+-- profile compares the two at that kind (`unit.compared`). It does for a
+-- constant on the right of a value of an exact kind, which `functiongraph`
+-- lowers as a constant of the left operand's kind. A constant too large to
+-- read alike as either kind is left as it is, and refused.
+local function unitCompared(ev: any, e: any, a: any, b: any): any
+    if ev.unit == nil
+        or e.node == nil
+        or isKnown(a)
+        or isOptional(a)
+        or not isKnown(b)
+        or math.type(b.value) ~= "integer"
+    then
+        return b
+    end
+    local kind = kindOf(ev, a)
+    local narrow = kind == "int32" or kind == "uint32"
+    if kindOf(ev, b) == kind or b.value < 0 or narrow and b.value > NARROW_MOST then
+        return b
+    end
+    if not narrow and kind ~= "int64" and kind ~= "uint64" or not ev.unit.compared(e.node, kind) then
+        return b
+    end
+
+    return typed(b.value, kind)
 end
 
 -- `not t` as a unit's source writes it of a pointer's nil test `t`, or of
@@ -2475,7 +2519,7 @@ local function evalExpression(ev: any, e: any): any
         local operand = e.operand
         if e.op == "not" and operand.kind == "binop" and COMPARISON[operand.op] then
             local a = eval(ev, operand.lhs)
-            local b = eval(ev, operand.rhs)
+            local b = unitCompared(ev, operand, a, eval(ev, operand.rhs))
             if ev.unit ~= nil and e.node ~= nil and e.node ~= operand.node and (knownNil(a) or knownNil(b)) then
                 -- `not (x == nil)` as written, which is not `x ~= nil`.
                 local t = compare(ev, operand, operand.op, a, b)
@@ -2489,7 +2533,11 @@ local function evalExpression(ev: any, e: any): any
         return unary(ev, e, e.op, eval(ev, operand))
     elseif kind == "binop" then
         local a = eval(ev, e.lhs)
-        return binary(ev, e, e.op, a, eval(ev, e.rhs))
+        local b = eval(ev, e.rhs)
+        if COMPARISON[e.op] then
+            b = unitCompared(ev, e, a, b)
+        end
+        return binary(ev, e, e.op, a, b)
     elseif kind == "cast" then
         return cast(ev, e)
     elseif kind == "cond" then

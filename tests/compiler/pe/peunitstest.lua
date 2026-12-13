@@ -53,13 +53,15 @@ local FIXTURE_ROOTS = {
     "ownerFromCall",
     "ownerHeldToReturn",
     "ownerReleasedAtScopeEnd",
-    "twoOwners"
+    "twoOwners",
+    "signedAgainstWord",
+    "narrowAgainstLiteral"
 }
 
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
 -- The fewest units the evaluator builds: the count only goes up.
-local FLOOR = 1505
+local FLOOR = 1516
 
 local routed
 
@@ -598,6 +600,28 @@ function M.aTypedPointerTestedAgainstNilIsReadPastTheTest()
     local parameter = fixture(r, "guardedParameter")
     test.eq(7, answer(parameter, 0), "a null parameter")
     test.eq(wordAt(64 + 8), answer(parameter, 64), "the value of the link given")
+end
+
+-- A value compared with a constant of another integer kind on its right is
+-- compared at its own kind: an `int64` field with a `uint64` constant, and
+-- a `uint32` field with a literal.
+function M.aValueIsComparedWithAConstantAtItsOwnKind()
+    local r = runtime()
+    local field = {}
+    for index = 1, 16 do
+        field[256 + index] = 0
+    end
+    local signed = fixture(r, "signedAgainstWord")
+    test.eq(2, answer(signed, 256, field), "a field of zero")
+    field[257] = 1
+    test.eq(1, answer(signed, 256, field), "a field of one")
+    local narrow = fixture(r, "narrowAgainstLiteral")
+    test.eq(2, answer(narrow, 256, field), "a narrow field of zero")
+    field[268] = 128
+    test.eq(1, answer(narrow, 256, field), "a narrow field with its top bit set")
+    -- The four bytes after the field are not the field's.
+    field[268], field[269] = 0, 1
+    test.eq(2, answer(narrow, 256, field), "a narrow field of zero before other bytes")
 end
 
 -- A scoped unit that receives an owner is refused for that, whatever else

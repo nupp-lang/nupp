@@ -195,6 +195,35 @@ export function ownerTakenByCall(ctx: voidptr, text: uint64): uint64
     end
 end
 
+export struct Mixed
+    wide: int64
+    narrow: uint32
+end
+
+const WORD_ONE: uint64 = 1ULL
+
+-- A value compared with a constant of another integer kind, on its right:
+-- compared at the value's kind, as `functiongraph` lowers the constant.
+export function signedAgainstWord(p: Mixed*): uint64
+    @unsafe do
+        if p.wide == WORD_ONE then
+            return 1ULL
+        end
+
+        return 2ULL
+    end
+end
+
+export function narrowAgainstLiteral(p: Mixed*): uint64
+    @unsafe do
+        if p.narrow ~= 0 then
+            return 1ULL
+        end
+
+        return 2ULL
+    end
+end
+
 export struct Link
     next: Link*?
     value: uint64

@@ -320,6 +320,27 @@ local function hooks(d: any): any
 
         return nil
     end
+    -- Whether the native profile compares at `kind` where checked
+    -- comparison `node` has a value of that kind on its left and a constant
+    -- on its right: the left operand's checked type says the kind the
+    -- profile compares at, and it lowers an integer literal as a constant
+    -- of any integer kind and a named constant as one of a 64-bit kind.
+    made.compared = function(node: any, kind: string): boolean
+        if node.kind ~= "binop" or node.lhs == nil or node.rhs == nil then
+            return false
+        end
+        local written = node.rhs
+        while written.kind == "paren" do
+            written = written.expr
+        end
+        if nativegraph.kind(node.lhs.inferredType) ~= kind then
+            return false
+        elseif written.kind == "number" then
+            return kind == "int64" or kind == "uint64" or d.g.nativePhysical ~= nil
+        end
+
+        return (written.kind == "name" or written.kind == "dotIndex") and (kind == "int64" or kind == "uint64")
+    end
     made.merged = physical.copyValue
     made.parameter = function(rules: any, index: integer, value: integer): integer
         local parameter = owner.body.params[index]
