@@ -94,6 +94,7 @@ local function unknownSummary(): analysis.Summary
     out.top = true
     out.topYields = true
     out.escape = escapeeffects.conservative()
+
     return out
 end
 
