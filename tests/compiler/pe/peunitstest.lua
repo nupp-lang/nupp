@@ -170,12 +170,16 @@ end
 
 local VARIANTS, POLICIES = 6, 3
 
+-- The steps a run is given, and the steps both lowerings are given again
+-- where only one of them ended within those.
+local FUEL, LONG_FUEL = 20000, 2000000
+
 -- What `machine` does given the arguments of `variant`, with every call it
 -- makes answering by `policy` (zero, one, or an address that moves on with
 -- each call): its status and result, the calls it made with their
 -- arguments, in order, and the memory below the stack it left. A stack
 -- address reads as "stack", since two lowerings lay their slots out apart.
-local function behaviour(machine, variant, policy)
+local function behaviour(machine, variant, policy, fuel)
     local memory = {bytes = table.move(image, 1, BYTES, 1, {}), stackBase = STACK}
     local trace = {}
     local hooks = {
@@ -195,7 +199,7 @@ local function behaviour(machine, variant, policy)
             return oracle.OK, (#trace * 72) % STACK, 0
         end
     }
-    local result = oracle.run(machine, arguments(machine.nparams[1], variant), memory, hooks, 20000)
+    local result = oracle.run(machine, arguments(machine.nparams[1], variant), memory, hooks, fuel or FUEL)
     if result.status == oracle.FUEL or result.status == oracle.UNSUPPORTED then
         return nil
     end
@@ -235,7 +239,8 @@ end
 -- same function does: the same result, the same calls with the same
 -- arguments in the same order, and the same memory, for each set of
 -- arguments and each way its callees answer. A unit is compared wherever
--- both run to an end, which a failed load or a trap is.
+-- both run to an end, which a failed load or a trap is, and a run only one
+-- of them ends is a difference.
 function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
     local r = runtime()
     local compared, runs, skipped, differing = 0, 0, {}, {}
@@ -252,7 +257,18 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
                 for policy = 1, POLICIES do
                     local a, result = behaviour(mine, variant, policy)
                     local b = behaviour(theirs, variant, policy)
-                    if a ~= nil and b ~= nil then
+                    if (a == nil) ~= (b == nil) then
+                        a, result = behaviour(mine, variant, policy, LONG_FUEL)
+                        b = behaviour(theirs, variant, policy, LONG_FUEL)
+                    end
+                    if (a == nil) ~= (b == nil) then
+                        ran = ran + 1
+                        differing[
+                            #differing + 1
+                        ] = (
+                            "%s (arguments %d, callees %d): only %s runs to an end"
+                        ):format(name, variant, policy, a and "the evaluator's" or "functiongraph's")
+                    elseif a ~= nil then
                         ran = ran + 1
                         answered = answered + (result.status == oracle.OK and 1 or 0)
                         calling = calling + (a:find("^[^\n]*\n[^\n]*\n[^\n]") and 1 or 0)
@@ -356,8 +372,8 @@ function M.aNativePointerComparedWithNilIsTested()
 
         test.eq(1, run(0), name .. ": a null result is nil")
         assert(run(128) ~= 1, name .. ": a result that is not null")
-        -- The callee is called or inlined; either way the answer is the word's.
-        assert(calls == 0 or calls == 2, name .. ": one call a run")
+        -- The call is kept: what it answers is what the unit tests.
+        test.eq(2, calls, name .. ": one call a run")
     end
 end
 
