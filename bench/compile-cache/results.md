@@ -155,8 +155,10 @@ installed through `importModules`, was not measured.
 Keep checking reused modules, and keep no interface images in records.
 `nupp check` of the compiler spends 15-65 s a process checking reused
 modules again after a revert. Installing their interfaces from records
-instead, measured in paired runs, cost about 28 s on every cold check and
-every compiler edit, and saved at most 3.6 s on a revert:
+instead cost about 28 s on every cold check and every compiler edit, and
+saved at most 3.6 s on a revert. These are paired medians of core-dev
+`2f155348a` without it against `c3cae1412` with it, 3 runs each (6 for an
+edit under `src/`), so they come from a later base than the table above:
 
 | Case | Wall s without | Wall s with |
 | --- | ---: | ---: |
