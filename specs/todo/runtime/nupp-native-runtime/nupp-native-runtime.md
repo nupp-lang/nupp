@@ -31,7 +31,7 @@ The macOS catalog jobs stream results, share compiled kernels and split
 the compiler workloads across jobs. The
 [rollout spec](../../planning/rewrite-nupp.md#tasks) owns the hosted
 catalog run, and the
-[CI plan](../../../done/testing/ci-reliability-and-speed.md#native-core-ci-follow-up)
+[CI plan](../../testing/ci-reliability-and-speed.md#native-core-ci-follow-up)
 owns its timings. The
 [compiler build plan](../../compiler/shared-incremental-compiler.md#tasks)
 owns self-build and frontend speed work.
@@ -116,6 +116,7 @@ graph TD
     number_model["number-model Cover f32 arithmetic semantics"]
     number_model_sized["number-model-sized Cover sized integer arithmetic semantics"]
     number_model_fma["number-model-fma Cover the number namespace and explicit fma"]
+    math_library_values["math-library-values Give the core's C-library math functions a value form"]
   end
   subgraph phase_runtime_contracts_records["runtime-contracts-records Close the record, Lua difference and retention gaps"]
     records_structs["records-structs Enforce checked record and struct identity and borrowed views"]
@@ -259,26 +260,36 @@ graph TD
   byte_types --> number_model_fma
   nominal_metadata --> number_model_fma
   schema_roots --> number_model_fma
+  process_file_layers --> math_library_values
+  io_os_library --> math_library_values
+  process_handle_representation --> math_library_values
+  byte_types --> math_library_values
+  nominal_metadata --> math_library_values
+  schema_roots --> math_library_values
   shared_resources --> records_structs
   io_extensions --> records_structs
   number_model --> records_structs
   number_model_sized --> records_structs
   number_model_fma --> records_structs
+  math_library_values --> records_structs
   shared_resources --> records_structs_layout
   io_extensions --> records_structs_layout
   number_model --> records_structs_layout
   number_model_sized --> records_structs_layout
   number_model_fma --> records_structs_layout
+  math_library_values --> records_structs_layout
   shared_resources --> records_structs_writes
   io_extensions --> records_structs_writes
   number_model --> records_structs_writes
   number_model_sized --> records_structs_writes
   number_model_fma --> records_structs_writes
+  math_library_values --> records_structs_writes
   shared_resources --> lua_library
   io_extensions --> lua_library
   number_model --> lua_library
   number_model_sized --> lua_library
   number_model_fma --> lua_library
+  math_library_values --> lua_library
   lua_library --> io_os_results
   io_os_results --> lua_differences
   shared_resources --> process_gc_retention_flake
@@ -286,6 +297,7 @@ graph TD
   number_model --> process_gc_retention_flake
   number_model_sized --> process_gc_retention_flake
   number_model_fma --> process_gc_retention_flake
+  math_library_values --> process_gc_retention_flake
   records_structs --> graph_snapshots
   records_structs_layout --> graph_snapshots
   records_structs_writes --> graph_snapshots
@@ -456,6 +468,10 @@ graph TD
   - [ ] `number-model-fma` Cover the number namespace and explicit fma
     - Depends on spec: `landing-stage-1`
     - Tests cover the sized-number namespace functions and explicit fma, including rounding, on the core.
+  - [ ] `math-library-values` Give the core's C-library math functions a value form
+    - Fixes [#296](https://github.com/nupp-lang/nupp/issues/296). The core's `math` table and the compiler's library value and alias lists carry `math.sin`, `math.cos`, `math.tan`, `math.asin`, `math.acos`, `math.atan`, `math.exp`, `math.log` and `math.fmod`, as they carry `math.sqrt`.
+    - On the core, `local tan = math.tan` followed by `tan(x)`, and `math.sin(f(x))` where `f(x)` is a call, return the same results as the direct call with a plain operand, in ordinary code and in `@aot`.
+    - In-process tests cover each of the nine functions read as a value, called through a local alias and called with a call argument, and each test fails without the fix.
 - [ ] `runtime-contracts-records` Close the record, Lua difference and retention gaps (**PARALLEL**) (**PHASE**)
   - [ ] `records-structs` Enforce checked record and struct identity and borrowed views
     - Depends on spec: `landing-stage-1`

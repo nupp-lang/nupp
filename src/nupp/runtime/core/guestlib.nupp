@@ -21,6 +21,8 @@ const loadlibrary = require("nupp.runtime.core.loadlibrary")
 const debuglibrary = require("nupp.runtime.core.debuglibrary")
 const snapshotlibrary = require("nupp.runtime.core.snapshotlibrary")
 const threads = require("nupp.runtime.core.threads")
+const datasnapshot = require("nupp.runtime.core.datasnapshot")
+const context = require("nupp.runtime.core.context")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
 const librarytexts = require("nupp.runtime.core.librarytexts")
 const guestvalues = require("nupp.runtime.core.guestvalues")
@@ -486,6 +488,19 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         end
 
         return threads.restoreCheckpoint(ctx, a, b)
+    elseif id == snapshotlibrary.SNAPSHOT_DATA_STACK then
+        if a & values.TAG_MASK ~= values.TAG_INTEGER then
+            error("snapshot: a data stack probe takes an integer operation")
+        end
+        local answer = datasnapshot.probe(native.loadPointer(ctx, context.STATE), a & values.PAYLOAD, b)
+        if answer == datasnapshot.NO_VALUE then
+            error("snapshot: the data stack probe cannot do that here")
+        end
+        if a & values.PAYLOAD == 2ULL then
+            return ints.make(guestvalues.guestheap(ctx), answer)
+        end
+
+        return answer
     elseif id == snapshotlibrary.SNAPSHOT_INSPECT_STORAGE then
         return guestsnapshotstorage.inspect(ctx, a)
     elseif id == snapshotlibrary.SNAPSHOT_NEW_STORAGE then

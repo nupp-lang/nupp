@@ -370,8 +370,8 @@ one before it, and A0 picks the candidates every pass starts from.
     - A frame saves its data marks at call and restores them at return. Stacks pop at scope exit, survive suspension, and pop to the scope's mark on cancellation and raises.
     - Managed references in them are traced through the stack's root range, and in-process runtime tests cover push, pop, guard refusal, raise, cancellation and suspension under GC stress.
     - A checkpoint that finds a non-empty data stack refuses the capture with a reason.
-- [ ] `scoped-storage-task-stack-snapshots` Capture task data stacks in snapshots (**PHASE**)
-  - [ ] `scoped-storage-task-stack-capture` Capture and restore task data stacks with their task
+- [x] `scoped-storage-task-stack-snapshots` Capture task data stacks in snapshots (**PHASE**)
+  - [x] `scoped-storage-task-stack-capture` Capture and restore task data stacks with their task
     - Door: one-way: adds each task's data stacks to the snapshot format, which a fresh process restores.
     - A parked task's data stacks are captured with their marks, managed roots and raw bytes, and frame references into them are rebased on restore, in the same process and in a fresh one, and the task resumes to the same result.
     - A stack that cannot be captured is refused with a reason rather than dropped, and the loader refuses bad bounds, overlapping marks and a reference outside a live reservation.

@@ -85,7 +85,9 @@ which a GC-managed geometry type would be, is not refused by `nupp check`.
 
 On the native core an aliased `math.tan` (`local tan = math.tan`) and a trig call
 whose argument is itself a call are nil at run time, in ordinary code and in
-`@aot` (nupp-lang/nupp#296). The Tecs camera's aliasing form hits it.
+`@aot` (nupp-lang/nupp#296). The Tecs camera's aliasing form hits it. The
+runtime spec's [`math-library-values`](../../runtime/nupp-native-runtime/nupp-native-runtime.md#tasks)
+task fixes it on the core.
 
 The missing representations are therefore a fresh or temporary fixed-layout
 value inside `@aot`, and an access to a nested struct, inline array or AoS

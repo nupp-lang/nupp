@@ -19,7 +19,7 @@ across shards, and size package-heavy workers from actual memory
 pressure. Reuse expensive test fixtures when the shared setup preserves
 isolation, negative-path assertions and ownership coverage.
 
-Use the [native landing receipt](../runtime/native-core-landing.md#native-runtime-landing)
+Use the [native landing receipt](../../done/runtime/native-core-landing.md#native-runtime-landing)
 for the cold and warm no-Rust runs and the
 [measurement job](https://github.com/nupp-lang/nupp/actions/runs/46960473712/job/143761729981)
 for the Linux fixture reuse baseline. Compare like workloads and report the platform, suite selection and cache state.
@@ -55,13 +55,104 @@ The four earlier hosted macOS catalog jobs hit their 330-minute limit.
 The follow-up splits the catalog and compiler workloads, emits progress
 per case, and prepares compiled kernels once for reuse across shards.
 The same 72-case shard passed locally in 40m11s cold and 20m23s when a
-fresh checkout restored the kernel cache. The [rollout spec](../../todo/planning/rewrite-nupp.md#tasks)
+fresh checkout restored the kernel cache. The [rollout spec](../planning/rewrite-nupp.md#tasks)
 owns the full hosted run. The measurements below track general CI costs
 and feedback times.
 
+### Windows on ARM64
+
+Every Windows job in `compiler.yml` runs on `windows-11-arm`, as the
+Linux ARM64 legs do on their host. The Windows ARM64 compiler builds on
+that runner from the pinned core seed (`aarch64-pc-windows-gnullvm` in
+`STAGE0_CORE_HOSTS`), with the C libraries `scripts/native-libraries`
+builds under MSYS2 clangarm64, and no Windows job calls a Rust tool. The
+integration matrix deals the same suites and shell cases to the ARM64
+legs that the x64 legs run. A build that runs past GitHub's 6-hour job
+limit is split into chained jobs that hand their output on as
+artifacts. The DX12 GPU conformance job uses a pinned `wgpu-native`
+asset for `aarch64-pc-windows-msvc`. The x64 Windows legs in
+`compiler.yml` and the dispatch-only `windows-arm64.yml` workflow go in
+the same phase, once its own Compiler run passes the ARM64 legs. The
+release, C library and measurement workflows keep their x64 Windows
+jobs, so the `nupp-windows-x86_64` release artifact stays.
+
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_ci_five_times["ci-five-times Cut the runner time every event waits on, keeping its coverage"]
+    ci_queue_covered_push["ci-queue-covered-push Let a queue-covered trunk push skip the checks the queue ran"]
+    ci_case_shard_listing["ci-case-shard-listing Start a case-sharded leg without listing every case suite again"]
+    ci_slow_cases["ci-slow-cases Speed up the slowest suite cases"]
+    ci_shared_leg_reliability["ci-shared-leg-reliability Keep Linux arm64 / shared 1/4 from failing"]
+    ci_test_changed_suites["ci-test-changed-suites Let scripts/test-changed run only the suites a suite-only change can reach"]
+    ci_queue_suite_slices["ci-queue-suite-slices Run only the reached suites in CI when a change touches only suite files"]
+    ci_five_times_measure["ci-five-times-measure Measure each event's wall time before and after"]
+  end
+  subgraph phase_ci_independent_followups["ci-independent-followups Advance independent CI reliability work"]
+    ci_native_baselines["ci-native-baselines Measure native CI baselines by platform"]
+    ci_cache_costs["ci-cache-costs Measure cache transfer and reuse costs"]
+    ci_ordinary_feedback["ci-ordinary-feedback Measure ordinary CI feedback against the 20-minute p95 target"]
+    ci_broad_feedback["ci-broad-feedback Measure broad CI against the 45-minute p95 target"]
+    ci_broad_runner_time["ci-broad-runner-time Reduce broad CI runner time"]
+    ci_queue_delay["ci-queue-delay Keep normal queue delay below five minutes at p95"]
+    ci_job_deadlines["ci-job-deadlines Set and verify job deadlines from healthy runs"]
+    ci_regression_thresholds["ci-regression-thresholds Set regression thresholds from representative measurements"]
+    ci_trunk_reliability["ci-trunk-reliability Measure reliability across consecutive trunk revisions"]
+    ci_flake_repairs["ci-flake-repairs Repair the nondeterministic failures ci-trunk-reliability classified"]
+    ci_docs_routing["ci-docs-routing Keep docs-only routing focused"]
+    ci_classifier_coverage["ci-classifier-coverage Maintain affected-surface classifier coverage"]
+    ci_platform_obligations["ci-platform-obligations Verify retained platform and fixpoint obligations"]
+  end
+  subgraph phase_ci_windows_arm64["ci-windows-arm64 Run the Windows CI legs on ARM64"]
+    ci_windows_arm64_chained_jobs["ci-windows-arm64-chained-jobs Keep each Windows ARM64 job under GitHub's 6-hour limit"]
+    ci_windows_arm64_compiler["ci-windows-arm64-compiler Build the Windows ARM64 compiler on windows-11-arm from the seed"]
+    ci_windows_arm64_matrix["ci-windows-arm64-matrix Add Windows 11 ARM64 legs to the integration matrix"]
+    ci_windows_arm64_gpu["ci-windows-arm64-gpu Pin wgpu-native for Windows ARM64 and move the DX12 job"]
+    ci_windows_arm64_drop_x64["ci-windows-arm64-drop-x64 Drop the x64 Windows legs and the dispatch-only workflow"]
+  end
+  ci_test_changed_suites --> ci_queue_suite_slices
+  ci_queue_covered_push --> ci_five_times_measure
+  ci_case_shard_listing --> ci_five_times_measure
+  ci_slow_cases --> ci_five_times_measure
+  ci_shared_leg_reliability --> ci_five_times_measure
+  ci_queue_suite_slices --> ci_five_times_measure
+  ci_five_times_measure --> ci_native_baselines
+  ci_five_times_measure --> ci_cache_costs
+  ci_five_times_measure --> ci_ordinary_feedback
+  ci_five_times_measure --> ci_broad_feedback
+  ci_five_times_measure --> ci_broad_runner_time
+  ci_five_times_measure --> ci_queue_delay
+  ci_native_baselines --> ci_job_deadlines
+  ci_cache_costs --> ci_job_deadlines
+  ci_ordinary_feedback --> ci_job_deadlines
+  ci_broad_feedback --> ci_job_deadlines
+  ci_broad_runner_time --> ci_job_deadlines
+  ci_queue_delay --> ci_job_deadlines
+  ci_native_baselines --> ci_regression_thresholds
+  ci_cache_costs --> ci_regression_thresholds
+  ci_ordinary_feedback --> ci_regression_thresholds
+  ci_broad_feedback --> ci_regression_thresholds
+  ci_broad_runner_time --> ci_regression_thresholds
+  ci_queue_delay --> ci_regression_thresholds
+  ci_five_times_measure --> ci_trunk_reliability
+  ci_trunk_reliability --> ci_flake_repairs
+  ci_five_times_measure --> ci_docs_routing
+  ci_docs_routing --> ci_classifier_coverage
+  ci_classifier_coverage --> ci_platform_obligations
+  ci_job_deadlines --> ci_windows_arm64_chained_jobs
+  ci_regression_thresholds --> ci_windows_arm64_chained_jobs
+  ci_flake_repairs --> ci_windows_arm64_chained_jobs
+  ci_platform_obligations --> ci_windows_arm64_chained_jobs
+  ci_windows_arm64_chained_jobs --> ci_windows_arm64_compiler
+  ci_windows_arm64_compiler --> ci_windows_arm64_matrix
+  ci_windows_arm64_matrix --> ci_windows_arm64_gpu
+  ci_windows_arm64_gpu --> ci_windows_arm64_drop_x64
+```
+<!-- /task-graph -->
+
 ## Tasks
 
-- [x] `ci-five-times` Cut the runner time every event waits on, keeping its coverage
+- [x] `ci-five-times` Cut the runner time every event waits on, keeping its coverage (**PHASE**)
   - [x] `ci-five-times-changes` Make the changes that cut runner time (**PARALLEL**)
     - [x] `ci-queue-covered-push` Let a queue-covered trunk push skip the checks the queue ran
       - A `core-dev` push whose commit has a successful `merge_group` run of `compiler.yml` runs only `classify`, the compiler builds, the fast checks, the fixpoint receipt check and `required-ci`.
@@ -89,7 +180,7 @@ and feedback times.
   - [x] `ci-five-times-measure` Measure each event's wall time before and after
     - `docs/evidence/ci-five-times/README.md` gives the mean and median `compiler.yml` wall time, run creation to last update, for `core-dev` pushes, `merge_group` runs and ready-PR runs, measured the same way on the runs before the changes and on at least 10 runs per event after them.
     - The same file gives the runner-minutes and wall time of a suite-only change's run against those of a full run.
-- [x] `ci-independent-followups` Advance independent CI reliability work (**PARALLEL**)
+- [x] `ci-independent-followups` Advance independent CI reliability work (**PARALLEL**) (**PHASE**)
   - [x] `ci-platform-cost-and-deadlines` Measure platform costs and tune healthy deadlines
     - [x] `ci-independent-measurements` Measure platform baselines, cache, latency and resource costs (**PARALLEL**)
       - [x] `ci-native-baselines` Measure native CI baselines by platform
@@ -122,3 +213,26 @@ and feedback times.
         - Exercise compiler, runtime, browser, GPU, packaging, toolchain, test-harness and workflow changes through the current classifier.
     - [x] `ci-platform-obligations` Verify retained platform and fixpoint obligations
       - `.github/ci-coverage.json` maps each classifier boundary (compiler sources, runtime, native C, toolchain and release packaging) to the platform and byte-identical fixpoint jobs it requires, and `.github/scripts/validate-ci-coverage.lua` fails when a boundary has no such job.
+- [ ] `ci-windows-arm64` Run the Windows CI legs on ARM64 (**PHASE**)
+  - [ ] `ci-windows-arm64-chained-jobs` Keep each Windows ARM64 job under GitHub's 6-hour limit
+    - The Windows ARM64 seed build, which runs past the limit in run [47966592829](https://github.com/nupp-lang/nupp/actions/runs/47966592829), is split into chained jobs that pass their output on as artifacts.
+    - Each Windows ARM64 job has a `timeout-minutes` under 360, and a run on `windows-11-arm` finishes every one of them inside it.
+    - Part of [#134](https://github.com/nupp-lang/nupp/issues/134).
+  - [ ] `ci-windows-arm64-compiler` Build the Windows ARM64 compiler on `windows-11-arm` from the seed
+    - The Windows ARM64 compiler job runs on `windows-11-arm` and builds from the pinned core seed, and no Linux ARM64 job lowers the Windows compiler.
+    - The job's Rust tool tripwires (cargo, rustc, rustup, cargo-c) record no call.
+    - Part of [#134](https://github.com/nupp-lang/nupp/issues/134).
+  - [ ] `ci-windows-arm64-matrix` Add Windows 11 ARM64 legs to the integration matrix
+    - `.github/scripts/compose-integration-matrix.lua` has a Windows 11 ARM64 entry, built from the pinned seed, whose legs select the same suites and shell cases as the Windows x64 legs, and `compiler.yml` runs them on `windows-11-arm`.
+    - `cichangeclassifiertest` covers the ARM64 entry's legs and their selection.
+    - Part of [#134](https://github.com/nupp-lang/nupp/issues/134).
+  - [ ] `ci-windows-arm64-gpu` Pin `wgpu-native` for Windows ARM64 and move the DX12 job
+    - `scripts/wgpu-native.pins.json` has an `aarch64-pc-windows-msvc` target with its asset, archive hash, library and file hashes.
+    - `GPU conformance / Windows DX12` runs on `windows-11-arm` with that asset and passes.
+    - Part of [#134](https://github.com/nupp-lang/nupp/issues/134).
+  - [ ] `ci-windows-arm64-drop-x64` Drop the x64 Windows legs and the dispatch-only workflow
+    - No job in `compiler.yml` runs on a Windows x64 runner, and the phase PR's own Compiler run passes every Windows leg on `windows-11-arm`.
+    - `release.yml`, `c-libraries.yml` and `measurements.yml` keep their x64 Windows jobs, and the `nupp-windows-x86_64` release artifact is unchanged.
+    - The phase's author disables `windows-arm64.yml` with `gh workflow disable` before the phase PR merges, and the PR deletes its file.
+    - No Windows job in `compiler.yml` calls a Rust tool.
+    - Fixes [#134](https://github.com/nupp-lang/nupp/issues/134).
