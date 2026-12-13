@@ -373,7 +373,7 @@ graph TD
 - [x] `frontend-build-speed` Reduce checking and lowering work (**PHASE**)
   - Use the cold check and lowering profile to target the longest dependency chain and repeated work. Reuse the existing checker, module pieces and linker. Compare clean and incremental workloads and preserve diagnostics, emitted semantics and bootstrap compatibility.
   - `bench/compiler-reuse/frontend.md` records cold check plus lowering time on the self-build, clean and incremental, before and after the change. The after times are lower than `compiler-build-baseline`'s numbers, and `nupp fixpoint` stays byte-identical.
-- [ ] `cold-rebuild` Reduce cold generated-C self-build time (**PHASE**)
+- [x] `cold-rebuild` Reduce cold generated-C self-build time (**PHASE**)
   - Use the phase profile to reduce repeated setup, C compilation or linking work. Measure against the same empty-cache workload and report progress toward 120 seconds.
   - Verify the resulting compiler and byte-identical fixpoint from the pinned seed.
 - [ ] `shared-compiler-baseline` Run the compiler retention pilot (**PHASE**)
