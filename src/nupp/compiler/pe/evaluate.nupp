@@ -906,11 +906,25 @@ local function compareNot(ev: any, node: any, op: string, a: any, b: any): any
     return negate(ev, t)
 end
 
+-- `not t` as a unit's source writes it of a pointer's nil test `t`, or of
+-- such a `not`: the test compared with false, as `functiongraph` writes
+-- it, and never the pointer's other test or the test itself. The physical
+-- verifier reads no null guard off it, so a read of the pointer it alone
+-- guards is refused of the evaluator's graph as of `functiongraph`'s.
+local function writtenNot(ev: any, t: any): any
+    local n = emit(ev, "NativeICmp", {t, materialize(ev, K(false)), "=="}, "boolean")
+    ev.writtenNots[n] = true
+
+    return n
+end
+
 local function unary(ev: any, node: any, op: string, a: any): any
     if op == "not" then
         local t = truth(ev, node, a)
         if isKnown(t) then
             return K(not t.value)
+        elseif ev.unit ~= nil and node.node ~= nil and (ev.nullTests[t] ~= nil or ev.writtenNots[t]) then
+            return writtenNot(ev, t)
         end
         return negate(ev, t)
     end
@@ -2461,7 +2475,16 @@ local function evalExpression(ev: any, e: any): any
         local operand = e.operand
         if e.op == "not" and operand.kind == "binop" and COMPARISON[operand.op] then
             local a = eval(ev, operand.lhs)
-            return compareNot(ev, e, operand.op, a, eval(ev, operand.rhs))
+            local b = eval(ev, operand.rhs)
+            if ev.unit ~= nil and e.node ~= nil and e.node ~= operand.node and (knownNil(a) or knownNil(b)) then
+                -- `not (x == nil)` as written, which is not `x ~= nil`.
+                local t = compare(ev, operand, operand.op, a, b)
+                if not isKnown(t) and ev.nullTests[t] ~= nil then
+                    return writtenNot(ev, t)
+                end
+                return isKnown(t) and K(not t.value) or negate(ev, t)
+            end
+            return compareNot(ev, e, operand.op, a, b)
         end
         return unary(ev, e, e.op, eval(ev, operand))
     elseif kind == "binop" then
@@ -3845,7 +3868,7 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
         end
     end
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
-    ev.nullTests = {}
+    ev.nullTests, ev.writtenNots = {}, {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
     local b = builder.new(g, {
@@ -4042,7 +4065,7 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     local g = guest.start(p, owner, chosen)
     ev.g, ev.result = g, "tagged"
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
-    ev.nullTests = {}
+    ev.nullTests, ev.writtenNots = {}, {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.types, ev.prepared, ev.hoisted = {}, {}, {}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}

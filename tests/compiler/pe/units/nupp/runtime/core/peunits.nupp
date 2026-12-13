@@ -178,3 +178,79 @@ export function guardedParameter(p: Link*?): uint64
         return p.value
     end
 end
+
+-- A typed pointer read where the test that guards it is written with
+-- `not`: `functiongraph` compares the test with false, which the physical
+-- verifier reads no null guard off, so neither lowering builds these.
+export function negatedAbsentNext(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if not (n == nil) then
+            return n.value
+        end
+
+        return 7ULL
+    end
+end
+
+export function negatedPresentNext(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if not (n ~= nil) then
+            return 7ULL
+        end
+
+        return n.value
+    end
+end
+
+export function twiceNegatedNext(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if not not (n == nil) then
+            return 7ULL
+        end
+
+        return n.value
+    end
+end
+
+export function negatedAbsentThird(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if n == nil then
+            return 1ULL
+        end
+        local m = n.next
+        if m ~= nil then
+            local o = m.next
+            if not (o == nil) then
+                return o.value + m.value + n.value
+            end
+
+            return m.value
+        end
+
+        return n.value
+    end
+end
+
+export function negatedPresentParameter(p: Link*?): uint64
+    @unsafe do
+        if not (p ~= nil) then
+            return 7ULL
+        end
+
+        return p.value
+    end
+end
+
+export function negatedAbsentParameter(p: Link*?): uint64
+    @unsafe do
+        if not (p == nil) then
+            return p.value
+        end
+
+        return 7ULL
+    end
+end

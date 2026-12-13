@@ -25,7 +25,14 @@ local FIXTURE_PATH = paths.root .. "/tests/compiler/pe/units/nupp/runtime/core/p
 -- Units neither lowering builds, with what the evaluator refuses each for
 -- and where, as a pattern: one reads a foreign function as a value, and the
 -- rest do what `functiongraph` refuses of a unit.
+local UNGUARDED = "^evaluate: unsupported physical graph the verifier refuses %(native physical: nonnull occurrence lacks graph null guard%)"
 local UNBUILT = {
+    negatedAbsentNext = UNGUARDED,
+    negatedPresentNext = UNGUARDED,
+    twiceNegatedNext = UNGUARDED,
+    negatedAbsentThird = UNGUARDED,
+    negatedPresentParameter = UNGUARDED,
+    negatedAbsentParameter = UNGUARDED,
     foreignValue = "^evaluate: unsupported module binding nupp_pe_units_probe at %d+:%d+ ",
     pointerTruth = "^evaluate: unsupported pointer used as a truth value at %d+:%d+ ",
     nilWord = "^evaluate: unsupported nil in a variable of kind uint64 at %d+:%d+ ",
@@ -551,7 +558,9 @@ end
 -- says where: a foreign function read as a value, which is a callee and
 -- nothing else; a pointer used as a truth value; nil written to a word that
 -- may be nil, refused where it is written and not raised from the builder
--- where the word is read; and a cast of a pointer that may be nil.
+-- where the word is read; a cast of a pointer that may be nil; and a
+-- pointer read behind a nil test written with `not`, whose graph holds no
+-- null guard the physical verifier reads.
 function M.whatFunctiongraphRefusesOfAUnitIsRefused()
     local r = runtime()
     for name, reason in pairs(UNBUILT) do
