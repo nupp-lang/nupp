@@ -129,9 +129,10 @@ an older builder" and that `NUPP_CORE_SECOND_STAGE=1 sh scripts/core-cli build`
 lowers them with the new one. Both compilers in the trials above were built by
 that installed compiler, so neither carries the gap.
 
-`nupp fixpoint` at `d5ba7bad4` reports that the core compiler emits itself
-and its runtime outputs byte-identically (stage 3 compiler bundle
-`7e81646ac99449bf9125ff750d8f422c82b1f06451d2ab859ea9d54b07425c28`).
+`nupp fixpoint` at `c5a14838a`, which merges core-dev `5d2c5ac6a`, reports
+that the core compiler emits itself and its runtime outputs byte-identically
+(stage 3 compiler bundle
+`3b6fced4809f97be692c64352076b9cf1f2d80725ea9df6a68ae03197fbfffec`).
 
 ## Reproduce
 
