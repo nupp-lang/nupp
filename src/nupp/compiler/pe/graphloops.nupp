@@ -11,12 +11,14 @@ local graphcommon = require("nupp.compiler.pe.graphcommon")
 local PARAMS: integer = graphcommon.PARAMS
 local PURE: {[string]: boolean} = graphcommon.PURE
 local READS: {[string]: boolean} = graphcommon.READS
-local shallow = graphcommon.shallow
 local append = graphcommon.append
 local constant = graphcommon.constant
 local mapped = graphcommon.mapped
-local mappedList = graphcommon.mappedList
 local flow = graphcommon.flow
+local copyInto = graphcommon.copyInto
+local replace = graphcommon.replace
+local madeIn = graphcommon.madeIn
+local literalIn = graphcommon.literalIn
 
 -- The first loop of a graph in reverse postorder: its header and the set
 -- of its blocks, or nil where the graph has none. A loop is the blocks
@@ -92,6 +94,16 @@ export function peel(g: any, analyses: any): integer
     end
 
     local copy: {[integer]: integer} = {}
+
+    -- Where an edge of the copy goes: its way round is into the loop itself.
+    local function round(to: integer): integer
+        if body[to] and to ~= header then
+            return copy[to] as integer
+        end
+
+        return to
+    end
+
     for _, bi in ipairs(list) do
         local b = g.blocks[bi]
         local nb = graph.block(g)
@@ -109,30 +121,7 @@ export function peel(g: any, analyses: any): integer
     for _, bi in ipairs(list) do
         local b = g.blocks[bi]
         local nb = g.blocks[copy[bi]]
-        for at, op in ipairs(b.op) do
-            append(nb, op, b.dst[at] ~= 0 and ids[b.dst[at]] or 0, mapped(op, b.args[at], map))
-        end
-        local term = shallow(b.term)
-        term.pos = 0
-        if term.value then
-            term.value = map(term.value)
-        end
-        if term.args then
-            term.args = mappedList(term.args, map)
-        end
-        if term.edges then
-            local edges: {any} = {}
-            for i, e in ipairs(term.edges) do
-                -- The copy's way round is into the loop itself.
-                local to: integer = e.target
-                if body[to] and to ~= header then
-                    to = copy[to] as integer
-                end
-                edges[i] = {target = to, args = mappedList(e.args, map)}
-            end
-            term.edges = edges
-        end
-        nb.term = term
+        copyInto(b, nb, map, round)
     end
     -- What entered the loop enters the copy.
     for bi, b in ipairs(g.blocks) do
@@ -243,12 +232,7 @@ export function hoist(g: any, analyses: any): integer
     local carried, kept, slot = loopKept(g, cfg, header as integer, body)
     for bi in pairs(body) do
         local b = g.blocks[bi]
-        local made: {[integer]: integer} = {}
-        for at, v in ipairs(b.dst) do
-            if v ~= 0 then
-                made[v] = at
-            end
-        end
+        local made = madeIn(b)
         for at, op in ipairs(b.op) do
             local fixed, varies = false, false
 
@@ -320,31 +304,7 @@ export function hoist(g: any, analyses: any): integer
                     end
                 end
                 -- Here it is the parameter that carries it.
-                local own = name[bi] as integer
-
-                local function renamed(v: integer): integer
-                    return v == dst and own or v
-                end
-
-                local ops, dsts, args, pos, cert = {}, {}, {}, {}, {}
-                for i = 1, #b.op do
-                    if i ~= at then
-                        local k = #ops + 1
-                        ops[k], dsts[k], pos[k], cert[k] = b.op[i], b.dst[i], b.pos[i], b.cert[i]
-                        args[k] = mapped(b.op[i], b.args[i], renamed)
-                    end
-                end
-                b.op, b.dst, b.args, b.pos, b.cert = ops, dsts, args, pos, cert
-                local term = b.term
-                if term.value then
-                    term.value = renamed(term.value)
-                end
-                if term.args then
-                    term.args = mappedList(term.args, renamed)
-                end
-                for _, e in ipairs(term.edges or {}) do
-                    e.args = mappedList(e.args, renamed)
-                end
+                replace(b, at, name[bi] as integer)
 
                 return 1
             end
@@ -379,12 +339,7 @@ export function rotate(g: any): integer
     local function raise(cfg: any, bi: integer, at: integer, mark: any): nil
         local b = g.blocks[bi]
         local op, dst = b.op[at], b.dst[at] as integer
-        local made: {[integer]: integer} = {}
-        for k, v in ipairs(b.dst) do
-            if v ~= 0 then
-                made[v] = k
-            end
-        end
+        local made = madeIn(b)
         local place: {[integer]: integer} = {}
         for i, param in ipairs(b.params) do
             place[param] = i
@@ -420,29 +375,7 @@ export function rotate(g: any): integer
         end
         b.params[#b.params + 1] = own
 
-        local function renamed(v: integer): integer
-            return v == dst and own or v
-        end
-
-        local ops, dsts, args, pos, cert = {}, {}, {}, {}, {}
-        for i = 1, #b.op do
-            if i ~= at then
-                local k = #ops + 1
-                ops[k], dsts[k], pos[k], cert[k] = b.op[i], b.dst[i], b.pos[i], b.cert[i]
-                args[k] = mapped(b.op[i], b.args[i], renamed)
-            end
-        end
-        b.op, b.dst, b.args, b.pos, b.cert = ops, dsts, args, pos, cert
-        local term = b.term
-        if term.value then
-            term.value = renamed(term.value)
-        end
-        if term.args then
-            term.args = mappedList(term.args, renamed)
-        end
-        for _, e in ipairs(term.edges or {}) do
-            e.args = mappedList(e.args, renamed)
-        end
+        replace(b, at, own)
     end
 
     -- The first operation of block `bi` that may move: pure, reading no
@@ -450,12 +383,7 @@ export function rotate(g: any): integer
     -- at least one of them a parameter `varies` allows.
     local function movable(bi: integer, wanted: any, varies: any): integer
         local b = g.blocks[bi]
-        local made: {[integer]: integer} = {}
-        for k, v in ipairs(b.dst) do
-            if v ~= 0 then
-                made[v] = k
-            end
-        end
+        local made = madeIn(b)
         local parameter: {[integer]: boolean} = {}
         for _, param in ipairs(b.params) do
             parameter[param] = true
@@ -494,17 +422,6 @@ export function rotate(g: any): integer
         return 0
     end
 
-    -- The literal block `b` makes `v`, or nil.
-    local function literal(b: any, v: integer): integer?
-        for k, dst in ipairs(b.dst) do
-            if dst == v and b.op[k] == "NativeConstant" then
-                return math.tointeger(tonumber(b.args[k][1]))
-            end
-        end
-
-        return nil
-    end
-
     -- Whether every back edge of the loop passes header parameter `v` a
     -- value made by setting bits that `mask` clears: one the mask reads
     -- straight past, so that masking it at the loop's end costs nothing.
@@ -533,7 +450,7 @@ export function rotate(g: any): integer
                     if place == 0 then
                         for k, dst in ipairs(b.dst) do
                             if dst == value and b.op[k] == "IOr" then
-                                local set = literal(b, b.args[k][1]) or literal(b, b.args[k][2])
+                                local set = literalIn(b, b.args[k][1]) or literalIn(b, b.args[k][2])
                                 made = set ~= nil and (set as integer) & mask == 0
                             end
                         end
@@ -604,7 +521,7 @@ export function rotate(g: any): integer
                         return false
                     end
                     local args = top.args[k]
-                    local mask = literal(top, args[1] == v and args[2] or args[1])
+                    local mask = literalIn(top, args[1] == v and args[2] or args[1])
 
                     return mask ~= nil and packed(cfg, h, body, v, mask as integer)
                 end
@@ -654,26 +571,11 @@ export function carry(g: any, analyses: any): integer
         return 0
     end
 
-    -- The literal value `v` is in block `b`, or nil.
-    local function literal(b: any, v: integer): integer?
-        for k, dst in ipairs(b.dst) do
-            if dst == v then
-                if b.op[k] ~= "NativeConstant" then
-                    return nil
-                end
-
-                return math.tointeger(tonumber(b.args[k][1]))
-            end
-        end
-
-        return nil
-    end
-
     for at, op in ipairs(top.op) do
         if not PURE[op] then
             return 0
         end
-        local offset = op == "NativeLoad" and top.args[at][1] <= PARAMS and literal(top, top.args[at][2]) or nil
+        local offset = op == "NativeLoad" and top.args[at][1] <= PARAMS and literalIn(top, top.args[at][2]) or nil
         if offset ~= nil then
             local base: integer = top.args[at][1]
             local contract: any = top.args[at][3]
@@ -689,7 +591,7 @@ export function carry(g: any, analyses: any): integer
                     local o, args = b.op[k], b.args[k]
                     if o == "NativeLoad" then
                         if args[1] == base
-                            and literal(b, args[2]) == offset
+                            and literalIn(b, args[2]) == offset
                             and args[3].width == width
                             and args[3].kind == kind
                             and (args[3].signed == true) == signed
@@ -697,7 +599,7 @@ export function carry(g: any, analyses: any): integer
                             return 2, b.dst[k]
                         end
                     elseif o == "NativeStore" then
-                        local found = args[1] == base and literal(b, args[2]) or nil
+                        local found = args[1] == base and literalIn(b, args[2]) or nil
                         if found == nil then
                             return 0, 0
                         end
@@ -793,7 +695,6 @@ export function carry(g: any, analyses: any): integer
 
                 local own = graph.nativeValue(g, kind)
                 local place = #top.params + 1
-                local dst: integer = top.dst[at]
                 local args: {[any]: integer} = {}
                 for _, from in ipairs(cfg.incoming[h] or {}) do
                     args[from.edge] = ends(from.from)
@@ -803,29 +704,7 @@ export function carry(g: any, analyses: any): integer
                     edge.args[place] = value
                 end
 
-                local function renamed(v: integer): integer
-                    return v == dst and own or v
-                end
-
-                local ops, dsts, list, pos, cert = {}, {}, {}, {}, {}
-                for i = 1, #top.op do
-                    if i ~= at then
-                        local k = #ops + 1
-                        ops[k], dsts[k], pos[k], cert[k] = top.op[i], top.dst[i], top.pos[i], top.cert[i]
-                        list[k] = mapped(top.op[i], top.args[i], renamed)
-                    end
-                end
-                top.op, top.dst, top.args, top.pos, top.cert = ops, dsts, list, pos, cert
-                local term = top.term
-                if term.value then
-                    term.value = renamed(term.value)
-                end
-                if term.args then
-                    term.args = mappedList(term.args, renamed)
-                end
-                for _, e in ipairs(term.edges or {}) do
-                    e.args = mappedList(e.args, renamed)
-                end
+                replace(top, at, own)
 
                 return 1
             end

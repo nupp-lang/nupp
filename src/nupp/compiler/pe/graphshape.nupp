@@ -16,6 +16,9 @@ local constantText = graphcommon.constantText
 local mapped = graphcommon.mapped
 local mappedList = graphcommon.mappedList
 local termValues = graphcommon.termValues
+local renameTerm = graphcommon.renameTerm
+local remove = graphcommon.remove
+local madeIn = graphcommon.madeIn
 
 --- Takes apart an `or` or an `and` of two truths that only a branch or a
 --- select reads, for the backend: a branch on it becomes two branches, the
@@ -47,12 +50,7 @@ export function disjoin(g: any): integer
     local changes: integer = 0
     for bi = 1, #g.blocks do
         local b = g.blocks[bi]
-        local made: {[integer]: integer} = {}
-        for at, v in ipairs(b.dst) do
-            if v ~= 0 then
-                made[v] = at
-            end
-        end
+        local made = madeIn(b)
 
         -- The `or` or `and` of two truths that makes `v` here, read once.
         local function joined(v: integer): integer?
@@ -135,14 +133,7 @@ export function disjoin(g: any): integer
             if movable then
                 gone[from as integer] = true
             end
-            local op, dst, args, pos, cert = {}, {}, {}, {}, {}
-            for i = 1, #b.op do
-                if not gone[i] then
-                    local n = #op + 1
-                    op[n], dst[n], args[n], pos[n], cert[n] = b.op[i], b.dst[i], b.args[i], b.pos[i], b.cert[i]
-                end
-            end
-            b.op, b.dst, b.args, b.pos, b.cert = op, dst, args, pos, cert
+            remove(b, gone)
             changes = changes + 1
         else
             for i, op in ipairs(b.op) do
@@ -263,12 +254,7 @@ export function sink(g: any): integer
                 end
             end
             if moved ~= 0 then
-                local made: {[integer]: integer} = {}
-                for at, v in ipairs(b.dst) do
-                    if v ~= 0 then
-                        made[v] = at
-                    end
-                end
+                local made = madeIn(b)
                 local head: any = {op = {}, dst = {}, args = {}}
                 local params: {integer} = {}
                 local sent: {integer} = {}
@@ -315,14 +301,7 @@ export function sink(g: any): integer
                 end
                 t.op, t.dst, t.args, t.pos, t.cert = op, dst, args, pos, cert
                 t.params, e.args = params, sent
-                op, dst, args, pos, cert = {}, {}, {}, {}, {}
-                for i = 1, #b.op do
-                    if i ~= from then
-                        local k = #op + 1
-                        op[k], dst[k], args[k], pos[k], cert[k] = b.op[i], b.dst[i], b.args[i], b.pos[i], b.cert[i]
-                    end
-                end
-                b.op, b.dst, b.args, b.pos, b.cert = op, dst, args, pos, cert
+                remove(b, {[from] = true})
 
                 return changes + 1
             end
@@ -712,16 +691,7 @@ export function bits(g: any): integer
                 end
             end
         end
-        local term = b.term
-        if term.value then
-            term.value = map(term.value)
-        end
-        if term.args then
-            term.args = mappedList(term.args, map)
-        end
-        for _, e in ipairs(term.edges or {}) do
-            e.args = mappedList(e.args, map)
-        end
+        renameTerm(b.term, map)
         for _, p in ipairs(literals) do
             local kind = g.exactTypes[p]
             local value = ones[p] as integer

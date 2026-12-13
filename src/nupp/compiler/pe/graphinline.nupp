@@ -15,6 +15,8 @@ local append = graphcommon.append
 local mapped = graphcommon.mapped
 local mappedList = graphcommon.mappedList
 local termValues = graphcommon.termValues
+local copiedTerm = graphcommon.copiedTerm
+local copyInto = graphcommon.copyInto
 
 local parsed = graphsignatures.parsed
 
@@ -48,26 +50,7 @@ export function compact(g: any): any
         end
     end
     for bi, b in ipairs(g.blocks) do
-        local nb = out.blocks[bi]
-        for at, op in ipairs(b.op) do
-            append(nb, op, b.dst[at] ~= 0 and ids[b.dst[at]] or 0, mapped(op, b.args[at], map))
-        end
-        local term = shallow(b.term)
-        term.pos = 0
-        if term.value then
-            term.value = map(term.value)
-        end
-        if term.args then
-            term.args = mappedList(term.args, map)
-        end
-        if term.edges then
-            local edges: {any} = {}
-            for i, e in ipairs(term.edges) do
-                edges[i] = {target = e.target, args = mappedList(e.args, map)}
-            end
-            term.edges = edges
-        end
-        nb.term = term
+        copyInto(b, out.blocks[bi], map)
     end
 
     return out
@@ -149,21 +132,8 @@ local function splice(g: any, b: any, at: integer, c: any): nil
     for i = at + 1, #ops do
         append(rest, ops[i], dsts[i], mapped(ops[i], argss[i], after))
     end
-    local moved = shallow(term)
+    local moved = copiedTerm(term, after)
     moved.pos = 0
-    if moved.value then
-        moved.value = after(moved.value)
-    end
-    if moved.args then
-        moved.args = mappedList(moved.args, after)
-    end
-    if moved.edges then
-        local edges: {any} = {}
-        for i, e in ipairs(moved.edges) do
-            edges[i] = {target = e.target, args = mappedList(e.args, after)}
-        end
-        moved.edges = edges
-    end
     rest.term = moved
     -- The callee's blocks.
     local blocks: {any} = {}

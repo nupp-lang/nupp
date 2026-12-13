@@ -43,6 +43,7 @@ local append = graphcommon.append
 local constant = graphcommon.constant
 local mapped = graphcommon.mapped
 local mappedList = graphcommon.mappedList
+local renameTerm = graphcommon.renameTerm
 local definitions = graphcommon.definitions
 local flow = graphcommon.flow
 local malformed = graphcommon.malformed
@@ -277,18 +278,11 @@ export function promote(g: any): boolean
         if leaves(term) then
             writeBack()
         end
-        if term.value then
-            term.value = resolve(term.value)
-        end
-        if term.args then
-            term.args = mappedList(term.args, resolve)
-        end
+        renameTerm(term, resolve)
         for _, e in ipairs(term.edges or {}) do
-            local args = mappedList(e.args, resolve)
             for _, slot in ipairs(slots) do
-                args[#args + 1] = current[slot]
+                e.args[#e.args + 1] = current[slot]
             end
-            e.args = args
         end
     end
 

@@ -167,6 +167,109 @@ export function termValues(term: any): {integer}
     return out
 end
 
+--- Reads every value of terminator `term` through `map`, its edges'
+--- arguments included.
+export function renameTerm(term: any, map: any): nil
+    if term.value then
+        term.value = map(term.value)
+    end
+    if term.args then
+        term.args = mappedList(term.args, map)
+    end
+    for _, e in ipairs(term.edges or {}) do
+        e.args = mappedList(e.args, map)
+    end
+end
+
+--- A copy of terminator `term` that reads its values through `map`, with
+--- edges of its own: to the blocks `to` names where it is given, and to the
+--- same ones where not.
+export function copiedTerm(term: any, map: any, to: any?): any
+    local copy = shallow(term)
+    if copy.value then
+        copy.value = map(copy.value)
+    end
+    if copy.args then
+        copy.args = mappedList(copy.args, map)
+    end
+    if copy.edges then
+        local edges: {any} = {}
+        for i, e in ipairs(copy.edges) do
+            edges[i] = {target = to ~= nil and to(e.target) or e.target, args = mappedList(e.args, map)}
+        end
+        copy.edges = edges
+    end
+
+    return copy
+end
+
+--- Gives block `nb` the instructions and the terminator of block `b`, each
+--- value named as `map` names it and each edge sent where `to` says
+--- (`copiedTerm`).
+export function copyInto(b: any, nb: any, map: any, to: any?): nil
+    for at, op in ipairs(b.op) do
+        append(nb, op, b.dst[at] ~= 0 and map(b.dst[at]) or 0, mapped(op, b.args[at], map))
+    end
+    local term = copiedTerm(b.term, map, to)
+    term.pos = 0
+    nb.term = term
+end
+
+--- Takes out of block `b` each instruction `gone` holds.
+export function remove(b: any, gone: {[integer]: boolean}): nil
+    local op, dst, args, pos, cert = {}, {}, {}, {}, {}
+    for i = 1, #b.op do
+        if not gone[i] then
+            local n = #op + 1
+            op[n], dst[n], args[n], pos[n], cert[n] = b.op[i], b.dst[i], b.args[i], b.pos[i], b.cert[i]
+        end
+    end
+    b.op, b.dst, b.args, b.pos, b.cert = op, dst, args, pos, cert
+end
+
+--- Takes instruction `at` out of block `b`, whose result is `own` to
+--- whatever of the block read it.
+export function replace(b: any, at: integer, own: integer): nil
+    local dst = b.dst[at]
+
+    local function renamed(v: integer): integer
+        return v == dst and own or v
+    end
+
+    for i, op in ipairs(b.op) do
+        b.args[i] = mapped(op, b.args[i], renamed)
+    end
+    remove(b, {[at] = true})
+    renameTerm(b.term, renamed)
+end
+
+--- The instruction of block `b` that makes each value the block makes.
+export function madeIn(b: any): {[integer]: integer}
+    local made: {[integer]: integer} = {}
+    for at, v in ipairs(b.dst) do
+        if v ~= 0 then
+            made[v] = at
+        end
+    end
+
+    return made
+end
+
+--- The literal value `v` is in block `b`, or nil.
+export function literalIn(b: any, v: integer): integer?
+    for k, dst in ipairs(b.dst) do
+        if dst == v then
+            if b.op[k] ~= "NativeConstant" then
+                return nil
+            end
+
+            return math.tointeger(tonumber(b.args[k][1]))
+        end
+    end
+
+    return nil
+end
+
 --- What is wrong with `g` as a closed-block graph, if anything: an edge to
 --- no block or with the wrong number of arguments, or a value read that is
 --- neither made earlier in its block nor a parameter of the block or of the
