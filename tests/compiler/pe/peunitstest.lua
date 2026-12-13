@@ -54,6 +54,7 @@ local FIXTURE_ROOTS = {
     "ownerHeldToReturn",
     "ownerReleasedAtScopeEnd",
     "twoOwners",
+    "ownerBesideFailingCall",
     "signedAgainstWord",
     "narrowAgainstLiteral",
     "aboveHalf"
@@ -807,6 +808,15 @@ function M.aScopedUnitReleasesItsOwnerWhereACallFails()
     local raised = released(r, "ownerFromCall", {appendString = 1})
     assert(raised:find("^guestheap open1 appendString [%w_]+ close1 %-> 0$"), raised)
     test.eq(released(r, "ownerFromCall", {appendString = 0}), "guestheap open1 appendString finish close1 -> 0")
+end
+
+-- An owner bound in the statement that also binds a call's result is
+-- released where that call fails, before any name holds it, and as the
+-- unit returns where it does not.
+function M.aScopedUnitReleasesAnOwnerItsStatementStillHolds()
+    local r = runtime()
+    test.eq(released(r, "ownerBesideFailingCall", nil, "checked"), "guestheap open1 checked close1 -> 0")
+    test.eq(released(r, "ownerBesideFailingCall"), "guestheap open1 checked close1 -> 0")
 end
 
 -- Two owners are released last made first, on a return and on a failure,

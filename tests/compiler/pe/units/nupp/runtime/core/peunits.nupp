@@ -180,6 +180,19 @@ export function twoOwners(ctx: voidptr, text: uint64): uint64
     end
 end
 
+-- An owner and a call that may fail bound by one statement: the owner is
+-- its statement's until the names are bound, so the failure edge of the
+-- call after it releases it.
+export function ownerBesideFailingCall(ctx: voidptr, text: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local guard, n = strings.open(h, state as strings.Builder*), checked(text)
+
+        return n
+    end
+end
+
 -- What neither lowering builds of a unit that holds an owner: a call that
 -- takes it, since the native profile passes a pointer only as lent.
 export function ownerTakenByCall(ctx: voidptr, text: uint64): uint64
