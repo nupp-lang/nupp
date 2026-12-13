@@ -867,13 +867,13 @@ rendering of a graph that clang compiles is `cemit.handlergraph` until
 `delete-cemit` follows it in the same phase, so the comparison is never
 without a home.
 
-`pe-tier-experiments-start` is the owner's hold on the phases after it,
-and the owner lifts it. Those phases are the tier experiments (#588 to
-#594): a typed function is the graph stage's with type facts, and no
-phase builds on stitched code.
+`pe-tier-experiments-start` is the owner's hold on the phases after it.
+The hold is lifted and those phases are open. They are the tier
+experiments (#588 to #594): a typed function is the graph stage's with
+type facts, and no phase builds on stitched code.
 
 - [ ] `graph-stage` Compile a guest function through the graph stage and the owned backend (**PHASE**)
-  - [ ] `pe-tier-experiments-start` Confirm the tier experiments may start (**MANUAL**)
+  - [x] `pe-tier-experiments-start` Confirm the tier experiments may start (**MANUAL**)
     - A person ticks this task on the phase PR once the owner lets the tier experiments start.
   - [ ] `graph-specializer` Specialize native graphs
     - Folding, branch pruning, inlining of known callees and promotion of frame window slots run over native graphs through the builder, the policy and the specialization cache, and every output passes `graph.verify`.
@@ -887,9 +887,9 @@ phase builds on stitched code.
   - A hot loop tiers up into graph-stage code behind `NUPP_CORE_JIT=1`, agrees with the interpreter, and nothing compiles without the variable.
   - `pe/codetemplate.nupp`, `pe/stitch.nupp` and `runtime/core/stitcher.nupp` are deleted, with the template modules that only they used.
 - [ ] `graph-vectorize` Vectorize integer reduction loops (**PHASE**)
-  - The graph stage has native-only vector operations (load, splat, lane-wise binary and reduction) that `graph.verify` checks, and the owned backend selects them with NEON on ARM64. The pass runs only for a target whose backend selects them.
-  - A `vectorize` pass after `rotate` rewrites an innermost counted loop that reduces a contiguous integer array with a wrapping sum into a vector loop and a scalar remainder, and leaves every other loop as it was.
-  - The scalar corpus and generated programs agree with the interpreter with the pass on and off, and a `wsum` workload in `pegraphstagetest` is no slower than `clang -O2` on the same graph.
+  - The `vectorize` stage of the `full` pipeline in `pe/graphstage.nupp` runs only for a target whose backend selects the vector operations, and a test shows that composing for any other target leaves the loop scalar. The operations themselves (load, splat, lane-wise binary and reduction), their `graph.verify` rules in `vm/graphnative.nupp` and their NEON selection in `s0/select.nupp` are on `core-dev`, as `nativegraphcontracttest`, `s0selectiontest` and `s0arm64test` show.
+  - The `vectorize` pass after `rotate` (`pe/vectorize.nupp`) is on `core-dev`: `pevectorizetest` shows that it rewrites an innermost counted loop that reduces a contiguous integer array with a wrapping sum into a vector loop and a scalar remainder, and that it leaves every other loop as it was. Nothing remains for this line.
+  - `pegraphstagetest` runs its generated programs against the interpreter with `vectorize` disabled as well as enabled, and the scalar corpus (`tests/compiler/pe/corpus/scalar.nupp`) goes through the graph stage and agrees with the interpreter with the pass on and off. The generated programs with the pass on, the `wsum` programs with it on and off (`test_sums_of_an_array_are_vectorized`) and the `wsum` workload's recorded ratio of 1.00 against `clang -O2` on the same graph are on `core-dev`.
 - [ ] `guest-aot` Compile guest functions ahead of time (**PHASE**)
   - Door: one-way: adds compiled code to the persisted bundle format, which a shipped loader must keep reading.
   - A bundle carries compiled code for its functions, the loader checks its key and maps it, and a cold load with the code absent or stale runs interpreted with the same results.
