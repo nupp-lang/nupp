@@ -899,9 +899,10 @@ end
 -- Pin the declaration operands and the direct calls to the exact artifacts
 -- the session observes.
 local function pinLibraries(tree: any, libraries: {[string]: string}): nil
-    -- Symbols whose declaration names the loader's default by a literal a pin
-    -- names: a call's identity alone does not tell one from a linked library.
-    local defaults: {[string]: string} = {}
+    -- The declarations pinned by a literal `<default>`: a call's identity
+    -- alone does not tell one from an unpinned or linked declaration of the
+    -- same C name, so the call asks the declaration it resolved to.
+    local defaults: {[any]: string} = {}
 
     local function pin(node)
         if type(node) ~= "table" or cst.isToken(node) then
@@ -923,18 +924,19 @@ local function pinLibraries(tree: any, libraries: {[string]: string}): nil
                 token.value = path
                 node.fromLib = token
                 node.resolvedLibrary = path
-                local symbol = type(node.cdefIdentity) == "string"
-                    and node.cdefIdentity:match("^function%z<default>%z(.*)$")
-                if symbol then
-                    defaults[symbol] = path
+                local definition = node.name and node.name.definition
+                if definition ~= nil then
+                    defaults[definition] = path
                 end
             end
         elseif node.cdefCall and node.cdefIdentity then
             -- A direct call lowers from its checked identity, independently
             -- of the declaration that supplies its function value.
-            local name, symbol = node.cdefIdentity:match("^function%z(.-)%z(.*)$")
+            local name = node.cdefIdentity:match("^function%z(.-)%z")
             if name ~= nil then
-                node.pinnedForeignLibrary = name == "<default>" and defaults[symbol]
+                node.pinnedForeignLibrary = name == "<default>"
+                    and node.cdefDeclaration ~= nil
+                    and defaults[node.cdefDeclaration]
                     or name ~= "<default>" and libraries[name]
                     or nil
                 if node.pinnedForeignLibrary ~= nil then
