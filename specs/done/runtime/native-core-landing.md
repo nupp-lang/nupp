@@ -60,48 +60,93 @@ not needed, the reason and the core-dev equivalent.
 
 #### Logical native libraries
 
+Core-dev builds only `binary` targets: `src/nupp/tools/build/project.nupp`
+refuses `modules`, `bundle` and `component` builds because they produced
+Lua, and `reload` is valid only for a `component` target
+(`src/nupp/tools/build/manifest.nupp`). A main test that builds one of
+those targets is ported as a direct call to the code it reaches.
+
 - [`7519e4f0d`](https://github.com/nupp-lang/nupp/commit/7519e4f0d4a990e30b9e2dc22af8e9f9b9050d80)
   Resolve logical native libraries from project manifests. Core-dev
   carries it as
   [`d3afb9f40`](https://github.com/nupp-lang/nupp/commit/d3afb9f40a2e9c05e3d3dec38581910de9236a96),
-  adapted to VM programs. Its Cargo dependency libraries and their target
-  check are not needed: #754 removed Cargo dependencies with the Rust VM,
-  so a logical library comes only from `libraries` or a C dependency.
+  adapted to VM programs, with its eight `projectmanifesttest` cases.
+  Its Cargo dependency libraries, their target check and the Cargo lines
+  of those cases are not needed: #754 removed Cargo dependencies with the
+  Rust VM, so a logical library comes only from `libraries` or a C
+  dependency.
 - [`c9a50386c`](https://github.com/nupp-lang/nupp/commit/c9a50386c3569595688436a21446ee56f267999f)
   Load checked native libraries through their resolved paths. It changes
   the Lua generator's `__nuppLib` loader, which
   [`f3af15545`](https://github.com/nupp-lang/nupp/commit/f3af155452ba6f2832a2dfbdf4a5c0370f9e304d)
-  deleted from core-dev. On core-dev, VM lowering binds each declaration to its
-  binding's resolved reference and refuses an unresolved one with
-  NUPP2912 (`src/nupp/compiler/vm/legacylower.nupp`,
-  `src/nupp/compiler/vm/taggedforeign.nupp`,
-  `src/nupp/compiler/vm/nativeos.nupp`). The core bridge loads an absolute
-  Windows path with `LoadLibraryExW` and the DLL's own directory
-  (`native/corebridge/hostwin64.h`).
-  `projectnativetest/missingLogicalFilesAllowCheckingButRefuseNativeEmission`
-  covers the refusal.
+  deleted from core-dev, and its five `cdeftest` cases assert on that
+  loader's text or run it against a fake FFI. They are not needed.
+  - On core-dev, VM lowering binds each declaration to its binding's
+    resolved reference and refuses an unresolved one with NUPP2912
+    (`src/nupp/compiler/vm/legacylower.nupp`,
+    `src/nupp/compiler/vm/taggedforeign.nupp`,
+    `src/nupp/compiler/vm/nativeos.nupp`).
+    `projectmanifesttest/nativeForeignDescriptorsUseResolvedIdentitiesAndRejectMissingInputs`
+    covers the resolved identity and the refusal, in place of
+    `checkedLibraryPathsDriveOrdinaryAndCountedBindings` and
+    `missingLogicalLibrariesFailOnlyWhenTheirBindingsAreEmitted`.
+  - The core bridge loads an absolute Windows path with `LoadLibraryExW`
+    and the DLL's own directory (`native/corebridge/hostwin64.h`), in
+    place of the Lua preload that
+    `windowsLibraryPathsPreloadTheirExactAbsoluteFileAndStayRooted`,
+    `nativeLibraryFailuresKeepLogicalNamesPathsAndLoaderReasons` and
+    `windowsLibrariesFindAnAdjacentDllAfterRelocation` checked.
 - [`e2b20f847`](https://github.com/nupp-lang/nupp/commit/e2b20f847aab7cbb7ba8841a0ca65f25a601ce0a)
   Stage logical native libraries with their target artifacts. Core-dev
   carries its staging, sidecar and test-build input code as `d3afb9f40`
-  (`src/nupp/tools/build/libraries.nupp`). Its tests build Lua modules,
-  bundles and components and a Cargo project, which core-dev does not
-  have. `projectnativetest/logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches`
-  covers staging, moving and cache reuse for core binaries. The
-  destination, target case and standalone refusals are ported as direct
-  `libraries.stage` tests in `projectnativetest`.
+  (`src/nupp/tools/build/libraries.nupp`). Its `projectclinktest` cases
+  build Lua modules, bundles and components, so each is ported to
+  `projectnativetest` as a direct call or covered there:
+  - `logicalLibrariesStageTheirUsedClosureAndRefreshChangedFiles`,
+    `logicalLibraryDestinationCollisionsAreRefused`,
+    `logicalLibraryCollisionsFollowTheTargetFileSystem` and
+    `standaloneLogicalLibrariesRefuseSharedSidecars` are ported as
+    `libraries.stage` and `libraries.input` calls.
+  - `logicalLibrariesTravelBesideBundlesAndComponents` is ported as
+    `logicalLibrariesTravelBesideTheirArtifact`, a `libraries.beside` call.
+  - `aLogicalCDependencyNeedsNoGeneratedBinding` is not needed.
+    `projectmanifesttest/projectResolutionReadsCompletedNativeDependencyRecords`
+    covers a C dependency resolved under its own name, and
+    `projectnativetest/logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches`
+    covers a moved output loading its library.
+  - `standaloneLogicalLibrariesUseStaticDependencies` is not needed: core
+    binary targets refuse `standalone` (`src/nupp/tools/build/project.nupp`).
+  - `projectcargotest/aLogicalCargoDependencyUsesItsActualCrateLibrary` is
+    not needed: #754 removed Cargo dependencies.
 - [`9f234f819`](https://github.com/nupp-lang/nupp/commit/9f234f819b983672b43a495afbe5060a77cdae06)
-  Preserve logical library identity during reload and cleanup. Core-dev
-  carries its Windows case-alias cleanup in
-  `src/nupp/tools/build/project.nupp` as `d3afb9f40`, and its static
-  binding check in `src/nupp/compiler/check/cdef.nupp`. Its watch
-  session changes are ported in `src/nupp/tools/hotsession.nupp`: the
-  authored name is decoded as the checker decodes it, an explicit
-  `hotreload.libraries` pin replaces a logical resolution even when the
-  file is missing, and a logical library's declared companions are
-  watched. Its reload component pins (`config._reloadLibraries`, the
-  `compilerRuntime` guard and the Lua generator's `hotLibraries`) are not
-  needed: core binary targets refuse `reload`, and since `f3af15545`
-  core-dev generates no Lua modules to pin.
+  Preserve logical library identity during reload and cleanup.
+  - Core-dev carries its Windows case-alias cleanup as `d3afb9f40`, now
+    in `project.retireOutputs` (`src/nupp/tools/build/project.nupp`).
+    `removingACaseAliasKeepsTheLibraryTheTargetStillOwns` is ported to
+    `projectnativetest` as a direct call to it.
+  - Core-dev carries its static binding check in
+    `src/nupp/compiler/check/cdef.nupp`. Its NUPP2904 case in
+    `projectmanifesttest/checkedCdefIdentityUsesTheResolvedLibrary` is
+    ported as written.
+  - Its watch session changes are ported in
+    `src/nupp/tools/hotsession.nupp`: the authored name is decoded as the
+    checker decodes it, an explicit `hotreload.libraries` pin replaces a
+    logical resolution even when the file is missing, and a logical
+    library's declared companions are watched.
+    `projectLogicalLibrariesPinAndObserveTheirCompanions` and
+    `explicitHotLibraryPinsOverrideLogicalResolutionIncludingMissingFiles`
+    are ported to `hotreloadtest`. The session half of
+    `rawDefaultLibraryNameStillUsesTheLoaderAndCanBePinned` is ported as
+    `rawDefaultLibraryNameCanBePinned`.
+  - Not needed: its Lua generator half, which is
+    `logicalLibraryPinsPreferDecodedAuthoredNames`, the loader text in
+    `rawDefaultLibraryNameStillUsesTheLoaderAndCanBePinned` and the
+    `cdeftest/fromClauseBindsNamedLibrary` quoting change. Also not
+    needed: its reload component pins (`config._reloadLibraries`, the
+    `compilerRuntime` guard and the generator's `hotLibraries`) with
+    `reloadComponentsStageTheirConfiguredLogicalLibrary` and
+    `reloadComponentsPinFreshNativeProducers`. Core-dev builds no
+    `component` target, the only kind `reload` is valid for.
 
 ## Tasks
 

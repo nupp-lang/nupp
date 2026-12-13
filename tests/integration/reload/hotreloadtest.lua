@@ -1204,6 +1204,23 @@ function M.projectLogicalLibrariesPinAndObserveTheirCompanions()
     end
 end
 
+function M.rawDefaultLibraryNameCanBePinned()
+    local dir = temporaryProject({
+        ["nupp.lua"] = 'return { hotreload = { libraries = { ["<default>"] = "pinned.bin" } } }',
+        ["pinned.bin"] = "native bytes",
+        [
+            "main.nupp"
+        ] = 'cdef function hot_raw_default(): int32 from "<default>"\n'
+        .. "local function value(): number return hot_raw_default() end\nreturn value\n",
+    })
+    local session = hotSession.new(dir, {cache = false})
+    local built = session:initial({dir .. "/main.nupp"})
+    testAssert.eq(built.kind, "initial")
+    local notices = session:loaded(built.entryManifest.module, 1, built.entryManifest)
+    testAssert.eq(#notices.unverifiedLibraries, 0, "a literal loader name is a library a pin can name")
+    assert(built.entryCode:find(session.libraryPaths["<default>"], 1, true), "the module loads the pinned artifact")
+end
+
 function M.explicitHotLibraryPinsOverrideLogicalResolutionIncludingMissingFiles()
     local name = require("nupp.compiler.project.libraries").filename("physics")
     for _, missing in ipairs({false, true}) do
