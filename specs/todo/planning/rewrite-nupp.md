@@ -223,6 +223,9 @@ graph TD
   subgraph phase_core_main_port_check["core-main-port-check Port main's compiler check changes to core-dev"]
     core_main_port_check["core-main-port-check Port main's compiler check changes to core-dev"]
   end
+  subgraph phase_core_main_port_self_contained["core-main-port-self-contained Port main's self-contained inputs to core-dev"]
+    core_main_port_self_contained["core-main-port-self-contained Port main's self-contained inputs to core-dev"]
+  end
   subgraph phase_core_main_port_compiler["core-main-port-compiler Port main's remaining compiler and library changes to core-dev"]
     core_main_port_compiler["core-main-port-compiler Port main's remaining compiler and library changes to core-dev"]
   end
@@ -243,7 +246,8 @@ graph TD
   spec_nupp_native_runtime[["spec nupp-native-runtime"]]
   core_main_port_native_libraries --> core_main_port_project
   core_main_port_project --> core_main_port_check
-  core_main_port_check --> core_main_port_compiler
+  core_main_port_check --> core_main_port_self_contained
+  core_main_port_self_contained --> core_main_port_compiler
   core_main_port_compiler --> core_main_port_tools
   core_main_port_tools --> core_main_port_platform_ci
   core_main_port_platform_ci --> macos_hosted_catalog_followup
@@ -261,10 +265,13 @@ graph TD
   - Each change main made to logical native libraries in `src/nupp/compiler/project/` and `tests/compiler/project/` (resolving them from project manifests, staging them with target artifacts, loading checked libraries through their resolved paths, and keeping their identity through reload and cleanup) since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
   - Required core-dev CI passes on the phase PR's head.
 - [ ] `core-main-port-project` Port main's other compiler project changes to core-dev (**PHASE**)
-  - Each change main made to `src/nupp/compiler/project/` and `tests/compiler/project/` outside logical native libraries since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
+  - Each change main made to `src/nupp/compiler/project/` and `tests/compiler/project/` outside logical native libraries, other than `d3aa6fb1b`, since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
   - Required core-dev CI passes on the phase PR's head.
 - [ ] `core-main-port-check` Port main's compiler check changes to core-dev (**PHASE**)
-  - Each change main made to `src/nupp/compiler/check/` and `tests/compiler/check/` since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
+  - Each change main made to `src/nupp/compiler/check/` and `tests/compiler/check/`, other than `d3aa6fb1b`, since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
+  - Required core-dev CI passes on the phase PR's head.
+- [ ] `core-main-port-self-contained` Port main's self-contained inputs to core-dev (**PHASE**)
+  - Main's `d3aa6fb1b` (Require self-contained inputs for independent resource lifetimes) is ported to core-dev whole, including its type, check, project, library, docs and test parts, and `specs/done/runtime/native-core-landing.md` records it.
   - Required core-dev CI passes on the phase PR's head.
 - [ ] `core-main-port-compiler` Port main's remaining compiler and library changes to core-dev (**PHASE**)
   - Each change main made to the rest of `src/` and `tests/compiler/` since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.

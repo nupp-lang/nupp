@@ -386,6 +386,7 @@ local CASES: {[string]: {
     recordsuspension = {fixture = "catalog-record-suspension", version = 8, follow = true},
     recordsteps = {fixture = "catalog-record-steps", version = 8, follow = true},
     framearrays = {fixture = "catalog-frame-arrays", version = 8, follow = true},
+    taskdatastacks = {fixture = "catalog-task-data-stacks", version = 8, follow = true},
     qualifiedrecordcapture = {fixture = "catalog-qualified-record-capture", version = 8},
     assertvalue = {fixture = "catalog-assert-value", version = 8, follow = true},
     threadscalls = {fixture = "catalog-threads-calls", version = 8},
