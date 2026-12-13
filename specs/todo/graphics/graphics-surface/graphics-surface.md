@@ -7,7 +7,8 @@ projected: true
 
 The [GPU design](../../../design/graphics/graphics-surface/gpu-graphics-surface.md) describes graphics transport
 and surface lifetime for `io.gpu`. The [device design](../../../design/graphics/graphics-surface/device-surface.md)
-and [window design](../../../design/graphics/graphics-surface/window-design.md) cover presentation and input.
+and [window design](../../../design/graphics/graphics-surface/window-design.md) describe the window, input, gamepad
+and audio modules, which are built on SDL3. Only the GPU design's GG-1 milestone has tasks here.
 
 <!-- task-graph -->
 ```mermaid
@@ -41,6 +42,15 @@ lands, because that decision fixes what they build. The packet encoder and
 its native replayer are built in every case, since the browser needs the
 packet. Direct calls on native are the optional second lowering that the
 measurements must justify.
+
+The device track of the device design (DS-1 to DS-7: the SDL3 pin and
+bindings, the minimal `io.window` with the surface registration, lending
+the surface to a foreign renderer, window control, windowed input,
+`io.gamepad` and the audio output device) has no tasks yet. It does not
+depend on `graphics-transport-decision`, and the Tecs migration needs it
+before GG-7. It is unscheduled because two things are the owner's to
+decide: whether it waits on `landing-stage-2` as the first task below does,
+and whether its tasks belong in this spec or in one of their own.
 
 - [ ] `graphics-transport-viability` Measure viability of native graphics command transport (**PHASE**)
   - [ ] `graphics-transport-control` Pin the Tecs frame fixture and a vertex-buffer fixture

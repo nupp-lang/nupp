@@ -7,116 +7,183 @@ category: Graphics
 
 ## Design
 
-Status: proposed. Answers the question
-[GPU graphics surface](gpu-graphics-surface.md#design) deliberately left open under
-"Future: broader web platform coverage".
+Status: proposed. This design covers the window, windowed input, the
+gamepad and the audio output device, beside the
+[GPU graphics surface](gpu-graphics-surface.md#design), which covers
+rendering.
 
 Date: 2026-09-20
 
-Source baseline: Nupp `31825753`, Tecs `282df34a`.
+Source baseline: Nupp `31825753`, Tecs `282df34a`. Line counts for Tecs
+name the commit they were taken at.
 
 ### Decision
 
-Provide one Nupp device API for windows, input, gamepads and audio.
-The examples use the proposed `io.window` and `io.gamepad` modules.
-Keep loop ownership, surface lifetime, events and per-frame snapshots
-explicit. The initial deliverable is the
-[minimal window](window-design.md#design) and a real presented frame.
-Input, gamepads and audio each require measurements and lifetime
-coverage.
+Provide one Nupp device API for windows, input, gamepads and audio output.
+Keep loop ownership, surface lifetime, events and per-frame state explicit.
 
-On native, the provider is SDL3, a pinned prebuilt library reached through
-`cdef` declarations, with a polling event API. `io.window` is built on it,
-as the [window design](window-design.md#what-this-specifies) says, and so
-are the windowed keyboard and pointer. SDL3 also has gamepad and audio
-device subsystems, so `io.gamepad` and the audio device are built on the
-same pinned library unless their measurements show a reason not to. Where
-the event loop lives and how it resumes a parked program is an open
-question in the [window design](window-design.md#platform-driver).
-Preserve host-supplied surfaces for embedding. Record SDL3's event
-delivery, embedded use and package size. Tecs is switching its windowing
-from winit to SDL3 as well. The winit and `gilrs` references below
-describe the Rust host Tecs has at its baseline commit.
+**The native provider is SDL3.** It is a pinned, prebuilt C library reached
+through `cdef` declarations, as the GPU provider reaches wgpu-native. It is
+kept out of the package closure of a program that uses none of these
+modules. SDL3 is the provider on macOS, Windows and Linux, and it is used
+for every windowing need it covers:
+
+| Nupp module | SDL3 subsystem | Needs a window |
+| --- | --- | --- |
+| `io.window` | video and events | it is the window |
+| Windowed keyboard, pointer, touch and text input | events, keyboard, mouse and touch | yes |
+| `io.gamepad` | gamepad, which brings joystick and events | no |
+| Audio output device | audio streams | no |
+
+`io.gamepad` and the audio output device are independent of `io.window`: a
+program can use either with no window open. Measurements and lifetime
+coverage shape each module's API. They do not reopen the choice of
+provider.
+
+**The browser is a second provider of the same Nupp surface.** It is Nupp's
+own JavaScript host over a canvas, DOM events, the Gamepad API and Web
+Audio. It does not use SDL3's Emscripten port, which requires rendering on
+the page's main thread and a main loop that returns
+([README-emscripten](https://wiki.libsdl.org/SDL3/README-emscripten)),
+while Nupp's browser design runs the program in a Worker with a transferred
+`OffscreenCanvas`. Whether a mobile provider uses SDL3 is an open question
+in the [window design](window-design.md#open-questions).
+
+**Rendering stays WebGPU through the pinned wgpu-native library.** SDL3
+supplies the window and the platform layer. It does not render.
+
+The initial deliverable is the [minimal window](window-design.md#design)
+and a real presented frame. Tecs moves onto these modules, which removes
+its Rust window host, its gamepad crate and the device half of its audio
+crate. [What this does to Tecs](#what-this-does-to-tecs) gives the
+inventory.
 
 ### Scope
 
-The device surface exposes a window, a frame and input or audio
-devices. Rendering remains in the graphics API. Scene graphs,
-assets, drawing helpers and action maps belong in libraries.
+The device surface exposes a window, a frame, and input and audio devices.
+Rendering remains in the graphics API. Scene graphs, assets, drawing
+helpers and action maps belong in libraries.
 
 ### Presentation
 
-The core's compute route works without a window. For presentation,
-a standalone native app needs a window provider to supply the
-[graphics surface lease](gpu-graphics-surface.md#surfaces-and-windows).
-An embedding host can supply the lease directly. A browser host
-supplies the canvas and transfers it to the rendering worker.
+The core's compute route works without a window. For presentation, a
+standalone native program needs a window provider to supply the
+[graphics surface lease](gpu-graphics-surface.md#surfaces-and-windows). On
+native, `io.window` owns the window and registers its surface source. A
+browser host supplies the canvas and transfers it to the rendering worker.
+A foreign renderer library can borrow the surface `io.window` registered,
+under the lifetime rule in the
+[GPU design's D-1](gpu-graphics-surface.md#lending-the-surface-to-a-foreign-renderer).
 
-The program presents by consuming its `SurfaceTexture`. The driver only
-requests the next redraw. The [window design](window-design.md#frames) and
-the [GPU design](gpu-graphics-surface.md#surfaces-and-windows) say the
-same.
+Presenting is the act of whoever holds the surface lease. A Nupp program
+presents by consuming its `SurfaceTexture`, or by recording that into a
+packet. The window driver never presents. The
+[window design](window-design.md#frames) and the
+[GPU design](gpu-graphics-surface.md#surfaces-and-windows) say the same.
 
-Offscreen rendering remains available to applications that never
-open a window.
+Offscreen rendering remains available to applications that never open a
+window.
+
+A window owned by a native host that embeds Nupp is deferred. The core
+runtime has no embedding API through which a host could register one
+(`src/nupp/runtime/provider/nativehost.nupp`). When it has one, `io.window`
+can adopt a foreign window through SDL3's window creation properties
+([SDL_CreateWindowWithProperties](https://wiki.libsdl.org/SDL3/SDL_CreateWindowWithProperties))
+or through the registration struct D-1 reserves.
 
 #### The minimal version
 
-This argument does not need the whole document. It needs a window and a frame,
-and nothing else:
+This argument does not need the whole document. It needs a window and a
+frame, and nothing else:
 
-- a native provider that opens one window and registers itself as the surface
-  source the GPU plan already specifies, so `nupp run` can present;
+- a native provider that opens one window and registers itself as the
+  surface source the GPU plan specifies, so `nupp run` can present;
 - `frames()`, because presentation needs a boundary on both targets; and
-- close, size and scale factor, because a surface that cannot be resized
-  is not usable. The [window design](window-design.md#what-the-frame-answers-and-why-there-are-no-events)
-  supersedes the event form of this bullet: size and scale are level state
-  read through `revision`, and close ends `frames()`.
+- close, size and scale, because a surface that cannot be resized is not
+  usable. Size and scale are level state read through `revision`, and close
+  ends `frames()`.
 
 Specified in [Design: the minimal window](window-design.md#design).
 
-No keyboard, no pointer, no gamepad, no audio. That is a far smaller commitment
-than the device API this plan otherwise describes, it is independently useful,
-and it is the piece the GPU plan's value for ordinary programs actually rests
-on. Everything else here can be judged separately afterwards.
+No keyboard, no pointer, no gamepad, no audio. That is a far smaller
+commitment than the whole device API, it is independently useful, and it is
+the piece the GPU plan's value for ordinary programs rests on. Everything
+else here can be judged separately afterwards.
 
 ### API shape
 
-Expose the platform's state and events with shared Nupp types.
-The frame supplies coherent input snapshots and the elapsed time.
-An application that owns its own loop can use a registered surface
-and its existing event pump. Start with one window and a frame,
-then measure input, gamepad and audio consumers separately.
-
-### Provider cost
-
-Use the native package closure to keep SDL3 out of programs that do not
-need it. Verify both the absence
-of those imports in a headless package and actual presentation in
-a package using the selected provider. Keep the Nupp surface stable
-across changes to the provider.
+Expose the platform's state and events with shared Nupp types. The driver
+settles device state before the frame body runs, and `frames()` yields the
+elapsed time and nothing else. Edges go to typed observers at the pump
+point, and levels are read from the device. Start with one window and a
+frame, then design input, gamepad and audio separately.
 
 ### Native loop and packaging
 
-Keep window, surface and presentation operations on the event thread
-required by the platform. The program presents; an OS-owned or
-embedding-owned loop requests each redraw. Worker code sends work to that loop without borrowing expired
-window state. Verify resize, close, cancellation and device teardown.
+**The loop.** Nupp owns `main` and polls. The driver is a Nupp loop over
+`SDL_PollEvent` on the process main thread, and every window operation runs
+on that thread. The [window design](window-design.md#platform-driver)
+states the rule and what is still open. Surface use is not bound to the
+main thread: a surface built from a `CAMetalLayer` has no main-thread
+requirement in wgpu for configure, acquire or present. Worker code sends work
+to the main thread's task and never borrows window state. Verify resize,
+close, cancellation and device teardown.
 
-Record the SDL3 pin, package size, build latency, notices and
-the core's no-Rust and offline behavior. Keep the provider outside
-the closure of programs that do not use a window.
+**The package closure.** Keep SDL3 out of programs that do not need it. The
+library is opened the first time a device module asks for it, as the
+wgpu-native library is (`NUPP_WGPU_LIBRARY` in
+`src/nupp/runtime/provider/wgpu.nupp`), so a headless program loads no SDL3
+library. Verify both that a headless package carries and loads none, and
+that a package using the provider presents. Keep the Nupp surface stable
+across changes to the provider.
 
-### The shape: a coroutine loop, not SDL's callbacks
+**Where the pinned library comes from.** wgpu-native publishes a prebuilt
+asset per target, and `scripts/wgpu-native.pins.json` pins each by digest.
+SDL3 publishes less. Its release assets are Windows archives, a macOS disk
+image, Android and development packages, and source archives. There is no
+Linux binary
+([release 3.4.22](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.22)).
 
-SDL3's main callbacks — `SDL_AppInit`, `SDL_AppIterate`, `SDL_AppEvent`,
-`SDL_AppQuit` — exist to solve exactly the problem this plan has: on Emscripten,
-iOS and Android the application cannot own `main`. It is the right answer for C,
-and Nupp should not copy it, because **C has no way to suspend a function and
-Nupp does.** Handing the runtime four callbacks would be importing SDL's
-workaround for a constraint Nupp does not have.
+- Windows and macOS: the upstream archive, pinned by version and digest in
+  a pins file modeled on the wgpu-native one.
+- Linux: an open question for the owner. Either Nupp publishes a library
+  built from the pinned source archive in a provisioning job, which keeps
+  the offline behavior and needs a C compiler and CMake only in that job,
+  or the provider loads the system's SDL3 after a version check, which
+  gives up the pin there.
 
-The loop reads as a loop and parks at the frame boundary:
+On Linux the SDL3 library loads X11, Wayland and decoration libraries at
+run time, so its closure is not one file. On GNOME, Wayland window
+decorations depend on libdecor being installed
+([README-wayland](https://wiki.libsdl.org/SDL3/README-wayland)).
+
+The `cdef` declarations assume SDL 3.2.12 or newer, the release that added
+the whole-tick fields of the wheel event
+([SDL_MouseWheelEvent](https://wiki.libsdl.org/SDL3/SDL_MouseWheelEvent)).
+An ABI probe holds the declared layouts to the pinned headers, as
+`tests/fixtures/wgpu/abi.c` does for wgpu-native.
+
+Record for the pin: the version, the digest per target, the library size,
+the Linux run-time library set, the zlib license notice
+([LICENSE](https://raw.githubusercontent.com/libsdl-org/SDL/release-3.4.22/LICENSE.txt)),
+build latency, and the core's no-Rust and offline behavior.
+
+### The program's shape: a loop that parks
+
+SDL3 offers two entry styles: a plain poll loop, and optional main
+callbacks (`SDL_AppInit`, `SDL_AppIterate`, `SDL_AppEvent`, `SDL_AppQuit`).
+SDL3 documents the callbacks as optional on desktop. They are its answer
+for platforms where the application cannot own `main` (Emscripten, iOS),
+for compositor-driven frame timing on Wayland, and for the window drag that
+stalls a poll loop
+([README-main-functions](https://wiki.libsdl.org/SDL3/README-main-functions),
+[AppFreezeDuringDrag](https://wiki.libsdl.org/SDL3/AppFreezeDuringDrag)).
+
+The public shape of a Nupp program is the same under either: a loop that
+parks at the frame boundary. C has no way to suspend a function and Nupp
+does, so a Nupp program does not need its loop turned into four callbacks.
+On desktop the driver beneath it is the poll loop. A mobile SDL3 provider
+would have to use SDL3's callbacks under the same `frames()` contract.
 
 ```nupp
 with window = io.window.open({title = "…", width = 1280, height = 720})
@@ -130,67 +197,60 @@ for dt in window:frames() do
 end
 ```
 
-Edges are not read in the loop body; they are observed once before it, through
-`events` — see "Platform events are `events` types" below.
+The gamepad calls are a sketch of the shape, not signatures. Edges are not
+read in the loop body. They are observed once before it, through `events`,
+as [Platform events are `events` types](#platform-events-are-events-types-not-a-tagged-union)
+describes.
 
-```nupp
-window.events:observe(window.id, Resized, |event| -> resize(event), "surface")
-```
+What the loop buys over a callback-shaped public API, in order of how much
+it matters for a fifty-line program:
 
-The [window design](window-design.md#what-the-frame-answers-and-why-there-are-no-events)
-supersedes this `Resized` example. A window's size is level state read
-through `revision`, so the minimal window has no resize event. Observation
-through `events` applies to the keyboard and pointer edges below.
-
-What that buys over callbacks, in order of how much it matters for a fifty-line
-program:
-
-- **Frame state is just a local.** No struct threaded through four functions,
-  no upvalue table. This is most of the ergonomic difference and it is the whole
-  justification this plan rests on.
-- **Init is the code above the loop and shutdown is the code below it.** There
-  is no `AppInit`/`AppQuit` split, and `with` closes the window deterministically
-  — affine terminals may suspend since the settling-terminal work landed, so a
-  device that must drain on close can.
-- **Errors propagate.** A failure inside a frame raises through the loop like any
-  other, rather than becoming an app-result enumeration the host interprets.
+- **Frame state is just a local.** No struct threaded through four
+  functions, no upvalue table. This is most of the ergonomic difference.
+- **Init is the code above the loop and shutdown is the code below it.**
+  There is no `AppInit` and `AppQuit` split, and `with` closes the window
+  deterministically. Affine terminals may suspend, so a device that must
+  drain on close can.
+- **Errors propagate.** A failure inside a frame raises through the loop
+  like any other, and does not become an app-result enumeration the host
+  interprets.
 - **Quitting is `break`.** A close button, a browser tab teardown or an OS
   request ends `frames()`, and the program continues after the loop.
 
-`frames()` yields the elapsed time because the host already has it —
-`bridge.iterate(dt)` takes it today — and returning it settles the open question
-about who reads the clock without committing to a fixed-step policy, which stays
-the program's business.
+`frames()` yields the elapsed time. The driver reads the clock, and a
+fixed-step policy stays the program's business. The
+[window design](window-design.md#frames) fixes the details: the value is
+`deltaSeconds`, and it is zero for the first frame and for a resumed one.
 
-One honest caveat: on platforms that can terminate an application rather than
-ask it to stop, the code after the loop may not run. Durable state should be
-written when the event arrives, not after the loop exits. SDL's callbacks have
-the same property and hide it no better.
+One caveat: on platforms that can terminate an application without asking
+it to stop, the code after the loop may not run. Durable state is written
+when it changes. [Lifecycle events](#lifecycle-events) says what a program
+can and cannot rely on when the platform is about to take it away.
 
 ### Events and state are both required, and the split is not stylistic
 
-The other half of the question is whether `frames()` hands back one merged event
-queue. It does, but a queue alone is the wrong API, and SDL is right to ship
-both halves (`SDL_PollEvent` beside `SDL_GetKeyboardState` and
-`SDL_GetGamepadAxis`). Tecs independently arrived at the same split — live state
-that survives frame boundaries, beside frame edges and latched edges.
+A device API needs both halves, and SDL3 ships both: an event queue
+(`SDL_PollEvent`) beside state queries (`SDL_GetKeyboardState`,
+`SDL_GetGamepadAxis`). Tecs independently arrived at the same split: live
+state that survives frame boundaries, beside frame edges and latched edges.
 
-- **Events are edges**: a key went down, a button was clicked, the window
-  resized, a pad was plugged in, text was composed. Order matters and missing one
-  is a bug — a click that begins and ends inside a single frame is invisible to
-  state.
+- **Events are edges**: a key went down, a button was clicked, a pad was
+  plugged in, text was composed. Order matters and missing one is a bug. A
+  click that begins and ends inside a single frame is invisible to state.
 - **State is levels**: where the cursor is, which keys are held, a stick's
-  position, a trigger's analog value. Reading a stick out of an event queue is
-  wrong in the other direction; the program wants the current value, not each
-  intermediate one it passed through.
+  position, a trigger's analog value, a window's size. Reading a stick out
+  of an event queue is wrong in the other direction. The program wants the
+  current value, not each intermediate one it passed through.
+
+`frames()` does not hand back a queue. At the top of each frame the driver
+drains SDL3's queue, updates level state, and emits each edge as a typed
+event to whoever observes it.
 
 #### Platform events are `events` types, not a tagged union
 
-An earlier draft of this plan proposed a flat record with a `kind` string,
-dispatched by comparing that string. That was reasoning from the wrong
-primitive. `events` (990 lines, already core) is a better fit on every
-axis, and using it is not an accommodation — it produces a materially better
-device layer.
+A flat record with a `kind` string, dispatched by comparing that string, is
+the obvious alternative. `events` (990 lines, already core) is a better fit
+on every axis, and using it produces a materially better device layer.
 
 Each event kind is its own declaration:
 
@@ -210,164 +270,432 @@ window.events:observe(window.id, KeyDown, |event| -> …, "movement")
 pads.events:observe(1, ButtonDown, |event| -> …, "jump")
 ```
 
+`window.events` and `window.id` are additions the keyboard and pointer
+design makes to `Window`. The minimal window has neither.
+
 What that buys over a queue of tagged records:
 
-- **Dispatch is typed.** No `kind` field, no string comparison, no dependence on
-  `switch`'s scalar-equality limits, and no exhaustiveness problem to work
-  around — the concern that drove the tagged-record sketch disappears rather
-  than being managed.
-- **An unobserved event costs nothing.** The module's own contract is that
-  emitting by type constructs into storage "only when something at that address
-  is observing". A program that ignores pointer motion pays nothing for the
-  several hundred motion events a second it does not want. A drained queue has
-  to materialize all of them and let the program skip them.
+- **Dispatch is typed.** No `kind` field, no string comparison, no
+  dependence on `switch`'s scalar-equality limits, and no exhaustiveness
+  problem to work around.
+- **An unobserved event is not constructed.** The module's own contract is
+  that emitting by type constructs into storage "only when something at
+  that address is observing". On native the provider still dequeues every
+  SDL3 event, because `SDL_PumpEvents` puts all pending input in the queue
+  and the driver must drain it to keep window state current. What a program
+  that ignores pointer motion saves is the Nupp event and its dispatch,
+  several hundred times a second.
 - **No per-frame garbage.** Struct events draw from a typed arena and
   record events from a `table.Pool`, and observers receive a call-scoped
-  borrow. Sixty frames a second of input allocates nothing, which a queue of
-  records cannot promise.
-- **The address is the device.** `MessageBus<A>` is addressed, and the natural
-  address here is the window or the pad slot. Multiple windows and multiple
-  gamepads fall out of the existing design instead of needing a device field on
-  every event and a filter at every observer.
-- **Extension stops being a compatibility question.** A new event kind is a new
-  type, so a provider emitting one the core does not know about is ordinary
-  rather than a breaking change to a union — which retires the "keep the union
-  skippable" caveat the earlier draft had to add.
+  borrow. Sixty frames a second of input allocates nothing, which a queue
+  of records cannot promise.
+- **The address is the device.** `MessageBus<A>` is addressed, and the
+  natural address here is the window or the pad slot. Multiple windows and
+  multiple gamepads fall out of the existing design. They need no device
+  field on every event and no filter at every observer.
+- **Extension is not a compatibility question.** A new event kind is a new
+  type, so a provider emitting one the core does not know about is
+  ordinary, where it would be a breaking change to a union.
 
-**The optimization this unlocks in the browser is the strongest argument.**
-Every browser event crosses the effect channel as JSON. Because the source knows
-whether anything is observing a type at an address, the provider can decline to
-subscribe to what nothing observes — a program that never observes pointer
-motion never ships pointer motion across the boundary at all. A drained queue
-cannot do this, because the decision to ignore an event is made after it has
-already crossed.
+**In the browser the saving is larger.** Every browser event crosses the
+effect channel as JSON. Because the source knows whether anything is
+observing a type at an address, the provider can decline to subscribe to
+what nothing observes. A program that never observes pointer motion never
+ships pointer motion across the boundary at all. A drained queue cannot do
+this, because the decision to ignore an event is made after it has crossed.
 
 Two consequences to accept:
 
 - **Dispatch is synchronous and inverted.** `events` calls observers at
   emit time, so the shape is "register once, the frame pumps", not "drain a
-  queue inline where I choose". A program wanting an inline state machine has to
-  capture into its own state and read that in the frame body. Do not ship both
-  shapes: the preference for one concept over N applies, and the bus is the one.
-- **The frame pumps at a defined point.** The platform's pending events dispatch
-  at the top of the frame, before the body runs, so an observer always sees the
-  world one step ahead of the code below it. That is the ordinary "pump then
-  update" contract and it should be documented as one.
+  queue inline where I choose". A program wanting an inline state machine
+  has to capture into its own state and read that in the frame body. Do not
+  ship both shapes: the preference for one concept over several applies,
+  and the bus is the one.
+- **The frame pumps at a defined point.** The queued events dispatch at the
+  top of the frame, before the body runs, so an observer always sees the
+  world one step ahead of the code below it. That is the ordinary "pump
+  then update" contract and it is documented as one. The
+  [lifecycle events](#lifecycle-events) are the exception.
 
-#### One vocabulary and one pump, not one bus
+#### One vocabulary and one pump per process
 
-A correction to an earlier draft of this section, which argued for a single
-merged source. Devices that are not the window get their own sources —
-`io.gamepad` addressed by pad slot, not the window's source addressed by
-window — because a gamepad belongs to no window, and that is exactly the
-property that lets gamepad ship without windowing. Sharing a bus would mean
-opening a window to read a pad.
+SDL3 has one event queue for the process. Window, key, pointer, touch,
+gamepad and audio-device events all arrive in it, and only the main thread
+may pump it ([SDL_PumpEvents](https://wiki.libsdl.org/SDL3/SDL_PumpEvents)).
+So one internal SDL runtime module owns three things: subsystem
+initialization (`SDL_InitSubSystem`, per subsystem, when a device module
+first needs it), the main-thread pump, and the routing of each drained
+event to the source of the module it belongs to. Two modules never drain
+the same queue, and `io.gamepad` works with no `io.window` loaded.
 
-What the argument below actually requires is one *vocabulary* and one *pump
-point*, which typed observers give without a shared bus.
+Each device module has its own source: `io.gamepad` addressed by pad slot,
+the window's source addressed by window. A gamepad belongs to no window,
+and that is the property that lets the gamepad ship without windowing.
+Sharing one bus would mean opening a window to read a pad. What a program
+gets is one vocabulary (typed observers) and one pump point (the top of the
+frame), without a shared bus.
 
-#### One vocabulary is where this beats winit
+When no window is open there is no frame loop to pump from. `SDL_INIT_GAMEPAD`
+and `SDL_INIT_AUDIO` each bring the events subsystem and neither brings
+video ([SDL_InitFlags](https://wiki.libsdl.org/SDL3/SDL_InitFlags)), and
+`SDL_UpdateGamepads` updates pads without the event loop. Where the pump
+point is for a program with a pad and no window is an open question.
 
-Gamepad does not come from `winit` on native or from the DOM's event stream in
-the browser — it is `gilrs` and a polled `navigator.getGamepads()`. The frame
-boundary is where Nupp turns that poll into events: diff against the previous
-frame and emit connect, disconnect and button transitions through the **same**
-source as the window's key events, so a program has one place to observe rather
-than two.
+#### One vocabulary: anything can be a source
 
-This is not speculative. It is what Tecs does today, and its own documentation
-gives the reason: `tecs.PollGamepads` turns what the poll saw into "the same
-typed platform events the host would have sent", so that "a synthetic gamepad
-event from the debug server and a real one from a controller take one path."
-That property — anything can be a source, and the program cannot tell — is the
-strongest argument for one source and the thing a raw `winit` layer cannot give
-you. It is also why a debug server, a replay file or a test can drive a program
-without the program knowing.
+On native, SDL3 delivers pad edges as events in its one queue
+(`SDL_EVENT_GAMEPAD_ADDED`, `SDL_EVENT_GAMEPAD_REMOVED`,
+`SDL_EVENT_GAMEPAD_BUTTON_DOWN`, `SDL_EVENT_GAMEPAD_AXIS_MOTION`), and the
+provider forwards them. Only the browser provider turns a poll into events:
+`navigator.getGamepads()` is polled, so at the frame boundary that provider
+compares against the previous frame and emits connect, disconnect and
+button transitions. Either way a program observes pad edges the way it
+observes key edges.
 
-### Mouse and keyboard are two APIs sharing a name
+Tecs shows why one vocabulary matters. `tecs.PollGamepads` turns what its
+poll saw into "the same typed platform events the host would have sent", so
+that "a synthetic gamepad event from the debug server and a real one from a
+controller take one path." Anything can be a source, and the program cannot
+tell. That is why a debug server, a replay file or a test can drive a
+program without the program knowing, and it does not depend on which
+library sits underneath.
 
-They have opposite verdicts, and the plan is clearer for splitting them.
+#### Lifecycle events
 
-#### The windowed pair
+Some SDL3 events cannot wait for the frame pump. SDL3 documents that
+`SDL_EVENT_TERMINATING`, `SDL_EVENT_LOW_MEMORY` and
+`SDL_EVENT_WILL_ENTER_BACKGROUND` must be handled in an event watch set
+with `SDL_AddEventWatch`, which runs when the OS delivers them and may run
+on another thread
+([SDL_EventType](https://wiki.libsdl.org/SDL3/SDL_EventType),
+[SDL_AddEventWatch](https://wiki.libsdl.org/SDL3/SDL_AddEventWatch)). A
+program that learns of them only at the top of the next frame may be gone
+before that frame.
 
-The best-agreed part of the entire windowed surface — better agreed than
-gamepad rumble or audio. `winit` and the DOM converged independently on the
-same two-axis key model: a physical key (`KeyCode`, `event.code`) for controls
-that must stay where WASD is on every layout, and a logical key (`Key`,
-`event.key`) for shortcuts that must follow the layout. Both also have pointer
-lock for relative motion (`CursorGrabMode`, the Pointer Lock API). The genuine
-reconciliation is small: wheel delta units, which are lines on one platform and
-pixels on another and have no correct conversion, and the scancode tables.
+C cannot enter Nupp, so the watch is a C bridge keeper. It copies the event
+type into a record, and the driver reads that record at its next drain. The
+provider surfaces the three as level state on the device surface. Nupp code
+does not run inside the watch. A program therefore cannot rely on running
+code between the platform's warning and its termination, which is why
+durable state is written when it changes. Whether the program gets one
+bounded resume after a background warning is part of the mobile question,
+since desktop systems rarely send these.
 
-The one thing the API must not do is conflate keys with text. Game controls
-want physical scancodes; typing wants composed text, and IME composition is not
-a sequence of key events. `winit` separates `KeyEvent` from `Ime`, and the
-browser separates `keydown` from `beforeinput` and the composition events.
-Collapsing them yields the classic pair of bugs — a game that cannot accept
-Japanese, and a text field that breaks on AZERTY — and every API that has made
-this mistake has had to break compatibility to undo it.
+### Windowed input: keyboard, pointer, touch and text
 
-None of that helps with sequencing, because neither means anything without a
-window. They inherit the window's verdict whole, which is the one the section
-above finds does not stand on the Tecs argument.
+Mouse and keyboard are two APIs sharing a name. The windowed pair means
+nothing without a window and arrives with one. The
+[terminal keyboard](#the-terminal-keyboard) needs no window and is a
+separate module.
 
-#### The terminal keyboard
+This section fixes the model the windowed input design starts from. It
+fixes no signature.
 
-This is the one that is actually missing, and it fits the surviving
-justification far better than the windowed pair does.
+#### Keys
+
+SDL3 and the DOM agree on a two-axis key model. A physical key
+(`scancode` in `SDL_KeyboardEvent`, `event.code` in the DOM) serves
+controls that must stay where WASD is on every layout. A logical key (`key`
+in `SDL_KeyboardEvent`, `event.key`) serves shortcuts that must follow the
+layout. The `KeyDown` sketch above fits: `physical`, `logical`, `repeated`.
+
+SDL3 is the native reference for both spaces
+([SDL_KeyboardEvent](https://wiki.libsdl.org/SDL3/SDL_KeyboardEvent)):
+
+- `physical` is the SDL3 scancode space, or a Nupp enumeration mapped from
+  it. The browser provider maps `event.code` into the same space.
+- `logical` is SDL3's keycode: the base key the scancode produces in the
+  current layout, without modifiers applied. `event.key` is the value after
+  modifiers, so the browser provider maps it back to the base key.
+- Every SDL3 key event also carries the modifier state, the raw platform
+  scancode and the keyboard ID. The input design decides which of those the
+  Nupp event carries. Modifier state is at least level state on the
+  keyboard device.
+- A layout change arrives as `SDL_EVENT_KEYMAP_CHANGED`.
+
+#### Text
+
+The API must not conflate keys with text. Game controls want physical
+keys. Typing wants composed text, and IME composition is not a sequence of
+key events. Collapsing them yields the classic pair of bugs: a game that
+cannot accept Japanese, and a text field that breaks on AZERTY.
+
+SDL3 keeps them apart and makes text opt-in
+([SDL_StartTextInput](https://wiki.libsdl.org/SDL3/SDL_StartTextInput)).
+Text events are not delivered until the program starts text input for a
+window with `SDL_StartTextInput`. Starting it can raise an on-screen
+keyboard or an IME, and that can withhold some key events while it is
+active. Committed text arrives as `SDL_EVENT_TEXT_INPUT`, composition as
+`SDL_EVENT_TEXT_EDITING`, and candidates as
+`SDL_EVENT_TEXT_EDITING_CANDIDATES`. `SDL_SetTextInputArea` tells the
+platform where to place the candidate window. The browser separates
+`keydown` from `beforeinput` and the composition events in the same way.
+
+So the Nupp surface needs, as scope items: an operation that starts and one
+that stops text input on a window, an input area for candidate placement,
+and three event types (text, composition, candidates). Tecs forwards
+committed IME text today
+(`tecs/native/rust/winit-host/src/main.rs:664` at Tecs `479256d8`) and
+keeps that through the first of them.
+
+#### Pointer and wheel
+
+SDL3 has three distinct mouse mechanisms, and the API names each:
+
+- **Relative mode** (`SDL_SetWindowRelativeMouseMode`) is pointer lock. It
+  hides the cursor, confines the mouse to the window, and keeps reporting
+  relative motion at the edges. The hidden cursor is a side effect the API
+  states. The browser equivalent is the Pointer Lock API.
+- **Mouse grab** (`SDL_SetWindowMouseGrab`) confines the cursor and leaves
+  it visible.
+- **Capture** is short-term. SDL3 captures automatically while a button is
+  held, so a drag that leaves the window keeps reporting
+  ([SDL_CaptureMouse](https://wiki.libsdl.org/SDL3/SDL_CaptureMouse)).
+
+Tecs's three cursor modes (`none`, `confined`, `locked`) map onto no grab,
+mouse grab and relative mode.
+
+The wheel event takes SDL3's shape
+([SDL_MouseWheelEvent](https://wiki.libsdl.org/SDL3/SDL_MouseWheelEvent)):
+a fractional amount on each axis, whole ticks beside it, and a direction
+flag that SDL3 has already normalized. SDL3 does not say whether the source
+counted lines or pixels. The browser provider converts the DOM's
+`deltaMode` into that shape, and the conversion factor is an open question.
+
+#### Touch
+
+Touch arrives as finger events (`SDL_EVENT_FINGER_DOWN`,
+`SDL_EVENT_FINGER_UP`, `SDL_EVENT_FINGER_MOTION`,
+`SDL_EVENT_FINGER_CANCELED`), addressed by window, with touch and finger
+IDs and coordinates normalized from 0 to 1
+([SDL_TouchFingerEvent](https://wiki.libsdl.org/SDL3/SDL_TouchFingerEvent)).
+That matches the normalized coordinates Tecs's finger events carry.
+
+SDL3 also synthesizes mouse events from touch and pen input. The provider
+drops a mouse event whose source is `SDL_TOUCH_MOUSEID` or
+`SDL_PEN_MOUSEID`, so one touch is reported once
+([CategoryMouse](https://wiki.libsdl.org/SDL3/CategoryMouse)).
+
+### The terminal keyboard
+
+This is the input Nupp is missing today, and more programs need it than
+need a window.
 
 `src/nupp/cli/internal/terminal.nupp` is output-only: styles and color
 mode, with `isatty` through FFI in `terminalhost.nupp` beside it.
-**Nupp cannot read a keypress at all**: not
-an arrow key, not an escape, not a ctrl chord. A tool that wants a picker, a
-prompt that ESC cancels, or a progress display that responds to a key has no
-way to do it, and the tool suite is named as one of Nupp's strongest areas
-while small-program ergonomics is named as the binding constraint. A one-off
-tool wanting a keypress is a much more common need in this work than a one-off
-program wanting a window.
+**Nupp cannot read a keypress at all**: not an arrow key, not an escape,
+not a ctrl chord. A tool that wants a picker, a prompt that ESC cancels, or
+a progress display that responds to a key has no way to do it. The tool
+suite is one of Nupp's strongest areas, and a one-off tool wanting a
+keypress is a much more common need in this work than a one-off program
+wanting a window.
 
-It is also the cheapest item in this document. Raw mode is `tcsetattr` through
-the same FFI, and above it sits escape-sequence decoding,
-bracketed paste, and a resize signal. No new dependency, no window, no question
-about who owns the main thread, and no bootstrap risk beyond the ordinary.
+It is also the cheapest item in this document. Raw mode is `tcsetattr`
+through the same FFI, and above it sits escape-sequence decoding, bracketed
+paste, and a resize signal. No new dependency, no SDL3, no window, no
+question about who owns the main thread, and no bootstrap risk beyond the
+ordinary.
 
 Terminal input is native-only and can ship independently of the window and
 gamepad APIs. It does not depend on the graphics surface, and it is to get
 its own spec instead of tasks under this one.
 
-**Ranked by the surviving justification, terminal input comes first** — ahead
-of gamepad, because more of the work this language is judged against is CLI
-tools than games written without Tecs.
+**Terminal input ranks first**, ahead of the gamepad, because more of the
+work this language is judged against is CLI tools than games written
+without Tecs.
+
+### Gamepad
+
+`io.gamepad` is built on SDL3's gamepad subsystem. It needs no window and
+no video subsystem.
+
+- **Edges are forwarded and levels are queried.** Connection, button and
+  axis changes are SDL3 events, and current values come from
+  `SDL_GetGamepadAxis` and `SDL_GetGamepadButton`. The native provider
+  needs no layer that compares frames.
+- **Nupp owns the slot table.** SDL3 identifies a pad by instance ID
+  (`SDL_GetGamepads`), requires each pad to be opened (`SDL_OpenGamepad`),
+  and its player index can be absent
+  ([SDL_GetGamepadPlayerIndex](https://wiki.libsdl.org/SDL3/SDL_GetGamepadPlayerIndex)).
+  So the provider opens each pad when `SDL_EVENT_GAMEPAD_ADDED` arrives,
+  assigns it a free slot, and frees the slot on
+  `SDL_EVENT_GAMEPAD_REMOVED`. The slot is the address a program observes.
+- **Background input is on.** SDL3 withholds joystick events while the
+  application is in the background unless
+  `SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS` is set before initialization
+  ([hint](https://wiki.libsdl.org/SDL3/SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS)).
+  The provider sets it, because a program with no window is never in the
+  foreground.
+- **Hotplug is required.** SDL3 says applications should always support
+  it ([CategoryGamepad](https://wiki.libsdl.org/SDL3/CategoryGamepad)), and
+  the slot table is how.
+
+SDL3 supplies these, so the gamepad design starts from them and does not
+build them: rumble (`SDL_RumbleGamepad`), trigger rumble
+(`SDL_RumbleGamepadTriggers`), sensors (`SDL_GetGamepadSensorData`), the
+LED (`SDL_SetGamepadLED`), and the built-in mapping database.
+
+### Audio output device
+
+The audio output device is built on SDL3 audio streams. It needs no window:
+`SDL_INIT_AUDIO` brings the events subsystem and not video.
+
+**Output is a device stream on the default playback device.**
+`SDL_OpenAudioDeviceStream` opens the device and a stream bound to it. The
+device begins paused and is started with `SDL_ResumeAudioStreamDevice`
+([SDL_OpenAudioDeviceStream](https://wiki.libsdl.org/SDL3/SDL_OpenAudioDeviceStream)).
+SDL3 moves a stream on the default device to new hardware when the default
+changes ([CategoryAudio](https://wiki.libsdl.org/SDL3/CategoryAudio)), so
+the provider does not reopen devices by hand.
+
+**A stream is fed one of two ways, and the rule that C cannot enter Nupp
+decides which is Nupp's.**
+
+- **Push.** The stream has no callback, and the program queues samples with
+  `SDL_PutAudioStreamData`. This is the Nupp-facing device: a Nupp task
+  renders blocks and pushes them. No Nupp code runs on the audio thread.
+- **A native fill function.** SDL3 calls a stream callback when it needs
+  data, and the callback may run on any thread
+  ([SDL_AudioStreamCallback](https://wiki.libsdl.org/SDL3/SDL_AudioStreamCallback)).
+  Nupp code cannot be that callback. A native library's C function can.
+  This is the path for a mixer that must run on the realtime thread.
+
+Tecs uses the second. Its mixer is Rust and runs in the device callback
+today, on a thread that may not enter the VM or allocate
+(`tecs/native/rust/tecs-audio/src/device.rs`). Handing that mixer's fill
+function to an SDL3 stream keeps the mixer and its latency and removes
+cpal.
+
+The push form has two properties its design must state: the lead time of
+audio it keeps queued, and what is heard when the pushing task falls
+behind, for example across a frame that parks for seconds. Both are open
+questions.
+
+In scope with no API fixed here: playback streams, recording streams
+(`SDL_GetAudioStreamData` reads one), device enumeration, and device change
+events (`SDL_EVENT_AUDIO_DEVICE_ADDED`, `SDL_EVENT_AUDIO_DEVICE_REMOVED`,
+`SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED`) through the same typed observers
+as every other device.
+
+The browser provider is Web Audio. Whether its ring buffer can use shared
+storage across the Wasm boundary is a browser-only open question. Native
+needs no shared ring with a push stream.
+
+### What SDL3 covers
+
+SDL3 is used for every windowing need it covers. This table places each
+facility: in the minimal window, in a later design, or out. "Tecs today"
+says whether Tecs's host uses or reports it (window state in
+`tecs/native/rust/winit-host/src/bridge.rs`, window commands in `main.rs`).
+The SDL3 names are from
+[CategoryVideo](https://wiki.libsdl.org/SDL3/CategoryVideo),
+[CategoryMouse](https://wiki.libsdl.org/SDL3/CategoryMouse),
+[CategoryClipboard](https://wiki.libsdl.org/SDL3/CategoryClipboard) and
+[SDL_EventType](https://wiki.libsdl.org/SDL3/SDL_EventType).
+
+| Capability | SDL3 facility | Tecs today | Nupp home |
+| --- | --- | --- | --- |
+| Open, pixel size, content scale, close | `SDL_CreateWindow`, `SDL_GetWindowSizeInPixels`, `SDL_GetWindowDisplayScale`, window events | yes | minimal window |
+| Title, size, position, visibility, resizable after open | `SDL_SetWindowTitle`, `SDL_SetWindowSize`, `SDL_SetWindowPosition`, `SDL_ShowWindow`, `SDL_HideWindow`, `SDL_SetWindowResizable` | yes | window control |
+| Fullscreen | `SDL_SetWindowFullscreen`, asynchronous on some systems | yes | window control, as level state an event confirms |
+| Focused, minimized, maximized, occluded | window events, `SDL_WINDOW_OCCLUDED` | yes | window control |
+| Cursor visibility and confinement | `SDL_ShowCursor`, `SDL_HideCursor`, `SDL_SetWindowMouseGrab` | yes | window control |
+| Pointer lock | `SDL_SetWindowRelativeMouseMode` | yes | windowed input |
+| Cursor shape | `SDL_CreateSystemCursor` | no | window control, later |
+| Refresh rate of the window's display | `SDL_GetDisplayForWindow`, `SDL_GetCurrentDisplayMode` | yes | the driver's frame clock; exposed with window control |
+| Display list | `SDL_GetDisplays` | no | later, with multiple windows |
+| Safe area | `SDL_GetWindowSafeArea` | not checked | with a mobile provider |
+| System theme | `SDL_GetSystemTheme` | not checked | later, as level state |
+| Lifecycle | terminating, low memory and background events through `SDL_AddEventWatch` | a suspend flag | [lifecycle events](#lifecycle-events) |
+| Keyboard | key events, `SDL_GetKeyboardState` | yes | windowed input |
+| Text and IME | `SDL_StartTextInput`, `SDL_StopTextInput`, `SDL_SetTextInputArea`, text events | committed text | windowed input |
+| Pointer and wheel | mouse events | yes | windowed input |
+| Touch | finger events | yes | windowed input |
+| Pen | pen events | not checked | out of the first input design |
+| Clipboard text | `SDL_GetClipboardText`, `SDL_SetClipboardText` | no | a later scope item of windowed input |
+| Lazy clipboard data, file dialogs | `SDL_SetClipboardData`, `SDL_ShowOpenFileDialog` | no | deferred: SDL3 answers through a C callback that may run on another thread |
+| Dropped files | drop events | no | later |
+| Gamepad | gamepad subsystem | `tecs-gamepad` | `io.gamepad` |
+| Audio playback and recording | audio streams | `tecs-audio` over cpal | audio output device |
 
 ### Scope boundaries
 
-Keep widgets, asset management, scene graphs and drawing primitives
-outside the device API. Rendering uses the graphics surface. Terminal
-input and windowed input share types where their event contracts agree.
+Keep widgets, asset management, scene graphs and drawing primitives outside
+the device API. Rendering uses the graphics surface. Terminal input and
+windowed input share types where their event contracts agree.
 
 ### What this does to Tecs
 
-Under this framing the original claim — Tecs becomes an ECS engine on top of
-Nupp — comes close to true, which was not the case for the narrower device-only
-version of this plan. `winit-host` is 18,124 lines; the window, event loop,
-keyboard, pointer and touch parts of it move to Nupp here, and the renderer
-parts move under the GPU plan. `tecs-gamepad` (1,418 lines) goes entirely, and
-`tecs-audio` (5,019) loses its device half.
+Tecs becomes an engine written in Nupp on top of Nupp's device and graphics
+modules, with its Rust reduced to what must be native. The move has two
+steps, and the specs follow the Tecs migration plan in both.
 
-What Tecs keeps is still substantial and should not be undersold: the ECS
-itself, the render graph, materials, culling, shadow cascades, particles, the
-176 `.wgsl` files, asset pipelines and the input *semantics* — action maps,
-capture layers, latched edges — as distinct from the device events they fold.
+**First, the device modules.** Tecs moves to `io.window`, windowed
+keyboard, pointer, touch and text input, `io.gamepad`, and the SDL3 audio
+device. Its Rust wgpu renderer stays, built as a shared library that is
+lent the surface `io.window` registered (the
+[GPU design's D-1](gpu-graphics-surface.md#lending-the-surface-to-a-foreign-renderer)).
+None of this depends on the GG-1 transport decision.
+
+**Second, at GG-7, the renderer.** `io.gpu` takes the surface lease and the
+Rust renderer library is deleted.
+
+The Rust crates are under `tecs/native/rust`. Line counts are at Tecs
+`479256d8` unless they say otherwise.
+
+| Crate | What happens | When |
+| --- | --- | --- |
+| `winit-host`: window, event loop, input and pacing (`main.rs`, `pacing.rs`; about 1,700 lines) | replaced by `io.window` and windowed input | device step |
+| `winit-host`: embedding glue (`bridge.rs`, `sdk.rs`; about 1,600 lines) | goes with the host, since Tecs is a Nupp program and not a Rust host | device step |
+| `winit-host`: renderer (about 12,000 lines) and its render tests (3,568 lines) | kept as a shared library that is lent the surface, then replaced by `io.gpu` | GG-7 |
+| `tecs-gamepad` (gilrs; 1,418 lines at the baseline commit) | replaced whole by `io.gamepad` | device step |
+| `tecs-audio`: device, capture, enumeration and reopen code over cpal (about 1,900 of 10,081 source lines) | replaced by SDL3 audio streams; the capture code goes only if recording moves too, which is an open question | device step |
+| `tecs-audio`: mixer and render code | stays Rust, because it runs on the realtime audio thread where Nupp code cannot | stays |
+| `tecs-audio-abi`, `tecs-ui` (taffy), `tecs-assets`, `physics` (rapier2d), `build-support`, `example-assets` | untouched by this plan | stays |
+
+If GG-1 ends in a stop decision, Tecs stays on `io.window` with the Rust
+renderer library and the first step still stands.
+
+What Tecs keeps in Nupp is substantial: the ECS itself, the render graph,
+materials, culling, shadow cascades, particles, its 32 `.wgsl` files, asset
+pipelines and the input semantics (action maps, capture layers, latched
+edges) as distinct from the device events they fold.
+
+### Milestones
+
+The device track is separate from the GPU design's GG milestones and does
+not wait on the GG-1 transport decision. It is not scheduled yet: the
+[todo spec](../../../todo/graphics/graphics-surface/graphics-surface.md#tasks)
+says why.
+
+- **DS-1.** The SDL3 pin and its fetch script, modeled on
+  `scripts/wgpu-native.pins.json`, and `cdef` declarations with an ABI
+  probe.
+- **DS-2.** The minimal `io.window` on SDL3 with the deterministic test
+  provider, the surface-source registry, and the D-1 native registration.
+  Acceptance is a presented frame.
+- **DS-3.** Lending the registered surface to a foreign renderer library.
+  Acceptance is a shared-library renderer presenting into the window on
+  macOS, Windows, X11 and Wayland.
+- **DS-4.** Window control.
+- **DS-5.** Windowed keyboard, pointer, touch and text input.
+- **DS-6.** `io.gamepad`.
+- **DS-7.** The audio output device.
+
+DS-6 and DS-7 depend on DS-1 only. Terminal input is outside this track and
+has its own spec.
 
 ### Enabling work
 
-The public host channel exists. `os.host` (`src/os/host.nupp`) lets a
+Native device modules are Nupp code over SDL3 `cdef` declarations, built in
+this repository, with Tecs as the first consumer.
+
+`os.host` (`src/os/host.nupp`) is the browser provider's channel. It lets a
 program bind a host request kind it names and await the answer, and in the
 browser it moves one binary record batch per frame. Nothing answers host
-requests on the VM runtime. The channel is what lets each module here be
-prototyped out-of-tree, inside Tecs against its own host, and promoted into
-Nupp on evidence. Prefer that order for everything in this document. The
-GPU plan's GG-0 records the same channel.
+requests on the VM runtime, and the native device modules do not use it.
+The GPU plan's GG-0 records the same channel.
 
 Follow the `io.gpu` split between a public facade and runtime provider
 binding. Use `package.providers` and `package.select` where a device API
@@ -375,17 +703,26 @@ supports user-package provider discovery.
 
 ### Open questions
 
-- Closed by the [window design](window-design.md#frames): `frames()` yields
-  `deltaSeconds`, with zero for the first frame and for a resumed one, and
-  window size is level state read through `revision`. A fixed-step policy
-  stays the program's business.
-- Can a windowed Nupp program still be a `nupp run` process on every platform,
-  or does macOS force a distinct packaged entry point?
-- Can an audio ring buffer use shared storage and a `bytes.span` view
-  across the Wasm boundary?
-- Does gamepad live under a `io.input` that later gains keyboard and pointer,
-  or beside it? Deciding before the window seam exists risks naming a namespace
-  around the one device that does not need a window.
+- Where does the pinned SDL3 library for Linux come from: a library Nupp
+  builds from the pinned source archive and publishes, or the system
+  library with a version check? The owner decides, because it changes the
+  offline and pinning claims on Linux.
+- The loop questions (the driver's wait, the window drag stall, a packaged
+  entry point on macOS, a mobile provider) are listed once, in the
+  [window design](window-design.md#open-questions).
+- Where is the pump point for a program that uses `io.gamepad` or the audio
+  device and opens no window?
+- Do keyboard and pointer live under an `io.input` module or under
+  `io.window`? `io.gamepad` is beside either.
+- What does the Nupp push audio device promise for lead time, and what is
+  heard on an underrun across a parked frame?
+- Does recording move to SDL3 with playback, so that `tecs-audio` drops
+  cpal entirely?
+- What factor converts the DOM's `deltaMode` lines and pages into SDL3's
+  wheel amount? And does Tecs need the distinction between pixel and line
+  deltas that its host reports today, for trackpad scrolling?
+- Can a browser audio ring buffer use shared storage and a `bytes.span`
+  view across the Wasm boundary?
 
 ## Implementation
 
