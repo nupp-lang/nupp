@@ -3,11 +3,6 @@
 -- `nupp test` execute Nupp.
 local program = {}
 
---- Whether fragments run on the VM, which no longer exists: always false.
-function program.onVm()
-    return false
-end
-
 local function hasModuleSyntax(result)
     for _, block in ipairs(result.root.blocks) do
         for _, stat in ipairs(block.stats) do
@@ -87,16 +82,10 @@ local function ownProject(env)
     return type(env.rootDir) == "string" and fs.canonical(env.rootDir) ~= checkout
 end
 
--- The chunk compiler the core compiler carries compiles the fragment's
--- source as a module instance, as `nupp run` compiles a program, and loading
--- that chunk runs it. Answers the chunk's bytes, its display name and how its
--- value is the fragment's results ("packed", "body" or "module"); or nil and
--- a reason.
-local function coreBytes(result, name, path)
-    local carried, corechunk = pcall(require, "nupp.compiler.vm.corechunk")
-    if not carried or type(result.source) ~= "string" then
-        return nil, "fragments run on the native core"
-    end
+-- The source the chunk compiler is given for a checked fragment: the source,
+-- its display name, how the chunk's value is the fragment's results
+-- ("packed", "body" or "module") and the module it is checked as.
+local function coreSource(result, name, path)
     local display = path or (name or "main") .. ".nupp"
     local shape = "module"
     local source = result.source
@@ -115,9 +104,21 @@ local function coreBytes(result, name, path)
             source, shape = "return function(...: any): ...any " .. source .. "\nend\n", "body"
         end
     end
+
     -- Checked as the module the fragment was checked as, which is what
     -- decides the modules it may import.
-    local module = result.moduleName or name or "main"
+
+    return source, display, shape, result.moduleName or name or "main"
+end
+
+-- Calls `compile` of the chunk compiler with the fragment's source, display
+-- name, Lua source name and module, in the environment the fragment needs.
+local function compiledOnCore(result, name, path, compile)
+    local carried, corechunk = pcall(require, "nupp.compiler.vm.corechunk")
+    if not carried or type(result.source) ~= "string" then
+        return nil, "fragments run on the native core"
+    end
+    local source, display, shape, module = coreSource(result, name, path)
     -- A fragment checked for a declared layout target is checked again for
     -- it, in the environment that names it, as comptime layout queries need;
     -- so is one checked in a project of its own, whose modules the
@@ -128,17 +129,25 @@ local function coreBytes(result, name, path)
     if switched then
         corechunk.useEnvironment(env)
     end
-    local compiled, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, module)
+    local compiled, made, problem = pcall(corechunk[compile], source, display, "@" .. display, module)
     if switched then
         corechunk.useEnvironment(previous)
     end
     if not compiled then
-        return nil, tostring(bytes)
-    elseif not bytes then
+        return nil, tostring(made)
+    elseif not made then
         return nil, problem
     end
 
-    return bytes, display, shape
+    return made, display, shape
+end
+
+-- The chunk compiler the core compiler carries compiles the fragment's
+-- source as a module instance, as `nupp run` compiles a program, and loading
+-- that chunk runs it. Answers the chunk's bytes, its display name and how its
+-- value is the fragment's results; or nil and a reason.
+local function coreBytes(result, name, path)
+    return compiledOnCore(result, name, path, "compileProgram")
 end
 
 local function coreLoad(result, name, path)
@@ -233,7 +242,7 @@ end
 
 --- The core chunk a checked parse compiles to: the bytes `program.load`
 --- loads. Raises when it does not compile. `listing` is accepted and left
---- alone; the core keeps no listing.
+--- alone; `program.listing` is the core's.
 function program.image(result, name, path, listing)
     local checked = result.fragmentCheck
     local module = name or "main"
@@ -292,6 +301,62 @@ function program.constants(image)
     end
 
     return found
+end
+
+--- The core listing of the source `program.load` compiles for a checked
+--- parse (`nupp.compiler.vm.coreinspect`): its functions by name, each with
+--- its instructions and `constants` (`kind` and `text`, as the image writes
+--- them), and `image`, the same code as text. A fragment body is
+--- the function the module's chunk returns. Raises when it does not lower.
+function program.listing(result, name, path)
+    local catalog, display = compiledOnCore(result, name, path, "describeModule")
+    if not catalog then
+        error(display, 0)
+    end
+    local listed, refused = require("nupp.compiler.vm.coreinspect").list(catalog, display)
+    if not listed then
+        error(refused.message, 0)
+    end
+    -- The image writes each function in order: a `function` row, then its
+    -- constants as `const INDEX KIND TEXT`.
+    local byName, constants, at = {}, nil, 0
+    for row in listed.image:gmatch("[^\n]+") do
+        if row:sub(1, 9) == "function " then
+            at = at + 1
+            constants = {}
+            listed.functions[at].constants = constants
+            byName[listed.functions[at].name] = listed.functions[at]
+        else
+            local kind, text = row:match("^  const %d+ (%S+) ?(.*)$")
+            if kind then
+                constants[#constants + 1] = {kind = kind, text = text}
+            end
+        end
+    end
+    assert(at == #listed.functions, "the image has a row for every function")
+
+    return {functions = listed.functions, byName = byName, image = listed.image}
+end
+
+--- Whether listed function `fn` holds a constant of `kind` written `text`.
+function program.holds(fn, kind, text)
+    for _, constant in ipairs(fn.constants) do
+        if constant.kind == kind and constant.text == text then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- How many instructions of listed function `fn` have each opcode.
+function program.opcodes(fn)
+    local counts = {}
+    for _, instruction in ipairs(fn.instructions) do
+        counts[instruction.op] = (counts[instruction.op] or 0) + 1
+    end
+
+    return counts
 end
 
 --- Whether a chunk holds the string constant `s`.

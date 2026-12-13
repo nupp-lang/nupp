@@ -239,6 +239,32 @@ function M.aProjectBelowASrcDirectoryKeepsItsOwnModuleNames()
     assert(result.image:find("\n  source main\n", 1, true), result.image)
 end
 
+-- The root and the file may be spelled differently and still be one project:
+-- `nupp bc` passes "." and whatever path it was given, absolute or through
+-- a `..`.
+function M.aRootSpelledAnotherWayStillNamesTheFileFromTheProject()
+    local dir, top = project({["main.nupp"] = "return 1\n"}, "src/proj")
+    assert(fs.mkdir(dir .. "/sub"))
+    local ok, result, problem = pcall(coreinspect.inspect, dir, dir .. "/sub/../main.nupp")
+    removeTree(top)
+    assert(ok, tostring(result))
+    assert(result, problem and problem.message)
+    assert(result.image:find("\n  source main\n", 1, true), result.image)
+end
+
+-- A file outside the project has no name from its root, and is not named by
+-- a src directory it happens to be kept below either.
+function M.aFileOutsideTheProjectIsNotNamedByWhereItIsKept()
+    local dir, top = project({["main.nupp"] = "return 1\n"}, "src/proj")
+    assert(fs.mkdir(top .. "/elsewhere"))
+    assert(fs.writeFile(top .. "/elsewhere/nupp.lua", 'return {include = {"."}}\n'))
+    local ok, result, problem = pcall(coreinspect.inspect, top .. "/elsewhere", dir .. "/main.nupp")
+    removeTree(top)
+    assert(ok, tostring(result))
+    assert(result, problem and problem.message)
+    assert(not result.image:find("proj", 1, true), result.image)
+end
+
 function M.aListingLeavesTheChunkCompilersCheckingAsItWas()
     local corechunk = require("nupp.compiler.vm.corechunk")
     local before, project = corechunk.environmentInUse(), corechunk.checksInProject()

@@ -6,6 +6,7 @@ local HERE = require("helpers.paths").tests
 local NUPP = require("helpers.nuppcommand").command
 local incli = require("helpers.incli")
 local inlsp = require("helpers.inlsp")
+local scratchdir = require("helpers.scratchdir")
 
 -- The URI the server answers with for a path. RFC 8089 gives a Windows drive
 -- path a leading slash, so `C:/x` is `file:///C:/x`, not `file://C:/x`.
@@ -4760,11 +4761,11 @@ end
 -- The bytecode is the same lowering laid out against the buffer, so it reads the
 -- buffer too, and says which backend lowered it.
 function M.theBytecodeArtifactListsTheBufferOnTheCore()
-    local projectDir = tempProject()
+    local projectDir = scratchdir.make()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
     writeFile(projectDir .. "/unsaved.nupp", "return 'onDisk'\n")
     local result = artifactSession(projectDir, "unsaved.nupp", ARTIFACT_SOURCE, "nupp/artifact", {kind = "bytecode"})
-    os.execute("rm -rf '" .. projectDir .. "'")
+    scratchdir.remove(projectDir)
     assert(result.available, "the buffer lowers: " .. json.encode(result.unavailable or {}))
     test.eq(result.metadata.backend, "core")
     test.eq(result.mapping.kind, "lines-collapsible")

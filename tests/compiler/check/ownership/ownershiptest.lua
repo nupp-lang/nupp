@@ -4338,11 +4338,6 @@ end
 -- destruction and resource sets already keep, reached from a terminal.
 function M.attemptAllRunsEveryStepAfterAFailure()
     local invocations = {"   own.attemptall(value, stop, release)"}
-    if program.onVm() then
-        -- VM lowering also publishes callbacks when the intrinsic is an expression.
-        invocations[#invocations + 1] = "   local completed: nil = own.attemptall(value, stop, release)"
-        invocations[#invocations + 1] = "   return own.attemptall(value, stop, release)"
-    end
     for index, invocation in ipairs(invocations) do
         local source = table.concat(
             {

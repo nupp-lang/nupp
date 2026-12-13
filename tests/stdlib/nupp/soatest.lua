@@ -30,7 +30,17 @@ local function runs(source)
     local errors, parsed, name, path = compile(source)
     testAssert.eq(#errors, 0, errors[1] and (errors[1].code .. ": " .. errors[1].msg) or "check")
 
-    return program.run(parsed, name, path), parsed
+    return program.run(parsed, name, path), parsed, name, path
+end
+
+-- The runtime operations the core listing of what `runs` ran calls by name:
+-- each is a string constant of the function that calls it.
+local function dispatch(parsed, name, path, ...)
+    local image = program.listing(parsed, name, path).image
+    for index = 1, select("#", ...) do
+        local operation = select(index, ...)
+        assert(image:find('str "' .. operation .. '"\n', 1, true), "the listing does not call " .. operation)
+    end
 end
 
 local function codes(source)
@@ -65,7 +75,7 @@ function M.allocatorFollowsTheLayoutAndBufferGrowth()
 end
 
 function M.directFieldsAndWholeRowsKeepValueSemantics()
-    local value = runs(
+    local value, parsed, name, path = runs(
         PRELUDE
         .. [[
 local particles = soa.alloc(ffi.typeof<Particle>(), 4, "columnar")
@@ -86,10 +96,11 @@ return rows[1].x + rows[2].x + copied.x + rows.x[4]
 ]]
     )
     testAssert.eq(value, 115, "direct, gathered and projected values")
+    dispatch(parsed, name, path, "getField", "setField", "get", "set")
 end
 
 function M.countBoundedLoopsUseCheckedColumnOperations()
-    local value = runs(
+    local value, parsed, name, path = runs(
         PRELUDE
         .. [[
 local function advance(exclusive view: span.WriteSpan<Particle, "columnar">, delta: float32): nil
@@ -108,10 +119,11 @@ return particles:read()[1].x + particles:read()[1].y
 ]]
     )
     testAssert.eq(value, 17, "count-bounded updates preserve both columns")
+    dispatch(parsed, name, path, "getField", "setField")
 end
 
 function M.nestedCountBoundedLoopsPreserveColumnUpdates()
-    local value = runs(
+    local value, parsed, name, path = runs(
         PRELUDE
         .. [[
 local function advance(exclusive view: span.WriteSpan<Particle, "columnar">, delta: float32, steps: integer): nil
@@ -132,10 +144,11 @@ return particles:read()[1].x + particles:read()[1].y
 ]]
     )
     testAssert.eq(value, 45, "nested loops update the same column storage")
+    dispatch(parsed, name, path, "getField", "setField")
 end
 
 function M.aCommonRangeRelatesSoAAndContiguousViews()
-    local value = runs(
+    local value, parsed, name, path = runs(
         PRELUDE
         .. [[
 local indexed = require("bytes.span")
@@ -159,6 +172,7 @@ return particles:read()[3].x
 ]]
     )
     testAssert.eq(value, 12, "mixed indexed range")
+    dispatch(parsed, name, path, "getField", "setField")
 end
 
 function M.scopedDirectFieldsKeepTheirResults()
@@ -438,7 +452,7 @@ return rows[1].x + tail[1].x + tail[2].x
 end
 
 function M.columnarSlicesKeepTheirRowOffsets()
-    local value = runs(
+    local value, parsed, name, path = runs(
         PRELUDE
         .. [[
 local particles = soa.alloc(ffi.typeof<Particle>(), 4, "columnar")
@@ -455,10 +469,11 @@ return particles:read()[3].x
 ]]
     )
     testAssert.eq(value, 10, "virtual SoA slice offset")
+    dispatch(parsed, name, path, "slice", "setField")
 end
 
 function M.fieldProjectionsUseTheSelectedColumn()
-    local value = runs(
+    local value, parsed, name, path = runs(
         PRELUDE
         .. [[
 local particles = soa.alloc(ffi.typeof<Particle>(), 3, "columnar")
@@ -482,6 +497,7 @@ return total
 ]]
     )
     testAssert.eq(value, 20, "virtual projected column")
+    dispatch(parsed, name, path, "fieldBySlot", "slice")
 end
 
 function M.fieldWiseCopyMovesRowsWithoutMaterializingThem()
@@ -746,7 +762,7 @@ end
 ]]
 
 function M.vmColumnsKeepFieldIdentityAndExplicitVectors()
-    local value, parsed = runs(
+    local value, parsed, name, path = runs(
         DIRECT
         .. [[
 local particles = soa.alloc(ffi.typeof<Particle>(), 3, "columnar")
@@ -759,6 +775,11 @@ return {rows[1].x, rows[3].x, rows[1].y, rows[3].y, rows[3].dx, rows[3].dy}
 ]]
     )
     testAssert.deepeq(value, {7, 9, 10, 14, 3, 4}, "explicit vectors preserve ordered field identities and the tail")
+    -- The core runs the kernel lane by lane, so its listing has no vector
+    -- instruction to name; it does keep the body's source lines.
+    local body = program.listing(parsed, name, path).image:match("\nfunction advance .-\nend\n")
+    assert(body, "the kernel is listed by name")
+    assert(body:find("\n  lines ", 1, true), "vector body retains source lines")
     local fields = {}
     for _, token in ipairs(parsed.tokens) do
         if token.soaColumn then
@@ -849,7 +870,7 @@ return particles:read()
 end
 
 function M.affineColumnarAliasesPreserveAuthoredArguments()
-    local value = runs(
+    local value, parsed, name, path = runs(
         PRELUDE
         .. [[
 local type Writer = span.Writable<Particle, "columnar">
@@ -864,6 +885,10 @@ end
 ]]
     )
     testAssert.eq(value, 15, "the authored scalar cannot collide with column transport")
+    assert(
+        program.listing(parsed, name, path).image:find("\nfunction count %d+ 2 "),
+        "the core keeps the view and scalar as two authored arguments"
+    )
 end
 
 function M.managedAndOwnedArraysShareOneTypeAndSpanBrand()

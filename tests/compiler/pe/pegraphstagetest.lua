@@ -11,6 +11,7 @@
 -- build/pe-graphstage-survey.txt.
 local test = require("assert")
 local paths = require("helpers.paths")
+local scratchdir = require("helpers.scratchdir")
 local codetemplate = require("nupp.compiler.pe.codetemplate")
 local loader = require("nupp.compiler.pe.templateloader")
 local stitcher = require("nupp.compiler.pe.stitch")
@@ -19,7 +20,7 @@ local harness = dofile(paths.tests .. "/compiler/pe/stitchharness.lua")
 local M = {}
 
 local FIELDS, HALT = harness.FIELDS, harness.HALT
-local opcode, encode, quote = harness.opcode, harness.encode, harness.quote
+local opcode, encode = harness.opcode, harness.encode
 local FULL = os.getenv("NUPP_PE_MEASURE") == "1"
 local ITERATIONS = FULL and 10000000 or 1000
 -- A shared machine slows some runs: the least of several is what the code
@@ -38,10 +39,7 @@ local PAYLOAD = 0x0000ffffffffffff
 local WSUM = 250
 
 local function scratch()
-    local dir = os.tmpname()
-    os.remove(dir)
-    assert(os.execute("mkdir -p " .. quote(dir)))
-    return dir
+    return scratchdir.make()
 end
 
 -- The whole of `program` as one graph, or nil when its first instruction

@@ -152,34 +152,6 @@ end
 --- The identity of the VM image the compiler is running from, or nil when it is
 --- not running from one.
 ---
---- An image is one artifact the way a bundle is, but its chunk names are the
---- source files it was lowered from rather than itself, so hashing "the bundle"
---- hashed this module's source and nothing else: every stamp on the VM named
---- one file, and an image rebuilt from an edited checker went on believing what
---- the old one had stored. Nor would the sources be the right answer -- an image
---- is installed explicitly and may be older than the checkout beside it. What
---- computed an answer is the image, so the stamp is the image's digest, which
---- the runtime answers for the image it started from.
----
---- A runtime too old to answer gets a stamp no other process shares: every
---- store misses, which costs time and never an answer.
-local function vmImageIdentity(): string?
-    if rawget(_G, "__nupp_load_image") == nil then
-        return nil
-    end
-    local identify: any = rawget(_G, "__nupp_image_identity")
-    local ok: boolean = false
-    local identity: any = nil
-    if identify ~= nil then
-        ok, identity = pcall(identify)
-    end
-    if ok and type(identity) == "string" and identity ~= "" then
-        return "image\0" .. identity
-    end
-
-    return unidentified()
-end
-
 --- The identity of the core compiler running, or nil when it cannot say.
 ---
 --- The core carries no debug library, so the compiler cannot name its own
@@ -189,9 +161,6 @@ end
 --- the launcher names the bundle it runs in NUPP_CORE_COMPILER. A bundle kept
 --- anywhere else is unidentified, which costs every store and no answer.
 local function coreBundleIdentity(): string?
-    if rawget(_G, "__nupp_load_image") ~= nil then
-        return nil
-    end
     local bundle = os.getenv("NUPP_CORE_COMPILER") or ""
     local kept = bundle:match("/%.nupp/core%-cli/(%x+)/compiler%.bundle$")
         or bundle:match("/core%-seed/(%x+)/compiler%.bundle$")
@@ -220,12 +189,6 @@ local function toolFingerprint(contentDigest: (function(string): string)?): stri
         return toolFingerprintMemo
     end
     local digest = contentDigest or hash.digest
-    local image = bundled() and vmImageIdentity() or nil
-    if image ~= nil then
-        toolFingerprintMemo = digest("nupp-vm\0" .. image)
-
-        return toolFingerprintMemo
-    end
     local core = bundled() and coreBundleIdentity() or nil
     if core ~= nil then
         toolFingerprintMemo = digest("nupp-core\0" .. core)
@@ -705,63 +668,6 @@ local function currentGraph(graph: fingerprint.ModuleGraph, root: string, digest
     return true
 end
 
---- The graph of the VM image the compiler is running from, as the runtime
---- describes it, or nil when the runtime cannot.
----
---- Read off the image rather than the sources beside it, for the reason
---- `vmImageIdentity` gives: an installed image may be older than the checkout,
---- and a stamp computed from newer sources would have that image trust, and
---- write, answers under the new code's name. Each module's digest is of its
---- lowered code with every image-wide index made stable, so an edit to one
---- module moves no other module's digest. Its edges are its literal requires,
---- the modules whose code it names, and what an `@requires-dynamically` marker
---- declares, and a computed require is accounted the way `requiredBy` accounts
---- one, so the two graphs follow one rule.
----
---- A runtime without the description answers nil, and every subsystem falls
---- back to the image's identity.
-local function vmModuleGraph(): fingerprint.ModuleGraph?
-    local describe: any = rawget(_G, "__nupp_image_modules")
-    if describe == nil then
-        return nil
-    end
-    local ok, described = pcall(describe)
-    if not ok
-        or type(described) ~= "table"
-        or type(described.digests) ~= "table"
-        or type(described.edges) ~= "table"
-        or type(described.unknown) ~= "table"
-    then
-        return nil
-    end
-    local graph: fingerprint.ModuleGraph = {
-        root = "",
-        files = {},
-        requirements = {},
-        edges = {},
-        digests = {},
-        unknown = {}
-    }
-    for name, digest in pairs(described.digests) do
-        if type(name) == "string" and type(digest) == "string" then
-            graph.files[name] = name
-            graph.digests[name] = digest
-            graph.unknown[name] = described.unknown[name] == true
-            local edges: {string} = {}
-            local listed: any = described.edges[name]
-            if type(listed) == "table" then
-                for index, required in ipairs(listed) do
-                    edges[index] = required
-                end
-            end
-            graph.edges[name] = edges
-            graph.requirements[name] = {required = edges, declared = {}}
-        end
-    end
-
-    return validGraph(graph) and graph or nil
-end
-
 --- The graph of the built tree under `root`: every module's file, its digest, and
 --- what `requiredBy` reads it to require.
 local function treeModuleGraph(root: string, digest: function(string): string): fingerprint.ModuleGraph
@@ -842,10 +748,8 @@ local function moduleGraph(
     graphAttempted = true
     local dir = compilerDir()
     -- A bundled compiler is one file with every module inside it, so there is no
-    -- graph to read and nothing narrower than the whole of it to stamp with --
-    -- unless it is a VM image whose runtime can describe the modules it holds.
-    local image = bundled() and vmImageIdentity() ~= nil
-    if bundled() and not (image and rawget(_G, "__nupp_image_modules") ~= nil) then
+    -- graph to read and nothing narrower than the whole of it to stamp with.
+    if bundled() then
         return nil
     end
     -- `<root>/nupp/compiler` is where this file is, so the tree the module names are
@@ -858,12 +762,9 @@ local function moduleGraph(
         end
         store = require(
             "nupp.compiler.project.store"
-        ).openValue(
-            join(cacheDir, "modulegraph.buf"),
-            GRAPH_STAMP .. "\0" .. (image and graphFingerprint(digest) or privateGraphFingerprint(digest))
-        )
+        ).openValue(join(cacheDir, "modulegraph.buf"), GRAPH_STAMP .. "\0" .. privateGraphFingerprint(digest))
         local stored = store.value
-        if validGraph(stored) and (image or currentGraph(stored as fingerprint.ModuleGraph, root, digest)) then
+        if validGraph(stored) and currentGraph(stored as fingerprint.ModuleGraph, root, digest) then
             graphMemo = stored as fingerprint.ModuleGraph
 
             return graphMemo
@@ -878,15 +779,7 @@ local function moduleGraph(
             return graphMemo
         end
     end
-    local graph: fingerprint.ModuleGraph? = nil
-    if image then
-        graph = vmModuleGraph()
-    else
-        graph = treeModuleGraph(root, digest)
-    end
-    if graph == nil then
-        return nil
-    end
+    local graph = treeModuleGraph(root, digest)
     graphMemo = graph
     if store and not readOnly then
         store.set(graph)

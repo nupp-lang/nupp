@@ -9,14 +9,38 @@ local fs = require("nupp.compiler.fs")
 local HERE = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")))
 local env = envMod.new(fs.absolute(HERE .. "/.."))
 
-local function compile(moduleName, source)
+local function checked(moduleName, source)
     local path = fs.absolute(HERE .. "/" .. moduleName .. ".nupp")
     local result = parser.parse(source, path)
     test.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "syntax errors")
     local diagnostics = check.check(result, path, env, {moduleName = moduleName, strict = false})
     test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "diagnostics")
 
+    return result, path
+end
+
+local function compile(moduleName, source)
+    local result, path = checked(moduleName, source)
+
     return program.run(result, moduleName, path)
+end
+
+-- The core listing of what `compile` runs.
+local function listed(moduleName, source)
+    local result, path = checked(moduleName, source)
+
+    return program.listing(result, moduleName, path)
+end
+
+-- Whether listed function `fn` holds a constant of `kind`.
+local function holdsKind(fn, kind)
+    for _, constant in ipairs(fn.constants) do
+        if constant.kind == kind then
+            return true
+        end
+    end
+
+    return false
 end
 
 -- The language's `as` asserts a type without checking it, and the core passes
@@ -68,9 +92,7 @@ return tostring(first), tostring(second), tostring(minimum), tostring(nextMinimu
 end
 
 function M.signedDecimalLiteralsKeepExactValuesInEveryContext()
-    local api = compile(
-        "vmindexkeytest.rawDecimalConstants.fragment",
-        [[
+    local source = [[
 local Probe = {}
 function Probe.integer(): (string, string, string)
     local zero: integer = 0
@@ -91,7 +113,19 @@ function Probe.unsigned(): string
 end
 return Probe
 ]]
-    )
+    local api = compile("vmindexkeytest.rawDecimalConstants.fragment", source)
+    -- A decimal literal past 2^53 is an integer constant, never a float one
+    -- rounded to its neighbour, whether its context is typed or `any`.
+    local functions = listed("vmindexkeytest.rawDecimalConstants.fragment", source).byName
+    local integer = assert(functions["Probe.integer"])
+    for _, text in ipairs({"0", "9007199254740993", "9223372036854775807"}) do
+        assert(program.holds(integer, "int64", text), "Probe.integer holds the integer " .. text)
+    end
+    assert(program.holds(assert(functions["Probe.boxed"]), "int64", "9007199254740993"), "a boxed literal is exact")
+    assert(program.holds(assert(functions["Probe.hex"]), "int64", "-9223372036854775808"), "hex keeps its bits")
+    for _, name in ipairs({"Probe.integer", "Probe.boxed", "Probe.hex", "Probe.unsigned"}) do
+        assert(not holdsKind(functions[name], "num"), name .. " holds no float constant")
+    end
     local zero, exact, maximum = api.integer()
     test.eq(zero, "0")
     test.eq(exact, "9007199254740993")
@@ -219,9 +253,7 @@ end
 end
 
 function M.realNumericProducersAndOpenCallsIndexTheSameElements()
-    local api = compile(
-        "vmindexkeytest.realNumericProducersAndOpenCallsIndexTheSameElements.fragment",
-        [[
+    local source = [[
 local Probe = {}
 function Probe.literal(values: any): any
     return values[2.0]
@@ -245,7 +277,23 @@ function Probe.missing(values: any): any
 end
 return Probe
 ]]
-    )
+    local api = compile("vmindexkeytest.realNumericProducersAndOpenCallsIndexTheSameElements.fragment", source)
+    -- A key keeps the kind it was written with up to the one index
+    -- instruction: a float literal stays a float constant, a typed integer
+    -- an integer one, and an open call's result is no constant at all.
+    local functions = listed(
+        "vmindexkeytest.realNumericProducersAndOpenCallsIndexTheSameElements.fragment",
+        source
+    ).byName
+    for _, name in ipairs({"literal", "integer", "loop", "boxedInteger"}) do
+        local fn = assert(functions["Probe." .. name], "missing named function " .. name)
+        test.eq(program.opcodes(fn).GetIdx, 1, name .. " indexes once")
+    end
+    assert(program.holds(functions["Probe.literal"], "num", "2.0"), "literal float producer")
+    assert(program.holds(functions["Probe.integer"], "int64", "3"), "actual typed integer local")
+    assert(program.holds(functions["Probe.loop"], "num", "1.0"), "a float numeric-for counter")
+    test.eq(#functions["Probe.boxedInteger"].constants, 0, "a parameter key is no constant")
+    assert(not holdsKind(assert(functions["Probe.missing"]), "num"), "open result remains a value key")
     test.eq(api.literal({10, 20, 30}), 20)
     test.eq(api.integer({10, 20, 30}), 30)
     test.eq(api.boxedInteger({10, 20, 30}, 2), 20)
@@ -255,9 +303,7 @@ end
 -- Wide constants and a genuinely unsigned register must preserve their exact
 -- value at the ordinary table boundary, rather than request signed conversion.
 function M.wideLiteralAndUnsignedProducerKeysKeepTheirExactValues()
-    local api = compile(
-        "vmindexkeytest.wideLiteralAndUnsignedProducerKeysKeepTheirExactValues.fragment",
-        [[
+    local source = [[
 local Probe = {}
 function Probe.wideKeys(): (string, string, string, number)
     local writes = 0
@@ -285,7 +331,20 @@ function Probe.wideKeys(): (string, string, string, number)
 end
 return Probe
 ]]
+    local api = compile("vmindexkeytest.wideLiteralAndUnsignedProducerKeysKeepTheirExactValues.fragment", source)
+    -- Both keys are integer constants holding their exact bits: the unsigned
+    -- maximum is every bit set, which reads -1 as int64, and neither is a
+    -- float constant.
+    local fn = assert(
+        listed(
+            "vmindexkeytest.wideLiteralAndUnsignedProducerKeysKeepTheirExactValues.fragment",
+            source
+        ).byName["Probe.wideKeys"],
+        "named wide key producer"
     )
+    assert(program.holds(fn, "int64", "-1"), "the unsigned maximum keeps every bit")
+    assert(program.holds(fn, "int64", "9223372036854775807"), "the signed maximum is exact")
+    assert(not holdsKind(fn, "num"), "wide keys are not floats")
     local unsigned, signed, produced, writes = api.wideKeys()
     test.eq(unsigned, "unsigned-max")
     test.eq(signed, "signed-max")
@@ -294,9 +353,7 @@ return Probe
 end
 
 function M.signedWideArithmeticIsExact()
-    local run = compile(
-        "vmindexkeytest.signedNativeArithmetic.fragment",
-        [[
+    local source = [[
 return function(): (string, string, string, string, string, boolean, boolean, boolean, boolean)
     local largest: integer = 9223372036854775807
     local one: integer = 1
@@ -307,7 +364,15 @@ return function(): (string, string, string, string, string, boolean, boolean, bo
         small > other, small >= other, small < other, small <= other
 end
 ]]
-    )
+    local run = compile("vmindexkeytest.signedNativeArithmetic.fragment", source)
+    -- Every number the function holds is an exact integer, the wrapped sum
+    -- included: none went through a float.
+    local exact, wrapped = true, false
+    for _, fn in ipairs(listed("vmindexkeytest.signedNativeArithmetic.fragment", source).functions) do
+        exact = exact and not holdsKind(fn, "num")
+        wrapped = wrapped or program.holds(fn, "int64", "-9223372036854775808")
+    end
+    test(exact and wrapped)
     local sum, difference, both, either, exclusive, greater, atLeast, less, atMost = run()
     test.eq(sum, "-9223372036854775808")
     test.eq(difference, "9223372036854775806")
@@ -411,9 +476,7 @@ return sum, both
 end
 
 function M.signedWideValueOrderingKeepsExactIntegersFractionsAndNaN()
-    local greater, fractional, nanLess, nanAtMost = compile(
-        "vmindexkeytest.numericOrdering.fragment",
-        [[
+    local source = [[
 local large: any = 9007199254740993LL
 local rounded: any = 9007199254740992.0
 local first: any = 1.5
@@ -423,7 +486,7 @@ return (large as integer) > (rounded as integer),
     (first as integer) <= (second as integer),
     (nan as integer) < 0LL, (nan as integer) >= 0LL
 ]]
-    )
+    local greater, fractional, nanLess, nanAtMost = compile("vmindexkeytest.numericOrdering.fragment", source)
     test.eq(greater, true)
     test.eq(fractional, false)
     test.eq(nanLess, false)
@@ -459,9 +522,7 @@ return strings, objects, calls
 end
 
 function M.signedLiteralOperandsKeepExactBits()
-    local api = compile(
-        "vmindexkeytest.signedLiteralHints.fragment",
-        [[
+    local source = [[
 local Probe = {}
 function Probe.add(value: integer): integer return value + 1 end
 function Probe.left(value: integer): integer return (1LL) + value end
@@ -476,7 +537,15 @@ function Probe.boundaries(): (string, string, string)
 end
 return Probe
 ]]
-    )
+    local api = compile("vmindexkeytest.signedLiteralHints.fragment", source)
+    local functions = listed("vmindexkeytest.signedLiteralHints.fragment", source).byName
+    local expected = {add = "1", left = "1", subtract = "1", band = "3", bor = "8", bxor = "3"}
+    for name, literal in pairs(expected) do
+        local fn = assert(functions["Probe." .. name], "missing named function " .. name)
+        test.eq(#fn.constants, 1, name .. " holds its literal alone")
+        assert(program.holds(fn, "int64", literal), name .. " literal is an exact integer")
+        test.eq(program.opcodes(fn).K, 1, name .. " loads it once")
+    end
     test.eq(api.add(7), 8)
     test.eq(pcall(api.add, 1.5), true)
     test.eq(pcall(api.add, "7"), false)
@@ -492,9 +561,7 @@ return Probe
 end
 
 function M.signedLiteralsKeepHexUnsignedAndValueFallbacks()
-    local api = compile(
-        "vmindexkeytest.signedLiteralFallbacks.fragment",
-        [[
+    local source = [[
 local Probe = {}
 function Probe.hex(value: integer): integer return value + 0x1LL end
 function Probe.oversizedHex(value: integer): integer return value + 0x10000000000000001LL end
@@ -507,7 +574,15 @@ end
 function Probe.cast(value: integer): integer return value + ((1.5 as any) as integer) end
 return Probe
 ]]
-    )
+    local api = compile("vmindexkeytest.signedLiteralFallbacks.fragment", source)
+    -- A hex literal wraps to its low 64 bits and a boxed one is exact, both
+    -- integer constants; the float a cast asserts to be an integer stays the
+    -- float it is.
+    local functions = listed("vmindexkeytest.signedLiteralFallbacks.fragment", source).byName
+    assert(program.holds(assert(functions["Probe.hex"]), "int64", "1"), "a hex literal is an integer")
+    assert(program.holds(assert(functions["Probe.oversizedHex"]), "int64", "1"), "an oversized one wraps")
+    assert(program.holds(assert(functions["Probe.boxed"]), "int64", "9007199254740993"), "a boxed one is exact")
+    assert(program.holds(assert(functions["Probe.cast"]), "num", "1.5"), "a cast converts nothing")
     test.eq(api.hex(7), 8)
     test.eq(api.oversizedHex(7), 8)
     test.eq(tostring(api.boxed()), "9007199254740993")

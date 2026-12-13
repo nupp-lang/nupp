@@ -8,10 +8,16 @@ order: 637
 specification.
 
 ::: warning
-The VM has no GPU provider yet. On it `gpu.available()` answers `false` and
-`gpu.open()` raises "GPU compute is not available on the VM runtime yet", so a
-kernel checks and binds but no device runs it. On every target, the build
-emits no shader module for a kernel yet.
+GPU kernel compilation is not available until spec task `gpu-map-kernels`
+lands. The WGSL and SPIR-V emitters were removed with the lowering they were
+written over, and that task rebuilds them over the core lowering. Until then
+`nupp check` validates a kernel and its bindings, no build emits a shader
+module for one, and the sections below on what a build emits describe what
+the task restores.
+
+The runtime has no GPU provider either. `gpu.available()` answers `false` and
+`gpu.open()` raises "GPU compute is not available on the VM runtime yet", so
+no device runs a kernel.
 :::
 
 ```nupp
@@ -196,7 +202,7 @@ the buffer.
 
 ## Inspection and limits
 
-The native WGPU module is SPIR-V. On macOS WGPU translates that
+The build emits the native WGPU module as SPIR-V. On macOS WGPU translates that
 module for Metal internally; Nupp does not ship a second Metal artifact or a
 shader translator.
 

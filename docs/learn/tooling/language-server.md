@@ -281,8 +281,8 @@ needs to know what any particular editor calls it.
 
 `nupp/artifacts` takes a document and an optional position and returns the kinds
 available and the innermost function the position is in. `nupp/artifact` takes a
-document and a `kind`, and returns the artifact or why there is not one. The VM
-has one lowering, so the `optLevel` a client may still send selects nothing. The kinds the server can produce are advertised under
+document and a `kind`, and returns the artifact or why there is not one. The
+core has one lowering, so the `optLevel` a client may still send selects nothing. The kinds the server can produce are advertised under
 `capabilities.experimental.nuppArtifacts`, so a client can tell what it may ask
 for without asking for it.
 
@@ -291,14 +291,20 @@ for without asking for it.
 | `bytecode` | `nupp-bytecode` | `lines-collapsible` |
 | `image` | `nupp-image` | `lines` |
 
-Both are the VM image the buffer lowers to. `bytecode` is
+Both are the core instructions the buffer lowers to, and both say so in
+`metadata.backend`, which is `"core"`. `bytecode` is
 the instructions laid out against the source: line N holds the first instruction
 line N compiled to, a line that compiled to several indents the rest beneath it,
 and a line that compiled to nothing is blank, so folding every indented run puts
-the two panes back in step. `image` is the module's own text in the image the VM
-loads -- each function's header, constants, line table and code -- with every
+the two panes back in step. An instruction is written as `nupp bc` writes it:
+its index in its function, its opcode, its operands, and after a `;` the
+constant or jump target an operand numbers. `image` is the module's own text --
+each function's `function NAME` header, its `source`, its `const` rows, its
+`lines` table and its code, closed by `end` -- with every
 instruction row mapped to the source line its line table names. The mappings
 are read from that line table, which the lowering records for every instruction.
+The file's requires are not lowered into either: an artifact is the file's own
+code.
 
 An artifact that could not be produced returns `available: false` with an
 `unavailable` reason and detail, rather than with an empty document. A file that

@@ -8,6 +8,7 @@ local json = require("testjson")
 local HERE = require("helpers.paths").absoluteTests
 local NUPP = HERE .. "/../bin/nupp"
 local incli = require("helpers.incli")
+local scratchdir = require("helpers.scratchdir")
 
 local M = {}
 
@@ -1019,23 +1020,14 @@ local BC_SOURCE = table.concat(
 ) .. "\n"
 
 local function bcProject(files)
-    local dir = os.tmpname()
-    os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
     files["nupp.lua"] = 'return {include = {"."}}\n'
-    for name, source in pairs(files) do
-        local file = assert(io.open(dir .. "/" .. name, "wb"))
-        file:write(source)
-        file:close()
-    end
-
-    return dir
+    return scratchdir.holding(files)
 end
 
 function M.bcListsTheInstructionsBesideTheSourceLines()
     local dir = bcProject({["sample.nupp"] = BC_SOURCE})
     local output, code = captureStatusAt(dir, "bc --width 120 sample.nupp")
-    os.execute("rm -rf '" .. dir .. "'")
+    scratchdir.remove(dir)
     assert(code == 0, "a file that lowers is listed:\n" .. output)
     local body = output:match("\n( *4 | [^\n]*)\n")
     assert(body, "the fourth line is a row:\n" .. output)
@@ -1051,7 +1043,7 @@ end
 function M.bcJsonReportsTheCoreBackendByFunction()
     local dir = bcProject({["sample.nupp"] = BC_SOURCE})
     local output, ok = captureJsonAt(dir, "bc --json sample.nupp")
-    os.execute("rm -rf '" .. dir .. "'")
+    scratchdir.remove(dir)
     assert(ok, "the listing succeeds:\n" .. output)
     local report = json.decode(output)
     assert(report.ok == true and report.file == "sample.nupp", output)
@@ -1080,7 +1072,7 @@ function M.bcRefusesAFileThatDoesNotCheck()
     local text, code = captureStatusAt(dir, "bc broken.nupp")
     local output, ok = captureJsonAt(dir, "bc --json broken.nupp")
     local _, missing = captureStatusAt(dir, "bc absent.nupp")
-    os.execute("rm -rf '" .. dir .. "'")
+    scratchdir.remove(dir)
     assert(code == 1, "a file that does not lower is a failed attempt:\n" .. text)
     assert(text:find("broken.nupp:", 1, true), "said with where it stopped:\n" .. text)
     assert(not ok, "and under --json too")
