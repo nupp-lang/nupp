@@ -3,7 +3,8 @@
 -- answers a graph's result and the instructions it ran: terminators and
 -- callees included, constants not, as the spike counted them. Calls run the
 -- graph `graphs` holds under the callee's name. A load reads `memory`, a
--- table of words by address, and fails where it holds none.
+-- table of words by address, and fails where it holds none; a store writes
+-- it.
 local M = {}
 
 local MIN = math.mininteger
@@ -81,6 +82,22 @@ local function truncatedDivision(a, b)
     end
 
     return q, a - q * b
+end
+
+-- The low bytes of `word` a load or a store of `contract` moves, sign
+-- extended where it says so. Each address holds its own word: a narrow
+-- access is not modelled as part of the word it lies in.
+local function narrowed(word, contract)
+    local bits = (type(contract) == "table" and contract.width or 8) * 8
+    if bits >= 64 or math.type(word) ~= "integer" then
+        return word
+    end
+    word = word & (1 << bits) - 1
+    if contract.signed and word >= 1 << bits - 1 then
+        word = word - (1 << bits)
+    end
+
+    return word
 end
 
 -- Runs a native graph, the check on compiled output. Calls run the graph
@@ -163,7 +180,9 @@ local function execute(g, args, graphs, limit, memory)
             elseif op == "PointerOffset" then
                 result = x + y
             elseif op == "NativeLoad" then
-                result = assert(memory and memory[x + y], "execute: a load outside the memory")
+                result = narrowed(assert(memory and memory[x + y], "execute: a load outside the memory"), a[3])
+            elseif op == "NativeStore" then
+                assert(memory, "execute: a store outside the memory")[x + y] = narrowed(values[a[3]], a[4])
             elseif op == "NativeVLoad" then
                 result = {
                     assert(memory and memory[x + y], "execute: a load outside the memory"),
