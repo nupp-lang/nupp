@@ -248,23 +248,27 @@ Nupp's typed transfers and structured lifetimes.
 <!-- task-graph -->
 ```mermaid
 graph TD
-  subgraph phase_worker_core["worker-core Move channels and worker checkpoints onto the core"]
+  subgraph phase_worker_core_channels["worker-core-channels Core channels and endpoint ownership"]
     worker_core_channels["worker-core-channels Core channels and endpoint ownership"]
+  end
+  subgraph phase_worker_core_checkpoints["worker-core-checkpoints Worker state in checkpoints and reload"]
     worker_core_checkpoints["worker-core-checkpoints Worker state in checkpoints and reload"]
   end
+  spec_landing_stage_1[["spec landing-stage-1"]]
   spec_landing_stage_2[["spec landing-stage-2"]]
   worker_core_channels --> worker_core_checkpoints
-  spec_landing_stage_2 --> worker_core_channels
+  spec_landing_stage_1 --> worker_core_channels
+  spec_landing_stage_2 --> worker_core_checkpoints
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
-- [ ] `worker-core` Move channels and worker checkpoints onto the core (**PHASE**)
-  - [ ] `worker-core-channels` Core channels and endpoint ownership
-    - Depends on spec: `landing-stage-2`
-    - A stress test runs the worker channel contract suite on the core with a collection at every allocation and randomized scheduling, covering queue bounds, moved identity, roots and endpoint teardown.
-    - Tests show cancellation at checkpoints and endpoints dropped outside their scope, with the expected close and refusal behavior.
-  - [ ] `worker-core-checkpoints` Worker state in checkpoints and reload
-    - A coordinated snapshot taken while a dedicated worker has queued messages, a pending wait, outstanding credits and a cancellation request restores with the same observable channel state, rebuilding identities and routes instead of OS handles.
-    - A snapshot that holds a live device stream is refused under the runtime's external-resource policy, and reload applies at each worker's safe points.
+- [ ] `worker-core-channels` Core channels and endpoint ownership (**PHASE**)
+  - Depends on spec: `landing-stage-1`
+  - A stress test runs the worker channel contract suite on the core with a collection at every allocation and randomized scheduling, covering queue bounds, moved identity, roots and endpoint teardown.
+  - Tests show cancellation at checkpoints and endpoints dropped outside their scope, with the expected close and refusal behavior.
+- [ ] `worker-core-checkpoints` Worker state in checkpoints and reload (**PHASE**)
+  - Depends on spec: `landing-stage-2`
+  - A coordinated snapshot taken while a dedicated worker has queued messages, a pending wait, outstanding credits and a cancellation request restores with the same observable channel state, rebuilding identities and routes instead of OS handles.
+  - A snapshot that holds a live device stream is refused under the runtime's external-resource policy, and reload applies at each worker's safe points.
