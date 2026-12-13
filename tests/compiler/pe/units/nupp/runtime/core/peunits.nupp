@@ -208,6 +208,25 @@ export function ownerTakenByCall(ctx: voidptr, text: uint64): uint64
     end
 end
 
+-- A numeric `for`, which the native profile does not lower, here around an
+-- owner of each iteration.
+export function forOwner(ctx: voidptr, text: uint64): uint64
+    local a = strings.Builder(0ULL, 0ULL)
+    local b = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local outer = strings.open(h, a as strings.Builder*)
+        for i = 1, 3 do
+            local guard = strings.open(h, b as strings.Builder*)
+            if strings.appendString(h, b as strings.Builder*, text) == 1ULL then
+                return 4ULL
+            end
+        end
+
+        return checked(text)
+    end
+end
+
 export struct Mixed
     wide: int64
     narrow: uint32

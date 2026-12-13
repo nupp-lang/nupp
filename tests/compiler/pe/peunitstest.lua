@@ -37,7 +37,8 @@ local UNBUILT = {
     pointerTruth = "^evaluate: unsupported pointer used as a truth value at %d+:%d+ ",
     nilWord = "^evaluate: unsupported nil in a variable of kind uint64 at %d+:%d+ ",
     unnarrowedCast = "^evaluate: unsupported cast the native profile refuses %(pointer cast requires nonnullable source%) at %d+:%d+ ",
-    ownerTakenByCall = "^evaluate: unsupported function that acquires cleanups: call that takes an owner in a scoped unit at %d+:%d+ "
+    ownerTakenByCall = "^evaluate: unsupported function that acquires cleanups: call that takes an owner in a scoped unit at %d+:%d+ ",
+    forOwner = "^evaluate: unsupported numeric for in a native unit at %d+:%d+ "
 }
 local FIXTURE_ROOTS = {
     "nullLoad",
@@ -716,17 +717,26 @@ end
 -- may be nil, refused where it is written and not raised from the builder
 -- where the word is read; a cast of a pointer that may be nil; and a
 -- pointer read behind a nil test written with `not`, whose graph holds no
--- null guard the physical verifier reads; and, of a unit that holds an
--- owner, a call that takes it.
+-- null guard the physical verifier reads; of a unit that holds an owner, a
+-- call that takes it; and a numeric `for`. Every unit that is not refused
+-- so is named.
 function M.whatFunctiongraphRefusesOfAUnitIsRefused()
     local r = runtime()
+    local problems = {}
     for name, reason in pairs(UNBUILT) do
         local item = assert(r.unbuilt[name], "no fixture unit " .. name)
         local ok, why = pcall(units.evaluated, item.owner, item.options, item.profile)
-        assert(not ok, "the evaluator built " .. name)
-        assert(tostring(why):find(reason), name .. ": " .. tostring(why))
-        assert(not pcall(lower.functionGraph, item.owner, item.options, item.profile), "functiongraph builds " .. name)
+        if ok then
+            problems[#problems + 1] = "the evaluator built " .. name
+        elseif not tostring(why):find(reason) then
+            problems[#problems + 1] = name .. ": " .. tostring(why)
+        end
+        if pcall(lower.functionGraph, item.owner, item.options, item.profile) then
+            problems[#problems + 1] = "functiongraph builds " .. name
+        end
     end
+    table.sort(problems)
+    assert(#problems == 0, table.concat(problems, "\n"))
 end
 
 -- A scoped unit returns what a call in an earlier block answered: the
