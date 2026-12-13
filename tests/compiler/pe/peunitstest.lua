@@ -23,7 +23,7 @@ local M = {}
 local FIXTURE = "nupp.runtime.core.peunits"
 -- A unit neither lowering builds: it reads a foreign function as a value.
 local UNBUILT = "foreignValue"
-local FIXTURE_ROOTS = {"nullLoad", "presentLoad", "nullSlot", "nullResult", "nullBinding"}
+local FIXTURE_ROOTS = {"nullLoad", "presentLoad", "nullSlot", "nullResult", "nullBinding", "stagedAcrossBlocks"}
 
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
@@ -388,6 +388,15 @@ function M.aForeignFunctionReadAsAValueIsRefused()
     assert(not ok, "the evaluator built a unit that reads a foreign function as a value")
     assert(tostring(why):find("evaluate: unsupported module binding nupp_pe_units_probe", 1, true), tostring(why))
     assert(not pcall(lower.functionGraph, item.owner, item.options, item.profile), "functiongraph builds it")
+end
+
+-- A scoped unit returns what a call in an earlier block answered: the
+-- evaluator builds it, with the return staged as the service proves it.
+function M.aScopedUnitReturnsAnEarlierBlocksValue()
+    local r = runtime()
+    local item = assert(r.resolved[FIXTURE .. ".stagedAcrossBlocks"])
+    assert(item.profile ~= basegraph, "the unit is not scoped")
+    fixture(r, "stagedAcrossBlocks")
 end
 
 -- Only a refusal sends a unit to `functiongraph`: what else the evaluator

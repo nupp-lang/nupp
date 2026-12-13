@@ -65,3 +65,17 @@ export function nullBinding(p: voidptr): uint64
 
     return native.load64(q, 0)
 end
+
+local function checked(word: uint64): uint64
+    if word == 7ULL then
+        error("peunits: seven")
+    end
+
+    return word + 1ULL
+end
+
+-- A scoped unit whose result a call made in an earlier block: the call's
+-- status is checked before the return is staged.
+export function stagedAcrossBlocks(word: uint64): uint64
+    return checked(word)
+end
