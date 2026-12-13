@@ -392,6 +392,36 @@ function M.aGraphOfAnotherOwnerIsRefused()
     assert(problem and problem:find("^evaluate: graph refused: "), tostring(problem))
 end
 
+-- A graph of more blocks than a core graph carries is refused, and one of
+-- exactly that many is not.
+function M.aGraphOfMoreBlocksThanACoreGraphCarriesIsRefused()
+    local schema = require("nupp.compiler.vm.coregraphschema")
+    local real = schema.limits
+    local p, _, late = requiring()
+    local blocks = #late.graph.blocks
+    assert(blocks > 1, "late has one block")
+
+    local function refusedAt(limit)
+        schema.limits = function()
+            local limits = real()
+            limits.blocks = limit
+            return limits
+        end
+        local ok, problem = pcall(route.refusal, p, late.owner, late.graph, late.sites)
+        schema.limits = real
+        assert(ok, tostring(problem))
+
+        return problem
+    end
+
+    test.eq(refusedAt(blocks), nil, "as many as it may carry")
+    test.eq(
+        refusedAt(blocks - 1),
+        "evaluate: graph refused: " .. blocks .. " blocks (at most " .. (blocks - 1) .. ")",
+        "one more"
+    )
+end
+
 -- An owner whose evaluator graph a gate refuses is `functiongraph`'s after
 -- all, and the profile records the refusal as the reason.
 function M.aRefusedGraphFallsBackToFunctiongraph()

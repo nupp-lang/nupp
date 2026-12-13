@@ -2397,44 +2397,12 @@ export function forVersion(version: integer, eliminateRecords: boolean?): any
             ctx.block = nil
         end
 
-        -- A bare return follows its checked result pack. A last call
-        -- supplies as many results as the function declares, as Lua passes
-        -- every result of `return f()` on.
-        profile.returnStatement = function(ctx: any, stat: any): nil
-            if #stat.exprs == 0 then
-                if taggedcalls.emptyreturn(ctx.fn.signature, version >= 8) then
-                    emptyReturn(ctx, stat)
-                    return
-                end
-                local value = ctx.emit(stat, "Nil", {}, "tagged")
-                ctx.block.term = {kind = "return", value = value, edges = {}, pos = ctx.position(stat)}
-                ctx.block = nil
-                return
-            end
-            local last = stat.exprs[#stat.exprs]
-            -- `return a, ...` gives the fixed values, then the whole pack.
-            if last.kind == "vararg" then
-                local fixed, kinds = {}, {}
-                for index = 1, #stat.exprs - 1 do
-                    fixed[index], kinds[index] = stat.exprs[index], "tagged"
-                end
-                need(#fixed <= 16, "a return gives at most sixteen results")
-                local values = ctx.operands(fixed, kinds)
-                if values == nil then
-                    return
-                end
-                local pack = ctx.varargPack()
-                ctx.block.term = {
-                    kind = "return",
-                    value = values[1] or pack,
-                    values = #values > 0 and values or nil,
-                    spread = pack,
-                    edges = {},
-                    pos = ctx.position(stat)
-                }
-                ctx.block = nil
-                return
-            end
+        -- How return `stat`, whose `last` value is not `...`, takes what
+        -- that value gives: whether it forwards every result of a call,
+        -- and otherwise the count of results it takes from a call that
+        -- gives the results the function declares past the values before
+        -- it, or nil.
+        local function returnTail(ctx: any, stat: any, last: any): (boolean, integer?)
             local declared: integer = ctx.fn.signature and #ctx.fn.signature.rets or 1
             local lastSite = catalog(ctx).callByNode[last]
             -- A construction or layout query always answers one value.
@@ -2475,6 +2443,64 @@ export function forVersion(version: integer, eliminateRecords: boolean?): any
                     or libraryLast == "xpcall"
                     or graph.selectsValues(last)
                 )
+            local spread: integer? = spreads and declared > #stat.exprs and declared - #stat.exprs + 1 or nil
+
+            return openReturn == true, spread
+        end
+
+        -- Whether return `stat` takes more from its last value than that
+        -- value alone: the statement is then lowered whole
+        -- (`returnStatement`), not from values evaluated one each.
+        profile.returnForwards = function(ctx: any, stat: any): boolean
+            local last = stat.exprs[#stat.exprs]
+            if last == nil then
+                return false
+            elseif last.kind == "vararg" then
+                return true
+            end
+            local openReturn, spread = returnTail(ctx, stat, last)
+
+            return openReturn or spread ~= nil
+        end
+        -- A bare return follows its checked result pack. A last call
+        -- supplies as many results as the function declares, as Lua passes
+        -- every result of `return f()` on.
+        profile.returnStatement = function(ctx: any, stat: any): nil
+            if #stat.exprs == 0 then
+                if taggedcalls.emptyreturn(ctx.fn.signature, version >= 8) then
+                    emptyReturn(ctx, stat)
+                    return
+                end
+                local value = ctx.emit(stat, "Nil", {}, "tagged")
+                ctx.block.term = {kind = "return", value = value, edges = {}, pos = ctx.position(stat)}
+                ctx.block = nil
+                return
+            end
+            local last = stat.exprs[#stat.exprs]
+            -- `return a, ...` gives the fixed values, then the whole pack.
+            if last.kind == "vararg" then
+                local fixed, kinds = {}, {}
+                for index = 1, #stat.exprs - 1 do
+                    fixed[index], kinds[index] = stat.exprs[index], "tagged"
+                end
+                need(#fixed <= 16, "a return gives at most sixteen results")
+                local values = ctx.operands(fixed, kinds)
+                if values == nil then
+                    return
+                end
+                local pack = ctx.varargPack()
+                ctx.block.term = {
+                    kind = "return",
+                    value = values[1] or pack,
+                    values = #values > 0 and values or nil,
+                    spread = pack,
+                    edges = {},
+                    pos = ctx.position(stat)
+                }
+                ctx.block = nil
+                return
+            end
+            local openReturn, spread = returnTail(ctx, stat, last)
             if openReturn then
                 local fixed, kinds = {}, {}
                 for index = 1, #stat.exprs - 1 do
@@ -2512,7 +2538,6 @@ export function forVersion(version: integer, eliminateRecords: boolean?): any
                 ctx.block = nil
                 return
             end
-            local spread: integer? = spreads and declared > #stat.exprs and declared - #stat.exprs + 1 or nil
             if #stat.exprs == 1 and not spread then
                 return returnStatement(ctx, stat)
             end

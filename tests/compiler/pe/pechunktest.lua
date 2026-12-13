@@ -1,18 +1,10 @@
 -- Runtime `load` chunks through the partial evaluator: a chunk is plain Lua,
 -- the body of a function of `...` whose free names are fields of its
 -- environment, or a checked Nupp module compiled as a module instance
--- (`nupp.compiler.vm.corechunk`). `load` still lowers both through
--- `functiongraph` alone. Each fixture is compiled as `load` compiles it and
--- again routed (`nupp.compiler.pe.route`); the core runs both, and they
--- answer the same values but where a difference is recorded here.
---
--- What keeps `corechunk` from routing: with it routed, every suite passes
--- but ownershiptest (attemptAllRunsEveryStepAfterAFailure and
--- cancellingAQueuedTaskDropsItsTransferredCaptures, recorded below),
--- bufferapitest (leaseReadsCommitOrDropExactlyOnce) and hotreloadtest
--- (sessionReportsStructuralChangesAsRestartRequired and
--- cliWatchCommitsAndKeepsTheLastGoodGeneration), whose programs are not
--- reduced to fixtures yet.
+-- (`nupp.compiler.vm.corechunk`). Each fixture is compiled through
+-- `functiongraph` alone and again routed (`nupp.compiler.pe.route`); the
+-- core runs both, and they answer the same values. Each owner of a fixture
+-- is the evaluator's when routed, but those the fixture says fall.
 local test = require("assert")
 local corechunk = require("nupp.compiler.vm.corechunk")
 local program = require("nupp.compiler.vm.programgraph")
@@ -225,6 +217,28 @@ return a, b
 ]],
         expected = "boolean:true number:1 number:2"
     },
+    {
+        -- bufferapitest / leaseReadsCommitOrDropExactlyOnce: a function of
+        -- open results returns every result of a method of a checked
+        -- receiver, though the method's type is not one function's.
+        name = "forwardedMethod",
+        text = [[
+local reader = require("io").Reader.of("abc")
+reader.readspan = function()
+    return nil, "unavailable"
+end
+local buffer = require("bytes").Buffer.create("head")
+local lease = buffer:reserve(4)
+local function read()
+    return reader:readinto(lease)
+end
+local count, reason = read()
+reader:close()
+buffer:close()
+return count, reason
+]],
+        expected = "boolean:true nil:nil string:unavailable"
+    },
     {name = "fenced", text = "x = 1\ny = (y or 0) + 2\nreturn x + y, print == nil", sandboxed = true},
     {name = "empty", text = ""},
     {name = "varargTail", text = "local function f(...) return ... end\nreturn f(...)", arguments = {1, nil, 3}}
@@ -234,17 +248,19 @@ return a, b
 -- (`corechunk.compileModule`), with what it answers as text. Several are the
 -- smallest program found for a suite that fails or failed with module
 -- instances routed, named beside it; a `prelude` holds what a fragment
--- declares outside its body. One the evaluator's graph still computes
--- something else for says how it `differs`, and is not run routed: an
--- owner it leaves undropped fails a later fixture.
+-- declares outside its body. `falls`, where given, lists why the evaluator
+-- refuses owners of the fragment, each a pattern a refusal matches; every
+-- owner none of them refuses is the evaluator's.
 local MODULES = {
     {
         name = "records",
-        text = [[
+        prelude = [[
 local record Point
     x: integer
     y: integer
 end
+]],
+        text = [[
 local function sum(p: Point): integer
     return p.x + p.y
 end
@@ -255,6 +271,19 @@ end
 return total, #("abc" .. total)
 ]],
         expected = "number:18 number:5"
+    },
+    {
+        -- A record a function declares, which the core form does not have:
+        -- `functiongraph` builds that function.
+        name = "localRecord",
+        falls = {"core form: unsupported statement recordDecl"},
+        text = [[
+local record Point
+    x: integer
+end
+return Point(x = 2).x
+]],
+        expected = "number:2"
     },
     {
         -- vmfornumtest / integerCountersStopBeforeSignedOverflowAndKeepTheirSubtype
@@ -327,7 +356,8 @@ return apply()
     {
         -- soatest / nanAndFractionalRowIndexesAreRefused: the view a row is
         -- read from is evaluated once, though the read names it within its
-        -- object.
+        -- object. `ffi.typeof<T>()` is a call of the struct provider, which
+        -- never reads `ffi`.
         name = "columnarRow",
         prelude = [[
 local struct Particle
@@ -360,8 +390,9 @@ return math.type(x), math.type(y), math.type(x + y), math.type(z)
     },
     {
         -- ownershiptest / attemptAllRunsEveryStepAfterAFailure
+        -- A `drop` does not raise what its release landed: the next
+        -- operation that may raise does, or the scope's end.
         name = "attemptAll",
-        differs = "the first failure is not raised again once every step has run: the pcall answers true",
         prelude = [[
 local record Resource id: integer end
 ]],
@@ -380,18 +411,19 @@ end
 local function open(): affine(Resource, finish)
     return Resource(id = 1)
 end
+local after = false
 local ok = pcall(function()
     local value = open()
     own.drop(value)
+    after = true
 end)
-return calls, ok
+return calls, ok, after
 ]],
-        expected = "string:stop,release boolean:false"
+        expected = "string:stop,release boolean:false boolean:true"
     },
     {
         -- ownershiptest / cancellingAQueuedTaskDropsItsTransferredCaptures
         name = "cancelledCapture",
-        differs = "the module instance raises a runtime error as it loads",
         prelude = [[
 local drops = 0
 local record Resource is own.Closeable
@@ -449,6 +481,63 @@ j, u[j] = 2, 9
 return t[1], t[3], i, u[1], u[2], j
 ]],
         expected = "number:7 number:0 number:3 number:9 number:0 number:2"
+    },
+    {
+        -- A variable a place reads is read where the place stands, though a
+        -- call in a value, in a later place or in the place's own key
+        -- assigns it before the write.
+        name = "heldPlaces",
+        text = [[
+local t = {0, 0, 0}
+local i: integer = 1
+local function bump(): integer
+    i = i + 1
+    return 7
+end
+t[i], t[3] = bump(), 5
+local a = {0, 0}
+local b = {0, 0}
+local o = a
+local function swap(): integer
+    o = o == a and b or a
+    return 1
+end
+o[1], a[2] = swap() + 8, 4
+local u = {0, 0, 0}
+u[i], u[bump() - 6] = 6, 2
+o[swap()] += 3
+return t[1], t[2], t[3], a[1], a[2], b[1], u[1], u[2], u[3], i
+]],
+        expected = "number:7 number:0 number:5 number:9 number:4 number:3 number:2 number:6 number:0 number:3"
+    },
+    {
+        -- A store to a field of a columnar view's row evaluates the view and
+        -- the row's index once, a compound one for its read and its write.
+        name = "columnarStore",
+        prelude = [[
+local struct Particle
+    x: float32
+    y: float32
+end
+]],
+        text = [[
+local particles = table.Array.alloc(ffi.typeof<Particle>(), 4, "columnar")
+local calls: integer = 0
+local function idx(): integer
+    calls = calls + 1
+    return calls
+end
+do
+    local rows = particles:write()
+    rows[idx()].x = 7
+    rows[idx()].x += 1
+    rows[idx()].y, rows[1].y = 5, rows[1].x
+    own.drop(rows)
+end
+local view = particles:read()
+return view[1].x, view[2].x, view[3].y, view[1].y, calls
+]],
+        expected = "number:7.0 number:1.0 number:5.0 number:7.0 number:3"
     }
 }
 
@@ -482,25 +571,40 @@ local function ran(case, chunk)
 end
 
 -- The binary chunk of module fragment `case`, its body a function as a
--- fragment's is (tests/program.lua), lowered with `profile`.
-local function moduleBytes(case, profile)
+-- fragment's is (tests/program.lua), lowered with `profile`. Where
+-- `profile` routes, `fell` takes each owner of the fragment's module the
+-- evaluator did not build, as its name and why.
+local function moduleBytes(case, profile, fell)
     local display = "pechunk-" .. case.name .. ".nupp"
+    local name = "pechunk" .. case.name
     local catalog, problem = corechunk.describeModule(
         (case.prelude or "") .. "return function(...: any): ...any " .. case.text .. "\nend\n",
         display,
         "@" .. display,
-        "pechunk" .. case.name
+        name
     )
     assert(catalog, problem)
+    local compiled = program.compile(catalog, profile)
+    for _, owner in ipairs(fell and compiled.catalog.owners or {}) do
+        local taken = owner.scope.name == name and route.taken(profile, owner)
+        if taken and taken ~= true then
+            fell[
+                #fell + 1
+            ] = {
+                name = tostring(owner.name),
+                why = type(taken) == "table" and table.concat(taken, "; ") or tostring(taken)
+            }
+        end
+    end
 
-    return writer.chunk(executable.fromChecked(program.compile(catalog, profile), VERSION, true))
+    return writer.chunk(executable.fromChecked(compiled, VERSION, true))
 end
 
 -- What module fragment `case` answers lowered with `profile`, as text.
-local function moduleRan(case, profile)
+local function moduleRan(case, profile, fell)
     local results = table.pack(
         pcall(function()
-            local body, failure = load(moduleBytes(case, profile), "@" .. case.name, "b")
+            local body, failure = load(moduleBytes(case, profile, fell), "@" .. case.name, "b")
             if failure ~= nil then
                 error(failure, 0)
             end
@@ -561,17 +665,60 @@ function M.routedChunksRunAsFunctiongraphsDo()
 end
 
 -- A module instance answers what its fragment says through `functiongraph`,
--- and the same through the evaluator but where a difference is recorded.
+-- and the same routed, where the evaluator built each of its owners but
+-- those the fragment says fall: an answer `functiongraph` gave for the
+-- evaluator says nothing of the evaluator.
 function M.moduleInstancesRunAsFunctiongraphsDo()
     local differing = {}
     for _, case in ipairs(MODULES) do
         test.eq(moduleRan(case, tagged.forVersion(VERSION)), case.expected, case.name)
-        local routed = case.differs and case.expected or moduleRan(case, route.profile(tagged.forVersion(VERSION)))
+        local fell = {}
+        local routed = moduleRan(case, route.profile(tagged.forVersion(VERSION)), fell)
         if routed ~= case.expected then
             differing[#differing + 1] = case.name .. ": " .. routed .. " for " .. case.expected
         end
+        local met = {}
+        for _, owner in ipairs(fell) do
+            local said = false
+            for at, pattern in ipairs(case.falls or {}) do
+                if owner.why:find(pattern, 1, true) then
+                    said, met[at] = true, true
+                end
+            end
+            if not said then
+                differing[#differing + 1] = case.name .. ": functiongraph built " .. owner.name .. ": " .. owner.why
+            end
+        end
+        for at, pattern in ipairs(case.falls or {}) do
+            if not met[at] then
+                differing[#differing + 1] = case.name .. ": no owner fell for: " .. pattern
+            end
+        end
     end
     test.eq(#differing, 0, table.concat(differing, "\n"))
+end
+
+-- hotreloadtest / sessionReportsStructuralChangesAsRestartRequired and
+-- cliWatchCommitsAndKeepsTheLastGoodGeneration: a watched chunk's top
+-- level is another once it declares another binding, though nothing reads
+-- the binding and a lowering leaves no instruction for it; and it is the
+-- same one where only a function's body changed.
+function M.aTopLevelDeclarationChangesTheWatchedChunk()
+    local function top(text)
+        local compiled, problem = corechunk.compileWatched(text, "pechunkwatched.nupp", nil, "pechunkwatched")
+        assert(compiled, problem)
+        for _, fn in ipairs(compiled.manifest.functions) do
+            if fn.chunk then
+                return fn.implementation
+            end
+        end
+        error("the watched chunk has no top level")
+    end
+
+    local before = "local function value(): integer return 1 end\nreturn value"
+    local base = top(before)
+    test.eq(top("local function value(): integer return 2 end\nreturn value"), base, "a body changed")
+    assert(top("local added: integer = 2\n" .. before) ~= base, "a declaration nothing reads was added")
 end
 
 -- A chunk's inventory names what keeps it from compiling: nothing, for

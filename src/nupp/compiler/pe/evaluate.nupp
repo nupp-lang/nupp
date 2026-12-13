@@ -1823,6 +1823,17 @@ local function guestIndex(ev: any, e: any): any
         local hook = checked.kind == "dotIndex" and "fieldRead" or "indexRead"
         return guestTyped(ev, guest.lower(ev, hook, checked, nil, nil), e.type)
     end
+    if e.rowField then
+        -- A place of a columnar view and a row's index the core form
+        -- evaluated (`coreform.place`): the profile reads the field of them.
+        if columnar == nil or columnar[checked] == nil then
+            return refuse(ev, e, "a row's field outside a columnar view")
+        end
+        local view = lift(ev, e, eval(ev, e.object))
+        local row = lift(ev, e, eval(ev, e.key))
+        local prepared = {[checked.obj.obj] = view, [checked.obj.expr] = row}
+        return guestTyped(ev, guest.lower(ev, "fieldRead", checked, prepared, nil), e.type)
+    end
     local requires = ev.p.requireByNode or {}
     if checked ~= nil and checked.kind == "dotIndex" and (requires[checked] or requires[checked.obj]) then
         -- A path the catalog requires a module for (`math.huge`) is read
@@ -1870,6 +1881,15 @@ local function guestStore(ev: any, s: any): nil
         -- A global, which the profile's target names and stores.
     elseif node == nil or node.kind ~= "dotIndex" and node.kind ~= "bracketIndex" then
         refuse(ev, s, "store outside its checked target")
+    elseif s.rowField then
+        -- A field of a columnar view's row: the view and the row's index,
+        -- which the profile's target takes once each.
+        local columnar = ev.p.columnarByNode
+        if columnar == nil or columnar[node] == nil or columnar[node].write == nil then
+            refuse(ev, s, "a row's field outside a columnar view")
+        end
+        prepared[node.obj.obj] = lift(ev, s, eval(ev, s.object))
+        prepared[node.obj.expr] = lift(ev, s, eval(ev, s.key))
     else
         prepared[node.obj] = lift(ev, s, eval(ev, s.object))
     end
@@ -1998,12 +2018,15 @@ local function guestCall(ev: any, e: any, statement: boolean): any
         return pack(guestTyped(ev, owned(ev, node, guest.lower(ev, "construction", made, nil, nil)), e.type))
     end
     local fn = e.callee.kind == "var" and ev.facts.functionOf[e.callee.var]
-    if graph.spreadsLast(node) or stagesPlucks(node) then
+    local provided = ev.p.columnarCalls ~= nil and ev.p.columnarCalls[node] ~= nil
+    if graph.spreadsLast(node) or stagesPlucks(node) or provided then
         -- A last argument giving every result it has, or a pack, is the
         -- profile's to spread: it evaluates the callee and the arguments, in
         -- order, as it lowers the call. Like a method call, it records no
         -- safepoint of its own. So are arguments plucked from a dotted
-        -- path, which the profile's operands stage.
+        -- path, which the profile's operands stage, and a call of the
+        -- struct provider (`ffi.typeof<T>()`, a columnar allocation), whose
+        -- callee is never read and whose operands the profile picks.
         if statement then
             guest.lower(ev, "statementCall", node)
             return pack()
@@ -3029,8 +3052,12 @@ local function returnFrom(ev: any, s: any): nil
     end
     if ev.tagged and s.node ~= nil then
         -- `return f()` gives every result the call gives, and `return ...`
-        -- the whole pack, as the tagged profile's return lowers them.
-        if spreadsAll(s.values[#s.values]) then
+        -- the whole pack, as the tagged profile's return lowers them: the
+        -- profile says which calls a return of this function forwards, a
+        -- method of a checked receiver in a function of open results among
+        -- them.
+        local last = s.values[#s.values]
+        if spreadsAll(last) or last ~= nil and not last.single and guest.lower(ev, "returnForwards", s.node) then
             guest.lower(ev, "returnStatement", s.node)
             return
         end

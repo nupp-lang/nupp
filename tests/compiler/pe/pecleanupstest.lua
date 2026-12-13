@@ -758,10 +758,13 @@ local PATHS = {
     -- h on return; the construction takes the open's file before anything
     -- can fail.
     wrapped = 1,
-    -- f at the drop, and not on return.
-    dropped = 1,
-    -- f at the drop, and where it was not dropped, on return.
-    dropping = 1 + 1,
+    -- f at the drop, and not on return; and, since a function that drops
+    -- asks whether a release failed where `functiongraph` does, where the
+    -- open's statement ends.
+    dropped = 1 + 1,
+    -- f at the drop, and where it was not dropped, on return; and where the
+    -- open's statement ends, as in `dropped`.
+    dropping = 1 + 1 + 1,
     -- The fresh file at the drop, and not as the statement ends.
     droppedFresh = 1,
     -- f's new file on return; the first, consume's, never.
