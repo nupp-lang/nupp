@@ -156,6 +156,12 @@ local function call(d: voidptr, op: uint64, at: uint64, pc: uint64, nv: uint64, 
         and native.load64(site, native.fieldOffset<catalog.Callsite>("spread")) == spread
 end
 
+-- A data stack array's length or position, 1 to DATA_ARRAY_LIMIT, and a
+-- clear flag of 0 or 1 (DataNew, DataPut and DataGet).
+local function dataOperands(count: uint64, clear: uint64): boolean
+    return count > 0ULL and count <= opcodes.DATA_ARRAY_LIMIT and clear <= 1ULL
+end
+
 -- The checks of the instructions whose counts size a window of their own.
 local function windows(d: voidptr, op: uint64, at: uint64, nv: uint64): boolean
     if op == opcodes.LIB_CALL then
@@ -172,6 +178,12 @@ local function windows(d: voidptr, op: uint64, at: uint64, nv: uint64): boolean
         return nv >= META_VALUES and byteAt(d, at, BYTE_A) + 1ULL < nv
     elseif op == opcodes.DESTROY then
         return nv >= META_VALUES
+    elseif op == opcodes.DATA_NEW then
+        return dataOperands(byteAt(d, at, BYTE_B), 0ULL)
+    elseif op == opcodes.DATA_PUT then
+        return dataOperands(byteAt(d, at, BYTE_C), 0ULL)
+    elseif op == opcodes.DATA_GET then
+        return dataOperands(byteAt(d, at, BYTE_D), byteAt(d, at, BYTE_E))
     elseif op == opcodes.FRAME_GET then
         return framearrays.fits(
             nv,

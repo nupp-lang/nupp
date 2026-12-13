@@ -88,7 +88,11 @@ local function shared(root: string): string?
     if disabled then
         return nil
     end
-    base = contentDigest(table.concat({FORMAT, named as string, inputs as string, kernels}, "\0"))
+    -- The placement settings decide what a selection lowers to.
+    local placement = (
+        os.getenv("NUPP_FRAME_ARRAYS") == "0" and "heap" or "auto"
+    ) .. (os.getenv("NUPP_TASK_STACKS") == "0" and "heap" or "stacks")
+    base = contentDigest(table.concat({FORMAT, named as string, inputs as string, kernels, placement}, "\0"))
 
     return base
 end

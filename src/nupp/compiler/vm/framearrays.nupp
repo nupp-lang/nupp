@@ -1,13 +1,14 @@
 module nupp.compiler.vm.framearrays
 
-local bytecode = require("nupp.compiler.vm.corebytecode")
 local signatures = require("nupp.compiler.vm.graphsignatures")
 local library = require("nupp.compiler.vm.corelibrary")
 
 export const enabled = os.getenv("NUPP_FRAME_ARRAYS") ~= "0"
+-- NUPP_TASK_STACKS=0 keeps a proven array too long for frame slots on the
+-- heap; otherwise it goes on the running task's data stack (DataNew).
+export const taskStacks = os.getenv("NUPP_TASK_STACKS") ~= "0"
 export const arrayLibrary = library.id("TABLE_NEWARRAY")
 local int64Array = assert(library.packedkind("int64"))
-local limit = bytecode.FRAME_ARRAY_LIMIT
 
 export type Layout = {
     start: integer,
@@ -18,8 +19,9 @@ export type Layout = {
     last: integer
 }
 
--- A small positive int64 from the checked catalog's little-endian constant pool.
-local function key(g: any, at: integer): integer?
+-- A positive int64 up to `limit` from the checked catalog's little-endian
+-- constant pool.
+local function key(g: any, at: integer, limit: integer): integer?
     local constant = g.constants[at + 1]
     if constant.kind ~= "int64" or constant.value:sub(2) ~= "\0\0\0\0\0\0\0" then
         return nil
@@ -68,16 +70,16 @@ local function beginsDense(block: any, at: integer, value: integer): boolean
     return op[at + 1] == "K" and op[at + 2] == "SetIdx" and args[at + 2][1] == value and args[at + 2][2] == dst[at + 1]
 end
 
-local function packedCount(g: any, block: any, at: integer): integer?
+local function packedCount(g: any, block: any, at: integer, limit: integer): integer?
     local op, dst, args = block.op, block.dst, block.args
     local kind, size = at - 2, at - 1
     if op[kind] == "K"
         and op[size] == "K"
         and dst[kind] == args[at][2]
         and dst[size] == args[at][3]
-        and key(g, args[kind][1]) == int64Array
+        and key(g, args[kind][1], int64Array) == int64Array
     then
-        return key(g, args[size][1])
+        return key(g, args[size][1], limit)
     end
 
     return nil
@@ -86,7 +88,9 @@ end
 -- The catalog has verified closed blocks. A value made in this block cannot
 -- reach another except as an edge argument, so check this block and its
 -- terminator. Any use other than initialization and reads keeps heap storage.
-export function prove(g: any, block: any, at: integer, packed: boolean): Layout?
+-- `limit` bounds the elements: FRAME_ARRAY_LIMIT for frame slots, and
+-- DATA_ARRAY_LIMIT for a task data stack.
+export function prove(g: any, block: any, at: integer, packed: boolean, limit: integer): Layout?
     local allocation = block.dst[at]
     if not beginsDense(block, at, allocation)
         or not beginsDense(block, at + 2, allocation)
@@ -96,8 +100,8 @@ export function prove(g: any, block: any, at: integer, packed: boolean): Layout?
     then
         return nil
     end
-    local count = packed and packedCount(g, block, at) or (not packed and limit)
-    if not count or key(g, block.args[at + 1][1]) ~= 1 or key(g, block.args[at + 3][1]) ~= 2 then
+    local count = packed and packedCount(g, block, at, limit) or (not packed and limit)
+    if not count or key(g, block.args[at + 1][1], limit) ~= 1 or key(g, block.args[at + 3][1], limit) ~= 2 then
         return nil
     end
     local layout: Layout = {block = block.id, start = at, size = 0, reads = {}, stores = {}, last = 0}
@@ -110,7 +114,7 @@ export function prove(g: any, block: any, at: integer, packed: boolean): Layout?
             local dst = block.dst[index]
             known[dst] = true
             if op == "K" then
-                local position = key(g, args[1])
+                local position = key(g, args[1], limit)
                 if position ~= nil then
                     keys[dst] = position
                 end

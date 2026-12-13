@@ -265,6 +265,8 @@ local CASES = {
     {"framearrays", 0x7FFF000000000190},
     -- Data stacks through a coroutine checkpoint, restored twice.
     {"taskdatastacks", 0x7FFF0000000000C9},
+    -- Arrays on task data stacks: reads, pops, a checkpoint and cancellation.
+    {"taskstackarrays", 0x7FFF0000000003FF},
     {"qualifiedrecordcapture", 0x7FFF000000000008},
     {"assertvalue", 0x7FFF000000000001},
     {"threadscalls", 0x7FFF00000000003F},
@@ -639,6 +641,7 @@ local STRESS = {
     recordsteps = true,
     framearrays = true,
     taskdatastacks = true,
+    taskstackarrays = true,
     threadscalls = true,
     threadsclose = true,
     tableslibrarycalls = true,

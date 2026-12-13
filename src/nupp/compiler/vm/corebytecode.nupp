@@ -8,6 +8,9 @@ local owners = schema.limits().owners
 -- and Lua 5.5 allows a function as many upvalues.
 export const CLOSURE_CAPTURES = 255
 export const FRAME_ARRAY_LIMIT = 16
+-- The most elements an array on a task data stack holds: its length and
+-- positions are one byte of DataNew, DataPut and DataGet.
+export const DATA_ARRAY_LIMIT = 255
 -- The encoded register and call-window capacities: every register operand
 -- names one of REGISTER_CAPACITY slots; a call stages at most CALL_ARGUMENTS
 -- arguments after its callee, a spread call's pack takes CALL_WINDOW slots
@@ -45,6 +48,12 @@ local recipes: any = {
     LibCall = {{"v", "def", 1, 1}, {"n", "use", 4, 4}, {"v", "check", 2, 1}, {"n", "use", 3, 1}},
     GetIdx = {{"v", "def", 1, 1}, {"v", "use", 2, 1}, {"v", "use", 3, 1}},
     FrameGet = {{"v", "def", 1, 1}, {"v", "use", 2, 1}, {"v", "check", 3, 1}, {"n", "use", 4, 1}, {"n", "use", 5, 1}},
+    -- An array on the running task's values data stack (dataarrayaccess):
+    -- DataNew reserves `length` elements, DataPut stores element `position`
+    -- and DataGet reads the element a key names, popping it when byte 5 is 1.
+    DataNew = {{"v", "def", 1, 1}, {"n", "use", 2, 1}},
+    DataPut = {{"v", "use", 1, 1}, {"v", "use", 2, 1}, {"n", "use", 3, 1}},
+    DataGet = {{"v", "def", 1, 1}, {"v", "use", 2, 1}, {"v", "use", 3, 1}, {"n", "use", 4, 1}, {"n", "use", 5, 1}},
     SetIdx = {{"v", "use", 1, 1}, {"v", "use", 2, 1}, {"v", "use", 3, 1}},
     Len = {{"v", "def", 1, 1}, {"v", "use", 2, 1}},
     CallK = {{"fn", "use", 8, 8}, {"v", "use", 1, 1}, {"v", "def", 2, 1}, {"n", "use", 3, 1}, {"n", "use", 4, 1}},
@@ -97,6 +106,9 @@ local policies: any = {
     LibCall = {"next", ""},
     GetIdx = {"next", ""},
     FrameGet = {"next", ""},
+    DataNew = {"next", ""},
+    DataPut = {"next", ""},
+    DataGet = {"next", ""},
     SetIdx = {"next", ""},
     Len = {"next", ""},
     CallK = {"next", "v:check@3+1:4:fixedmax1 v:check@3+1:5:minus1 v:uses@3+1:4:callargs"},
@@ -117,7 +129,7 @@ local policies: any = {
 -- the frozen VM also ran keep its ids; the core-only ones, with no frozen VM
 -- counterpart, take ids from CORE_ONLY_FIRST up. An id no row names stays
 -- reserved: a published image may carry it, so it is never reused.
-const CORE_ONLY_FIRST = 247
+const CORE_ONLY_FIRST = 244
 local ids: {
     [string]: integer
 } = {
@@ -147,6 +159,9 @@ local ids: {
     GetCell = 102,
     SetCell = 103,
     GetUpval = 104,
+    DataGet = 244,
+    DataPut = 245,
+    DataNew = 246,
     FrameGet = 247,
     Destroy = 248,
     XPHandle = 249,

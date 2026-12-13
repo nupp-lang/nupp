@@ -463,6 +463,8 @@
     {"id": "guest:taskscancel:spill", "status": "pass", "source": "de68ddbb6345855ad2de1db88555cb0808815b2af76c47584cacd908eae8311a"},
     {"id": "guest:tasksscopes:normal", "status": "pass", "source": "77bba06f9007d512e5c451a0a0f4f9d8dc09f5d09d187cba514f1cf88662e56c"},
     {"id": "guest:tasksscopes:spill", "status": "pass", "source": "77bba06f9007d512e5c451a0a0f4f9d8dc09f5d09d187cba514f1cf88662e56c"},
+    {"id": "guest:taskstackarrays:normal", "status": "pass", "source": "ace0be172c7262d51c17111d688f23aad9d04d07f1a64e2264f4981c1f59f624"},
+    {"id": "guest:taskstackarrays:spill", "status": "pass", "source": "ace0be172c7262d51c17111d688f23aad9d04d07f1a64e2264f4981c1f59f624"},
     {"id": "guest:testrunner:normal", "status": "pass", "source": "5da129b12d0f0ef950360c94ec4904a6e2688db1fc57668e6230e7b97ebc6948"},
     {"id": "guest:testrunner:spill", "status": "pass", "source": "5da129b12d0f0ef950360c94ec4904a6e2688db1fc57668e6230e7b97ebc6948"},
     {"id": "guest:threadsbasic:normal", "status": "pass", "source": "ecc904100caf5e6e10a5db11ea1d01c43888e61b40031fbb62f02ecd117b1cac"},

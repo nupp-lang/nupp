@@ -96,7 +96,7 @@ return compute(1)
     local proof = nil
     for at, op in ipairs(block.op) do
         if op == "NewTable" then
-            proof = framearrays.prove(g, block, at, false)
+            proof = framearrays.prove(g, block, at, false, bytecode.FRAME_ARRAY_LIMIT)
         end
     end
     assert(proof)
@@ -140,6 +140,80 @@ return compute(1, function(_: {any}): nil end)
     local allocations = 0
     for _, instruction in ipairs(output.instructions) do
         assert(instruction[1] ~= "FrameGet")
+        if instruction[1] == "NewTable" then
+            allocations = allocations + 1
+        end
+    end
+    test.eq(allocations, 1)
+end
+
+-- Twenty elements are more than the frame's private slots hold, so the
+-- proven array is reserved on the task's data stack and its last read pops it.
+function M.reservesALongProvenArrayOnTheTaskDataStack()
+    local elements = {}
+    for index = 1, 20 do
+        elements[index] = index % 2 == 0 and "left" or "right"
+    end
+    local input = checked(
+        ([[
+local function compute(key: any, left: any, right: any): any
+    local items: {any} = {%s}
+    return items[key]
+end
+return compute(1, 17, 31)
+]]):format(table.concat(elements, ", ")),
+        tagged.forVersion(8, true)
+    )
+    local owner = program.select(input.catalog, "core_executable", "compute")
+    local output = executable.fromChecked(input, 8).functions[owner.id + 1]
+    local counts, reserve, read = {}, nil, nil
+    for _, instruction in ipairs(output.instructions) do
+        counts[instruction[1]] = (counts[instruction[1]] or 0) + 1
+        if instruction[1] == "DataNew" then
+            reserve = instruction
+        elseif instruction[1] == "DataGet" then
+            read = instruction
+        end
+    end
+    assert(not counts.FrameGet)
+    local supported = true
+    for _, name in ipairs({"DataNew", "DataPut", "DataGet"}) do
+        supported = supported and target.supports(name, bytecode.coreOnly()[name])
+    end
+    if framearrays.taskStacks and supported then
+        assert(reserve and read and not counts.NewTable and not counts.SetIdx)
+        test.eq(reserve[3], 20)
+        test.eq(counts.DataPut, 20)
+        test.eq(read[3], reserve[2])
+        test.eq(read[5], 20)
+        test.eq(read[6], 1)
+    else
+        test.eq(counts.NewTable, 1)
+        assert(not reserve and not read)
+    end
+end
+
+function M.keepsALongArrayThatMayEscapeOnTheHeap()
+    local elements = {}
+    for index = 1, 20 do
+        elements[index] = "item"
+    end
+    local input = checked(
+        ([[
+local function compute(key: any, item: any, observe: function({any}): nil): any
+    local items: {any} = {%s}
+    observe(items)
+    return items[key]
+end
+return compute(1, 17, function(_: {any}): nil end)
+]]):format(table.concat(elements, ", ")),
+        tagged.forVersion(8, true)
+    )
+    local owner = program.select(input.catalog, "core_executable", "compute")
+    local output = executable.fromChecked(input, 8).functions[owner.id + 1]
+    local allocations = 0
+    for _, instruction in ipairs(output.instructions) do
+        assert(instruction[1] ~= "DataNew" and instruction[1] ~= "DataGet")
         if instruction[1] == "NewTable" then
             allocations = allocations + 1
         end

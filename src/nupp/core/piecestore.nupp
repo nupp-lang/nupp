@@ -96,7 +96,8 @@ local function producerOf(root: string): string?
                         corepiece.FORMAT,
                         core as string,
                         coretarget.cacheInput(contentDigest),
-                        os.getenv("NUPP_FRAME_ARRAYS") == "0" and "heap" or "auto"
+                        os.getenv("NUPP_FRAME_ARRAYS") == "0" and "heap" or "auto",
+                        os.getenv("NUPP_TASK_STACKS") == "0" and "heap" or "stacks"
                     },
                     "\0"
                 )

@@ -370,8 +370,8 @@ one before it, and A0 picks the candidates every pass starts from.
     - Door: one-way: adds each task's data stacks to the snapshot format, which a fresh process restores.
     - A parked task's data stacks are captured with their marks, managed roots and raw bytes, and frame references into them are rebased on restore, in the same process and in a fresh one, and the task resumes to the same result.
     - A stack that cannot be captured is refused with a reason rather than dropped, and the loader refuses bad bounds, overlapping marks and a reference outside a live reservation.
-- [ ] `scoped-storage-task-stack-placement` Place a first value kind on task data stacks (**PHASE**)
-  - [ ] `scoped-storage-task-stack-first-kind` Place block-scoped objects that frame slots cannot hold on a task data stack
+- [x] `scoped-storage-task-stack-placement` Place a first value kind on task data stacks (**PHASE**)
+  - [x] `scoped-storage-task-stack-first-kind` Place block-scoped objects that frame slots cannot hold on a task data stack
     - Door: one-way: adds the user-visible `NUPP_TASK_STACKS` setting, which defaults on and is turned off with `0`; scripts and users will rely on its name.
     - With `NUPP_TASK_STACKS` on, an object proven not to outlive its block, whose size frame slots cannot hold, is reserved on a task data stack and popped at block exit in the interpreter and AOT. Any other object stays where it lives today.
     - Differential runs with scoped storage on and off match under GC stress, suspension, cancellation and snapshot restore, and the emitted artifact shows the removed heap allocation.
