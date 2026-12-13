@@ -1456,6 +1456,7 @@ export function packagedLibraryFiles(bundle: string, projectBindings: table?): (
         end
     end
     table.sort(standard)
+    libraries.provisionAll(bindings, standard)
     for _, name in ipairs(standard) do
         take(bindings[name])
     end

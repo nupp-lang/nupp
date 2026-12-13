@@ -99,17 +99,14 @@ local function checkoutScript(): string?
     return files.stat(script) == "file" and script or nil
 end
 
--- Builds one of the checkout's pinned C libraries, or finds it built, and
--- answers its path, or why there is none.
-local function provision(script: string, variable: string): (string?, string?)
-    local key = script .. "\0" .. variable
-    local known = provisioned[key]
-    if known ~= nil then
-        return known.path, known.problem
-    end
-    local process: any = require("nupp.compiler.process")
+local function provisionCommand(script: string, variable: string): {string}
     local windows = package.config:sub(1, 1) == "\\"
-    local code, text = process.capture({windows and "sh.exe" or "sh", script, variable})
+
+    return {windows and "sh.exe" or "sh", script, variable}
+end
+
+-- Records what `scripts/c-library-paths` answered for `variable`.
+local function settle(script: string, variable: string, code: integer, text: string): Provisioned
     local path: string? = nil
     for name, value in text:gmatch("(NUPP_[%w_]+_LIBRARY)=([^\r\n]+)") do
         if name == variable then
@@ -122,9 +119,54 @@ local function provision(script: string, variable: string): (string?, string?)
     elseif path == nil then
         problem = "scripts/c-library-paths named no " .. variable
     end
-    provisioned[key] = {path = path, problem = problem}
+    local known: Provisioned = {path = path, problem = problem}
+    provisioned[script .. "\0" .. variable] = known
 
-    return path, problem
+    return known
+end
+
+-- Builds one of the checkout's pinned C libraries, or finds it built, and
+-- answers its path, or why there is none.
+local function provision(script: string, variable: string): (string?, string?)
+    local known = provisioned[script .. "\0" .. variable]
+    if known == nil then
+        local process: any = require("nupp.compiler.process")
+        local code, text = process.capture(provisionCommand(script, variable))
+        known = settle(script, variable, code, text)
+    end
+
+    return known.path, known.problem
+end
+
+-- The standard libraries each bindings table resolves on first use, and the
+-- script that provisions them.
+local PENDING: {[any]: {
+    deferred: {[string]: boolean},
+    script: string
+}} = setmetatable({}, {__mode = "k"})
+
+--- Builds or finds at once the standard libraries `names` names that
+--- `bindings` resolves on first use, so each answers without asking for the
+--- others in turn.
+export function provisionAll(bindings: {[string]: Binding}, names: {string}): nil
+    local pending = PENDING[bindings]
+    if pending == nil then
+        return
+    end
+    local script = pending.script
+    local variables: {string} = {}
+    local commands: {{string}} = {}
+    for _, name in ipairs(names) do
+        local library = STANDARD[name]
+        if pending.deferred[name] and library ~= nil and provisioned[script .. "\0" .. library.env] == nil then
+            variables[#variables + 1] = library.env
+            commands[#commands + 1] = provisionCommand(script as string, library.env)
+        end
+    end
+    local process: any = require("nupp.compiler.process")
+    for index, answer in ipairs(process.captureAll(commands)) do
+        settle(script as string, variables[index], answer.code, answer.output)
+    end
 end
 
 -- The notice files of a standard library at `path`: those its artifact keeps
@@ -385,6 +427,7 @@ export function resolve(root: string, config: any, options: any?): Plan
         end
         table.sort(inputs)
         LAZY[bindings] = table.concat(inputs, "\0")
+        PENDING[bindings] = {deferred = deferred, script = script as string}
         setmetatable(bindings as any, {
             __index = function(table: any, name: string): Binding?
                 if not deferred[name] then
