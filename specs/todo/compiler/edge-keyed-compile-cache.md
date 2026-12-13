@@ -23,8 +23,8 @@ took 20.7 s of wall time but 1.9 s of CPU: 19 s of it was
 process each, which nupp-lang/nupp#294 replaces with one. With the header
 store warm, a fresh process indexed the 981 library files in 0.3 s and
 checked 61 library modules in 3.3 s. So this plan keeps per-module records of
-what each check read, which the chunk key needs, and leaves restoring checked
-interfaces from disk as a measured follow-up rather than its first task.
+what each check read, which the chunk key needs, and measures what a fresh
+process spends checking modules whose records hold.
 
 ### What already persists
 
@@ -67,12 +67,11 @@ the list of those inputs, its edges, with the value each had:
 | Settings | Name and value of each environment variable and option the compile read | Listed by the producer |
 | Lowering reads | Whatever lowering reads beyond the check (below) | New |
 
-There is one tracker: `incremental`'s query graph. A new module,
+Records come from one tracker: `incremental`'s query graph. A new module,
 `nupp.compiler.project.edges`, turns a checked file's query edges into a
 record and asks a session whether a record still holds. It does not observe
-checks itself. A producer outside the query graph (the core chunk compiler)
-moves onto an incremental session rather than keeping its own read
-tracking.
+checks itself. The core chunk compiler checks through an incremental session
+so its reads are recorded the same way.
 
 An interface digest is the content digest of `interfacetext.text` over the
 module's `interfaceimage` encoding, with source positions left out, as
@@ -119,15 +118,6 @@ chunk's own record and every import's record hold, the chunk is loaded and
 nothing is checked. When an import changed, that import is checked and its
 new interface digest compared, so a body edit in an import still hits.
 
-**Checked interfaces.** A record also keeps the module's interface image and
-interface digest, and a project check session writes records when it
-persists, as the core chunk session does. A later session installs the
-interface of an import whose record holds through the `importedModule` input
-that parallel check workers already use, instead of checking the module.
-With the compiler unchanged and two modules to redo, `nupp check` of the
-compiler spent 65.5 s of its 74.1 s checking reused modules again for their
-interfaces, so restoring them is worth its risk.
-
 ### Lowering reads
 
 Lowering reads things the checker does not. Each is recorded as an edge:
@@ -159,10 +149,9 @@ construction. Verify mode exists to find it.
 ### Verify mode
 
 `NUPP_COMPILE_CACHE_VERIFY=1` turns every hit into a check. The producer
-computes the result fresh as well and compares it with the kept one: chunk
-bytes for chunks, and the interface digest for a restored interface. A
-difference raises an error naming the module, the record's edges and the
-first difference, and the run fails. A missed edge shows up as a red run,
+computes the result fresh as well and compares it with the kept chunk
+bytes. A difference raises an error naming the module, the record's edges
+and the first difference, and the run fails. A missed edge shows up as a red run,
 never as stale code.
 
 Verify mode costs a full compile on every hit, which would undo the cache's
@@ -221,8 +210,7 @@ replace #286's whole-source key. The compiler bundle carrying
 `nupp.compiler.clif.graph` removes the largest chunk cost on its own, so the
 chunk cache matters most for modules the bundle still leaves out and for
 edits under `src/`, which no longer miss every module. Measuring the chunk
-cache and the interface check time comes next, then restoring interfaces.
-The plan ends at the restore: no VM emit cache exists to move onto records.
+cache and the interface check time comes next.
 
 <!-- task-graph -->
 ```mermaid
@@ -238,16 +226,12 @@ graph TD
     edge_cache_measure["edge-cache-measure Measure the chunk cache on the test suites"]
     edge_cache_interfaces["edge-cache-interfaces Decide whether to restore checked interfaces from records"]
   end
-  subgraph phase_edge_cache_restore["edge-cache-restore Restore checked interfaces from records"]
-    edge_cache_interface_restore["edge-cache-interface-restore Install interfaces from records that hold"]
-  end
   edge_cache_records --> edge_cache_corechunk_session
   edge_cache_corechunk_session --> edge_cache_chunk_store
   edge_cache_chunk_store --> edge_cache_lifetime
   edge_cache_lifetime --> edge_cache_verify_schedule
   edge_cache_verify_schedule --> edge_cache_measure
   edge_cache_measure --> edge_cache_interfaces
-  edge_cache_interfaces --> edge_cache_interface_restore
 ```
 <!-- /task-graph -->
 
@@ -277,9 +261,3 @@ graph TD
   - [x] `edge-cache-interfaces` Decide whether to restore checked interfaces from records
     - Measure what a fresh process spends checking modules whose records hold, across `buildtest`, the bundle and builtin suites and `nupp check` of the compiler, and decide to restore when it saves more than a second a process.
     - The `## Interfaces` section of `bench/compile-cache/results.md` records the measured check time per process and the restore or close decision.
-- [ ] `edge-cache-restore` Restore checked interfaces from records (**PHASE**)
-  - [ ] `edge-cache-interface-restore` Install interfaces from records that hold
-    - Records carry the module's interface image and its interface digest. A project check session writes records when it persists, as the core chunk session does.
-    - A session installs the interface of an import whose record holds through `importedModule` rather than checking it. `edges.holds` cuts off at an import whose interface digest is unchanged.
-    - After a private body edit with the compiler unchanged, `nupp check` redoes the edited module and its readers and checks no reused module again. `bench/compile-cache/results.md` records the time against the numbers above.
-    - `NUPP_COMPILE_CACHE_VERIFY=1` also checks each restored module and fails on a different interface digest. A test plants a record with a wrong image and expects the failure.
