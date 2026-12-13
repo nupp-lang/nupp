@@ -29,6 +29,10 @@ local record hostcalls
     snapshotrestorethread: function(value: any): thread
     snapshotfillthread: function(value: thread, state: any): nil
     snapshotstepthread: function(value: thread, instructions: integer): {[integer]: any}
+    -- Checkpoint tests' probe of the running coroutine's data stacks
+    -- (`nupp.runtime.core.datasnapshot`'s `probe`): 0 pushes a value and
+    -- answers a reference to it, 1 and 2 read a reference's value and raw bits.
+    snapshotdatastack: function(op: integer, value: any): any
     -- A counted table has the true marker and no numeric storage descriptor.
     snapshotinspectstorage: function(value: any): ({any} | true | nil)
     snapshotnewstorage: function(kind: integer, bytes: string): any

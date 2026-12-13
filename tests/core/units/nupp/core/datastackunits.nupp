@@ -4,9 +4,10 @@ module nupp.core.datastackunits
 -- frames.dataMark and frames.restoreData): reservations and pops, the guard
 -- gap, the marks frames save at a call and restore at a return, a raise and
 -- a cancellation, the collector tracing a suspended thread's values stack
--- under stress, and a running thread's values stack as a root while
--- marking is in progress. Each answers 0, or the bits of the checks that
--- failed.
+-- under stress, a running thread's values stack as a root while marking
+-- is in progress, and a parked thread's stacks captured into a checkpoint
+-- image and rebuilt elsewhere (datasnapshot). Each answers 0, or the bits
+-- of the checks that failed; `refusals` answers a reason.
 const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")
@@ -15,6 +16,8 @@ const values = require("nupp.runtime.vm.values")
 const segments = require("nupp.runtime.core.arena")
 const frames = require("nupp.runtime.core.frames")
 const stacks = require("nupp.runtime.core.stacks")
+const tables = require("nupp.runtime.core.coretables")
+const datasnapshot = require("nupp.runtime.core.datasnapshot")
 
 -- `bytes` of zeroed scratch in the arena, 64-byte aligned.
 local function scratch(borrows a: arena.Arena*, bytes: uint64): uint64
@@ -413,4 +416,356 @@ export function traced(count: uint64, stress: uint64): uint64
     end
 
     return answer
+end
+
+-- The layout of the image (datasnapshot) of the stacks `framed` builds with
+-- `fill`: three frames over 128 bytes on each stack.
+const IMAGE: uint64 = 0ULL
+const IMAGE_VALUE_BYTES: uint64 = 1ULL
+const IMAGE_RAW_BYTES: uint64 = 2ULL
+const IMAGE_FRAMES: uint64 = 3ULL
+const IMAGE_REFERENCES: uint64 = 4ULL
+const IMAGE_MARKS: uint64 = 5ULL
+const IMAGE_VALUES: uint64 = 8ULL
+const IMAGE_RAW: uint64 = 24ULL
+const IMAGE_REFERENCE: uint64 = 40ULL
+const FILLED: uint64 = 128ULL
+const RAW_PATTERN: uint64 = 0x00005a5a00000000ULL
+
+-- A published call into a frame that reserves nothing: the child, or 0.
+local function enter(state: voidptr, metadata: voidptr, plan: voidptr): uint64
+    local caller = native.pointer(native.load64(state, native.fieldOffset<frames.State>("active")))
+    local child = frames.prepareFixed(state, caller, metadata, values.NIL, 0ULL, 0ULL, 0ULL, plan)
+    if child == 0ULL or frames.publish(state, caller, native.pointer(child), 0ULL) ~= 1ULL then
+        return 0ULL
+    end
+
+    return child
+end
+
+-- Three frames of a thread on `state`: the bottom, and two calls above
+-- it. Reserving, as a parked task's frames had: 32 bytes of values in the
+-- bottom frame, and 48 of values and 64 raw in each call. Answers the top.
+local function framed(borrows a: arena.Arena*, state: voidptr, reserving: boolean): uint64
+    local segment = native.pointer(scratch(a, 64ULL))
+    local pool = scratch(a, 65536ULL)
+    local metadata = native.pointer(scratch(a, 128ULL))
+    local plan = native.pointer(scratch(a, 128ULL))
+    local code = scratch(a, 64ULL)
+    local helper = scratch(a, 256ULL)
+    local bottomMark = native.pointer(scratch(a, 64ULL))
+    if segments.initialize(segment, pool, 65536ULL) ~= 1ULL then
+        error("data stack units: no frame segment")
+    end
+    native.store64(state, native.fieldOffset<frames.State>("segment"), native.address(segment))
+    native.store64(state, native.fieldOffset<frames.State>("limit"), 8ULL)
+    native.store64(state, native.fieldOffset<frames.State>("helperBase"), helper)
+    native.store64(state, native.fieldOffset<frames.State>("helperBytes"), 256ULL)
+    info(metadata, code, 1ULL)
+    if frames.planFixed(metadata, plan) ~= 1ULL then
+        error("data stack units: no plan")
+    end
+    local top = frames.beginthread(state, bottomMark, metadata, plan, values.NIL, 0ULL)
+    if top == 0ULL or (reserving and stacks.reserveData(state, stacks.VALUES, 32ULL) == 0ULL) then
+        error("data stack units: no bottom frame")
+    end
+    local calls: uint64 = 0ULL
+    while calls < 2ULL do
+        if reserving then
+            top = call(state, metadata, plan, false)
+        else
+            top = enter(state, metadata, plan)
+        end
+        if top == 0ULL then
+            error("data stack units: no call")
+        end
+        calls = calls + 1ULL
+    end
+
+    return top
+end
+
+local function window(frame: uint64): voidptr
+    return native.loadPointer(native.pointer(frame), native.fieldOffset<frames.Frame>("values"))
+end
+
+local function previous(frame: uint64): uint64
+    return native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("previous"))
+end
+
+local function markOf(frame: uint64): uint64
+    return native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("dataMark"))
+end
+
+-- What a parked task keeps on its stacks: a heap node, a reference into
+-- the raw stack, an integer and a reference into the values stack, raw
+-- bytes, and a reference into the values stack in the top frame's window.
+-- Answers the node.
+local function fill(h: heap.Heap*, state: voidptr, top: uint64): uint64
+    local tagged = native.pointer(base(state, stacks.VALUES))
+    local raw = native.pointer(base(state, stacks.RAW))
+    local held = node(h)
+    native.store64(tagged, 0, held)
+    native.store64(tagged, 8, values.TAG_OBJ | (base(state, stacks.RAW) + 16ULL))
+    native.store64(tagged, 16, values.TAG_INTEGER | 5ULL)
+    native.store64(tagged, 24, values.TAG_OBJ | (base(state, stacks.VALUES) + 8ULL))
+    local word: uint64 = 0ULL
+    while word < FILLED // 8ULL do
+        native.store64(raw, native.index(word * 8ULL), RAW_PATTERN | word)
+        word = word + 1ULL
+    end
+    native.store64(window(top), 24, values.TAG_OBJ | (base(state, stacks.VALUES) + 32ULL))
+
+    return held
+end
+
+local function entry(image: uint64, key: uint64): uint64
+    return tables.get(image & values.PAYLOAD, values.TAG_INTEGER | key)
+end
+
+-- Captures `state`'s stacks, whose three frames run below `top`, into a
+-- fresh pack in `roots`' first word: answers the image.
+local function capture(h: heap.Heap*, roots: uint64, state: voidptr, top: uint64): uint64
+    local pack = tables.create(h)
+    tables.drain(h)
+    native.store64(native.pointer(roots), 0, values.TAG_OBJ | pack)
+    if datasnapshot.capturable(h, state, top, 3ULL) ~= 0ULL then
+        return values.NIL
+    end
+    datasnapshot.describe(h, state, top, 3ULL, pack, IMAGE)
+
+    return tables.get(pack, values.TAG_INTEGER | IMAGE)
+end
+
+local function finish(h: heap.Heap*, incremental: boolean): nil
+    @unsafe do
+        if incremental then
+            while h.phase ~= heap.PHASE_IDLE do
+                collector.step(h, 1ULL)
+            end
+        end
+        collector.fullCycle(h)
+    end
+end
+
+-- A parked task's data stacks captured into a checkpoint image and
+-- rebuilt on a fresh thread's stacks, at other addresses: `how` 0 while
+-- the original stacks are still mapped, 1 after they are given back and a
+-- collection, as a fresh process restores them. `mode` 1 collects at
+-- every allocation, 2 runs one incremental cycle across the capture and
+-- the restore, which writes without the barrier and rescans the thread.
+-- The rebuilt stacks hold the same words and bytes, references rebased,
+-- the frames the same marks, and returning pops them as the original's
+-- returns would have.
+export function snapshot(how: uint64, mode: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            h.stress = mode == 1ULL
+            local incremental = mode == 2ULL
+            if incremental then
+                h.automatic = false
+            end
+            local roots = scratch(a, 24ULL)
+            collector.register(h, roots, 3ULL)
+            local first = native.pointer(stateWithStacks(a))
+            local firstData = native.load64(first, native.fieldOffset<frames.State>("data"))
+            local top = framed(a, first, true)
+            native.store64(native.pointer(roots), 8, threadOver(h, firstData))
+            local held = fill(h, first, top)
+            local topMark = markOf(top)
+            local middleMark = markOf(previous(top))
+            local bottomMark = markOf(previous(previous(top)))
+            local whole = frames.dataMark(first)
+            local firstValues = base(first, stacks.VALUES)
+            if incremental then
+                collector.startCycle(h)
+                collector.step(h, 1ULL)
+            end
+            local image = capture(h, roots, first, top)
+            answer = answer | bit(datasnapshot.check(image, 3ULL) ~= 0ULL, 1ULL)
+            answer = answer
+                | bit(
+                    entry(image, IMAGE_VALUE_BYTES) ~= values.TAG_INTEGER | FILLED
+                    or entry(image, IMAGE_RAW_BYTES) ~= values.TAG_INTEGER | FILLED
+                    or entry(image, IMAGE_FRAMES) ~= values.TAG_INTEGER | 3ULL
+                    or entry(image, IMAGE_REFERENCES) ~= values.TAG_INTEGER | 3ULL
+                    or entry(image, IMAGE_MARKS + 2ULL) ~= values.TAG_INTEGER | topMark
+                    or entry(image, IMAGE_VALUES) ~= held
+                    or entry(image, IMAGE_VALUES + 1ULL) ~= values.NIL
+                    or entry(image, IMAGE_RAW + 1ULL) ~= values.TAG_INTEGER | (RAW_PATTERN | 1ULL)
+                    or entry(image, IMAGE_REFERENCE + 3ULL) ~= values.TAG_INTEGER | 16ULL,
+                    2ULL
+                )
+            if how == 1ULL then
+                heap.releaseDataStacks(firstData)
+                native.store64(native.pointer(roots), 8, values.NIL)
+                if incremental then
+                    collector.step(h, 3ULL)
+                else
+                    collector.fullCycle(h)
+                end
+            end
+            local second = native.pointer(stateWithStacks(a))
+            local secondData = native.load64(second, native.fieldOffset<frames.State>("data"))
+            local rebuilt = framed(a, second, false)
+            local thread = threadOver(h, secondData)
+            native.store64(native.pointer(roots), 16, thread)
+            if incremental then
+                collector.step(h, 1ULL)
+            end
+            answer = answer | bit(datasnapshot.restore(second, rebuilt, 3ULL, image) ~= 0ULL, 4ULL)
+            collector.rescan(h, heap.objectHeader(thread))
+            -- Only the rebuilt stack holds the node now.
+            native.store64(native.pointer(roots), 0, values.NIL)
+            if how == 0ULL then
+                native.store64(native.pointer(firstValues), 0, values.NIL)
+            end
+            finish(h, incremental)
+            local tagged = native.pointer(base(second, stacks.VALUES))
+            local raw = base(second, stacks.RAW)
+            answer = answer | bit(how == 0ULL and base(second, stacks.VALUES) == firstValues, 8ULL)
+            answer = answer
+                | bit(
+                    cursor(second, stacks.VALUES) - base(second, stacks.VALUES) ~= FILLED
+                    or cursor(second, stacks.RAW) - raw ~= FILLED,
+                    16ULL
+                )
+            answer = answer
+                | bit(native.load64(tagged, 0) ~= held or not heap.isLiveSlot(h, held & values.PAYLOAD), 32ULL)
+            answer = answer
+                | bit(
+                    native.load64(tagged, 8) ~= values.TAG_OBJ | (raw + 16ULL)
+                    or native.load64(tagged, 16) ~= values.TAG_INTEGER | 5ULL
+                    or native.load64(tagged, 24) ~= values.TAG_OBJ | (base(second, stacks.VALUES) + 8ULL)
+                    or native.load64(window(rebuilt), 24) ~= values.TAG_OBJ | (base(second, stacks.VALUES) + 32ULL),
+                    64ULL
+                )
+            local word: uint64 = 0ULL
+            while word < FILLED // 8ULL do
+                answer = answer
+                    | bit(native.load64(native.pointer(raw), native.index(word * 8ULL)) ~= RAW_PATTERN | word, 128ULL)
+                word = word + 1ULL
+            end
+            local middle = previous(rebuilt)
+            answer = answer
+                | bit(
+                    markOf(rebuilt) ~= topMark
+                    or markOf(middle) ~= middleMark
+                    or markOf(previous(middle)) ~= bottomMark
+                    or frames.dataMark(second) ~= whole,
+                    256ULL
+                )
+            answer = answer
+                | bit(
+                    frames.returnScalar(second, native.pointer(rebuilt), values.NIL) ~= 1ULL
+                    or frames.dataMark(second) ~= topMark
+                    or frames.returnScalar(second, native.pointer(middle), values.NIL) ~= 1ULL
+                    or frames.dataMark(second) ~= middleMark,
+                    512ULL
+                )
+            answer = answer | bit(collector.checkOracle(h, true) ~= 0ULL, 1024ULL)
+            heap.releaseDataStacks(secondData)
+            heap.releaseDataStacks(firstData)
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- What a capture or a load refuses (datasnapshot's reason), each from the
+-- stacks `snapshot` captures with one thing wrong: `which` 0 a values word
+-- that is no object, 1 frame marks out of order, 2 bytes no stack holds,
+-- 3 another frame count, 4 a frame marking above the one over it, 5 a
+-- mark past the stacks, 6 a reference past its stack's cursor, 7 one onto
+-- a values word the image keeps, 8 one onto a window slot holding a value,
+-- refused with nothing reserved. Answers 0 when each is refused for the
+-- reason datasnapshot names for it (`expected`), else the reason it gave,
+-- 100 more when the refusal wrote to the stacks.
+local function expected(which: uint64): uint64
+    if which == 0ULL then
+        return datasnapshot.BAD_WORD
+    elseif which == 1ULL or which == 4ULL or which == 5ULL then
+        return datasnapshot.BAD_MARK
+    elseif which == 2ULL or which == 3ULL then
+        return datasnapshot.BAD_BOUNDS
+    end
+
+    return datasnapshot.BAD_REFERENCE
+end
+
+export function refusals(which: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local roots = scratch(a, 16ULL)
+            collector.register(h, roots, 2ULL)
+            local state = native.pointer(stateWithStacks(a))
+            local data = native.load64(state, native.fieldOffset<frames.State>("data"))
+            local top = framed(a, state, true)
+            native.store64(native.pointer(roots), 8, threadOver(h, data))
+            fill(h, state, top)
+            local tagged = native.pointer(base(state, stacks.VALUES))
+            if which == 0ULL then
+                native.store64(tagged, 32, values.TAG_OBJ | scratch(a, 64ULL))
+                answer = datasnapshot.capturable(h, state, top, 3ULL)
+            elseif which == 1ULL then
+                local middle = previous(top)
+                native.store64(
+                    native.pointer(middle),
+                    native.fieldOffset<frames.Frame>("dataMark"),
+                    markOf(top) + 16ULL
+                )
+                answer = datasnapshot.capturable(h, state, top, 3ULL)
+            else
+                local image = capture(h, roots, state, top)
+                local pack = image & values.PAYLOAD
+                local depth: uint64 = 3ULL
+                if which == 2ULL then
+                    tables.set(h, pack, values.TAG_INTEGER | IMAGE_VALUE_BYTES, values.TAG_INTEGER | 120ULL)
+                elseif which == 3ULL then
+                    depth = 2ULL
+                elseif which == 4ULL then
+                    tables.set(
+                        h,
+                        pack,
+                        values.TAG_INTEGER | (IMAGE_MARKS + 1ULL),
+                        values.TAG_INTEGER | (markOf(top) + 16ULL)
+                    )
+                elseif which == 5ULL then
+                    tables.set(
+                        h,
+                        pack,
+                        values.TAG_INTEGER | (IMAGE_MARKS + 2ULL),
+                        values.TAG_INTEGER | (FILLED + 16ULL)
+                    )
+                elseif which == 6ULL then
+                    tables.set(h, pack, values.TAG_INTEGER | (IMAGE_REFERENCE + 3ULL), values.TAG_INTEGER | FILLED)
+                elseif which == 7ULL then
+                    tables.set(h, pack, values.TAG_INTEGER | (IMAGE_VALUES + 1ULL), values.TAG_INTEGER | 7ULL)
+                end
+                answer = datasnapshot.check(image, depth)
+                if which == 8ULL then
+                    local second = native.pointer(stateWithStacks(a))
+                    local rebuilt = framed(a, second, false)
+                    native.store64(window(rebuilt), 24, values.TAG_INTEGER | 1ULL)
+                    answer = answer + datasnapshot.restore(second, rebuilt, 3ULL, image)
+                    answer = answer + bit(
+                        frames.dataMark(second) ~= 0ULL or base(second, stacks.VALUES) ~= 0ULL,
+                        100ULL
+                    )
+                    heap.releaseDataStacks(native.load64(second, native.fieldOffset<frames.State>("data")))
+                end
+            end
+            heap.releaseDataStacks(data)
+            heap.destroy(h)
+        end
+    end
+
+    return native.chooseWord(answer == expected(which), 0ULL, answer)
 end

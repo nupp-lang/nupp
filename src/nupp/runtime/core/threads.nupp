@@ -30,6 +30,7 @@ const texts = require("nupp.runtime.core.guesttexts")
 const tables = require("nupp.runtime.core.coretables")
 const ints = require("nupp.runtime.core.coreintegers")
 const stacks = require("nupp.runtime.core.stacks")
+const datasnapshot = require("nupp.runtime.core.datasnapshot")
 const librarycalls = require("nupp.runtime.core.librarycalls")
 const librarytexts = require("nupp.runtime.core.librarytexts")
 const guestlanding = require("nupp.runtime.core.guestlanding")
@@ -697,6 +698,9 @@ const SAVED_YIELD: uint64 = 6ULL
 const SAVED_DEPTH: uint64 = 7ULL
 const SAVED_INNER: uint64 = 8ULL
 const SAVED_RESUMER: uint64 = 9ULL
+-- The image of the coroutine's data stacks (`datasnapshot`), absent for
+-- empty stacks.
+const SAVED_STACKS: uint64 = 0ULL
 const SAVED_ID: uint64 = 1ULL
 const SAVED_PC: uint64 = 2ULL
 const SAVED_CLOSURE: uint64 = 3ULL
@@ -1005,11 +1009,10 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
     if at ~= 0ULL then
         error("snapshot: coroutine frame count changed")
     end
-    if frames.dataMark(state) ~= 0ULL then
-        error("snapshot: a coroutine holds data stack storage")
-    end
     @unsafe do
         local h = guestvalues.guestheap(ctx)
+        datasnapshot.refuse(datasnapshot.capturable(h, state, activeFrame, depth))
+        local top = activeFrame
         local pack = guestscope.newTable(ctx)
         guestscope.hold(ctx, values.TAG_OBJ | pack)
         put(h, pack, SAVED_BODY, native.load64(t, native.fieldOffset<Thread>("body")))
@@ -1044,13 +1047,21 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
             putWord(h, image, SAVED_VALUE_COUNT, count)
             local slot: uint64 = 0ULL
             while slot < count do
-                put(h, image, SAVED_VALUE_COUNT + 1ULL + slot, native.load64(window, native.index(slot * 8ULL)))
+                -- A reference into the data stacks is rebased on restore.
+                local word = native.load64(window, native.index(slot * 8ULL))
+                put(
+                    h,
+                    image,
+                    SAVED_VALUE_COUNT + 1ULL + slot,
+                    native.chooseWord(datasnapshot.inside(state, word), values.NIL, word)
+                )
                 slot = slot + 1ULL
             end
             saveWords(h, image, SAVED_VALUE_COUNT + 1ULL + count, frame)
             activeFrame = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
             index = index - 1ULL
         end
+        datasnapshot.describe(h, state, top, depth, pack, SAVED_STACKS)
         tables.drain(h)
         guestscope.release(ctx)
 
@@ -1292,6 +1303,8 @@ export function restoreCheckpoint(ctx: voidptr, restored: uint64, value: uint64)
         error("snapshot: invalid coroutine checkpoint state")
     end
     verifyCheckpoint(c, pack, depth, yielding, body)
+    local image = valueAt(pack, SAVED_STACKS)
+    datasnapshot.refuse(datasnapshot.check(image, depth))
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         local mark = collector.scopeOpen(h)
@@ -1299,6 +1312,17 @@ export function restoreCheckpoint(ctx: voidptr, restored: uint64, value: uint64)
         if depth ~= 0ULL and not restoreStack(ctx, c, pack, restored, t, depth) then
             collector.scopeClose(h, mark)
             error("snapshot: cannot reserve the coroutine continuation")
+        end
+        local restoredState = native.offset(t, native.fieldOffset<Thread>("state"))
+        local problem = datasnapshot.restore(
+            restoredState,
+            native.load64(restoredState, native.fieldOffset<frames.State>("active")),
+            depth,
+            image
+        )
+        if problem ~= 0ULL then
+            collector.scopeClose(h, mark)
+            datasnapshot.refuse(problem)
         end
         native.store64(t, native.fieldOffset<Thread>("body"), body)
         native.store64(t, native.fieldOffset<Thread>("status"), savedStatus)
