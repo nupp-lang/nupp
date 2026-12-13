@@ -140,6 +140,17 @@ export function describe(catalog: any, code: any, graphs: {any}): any
     local operands = bytecode.functionOperands()
     local recipes: {[string]: any} = {}
     local functions: {any} = {}
+    -- What the chunk's top level declares is part of what it is: a lowering
+    -- may leave no instruction for a declaration nothing reads, and adding
+    -- one still changes the top level's structure. Their order is not:
+    -- the instructions say where it matters.
+    local declared: {string} = {}
+    for index, binding in ipairs(catalog.bindings) do
+        if binding.owner == code.entry then
+            declared[#declared + 1] = bindings[index]
+        end
+    end
+    table.sort(declared)
     for index, owner in ipairs(catalog.owners) do
         local physical = code.semantic.catalog[index]
         local signature = code.semantic.signatures[physical.signature + 1]
@@ -158,6 +169,10 @@ export function describe(catalog: any, code: any, graphs: {any}): any
                 true
             )
         end
+        local body = implementation(code.functions[index], keys, operands, recipes)
+        if owner.id == code.entry then
+            body = hash.digest(codec.encode({body, declared}, true))
+        end
         functions[index] = {
             index = owner.id,
             key = keys[index],
@@ -168,7 +183,7 @@ export function describe(catalog: any, code: any, graphs: {any}): any
             -- so a replacement may allocate or call where the old body did not.
             signature = contracts.signatureKey(signature),
             captures = captures,
-            implementation = implementation(code.functions[index], keys, operands, recipes),
+            implementation = body,
             escapeProof = owner.kind == "function" and escapeProof(owner.body.effectSummary) or nil,
         }
     end
