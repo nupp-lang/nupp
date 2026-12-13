@@ -389,8 +389,10 @@ function M.shortReaderChunksUseTheWholeByteBoundedUploadWindow()
     local client = ready()
     local payload = string.rep("x", 20000)
     local at = 1
+    local calls = 0
     local reader = {
         readinto = function(_self, destination, offset)
+            calls = calls + 1
             if at > #payload then
                 return 0
             end
@@ -401,6 +403,7 @@ function M.shortReaderChunksUseTheWholeByteBoundedUploadWindow()
             return 1
         end,
         read = function(_self, count)
+            calls = calls + 1
             if at > #payload then
                 return ""
             end
@@ -413,12 +416,18 @@ function M.shortReaderChunksUseTheWholeByteBoundedUploadWindow()
             return true
         end,
     }
+    local started = os.monotonic()
     local response, reason = client:send({
         url = endpoint("/echo"),
         method = "POST",
         body = http.reader(reader, #payload),
     })
-    assert(response, reason)
+    -- A timeout here reports where the time went: the upload's wall time and
+    -- how many reader calls it made (#737).
+    assert(response, string.format(
+        "%s after %.0f ms, %d reader calls, %d of %d bytes read",
+        tostring(reason), os.monotonic() - started, calls, at - 1, #payload
+    ))
     local echoed = readAll(response.body, 32768)
     test.eq(echoed:tostring(), payload)
     echoed:close()
