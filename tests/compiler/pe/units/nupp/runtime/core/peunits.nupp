@@ -169,6 +169,35 @@ export function guardedNext(p: Link*): uint64
     end
 end
 
+-- The same two links deep, each link loaded and tested before it is read,
+-- and with a store through the tested link before the read.
+export function guardedSecond(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if n == nil then
+            return 1ULL
+        end
+        local m = n.next
+        if m == nil then
+            return 2ULL
+        end
+
+        return m.value
+    end
+end
+
+export function guardedStore(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if n == nil then
+            return 7ULL
+        end
+        n.value = 9ULL
+
+        return n.value + 1ULL
+    end
+end
+
 export function guardedParameter(p: Link*?): uint64
     @unsafe do
         if p == nil then

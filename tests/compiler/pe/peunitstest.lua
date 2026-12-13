@@ -46,6 +46,8 @@ local FIXTURE_ROOTS = {
     "nullBinding",
     "stagedAcrossBlocks",
     "guardedNext",
+    "guardedSecond",
+    "guardedStore",
     "guardedParameter",
     "ownerFromCall",
     "ownerHeldToReturn"
@@ -502,14 +504,16 @@ end
 -- A typed pointer that may be nil, read once `== nil` has returned: the
 -- evaluator builds the unit, so its graph tests the pointer itself where
 -- the physical verifier looks for the guard of the read, and it answers
--- for a null and for a pointer.
+-- for a null and for a pointer. A parameter's test was a test of the
+-- pointer all along; the loaded links, one deep, two deep and stored
+-- through, are what a negated presence test left without a guard.
 function M.aTypedPointerTestedAgainstNilIsReadPastTheTest()
     local r = runtime()
     local zeros = {}
     for index = 1, 16 do
         zeros[256 + index] = 0
     end
-    for _, name in ipairs({"guardedNext", "guardedParameter"}) do
+    for _, name in ipairs({"guardedNext", "guardedSecond", "guardedStore", "guardedParameter"}) do
         local item = r.resolved[FIXTURE .. "." .. name]
         local views = 0
         for _, block in ipairs(item.graph.blocks) do
@@ -522,6 +526,14 @@ function M.aTypedPointerTestedAgainstNilIsReadPastTheTest()
     local next = fixture(r, "guardedNext")
     test.eq(7, answer(next, 256, zeros), "a null link")
     test.eq(wordAt(wordAt(64) + 8), answer(next, 64), "the value of the link after")
+    local second = fixture(r, "guardedSecond")
+    test.eq(1, answer(second, 256, zeros), "a null first link")
+    test.eq(NULL_WORD, wordAt(640), "the link at 640 is the word that holds null")
+    test.eq(2, answer(second, 640), "a null second link")
+    test.eq(wordAt(wordAt(wordAt(64)) + 8), answer(second, 64), "the value of the second link")
+    local store = fixture(r, "guardedStore")
+    test.eq(7, answer(store, 256, zeros), "a null link stored through")
+    test.eq(10, answer(store, 64), "the value stored through the link")
     local parameter = fixture(r, "guardedParameter")
     test.eq(7, answer(parameter, 0), "a null parameter")
     test.eq(wordAt(64 + 8), answer(parameter, 64), "the value of the link given")
