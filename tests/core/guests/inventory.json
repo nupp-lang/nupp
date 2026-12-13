@@ -455,6 +455,8 @@
     {"id": "guest:tablespackedsemantics:spill", "status": "pass", "source": "c98f78e0c2222804bf48396c4f081aab28acd294bdb4130ebaed340cca94a48f"},
     {"id": "guest:tablesset:normal", "status": "pass", "source": "dbc2a1e10bb6ee1c88a45ba63ad3dbc403116f2c38f3a9be1660dce61b105bb6"},
     {"id": "guest:tablesset:spill", "status": "pass", "source": "dbc2a1e10bb6ee1c88a45ba63ad3dbc403116f2c38f3a9be1660dce61b105bb6"},
+    {"id": "guest:taskdatastacks:normal", "status": "pass", "source": "fec509015f4986ab97cf10c6907ae0e16f5e8d712c969b74041bb33ecc5d2dcf"},
+    {"id": "guest:taskdatastacks:spill", "status": "pass", "source": "fec509015f4986ab97cf10c6907ae0e16f5e8d712c969b74041bb33ecc5d2dcf"},
     {"id": "guest:tasksbasic:normal", "status": "pass", "source": "a963274457350ea59e386fa79682afa2e8e7216d52b68f0728b7b28359ceb5ff"},
     {"id": "guest:tasksbasic:spill", "status": "pass", "source": "a963274457350ea59e386fa79682afa2e8e7216d52b68f0728b7b28359ceb5ff"},
     {"id": "guest:taskscancel:normal", "status": "pass", "source": "de68ddbb6345855ad2de1db88555cb0808815b2af76c47584cacd908eae8311a"},
