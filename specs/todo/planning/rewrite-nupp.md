@@ -60,6 +60,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [core-design-frames-and-calls](../runtime/core-design-frames-and-calls.md#design) | 2 | Frames and calling convention. |
 | [core-design-collector](../runtime/core-design-collector.md#design) | 2 | Collector. |
 | [nupp-allocation-elimination](../performance/nupp-allocation-elimination.md#design) | 2 | Allocation and recovery contracts for the performance phase. |
+| [nupp-table-memory](../standard-library/nupp-table-memory.md#design) | 2 | `table.fill`, `table.reserve` and capacity inspection. |
 | [landing-stage-2](landing-stage-2.md#design) | 2 | One task that waits on all of stage 2. Stage 3's first tasks wait on it. |
 | [constrained-types](../language/constrained-types.md#design) | 3 | Constrained types through refinement predicates. |
 | [associated-types-adoption](../language/associated-types-adoption.md#design) | 3 | Associated types where the library needs them. |
@@ -67,7 +68,6 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [nupp-direct-module-exports](../standard-library/nupp-direct-module-exports.md#design) | 3 | Direct declarations for the remaining `export =` namespaces. |
 | [os-filesystem](../standard-library/os-filesystem.md#design) | 3 | Streaming `os.glob`, and the public `os` filesystem functions in the compiler and tools. |
 | [nupp-text-patterns](../standard-library/nupp-text-patterns.md#design) | 3 | Patterns. |
-| [nupp-table-memory](../standard-library/nupp-table-memory.md#design) | 3 | `table.fill`, `table.reserve` and capacity inspection. |
 | [compression](../standard-library/compression.md#design) | 3 | Codec alternatives behind `bytes.compress`. |
 | [math-everyday-geometry](../standard-library/math-everyday-geometry/math-everyday-geometry.md#design) | 3 | Vectors, matrices, quaternions, transforms and bounds in `math.geometry`. |
 | [workers-and-channels](../standard-library/workers-and-channels.md#design) | 3 | Worker and channel contracts the core adopts. |
@@ -94,15 +94,15 @@ work lands them.
 ### Landing order
 
 Work lands in three stages. The core compiler and the work that cuts build
-and CI time go first, then the runtime contracts the compiler emits against,
-then the language, library, graphics and tooling work. Specs in one stage run
-side by side.
+and CI time go first, then the runtime contracts the compiler emits against
+and the table memory operations, then the language, library, graphics and
+tooling work. Specs in one stage run side by side.
 
 | Stage | Specs | Why this place |
 | --- | --- | --- |
 | 1 | partial-evaluation-compiler, single-ir-cfg, shared-incremental-compiler, edge-keyed-compile-cache, ci-reliability-and-speed, cheap-to-change | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
-| 2 | nupp-native-runtime, core-design-values, core-design-frames-and-calls, core-design-collector, nupp-allocation-elimination | These contracts verify or tune what stage 1 builds: loader-derived bytecode, admission, frame layouts, the owned backend and exit recovery. |
-| 3 | The sixteen language, library, concurrency, graphics, tooling and test pack specs | None of stage 1 or 2 waits on them. |
+| 2 | nupp-native-runtime, core-design-values, core-design-frames-and-calls, core-design-collector, nupp-allocation-elimination, nupp-table-memory | These contracts verify or tune what stage 1 builds: loader-derived bytecode, admission, frame layouts, the owned backend and exit recovery. nupp-table-memory builds its table operations on the core's table storage, which needs only stage 1. |
+| 3 | The fifteen language, library, concurrency, graphics, tooling and test pack specs | None of stage 1 or 2 waits on them. |
 
 The rollout tasks below are release work, so they start now in any stage.
 `rewrite-nupp-runtime` waits on `nupp-native-runtime`.
@@ -160,14 +160,16 @@ graph TD
     ci_reliability_and_speed ~~~ cheap_to_change
   end
   spec_landing_stage_1[["spec landing-stage-1"]]
-  subgraph stage2["Stage 2: runtime contracts"]
+  subgraph stage2["Stage 2: runtime contracts and table memory"]
     nupp_native_runtime["nupp-native-runtime"]
     nupp_allocation_elimination["nupp-allocation-elimination"]
     core_design_values["core-design-values"]
     core_design_frames_and_calls["core-design-frames-and-calls"]
     core_design_collector["core-design-collector"]
+    nupp_table_memory["nupp-table-memory"]
     nupp_native_runtime ~~~ nupp_allocation_elimination
     core_design_values ~~~ core_design_frames_and_calls
+    core_design_collector ~~~ nupp_table_memory
   end
   spec_landing_stage_2[["spec landing-stage-2"]]
   subgraph stage3["Stage 3: language, library, graphics, tooling and test packs"]
@@ -181,12 +183,10 @@ graph TD
       nupp_direct_module_exports["nupp-direct-module-exports"]
       os_filesystem["os-filesystem"]
       nupp_text_patterns["nupp-text-patterns"]
-      nupp_table_memory["nupp-table-memory"]
       compression["compression"]
       math_everyday_geometry["math-everyday-geometry"]
       nupp_api_on_main ~~~ nupp_direct_module_exports ~~~ os_filesystem
-      nupp_text_patterns ~~~ nupp_table_memory
-      compression ~~~ math_everyday_geometry
+      nupp_text_patterns ~~~ compression ~~~ math_everyday_geometry
     end
     subgraph concurrency["Concurrency and data"]
       workers_and_channels["workers-and-channels"]
