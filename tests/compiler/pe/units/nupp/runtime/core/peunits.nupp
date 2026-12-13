@@ -465,3 +465,41 @@ export function narrowAssigned(p: Mixed*): uint64
         return nupp_pe_units_count(kept)
     end
 end
+
+export struct Pair
+    first: Link*
+    second: Link*
+end
+
+-- A typed pointer two paths merge, read in the blocks after the one that
+-- merges it, and one a loop merges, read in the loop's blocks.
+export function mergedPointer(pair: Pair*, word: uint64): uint64
+    @unsafe do
+        local chosen = pair.first
+        if word == 7ULL then
+            chosen = pair.second
+        end
+        if chosen.value == 1ULL then
+            return 2ULL
+        end
+
+        return chosen.value
+    end
+end
+
+export function mergedInLoop(pair: Pair*, count: uint64): uint64
+    @unsafe do
+        local at = pair.first
+        local left = count
+        local sum = 0ULL
+        while left ~= 0ULL do
+            if left == 2ULL then
+                at = pair.second
+            end
+            sum = sum + at.value
+            left = left - 1ULL
+        end
+
+        return sum
+    end
+end

@@ -64,7 +64,9 @@ local FIXTURE_ROOTS = {
     "narrowLiteral",
     "narrowResult",
     "narrowBinding",
-    "narrowAssigned"
+    "narrowAssigned",
+    "mergedPointer",
+    "mergedInLoop"
 }
 
 -- The units of the runtime whose failure the native profile prepares, by
@@ -759,6 +761,46 @@ function M.aForeignResultOfThirtyTwoBitsIsReadAtThatKind()
         test.eq(mine, called(reference(r, FIXTURE .. "." .. name), 64, 9), name)
         assert(mine:find("," .. wordAt(64) .. "%)"), mine)
     end
+end
+
+-- What `machine` answers given `arguments`, over the image with `bytes`.
+local function answers(machine, arguments, bytes)
+    local memory = {bytes = table.move(image, 1, BYTES, 1, {}), stackBase = STACK}
+    for index, byte in pairs(bytes or {}) do
+        memory.bytes[index] = byte
+    end
+    local result = oracle.run(machine, arguments, memory, {}, 1000)
+    test.eq(oracle.OK, result.status)
+
+    return result.word
+end
+
+-- A typed pointer two paths merge is read in the blocks after the one
+-- that merges it, and one a loop merges in the loop's blocks: each block
+-- reads it through a parameter of its own, whose descriptor names that
+-- parameter alone, so the physical verifier takes the graph.
+function M.aMergedPointerIsReadPastTheBlockThatMergesIt()
+    local r = runtime()
+    local first, second = wordAt(64), wordAt(72)
+    local merged = fixture(r, "mergedPointer")
+    test.eq(wordAt(first + 8), answers(merged, {64, 1}), "the first link's value")
+    test.eq(wordAt(second + 8), answers(merged, {64, 7}), "the second link's value")
+    local one = {}
+    for index = 1, 8 do
+        one[first + 8 + index] = index == 1 and 1 or 0
+    end
+    test.eq(2, answers(merged, {64, 1}, one), "a value of one")
+    local looped = fixture(r, "mergedInLoop")
+    test.eq(0, answers(looped, {64, 0}), "no turn of the loop")
+    test.eq(wordAt(first + 8), answers(looped, {64, 1}), "one turn reads the first link")
+    test.eq(
+        wordAt(first + 8) + 2 * wordAt(second + 8),
+        answers(looped, {
+            64,
+            3
+        }),
+        "the second link from the second turn on"
+    )
 end
 
 -- A scoped unit that receives an owner is refused for that, whatever else

@@ -118,16 +118,49 @@ end
 
 local readIn: any
 
+-- Whether `value` is a described parameter that merges in a block other
+-- than `at`. Its descriptor names that one parameter, so a later block
+-- reads the variable through a parameter of its own, with a descriptor of
+-- its own, as `functiongraph` hands a pointer from block to block.
+local function mergedElsewhere(s: any, at: integer, value: any): boolean
+    return s.described ~= nil
+        and not known(value)
+        and s.described[value] ~= nil
+        and s.phiOf[value] ~= nil
+        and s.defBlock[value] ~= at
+end
+
+-- The value `v` stands for where it is a parameter kept only to pass a
+-- described merge of another block on (`phi.passes`): that merge.
+local function passed(s: any, v: any): any
+    v = resolve(s, v)
+    while not known(v) do
+        local phi = s.phiOf[v]
+        if phi == nil or phi.passes == nil then
+            break
+        end
+        v = resolve(s, phi.passes)
+    end
+
+    return v
+end
+
 -- Removes `phi` when its arguments other than itself are one value, and then
 -- the parameters that used it, which may have become trivial in turn. A
 -- parameter the semantics layer has already used stays when the value is a
--- known one, since its uses cannot name a known value.
+-- known one, since its uses cannot name a known value, and one whose value
+-- is a described merge of another block stays to pass it on. An argument
+-- that passes a merge on is that merge, so a loop's parameter whose other
+-- arguments only pass it round is still removed, and they with it.
 local function tryRemoveTrivial(s: any, phi: any): any
     local only: any = NONE
     local operands = phi.operands
+    local passing = phi.passes
+    phi.passes = nil
     for i = 1, #operands do
         local op = resolve(s, operands[i])
         operands[i] = op
+        op = passed(s, op)
         if op ~= phi.id and not (only ~= NONE and same(s, op, only)) then
             if only ~= NONE then
                 return phi.id
@@ -140,6 +173,17 @@ local function tryRemoveTrivial(s: any, phi: any): any
     end
     if known(only) and phi.escaped then
         return phi.id
+    elseif mergedElsewhere(s, phi.block, only) then
+        phi.passes = only
+        if passing ~= only then
+            -- A parameter this one is an argument of may now be trivial.
+            for _, user in ipairs(phi.users) do
+                if user ~= phi and not user.removed and not user.building then
+                    tryRemoveTrivial(s, user)
+                end
+            end
+        end
+        return resolve(s, phi.id)
     end
     phi.removed = true
     s.forward[phi.id] = only
@@ -189,6 +233,7 @@ local function newPhi(s: any, at: integer, var: integer): any
         id = newValue(s, kind, at),
         operands = {},
         users = {},
+        passes = nil,
         removed = false,
         escaped = false,
         building = false
@@ -223,6 +268,16 @@ readIn = function(s: any, at: integer, var: integer): any
     if not s.sealed[at] and not writes(s.loopOf[at], var) then
         -- A loop that does not write the variable reads it from before.
         value = readIn(s, preds[1].from, var)
+        if mergedElsewhere(s, at, value) then
+            local phi = newPhi(s, at, var)
+            local incomplete = s.incomplete[at]
+            if incomplete == nil then
+                incomplete = {}
+                s.incomplete[at] = incomplete
+            end
+            incomplete[#incomplete + 1] = phi
+            value = phi.id
+        end
     elseif not s.sealed[at] then
         local phi = newPhi(s, at, var)
         local incomplete = s.incomplete[at]
@@ -234,6 +289,11 @@ readIn = function(s: any, at: integer, var: integer): any
         value = phi.id
     elseif #preds == 1 then
         value = readIn(s, preds[1].from, var)
+        if mergedElsewhere(s, at, value) then
+            local phi = newPhi(s, at, var)
+            defs[var] = phi.id
+            value = addOperands(s, phi)
+        end
     elseif #preds == 0 then
         error("variable " .. tostring(var) .. " is read before it is written", 0)
     else
@@ -263,13 +323,15 @@ end
 --- answers its id.
 ---
 --- A physical graph keeps a descriptor beside each pointer value, by id
---- (`g.nativePhysical.values`), which whoever emits the value sets. The
---- builder carries it: a parameter that carries a described value into a
---- later block has the value's own descriptor, so what was issued against
---- it still names it, and a parameter that merges a variable's values has
---- `options.merged(g, descriptor)` of the first described value written to
---- the variable. `graph.prune` renumbers the descriptors with the values.
---- Without `options.merged` the builder builds no graph that holds one.
+--- (`g.nativePhysical.values`), which whoever emits the value sets. The builder carries
+--- it: a parameter that carries a described value into a later block has the value's
+--- own descriptor, so what was issued against it still names it, and a parameter that
+--- merges a variable's values has `options.merged(g, descriptor)` of the first
+--- described value written to the variable. A merge's descriptor names that one
+--- parameter, so a block that reads the variable after the merge's has a parameter of
+--- its own for it, a merge of the one value, with a descriptor of its own.
+--- `graph.prune` renumbers the descriptors with the values. Without `options.merged`
+--- the builder builds no graph that holds one.
 export function new(g: any, options: any?): any
     assert(#g.blocks == 0, "the builder makes every block")
     assert(g.map == nil, "map graphs are outside the builder")
@@ -451,7 +513,8 @@ export function read(s: any, var: integer): any
     -- read alone makes no block.
     local at = s.current
     local where: integer
-    if type(at) == "table" and #at.entries == 1 and #at.selections == 0 then
+    local pending = type(at) == "table" and #at.entries == 1 and #at.selections == 0
+    if pending then
         local entry = at.entries[1]
         where = type(entry) == "number" and entry or entry.from
     else
@@ -460,6 +523,11 @@ export function read(s: any, var: integer): any
     -- A parameter already removed for another stands for that one, which
     -- the use marks instead.
     local value = resolve(s, readIn(s, where, var))
+    if pending and mergedElsewhere(s, 0, value) then
+        -- What uses the read is in the block the edge reaches, which reads
+        -- a described merge through a parameter of its own.
+        value = resolve(s, readIn(s, open(s), var))
+    end
     local phi = not known(value) and s.phiOf[value] or nil
     if phi then
         phi.escaped = true
