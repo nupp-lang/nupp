@@ -21,14 +21,21 @@ local M = {}
 
 -- Units of this suite's own, built in the runtime's session.
 local FIXTURE = "nupp.runtime.core.peunits"
--- A unit neither lowering builds: it reads a foreign function as a value.
-local UNBUILT = "foreignValue"
+-- Units neither lowering builds, with what the evaluator refuses each for
+-- and where, as a pattern: one reads a foreign function as a value, and the
+-- rest do what `functiongraph` refuses of a unit.
+local UNBUILT = {
+    foreignValue = "^evaluate: unsupported module binding nupp_pe_units_probe at %d+:%d+ ",
+    pointerTruth = "^evaluate: unsupported pointer used as a truth value at %d+:%d+ ",
+    nilWord = "^evaluate: unsupported nil in a variable of kind uint64 at %d+:%d+ ",
+    unnarrowedCast = "^evaluate: unsupported cast the native profile refuses %(pointer cast requires nonnullable source%) at %d+:%d+ "
+}
 local FIXTURE_ROOTS = {"nullLoad", "presentLoad", "nullSlot", "nullResult", "nullBinding", "stagedAcrossBlocks"}
 
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
 -- The fewest units the evaluator builds: the count only goes up.
-local FLOOR = 1100
+local FLOOR = 1400
 
 local routed
 
@@ -48,20 +55,22 @@ local function runtime()
     for _, name in ipairs(FIXTURE_ROOTS) do
         roots[#roots + 1] = {FIXTURE, name}
     end
-    roots[#roots + 1] = {FIXTURE, UNBUILT}
+    for name in pairs(UNBUILT) do
+        roots[#roots + 1] = {FIXTURE, name}
+    end
     local built = service.buildUnits(fixtures, roots, handlers)
     local scoped = cleanup.profile(basegraph)
     local owners = service.owners(built.catalog)
     local resolved = {}
     local routedOwners = {}
-    local unbuilt
+    local unbuilt = {}
     for _, owner in ipairs(owners) do
         local name = owner.scope.name .. "." .. owner.name
         owner.nativeABI = handlers[name] and "handler" or "leaf"
         local options = service.options(built.catalog, owner)
         local profile = service.needsCleanup(service.signature(owner, options)) and scoped or basegraph
-        if name == FIXTURE .. "." .. UNBUILT then
-            unbuilt = {owner = owner, options = options, profile = profile}
+        if owner.scope.name == FIXTURE and UNBUILT[owner.name] then
+            unbuilt[owner.name] = {owner = owner, options = options, profile = profile}
             goto continue
         end
         routedOwners[#routedOwners + 1] = owner
@@ -414,15 +423,20 @@ function M.aScopedUnitThatReceivesAnOwnerIsRefused()
     test.eq(receiving, refused, "scoped units that receive an owner, refused for it")
 end
 
--- A foreign function is a callee and nothing else: read as a value it has
--- none the evaluator knows, so the unit is refused, as `functiongraph`
--- refuses it, and not built on a guess at what the value is.
-function M.aForeignFunctionReadAsAValueIsRefused()
-    local item = assert(runtime().unbuilt, "no fixture unit " .. UNBUILT)
-    local ok, why = pcall(units.evaluated, item.owner, item.options, item.profile)
-    assert(not ok, "the evaluator built a unit that reads a foreign function as a value")
-    assert(tostring(why):find("evaluate: unsupported module binding nupp_pe_units_probe", 1, true), tostring(why))
-    assert(not pcall(lower.functionGraph, item.owner, item.options, item.profile), "functiongraph builds it")
+-- What `functiongraph` refuses of a unit the evaluator refuses too, and
+-- says where: a foreign function read as a value, which is a callee and
+-- nothing else; a pointer used as a truth value; nil written to a word that
+-- may be nil, refused where it is written and not raised from the builder
+-- where the word is read; and a cast of a pointer that may be nil.
+function M.whatFunctiongraphRefusesOfAUnitIsRefused()
+    local r = runtime()
+    for name, reason in pairs(UNBUILT) do
+        local item = assert(r.unbuilt[name], "no fixture unit " .. name)
+        local ok, why = pcall(units.evaluated, item.owner, item.options, item.profile)
+        assert(not ok, "the evaluator built " .. name)
+        assert(tostring(why):find(reason), name .. ": " .. tostring(why))
+        assert(not pcall(lower.functionGraph, item.owner, item.options, item.profile), "functiongraph builds " .. name)
+    end
 end
 
 -- A scoped unit returns what a call in an earlier block answered: the

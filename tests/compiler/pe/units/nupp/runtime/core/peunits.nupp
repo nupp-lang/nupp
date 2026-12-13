@@ -3,8 +3,8 @@ module nupp.runtime.core.peunits
 -- Units peunitstest.lua builds beside the runtime's, each through the
 -- evaluator and through `functiongraph`, and runs on the owned backend's
 -- reference interpreter: a native pointer compared with nil, which is a
--- test of the word and never a constant; and `foreignValue`, which neither
--- lowering builds.
+-- test of the word and never a constant; scoped units whose returns are
+-- staged; and units neither lowering builds, `foreignValue` among them.
 const native = require("nupp.runtime.vm.intrinsics")
 
 cdef function nupp_pe_units_probe(word: uint64): uint64
@@ -78,4 +78,40 @@ end
 -- status is checked before the return is staged.
 export function stagedAcrossBlocks(word: uint64): uint64
     return checked(word)
+end
+
+export struct Probe
+    word: uint64
+end
+
+-- What neither lowering builds, each for one reason: a pointer used as a
+-- truth value, nil written to a word that may be nil, and a cast of a
+-- pointer that may be nil before anything tests it.
+export function pointerTruth(p: voidptr): uint64
+    local q = native.loadPointer(p, 0)
+    if q then
+        return 1ULL
+    end
+
+    return 2ULL
+end
+
+export function nilWord(word: uint64): uint64
+    local kept: uint64? = nil
+    if word == 7ULL then
+        kept = word
+    end
+    if kept ~= nil then
+        return kept
+    end
+
+    return 0ULL
+end
+
+export function unnarrowedCast(p: voidptr?): uint64
+    @unsafe do
+        local probe = p as Probe*
+
+        return probe.word
+    end
 end
