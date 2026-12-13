@@ -1,4 +1,4 @@
--- The module path map of the builtin registry suite's seeded checkout. It
+-- The carried module path map of the builtin registry suite's seeded checkout. It
 -- has the seeded builtin's reader and provider and not its facade.
 local PATHS = {
     ["seededbuiltin.reader"] = "/seededbuiltin/reader.nupp",

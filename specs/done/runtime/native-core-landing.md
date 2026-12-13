@@ -148,6 +148,72 @@ those targets is ported as a direct call to the code it reaches.
     `reloadComponentsPinFreshNativeProducers`. Core-dev builds no
     `component` target, the only kind `reload` is valid for.
 
+#### Other compiler project changes
+
+These are main's other commits in `src/nupp/compiler/project/` and
+`tests/compiler/project/`. Main's merges
+[`872c73c2e`](https://github.com/nupp-lang/nupp/commit/872c73c2e5de18d2a875e13f7de8c969b6bd76c0),
+[`9cc0d1d47`](https://github.com/nupp-lang/nupp/commit/9cc0d1d47f021d755bd420ef8c4aee4f8789e936),
+[`94a189096`](https://github.com/nupp-lang/nupp/commit/94a189096565a1e267aa534343d04759b46e96f9)
+and
+[`066abea37`](https://github.com/nupp-lang/nupp/commit/066abea377465e09a1decddfda29b091dca2a7df)
+resolve nothing there of their own.
+
+- [`25956088b`](https://github.com/nupp-lang/nupp/commit/25956088b7b7dc4fa6649c7b15f7e6644152d899)
+  Recheck modules after reading incomplete cycle interfaces. Core-dev
+  carries it as
+  [`fb39ec2b1`](https://github.com/nupp-lang/nupp/commit/fb39ec2b11af729f563715f36db891eb3079bcd1),
+  with `projectmoduletest/moduleChecksAgainstPartialCycleInterfacesAreCheckedAgain`.
+- [`12e58aa03`](https://github.com/nupp-lang/nupp/commit/12e58aa030deea04aa398998fba4668dea46fdc9)
+  Stamp stored checks with the carried library sources. Ported: the
+  carried maps live in `src/nupp/compiler/project/carried.nupp`, and
+  `fingerprint.declarationFingerprint` covers every carried `.nupp` source
+  but templates, and every file those maps name. Its two `cachestamptest`
+  cases are ported as written.
+  - On core-dev the native core runs its compiler out of `src`, where
+    `nupp.compiler.bundledlist` listed the compiler's own directory as the
+    carried root. It now lists the checkout there, as
+    `nupp.compiler.bundled.source` reads it.
+    `theCarriedTreeHoldsEveryCheckedLuaModuleTheStampCovers` covers it.
+- [`f77edc0b2`](https://github.com/nupp-lang/nupp/commit/f77edc0b2e184c05f80eb9a3730ff145081c6812)
+  Resolve carried declarations to the worker's own copy. Ported as
+  written, with `interfaceimagetest/usesTheReadersOwnCarriedDeclaration`.
+- [`6db25a5a4`](https://github.com/nupp-lang/nupp/commit/6db25a5a4c8a15f2386ec564f3d7d9ea8a7d2790)
+  Keep a carried module's types when the runtime compiles it. Ported in
+  `envMod.checkModuleSource`. Main's `nupp run` case in `runtimetest` is
+  ported as `projectmoduletest/recheckingACarriedModuleKeepsItsTypes`, a
+  direct check of the carried `events` module and two modules checked
+  after it.
+- [`e839d52c0`](https://github.com/nupp-lang/nupp/commit/e839d52c0ff7169f5964e8040f8f2252ad89a36a)
+  Run a task from the current directory on Windows. Ported as written,
+  with `projecttasktest/aTaskFromTheCurrentDirectoryChangesNoDirectory`.
+- [`6dd7cadce`](https://github.com/nupp-lang/nupp/commit/6dd7cadcebe71348da4cb0a138fe453cca70ff5a)
+  Compare the test command's output across line endings. Ported as
+  written in `projecttestcommandtest`.
+- [`704c75919`](https://github.com/nupp-lang/nupp/commit/704c759195dfb5f54b7e2b8c6fe6c2c5c89d75e3)
+  Start the prelude cache check through `process.capture`. Not needed: it
+  edits `preludecachetest/theNextCommandReadsWhatThisOneWrote`, which #754
+  ([`52a108edf`](https://github.com/nupp-lang/nupp/commit/52a108edfc49414fb5d23efd163c8827e5e6075f))
+  removed from core-dev. `aCachedPreludeAnswersLikeAFreshlyCheckedOne`
+  covers a stored prelude that a second environment reads back.
+- [`77e9dabf7`](https://github.com/nupp-lang/nupp/commit/77e9dabf7fbc20c7cec65ccabb8457e9fb51c46b)
+  Keep optimized warning startup independent of runtime storage. Its
+  project part is not needed: it edits a message in
+  `projectbundlelayouttest`, which core-dev does not carry, because core
+  builds refuse `bundle` targets (`src/nupp/tools/build/project.nupp`).
+  Its other paths belong to the later port phases.
+- [`3ee7290e1`](https://github.com/nupp-lang/nupp/commit/3ee7290e14fad50d0123c35ea9cb50e463b057f3)
+  Run the build contract suite again. Not needed: it moves
+  `contracts/build/projecttest.lua` out of a directory the runner skips,
+  and core-dev carries that suite as
+  `tests/compiler/project/contracts/compilation/projecttest.lua`, which the
+  runner finds.
+- [`d3aa6fb1b`](https://github.com/nupp-lang/nupp/commit/d3aa6fb1b2ddca72a0c70d5e000b5fc08951042b)
+  Require self-contained inputs for independent resource lifetimes. Its
+  `interfaceimage` decode case and `interfaceimagetest` case need its type
+  and check changes, so `core-main-port-self-contained` ports the whole
+  commit.
+
 ## Tasks
 
 - [x] `combined-acceptance` Whole-core acceptance (**MANUAL**)
