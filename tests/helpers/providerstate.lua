@@ -2,19 +2,16 @@
 -- provider.
 --
 -- An instance runs a module's body again with its own `require`, so each one
--- holds its own provider state. On the VM the module's Nupp source is lowered
--- once with its globals read from an environment, which is what that `require`
--- lives in; on the native core it is compiled as a module instance chunk
--- (nupp.runtime.luaload.instance), whose requires call that `require`; under
--- LuaJIT the compiled Lua a build left is loaded with one.
+-- holds its own provider state. On the native core the module's Nupp source is
+-- compiled as a module instance chunk (nupp.runtime.luaload.instance), whose
+-- requires call that `require`; under LuaJIT the compiled Lua a build left is
+-- loaded with one.
 local M = {}
 
-local loadImage = rawget(_G, "__nupp_load_image")
-
--- The native core's module instances: neither the VM's image loader nor
--- LuaJIT's setfenv, and the core's loader module.
+-- The native core's module instances: not LuaJIT's setfenv, and the core's
+-- loader module.
 local coreInstanceLoader = nil
-if loadImage == nil and rawget(_G, "setfenv") == nil then
+if rawget(_G, "setfenv") == nil then
     local ok, luaload = pcall(require, "nupp.runtime.luaload")
     coreInstanceLoader = ok and type(luaload) == "table" and luaload.instanceLoader or nil
 end
@@ -36,62 +33,7 @@ local function sourcefile(name)
     error("no Nupp source for " .. name)
 end
 
-local images = {}
 local coreLoaders = {}
-local checkEnv = nil
-
-local function vmModule(name)
-    local compiled = images[name]
-    if compiled then
-        return compiled
-    end
-    -- What an instance requires and the running image does not carry compiles
-    -- from source, as a fragment's requires do.
-    require("program").installSourceModules()
-    local envMod = require("nupp.compiler.project.env")
-    local root = envMod.compilerRoot() or "."
-    if not checkEnv then
-        -- The VM's own implementation of a module comes first, as the image
-        -- builder and the runtime loader resolve it.
-        checkEnv = envMod.new(root)
-        table.insert(checkEnv.roots, 1, root .. "/vm/lib")
-        table.insert(checkEnv.roots, 1, root .. "/vm/decls")
-    end
-    local path = envMod.findRuntimeModulePath(checkEnv, name)
-    if not path then
-        error("no Nupp source for " .. name)
-    end
-    local file = assert(io.open(path, "rb"))
-    local source = file:read("*a")
-    file:close()
-    local result = require("nupp.compiler.syntax.parser").parse(source, path)
-    assert(#result.errors == 0, "syntax errors in " .. path)
-    for _, diagnostic in ipairs(require("nupp.compiler.check").check(result, path, checkEnv, {moduleName = name})) do
-        if diagnostic.severity == "error" or not diagnostic.severity then
-            error(("%s: %s %s"):format(path, tostring(diagnostic.code), tostring(diagnostic.msg)))
-        end
-    end
-    result.root.vmModuleExports = result.moduleExports
-    -- Under a name of its own: an image registers the modules it declares, and an
-    -- instance registered as the module itself would answer the process's own
-    -- later `require` of it.
-    local instanceName = "providerstate:" .. name
-    local image = require("nupp.compiler.vm.lower").emit(
-        instanceName,
-        {},
-        function(candidate)
-            return candidate == instanceName and path or nil
-        end,
-        function()
-            return result.root
-        end,
-        true
-    )
-    compiled = assert(loadImage(image))
-    images[name] = compiled
-
-    return compiled
-end
 
 local function filename(name)
     local module = name:gsub("%.", "/")
@@ -138,9 +80,7 @@ local function instance(owned, replacements, preloads, globals)
             return require(name)
         end
         local value
-        if loadImage then
-            value = vmModule(name)({value = environment})
-        elseif coreInstanceLoader then
+        if coreInstanceLoader then
             local path = sourcefile(name)
             if path:sub(-4) == ".lua" then
                 -- A plain Lua module's chunk runs with the instance's

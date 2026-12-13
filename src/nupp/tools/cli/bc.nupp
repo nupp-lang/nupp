@@ -1,12 +1,13 @@
 --[[
 `nupp bc`: the bytecode a file compiles to, beside the source that made it.
 
-The listing is of the VM image the file lowers to, shown against the source that
-made it. That answers a question a typed language gets asked: what did the
-annotations cost? Usually nothing, and the instructions say so more convincingly
-than a benchmark does, on any machine, with no warm-up.
+The listing is of the core instructions the file lowers to, shown against the
+source that made it. That answers a question a typed language gets asked: what
+did the annotations cost? Usually nothing, and the instructions say so more
+convincingly than a benchmark does, on any machine, with no warm-up.
 
-The compiler emits the listing directly on either runtime.
+The file is lowered alone (nupp.compiler.vm.coreinspect), so a listing costs
+one module's work whatever it requires.
 ]]
 module nupp.tools.cli.bc
 
@@ -26,12 +27,13 @@ local REPORT_SCHEMA = {
         ok = report.OK,
         diagnostics = report.DIAGNOSTICS,
         file = {type = "string"},
-        backend = {type = "string", enum = {"vm"}},
+        backend = {type = "string", enum = {"core"}},
         functions = {
             type = "array",
             items = {
                 type = "object",
                 properties = {
+                    name = {type = "string"},
                     what = {type = "string", enum = {"chunk", "function"}},
                     firstLine = {type = "integer"},
                     lastLine = {type = "integer"},
@@ -129,16 +131,18 @@ local function run(options: any): integer
         report.fileFailure(path, problem, "check that the path exists and is readable", collected)
         return fail()
     end
-    local ok, functions = pcall(require("nupp.tools.vm.project").inspect, ".", path)
-    if not ok then
-        return fail(report.TOOL_FAILED, tostring(functions))
+    local coreinspect = require("nupp.compiler.vm.coreinspect")
+    local inspected, refused = coreinspect.inspect(".", path, source)
+    if inspected == nil then
+        return fail(report.TOOL_FAILED, refused and refused.message or "the file did not lower")
     end
+    local functions = inspected.functions
     if asJson then
         io.write(
             report.encode({
                 ok = true,
                 file = path,
-                backend = "vm",
+                backend = inspected.backend,
                 diagnostics = {},
                 functions = functions
             }) .. "\n"

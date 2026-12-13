@@ -376,7 +376,6 @@
     {"suite": "vmasserttest", "path": "tests/vmasserttest.lua", "outcome": "failed", "tests": 4, "passed": 0, "failed": 4, "cause": "fragments run on the VM", "first": "resultAssertionsAndDynamicMessagesKeepTheirValues: fragments run on the VM"},
     {"suite": "vmcolumnarsimdtest", "path": "tests/vmcolumnarsimdtest.lua", "outcome": "failed", "tests": 3, "passed": 2, "failed": 1, "cause": "fragments run on the VM", "first": "columnFieldsUsePackedDescriptorsAndEvaluateArgumentsOnce: fragments run on the VM"},
     {"suite": "vmdefaultmethodtest", "path": "tests/vmdefaultmethodtest.lua", "outcome": "failed", "tests": 2, "passed": 0, "failed": 2, "cause": "attempt to call a nil value", "first": "environmentAwareInterfaceDefaultsReclaimClosureTemporaries: attempt to call a nil value"},
-    {"suite": "vmemitcachetest", "path": "tests/vmemitcachetest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "vmfornumtest", "path": "tests/vmfornumtest.lua", "outcome": "failed", "tests": 8, "passed": 0, "failed": 8, "cause": "fragments run on the VM", "first": "bodyMutationsCannotChangeTheCapturedControls: fragments run on the VM"},
     {"suite": "vmindexkeytest", "path": "tests/vmindexkeytest.lua", "outcome": "failed", "tests": 20, "passed": 0, "failed": 20, "cause": "fragments run on the VM", "first": "aZeroHeadIntegerCallReachesIndexWithNil: fragments run on the VM"},
     {"suite": "vmopcodetabletest", "path": "tests/vmopcodetabletest.lua", "outcome": "passed", "tests": 4, "passed": 4, "failed": 0},

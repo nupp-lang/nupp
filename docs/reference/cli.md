@@ -450,7 +450,14 @@ Options:
   --no-color       Never color output
 ```
 
-The listing is of the VM image the file lowers to. The file runs down the left
+The listing is of the core instructions the file lowers to, as a build lowers
+them. Each instruction is written as its index in its function, its opcode and
+its operands, and a `;` names the constant or the jump target an operand
+numbers. Under `--json` the report's `backend` is `"core"`, and each entry of
+`functions` carries its `name`, whether it is the file's `chunk` or a
+`function`, the lines it is defined on and its `instructions`.
+
+The file runs down the left
 and what each line compiled to runs down the right. A line that compiled to
 several instructions keeps the first beside it and the rest on the rows below.
 A line that compiled to nothing -- a comment, a type annotation -- is a row with

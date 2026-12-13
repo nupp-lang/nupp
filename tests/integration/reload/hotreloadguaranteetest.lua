@@ -20,10 +20,7 @@ local guarantees = {
         claim = "function identity, module state, and captured cells survive commit",
         cases = {{"hotreloadtest", "retainedFunctionUsesPatchedBodyAndCapturedCell"}},
     },
-    {
-        claim = "unloaded modules are not patched",
-        cases = {{"hotreloadtest", "sessionSkipsUnloadedChangedModules"}},
-    },
+    {claim = "unloaded modules are not patched", cases = {{"hotreloadtest", "sessionSkipsUnloadedChangedModules"}},},
     {
         claim = "named and anonymous functions and record methods retain identity",
         cases = {
@@ -32,10 +29,7 @@ local guarantees = {
             {"hotreloadtest", "inlineRecordMethodKeepsItsPublicIdentity"},
         },
     },
-    {
-        claim = "a changed body may add closures",
-        cases = {{"hotreloadtest", "aChangedBodyMayAddAClosure"}},
-    },
+    {claim = "a changed body may add closures", cases = {{"hotreloadtest", "aChangedBodyMayAddAClosure"}},},
     {
         claim = "every call after a commit enters the newest body",
         cases = {
@@ -53,8 +47,8 @@ local guarantees = {
     {
         claim = "a patch lands whole or not at all",
         cases = {
-            {"hotreloadtest", "failedMultiFunctionStagePublishesNothing"},
-            {"hotreloadtest", "theRuntimeRefusesWhatTheSessionMissed"},
+            {"hotreloadtest", "refusedMultiFunctionEditPublishesNothing"},
+            {"hotreloadtest", "refusedStageOrPublishLeavesTheSessionOnItsGeneration"},
         },
     },
     {
@@ -92,7 +86,8 @@ local guarantees = {
             {"hotreloadtest", "sessionReportsStructuralChangesAsRestartRequired"},
             {"hotreloadtest", "sessionRejectsChangedCLayoutsBeforePatching"},
             {"hotreloadtest", "rejectedCaptureChangeLeavesOldGenerationRunning"},
-            {"hotreloadtest", "sessionRefusesSignatureDeclarationAndLayoutChanges"},
+            {"hotreloadtest", "sessionRefusesSignatureAndDeclarationChanges"},
+            {"hotreloadtest", "sessionRefusesRecordLayoutChanges"},
         },
     },
     {
@@ -117,10 +112,7 @@ local guarantees = {
         claim = "an active call finishes on the implementation it entered",
         cases = {{"hotreloadtest", "activeCallFinishesOnTheImplementationItEntered"}},
     },
-    {
-        claim = "a body that only moved is no change",
-        cases = {{"hotreloadtest", "movedLinesAreNoChange"}},
-    },
+    {claim = "a body that only moved is no change", cases = {{"hotreloadtest", "movedLinesAreNoChange"}},},
 }
 
 local M = {}

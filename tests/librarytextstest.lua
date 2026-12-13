@@ -19,9 +19,6 @@ function M.generatedModuleFitsTheOrdinaryVmInitializer()
     local program = require("program")
     local image = program.image(parsed, name, PATH)
     assert(type(image) == "string" and #image > 0, "the full generated module must emit")
-    if program.onVm() then
-        assert(type(assert(rawget(_G, "__nupp_load_image"))(image)) == "function", "the emitted image must verify")
-    end
 end
 
 function M.generatedExportsAndWordBytesMatchTheCanonicalTexts()

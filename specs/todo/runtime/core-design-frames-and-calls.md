@@ -42,13 +42,17 @@ from the caller.
 
 ### Calling convention
 
-One Nupp convention serves the interpreter and compiled tiers. The owned
+One Nupp convention serves the interpreter and compiled code, whether the
+graph stage compiled it ahead of time or at run time. On ARM64 the owned
 backend reserves x19 for context, x20 for frame, x21 for the dispatch
 table, x22 for foreign imports and x23 for the spill base. The outer C
 boundary preserves the platform's callee-saved registers and alone uses
 native stack storage. Guest call depth is represented by logical arena
 reservations. Handler tail transfers restore their arena base before the
-next handler, so dispatch count does not grow the native stack.
+next handler, so dispatch count does not grow the native stack. The x86-64
+backend (`owned-x86-64` in the
+[partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#tasks))
+assigns the same roles to its own registers.
 
 A handler receives six arguments: PC, tagged window, integer window, float
 window, context and logical frame. The dispatch table is an immutable
@@ -101,8 +105,9 @@ The raw verifier checks bounded extents and work, unique SSA definitions,
 block availability, value classes, slot occupancy, edge arguments and
 invoke continuations. Loader-derived bytecode is authoritative. Cached
 bytecode, when present, must match fresh derivation byte for byte,
-including slot and PC mappings, before publication. Derived-JIT consumers
-receive the same validated immutable graph and catalog used by execution.
+including slot and PC mappings, before publication. The graph stage,
+at build time and in a running program, receives the same validated
+immutable graph and catalog used by execution.
 
 Admission is two physical implementations of the same rules: the compiler
 and the native loader. Both are generated from canonical definitions, not
@@ -112,7 +117,9 @@ derives the lowering, the canonical definitions are its definitional
 interpreter. The evaluator stops at the persisted graph; the loader and the
 compiler both derive bytecode from it through the one shared
 graph-to-bytecode step, so cached bytecode still matches fresh derivation
-byte for byte.
+byte for byte. Compiled code in a bundle is a cache beside that bytecode,
+never an input to admission: the loader checks its graph identity and
+backend version, and runs the function interpreted when either differs.
 
 ### Raw directory admission
 

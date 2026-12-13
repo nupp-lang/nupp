@@ -1,0 +1,81 @@
+module nupp.runtime.core.peunits
+
+-- Units peunitstest.lua builds beside the runtime's, each through the
+-- evaluator and through `functiongraph`, and runs on the owned backend's
+-- reference interpreter: a native pointer compared with nil, which is a
+-- test of the word and never a constant; and `foreignValue`, which neither
+-- lowering builds.
+const native = require("nupp.runtime.vm.intrinsics")
+
+cdef function nupp_pe_units_probe(word: uint64): uint64
+
+export function foreignValue(): uint64
+    if nupp_pe_units_probe == nil then
+        return 1ULL
+    end
+
+    return 2ULL
+end
+
+export function nullLoad(p: voidptr): uint64
+    local q = native.loadPointer(p, 0)
+    if q == nil then
+        return 1ULL
+    end
+
+    return 2ULL
+end
+
+export function presentLoad(p: voidptr): uint64
+    local q = native.loadPointer(p, 0)
+    if q ~= nil then
+        return 1ULL
+    end
+
+    return 2ULL
+end
+
+export function nullSlot(p: voidptr): uint64
+    local q: voidptr? = native.loadPointer(p, 0)
+    if q == nil then
+        return 1ULL
+    end
+
+    return native.load64(q, 0)
+end
+
+local function second(p: voidptr): voidptr
+    return native.loadPointer(p, 8)
+end
+
+export function nullResult(p: voidptr): uint64
+    if second(p) == nil then
+        return 1ULL
+    end
+
+    return 2ULL
+end
+
+export function nullBinding(p: voidptr): uint64
+    local q: voidptr = second(p)
+    local absent = q == nil
+    if absent then
+        return 1ULL
+    end
+
+    return native.load64(q, 0)
+end
+
+local function checked(word: uint64): uint64
+    if word == 7ULL then
+        error("peunits: seven")
+    end
+
+    return word + 1ULL
+end
+
+-- A scoped unit whose result a call made in an earlier block: the call's
+-- status is checked before the return is staged.
+export function stagedAcrossBlocks(word: uint64): uint64
+    return checked(word)
+end

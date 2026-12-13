@@ -46,8 +46,11 @@ end
 function M.directOperationsAreCheckedAndRegionsErase()
     local found, parsed = refusals("@noalloc do local t = {} end")
     testAssert.eq(#found, 1, "table construction is an allocation")
-    local image = require("program").image(parsed, "effect-region")
-    assert(not image:find("noalloc", 1, true), "no runtime guard remains")
+    local program = require("program")
+    local permitted, quiet = refusals("local n = 0\n@noalloc do n = n + 1 end\nreturn n")
+    testAssert.eq(#permitted, 0, "arithmetic allocates nothing")
+    assert(not program.image(quiet, "effect-region"):find("noalloc", 1, true), "no runtime guard remains")
+    testAssert.eq(program.run(quiet, "effect-region"), 1, "the region's block remains")
 end
 
 function M.fixedWidthScalarOperationsSatisfyBothRegions()

@@ -4,7 +4,7 @@ module nupp.core.x64runtime
 -- link supplies the C bridge imports and the entry wrapper.
 local guestbuild = require("nupp.core.guestbuild")
 local cleanup = require("nupp.compiler.vm.nativecleanup")
-local lower = require("nupp.compiler.vm.lower")
+local units = require("nupp.compiler.pe.units")
 local nativegraph = require("nupp.compiler.vm.nativegraph")
 local nativeos = require("nupp.compiler.vm.nativeos")
 local service = require("nupp.compiler.vm.nativeservice")
@@ -42,7 +42,7 @@ export function emit(root: string, target: string, write: function(string): nil)
         owner.nativeABI = handlers[name] and "handler" or "leaf"
         local options = service.options(built.catalog, owner)
         local profile = service.needsCleanup(service.signature(owner, options)) and scoped or nativegraph
-        resolved[name] = {graph = lower.functionGraph(owner, options, profile), owner = owner}
+        resolved[name] = {graph = units.graph(owner, options, profile), owner = owner}
         names[#names + 1] = name
     end
     -- The dispatched handlers, each a graph of the step function.

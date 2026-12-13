@@ -20,6 +20,7 @@ local floatConditions: {
     [integer]: integer
 } = {[1] = 0, [2] = 1, [11] = 7, [12] = 6, [13] = 4, [14] = 9, [15] = 12, [16] = 10, [19] = 6}
 local SIGNED_LT, SIGNED_GE = ir.condition("slt"), ir.condition("sge")
+local EQUAL, NOT_EQUAL = ir.condition("eq"), ir.condition("ne")
 local UNORDERED_EQ, ORDERED_NE, LESS_GREATER = ir.condition("ueq"), ir.condition("one"), ir.condition("ltgt")
 
 selector.B26, selector.BL26, selector.IMPORT_LOAD = 1, 2, 3
@@ -105,6 +106,9 @@ function selector.target(): allocate.Target
     for _, p in ipairs(target.cFloatPreserved) do
         c[p] = true
     end
+    for _, p in ipairs(target.internalIntegerPreserved) do
+        internal[p] = true
+    end
 
     return allocate.Target(
         integerRegisters = target.integerRegisters,
@@ -120,6 +124,10 @@ function selector.target(): allocate.Target
 end
 
 local function bits(kind: integer): integer
+    if kind == ir.V128 then
+        return 128
+    end
+
     return kind == ir.I8 and 8 or kind == ir.I16 and 16 or (kind == ir.I32 or kind == ir.F32) and 32 or 64
 end
 
@@ -308,6 +316,26 @@ function helpers.transparent(
     end
 
     return true
+end
+
+-- Whether instruction `at` selects without setting the flags: nothing, or
+-- integer arithmetic and logic on registers and literals.
+function helpers.keepsFlags(
+    f: ir.Function,
+    omitted: {[integer]: boolean},
+    recipes: {[integer]: {integer}},
+    at: integer
+): boolean
+    local op = f.op[at]
+    if omitted[at] then
+        return true
+    end
+    local kind = f.kind[at]
+
+    return (kind == ir.I64 or kind == ir.I32)
+        and f.result2[at] == 0
+        and (op == ICONST or op == IADD or op == ISUB or op == BAND or op == BOR or op == BXOR)
+        and (recipes[at] == nil or op == BAND)
 end
 
 -- What selection decides before it emits anything: each value's uses, the
@@ -524,6 +552,21 @@ local function prepare(
                     end
                 end
             end
+            -- A mask tested against zero is a test under the mask.
+            if op == ICMP
+                and previous >= start
+                and colOp[previous] == BAND
+                and not recipes[previous]
+                and immediates[at] == 0
+                and immediates[previous] ~= nil
+                and (colAux[at] == EQUAL or colAux[at] == NOT_EQUAL)
+                and f.result[previous] == colArgs[first]
+                and uses[f.result[previous]] == 1
+                and bits(colKind[previous]) >= 32
+            then
+                local base = colArgs[colFirstArg[previous] + (immediateArgs[previous] == 1 and 1 or 0)]
+                recipes[at], omitted[previous] = {BAND, immediates[previous] as integer, 0, base}, true
+            end
             if previous >= start and (memory or (arithmetic or op == BAND) and not recipes[previous]) then
                 local value, producer = f.result[previous], colOp[previous]
                 local position = (op == STORE or op == ISUB) and 2 or 1
@@ -540,15 +583,41 @@ local function prepare(
                         local bytes = (colAux[at] ~= 0 and colAux[at] or bits(kind)) // 8
                         local mul = recipes[previous]
                         local indexed = kind == ir.I64 and bytes == 8 and op ~= SLOAD and colImm[at] == 0
-                        if mul and mul[1] == ISHL and mul[2] == 3 and indexed then
+                        local shift: {integer} = mul and mul[1] == ISHL and mul[2] == 3 and indexed and mul or {}
+                        local shifted = #shift > 0 and colDefinitions[shift[5]] or 0
+                        if shifted > 0
+                            and colOp[shifted] == ICONST
+                            and colImm[shifted] >= 0
+                            and colImm[shifted] < 4096
+                        then
+                            -- A small literal index is an offset (as below).
+                            local offset = colImm[shifted] * 8
+                            recipe = op == STORE and {IADD, offset, 0, colArgs[first], shift[4]}
+                                or {IADD, offset, 0, shift[4]}
+                            omitted[shifted] = uses[shift[5]] == 1 or omitted[shifted] == true
+                        elseif mul and mul[1] == ISHL and mul[2] == 3 and indexed then
                             recipe = op == STORE and {IMUL, 0, 0, colArgs[first], mul[4], mul[5]}
                                 or {IMUL, 0, 0, mul[4], mul[5]}
                         elseif mul and mul[1] == IMUL and indexed then
                             local index, scale = mul[4], mul[5]
                             local definition = colDefinitions[scale]
                             if definition > 0 and colOp[definition] == ICONST and colImm[definition] == 8 then
-                                recipe = op == STORE and {IMUL, 0, 0, colArgs[first], mul[6], index}
-                                    or {IMUL, 0, 0, mul[6], index}
+                                -- A small literal index is an offset: no
+                                -- template hole is one (codetemplate).
+                                local literal = colDefinitions[index]
+                                local known = literal > 0
+                                    and colOp[literal] == ICONST
+                                    and colImm[literal] >= 0
+                                    and colImm[literal] < 4096
+                                if known then
+                                    local offset = colImm[literal] * 8
+                                    recipe = op == STORE and {IADD, offset, 0, colArgs[first], mul[6]}
+                                        or {IADD, offset, 0, mul[6]}
+                                    omitted[literal] = uses[index] == 1 or omitted[literal] == true
+                                else
+                                    recipe = op == STORE and {IMUL, 0, 0, colArgs[first], mul[6], index}
+                                        or {IMUL, 0, 0, mul[6], index}
+                                end
                                 omitted[definition] = uses[scale] == 1 or omitted[definition] == true
                             end
                         elseif amount ~= nil then
@@ -856,7 +925,10 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
     end
     local scratchBase = align(cursor, 8)
     local stageBase = scratchBase + 64
-    code.frameBytes = align(stageBase + 17 * 8, 16)
+    -- After the staging words, a word for each register the internal
+    -- convention preserves.
+    local preservedBase = stageBase + 17 * 8
+    code.frameBytes = align(preservedBase + #target.internalIntegerPreserved * 8, 16)
     assert(code.frameBytes < 16777216, "S0 select: arena frame exceeds address increment range")
     for op = 1, #ir.opNames do
         code.opWords[op], code.opCounts[op] = 0, 0
@@ -913,13 +985,36 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
         chained = 0,
         -- The first word a pair may begin at: the current block's first.
         pairFloor = 1,
+        -- Where each block is selected, and the conditional branches whose
+        -- edge moves are selected after every block: the word, the edge
+        -- and the condition it is taken on.
+        rank = {} as {[integer]: integer},
+        laterWord = {} as {integer},
+        laterEdge = {} as {integer},
+        laterCondition = {} as {integer},
+        blocksEnd = 0,
         -- Whether this path has stored LR in the frame's first word, whether
         -- a call left LR stale, and both as each selected block leaves them.
         lrSaved = false,
         lrStale = false,
         lrSavedExits = {} as {[integer]: boolean},
-        lrStaleExits = {} as {[integer]: boolean}
+        lrStaleExits = {} as {[integer]: boolean},
+        -- The registers vector values are in. One is never borrowed as a
+        -- temporary: what is put aside and brought back is its low half.
+        vectors = {} as {[integer]: boolean}
     }
+    if ir.hasVectors(f) then
+        ir.checkVectors(f)
+        for value, kind in ipairs(f.valueKinds) do
+            if kind == ir.V128 then
+                assert(
+                    a.location[value] > 0 and a.saveSlot[value] == 0,
+                    "S0 select: a vector value has no register of its own"
+                )
+                track.vectors[a.location[value]] = true
+            end
+        end
+    end
 
     -- Two 64-bit loads or stores of neighbouring words from one base, the
     -- second just after the first in one block, are one pair (saves around a
@@ -1070,7 +1165,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
     local function temporary(floating: boolean): integer
         local first, last = floating and 96 or 18, floating and 65 or 1
         for p = first, last, -1 do
-            local allowed = floating or p == 17 or p == 18 or p <= 16
+            local allowed = (floating or p == 17 or p == 18 or p <= 16) and track.vectors[p] ~= true
             if allowed and used[p] ~= usedStamp and occupied[p] ~= occupiedStamp then
                 used[p] = usedStamp
                 if p ~= 17 and p ~= 18 and p ~= 96 then
@@ -1134,7 +1229,11 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
         if sourceLoc == destinationLoc then
             return
         end
-        if sourceLoc < 0 and destinationLoc < 0 then
+        if kind == ir.V128 then
+            -- All 128 bits: fmov would clear the upper half.
+            assert(sourceLoc >= 65 and destinationLoc >= 65, "S0 select: a vector move through a slot")
+            emit(arm.mov_16b(target.register(destinationLoc), target.register(sourceLoc)))
+        elseif sourceLoc < 0 and destinationLoc < 0 then
             restore(18, spillOffset(sourceLoc))
             save(18, spillOffset(destinationLoc))
         elseif sourceLoc < 0 then
@@ -1574,12 +1673,54 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
         return align(offset, 16)
     end
 
+    -- The registers the internal convention preserves that this function
+    -- puts a value in: stored on entry, loaded before it leaves.
+    local preservedUsed: {integer} = {}
+    do
+        local saves: {[integer]: boolean} = {}
+        for _, reg in ipairs(target.internalIntegerPreserved) do
+            saves[reg] = true
+        end
+        local used: {[integer]: boolean} = {}
+        for v = 1, #f.valueKinds do
+            local location = a.location[v] or 0
+            if location > 0 and saves[location] then
+                used[location] = true
+            end
+        end
+        -- A parallel move may pass through any register its moves name.
+        for _, location in pairs(a.moveTarget) do
+            if location > 0 and saves[location] then
+                used[location] = true
+            end
+        end
+        for at, reg in ipairs(target.internalIntegerPreserved) do
+            if used[reg] and not f.chained then
+                preservedUsed[#preservedUsed + 1] = at
+            end
+        end
+    end
+
+    local function preserved(store: boolean): nil
+        for _, at in ipairs(preservedUsed) do
+            -- Their words lie past the spill slots and the stack slots, so
+            -- beyond what a load or store reaches in a large frame.
+            memory(target.internalIntegerPreserved[at], preservedBase + (at - 1) * 8, store)
+        end
+    end
+
+    local function restorePreserved(): nil
+        preserved(false)
+    end
+
     assert(abi(f.signature.params, nil) == 0, "S0 select: stack ABI parameters unsupported")
     local incoming, incomingLocations = abiRegisters, transportDestinations
     for p, physical in ipairs(incoming) do
         transportSources[p], transportKinds[p] = physical, f.signature.params[p]
         incomingLocations[p] = a.location[f.params[f.firstParam[1] + p - 1]]
     end
+    -- Before the parameters move to where they live, which may be one of them.
+    preserved(true)
     transport(#incoming)
 
     -- Keep operation IDs and the columns the selection loop reads most local
@@ -1728,6 +1869,9 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
             emit(arm.ldr(8, 30, 23, 0))
             track.lrStale = false
         end
+        if tail then
+            restorePreserved()
+        end
         if signature.convention == ir.INTERNAL then
             if not tail then
                 addOffset(23, 23, code.frameBytes)
@@ -1795,7 +1939,10 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
         end
         -- What the call may clobber is stale.
         for _, value in ipairs(tail and {} or track.saved) do
-            if signature.convention == ir.INTERNAL or not moveTarget.preservedC[allocationLocation[value]] then
+            local location = allocationLocation[value]
+            local kept = signature.convention == ir.INTERNAL and moveTarget.preservedInternal[location]
+                or signature.convention ~= ir.INTERNAL and moveTarget.preservedC[location]
+            if not kept then
                 track.current[value] = nil
             end
         end
@@ -1840,8 +1987,15 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
     -- starts with what all its predecessors leave (entryState).
     track.predecessors = #track.saved > 0 and helpers.predecessorsOf(f) or {}
     for order, block in ipairs(track.emitted) do
+        track.rank[block] = order
+    end
+    for order, block in ipairs(track.emitted) do
         local nextBlock = track.emitted[order + 1] or 0
         local fusedCondition: integer = -1
+        -- The selects still to read a comparison's flags.
+        local fusedReaders: integer = 0
+        -- The comparison whose flags they are.
+        local fusedValue: integer = 0
         code.blockWord[block] = #code.words + 1
         track.pairFloor = #code.words + 1
         -- A block entered one way only takes up LR as that way leaves it;
@@ -1894,11 +2048,39 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
                 op, nargs = ICONST, 0
             end
             local immediate, immediateArg = immediates[at], immediateArgs[at] or 0
-            local fused = op == ICMP
+            -- A comparison the next instruction branches on leaves its
+            -- flags for the branch, and is made a value too only when
+            -- something else reads it.
+            local branched = op == ICMP
                 and at < f.blockEnd[block]
                 and colOp[at + 1] == BRIF
                 and colArgs[f.firstArg[at + 1]] == result
-                and uses[result] == 1
+            local fused = branched and uses[result] == 1
+            -- So does one whose only readers are selects that nothing which
+            -- sets flags comes before: a select of flags sets none.
+            local selected = false
+            if op == ICMP and not branched then
+                local next = at + 1
+                local readers: integer = 0
+                local reading = true
+                while reading and next < f.blockEnd[block] do
+                    if colOp[next] == SELECT
+                        and not omitted[next]
+                        and colArgs[f.firstArg[next]] == result
+                        and colArgs[f.firstArg[next] + 1] ~= result
+                        and colArgs[f.firstArg[next] + 2] ~= result
+                    then
+                        readers = readers + 1
+                    elseif not helpers.keepsFlags(f, omitted, recipes, next) then
+                        reading = false
+                    end
+                    next = next + 1
+                end
+                selected = readers > 0 and readers == uses[result]
+                if selected then
+                    fusedReaders = readers
+                end
+            end
             borrowedCount, occupiedStamp, usedStamp = 0, occupiedStamp + 1, usedStamp + 1
             for p = firstArg, firstArg + nargs - 1 do
                 local value = args[p]
@@ -1964,6 +2146,14 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
                         localBlock[#localBlock + 1] = f.edgeTarget[first] | (((skip ~ 1) + 1) << 32)
                         emit(arm.b_cond(skip ~ 1, 0))
                         edge(last, nextBlock)
+                    elseif (track.rank[f.edgeTarget[first]] or 0) > order then
+                        -- An edge forward that moves something does so out
+                        -- of line, so the way on takes no branch.
+                        local later = #track.laterWord + 1
+                        track.laterWord[later], track.laterEdge[later] = #code.words + 1, first
+                        track.laterCondition[later] = skip ~ 1
+                        emit(arm.b_cond(skip ~ 1, 0))
+                        edge(last, nextBlock)
                     else
                         local branch = #code.words + 1
                         emit(arm.b_cond(skip, 0))
@@ -1997,17 +2187,20 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
                         emit(arm.ldr(8, 30, 23, 0))
                         track.lrStale = false
                     end
+                    restorePreserved()
                     emit(arm.ret(30))
                     yield true
                 end
                 case TRAP -> emit(arm.brk(colImm[at]))
                 case CALL, CALL_INDIRECT, RETURN_CALL, RETURN_CALL_INDIRECT -> selectCall(at, op, args, firstArg, nargs)
                 else -> do
+                    -- A select of a fused comparison reads flags, not a value.
+                    local flagged = op == SELECT and fusedCondition >= 0 and args[firstArg] == fusedValue
                     for p = 1, nargs do
                         local value = args[firstArg + p - 1]
-                        regs[p] = p == immediateArg and 0 or source(value)
+                        regs[p] = (p == immediateArg or flagged and p == 1) and 0 or source(value)
                     end
-                    if result ~= 0 and not fused and not omitted[at] then
+                    if result ~= 0 and not fused and not selected and not omitted[at] then
                         rd = destination(result)
                     end
                     local width = machine(kind)
@@ -2016,6 +2209,11 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
                         or 0, nargs >= 2 and regs[2]
                         or 0, nargs >= 3 and regs[3]
                         or 0
+                    -- Named here: the module's own names fill its frame.
+                    const VLOAD: 55 = ir.OP_VLOAD as 55
+                    const VSPLAT: 56 = ir.OP_VSPLAT as 56
+                    const VBIN: 57 = ir.OP_VBIN as 57
+                    const VREDUCE: 58 = ir.OP_VREDUCE as 58
                     local _ = switch op do
                         case ICONST -> do
                             if not omitted[at] then
@@ -2175,7 +2373,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
                         end
                         case ICMP -> do
                             local condition = f.aux[at]
-                            local operandKind = colValueKinds[colArgs[firstArg]]
+                            local operandKind = colValueKinds[args[firstArg]]
                             local w = machine(operandKind)
                             if condition >= SIGNED_LT and condition <= SIGNED_GE and bits(operandKind) < 32 then
                                 local tx, ty = temporary(false), temporary(false)
@@ -2212,6 +2410,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
                                 and localWord[#localWord] == #code.words
                                 and (pending >> 32) > 0
                                 and (immediate == nil or immediate >= 0 and immediate < 32)
+                                and recipe == nil
                             then
                                 local edges = f.firstEdge[at + 1]
                                 local into = pending & 0xffffffff
@@ -2235,6 +2434,8 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
                                     or arm.ccmp_reg(w, x, y, flags, unless)
                                 )
                                 track.chained = #code.words
+                            elseif recipe then
+                                emit(arm.tst_imm(w, x, logical(recipe[2], w)))
                             elseif immediate ~= nil then
                                 emit(
                                     arm.cmp_imm(
@@ -2247,11 +2448,13 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
                             else
                                 emit(arm.cmp_reg(w, x, y))
                             end
-                            if fused then
-                                fusedCondition = cc
-                            else
+                            if not fused and not selected then
                                 emit(arm.cset(32, rd, cc))
                                 track.extended = true
+                            end
+                            if branched or selected then
+                                fusedCondition = cc
+                                fusedValue = result
                             end
                             yield true
                         end
@@ -2276,10 +2479,18 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
                             yield true
                         end
                         case SELECT -> do
-                            emit(arm.cmp_imm(32, x, 0, 0))
+                            local condition = fusedCondition
+                            if condition < 0 then
+                                emit(arm.cmp_imm(32, x, 0, 0))
+                                condition = target.NE
+                            end
+                            fusedReaders = fusedReaders - 1
+                            if fusedReaders <= 0 then
+                                fusedCondition = -1
+                            end
                             emit(
-                                ir.isFloat(kind) and arm.fcsel(bits(kind), rd, y, z, target.NE)
-                                or arm.csel(width, rd, y, z, target.NE)
+                                ir.isFloat(kind) and arm.fcsel(bits(kind), rd, y, z, condition)
+                                or arm.csel(width, rd, y, z, condition)
                             )
                             yield true
                         end
@@ -2375,9 +2586,34 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
                             end
                             yield true
                         end
+                        case VLOAD -> do
+                            local offset = colImm[at]
+                            if nargs == 2 then
+                                emit(arm.ldr_q_reg(rd, x, y))
+                            elseif offset < 0 or offset % 16 ~= 0 or offset // 16 >= 4096 then
+                                local temp = temporary(false)
+                                constant(temp, offset, 64);
+                                emit(arm.ldr_q_reg(rd, x, temp))
+                            else
+                                emit(arm.ldr_q(rd, x, offset))
+                            end
+                            yield true
+                        end
+                        case VSPLAT -> do
+                            assert(colImm[at] == 0, "S0 select: vsplat of a nonzero literal unsupported")
+                            emit(arm.movi_zero(rd))
+                            yield true
+                        end
+                        case VBIN -> emit(arm.add_2d(rd, x, y))
+                        case VREDUCE -> do
+                            local sum = temporary(true)
+                            emit(arm.addp_d(sum, x));
+                            emit(arm.fmov_to_int(64, rd, sum))
+                            yield true
+                        end
                         else -> error("S0 select: unsupported operation " .. tostring(ir.opNames[op]))
                     end
-                    finish((fused or omitted[at]) and 0 or result, rd, track.extended)
+                    finish((fused or selected or omitted[at]) and 0 or result, rd, track.extended)
                     yield true
                 end
             end
@@ -2388,6 +2624,14 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
         track.storedExits[block] = track.stored
         track.lrSavedExits[block], track.lrStaleExits[block] = track.lrSaved, track.lrStale
     end
+    track.blocksEnd = #code.words + 1
+    for later, at in ipairs(track.laterWord) do
+        local word: integer = at
+        local distance: integer = #code.words + 1 - word
+        track.pairFloor = #code.words + 1
+        code.words[word] = arm.b_cond(track.laterCondition[later], distance * 4)
+        edge(track.laterEdge[later], 0)
+    end
     local redirects: {[integer]: integer} = {}
     -- A block that only jumps on, moving nothing, is skipped: branches to it
     -- go where it goes. One that stores its parameters on entry is not.
@@ -2395,7 +2639,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation): selector.Code
         local block = track.emitted[order]
         local at = f.blockStart[block]
         local edge = f.firstEdge[at]
-        local after = order < #track.emitted and code.blockWord[track.emitted[order + 1]] or #code.words + 1
+        local after = order < #track.emitted and code.blockWord[track.emitted[order + 1]] or track.blocksEnd
         if at == f.blockEnd[block]
             and colOp[at] == JUMP
             and a.nmoves[edge] == 0

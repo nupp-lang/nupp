@@ -216,7 +216,8 @@ function M.testBuildReuseSurvivesSeparateCliProcessesAndToolCallIds()
             }
         })
         testAssert.eq(code, 0, output)
-        testAssert.eq(output, "ok\n")
+        -- Windows writes print's newline as CRLF.
+        testAssert.eq((output:gsub("\r\n", "\n")), "ok\n")
 
         -- An extensionless `output` gains the host's suffix; a missing file must
         -- not compare equal to itself and pass as a reuse.

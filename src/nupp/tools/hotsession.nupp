@@ -5,12 +5,12 @@ The session deliberately owns the incremental query graph and advances its
 baseline only after the host acknowledges a runtime commit. Modules join that
 baseline lazily after their initial chunk has completed successfully.
 
-What it compiles is a VM image per module. A reload lowers a changed module
-again and matches its functions to the running ones by identity: lexical
-parent, name, and position among same-named siblings. The patch it prepares is
-that image behind a map the runtime's `vm.hotPatch` reads, so a matched
-function keeps its id and every closure, method and direct call takes the new
-body on its next call.
+What it compiles is a core chunk per module, through the lowering its host
+supplies. A reload lowers a changed module again and matches its functions to
+the running ones by identity: lexical parent, name, and position among
+same-named siblings. What it prepares is the changed chunks with their
+manifests, which the host installs and routes the running functions to, so
+every closure, method and direct call takes the new body on its next call.
 ]]
 module nupp.tools.hotsession
 
@@ -21,9 +21,6 @@ local hash = require("nupp.compiler.hash")
 local escapeeffects = require("nupp.compiler.escapeeffects")
 local cst = require("nupp.compiler.syntax.cst")
 local envMod = require("nupp.compiler.project.env")
-local lower = require("nupp.compiler.vm.lower")
-local opcodes = require("nupp.compiler.vm.opcodes")
-local graphimage = require("nupp.compiler.vm.graphimage")
 local fs = require("nupp.compiler.fs")
 local cheader = require("nupp.compiler.cinterop.cheader")
 
@@ -35,12 +32,12 @@ Session.__index = Session
 -- What a reload decides
 ----------------------------------------------------------------------------
 
---- A complete, loadable patch. Nothing in the running process has changed yet.
+--- A complete, loadable change. Nothing in the running process has changed yet.
+---
+--- The changed chunks and their manifests wait in the session's `prepared` table
+--- under `generation`, where the host that stages them reads them.
 record hotSession.Prepared
     kind: "prepared"
-
-    --- One patch per changed module, ready for the runtime's `vm.hotPatch`.
-    patches: {string}
 
     --- The generation this was prepared against, and the one committing it produces.
     --- A host that has moved on since must prepare again.
@@ -73,17 +70,17 @@ end
 --- What `prepare` returns, discriminated by `kind`.
 type hotSession.Result = hotSession.Prepared | hotSession.Rejected | hotSession.Restart | hotSession.Unchanged
 
---- The entry's image and the manifest describing what it holds.
+--- The entry's chunk and the manifest describing what it holds.
 record hotSession.InitialBuild
     kind: "initial"
     generation: integer
 
-    --- The entry module's VM image, for `__nupp_load_image`.
+    --- The entry module's chunk, for the host to install.
     entryCode: string
 
-    --- Plain data built from the image and read back by `loaded`. It is not the
-    --- compiler's own structures, and typing it here would be claiming a shape the
-    --- lowering alone decides.
+    --- Plain data the lowering built beside the chunk and `loaded` reads back. It is
+    --- not the compiler's own structures, and typing it here would be claiming a
+    --- shape the lowering alone decides.
     entryManifest: any
 end
 
@@ -95,6 +92,15 @@ type hotSession.WatchedInput = {
     path: string,
     kind: string
 }
+
+--- Lowers one module to its chunk and manifest, or answers nil and why not. `pin`,
+--- when the session has library artifacts to pin, is applied to the checked tree
+--- before it lowers.
+---
+--- The manifest lists the chunk's functions by identity, and spells the record
+--- and struct layouts the module declares as `shapes`: a reload that changes
+--- them is refused as a layout change before any function is compared.
+type hotSession.LowerChunk = function(path: string, module: string, pin: (function(any): nil)?): (any, string?)
 
 --- Loader names whose binary identity the session could not pin, reported once each.
 type hotSession.Notices = {unverifiedLibraries: {string}}
@@ -120,7 +126,9 @@ record hotSession.Session
     observedInputs: {[string]: any}
     libraryPaths: {[string]: string}
     libraryConfiguredPaths: {[string]: string}
-    lowerChunk: (function(path: string, module: string, pin: (function(any): nil)?): (any, string?))?
+
+    --- How a module becomes a chunk, which is the host's to decide.
+    lowerChunk: hotSession.LowerChunk
 
     --- Forwards a file-watcher event to the query graph. `changeType` is the LSP
     --- code, where 3 means the file was deleted.
@@ -158,139 +166,6 @@ local function fatalIn(values)
     end
 
     return false
-end
-
---- A body as the runtime would compare it, with every reference to a function
---- of the same image spelled by identity rather than by id: adding a closure
---- renumbers the functions after it without changing what they do. Source
---- lines are left out; a body that only moved is not a change.
-local function implementation(f: any, keys: {string}): string
-    if f.graph then
-        -- A kernel is the graph its frontend built.
-        return hash.digest(graphimage.encode({functions = {f.graph}}))
-    end
-    local parts: {string} = {}
-    for i, c in ipairs(f.consts) do
-        local value = c.value
-        if c.kind == "func" then
-            value = keys[(value as integer) + 1] or value
-        end
-        parts[#parts + 1] = "const " .. tostring(i - 1) .. " " .. tostring(c.kind) .. " " .. tostring(value)
-    end
-
-    local function spell(ins: any): string
-        local position = opcodes.functionOperand[ins[1] as string]
-        local words: {string} = {}
-        for j = 1, #ins do
-            local v = ins[j]
-            if position and j == position + 1 then
-                local id = tonumber(v)
-                v = id and keys[(math.floor(id) as integer) + 1] or v
-            end
-            words[j] = type(v) == "number" and ("%.17g"):format(v as number) or tostring(v)
-        end
-
-        return table.concat(words, " ")
-    end
-
-    for i, b in ipairs(f.blocks) do
-        parts[#parts + 1] = "block " .. tostring(i)
-        for _, ins in ipairs(b.code) do
-            parts[#parts + 1] = spell(ins)
-        end
-        parts[
-            #parts + 1
-        ] = table.concat(
-            {
-                tostring(b.ends),
-                tostring(b.branchOp),
-                tostring(b.branchReg),
-                tostring(b.target and b.target.index),
-                tostring(b.fall and b.fall.index),
-                b.ret and spell(b.ret) or ""
-            },
-            " "
-        )
-    end
-
-    return hash.digest(table.concat(parts, "\n"))
-end
-
---- The record layouts an image carries, spelled as its text header would.
-local function shapeLines(shapes: {any}): string
-    local lines: {string} = {}
-    for i, shape in ipairs(shapes) do
-        local parts = {"shape", tostring(i - 1), tostring(shape.name)}
-        local identity = shape.module and shape.module .. ":" .. shape.name
-        if identity and not shape.physical and identity:find("^[%w_.]+:[%w_]+$") then
-            parts[#parts + 1] = "identity=" .. identity
-        end
-        for _, slot in ipairs(shape.slots) do
-            parts[#parts + 1] = tostring(slot.name) .. ":" .. tostring(slot.ty)
-        end
-        lines[#lines + 1] = table.concat(parts, " ")
-    end
-
-    return table.concat(lines, "\n")
-end
-
---- The manifest of a module's image: every function by identity, with what a
---- live replacement has to keep (signature, captures) and what it may change
---- (implementation), the record layouts it uses, and its top-level chunk.
---- `fns` are the lowering's records in image order and `header` what the
---- image carries beside them; `functions` names each one's parent and captures.
-local function imageManifest(fns: {any}, header: any, functions: {any}, module: string, path: string, abi: any): any
-    local keys: {string} = {}
-    local seen: {[string]: integer} = {}
-    for index, fn in ipairs(functions) do
-        local anonymous = tostring(fn.name):match("%.fn%d+$") ~= nil
-        local parent: integer? = fn.parent
-        local parentKey = parent and keys[parent + 1] or ""
-        local prefix = parentKey .. "/" .. (anonymous and "fn" or tostring(fn.name))
-        local ordinal = (seen[prefix] or 0) + 1
-        seen[prefix] = ordinal
-        keys[index] = prefix .. "#" .. ordinal
-    end
-    local chunk = (header.entry or 0) as integer
-    local entries = {}
-    for index, fn in ipairs(functions) do
-        local f = fns[index]
-        local captures = {}
-        for position, name in pairs(fn.captures or {}) do
-            captures[position] = name
-        end
-        entries[index] = {
-            index = index - 1,
-            key = keys[index],
-            name = tostring(fn.name),
-            chunk = index - 1 == chunk,
-            -- A function declared by the module's top level, as opposed to one a body
-            -- declares: adding or removing one of these changes the module's shape.
-            declaration = index - 1 == chunk or fn.parent == nil or fn.parent == chunk,
-            signature = f
-            and table.concat(
-                {
-                    tostring(f.nparams),
-                    table.concat(f.sig or {}) .. ":" .. tostring(f.ret or "v"),
-                    f.vararg and "vararg" or ""
-                },
-                " "
-            )
-            or "",
-            captures = captures,
-            implementation = f and implementation(f, keys) or "",
-        }
-    end
-
-    return {
-        schema = 2,
-        module = module,
-        path = path,
-        functions = entries,
-        shapes = shapeLines(header.shapes or {}),
-        abi = abi,
-        unverifiedLibraries = abi.unverifiedLibraries or {},
-    }
 end
 
 local function sameCaptures(left, right)
@@ -752,11 +627,12 @@ function hotSession.libraries(config: any, rootDir: string): {[string]: string},
     return canonical, spelled
 end
 
-function hotSession.new(root: string?, opts: table?): hotSession.Session
+function hotSession.new(root: string?, opts: table?, lowerChunk: hotSession.LowerChunk): hotSession.Session
     -- `Session` is a plain table of methods used as a metatable, so the claim that
     -- this is a session is made here, once, where the fields below fill it in.
     local self = setmetatable({}, Session) as hotSession.Session
     self.inc = incremental.new(root or ".", opts or {})
+    self.lowerChunk = lowerChunk
     self.generation = 1
     self.running = {}
     self.prepared = {}
@@ -1020,10 +896,13 @@ function Session:semanticSnapshot(path, checked, module)
     return snapshot
 end
 
--- Pin the declaration operands to the exact artifacts the session observes.
--- The legacy emitter returns the checked tree to the incremental engine.
-local function pinLibraries(tree: any, libraries: {[string]: string}, directCalls: boolean?): {any}
-    local pinned: {any} = {}
+-- Pin the declaration operands and the direct calls to the exact artifacts
+-- the session observes.
+local function pinLibraries(tree: any, libraries: {[string]: string}): nil
+    -- The declarations pinned by a literal `<default>`: a call's identity
+    -- alone does not tell one from an unpinned or linked declaration of the
+    -- same C name, so the call asks the declaration it resolved to.
+    local defaults: {[any]: string} = {}
 
     local function pin(node)
         if type(node) ~= "table" or cst.isToken(node) then
@@ -1036,14 +915,6 @@ local function pinLibraries(tree: any, libraries: {[string]: string}, directCall
                 path = name and libraries[name] or node.resolvedLibrary and libraries[node.resolvedLibrary] or nil
             end
             if path then
-                pinned[
-                    #pinned + 1
-                ] = {
-                    node = node,
-                    token = node.fromLib,
-                    resolvedLibrary = node.resolvedLibrary,
-                    nativeLibraryProblem = node.nativeLibraryProblem,
-                }
                 -- The pin supplies the file a logical binding could not find.
                 node.nativeLibraryProblem = nil
                 local token = {}
@@ -1053,13 +924,21 @@ local function pinLibraries(tree: any, libraries: {[string]: string}, directCall
                 token.value = path
                 node.fromLib = token
                 node.resolvedLibrary = path
+                local definition = node.name and node.name.definition
+                if definition ~= nil then
+                    defaults[definition] = path
+                end
             end
-        elseif directCalls and node.cdefCall and node.cdefIdentity then
+        elseif node.cdefCall and node.cdefIdentity then
             -- A direct call lowers from its checked identity, independently
             -- of the declaration that supplies its function value.
             local name = node.cdefIdentity:match("^function%z(.-)%z")
-            if name ~= nil and name ~= "<default>" then
-                node.pinnedForeignLibrary = libraries[name]
+            if name ~= nil then
+                node.pinnedForeignLibrary = name == "<default>"
+                    and node.cdefDeclaration ~= nil
+                    and defaults[node.cdefDeclaration]
+                    or name ~= "<default>" and libraries[name]
+                    or nil
                 if node.pinnedForeignLibrary ~= nil then
                     node.nativeLibraryProblem = nil
                 end
@@ -1071,11 +950,9 @@ local function pinLibraries(tree: any, libraries: {[string]: string}, directCall
     end
 
     pin(tree)
-
-    return pinned
 end
 
---- Checks and lowers one module to its VM image, with the manifest a later
+--- Checks and lowers one module to its chunk, with the manifest a later
 --- reload compares against.
 function Session:compile(path, module)
     local checked = self.inc.checkFile(path)
@@ -1104,109 +981,25 @@ function Session:compile(path, module)
         return nil, abiFailure
     end
     applyCUses(abi, module, checked.result)
-    if self.lowerChunk ~= nil then
-        local pin: (function(any): nil)? = nil
-        if next(self.libraryPaths) ~= nil then
-            pin = function(tree: any): nil
-                pinLibraries(tree, self.libraryPaths, true)
-            end
-        end
-        local built, problem = self.lowerChunk(path, module, pin)
-        if built == nil then
-            return nil, diagnosticsFailure({
-                {
-                    filename = path,
-                    line = 1,
-                    col = 1,
-                    offset = 0,
-                    length = 0,
-                    code = "NUPP0001",
-                    msg = tostring(problem),
-                }
-            })
-        end
-        built.manifest.schema = 2
-        built.manifest.module = module
-        built.manifest.path = path
-        built.manifest.abi = abi
-        built.manifest.unverifiedLibraries = abi.unverifiedLibraries or {}
-
-        return built
-    end
-    local tree = checked.result.root
-    local pinned = pinLibraries(tree, self.libraryPaths)
-    -- What the module publishes decides which records its witnesses link.
-    tree.vmModuleExports = checked.result.moduleExports
-    local functions = {}
-    -- The lowering's records and the header its image carries, which the
-    -- manifest is built from whatever the image's format.
-    local captured: any = nil
-    lower.graphSink = function(entry: string, fns: {any}, header: table): nil
-        -- Read here, before the lowering lets each function's blocks go.
-        if entry == module then
-            captured = {manifest = imageManifest(fns, header, functions, module, path, abi)}
+    local pin: (function(any): nil)? = nil
+    if next(self.libraryPaths) ~= nil then
+        pin = function(tree: any): nil
+            pinLibraries(tree, self.libraryPaths)
         end
     end
-    local lowered, image = pcall(
-        lower.emit,
-        module,
-        {},
-        function(candidate: string): string?
-            return candidate == module and path or nil
-        end,
-        function(_: string, _: string): table
-            return tree
-        end,
-        nil,
-        nil,
-        self.inc.env.layoutTarget or require("nupp.compiler.targetlayout").hostKey(),
-        nil,
-        nil,
-        functions
-    )
-    lower.graphSink = nil
-    for _, swapped in ipairs(pinned) do
-        swapped.node.fromLib = swapped.token
-        swapped.node.resolvedLibrary = swapped.resolvedLibrary
-        swapped.node.nativeLibraryProblem = swapped.nativeLibraryProblem
-    end
-    -- Lowering rewrites the checked tree in place (metadata expansion adds the
-    -- requires its witnesses need), and that tree is the query graph's parse of
-    -- the file. Dropping the parse makes the next check read the file afresh
-    -- rather than check what lowering left behind, which reported the added
-    -- requires as the file's own once a provider input changed.
-    self.inc.q:clearInput("parse", path)
-    if not lowered then
+    local built, problem = self.lowerChunk(path, module, pin)
+    if built == nil then
         return nil, diagnosticsFailure({
-            {
-                filename = path,
-                line = 1,
-                col = 1,
-                offset = 0,
-                length = 0,
-                code = "NUPP0001",
-                msg = "cannot lower " .. module .. " for the VM: " .. tostring(image),
-                help = "this is a compiler defect; the running generation is unchanged",
-            }
+            {filename = path, line = 1, col = 1, offset = 0, length = 0, code = "NUPP0001", msg = tostring(problem),}
         })
     end
+    built.manifest.schema = 2
+    built.manifest.module = module
+    built.manifest.path = path
+    built.manifest.abi = abi
+    built.manifest.unverifiedLibraries = abi.unverifiedLibraries or {}
 
-    if captured == nil then
-        return nil, diagnosticsFailure({
-            {
-                filename = path,
-                line = 1,
-                col = 1,
-                offset = 0,
-                length = 0,
-                code = "NUPP0001",
-                msg = "cannot lower " .. module .. " for the VM: the lowering reported no functions",
-                help = "this is a compiler defect; the running generation is unchanged",
-            }
-        })
-    end
-
-    return {code = image, manifest = captured.manifest}
+    return built
 end
 
 function Session:initial(entries)
@@ -1297,7 +1090,7 @@ end
 
 function Session:prepare(paths)
     self.observedInputs = {}
-    local patches, candidate, chunks = {}, {}, {}
+    local candidate, chunks = {}, {}
     for module, manifest in pairs(self.running) do
         candidate[module] = manifest
     end
@@ -1385,8 +1178,6 @@ function Session:prepare(paths)
                 return refuse("record layout changed in " .. module, "record-layout", module)
             end
             local oldByKey, nextByKey = indexed(live), indexed(nextManifest)
-            -- The runtime's map: each new function's position in the running list.
-            local map: {string} = {}
             local changed = 0
             -- A declaration added or removed is named before the top level it changes.
             for _, fn in ipairs(nextManifest.functions) do
@@ -1399,9 +1190,8 @@ function Session:prepare(paths)
                     return refuse("reloadable declaration changed: " .. old.name, "reloadable-declaration", old.name)
                 end
             end
-            for index, fn in ipairs(nextManifest.functions) do
+            for _, fn in ipairs(nextManifest.functions) do
                 local old = oldByKey[fn.key]
-                map[index] = old and tostring(old.index) or "-"
                 if not old then
                     if fn.chunk then
                         return refuse("top-level structure changed in " .. module, "source-structure", module)
@@ -1421,13 +1211,7 @@ function Session:prepare(paths)
                 if widened ~= nil then
                     return refuse("escape guarantees changed for " .. widened, "call-escape", widened)
                 end
-                if self.lowerChunk ~= nil then
-                    chunks[#chunks + 1] = {module = module, code = compiled.code, manifest = nextManifest}
-                else
-                    patches[
-                        #patches + 1
-                    ] = "patch " .. module .. "\nmap " .. table.concat(map, " ") .. "\n" .. compiled.code
-                end
+                chunks[#chunks + 1] = {module = module, code = compiled.code, manifest = nextManifest}
                 changedCount = changedCount + changed
             end
             if changed > 0 then
@@ -1443,12 +1227,7 @@ function Session:prepare(paths)
     -- Integer arithmetic widens, so the sum is narrowed back where it is bound
     -- rather than at each of the two places the record wants an integer.
     local generation = (self.generation + 1) as integer
-    local result = hotSession.Prepared(
-        kind = "prepared",
-        patches = patches,
-        baseGeneration = self.generation,
-        generation = generation
-    )
+    local result = hotSession.Prepared(kind = "prepared", baseGeneration = self.generation, generation = generation)
     self.prepared[generation] = {result = result, manifests = candidate, chunks = chunks}
 
     return result

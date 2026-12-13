@@ -4338,11 +4338,6 @@ end
 -- destruction and resource sets already keep, reached from a terminal.
 function M.attemptAllRunsEveryStepAfterAFailure()
     local invocations = {"   own.attemptall(value, stop, release)"}
-    if program.onVm() then
-        -- VM lowering also publishes callbacks when the intrinsic is an expression.
-        invocations[#invocations + 1] = "   local completed: nil = own.attemptall(value, stop, release)"
-        invocations[#invocations + 1] = "   return own.attemptall(value, stop, release)"
-    end
     for index, invocation in ipairs(invocations) do
         local source = table.concat(
             {
@@ -4610,8 +4605,93 @@ function M.pinsProveAndAnchorManagedPointers()
         )
     )
     testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
-    -- Pinned arguments lower to their C pointers.
-    program.image(result, "ownership-test")
+    -- The proven pin lowers, and each call that takes it lowers to a foreign
+    -- call passing a C string. It is not run: the core carries no `ffi`
+    -- module, so its `ffi.cast` has nothing to call.
+    local constants = program.constants(program.image(result, "ownership-test"))
+    assert(constants["vs\0\0remember"], "the retaining call passes its pin as a C string")
+    assert(constants["vs\0\0forget"], "the releasing call passes its pin as a C string")
+
+    -- A pin is its pointer, once the pointer and then its anchor have been
+    -- evaluated: here the string it points into, which is not its anchor, so
+    -- answering the anchor would measure and read the wrong bytes. The
+    -- derivation is a static cast, which the checker cannot prove, inside a
+    -- function that holds a cleanup.
+    local length, number, order, closed = runGenerated(
+        table.concat(
+            {
+                "cdef function strlen(retains value: cstring): integer",
+                "cdef function atoi(releases value: cstring): integer",
+                "local order, closed = '', 0",
+                "local function close(takes value: integer): nil closed = closed + value end",
+                "local function open(): affine(integer, close) return 7 end",
+                "local function measure(text: string): (integer, integer)",
+                "   local owner = open()",
+                "   local function point(): string",
+                "      order = order .. 'pointer '",
+                "      return text",
+                "   end",
+                "   local function anchor(): string",
+                "      order = order .. 'anchor '",
+                "      return '99'",
+                "   end",
+                "   local handle: pinned(cstring) = @unsafe own.pin(point() as cstring, anchor())",
+                "   local length = strlen(handle)",
+                "   return length, atoi(handle)",
+                "end",
+                "local length, number = measure('4217')",
+                "return length, number, order, closed",
+            },
+            "\n"
+        ),
+        "ownership-pin"
+    )
+    testAssert.eq(length, 4, "the pinned string's length in C")
+    testAssert.eq(number, 4217, "the pinned string's bytes in C")
+    testAssert.eq(order, "pointer anchor ", "each operand is evaluated once, in order")
+    testAssert.eq(closed, 7, "the function's owner still closes")
+
+    -- A pin passes as its pointer in a variadic position too. The Windows C
+    -- runtime defines snprintf inline, so no library there exports it.
+    if package.config:sub(1, 1) ~= "\\" then
+        testAssert.eq(
+            runGenerated(
+                table.concat(
+                    {
+                        "cdef function snprintf(buffer: voidptr?, size: integer, format: cstring, ...): integer",
+                        "local text = 'abcd'",
+                        "local handle: pinned(cstring) = @unsafe own.pin(text as cstring, {})",
+                        "return snprintf(nil, 0, '%s!', handle)",
+                    },
+                    "\n"
+                ),
+                "ownership-pin-variadic"
+            ),
+            5,
+            "the pinned string formatted by C"
+        )
+    end
+
+    -- A bare address is a number on the core and cannot hold its anchor, so
+    -- pinning one is refused where the legacy lowering stored the anchor on
+    -- the pointer. When the core holds it, this becomes a run.
+    local address = checked(
+        table.concat(
+            {
+                "cdef function malloc(size: integer): voidptr",
+                "cdef function free(releases pointer: voidptr)",
+                "cdef function strlen(retains value: voidptr): integer",
+                "local pointer = @unsafe malloc(8)",
+                "local handle: pinned(voidptr) = @unsafe own.pin(pointer, {})",
+                "@unsafe strlen(handle)",
+                "@unsafe free(handle)",
+            },
+            "\n"
+        )
+    )
+    local lowered, refusal = pcall(program.image, address, "ownership-test")
+    assert(not lowered, "the core pins a bare address: run it and show its anchor is held")
+    assert(tostring(refusal):find("intrinsic execution is not established: pin", 1, true), tostring(refusal))
 
     testAssert.eq(
         codes(

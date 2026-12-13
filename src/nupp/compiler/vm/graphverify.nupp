@@ -16,6 +16,7 @@ local dense = graphsignatures.dense
 local checkcontract = graphcalls.checkcontract
 local lowered = graphsignatures.lowered
 local nativeClasses = graphsignatures.nativeClasses
+local nativeScalar = graphsignatures.nativeScalar
 local nativeContract = graphnative.nativeContract
 local nativeOnly = graphsignatures.nativeOnly
 local operandClass = graphsignatures.operandClass
@@ -121,7 +122,7 @@ local function verifyGraph(g: any, invokeArity: any): nil
         assert(type(g.exactTypes) == "table" and #g.exactTypes == #types, "missing graph exact types")
         for index, kind in ipairs(g.exactTypes) do
             assert(
-                nativeClasses[kind] == types[index] or kind == "boolean" and types[index] == "v",
+                nativeScalar(kind) and nativeClasses[kind] == types[index] or kind == "boolean" and types[index] == "v",
                 "invalid graph exact type"
             )
         end
@@ -156,7 +157,7 @@ local function verifyGraph(g: any, invokeArity: any): nil
                 "invalid native support signature"
             )
             for _, kind in ipairs(signature.params) do
-                assert(nativeClasses[kind] ~= nil, "native support exact parameter kind")
+                assert(nativeScalar(kind), "native support exact parameter kind")
             end
         else
             assert(
@@ -466,7 +467,7 @@ local function verifyGraph(g: any, invokeArity: any): nil
                     "typed pointer tail call is unsupported"
                 )
                 assert(
-                    nativeClasses[parameter] and usable(t.args[index]) and g.exactTypes[t.args[index]] == parameter,
+                    nativeScalar(parameter) and usable(t.args[index]) and g.exactTypes[t.args[index]] == parameter,
                     "native tail operand kind"
                 )
             end

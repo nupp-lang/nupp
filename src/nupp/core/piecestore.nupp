@@ -7,11 +7,9 @@ module nupp.core.piecestore
 -- A piece is trusted as the output of the compiler that made it, and is
 -- reused only under the key of everything it was made from:
 --
--- - the producer: the compiler generation running the build, and on the VM
---   the source of every module the build reaches that the generation does
---   not carry, which this process loads from source (the guest lowering and
---   builder). A core compiler carries all of it, so its generation alone is
---   the producer (`fingerprint.coreCompilerIdentity`);
+-- - the producer: the compiler generation running the build. A core compiler
+--   carries every module the build reaches, so its generation alone is the
+--   producer (`fingerprint.coreCompilerIdentity`);
 -- - the program: its modules in order, its entry and the modules a require
 --   cycle re-enters, which numbering, eager loads and forwarders follow;
 -- - the module: its name, path and the bytes its check read;
@@ -27,15 +25,12 @@ module nupp.core.piecestore
 -- or does not decode, is a miss. NUPP_GUEST_PIECE_STORE=0 keeps and reuses
 -- nothing.
 local sharedcache = require("nupp.core.sharedcache")
-local kernelcompiler = require("nupp.core.kernelcompiler")
 local fs = require("nupp.compiler.fs")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 local checkinputs = require("nupp.compiler.project.checkinputs")
 local corepiece = require("nupp.compiler.vm.corepiece")
 local piececontracts = require("nupp.compiler.vm.piececontracts")
 local coretarget = require("nupp.compiler.vm.coretarget")
-local imagemodules = require("nupp.compiler.imagemodules")
-local producermodules = require("nupp.core.producermodules")
 local persisted, persist = pcall(require, "nupp.vm.persist")
 
 -- Entries are the VM's durable data encoding where it has one, and otherwise
@@ -57,9 +52,6 @@ export const decodePiece = loadData
 -- Bumped when an entry's shape or meaning changes.
 const FORMAT = "guest-piece/2"
 const KIND = "pieces"
--- The module the guest build starts from: what it reaches is the producer.
-const BUILDER = "nupp.core.guestbuild"
-const GENERATION = "/(%x+)/compiler%.image$"
 -- Variables that make a build report as it goes; a reused piece would skip it.
 const REPORTING = {"EMIT_SURVEY", "EMIT_TRACE", "EMIT_STUBS", "DEBUG_REGS", "NUPP_CORE_SYMBOLS", "NUPP_MIR_OUT"}
 
@@ -68,8 +60,7 @@ local tracing = os.getenv("NUPP_GUEST_PIECE_TRACE") == "1"
 local contentDigest = fingerprint.contentDigest(true)
 
 -- The producer's identity under `root`, computed once per process, or nil
--- when nothing may be kept: the generation the image names, and the sources
--- of every module the builder reaches that the image does not carry.
+-- when nothing may be kept: the generation the running bundle is kept under.
 local producer: string? = nil
 local disabled = false
 
@@ -84,43 +75,22 @@ local function producerOf(root: string): string?
     if disabled then
         return nil
     end
-    -- On the core: the bundle running, named by where it is kept, or nothing.
-    if rawget(_G, "__nupp_load_image") == nil then
-        local core = fingerprint.coreCompilerIdentity()
-        disabled = core == nil
-        if core ~= nil then
-            producer = contentDigest(
-                table.concat(
-                    {
-                        FORMAT,
-                        corepiece.FORMAT,
-                        core as string,
-                        coretarget.cacheInput(contentDigest),
-                        os.getenv("NUPP_FRAME_ARRAYS") == "0" and "heap" or "auto",
-                        os.getenv("NUPP_TASK_STACKS") == "0" and "heap" or "stacks"
-                    },
-                    "\0"
-                )
-            )
-        end
-        return producer
-    end
-    local image = os.getenv("NUPP_VM_CLI_IMAGE")
-    local generation = image and image:match(GENERATION)
-    local installed = image and fs.readFile(image)
-    disabled = not persisted or installed == nil or generation == nil
-    if disabled then
-        return nil
-    end
-    local carried = imagemodules.carriedModules()
-    local okay, modules = pcall(producermodules.reached, root, {BUILDER}, kernelcompiler.reachedModules)
-    disabled = not okay
-    if okay then
-        local loaded = producermodules.uncarried(modules, carried)
+    -- The bundle running, named by where it is kept, or nothing.
+    local core = fingerprint.coreCompilerIdentity()
+    disabled = core == nil
+    if core ~= nil then
         producer = contentDigest(
-            FORMAT .. "\0" .. corepiece.FORMAT .. "\0" .. (
-                generation as string
-            ) .. "\0" .. kernelcompiler.digestOf(root, kernelcompiler.sorted(loaded))
+            table.concat(
+                {
+                    FORMAT,
+                    corepiece.FORMAT,
+                    core as string,
+                    coretarget.cacheInput(contentDigest),
+                    os.getenv("NUPP_FRAME_ARRAYS") == "0" and "heap" or "auto",
+                    os.getenv("NUPP_TASK_STACKS") == "0" and "heap" or "stacks"
+                },
+                "\0"
+            )
         )
     end
 

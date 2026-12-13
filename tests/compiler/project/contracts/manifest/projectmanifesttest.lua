@@ -742,14 +742,20 @@ function M.nativeForeignDescriptorsUseResolvedIdentitiesAndRejectMissingInputs()
     fixture.remove(root)
 end
 
+-- `from "<default>"` spelled out is the loader's default library, as a `cdef
+-- function` without `from` is, and never a logical library to resolve.
 function M.aLiteralDefaultLibraryNameIsStillALoaderName()
-    local root = fixture.tempProject({
-        ["nupp.lua"] = 'return {include = {"src"}}',
-        ["src/main.nupp"] = 'cdef function step(): int32 from "<default>"\nreturn step\n'
-    })
-    local image = require("nupp.tools.vm.project").emit(root, "main")
+    local source = 'cdef function step(): int32 from "<default>"\nreturn step()\n'
+    local root = fixture.tempProject({["nupp.lua"] = 'return {include = {"src"}}', ["src/main.nupp"] = source})
+    local path = root .. "/src/main.nupp"
+    local parsed = require("nupp.compiler.syntax.parser").parse(source, path)
+    local env = fixture.compilerEnv.new(root, {cache = false})
+    local diagnostics = require("helpers.fragment").check(parsed, path, env)
     fixture.remove(root)
-    assert(image:find("<default>", 1, true), "the graph keeps the literal loader name")
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    local call = parsed.root[1][2].exprs[1]
+    local descriptor = require("nupp.compiler.vm.taggedforeign").descriptor(call, call.obj.inferredType)
+    testAssert.eq(descriptor, "i\0\0step", "the call names the loader's default library")
 end
 
 return M

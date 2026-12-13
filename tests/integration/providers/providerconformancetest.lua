@@ -35,11 +35,10 @@ function M.tableStructsPreserveValueOperations()
     verify("structvalue", "nupp.runtime.provider.tablestruct")
 end
 
--- The native storage family is the FFI provider on the VM and the guest-heap
--- provider on the core, which answers `nupp.vm.storagebinding` with it.
+-- The native storage family is the guest-heap provider, which answers
+-- `nupp.vm.storagebinding`.
 function M.nativeStorageMatchesTheByteContract()
-    local provider = program.onVm() and "nupp.runtime.provider.nativestorage" or "nupp.runtime.provider.heapstorage"
-    verify("cstorage", provider)
+    verify("cstorage", "nupp.runtime.provider.heapstorage")
 end
 
 function M.suspensionPreservesOwnershipAndHandlerIdentity()

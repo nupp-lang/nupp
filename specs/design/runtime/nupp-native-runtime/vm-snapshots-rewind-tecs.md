@@ -41,7 +41,7 @@ history.
    sequence format are deleted after their replacements pass.
 8. **Performance gates, after the flip.** Under 2 ms p99 and 5 ms maximum
    capture pause at 60 Hz on the 10,000-entity fixture, keyframes included;
-   under 10% recording overhead per tier; retained memory reported against the
+   under 10% recording overhead, interpreted and compiled; retained memory reported against the
    budget. These never block correctness work.
 
 The native runtime spec tracks the implementation. Task status, evidence and notes stay in the Avoozl workspace
@@ -145,8 +145,9 @@ What the core already decides, from the native plan's "Snapshots" section and
 - A checkpoint holds logical frames, code identities, roots, arena contents and
   resource recipes. It never holds native stacks, JIT addresses, pointers,
   caches or layouts from another language.
-- Restore starts interpreted, or binds matching ahead-of-time entries after
-  checking code identity. Module initializers do not run again.
+- Restore starts interpreted. No checkpoint holds a compiled address, and
+  a restored frame enters compiled code only as any interpreted frame does.
+  Module initializers do not run again.
 - Resource restore and validation finish before publication. Failed
   preparation leaves the live runtime intact.
 - The event loop is the recording point for rewind and replay.
@@ -391,9 +392,12 @@ Full keyframes plus forward deltas:
      rediscovered, if they survive until the capture.
   3. Large byte buffers: 4 KiB dirty ranges by page protection, which costs
      nothing per store.
-  Every execution tier must agree. The core derives its JIT and AOT tiers from
-  the interpreter handlers, and the randomized
-  incremental-versus-full test below is the check on every tier.
+  Interpreted and compiled execution must agree. The core's design has one
+  compiled tier, built ahead of time or at run time by specializing the
+  interpreter handlers on a function's bytecode; until
+  `graph-retire-stitching` and `guest-aot` land, compiled code is stitched
+  templates at run time only. The randomized incremental-versus-full test
+  below is the check on each.
 - Immutable snapshot segments, so branches share history without sharing a
   mutable heap.
 - A full keyframe every 60 captures by default, configurable.
@@ -447,8 +451,9 @@ divergence, and an externally visible write is never repeated.
   and debugging.
 - Resume from the nearest checkpoint and replay to a source statement
   boundary. Replay for stepping runs in the interpreter, which needs no debug
-  boundaries in compiled code. Native kernels without internal boundaries are
-  single steps.
+  boundaries in compiled code. A GPU map kernel, and any native call
+  without internal boundaries, is a single step. A loop the vectorizer
+  rewrote steps per statement, because replay runs interpreted.
 - Use the image's source maps for stepping.
 - Exact replay first requires matching code, target and floating-point
   behavior.
@@ -538,8 +543,9 @@ snapshot tests to the core as the ledger requires, then add:
   successful replacement, rewind, branching and step-back debugging.
 - In the performance phase: the three-archetype snapshot benchmark and the
   10,000-entity game with globals, suspended scripts and resource hooks report
-  p50, p99 and max pause with keyframes, recording overhead per tier, and
-  retained memory against the budget, on interpreted, JIT and AOT execution.
+  p50, p99 and max pause with keyframes, recording overhead, and retained
+  memory against the budget, on interpreted execution and on compiled code
+  built ahead of time and at run time.
 
 ## Implementation
 

@@ -9,17 +9,27 @@ local HERE = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"
 local env = envMod.new(fs.absolute(HERE .. "/.."))
 local M = {}
 
-local function compile(name, source, listing)
+local function checked(name, source)
     local path = fs.absolute(HERE .. "/" .. name .. ".nupp")
     local parsed = parser.parse(source, path)
     test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg or "syntax errors")
     local diagnostics = check.check(parsed, path, env, {moduleName = name, strict = false})
     test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "diagnostics")
-    if listing then
-        program.image(parsed, name, path, listing)
-    end
 
-    return program.run(parsed, name, path)
+    return parsed, path
+end
+
+local function compile(name, source)
+    local result, path = checked(name, source)
+
+    return program.run(result, name, path)
+end
+
+-- The core listing of what `compile` runs.
+local function listed(name, source)
+    local result, path = checked(name, source)
+
+    return program.listing(result, name, path)
 end
 
 function M.statementAssertionsKeepTruthinessEffectsAndFailureMessage()
@@ -86,21 +96,20 @@ return first, second, events
 end
 
 function M.successfulStatementAssertionsHaveAColdFailureCall()
-    local listing = {}
-    local run = compile(
-        "vmasserttest.branch.fragment",
-        [[
+    local source = [[
 return function(value: any): nil
     assert(value, "condition failed")
 end
-]],
-        listing
-    )
+]]
+    local run = compile("vmasserttest.branch.fragment", source)
+    -- The function tests the condition and calls `assert` only past the
+    -- branch a true condition takes.
     local branch, call = false, false
-    for _, fn in ipairs(listing) do
-        for _, instruction in ipairs(fn.instructions) do
-            branch = branch or instruction.op == "JmpIf"
-            call = call or instruction.op == "CallDyn"
+    for _, fn in ipairs(listed("vmasserttest.branch.fragment", source).functions) do
+        local counts = program.opcodes(fn)
+        if counts.CallK and fn.what == "function" then
+            branch = branch or (counts.JmpIfNot or 0) + (counts.JmpIf or 0) > 0
+            call = true
         end
     end
     test(branch and call)

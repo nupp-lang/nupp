@@ -236,6 +236,85 @@ function M.theModuleStampMovesWhenACarriedDeclarationChanges()
     )
 end
 
+-- A carried library module that fails to check is `unknown` to every importer, and
+-- the importers' stored diagnostics said so. Stamped with `decls/` alone, they went
+-- on saying it after the library was fixed: `json.decodevalue` was "no field in
+-- unknown" in a project until `checks.buf` was deleted by hand.
+function M.theModuleStampMovesWhenACarriedLibrarySourceChanges()
+    -- Every carried file is listed from the root of the carried tree, in the
+    -- filesystem layout and in a stamped binary alike.
+    local list = function(prefix)
+        assert(prefix == "", "the carried tree was listed under " .. tostring(prefix))
+        return {
+            "/decls/lua.d.nupp",
+            "/serde/json/init.nupp",
+            "/nupp/serde/internal/binarycodec.lua",
+            "/nupp/test/runner.lua",
+            "/templates/app/src/main.nupp",
+        }
+    end
+
+    local function reader(json, codec, runner, template)
+        return function(path)
+            if path == "/serde/json/init.nupp" then
+                return json
+            elseif path == "/nupp/serde/internal/binarycodec.lua" then
+                return codec
+            elseif path == "/nupp/test/runner.lua" then
+                return runner
+            elseif path == "/templates/app/src/main.nupp" then
+                return template
+            end
+
+            return "declarations"
+        end
+    end
+
+    local function stamp(json, codec, runner, template)
+        return cache.moduleCompilerFingerprint(nil, nil, list, reader(json, codec, runner, template))
+    end
+
+    local stamped = stamp("module serde.json", "return {}", "return 0", "print('hello')")
+    assert(
+        stamped ~= stamp("module serde.json -- edited", "return {}", "return 0", "print('hello')"),
+        "an edited carried library module left the module stamp where it was"
+    )
+    -- A carried Lua module is checked when a carried module requires it.
+    assert(
+        stamped ~= stamp("module serde.json", "return {1}", "return 0", "print('hello')"),
+        "an edited carried Lua module left the module stamp where it was"
+    )
+    -- Nothing is checked against a carried template or the rest of the carried Lua.
+    assert(
+        stamped == stamp("module serde.json", "return {}", "return 0", "print('edited')"),
+        "a carried template moved the stamp"
+    )
+    assert(
+        stamped == stamp("module serde.json", "return {}", "return 1", "print('hello')"),
+        "carried Lua that nothing is checked against moved the stamp"
+    )
+end
+
+-- The stamp covers every carried `.nupp` source by its suffix, and the checked
+-- Lua modules by the spelling the carried map gives them. A `.nupp` entry may name
+-- `init.nupp` where the tree holds the flat file, but a Lua entry has no second
+-- spelling, so it has to be in the carried tree exactly as written.
+function M.theCarriedTreeHoldsEveryCheckedLuaModuleTheStampCovers()
+    local present = {}
+    for _, relative in ipairs(require("nupp.compiler.bundledlist").list("")) do
+        present[relative] = true
+    end
+    assert(present["/serde/json/init.nupp"], "the carried tree has no /serde/json/init.nupp")
+    local lua = 0
+    for _, file in ipairs(require("nupp.compiler.project.carried").files()) do
+        if file:match("%.lua$") then
+            lua = lua + 1
+            assert(present[file], "the carried tree has no " .. file)
+        end
+    end
+    assert(lua > 0, "the carried map names no Lua module")
+end
+
 -- A build adds its generated directory to the include roots and nothing else does.
 -- Keyed on the roots, that made every header a build stored a header a check missed.
 function M.twoEnvironmentsAgreeOnAHeaderKeyWhenTheModuleNameAgrees()
@@ -331,6 +410,7 @@ function M.environmentsThatKeepNoStoresShareCheckedModules()
         ["src/dep.nupp"] = "module dep\n\nexport function value(): integer return 1 end\n",
     })
     local checkMod = require("nupp.compiler.check")
+
     local function resolve()
         local env = envMod.new(dir, {cache = false})
         local original = checkMod.check
@@ -344,6 +424,7 @@ function M.environmentsThatKeepNoStoresShareCheckedModules()
         local ok, exports = pcall(envMod.resolveModuleExports, env, "dep")
         checkMod.check = original
         assert(ok, tostring(exports))
+
         return checks, exports
     end
 
@@ -378,6 +459,7 @@ local function counting(names, run)
         if name and counts[name] then
             counts[name] = counts[name] + 1
         end
+
         return original(parsed, path, ...)
     end
     local ok, answer = pcall(run)
@@ -423,12 +505,13 @@ end
 -- A module one environment checked holds that environment's prelude types, and they
 -- are the receiving environment's own. Before environments shared a prelude, a
 -- cleanup declared against one environment's `io.File` did not apply to a value of
--- another's, and a warm VM emit wrote different bytes for it (vmemitcachetest's
--- prelude identity cases).
+-- another's, and a warm emit wrote different bytes for it.
 function M.aSharedModuleHoldsTheReceivingEnvironmentsPreludeTypes()
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
-        ["src/handles.nupp"] = [[
+        [
+            "src/handles.nupp"
+        ] = [[
 module handles
 local handles = {}
 export type Handle = io.File
@@ -493,12 +576,16 @@ end
 function M.aCheckThatReadAnIncompleteCycleIsNotShared()
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
-        ["src/cyclea.nupp"] = [[
+        [
+            "src/cyclea.nupp"
+        ] = [[
 module cyclea
 local b = require("cycleb")
 export function value(): number return b.value() end
 ]],
-        ["src/cycleb.nupp"] = [[
+        [
+            "src/cycleb.nupp"
+        ] = [[
 module cycleb
 local a = require("cyclea")
 export function value(): number return 1 end
@@ -522,7 +609,9 @@ end
 function M.aSharedInterfaceReachesNothingOfTheEnvironmentThatMadeIt()
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
-        ["src/twice.nupp"] = [[
+        [
+            "src/twice.nupp"
+        ] = [[
 module twice
 local twice = {}
 @comptime function twice.of(n: integer): integer
@@ -530,7 +619,9 @@ local twice = {}
 end
 export = twice
 ]],
-        ["src/user.nupp"] = [[
+        [
+            "src/user.nupp"
+        ] = [[
 module user
 local twice = require("twice")
 const FOUR = twice.of(2)
