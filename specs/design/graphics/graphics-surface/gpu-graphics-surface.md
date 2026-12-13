@@ -660,12 +660,14 @@ during an active context, reject an unknown version or platform tag, and
 verify that a failed surface or device open releases its lease. GG-1 still
 uses an offscreen target; GG-2 and GG-3 remain headless.
 
-**Who opens the window when `nupp run` is the host process is not yet
-designed.** An embedding host such as Tecs registers a source it already
-owns. A plain `nupp run` program has no host that owns a window, creates
-the platform layer (a `CAMetalLayer` on macOS, for one) or runs the
-platform event loop. The [window design](window-design.md#platform-driver)
-names the provider criteria, and open question 6 records the gap.
+**`io.window` opens the window when `nupp run` is the host process.** It
+is built on SDL3, which creates the window and the platform layer (a
+`CAMetalLayer` on macOS, for one) and hands back the native handles the
+surface-source descriptors need. An embedding host registers a source it
+already owns. Where the event loop lives in a plain `nupp run` program and
+how it resumes a parked program is not yet designed; the
+[window design](window-design.md#platform-driver) and open question 6
+record that gap.
 
 #### D-2. Linear values in a module built on borrow-and-release
 
@@ -858,12 +860,11 @@ something coherent rather than half a bridge.
    it stays in Tecs — but `tecs/src/tecs/gpu/passes.nupp` is 772 lines of
    declaration-and-validation that any WebGPU program would want, and this is
    the most plausible place for the line to be argued.
-6. Who opens the window and creates the platform layer when `nupp run` is
-   the host process. D-1 covers a host that already owns a window. Where
-   the event loop lives in a plain `nupp run` program, and how it resumes a
-   parked program, is not designed. SDL3, which Tecs is switching to for
-   windowing, is the first candidate: it opens the window, polls events
-   and exposes the native window handles the surface descriptors need.
+6. Where the event loop lives in a plain `nupp run` program, and how it
+   resumes a parked program. `io.window` is built on SDL3, which opens
+   the window, creates the platform layer, polls events and exposes the
+   native window handles the surface descriptors need, so the open part
+   is the loop and the resume, not the library.
 7. Whether the browser GPU packet is a kind on the `os.host` channel
    instead of a second format with its own promise queue. `os.host`
    already moves one binary record batch per frame and orders it; a GPU

@@ -18,11 +18,11 @@ Date: 2026-09-20
 
 `io.window` is the proposed minimal window surface for Nupp native programs.
 It covers one window, a platform-affine frame pump and a safe graphics
-surface lease. The native provider is a pinned prebuilt library reached
-through `cdef` declarations, with a polling event API, in the way the GPU
-provider reaches wgpu-native. Tecs is switching its windowing from winit
-to SDL3, a C library with a polling event API (`SDL_PollEvent`), so SDL3
-is the first provider to measure against these criteria. The winit
+surface lease. The native provider is SDL3: a pinned prebuilt library
+reached through `cdef` declarations, with a polling event API
+(`SDL_PollEvent`), in the way the GPU provider reaches wgpu-native. Tecs
+is switching its windowing from winit to SDL3 as well, so a Tecs program
+and a plain Nupp program open their window the same way. The winit
 examples describe the Rust host Tecs has at its baseline commit. The
 [device plan](device-surface.md#native-loop-and-packaging) records the
 provider criteria.
@@ -377,8 +377,8 @@ last chance rather than the plan. SDL's callbacks have the same property and
 hide it no better.
 
 **The provider library will break again.** The Tecs host at its baseline commit
-uses `winit`, and that library's history shows the risk any pinned library,
-SDL3 included, carries. Two of its three
+uses `winit`, and that library's history shows the risk any pinned library
+carries, SDL3 included. Two of its three
 large breaks were the
 application and event-loop structure — 0.20's move to `EventLoop::run` and
 0.30's to `ApplicationHandler` — which `nextFrame` hides entirely. The third was

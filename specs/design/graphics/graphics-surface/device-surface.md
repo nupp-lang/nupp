@@ -25,15 +25,15 @@ explicit. The initial deliverable is the
 Input, gamepads and audio each require measurements and lifetime
 coverage.
 
-On native, the provider is a pinned prebuilt library reached through
+On native, the provider is SDL3, a pinned prebuilt library reached through
 `cdef` declarations, with a polling event API. Where the event loop lives
 and how it resumes a parked program is an open question in the
 [window design](window-design.md#platform-driver). Preserve host-supplied
 surfaces for embedding. Compare native providers on event delivery,
-embedded use and package size. Tecs is switching its windowing from winit
-to SDL3, which is a C library with a polling event API, so SDL3 is the
-first provider to compare. The winit references below describe the Rust
-host Tecs has at its baseline commit.
+embedded use and package size, with SDL3 as the provider `io.window` is
+built on. Tecs is switching its windowing from winit to SDL3 as well. The
+winit references below describe the Rust host Tecs has at its baseline
+commit.
 
 ### Scope
 
