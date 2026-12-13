@@ -241,7 +241,7 @@ graph TD
 - [x] `core-main-port-native-libraries` Port main's logical native library changes to core-dev (**PHASE**)
   - Each change main made to logical native libraries in `src/nupp/compiler/project/` and `tests/compiler/project/` (resolving them from project manifests, staging them with target artifacts, loading checked libraries through their resolved paths, and keeping their identity through reload and cleanup) since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
   - Required core-dev CI passes on the phase PR's head.
-- [ ] `core-main-port-project` Port main's other compiler project changes to core-dev (**PHASE**)
+- [x] `core-main-port-project` Port main's other compiler project changes to core-dev (**PHASE**)
   - Each change main made to `src/nupp/compiler/project/` and `tests/compiler/project/` outside logical native libraries, other than `d3aa6fb1b`, since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
   - Required core-dev CI passes on the phase PR's head.
 - [ ] `core-main-port-check` Port main's compiler check changes to core-dev (**PHASE**)
