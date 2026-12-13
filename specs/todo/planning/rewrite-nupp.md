@@ -62,7 +62,6 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [nupp-allocation-elimination](../performance/nupp-allocation-elimination.md#design) | 2 | Allocation and recovery contracts for the performance phase. |
 | [nupp-table-memory](../standard-library/nupp-table-memory.md#design) | 2 | `table.fill`, `table.reserve` and capacity inspection. |
 | [landing-stage-2](landing-stage-2.md#design) | 2 | One task that waits on the six stage 2 specs. Stage 3's first tasks wait on it. |
-| [constrained-types](../language/constrained-types.md#design) | 3 | Constrained types through refinement predicates. |
 | [associated-types-adoption](../language/associated-types-adoption.md#design) | 3 | Associated types where the library needs them. |
 | [nupp-api-on-main](../standard-library/nupp-api-on-main.md#design) | 3 | Public API ownership, landed batches and current follow-ups. |
 | [nupp-direct-module-exports](../standard-library/nupp-direct-module-exports.md#design) | 3 | Direct declarations for the remaining `export =` namespaces. |
@@ -102,7 +101,7 @@ tooling work. Specs in one stage run side by side.
 | --- | --- | --- |
 | 1 | partial-evaluation-compiler, single-ir-cfg, shared-incremental-compiler, edge-keyed-compile-cache, ci-reliability-and-speed, cheap-to-change | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
 | 2 | nupp-native-runtime, core-design-values, core-design-frames-and-calls, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune what stage 1 builds: loader-derived bytecode, admission, frame layouts, the owned backend and exit recovery. nupp-table-memory builds its table operations on the core's table storage, which needs only stage 1. The `worker-core-channels` phase of workers-and-channels lands here too, so its channel stress test covers the worker lanes right after stage 1 lands the partial-evaluation compiler's background compile workers. landing-stage-2 does not wait on that phase. |
-| 3 | The fifteen language, library, concurrency, graphics, tooling and test pack specs, counting workers-and-channels, whose `worker-core-checkpoints` phase stays in stage 3 | None of stage 1 or 2 waits on them. |
+| 3 | The fourteen language, library, concurrency, graphics, tooling and test pack specs, counting workers-and-channels, whose `worker-core-checkpoints` phase stays in stage 3 | None of stage 1 or 2 waits on them. |
 
 The rollout tasks below are release work, so they start now in any stage.
 `rewrite-nupp-runtime` waits on `nupp-native-runtime`.
@@ -175,9 +174,7 @@ graph TD
   spec_landing_stage_2[["spec landing-stage-2"]]
   subgraph stage3["Stage 3: language, library, graphics, tooling and test packs"]
     subgraph language["Language"]
-      constrained_types["constrained-types"]
       associated_types_adoption["associated-types-adoption"]
-      constrained_types ~~~ associated_types_adoption
     end
     subgraph library["Standard library"]
       nupp_api_on_main["nupp-api-on-main"]

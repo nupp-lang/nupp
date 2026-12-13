@@ -364,9 +364,8 @@ current speeds.
    rebuilds inlined frames and materializes virtual objects in source order
    under the allocation-elimination rooting, identity and barrier rules,
    then resumes at the pc. The `CALLK` dynamic fallback is one such exit
-   target. Speculation guards are not admissions in the
-   [constrained-types](../language/constrained-types.md#design) sense: they
-   never change which programs are accepted or how they fail.
+   target. Speculation guards never change which programs are accepted or
+   how they fail.
 8. **Compile-time evaluation keeps today's language.** All-known evaluation
    replaces `comptime/` with its current refusals intact: no records,
    construction or function definition (`NUPP2421`, `NUPP2130`, `NUPP2411`).
