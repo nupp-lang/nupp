@@ -755,7 +755,7 @@ backend: testing a comparison's machine condition in a branch, and fusing
 add-of-mul. The vector items belong to `graph-vectorize` and
 `vector-loop-shapes`.
 
-The graph passes, not the backend, are responsible for: recognizing the IR's
+Between them, the graph passes and those two patterns are responsible for: recognizing the IR's
 1-based float index `int_to_f64(u32_add(cursor, 1))` as the cursor register
 so no conversion runs per access; emitting moves for assignments rather
 than arithmetic identities; hoisting splats of uniforms and other
