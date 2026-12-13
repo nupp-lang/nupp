@@ -761,7 +761,8 @@ because that decision fixes what they build.
   [owned-backend design](../../compiler/single-ir-cfg/nupp-owned-backend.md#design)
   covers ARM64 and x86-64 only.
 - **GG-7.** Tecs native adoption: drive the renderer from Nupp over the passing
-  GG-1 transport and keep winit for window and input. Delete the old packet only
+  GG-1 transport, with SDL3 for window and input. Tecs is switching its
+  windowing from winit to SDL3. Delete the old packet only
   after rendering parity and the final native performance gate pass.
 - **GG-8.** Tecs browser bring-up, gated on the non-GPU capabilities above
   existing. Blocked with GG-6 on a graph-to-Wasm backend being specified.
@@ -860,7 +861,9 @@ something coherent rather than half a bridge.
 6. Who opens the window and creates the platform layer when `nupp run` is
    the host process. D-1 covers a host that already owns a window. Where
    the event loop lives in a plain `nupp run` program, and how it resumes a
-   parked program, is not designed.
+   parked program, is not designed. SDL3, which Tecs is switching to for
+   windowing, is the first candidate: it opens the window, polls events
+   and exposes the native window handles the surface descriptors need.
 7. Whether the browser GPU packet is a kind on the `os.host` channel
    instead of a second format with its own promise queue. `os.host`
    already moves one binary record batch per frame and orders it; a GPU

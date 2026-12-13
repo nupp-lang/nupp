@@ -30,7 +30,10 @@ On native, the provider is a pinned prebuilt library reached through
 and how it resumes a parked program is an open question in the
 [window design](window-design.md#platform-driver). Preserve host-supplied
 surfaces for embedding. Compare native providers on event delivery,
-embedded use and package size.
+embedded use and package size. Tecs is switching its windowing from winit
+to SDL3, which is a C library with a polling event API, so SDL3 is the
+first provider to compare. The winit references below describe the Rust
+host Tecs has at its baseline commit.
 
 ### Scope
 
