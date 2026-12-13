@@ -67,14 +67,27 @@ function M.anUnchangedProjectHoldsWithoutACheck()
     end)
 end
 
-function M.anEditMissesItsReadersAndNothingElse()
+function M.anInterfaceEditMissesItsReadersAndNothingElse()
     fixture(function(root, records)
         checkAndKeep(root, records, {"top", "other"})
-        assert(fs.writeFile(root .. "/src/leaf.nupp", (SOURCES["src/leaf.nupp"]:gsub("return 1", "return 3"))))
+        assert(fs.writeFile(root .. "/src/leaf.nupp", SOURCES["src/leaf.nupp"] .. "export const extra = 1\n"))
         testAssert.eq(holds(root, records, "leaf"), false, "the edited module")
         testAssert.eq(holds(root, records, "middle"), false, "a module reading it")
-        testAssert.eq(holds(root, records, "top"), false, "a module reading that one")
+        testAssert.eq(holds(root, records, "top"), true, "a module reading one whose interface held")
         testAssert.eq(holds(root, records, "other"), true, "a module reading none of them")
+    end)
+end
+
+function M.aBodyEditKeepsItsReadersByTheirDigest()
+    fixture(function(root, records)
+        checkAndKeep(root, records, {"top"})
+        assert(fs.writeFile(root .. "/src/leaf.nupp", (SOURCES["src/leaf.nupp"]:gsub("return 1", "return 3"))))
+        testAssert.eq(holds(root, records, "leaf"), false, "the edited module")
+        local inc = session(root)
+        local record = assert(edges.lookup(records, root .. "/src/middle.nupp"))
+        testAssert.eq(edges.holds(records, inc, record), true, "its interface is the one middle read")
+        testAssert.eq(inc.q.stats.checkModule, 1, "only the edited module was checked to say so")
+        testAssert.eq(holds(root, records, "top"), true, "nor did anything top read change")
     end)
 end
 
@@ -118,13 +131,104 @@ function M.aRecordUnderAnotherStampIsNotRead()
     end)
 end
 
-function M.aMissingRecordMissesItsReaders()
+function M.aMissingRecordIsCheckedForItsReaders()
     fixture(function(root, records)
         checkAndKeep(root, records, {"top"})
         local leaf = root .. "/src/leaf.nupp"
         local file = records.directory .. "/records/" .. edges.contentDigest(leaf) .. ".buf"
         assert(os.remove(file), "leaf's record is a file of its own")
-        testAssert.eq(holds(root, records, "top"), false)
+        testAssert.eq(holds(root, records, "leaf"), nil, "leaf has no record")
+        local inc = session(root)
+        local record = assert(edges.lookup(records, root .. "/src/top.nupp"))
+        testAssert.eq(edges.holds(records, inc, record), true, "leaf, checked, has the interface middle read")
+        testAssert.eq(inc.q.stats.checkModule, 1, "leaf alone was checked")
+    end)
+end
+
+-- The diagnostics of checking `name` in `inc` that are errors.
+local function errorsOf(inc, root, name)
+    local errors = {}
+    for _, diagnostic in ipairs(inc.checkFile(root .. "/src/" .. name .. ".nupp").diags) do
+        if diagnostic.severity == "error" then
+            errors[#errors + 1] = tostring(diagnostic.msg)
+        end
+    end
+
+    return table.concat(errors, "; ")
+end
+
+function M.aHoldingRecordInstallsItsInterfaceInsteadOfACheck()
+    fixture(function(root, records)
+        checkAndKeep(root, records, {"top"})
+        local inc = session(root)
+        local restoring = edges.restorer(records, inc)
+        restoring.settle(root .. "/src/top.nupp")
+        testAssert.eq(restoring.restored.count, 2, "middle and leaf are installed")
+        testAssert.eq(inc.q.stats.checkModule or 0, 0, "installing checked nothing")
+        testAssert.eq(errorsOf(inc, root, "top"), "")
+        testAssert.eq(inc.q.stats.checkModule, 1, "top is checked against what was installed")
+    end)
+end
+
+function M.aBodyEditIsCheckedAndItsReadersInstalled()
+    fixture(function(root, records)
+        checkAndKeep(root, records, {"top"})
+        assert(fs.writeFile(root .. "/src/leaf.nupp", (SOURCES["src/leaf.nupp"]:gsub("return 1", "return 3"))))
+        local inc = session(root)
+        local restoring = edges.restorer(records, inc)
+        restoring.settle(root .. "/src/top.nupp")
+        testAssert.eq(restoring.restored.names.middle, true, "middle read leaf's interface, which held")
+        testAssert.eq(restoring.restored.names.leaf, nil, "the edited module is checked")
+        testAssert.eq(errorsOf(inc, root, "top"), "")
+        testAssert.eq(inc.q.stats.checkModule, 2, "top and leaf, and nothing else, were checked")
+    end)
+end
+
+function M.anInterfaceEditInstallsNothingThatReadIt()
+    fixture(function(root, records)
+        checkAndKeep(root, records, {"top"})
+        assert(fs.writeFile(root .. "/src/leaf.nupp", SOURCES["src/leaf.nupp"] .. "export const extra = 1\n"))
+        local inc = session(root)
+        local restoring = edges.restorer(records, inc)
+        restoring.settle(root .. "/src/top.nupp")
+        testAssert.eq(restoring.restored.count, 0)
+        testAssert.eq(errorsOf(inc, root, "top"), "")
+    end)
+end
+
+-- Keeps middle's record with leaf's image in it: the record says middle's
+-- interface is one it is not.
+local function plantWrongImage(root, records, matching)
+    local middle = assert(edges.lookup(records, root .. "/src/middle.nupp"))
+    local leaf = assert(edges.lookup(records, root .. "/src/leaf.nupp"))
+    middle.image = leaf.image
+    if matching then
+        middle.interface = leaf.interface
+    end
+    edges.keep(records, middle)
+end
+
+function M.aRecordWhoseImageIsNotItsInterfaceInstallsNothing()
+    fixture(function(root, records)
+        checkAndKeep(root, records, {"top"})
+        plantWrongImage(root, records, false)
+        local inc = session(root)
+        local restoring = edges.restorer(records, inc)
+        restoring.settle(root .. "/src/top.nupp")
+        testAssert.eq(restoring.restored.names.middle, nil, "the planted image is refused")
+        testAssert.eq(errorsOf(inc, root, "top"), "")
+    end)
+end
+
+function M.verifyModeFailsOnAWrongImage()
+    fixture(function(root, records)
+        checkAndKeep(root, records, {"top"})
+        plantWrongImage(root, records, true)
+        local restoring = edges.restorer(records, session(root), true)
+        local ok, problem = pcall(restoring.settle, root .. "/src/top.nupp")
+        testAssert.eq(ok, false, "verify mode refuses the planted record")
+        assert(tostring(problem):find("compile cache verify", 1, true), tostring(problem))
+        assert(tostring(problem):find(root .. "/src/middle.nupp", 1, true), "it names the module: " .. tostring(problem))
     end)
 end
 

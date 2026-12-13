@@ -95,6 +95,7 @@ local function openContext(init: any): any
         config = init.config,
         target = init.target,
         build = init.build == true,
+        edgeRecords = init.edgeRecords == true,
         constSelection = init.constSelection,
         linked = {} as {[string]: boolean},
         coreProgram = init.coreProgram,
@@ -583,6 +584,7 @@ local function checkBatch(request: any): any
     local coreRecords: {[string]: any} = {}
     local coreOutside: {[string]: any} = {}
     local codes: {[string]: string} = {}
+    local edgeRecords: {any} = {}
     local diagnostics: {any} = {}
     local unchecked: {string} = {}
     local checkStarted = os.monotonic()
@@ -663,6 +665,15 @@ local function checkBatch(request: any): any
                 records[name] = compiled.record
                 if compiled.code ~= nil and compiled.record.artifactHash ~= nil then
                     codes[name] = compiled.code as string
+                end
+                -- What the check read, for the coordinator to keep: a later
+                -- check installs this module's interface while it holds.
+                if context.edgeRecords then
+                    local edges = require("nupp.compiler.project.edges")
+                    local edgeRecord = edges.checkedRecord(session.inc, path)
+                    if edgeRecord ~= nil then
+                        edgeRecords[#edgeRecords + 1] = edgeRecord
+                    end
                 end
             end
             recordMs = recordMs + os.monotonic() - recordStarted
@@ -785,6 +796,7 @@ local function checkBatch(request: any): any
         coreChanges = coreChanges,
         pieces = pieces,
         codes = codes,
+        edgeRecords = edgeRecords,
         interface = produced,
         diagnostics = diagnostics,
         stats = {

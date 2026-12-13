@@ -1311,7 +1311,10 @@ export function new(rootDir: string, opts: table?): Inc
             return
         end
         for _, node in ipairs(finished) do
-            if node ~= path and not cyclic[node] then
+            -- A module installed from another check is read through what was
+            -- installed, never checked here.
+            local name = checkedModuleName(node)
+            if node ~= path and not cyclic[node] and not (name ~= nil and q:get("importedModule", name)) then
                 q:get("checkModule", node)
             end
         end

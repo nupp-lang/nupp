@@ -4,22 +4,23 @@ What a check read, kept so a later process can tell it would read the same.
 A check of a module through `nupp.compiler.project.incremental` records every
 query it reads: the modules whose interface or exports it used, the project
 index answers it looked up, the files outside the project it read. A record is
-that list with the value each answer had, and the module's own source digest.
-It is written beside whatever was kept from the check -- a compiled chunk, say
--- so the next process can reuse that only while the record still holds.
+that list with the value each answer had, the module's own source digest, the
+digest of each module's interface as the check saw it, and the module's own
+interface image and its digest. It is written beside whatever was kept from
+the check -- a compiled chunk, say -- so the next process can reuse that only
+while the record still holds.
 
 A record holds when the module's own inputs are what it recorded (it is
-fresh) and every module it read is clean too. Modules that read each other are
-grouped (strongly connected), and a group is clean when every member is fresh
-and every module outside the group that a member read is clean. Nothing is
-checked to answer this: the session is asked for its project index and its
-files, and every other record is read off disk.
+fresh) and every module it read is clean, or answers the interface digest and
+the callable facts the check saw. Modules that read each other are grouped (strongly connected), and
+a group is clean when every member is fresh and every module outside the group
+that a member read is clean or still has that digest. Only a module that is
+not clean is checked to learn its digest, and only when a reader's other
+inputs held: its imports' answers come from their own records.
 
-shortcut: a module whose record does not hold makes every reader's record fail
-too, even when its interface came out the same. A cutoff on interface digests
-needs the changed module checked, which needs its imports' interfaces, which
-without restoring interfaces from disk costs most of what a miss costs anyway.
-Add it with interface restore (the plan's `edge-cache-interfaces` task).
+A session can install the interface of a module whose record holds from the
+record's image (`restorer`) rather than check the module, as parallel check
+workers install what another worker checked.
 
 Records are plain data in `nupp.compiler.project.store` files, so a damaged or
 foreign one is a miss. Never load-bearing: deleting them costs a compile.
@@ -29,9 +30,11 @@ module nupp.compiler.project.edges
 local storeMod = require("nupp.compiler.project.store")
 local fs = require("nupp.compiler.fs")
 local fingerprint = require("nupp.compiler.project.fingerprint")
+local interfaceimage = require("nupp.compiler.project.interfaceimage")
+local interfacetext = require("nupp.compiler.project.interfacetext")
 
 --- Bumped when a record's shape or meaning changes.
-export const FORMAT = "edges/1"
+export const FORMAT = "edges/2"
 
 --- Reads of another module: what it exports, and facts about its callables,
 --- which a module whose own record holds still answers as it did.
@@ -58,7 +61,25 @@ export type Record = {
 
     --- The modules it read, by name, with the file each resolved to (false for
     --- one only a carried declaration answers).
-    modules: {[string]: string | boolean}
+    modules: {[string]: string | boolean},
+
+    --- The digest of each module's interface as the check read it, by name.
+    imports: {[string]: string},
+
+    --- The callable facts the check read, by the module they are of, with the
+    --- fingerprint of each answer. A body edit can change those without
+    --- changing the interface, so no interface digest vouches for them.
+    facts: {[string]: {{
+        name: string,
+        key: any,
+        value: string
+    }}},
+
+    --- The module's name, the digest of its interface and the interface image,
+    --- when it has an image that encodes.
+    name: string?,
+    interface: string?,
+    image: any?
 }
 
 local digest = fingerprint.contentDigest(true)
@@ -71,6 +92,73 @@ export function contentDigest(text: string): string
     return digest(text)
 end
 
+-- Per session: its project paths sorted, as an image is encoded against them,
+-- the module name of each path, and the interface digest already worked out
+-- for each answer, keyed by the table that answered.
+local encodings: {[any]: any} = setmetatable({}, {__mode = "k"})
+
+local function encoding(inc: any): any
+    local index = inc.projectIndex()
+    local known = encodings[inc]
+    if known == nil or known.index ~= index then
+        local paths: {string} = {}
+        local names: {[string]: string} = {}
+        for name, path in pairs(index.modules or {}) do
+            paths[#paths + 1] = path
+            names[path] = name
+        end
+        table.sort(paths)
+        known = {index = index, paths = paths, names = names, digests = setmetatable({}, {__mode = "k"})}
+        encodings[inc] = known
+    end
+
+    return known
+end
+
+--- The digest of the interface of module `name` at `path` as session `inc`
+--- answers it now, and its image, which is nil when it does not encode. A
+--- module installed from another check answers from what was installed;
+--- any other is checked, unless it already was.
+export function interfaceOf(inc: any, name: string, path: string): (string, any?)
+    local known = encoding(inc)
+    local semantic = inc.q:get("importedModule", name)
+    local answer = semantic
+    if semantic == nil then
+        semantic = inc.moduleSemantic(name, path)
+        local memo = inc.q.memo.checkModule and inc.q.memo.checkModule[path]
+        answer = memo and memo.value or nil
+    end
+    local kept = answer ~= nil and known.digests[answer] or nil
+    if kept ~= nil then
+        return kept.digest, kept.image
+    end
+    local described: any = {
+        interface = semantic.interface,
+        exports = semantic.exports,
+        diags = {},
+        annotations = semantic.annotations or {},
+        path = path,
+    }
+    local ok, image = pcall(interfaceimage.encode, {[name] = described}, {
+        projectPaths = known.paths,
+        origins = {},
+        arenas = {},
+    })
+    local result: any = {digest = "unencodable:" .. tostring({}), image = nil}
+    if ok and type(image) == "table" then
+        result.digest = digest(interfacetext.text(image, path))
+        -- Named for the module and what it says rather than the process that
+        -- encoded it, so images kept from different runs never share a namespace.
+        image.fingerprint = "edges:" .. name .. ":" .. result.digest
+        result.image = image
+    end
+    if answer ~= nil then
+        known.digests[answer] = result
+    end
+
+    return result.digest, result.image
+end
+
 --- The record of a check of `path` whose text digests to `source`, which read
 --- `deps` (`Q:observe`'s list, or a check memo's) in session `inc`; or nil and why
 --- one cannot be made, which is never an error: the check is simply not kept.
@@ -81,6 +169,11 @@ export function recordOf(inc: any, path: string, source: string, deps: {any}): (
         value: string
     }} = {}
     local modules: {[string]: string | boolean} = {}
+    local facts: {[string]: {{
+        name: string,
+        key: any,
+        value: string
+    }}} = {}
 
     local function module(name: string): nil
         modules[name] = inc.modulePath(name) or false
@@ -96,6 +189,13 @@ export function recordOf(inc: any, path: string, source: string, deps: {any}): (
                 return nil, "a callable fact names no module: " .. name
             end
             module(named as string)
+            local value = inc.dependencyFingerprint(name, key, digest)
+            if value == nil then
+                return nil, "cannot fingerprint " .. tostring(name)
+            end
+            local of = facts[named as string] or {}
+            facts[named as string] = of
+            of[#of + 1] = {name = name, key = key, value = value as string}
         elseif not (name == "parse" or name == "fileText") or key ~= path then
             local value = inc.dependencyFingerprint(name, key, digest)
             if value == nil then
@@ -104,8 +204,22 @@ export function recordOf(inc: any, path: string, source: string, deps: {any}): (
             reads[#reads + 1] = {name = name, key = key, value = value as string}
         end
     end
+    local imports: {[string]: string} = {}
+    for name, resolved in pairs(modules) do
+        if type(resolved) == "string" and resolved ~= path then
+            imports[name] = (interfaceOf(inc, name, resolved as string))
+        end
+    end
 
-    return {format = FORMAT, path = path, source = source, reads = reads, modules = modules}, nil
+    return {
+        format = FORMAT,
+        path = path,
+        source = source,
+        reads = reads,
+        modules = modules,
+        imports = imports,
+        facts = facts,
+    }, nil
 end
 
 --- The records kept in `directory` under `stamp`, the identity of the compiler
@@ -128,6 +242,9 @@ export function lookup(records: Records, path: string): Record?
     if type(value.source) ~= "string" or type(value.reads) ~= "table" or type(value.modules) ~= "table" then
         return nil
     end
+    if type(value.imports) ~= "table" or type(value.facts) ~= "table" then
+        return nil
+    end
 
     return value as Record
 end
@@ -137,6 +254,35 @@ export function keep(records: Records, record: Record): nil
     local kept = storeMod.openValue(recordFile(records, record.path), records.stamp)
     kept.set(record)
     kept.save()
+end
+
+--- The record of session `inc`'s finished check of the module at `path`, with
+--- its interface image, or nil and why there is none.
+export function checkedRecord(inc: any, path: string): (Record?, string?)
+    local memo = inc.q.memo.checkModule and inc.q.memo.checkModule[path]
+    local value = memo and memo.value
+    if not value or value.moduleType == nil or value.partial then
+        return nil, "its check was partial or failed"
+    end
+    local text = inc.fileText(path)
+    if text == nil then
+        return nil, "its file cannot be read"
+    end
+    local record, why = recordOf(inc, path, digest(text), memo.deps or {})
+    if record == nil then
+        return nil, why
+    end
+    -- Plain Lua answers a reader through more than its interface, so it is
+    -- always checked where it is read, as parallel check workers do.
+    local name = encoding(inc).names[path]
+    if name ~= nil and not path:match("%.lua$") then
+        local interface, image = interfaceOf(inc, name as string, path)
+        if image ~= nil then
+            record.name, record.interface, record.image = name, interface, image
+        end
+    end
+
+    return record, nil
 end
 
 --- Keeps a record of every module session `inc` checked whole in this process,
@@ -157,22 +303,20 @@ export function keepChecked(records: Records, inc: any, written: {[string]: bool
     for _, path in ipairs(partial) do
         pcall(inc.checkReadyFile, path)
     end
-    for path, memo in pairs(inc.q.memo.checkModule or {}) do
-        local value = memo.value
-        if type(path) == "string" and not written[path] and value and value.moduleType ~= nil and not value.partial then
+    local paths: {string} = {}
+    for path in pairs(inc.q.memo.checkModule or {}) do
+        if type(path) == "string" and not written[path] then
+            paths[#paths + 1] = path as string
+        end
+    end
+    table.sort(paths)
+    for _, path in ipairs(paths) do
+        local record, why = checkedRecord(inc, path)
+        if record ~= nil then
             written[path] = true
-            local text = inc.fileText(path)
-            local record, why = nil, "its file cannot be read"
-            if text ~= nil then
-                record, why = recordOf(inc, path, digest(text), memo.deps or {})
-            end
-            if record ~= nil then
-                keep(records, record as Record)
-            elseif tracing then
-                io.stderr:write("compile cache: no record of ", path, ": ", tostring(why), "\n")
-            end
-        elseif tracing and type(path) == "string" and not written[path] then
-            io.stderr:write("compile cache: no record of ", path, ": its check was partial or failed\n")
+            keep(records, record as Record)
+        elseif tracing then
+            io.stderr:write("compile cache: no record of ", path, ": ", tostring(why), "\n")
         end
     end
 end
@@ -220,21 +364,28 @@ local function fresh(inc: any, record: Record, own: string?): (boolean, string?)
     return true, nil
 end
 
---- Whether `record` holds in session `inc`: it is fresh, and so is the record of
---- every module it read, transitively, by group. `own` is the text the record's
---- module was checked from when that is not its file's. When it does not hold,
---- the second answer says what moved first.
-export function holds(records: Records, inc: any, record: Record, own: string?): (boolean, string?)
+-- Decides records by group in session `inc`, remembering every answer.
+-- `own` gives the text a record's module was checked from when that is not
+-- its file's; `install`, when given, is told each clean group's records and
+-- answers whether they were installed (a group it refuses is not clean).
+-- `excluded` says which modules are never clean: ones checked anyway.
+local function decider(
+    records: Records,
+    inc: any,
+    own: {[string]: string},
+    excluded: function(string): boolean,
+    install: (function({Record}): boolean)?
+): any
     -- Tarjan's algorithm over the records the modules' reads reach, so a group of
-    -- modules that read each other is decided as one.
+    -- modules that read each other is decided as one, after every group it reads.
     local index: {[string]: integer} = {}
     local low: {[string]: integer} = {}
     local stack: {string} = {}
     local onStack: {[string]: boolean} = {}
     local clean: {[string]: boolean} = {}
-    local found: {[string]: Record | boolean} = {[record.path] = record}
+    local why: {[string]: string} = {}
+    local found: {[string]: Record | boolean} = {}
     local counter: integer = 0
-    local reason: string? = nil
 
     local function recordAt(path: string): Record?
         local known = found[path]
@@ -244,6 +395,26 @@ export function holds(records: Records, inc: any, record: Record, own: string?):
         end
 
         return known ~= false and known as Record or nil
+    end
+
+    -- Whether `reader` still reads module `name` at `path` as it did: the module
+    -- is clean, or checking it now gives the interface digest and the callable
+    -- facts the reader saw.
+    local function stillReads(reader: Record, name: string, path: string): boolean
+        if clean[path] then
+            return true
+        end
+        local seen = reader.imports[name]
+        if seen == nil or (interfaceOf(inc, name, path)) ~= seen then
+            return false
+        end
+        for _, fact in ipairs(reader.facts[name] or {}) do
+            if type(fact) ~= "table" or inc.dependencyFingerprint(fact.name, fact.key, digest) ~= fact.value then
+                return false
+            end
+        end
+
+        return true
     end
 
     local function connect(path: string): nil
@@ -279,23 +450,32 @@ export function holds(records: Records, inc: any, record: Record, own: string?):
                 break
             end
         end
+        table.sort(members)
         local answer = true
+        local reason: string? = nil
+        local group: {Record} = {}
         for _, member in ipairs(members) do
             local memberRecord = recordAt(member)
             if memberRecord == nil then
-                reason = reason or member .. " has no record"
+                reason = member .. " has no record"
                 answer = false
                 break
             end
-            local isFresh, why = fresh(inc, memberRecord, member == record.path and own or nil)
+            if excluded(member) then
+                reason = member .. " is checked here"
+                answer = false
+                break
+            end
+            local isFresh, moved = fresh(inc, memberRecord, own[member])
             if not isFresh then
-                reason = reason or why
+                reason = moved
                 answer = false
                 break
             end
-            for _, resolved in pairs(memberRecord.modules) do
+            for name, resolved in pairs(memberRecord.modules) do
                 local dep = type(resolved) == "string" and resolved as string or nil
-                if dep ~= nil and not inGroup[dep] and not clean[dep] then
+                if dep ~= nil and not inGroup[dep] and not stillReads(memberRecord, name, dep) then
+                    reason = why[dep] or member .. " read " .. name .. ", which changed"
                     answer = false
                     break
                 end
@@ -303,13 +483,198 @@ export function holds(records: Records, inc: any, record: Record, own: string?):
             if not answer then
                 break
             end
+            group[#group + 1] = memberRecord
+        end
+        if answer and install ~= nil and not install(group) then
+            reason = path .. "'s kept interface did not install"
+            answer = false
         end
         for _, member in ipairs(members) do
             clean[member] = answer
+            if not answer then
+                why[member] = reason or member .. " changed"
+            end
         end
     end
 
-    connect(record.path)
+    local function decide(path: string): (boolean, string?)
+        if index[path] == nil then
+            connect(path)
+        end
 
-    return clean[record.path] == true, reason
+        return clean[path] == true, why[path]
+    end
+
+    local function seed(record: Record): nil
+        found[record.path] = record
+    end
+
+    return {decide = decide, recordAt = recordAt, seed = seed}
+end
+
+--- Whether `record` holds in session `inc`: it is fresh, and every module it
+--- read, transitively, by group, is clean or still has the interface digest
+--- its reader saw. `own` is the text the record's module was checked from when
+--- that is not its file's. When it does not hold, the second answer says what
+--- moved first.
+export function holds(records: Records, inc: any, record: Record, own: string?): (boolean, string?)
+    local texts: {[string]: string} = {}
+    if own ~= nil then
+        texts[record.path] = own as string
+    end
+    local decide = decider(
+        records,
+        inc,
+        texts,
+        function(_: string): boolean
+            return false
+        end,
+        nil
+    )
+    -- The record asked about may not be the one on disk: it is the one decided.
+    decide.seed(record)
+
+    return decide.decide(record.path)
+end
+
+--- What installing kept interfaces in a session did.
+export type Restored = {
+    --- The modules installed, by name.
+    names: {[string]: boolean},
+    count: integer
+}
+
+-- Whether every nominal declared elsewhere that `image` names is one session
+-- `nominals` declares under that key with that name and kind. A key is the
+-- declaring file and an offset; an edit that keeps the interface can move the
+-- offset, and the key then names nothing, or something else.
+--
+-- shortcut: so a module reading an import whose type declarations moved is
+-- checked again even when the import's digest held. Key image nominals by
+-- declaration order, as `interfacetext` spells them, when that shows up.
+local function namesHold(image: any, nominals: {[string]: any}): boolean
+    for _, node in ipairs(image.descriptor and image.descriptor.types or {}) do
+        if type(node) == "table" and node.nominal and node.external then
+            local key = node.declarationKey
+            local known = type(key) == "string" and nominals[key as string] or nil
+            if known == nil or known.name ~= node.name or known.declKind ~= node.kind then
+                return false
+            end
+        end
+    end
+
+    return true
+end
+
+--- Installs kept interfaces in session `inc` instead of checking their modules.
+---
+--- `settle(path)` decides, by group and dependencies first, the records of the
+--- modules the record of `path` read, transitively, and installs through
+--- `importModules` the interface of each module whose record holds. A module
+--- that does not hold is checked when a reader needs its digest, by then
+--- against the interfaces installed below it. `path` itself, and every module
+--- the session has checked, is left to be checked. `release(name)` takes an
+--- installed module back out, before it is checked itself.
+---
+--- With `verify` set (`NUPP_COMPILE_CACHE_VERIFY=1`), each module is also
+--- checked before its interface is installed, and a digest that differs from
+--- the record's raises an error naming the module and what its record read.
+export function restorer(records: Records, inc: any, verify: boolean?): any
+    local restored: Restored = {names = {}, count = 0}
+    local excluded: {[string]: boolean} = {}
+    local nominals = inc.env.projectNominals or {}
+
+    local function verifyRecord(record: Record): nil
+        local name = record.name as string
+        local checked = interfaceOf(inc, name, record.path)
+        local kept = digest(interfacetext.text(record.image, record.path))
+        if checked ~= record.interface or kept ~= record.interface then
+            local reads: {string} = {}
+            for dep, path in pairs(record.modules) do
+                reads[#reads + 1] = dep .. "=" .. tostring(path)
+            end
+            for _, read in ipairs(record.reads) do
+                reads[#reads + 1] = tostring(read.name) .. " " .. tostring(read.key)
+            end
+            table.sort(reads)
+            error(
+                "compile cache verify: the interface kept for "
+                .. record.path
+                .. " is not what checking it gives (kept image "
+                .. kept
+                .. ", record "
+                .. tostring(
+                    record.interface
+                ) .. ", check " .. checked .. "); its record read: " .. table.concat(reads, ", "),
+                0
+            )
+        end
+    end
+
+    local function install(group: {Record}): boolean
+        local semantics: {[string]: any} = {}
+        for _, record in ipairs(group) do
+            local name, image = record.name, record.image
+            if name == nil or type(image) ~= "table" or type(record.interface) ~= "string" then
+                return false
+            end
+            if verify then
+                verifyRecord(record)
+            elseif digest(interfacetext.text(image, record.path)) ~= record.interface then
+                return false
+            end
+            if not namesHold(image, nominals) then
+                return false
+            end
+        end
+        for _, record in ipairs(group) do
+            local ok, decoded = pcall(interfaceimage.decode, record.image, {nominals = nominals})
+            local semantic = ok and type(decoded) == "table" and (decoded as any)[record.name as string] or nil
+            if semantic == nil then
+                return false
+            end
+            semantic.path = record.path
+            semantics[record.name as string] = semantic
+        end
+        inc.importModules(semantics)
+        for name in pairs(semantics) do
+            restored.names[name] = true
+            restored.count = restored.count + 1
+        end
+
+        return true
+    end
+
+    -- A module asked to settle, or one the session already checked, is checked
+    -- here whatever its record says.
+    local function checkedHere(path: string): boolean
+        local memo = inc.q.memo.checkModule and inc.q.memo.checkModule[path]
+
+        return excluded[path] == true or memo ~= nil and memo.value ~= nil
+    end
+
+    local decide = decider(records, inc, {}, checkedHere, install)
+
+    local function settle(path: string): nil
+        excluded[path] = true
+        local record = decide.recordAt(path)
+        if record == nil then
+            return
+        end
+        for _, resolved in pairs(record.modules) do
+            if type(resolved) == "string" and resolved ~= path then
+                decide.decide(resolved as string)
+            end
+        end
+    end
+
+    local function release(name: string): nil
+        if restored.names[name] then
+            restored.names[name] = nil
+            restored.count = restored.count - 1
+            inc.q:clearInput("importedModule", name)
+        end
+    end
+
+    return {settle = settle, release = release, restored = restored}
 end

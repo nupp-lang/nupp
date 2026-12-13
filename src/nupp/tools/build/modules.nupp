@@ -39,6 +39,7 @@ local progress = require("nupp.tools.build.progress")
 local constspecialize = require("nupp.compiler.constspecialize")
 local native = require("nupp.compiler.native")
 local moduleTargets = require("nupp.compiler.standardsurface")
+local edges = require("nupp.compiler.project.edges")
 
 local normalize, join = fs.normalize, fs.join
 local readFile, writeFile = fs.readFile, fs.writeFile
@@ -1197,6 +1198,34 @@ local function buildModules(root: string, outDir: string, config: Config, target
     local cacheCompatible = oldState.moduleCompilerHash == newState.moduleCompilerHash
         and oldState.configHash == newState.configHash
 
+    -- A check keeps a record of what each module's check read, with its interface
+    -- (`nupp.compiler.project.edges`). A module reused from the last run is then not
+    -- checked again for a reader that is: its interface is installed from its
+    -- record while the record holds.
+    local edgeRecords: any = nil
+    if checkState ~= nil then
+        edgeRecords = {
+            directory = (inc.env.cacheDir or join(root, join(outDir, "cache"))) .. "/edges",
+            stamp = "check\0" .. tostring(
+                newState.moduleCompilerHash
+            ) .. "\0" .. tostring(newState.configHash) .. "\0" .. contentDigest(stable(target)),
+        }
+    end
+    local restoring: any = nil
+
+    -- Before `name` at `path` is checked: the interfaces its last check read are
+    -- installed where their records hold, and its own is taken back out.
+    local function restoreFor(name: string, path: string): nil
+        if edgeRecords == nil then
+            return
+        end
+        if restoring == nil then
+            restoring = edges.restorer(edgeRecords, inc, os.getenv("NUPP_COMPILE_CACHE_VERIFY") == "1")
+        end
+        restoring.release(name)
+        restoring.settle(inc.modulePath(name) or normalize(path))
+    end
+
     --- What a module's record is keyed on: its substitute when it has one, and the
     --- text this build checked otherwise. Hashing the file while compiling something
     --- else would make a rebuild reuse an artifact built from different source.
@@ -1466,6 +1495,8 @@ local function buildModules(root: string, outDir: string, config: Config, target
     local parallelChecked: {[string]: boolean} = {}
     local parallelCode: {[string]: string} = {}
     local parallelAccepted: {[string]: boolean} = {}
+    -- What each module a worker checked read, kept with this run's own records.
+    local parallelRecords: {any} = {}
 
     -- A cold whole-project check or build may be done by workers. Their records become
     -- the cache candidate the validator below consumes, as an earlier run's would. It
@@ -1490,8 +1521,10 @@ local function buildModules(root: string, outDir: string, config: Config, target
             reporter = report,
             build = false,
             linked = linked,
+            edgeRecords = edgeRecords ~= nil,
         })
         if produced ~= nil then
+            parallelRecords = produced.edgeRecords or {}
             for name in pairs(produced.records) do
                 parallelChecked[name] = true
             end
@@ -1704,6 +1737,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
     local function compile(name, path, sourceHash)
         local external = path:match("%.d%.nupp$") ~= nil
             or envMod.isDependencyTypePath(inc.env, path) and not linkedModules[name]
+        restoreFor(name, path)
         local result = inc.checkFile(path)
         stats.checkedModules = stats.checkedModules + 1
         local compiled = modules.compileChecked({
@@ -2034,6 +2068,10 @@ local function buildModules(root: string, outDir: string, config: Config, target
     if next(parallelChecked) ~= nil and report.parallelFacts ~= nil then
         report.parallelFacts.rechecked = rechecked
     end
+    -- Every check the session made, the ones a module's reader needed included,
+    -- and the interfaces installed from records instead.
+    stats.sessionChecks = inc.q.stats.checkModule or 0
+    stats.restoredInterfaces = restoring ~= nil and restoring.restored.count or 0
     local factCounts, seenFacts = {}, {}
     local factConsumers, uniqueFacts, selectionChanges = 0, 0, 0
     for _, name in ipairs(order) do
@@ -2080,6 +2118,16 @@ local function buildModules(root: string, outDir: string, config: Config, target
     report:at("persist")
     report:step("saving what this run worked out")
     inc.persist()
+    if edgeRecords ~= nil then
+        local kept = edgeRecords
+        -- Workers' records first: a module this process checked again since says
+        -- what it read here.
+        for _, record in ipairs(parallelRecords) do
+            edges.keep(kept, record)
+        end
+        edges.keepChecked(kept, inc, {})
+        edges.prune(kept)
+    end
     if checkState then
         local checked = {}
         -- A run that looked at the whole source set keeps only what it looked at, which

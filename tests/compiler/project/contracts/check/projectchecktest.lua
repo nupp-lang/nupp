@@ -143,6 +143,42 @@ return {
     remove(dir)
 end
 
+-- A module checked again reads its imports' interfaces. A fresh process has
+-- none of them, and an import reused from the last run is installed from its
+-- record rather than checked again for them.
+function M.aRecheckInstallsReusedInterfacesInsteadOfCheckingThem()
+    local lib = table.concat({"local base = require('base')", "local function answer(): number", "   return base.one()", "end", "return { answer = answer }",}, "\n")
+    local dir = tempProject({
+        ["nupp.lua"] = [[
+return {
+   include = {"src"},
+   build = {outDir = "out", entries = {"main"}},
+}
+]],
+        ["src/main.nupp"] = table.concat({"local lib = require('lib')", "local value: number = lib.answer()", "return value",}, "\n"),
+        ["src/lib.nupp"] = lib,
+        ["src/base.nupp"] = table.concat({"local function one(): number", "   return 1", "end", "return { one = one }",}, "\n"),
+    })
+
+    testAssert.eq(project.check(dir, {stats = {}, diagnostics = {}}), 0)
+
+    write(dir .. "/src/lib.nupp", lib .. "\n-- answers through base\n")
+    local bodyEdit = {}
+    testAssert.eq(project.check(dir, {stats = bodyEdit, diagnostics = {}}), 0)
+    testAssert.eq(bodyEdit.checkedModules, 1, "the edited module is redone")
+    testAssert.eq(bodyEdit.restoredInterfaces, 1, "base is installed from its record")
+    testAssert.eq(bodyEdit.sessionChecks, 1, "and nothing but the edited module is checked")
+
+    write(dir .. "/src/lib.nupp", (lib:gsub("answer = answer", "answer = answer, extra = 1")))
+    local interfaceEdit = {}
+    testAssert.eq(project.check(dir, {stats = interfaceEdit, diagnostics = {}}), 0)
+    testAssert.eq(interfaceEdit.checkedModules, 2, "the edited module and its reader are redone")
+    testAssert.eq(interfaceEdit.restoredInterfaces, 1, "base is installed from its record")
+    testAssert.eq(interfaceEdit.sessionChecks, 2, "and no reused module is checked again")
+
+    remove(dir)
+end
+
 -- A call guarantee is body-derived: gaining or losing one moves no interface, so
 -- nothing an interface hash covers can reach a reader that observed it. The build
 -- records the guarantee as a project dependency of the reader instead, and a warm
