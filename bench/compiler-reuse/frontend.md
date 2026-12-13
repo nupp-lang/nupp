@@ -5,8 +5,8 @@ cores, 48 GiB, macOS 26.7.3) with four check, native and build workers. Every
 build compiled the same sources, core-dev
 [`499729b65`](https://github.com/nupp-lang/nupp/tree/499729b65), so a trial
 differs only in the compiler that builds them. "Before" is the compiler built
-from `499729b65`. "After" is the compiler built from this change, at the
-commit each round names.
+from `499729b65`. "After" is the compiler built from this change at
+`6d7965647`.
 
 ## What the profile showed
 
@@ -29,67 +29,63 @@ the check.
 
 ## Clean self-build
 
-Each trial is a cold `scripts/core-self-build` under the machine's lock for
-heavy Nupp work, with an empty `NUPP_CACHE_HOME` and an empty `build/`. The
-builder sits at an installed-generation path, so the piece store keys pieces
-as the launcher's cold build does. Lowering is the cold catalog's describe,
-prepare and emit wall time. Semantic, record and worker are summed over the
-four workers. Max lane is the most module trees one lane described; that lane
-lowers them all, so it sets the lowering wall time.
+Each trial is a cold `scripts/core-self-build` with an empty
+`NUPP_CACHE_HOME` and an empty `build/`. The builder sits at an
+installed-generation path, so the piece store keys pieces as the launcher's
+cold build does. Lowering is the cold catalog's describe, prepare and emit wall
+time. Semantic is summed over the four workers. Busiest lane is the most module
+trees one lane described. Moved is how many modules lowering placed on another
+lane than the one that checked them.
 
-Round 1 measured the compiler from `05ecbc702`, which sends the interface
-first. Round 2 measured the compiler from `39878f215`, which also leaves a lane
-fetching its records visible to the scheduler as idle. In round 1 both builds
-of a pair ran in one lock hold; pairs 1 and 2 ran while another worktree's
-self-build ran outside the lock, at load averages of 12 to 20, and pair 3 at 5
-to 8. In round 2 each pair ran in one lock hold, and each build waited (up to
-20 minutes) for no other Nupp compiler process and a 1-minute load under 5.
-No build reached that load. The load before each build is in the table. Other
-sessions' processes outside Nupp kept the load from dropping further.
+The measured change is `6d7965647`: interfaces go back before catalog records,
+and after checking, lowering moves one-module components off the busiest lane
+(`parallelcheck.balanceLowering`) to a lane that already holds every interface
+they read, which checks them again and lowers them there. Every build in this
+section produced the same compiler bundle (SHA-256 prefix `1e7627447eaf0fbf`).
 
-| Round | Trial | Load before | Check wall s | Longest chain s | Lowering s | Check + lowering s | Semantic s | Record s | Worker s | Max lane | Build wall s |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| | baseline (`44f2fd7ac`) | | 90.5 | 89.0 | 86.3 | 176.8 | 142.7 | 69.4 | 237.4 | | 238.3 |
-| 1 | before 1 | 12-20 | 123.2 | 120.5 | 113.4 | 236.6 | 184.3 | 105.1 | 316.9 | 216 | 290.1 |
-| 1 | after 1 | 12-20 | 88.9 | 81.3 | 89.4 | 178.3 | 164.5 | 73.6 | 265.5 | 227 | 224.6 |
-| 1 | before 2 | 12-20 | 107.3 | 105.7 | 84.5 | 191.8 | 164.8 | 81.7 | 273.2 | 230 | 235.0 |
-| 1 | after 2 | 12-20 | 89.6 | 81.4 | 102.5 | 192.2 | 164.3 | 77.9 | 267.6 | 242 | 236.0 |
-| 1 | before 3 | 5-8 | 78.6 | 77.5 | 71.5 | 150.1 | 120.5 | 58.9 | 199.0 | 200 | 189.8 |
-| 1 | after 3 | 5-8 | 68.9 | 62.5 | 84.9 | 153.8 | 121.9 | 56.6 | 197.4 | 224 | 192.5 |
-| 2 | before 1 | 8.4 | 81.4 | 80.2 | 75.9 | 157.3 | 128.1 | 60.7 | 207.7 | 250 | 200.2 |
-| 2 | after 1 | 8.7 | 109.6 | 100.5 | 100.4 | 210.0 | 194.7 | 86.3 | 308.1 | 256 | 251.2 |
-| 2 | after 2 | 8.3 | 89.3 | 81.4 | 94.6 | 183.9 | 164.0 | 73.5 | 261.5 | 236 | 226.2 |
-| 2 | before 2 | 3.9 | 84.7 | 83.1 | 74.8 | 159.5 | 130.3 | 62.8 | 213.7 | 212 | 201.9 |
+Each pair ran in one hold of the machine's lock for heavy Nupp work, in
+alternating order. Before each build the script waited until no other Nupp
+compiler build or suite was running (`foreign=0` for every build), then up to
+three minutes for a 1-minute load under 5. Load before is the 1-minute load
+when the build started; processes outside Nupp kept it above 5 for most builds.
 
-Medians of check plus lowering:
+| Pair | Trial | Load before | Check wall s | Longest chain s | Lowering s | Check + lowering s | Semantic s | Busiest lane | Moved | Build wall s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| | baseline (`44f2fd7ac`) | | 90.5 | 89.0 | 86.3 | 176.8 | 142.7 | | | 238.3 |
+| 1 | before | 8.65 | 90.5 | 89.1 | 92.5 | 183.0 | 140.4 | 229 | | 224.8 |
+| 1 | after | 9.83 | 78.5 | 71.8 | 83.5 | 162.0 | 141.2 | 236 | 31 | 203.1 |
+| 2 | after | 6.61 | 74.3 | 67.6 | 81.9 | 156.2 | 134.6 | 211 | 25 | 196.8 |
+| 2 | before | 5.44 | 88.5 | 87.0 | 76.6 | 165.1 | 134.7 | 224 | | 205.9 |
+| 3 | before | 25.00 | 82.2 | 81.2 | 87.6 | 169.9 | 127.1 | 216 | | 215.2 |
+| 3 | after | 6.65 | 83.3 | 75.8 | 91.9 | 175.2 | 145.5 | 228 | 27 | 218.4 |
+| 4 | after | 4.75 | 70.1 | 63.8 | 77.9 | 148.0 | 124.0 | 268 | 29 | 190.9 |
+| 4 | before | 7.77 | 89.3 | 88.5 | 80.9 | 170.2 | 138.7 | 231 | | 212.2 |
+| 5 | before | 28.94 | 84.6 | 83.5 | 70.6 | 155.2 | 129.9 | 216 | | 195.4 |
+| 5 | after | 10.36 | 76.2 | 69.0 | 90.0 | 166.2 | 137.0 | 250 | 25 | 208.1 |
 
-| Set | Before | After | Baseline |
+Medians over the five pairs:
+
+| | Before | After | Baseline |
 | --- | ---: | ---: | ---: |
-| Round 1 (3 pairs) | 191.8 | 178.3 | 176.8 |
-| Round 2 (2 pairs) | 158.4 | 197.0 | 176.8 |
-| All trials | 159.5 | 183.9 | 176.8 |
+| Check wall s | 88.5 | 76.2 | 90.5 |
+| Lowering s | 80.9 | 83.5 | 86.3 |
+| Check + lowering s | 169.9 | 162.0 | 176.8 |
 
-The after times do not meet the bar: the median after check plus lowering is
-above the baseline and above the paired before median.
+- The after median of check plus lowering (162.0 s) is below the baseline
+  (176.8 s) and below the paired before median (169.9 s). After is lower in
+  pairs 1, 2 and 4; in pairs 3 and 5 the before run is lower.
+- The check is shorter in four of five pairs, and its median drops 12.3 s.
+  Lowering moved 25 to 31 modules in each after build, and its median is
+  2.6 s above the before median, against about 20 s above in the earlier
+  trials without balancing (`05ecbc702` and `39878f215`, which these
+  trials replace).
+- Busiest lane counts trees described, which includes the moved modules and
+  the support trees a lane loads, so it is higher after even where lowering
+  is balanced.
 
-- In round 1 the check is shorter in every pair, by 9.7 to 34.3 s, and the
-  longest chain by 15 to 39 s. The chain no longer runs through the core
-  lowering modules (`keptcatalog`, `piecestore`, `corepiece`,
-  `taggedprofile`).
-- Lowering is the same code before and after, but the after runs lower more
-  modules on their busiest lane: a median of 236 against 216. Each lane lowers
-  the modules it checked, so releasing readers before their component's
-  records moves more of the program onto one lane, and lowering takes longer.
-  Round 2's change to the scheduler did not even the lanes out (256 and 236).
-- In round 2 the after runs also spent more summed semantic time (194.7 and
-  164.0 s against 128.1 and 130.3 s), so their check was slower too. Semantic
-  time is the checker's own work on each module and does not depend on the
-  schedule, so this points at load during those builds. Two pairs cannot
-  separate the two causes.
-
-`nupp fixpoint` at `39878f215` reports that the core compiler emits itself
+`nupp fixpoint` at `6d7965647` reports that the core compiler emits itself
 and its runtime outputs byte-identically (stage 3 compiler bundle
-`597a1809cd795ddf7dfb584539e5f5d81ff40132916c8708f73c517aab6be1ad`).
+`c35b49acb01db19a69daec7673bef9c3953c3397adadd62be2dd45b107432542`).
 
 ## Incremental self-build
 
