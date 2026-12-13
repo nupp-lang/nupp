@@ -12,6 +12,99 @@ block0(v0: i64):
 }
 ]]
 
+    -- A sum of the first `count` of 1,024 words, `repeats` times over (at
+    -- least once), each sum added to the answer. Word i holds (i + 1) *
+    -- 0x100000001, so a lane that kept only its low half would show. The
+    -- vector form sums two lanes at a time while two words remain, then
+    -- hands the scalar loop, the same one, what is left; `vector = false`
+    -- gives the scalar loop the whole count.
+    local SUM_WORDS = 1024
+    local SUM_WORD = 0x100000001
+
+    local vectorLoop = [[
+    v21 = vsplat.i64x2 0
+    v22 = iconst.i64 0
+    brif v17, block4(v22, v21), block5(v21)
+block4(v23: i64, v24: v128):
+    v25 = vload.i64x2 v2, v23
+    v26 = vbin.i64x2 add v24, v25
+    v27 = iconst.i64 16
+    v28 = iadd v23, v27
+    v29 = icmp ult v28, v17
+    brif v29, block4(v28, v26), block5(v26)
+block5(v30: v128):
+    v31 = vreduce.i64x2 add v30
+    jump block6(v15, v31)
+]]
+    local scalarStart = [[
+    v22 = iconst.i64 0
+    jump block6(v15, v22)
+]]
+
+    local function sum(name, vector)
+        return (
+            [[
+function %%%s(i64, i64) -> i64 tail {
+    ss0 = explicit_slot %d, align = 16
+block0(v0: i64, v1: i64):
+    v2 = stack_addr.i64 ss0
+    v3 = iconst.i64 0
+    jump block1(v3)
+block1(v4: i64):
+    v5 = iconst.i64 1
+    v6 = iadd v4, v5
+    v7 = iconst.i64 %d
+    v8 = imul v6, v7
+    v9 = iconst.i64 3
+    v10 = ishl v4, v9
+    v11 = iadd v2, v10
+    store v8, v11
+    v12 = iconst.i64 %d
+    v13 = icmp ult v6, v12
+    brif v13, block1(v6), block2()
+block2():
+    v14 = iconst.i64 %d
+    v15 = band v0, v14
+    v16 = iconst.i64 3
+    v17 = ishl v15, v16
+    v18 = iconst.i64 0
+    jump block3(v1, v18)
+block3(v19: i64, v20: i64):
+%sblock6(v32: i64, v33: i64):
+    v34 = icmp ult v32, v0
+    brif v34, block7(), block8()
+block7():
+    v35 = iconst.i64 3
+    v36 = ishl v32, v35
+    v37 = iadd v2, v36
+    v38 = load.i64 v37
+    v39 = iadd v33, v38
+    v40 = iconst.i64 1
+    v41 = iadd v32, v40
+    jump block6(v41, v39)
+block8():
+    v42 = iadd v20, v33
+    v43 = iconst.i64 1
+    v44 = isub v19, v43
+    brif v44, block3(v44, v42), block9()
+block9():
+    return v42
+}
+]]
+        ):format(name, SUM_WORDS * 8, SUM_WORD, SUM_WORDS, vector and -2 or 0, vector and vectorLoop or scalarStart)
+    end
+
+    -- What `sum` answers (wrapping, as the code does).
+    local function summed(count, repeats)
+        return repeats * SUM_WORD * (count * (count + 1) // 2)
+    end
+
+    local sumRuns = {}
+    for _, count in ipairs({0, 1, 2, 3, 17, SUM_WORDS}) do
+        sumRuns[#sumRuns + 1] = {args = {count, 1}, result = summed(count, 1)}
+    end
+    sumRuns[#sumRuns + 1] = {args = {17, 3}, result = summed(17, 3)}
+
     return {
         {
             name = "leaf",
@@ -843,6 +936,138 @@ block3():
             end
         },
         {
+            -- A select reads its comparison's flags, and a mask compared
+            -- with zero is tested in place: neither is made a value.
+            name = "selectflags",
+            text = [[
+function %extend(i64) -> i64 tail {
+block0(v0: i64):
+    v1 = iconst.i64 0x800000000000
+    v2 = band v0, v1
+    v3 = iconst.i64 0
+    v4 = icmp ne v2, v3
+    v5 = iconst.i64 -281474976710656
+    v6 = bor v0, v5
+    v7 = select v4, v6, v0
+    return v7
+}
+]],
+            runs = {
+                {args = {0x800000000001}, result = -0x7fffffffffff},
+                {args = {0x7fffffffffff}, result = 0x7fffffffffff}
+            },
+            check = function(codes)
+                assert(inspect.count(codes, "extend", inspect.isConditionalSet) == 0, "the select's test is a value")
+                assert(#inspect.words(codes, "extend") <= 5, "the mask is not tested in place")
+            end
+        },
+        {
+            -- Two selects of one comparison both read its flags, across
+            -- the add of a literal between them: it is compared once and
+            -- never made a value.
+            name = "sharedselects",
+            text = [[
+function %both(i64, i64, i64, i64) -> i64 tail {
+block0(v0: i64, v1: i64, v2: i64, v3: i64):
+    v4 = icmp ult v0, v1
+    v5 = select v4, v2, v3
+    v6 = iconst.i64 100
+    v7 = iadd v5, v6
+    v8 = select v4, v3, v2
+    v9 = iconst.i64 1000
+    v10 = imul v7, v9
+    v11 = iadd v10, v8
+    return v11
+}
+]],
+            runs = {
+                {args = {1, 2, 3, 4}, result = 103004},
+                {args = {2, 1, 3, 4}, result = 104003},
+                {args = {-1, 1, 3, 4}, result = 104003}
+            },
+            check = function(codes)
+                assert(inspect.count(codes, "both", inspect.isConditionalSet) == 0, "the selects' test is a value")
+                assert(inspect.count(codes, "both", inspect.isConditionalSelect) == 2, "a select of each choice")
+                assert(inspect.count(codes, "both", inspect.isCompare) == 1, "the selects compare once")
+            end
+        },
+        {
+            -- A word at a literal index, scaled by a shift or by a
+            -- multiplication, is read and written at that offset from its
+            -- base: the index is never made, shifted or added.
+            name = "literalindex",
+            text = [[
+function %indexed(i64, i64) -> i64 tail {
+    ss0 = explicit_slot 64, align = 16
+block0(v0: i64, v1: i64):
+    v2 = stack_addr.i64 ss0
+    v3 = iconst.i64 5
+    v4 = iconst.i64 3
+    v5 = ishl v3, v4
+    v6 = iadd v2, v5
+    store v0, v6
+    v7 = iconst.i64 2
+    v8 = iconst.i64 8
+    v9 = imul v7, v8
+    v10 = iadd v2, v9
+    store v1, v10
+    store v1, v2+48
+    store v0, v2+24
+    v11 = load.i64 v2+40
+    v12 = load.i64 v2+16
+    v13 = iconst.i64 6
+    v14 = ishl v13, v4
+    v15 = iadd v2, v14
+    v16 = load.i64 v15
+    v17 = iconst.i64 3
+    v18 = imul v17, v8
+    v19 = iadd v2, v18
+    v20 = load.i64 v19
+    v21 = bxor v11, v20
+    v22 = bxor v12, v16
+    v23 = bor v21, v22
+    v24 = isub v11, v12
+    v25 = iadd v24, v23
+    return v25
+}
+]],
+            runs = {{args = {7, 3}, result = 4}, {args = {100, 1}, result = 99}},
+            check = function(codes)
+                assert(inspect.count(codes, "indexed", inspect.isShiftImmediate) == 0, "a literal index is shifted")
+                assert(inspect.count(codes, "indexed", inspect.isMultiply) == 0, "a literal index is multiplied")
+                assert(inspect.count(codes, "indexed", inspect.isAddShifted) == 0, "a literal index is added")
+                assert(inspect.count(codes, "indexed", inspect.isMoveWide) == 0, "a literal index is made")
+            end
+        },
+        {
+            -- A branch on a comparison something else reads too still
+            -- branches on its flags.
+            name = "sharedflags",
+            text = [[
+function %shared(i64, i64) -> i64 tail {
+block0(v0: i64, v1: i64):
+    v2 = icmp ult v0, v1
+    brif v2, block1(v2), block2(v2)
+block1(v3: i8):
+    v4 = uextend.i64 v3
+    v5 = iconst.i64 10
+    v6 = iadd v4, v5
+    return v6
+block2(v7: i8):
+    v8 = uextend.i64 v7
+    return v8
+}
+]],
+            runs = {{args = {1, 2}, result = 11}, {args = {2, 1}, result = 0}},
+            check = function(codes)
+                -- cmp wN, #0
+                local again = inspect.count(codes, "shared", function(word)
+                    return word & 0xfffffc1f == 0x7100001f
+                end)
+                assert(again == 0, "the branch compares again")
+            end
+        },
+        {
             -- An indirect target loaded for its call alone is loaded into x16.
             name = "dispatch",
             text = [[
@@ -856,6 +1081,146 @@ block0(v0: i64, v1: i64):
             runs = {},
             check = function(codes)
                 assert(inspect.count(codes, "dispatch", inspect.isMoveToScratch) == 0, "moves the target into x16")
+            end
+        },
+        {
+            -- The registers a function preserves are kept past its stack
+            -- slots: in a frame too large for a store's offset to reach them,
+            -- their address is made first (one store once had no encoding).
+            name = "deepframe",
+            text = identity
+            .. [[
+function %deep(i64, i64) -> i64 tail {
+    ss0 = explicit_slot 40000, align = 16
+    sig0 = (i64) -> i64 tail
+    fn0 = %identity sig0
+block0(v0: i64, v1: i64):
+    v2 = iconst.i64 0
+    jump block1(v2, v2)
+block1(v3: i64, v4: i64):
+    v5 = icmp ult v3, v1
+    brif v5, block2(), block3()
+block2():
+    v6 = call fn0(v0)
+    v7 = iadd v4, v6
+    v8 = iconst.i64 1
+    v9 = iadd v3, v8
+    jump block1(v9, v7)
+block3():
+    return v4
+}
+]],
+            runs = {{args = {7, 3}, result = 21}, {args = {5, 0}, result = 0}},
+            check = function(codes)
+                assert(codes.deep.frameBytes > 32768, "the frame is in a store's reach")
+
+                -- The preserved words follow the stack slot, eight scratch
+                -- words and seventeen staging words: x24's first.
+                local words = codes.deep.words
+                local base = (codes.deep.stackOffsets[1] + 40000 + 7) // 8 * 8 + 64 + 17 * 8
+                assert(base > 32760 and base + 5 * 8 <= codes.deep.frameBytes, "the preserved words' place")
+
+                -- How many times `reg` is stored to (or loaded from) its
+                -- word by exactly: keep x16, make the word's page address
+                -- in it, reach the word from there, reload x16. Any other
+                -- access to `reg` through x16 fails.
+                local function accesses(reg, load)
+                    local offset = base + (reg - 24) * 8
+                    local form = load and arm.ldr or arm.str
+                    local n = 0
+                    for at, word in ipairs(words) do
+                        if word & ~(0xfff << 10) == form(8, reg, 16, 0) then
+                            assert(word == form(8, reg, 16, offset & 4095), "x" .. reg .. " is kept at another word")
+                            assert(words[at - 2] == arm.str(8, 16, 23, 8), "x16 is not kept first")
+                            assert(
+                                words[at - 1] == arm.add_imm(64, 16, 23, offset >> 12, 1),
+                                "x16 is not the page of x" .. reg .. "'s word"
+                            )
+                            assert(words[at + 1] == arm.ldr(8, 16, 23, 8), "x16 is not reloaded")
+                            n = n + 1
+                        end
+                    end
+
+                    return n
+                end
+
+                local stores = 0
+                for reg = 24, 28 do
+                    local stored = accesses(reg, false)
+                    assert(stored <= 1, "x" .. reg .. " is stored twice")
+                    -- The function returns at one place.
+                    assert(accesses(reg, true) == stored, "x" .. reg .. " is not loaded as it was stored")
+                    stores = stores + stored
+                end
+                assert(stores > 0, "no preserved register is stored through a made address")
+            end
+        },
+        {
+            -- A wrapping 64-bit sum, two lanes at a time (NUPP_S0_MEASURE=1
+            -- times it against `ssum`). A vector has no slot to spill to.
+            name = "vsum",
+            text = sum("vsum", true),
+            runs = sumRuns,
+            spill = false,
+            measure = {count = SUM_WORDS, result = summed},
+            check = function(codes)
+                assert(inspect.count(codes, "vsum", inspect.isVectorAdd) == 1, "no add.2d, or more than the loop's")
+                assert(inspect.count(codes, "vsum", inspect.isVectorLoadIndexed) == 1, "no ldr q at a register offset")
+                assert(inspect.count(codes, "vsum", inspect.isVectorPairSum) == 1, "the lanes are not summed by addp")
+                -- The accumulator stays in one register round the loop.
+                assert(inspect.count(codes, "vsum", inspect.isVectorMove) <= 1, "the accumulator moves in the loop")
+            end
+        },
+        {
+            -- The same sum by the scalar loop alone.
+            name = "ssum",
+            text = sum("ssum", false),
+            runs = sumRuns,
+            measure = {count = SUM_WORDS, result = summed},
+            check = function(codes)
+                assert(inspect.count(codes, "ssum", inspect.isVectorLoadIndexed) == 0, "the scalar twin loads a vector")
+            end
+        },
+        {
+            -- Two vectors a loop passes back crossed over move whole, all
+            -- 128 bits of each, through the float scratch: a scalar move
+            -- would clear the upper lane. Loaded at immediate offsets.
+            name = "vswap",
+            text = [[
+function %vswap(i64) -> i64 tail {
+    ss0 = explicit_slot 32, align = 16
+block0(v0: i64):
+    v1 = stack_addr.i64 ss0
+    v2 = iconst.i64 5
+    store v2, v1
+    v3 = iconst.i64 7
+    store v3, v1+8
+    v4 = iconst.i64 11
+    store v4, v1+16
+    v5 = iconst.i64 0x1300000000
+    store v5, v1+24
+    v6 = vload.i64x2 v1
+    v7 = vload.i64x2 v1+16
+    jump block1(v0, v6, v7)
+block1(v8: i64, v9: v128, v10: v128):
+    v11 = iconst.i64 1
+    v12 = isub v8, v11
+    brif v12, block1(v12, v10, v9), block2(v9)
+block2(v13: v128):
+    v14 = vreduce.i64x2 add v13
+    return v14
+}
+]],
+            runs = {
+                {args = {1}, result = 12},
+                {args = {2}, result = 0x1300000000 + 11},
+                {args = {3}, result = 12},
+                {args = {4}, result = 0x1300000000 + 11}
+            },
+            spill = false,
+            check = function(codes)
+                assert(inspect.count(codes, "vswap", inspect.isVectorLoad) == 2, "no ldr q at an immediate offset")
+                assert(inspect.count(codes, "vswap", inspect.isVectorMove) >= 3, "the swap is not three whole moves")
             end
         }
     }

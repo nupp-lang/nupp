@@ -331,6 +331,7 @@ function M.environmentsThatKeepNoStoresShareCheckedModules()
         ["src/dep.nupp"] = "module dep\n\nexport function value(): integer return 1 end\n",
     })
     local checkMod = require("nupp.compiler.check")
+
     local function resolve()
         local env = envMod.new(dir, {cache = false})
         local original = checkMod.check
@@ -344,6 +345,7 @@ function M.environmentsThatKeepNoStoresShareCheckedModules()
         local ok, exports = pcall(envMod.resolveModuleExports, env, "dep")
         checkMod.check = original
         assert(ok, tostring(exports))
+
         return checks, exports
     end
 
@@ -378,6 +380,7 @@ local function counting(names, run)
         if name and counts[name] then
             counts[name] = counts[name] + 1
         end
+
         return original(parsed, path, ...)
     end
     local ok, answer = pcall(run)
@@ -423,12 +426,13 @@ end
 -- A module one environment checked holds that environment's prelude types, and they
 -- are the receiving environment's own. Before environments shared a prelude, a
 -- cleanup declared against one environment's `io.File` did not apply to a value of
--- another's, and a warm VM emit wrote different bytes for it (vmemitcachetest's
--- prelude identity cases).
+-- another's, and a warm emit wrote different bytes for it.
 function M.aSharedModuleHoldsTheReceivingEnvironmentsPreludeTypes()
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
-        ["src/handles.nupp"] = [[
+        [
+            "src/handles.nupp"
+        ] = [[
 module handles
 local handles = {}
 export type Handle = io.File
@@ -493,12 +497,16 @@ end
 function M.aCheckThatReadAnIncompleteCycleIsNotShared()
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
-        ["src/cyclea.nupp"] = [[
+        [
+            "src/cyclea.nupp"
+        ] = [[
 module cyclea
 local b = require("cycleb")
 export function value(): number return b.value() end
 ]],
-        ["src/cycleb.nupp"] = [[
+        [
+            "src/cycleb.nupp"
+        ] = [[
 module cycleb
 local a = require("cyclea")
 export function value(): number return 1 end
@@ -522,7 +530,9 @@ end
 function M.aSharedInterfaceReachesNothingOfTheEnvironmentThatMadeIt()
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
-        ["src/twice.nupp"] = [[
+        [
+            "src/twice.nupp"
+        ] = [[
 module twice
 local twice = {}
 @comptime function twice.of(n: integer): integer
@@ -530,7 +540,9 @@ local twice = {}
 end
 export = twice
 ]],
-        ["src/user.nupp"] = [[
+        [
+            "src/user.nupp"
+        ] = [[
 module user
 local twice = require("twice")
 const FOUR = twice.of(2)

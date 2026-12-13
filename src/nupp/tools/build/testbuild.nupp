@@ -297,10 +297,8 @@ function reuse.input(
     for _, path in ipairs(require("nupp.compiler.bundledlist").list("/")) do
         parts[#parts + 1] = "<carried>" .. path .. "\0" .. digest(bundled.source(path) or "missing")
     end
-    local core = rawget(_G, "__nupp_load_image") == nil and os.getenv("NUPP_CORE_RUNTIME") ~= nil
-    local inputs = core and {"NUPP_CORE_COMPILER", "NUPP_CORE_RUNTIME"} or {"NUPP_VM_CLI_IMAGE", "NUPP_VM_BINARY"}
-    parts[#parts + 1] = core and "core" or "vm"
-    for _, name in ipairs(inputs) do
+    parts[#parts + 1] = "core"
+    for _, name in ipairs({"NUPP_CORE_COMPILER", "NUPP_CORE_RUNTIME"}) do
         local path = os.getenv(name)
         if path == nil or path == "" then
             return nil

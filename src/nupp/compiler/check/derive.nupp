@@ -539,7 +539,14 @@ function derive.install(c: state.Checker): derive.Ops
                 )
                 return
             end
-            local bytes = c.env and c.env.externalFile and c.env.externalFile(c.env, absolute) or nil
+            -- A query graph reads the file as a recorded input. An environment
+            -- checked outside one (a chunk lowered for a run) reads it directly.
+            local bytes: string? = nil
+            if c.env and c.env.externalFile then
+                bytes = c.env.externalFile(c.env, absolute)
+            else
+                bytes = fs.readFile and fs.readFile(absolute) or nil
+            end
             if bytes == nil then
                 c.diag("NUPP2810", provider.site.arg.expr or provider.site.arg, "derive.file cannot read " .. absolute)
                 return

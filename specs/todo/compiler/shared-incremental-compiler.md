@@ -32,6 +32,19 @@ already compile eligible edits in two checker modules individually and
 can reuse a compatible compiler restored from CI cache. Use these paths
 and measurements as controls.
 
+The compiler under measurement has one route to machine code, shared by
+ahead-of-time builds and the JIT: the
+[partial-evaluation compiler](partial-evaluation-compiler.md#design)'s
+evaluator, its graph stage and the owned backend. The self-build still
+builds the runtime as generated C and runs the compiler as bytecode on it,
+until that spec's `guest-aot` compiles the compiler bundle through the
+owned backend and `owned-runtime` builds the runtime that way;
+`delete-cemit` then removes generated C. Every measurement here names
+whether the runtime was generated C or owned-backend code, and whether the
+compiler bundle ran as bytecode or as `guest-aot` code, and numbers from
+either side of a switch are not read as one series. Speed work goes into what both keep: checking,
+evaluation, graph passes, pieces and linking.
+
 Build a production daemon only if sharing compiler state across CLI, LSP,
 MCP and hot reload passes the performance and correctness gates below.
 
@@ -205,7 +218,8 @@ covered by compiler cache rules. Different worktrees never share mutable
 graphs. Compatible immutable artifacts may share the existing content cache.
 
 The owner retains query results and compatible emitted module/function
-artifacts. A running target separately owns its loaded-module baseline and
+artifacts, including ahead-of-time code, which is keyed by graph identity
+and backend version (the partial-evaluation compiler's Decision 11). A running target separately owns its loaded-module baseline and
 acknowledged generation. Several targets can consume one source revision while
 running different code. Never expose arbitrary compiler heap objects over IPC.
 

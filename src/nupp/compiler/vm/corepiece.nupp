@@ -271,21 +271,15 @@ export function prepare(state: any, index: integer): nil
     unit.output.entry = 0
     local graphs: {any} = {}
     -- By owner, true when the evaluator built its graph, why it did not for
-    -- any other function, and false for the initializer.
+    -- any other owner, and false for one the profile does not route.
     local routes: {any} = {}
     for at, owner in ipairs(owners) do
         graphs[at] = programgraph.ownerGraph(p, owner, state.profile)
+        -- The routed profile holds the evaluator's graph to the gates
+        -- `functiongraph`'s meets, and says which lowering built the owner.
         local taken = route.taken(state.profile, owner)
         if taken == nil then
             taken = false
-        elseif taken == true then
-            -- The evaluator's graph meets the gates `functiongraph`'s does,
-            -- or the owner is lowered through `functiongraph` after all.
-            local problem = route.refusal(p, owner, graphs[at], state.admission.sitesByOwner[owner.id] or {})
-            if problem ~= nil then
-                graphs[at] = programgraph.ownerGraph(p, owner, route.unrouted(state.profile))
-                taken = {problem}
-            end
         end
         routes[at] = taken
         contracts.enter(unit, owner, graphs[at])

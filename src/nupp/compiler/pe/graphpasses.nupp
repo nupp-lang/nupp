@@ -1,0 +1,119 @@
+--[[
+The pass manager of the graph stage (nupp.compiler.pe.graphstage): what
+runs its optimizations, so that adding, ordering, bounding and measuring
+them is data and not code.
+
+A pass is a named function over a graph that answers how many changes it
+made. A pipeline is a list of stages, each a list of pass names run in
+order, round after round, until a round changes nothing or the stage's
+rounds are spent. Every pass only ever makes the graph better, so stopping
+early is always sound: a budget bounds the rounds and the work, the work of
+a pass being the instructions and blocks of the graph it is given, and a
+stage marked `required` runs once whatever the budget.
+
+Analyses a pass asks for (`analyses.get`) are computed once and kept until
+a pass changes the graph without saying it preserves them.
+
+`run` answers a report: for each pass its runs, changes and seconds, and
+whether the budget ran out.
+]]
+module nupp.compiler.pe.graphpasses
+
+--- The instructions and blocks of `g`: what one run of a pass over it costs.
+export function size(g: any): integer
+    local n = #g.blocks
+    for _, b in ipairs(g.blocks) do
+        n = n + #b.op
+    end
+
+    return n
+end
+
+--- A cache of `makers`' analyses of `g`, each made when first asked for.
+export function analyses(g: any, makers: any): any
+    local made: any = {}
+    local self: any = {}
+
+    function self.get(name: string): any
+        if made[name] == nil then
+            made[name] = assert(makers[name], "graph passes: no analysis " .. name)(g)
+        end
+
+        return made[name]
+    end
+
+    -- Forgets every analysis but those `preserves` names.
+    function self.invalidate(preserves: any): nil
+        for name in pairs(made) do
+            if preserves == nil or not preserves[name] then
+                made[name] = nil
+            end
+        end
+    end
+
+    return self
+end
+
+--- Runs `pipeline`'s stages over `g`, each naming passes of `passes`.
+--- `options.disabled[name]` leaves a pass out, `options.budget.rounds`
+--- caps every stage's rounds and `options.budget.work` the work in all,
+--- `options.check(g, name)` is called after each pass that changed
+--- something, and `options.makers` are the analyses passes may ask for.
+export function run(g: any, passes: any, pipeline: any, options: any?): any
+    local opts: any = options or {}
+    local budget: any = opts.budget or {}
+    local disabled: any = opts.disabled or {}
+    local cache = analyses(g, opts.makers or {})
+    local report: any = {order = {}, passes = {}, work = 0, rounds = 0, exhausted = false}
+
+    local function entry(name: string): any
+        local e = report.passes[name]
+        if e == nil then
+            e = {name = name, runs = 0, changes = 0, seconds = 0.0}
+            report.passes[name] = e
+            report.order[#report.order + 1] = name
+        end
+
+        return e
+    end
+
+    for _, stage in ipairs(pipeline) do
+        local rounds: integer = stage.rounds or 1
+        if budget.rounds ~= nil and not stage.required then
+            rounds = math.min(rounds, budget.rounds)
+        end
+        local round = 0
+        local changed = true
+        while changed and round < rounds do
+            changed = false
+            round = round + 1
+            report.rounds = report.rounds + 1
+            for _, name in ipairs(stage.passes) do
+                local pass = assert(passes[name], "graph passes: no pass " .. name)
+                local spent = budget.work ~= nil and report.work >= budget.work
+                if spent and not stage.required then
+                    report.exhausted = true
+                elseif not disabled[name] then
+                    local e = entry(name)
+                    local started = os.clock()
+                    report.work = report.work + size(g)
+                    local changes: integer = pass.run(g, cache)
+                    e.runs, e.changes = e.runs + 1, e.changes + changes
+                    e.seconds = e.seconds + (os.clock() - started)
+                    if changes > 0 then
+                        changed = true
+                        cache.invalidate(pass.preserves)
+                        if opts.check then
+                            local problem = opts.check(g)
+                            if problem ~= nil then
+                                error("graph passes: after " .. name .. ": " .. problem, 0)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return report
+end

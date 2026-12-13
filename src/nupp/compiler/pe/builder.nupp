@@ -255,7 +255,12 @@ end
 --- answers its id.
 export function new(g: any, options: any?): any
     assert(#g.blocks == 0, "the builder makes every block")
-    assert(g.nativePhysical == nil and g.map == nil, "physical and map graphs are outside the builder")
+    assert(g.map == nil, "map graphs are outside the builder")
+    -- A physical graph's sidecar names values by id, and the builder numbers
+    -- them anew, so it builds one only while no value has a descriptor.
+    if g.nativePhysical ~= nil and next(g.nativePhysical.values) ~= nil then
+        error("evaluate: unsupported physical pointer value in a built graph", 0)
+    end
     g.frames = {}
     local s = {
         g = g,
@@ -427,7 +432,9 @@ export function read(s: any, var: integer): any
     else
         where = open(s)
     end
-    local value = readIn(s, where, var)
+    -- A parameter already removed for another stands for that one, which
+    -- the use marks instead.
+    local value = resolve(s, readIn(s, where, var))
     local phi = not known(value) and s.phiOf[value] or nil
     if phi then
         phi.escaped = true
@@ -627,6 +634,12 @@ end
 --- outside it is read from before the loop, so a known value stays known.
 --- Temporaries made inside the loop need not be listed.
 export function loop(s: any, writes: any?): any
+    local at = s.current
+    if type(at) == "table" and #at.entries > 1 then
+        -- Paths still to meet meet first: the header reads what the loop
+        -- does not write from its one entry, which must hold every path's.
+        open(s)
+    end
     local header = newBlock(s)
     jumpTo(s, header)
     s.current = header
@@ -727,8 +740,11 @@ export function endLoop(s: any, lp: any): nil
 end
 
 -- Rewrites every value operand of block `b`'s instructions and terminator
--- through `map(v)`, copying an operand list only when it changes.
-local function mapOperands(b: any, map: any): nil
+-- through `map(v)`. An instruction's operand list is rewritten in place:
+-- what emitted it may hold the list to know its instruction again, as a
+-- native service holds the row a return is staged after. Only a list
+-- `shared` counts under two instructions is copied when it changes.
+local function mapOperands(b: any, map: any, shared: {[any]: integer}): nil
     local ops, allArgs = b.op, b.args
     for i = 1, #ops do
         local sig, args = parsed[ops[i]], allArgs[i]
@@ -737,7 +753,9 @@ local function mapOperands(b: any, map: any): nil
             local a = args[j]
             if type(a) == "number" and valueOperand(sig, j) then
                 local mapped = map(a)
-                if mapped ~= a then
+                if mapped ~= a and shared[args] == 1 then
+                    args[j] = mapped
+                elseif mapped ~= a then
                     if copy == nil then
                         copy = {}
                         for k = 1, #args do
@@ -851,6 +869,9 @@ end
 export function finish(s: any): any
     assert(s.current == nil, "the last block has no terminator")
     local g = s.g
+    if g.nativePhysical ~= nil and next(g.nativePhysical.values) ~= nil then
+        error("evaluate: unsupported physical pointer value in a built graph", 0)
+    end
     local blocks = g.blocks
     s.carry, s.carried = {}, {}
     for id = 1, #blocks do
@@ -858,11 +879,22 @@ export function finish(s: any): any
         s.carry[id], s.carried[id] = {}, {}
     end
     materialize(s)
+    -- How many instructions hold each operand list.
+    local shared: {[any]: integer} = {}
     for id = 1, #blocks do
-        mapOperands(blocks[id], function(v: integer): integer
-            s.work = s.work + 1
-            return use(s, id, v)
-        end)
+        for _, args in ipairs(blocks[id].args) do
+            shared[args] = (shared[args] or 0) + 1
+        end
+    end
+    for id = 1, #blocks do
+        mapOperands(
+            blocks[id],
+            function(v: integer): integer
+                s.work = s.work + 1
+                return use(s, id, v)
+            end,
+            shared
+        )
     end
     for id = 1, #blocks do
         for _, phi in ipairs(s.phis[id]) do

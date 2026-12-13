@@ -22,7 +22,6 @@ export const MUL: uint64 = 2ULL
 export const MOD: uint64 = 3ULL
 const HIGH16: uint64 = 0xffff000000000000ULL
 const SIGN48: uint64 = 0x0000800000000000ULL
-const HIGH17: uint64 = 0xffff800000000000ULL
 const SIGN64: uint64 = 0x8000000000000000ULL
 
 -- Non-number words report why arithmetic produced no value: TRUE for an
@@ -42,8 +41,9 @@ local function integerBits(value: uint64): uint64
 end
 
 local function integerValue(bits: uint64): uint64
-    local high = bits & HIGH17
-    if high == 0ULL or high == HIGH17 then
+    -- In range exactly when adding half the range leaves the high bits
+    -- clear: one test for both signs.
+    if (bits + SIGN48) & HIGH16 == 0ULL then
         return values.TAG_INTEGER | (bits & values.PAYLOAD)
     end
 

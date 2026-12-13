@@ -103,26 +103,6 @@ export function install(
         end
     end
 
-    -- The VM's own implementation of a standard module, where it has one: it
-    -- replaces the checkout's LuaJIT spelling wherever that would be found.
-    local function vmOverride(name: string): string?
-        local root = envMod.compilerRoot()
-        if not root or envMod.packageNamespace(name) ~= "nupp" or not rawget(_G, "__nupp_load_image") then
-            return nil
-        end
-        if name == "simd" then
-            return root .. "/vm/lib/nupp/vm/simdbinding.nupp"
-        end
-        local path = root .. "/vm/lib/" .. name:gsub("%.", "/") .. ".nupp"
-        local file = io.open(path, "rb")
-        if not file then
-            return nil
-        end
-        file:close()
-
-        return path
-    end
-
     -- The VM's own modules are written over primitives only the VM declares, so
     -- they are checked where those declarations and their sibling VM modules
     -- resolve first, as the image builder checks them.
@@ -146,10 +126,6 @@ export function install(
         if compiling then
             return
         end
-        local override = vmOverride(name)
-        if override then
-            return loadPath(name, override, vmModuleEnv(), name == "simd" and "nupp.vm.simdbinding" or name)
-        end
         local path = envMod.findRuntimeModulePath(env, name)
         if not path then
             return ("\n\tno nupp source for module '%s'"):format(name)
@@ -167,10 +143,6 @@ export function install(
         local root = envMod.compilerRoot()
         if compiling then
             return
-        end
-        local override = vmOverride(name)
-        if override then
-            return loadPath(name, override, vmModuleEnv(), name == "simd" and "nupp.vm.simdbinding" or name)
         end
         local file = env.bundledImplementation and env.bundledImplementation(name)
         local source = file and require("nupp.compiler.bundled").source(file) or nil
@@ -194,10 +166,8 @@ export function install(
     end
 
     local installedLoader = loadLjppModule
-    -- package.preload remains authoritative, matching Lua's normal semantics,
-    -- and on the VM so does the running image, which carries the VM's own
-    -- implementations of standard modules the checkout spells for LuaJIT.
-    table.insert(loaders, rawget(_G, "__nupp_load_image") and 3 or 2, installedLoader)
+    -- package.preload remains authoritative, matching Lua's normal semantics.
+    table.insert(loaders, 2, installedLoader)
     loaders[#loaders + 1] = loadStandardModule
 
     local installed = true

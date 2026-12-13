@@ -208,6 +208,13 @@ eval = function(f: any, e: any): any
             error("interpret: global " .. tostring(e.name) .. " is run-time state", 0)
         end
         return _G[e.name]
+    elseif kind == "module" then
+        -- A required module is the run's, which a build-time
+        -- interpretation does not load.
+        if f.state.charge ~= nil then
+            error("interpret: module " .. tostring(e.name) .. " is run-time state", 0)
+        end
+        return require(e.name)
     elseif kind == "unop" then
         return numeric.unary(e.op, eval(f, e.operand))
     elseif kind == "binop" then
@@ -224,6 +231,8 @@ eval = function(f: any, e: any): any
         return call(f, e)[1]
     elseif kind == "prim" then
         return prim(f, e)[1]
+    elseif kind == "index" and e.rowField then
+        error("interpret: a field of a columnar view's row", 0)
     elseif kind == "index" then
         return eval(f, e.object)[eval(f, e.key)]
     elseif kind == "new" then
@@ -236,6 +245,13 @@ eval = function(f: any, e: any): any
         return eval(f, e.operand)
     elseif kind == "vararg" then
         return f.varargs[1]
+    elseif kind == "seq" then
+        -- Statements run for the value after them. One that leaves the
+        -- function or a loop from inside an expression is not followed.
+        if exec(f, e.stats) ~= NORMAL then
+            error("interpret: an exit inside an expression", 0)
+        end
+        return eval(f, e.value)
     end
 
     error("interpret: unknown expression " .. tostring(kind))
@@ -310,16 +326,30 @@ exec = function(f: any, stats: {any}): integer
             end
         elseif kind == "set" then
             write(f, s.var, eval(f, s.value))
+        elseif kind == "store" and s.global then
+            -- A global is the run's own state, which a build-time
+            -- interpretation never writes.
+            if f.state.charge ~= nil then
+                error("interpret: global " .. tostring(s.name) .. " is run-time state", 0)
+            end
+            rawset(_G, s.name, eval(f, s.value))
+        elseif kind == "store" and s.rowField then
+            error("interpret: a field of a columnar view's row", 0)
         elseif kind == "store" then
             local object = eval(f, s.object)
             local key = eval(f, s.key)
             object[key] = eval(f, s.value)
         elseif kind == "eval" then
             evalList(f, {s.value})
+        elseif kind == "function" and s.assigns then
+            -- `function f()` assigns the local declared before it.
+            write(f, s.var, closure(f, s.fn))
         elseif kind == "function" then
             -- Declared first, so the closure sees itself.
             declare(f, s.var, nil)
             write(f, s.var, closure(f, s.fn))
+        elseif kind == "pragma" then
+            -- A pragma is checked; the statement it scopes follows it.
         elseif kind == "if" then
             local signal = exec(f, numeric.truthy(eval(f, s.test)) and s.yes or s.no)
             if signal ~= NORMAL then
