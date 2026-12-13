@@ -28,6 +28,13 @@ hook refuses the evaluator refuses, and a built graph the verifier refuses
 is refused too, so `functiongraph` builds every unit whose descriptors the
 builder's layout of values would part from what was issued against them.
 
+A scoped unit that makes an owner holds it by the evaluator's cleanup
+protocol (nupp.compiler.pe.cleanups), which the native profile's cleanup
+variant lowers as it does for `functiongraph`: the owner's release where its
+scope ends, on every return that does not answer it and on the failure edge
+of each call, and the scope's status asked after. A unit that receives an
+owner is `functiongraph`'s.
+
 The evaluator refuses a unit by raising "evaluate: unsupported ..." (or the
 core form's "core form: unsupported ..."), and `graph` gives only a refused
 unit to `functiongraph`. Anything else the evaluator raises is a fault of
@@ -39,10 +46,12 @@ its own, which `graph` raises as it is.
 module nupp.compiler.pe.units
 
 const {type Module} = require("nupp.compiler.pe.coreform")
+local cleanups = require("nupp.compiler.pe.cleanups")
 local constructions = require("nupp.compiler.vm.construction")
 local coreform = require("nupp.compiler.pe.coreform")
 local evaluate = require("nupp.compiler.pe.evaluate")
 local finalframe = require("nupp.compiler.vm.nativeframecontract")
+local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local graphs = require("nupp.compiler.vm.graph")
 local lower = require("nupp.compiler.vm.lower")
 local nativegraph = require("nupp.compiler.vm.nativegraph")
@@ -67,11 +76,12 @@ local function need(ok: any, message: string): any
 end
 
 -- What the evaluator refuses of a unit's physical sidecar, the descriptors
--- its graph keeps by value: nil when it refuses none. A scoped unit holds no
--- owner, since its calls transfer none and its return releases none.
+-- its graph keeps by value: nil when it refuses none. A scoped unit that
+-- does not hold owners by the cleanup protocol (`d.held`) holds none, since
+-- its calls transfer none and its return releases none.
 local function sidecar(d: any): string?
     local held = d.g.nativePhysical
-    if held == nil or d.profile == nil then
+    if held == nil or d.profile == nil or d.held ~= nil then
         return nil
     end
     for _, descriptor in pairs(held.values) do
@@ -174,7 +184,8 @@ local function context(d: any, rules: any, owner: any, operand: any): (any, any)
     end
     ctx.beforeCall = function(node: any): nil
         -- `functiongraph` transfers here the owners a call takes. The
-        -- evaluator builds no unit that holds one (`sidecar`), so a call
+        -- evaluator builds no unit whose call takes one (`cleanups.refusal`
+        -- of a unit that holds owners, `sidecar` of any other), so a call
         -- that moves one is refused rather than left without its transfer.
         if #(node.automaticOwnerMoves or {}) > 0 or node.kind == "methodCall" and node.takesReceiver then
             rules.refuse("call that takes an owner")
@@ -184,8 +195,8 @@ local function context(d: any, rules: any, owner: any, operand: any): (any, any)
         return true
     end
 
-    local function failure(node: any): any
-        if d.profile ~= nil then
+    local function failure(node: any, prepared: boolean?): any
+        if d.profile ~= nil and not prepared then
             -- A scoped leaf retains what its failure must before it leaves,
             -- in the block that fails.
             ctx.block = rules.block()
@@ -200,12 +211,21 @@ local function context(d: any, rules: any, owner: any, operand: any): (any, any)
     end
 
     ctx.afterCall = function(node: any, value: integer?, success: integer): integer?
+        if d.held ~= nil then
+            -- The failure edge releases the owners the unit holds.
+            return d.held.afterCall(node, value, success)
+        end
         rules.unless(success, function(): any
             return failure(node)
         end)
+
         return value
     end
     ctx.fail = function(node: any): nil
+        if d.held ~= nil then
+            d.held.fail(node)
+            return
+        end
         rules.finish(failure(node))
     end
 
@@ -215,7 +235,12 @@ end
 -- Whether `why`, raised under a hook of the native profile, is the
 -- profile's refusal of the construct rather than a fault.
 local function profileRefusal(why: any): boolean
-    return type(why) == "string" and (why:find("^native graph: ") ~= nil or why:find("^native physical: ") ~= nil)
+    return type(why) == "string"
+        and (
+            why:find("^native graph: ") ~= nil
+            or why:find("^native physical: ") ~= nil
+            or why:find("^native cleanup: ") ~= nil
+        )
 end
 
 -- `lower(...)`, a lowering the native profile makes of construct `what`.
@@ -427,6 +452,10 @@ export function lowered(d: any, rules: any, args: any, e: any): any
     if value == nil then
         return pack()
     end
+    if d.held ~= nil and n.kind == "call" and functioncleanup.freshOwner(n) then
+        -- A fresh owner is its statement's until what receives it takes it.
+        d.held.trackTemporary(n, value)
+    end
 
     return pack(value)
 end
@@ -469,6 +498,66 @@ local function scopedLeave(d: any, rules: any, owner: any, node: any): nil
     rules.unless(success, function(): any
         return failure(node)
     end)
+end
+
+-- The native profile's cleanup variant as the cleanup protocol calls it
+-- for a unit that holds owners (`cleanups.start`): each lowering made
+-- through `rules`, in the block being built, by the hook `functiongraph`
+-- calls. The protocol's own context holds its hooks alone, so each hook
+-- here makes the context the native lowering reads.
+local function holding(d: any, rules: any, owner: any): any
+    local profile = d.profile
+
+    local function here(operand: any?): (any, any)
+        local ctx, failure = context(d, rules, owner, operand or function(): any
+            return rules.refuse("operand of a release")
+        end)
+        ctx.block = rules.block()
+
+        return ctx, failure
+    end
+
+    local made: any = {}
+    made.cleanupPlan = function(_: any, site: any, t: any, chain: any, holder: any): any
+        return hooked(rules, "owner", profile.cleanupPlan, here(), site, t, chain, holder)
+    end
+    made.cleanupAllowed = function(_: any, node: any, plan: any): integer
+        return profile.cleanupAllowed(here(), node, plan)
+    end
+    made.cleanupRun = function(_: any, node: any, plan: any, value: integer, reason: string): nil
+        profile.cleanupRun(here(), node, plan, value, reason)
+    end
+    made.cleanupStatus = function(_: any, node: any): integer
+        return profile.cleanupStatus(here(), node)
+    end
+    made.beforeFailure = function(_: any, node: any): nil
+        profile.beforeFailure(here(), node or owner.node)
+    end
+    made.failure = function(_: any, node: any): nil
+        local _, failure = here()
+        rules.finish(failure(node, true))
+    end
+    made.stageReturn = function(_: any, node: any, falling: boolean, value: integer?): any
+        local ctx = here(function(_: any, _: string?): integer
+            return need(value, "return without its value")
+        end)
+
+        return need(hooked(rules, "return", profile.stageReturn, ctx, node, falling), "return was not staged")
+    end
+    made.rootReturn = function(_: any, node: any, stage: any, kept: any): any
+        return profile.rootReturn(here(), node, stage, kept)
+    end
+    made.finishReturn = function(_: any, node: any, stage: any, values: any, plan: any): nil
+        local ctx = here()
+        local block = ctx.block
+        profile.finishReturn(ctx, node, stage, values, plan)
+        rules.finish(need(block.term, "staged return made no terminator"))
+    end
+    made.missingLocal = function(): any
+        return rules.refuse("owner a repeat's continue skips in a scoped unit")
+    end
+
+    return made
 end
 
 -- Per unit session, each module's core form, the refusals of each function
@@ -608,6 +697,15 @@ export function evaluated(owner: any, options: any, profile: any): any
     -- What the unit receives, before anything is evaluated.
     local received = sidecar(d)
     need(received == nil, "unsupported " .. tostring(received))
+    -- A scoped unit that makes an owner holds it by the cleanup protocol,
+    -- where it makes none the protocol does not release.
+    local holds = scoped and cleanups.acquires(owner)
+    if holds then
+        local unreleased = cleanups.refusal({byBody = {}}, owner, true)
+        if unreleased ~= nil then
+            error(unreleased, 0)
+        end
+    end
     local out = evaluate.specialize(held.m, owner.name, {}, {
         profile = "build",
         abi = "leaf",
@@ -621,7 +719,11 @@ export function evaluated(owner: any, options: any, profile: any): any
             return lowered(d, rules, args, e)
         end,
         unit = hooks(d),
-        leaves = scoped and function(rules: any, node: any): nil
+        holds = holds and function(rules: any, ctx: any): (any, any)
+            d.held = ctx
+            return holding(d, rules, owner), owner
+        end or nil,
+        leaves = scoped and not holds and function(rules: any, node: any): nil
             scopedLeave(d, rules, owner, node)
         end or nil,
         returns = function(rules: any, value: integer?, node: any, falling: boolean): nil

@@ -2526,6 +2526,7 @@ eval = function(ev: any, e: any): any
     -- A value written into a moved (or never filled) owner takes over its
     -- release from here, as `functiongraph`'s `expression` hands it on.
     if ev.cleanups ~= nil
+        and ev.unit == nil
         and e.node ~= nil
         and ev.coreOf[e.node] == e
         and cleanups.refills(ev, e.node)
@@ -3263,7 +3264,7 @@ local function returnFrom(ev: any, s: any): nil
         decide(ev, s.values[1] or {kind = "const", value = nil}, f.decision.yes, f.decision.no)
         return
     end
-    if ev.cleanups ~= nil then
+    if ev.cleanups ~= nil and ev.unit == nil then
         -- The values are staged and the owners released before the return.
         -- An or-exit's return stages the values the core form computed.
         local staged = s.staged or {}
@@ -3315,7 +3316,12 @@ local function returnFrom(ev: any, s: any): nil
         if ev.result ~= "nil" then
             value = lift(ev, s, settle(results[1] or K(nil)), ev.result)
         end
-        ev.options.returns(primitiveRules(ev, s), value, s.node, false)
+        if ev.cleanups ~= nil then
+            -- A unit that holds owners releases them between the two.
+            cleanups.ret(ev, s.node, false, value)
+        else
+            ev.options.returns(primitiveRules(ev, s), value, s.node, false)
+        end
         return
     end
     if f.exit == nil then
@@ -3651,7 +3657,7 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             guestCaptureWrite(ev, s, eval(ev, s.value))
         elseif kind == "set" and ev.m.vars[s.var].owner == nil then
             refuse(ev, s, "write of module state " .. ev.m.vars[s.var].name)
-        elseif kind == "set" and ev.cleanups ~= nil then
+        elseif kind == "set" and ev.cleanups ~= nil and ev.unit == nil then
             write(ev, s, varSlot(ev, s.var), delivered(ev, s, eval(ev, s.value)))
         elseif kind == "set" and ev.unit ~= nil then
             write(ev, s, varSlot(ev, s.var), unitBound(ev, s, s.var, eval(ev, s.value), false))
@@ -3902,11 +3908,20 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
         end
         bindScope(ev, n)
     end
+    if options.holds then
+        -- A unit that holds owners releases them by the cleanup protocol,
+        -- lowered by the profile its ABI binds to these rules.
+        ev.ctx = {}
+        local profile, owner = options.holds(primitiveRules(ev, fn), ev.ctx)
+        cleanups.start(ev, profile, owner, true)
+    end
     if options.entry then
         options.entry(primitiveRules(ev, fn))
     end
     exec(ev, fn.body)
-    if builder.reachable(b) and options.returns then
+    if builder.reachable(b) and ev.cleanups ~= nil then
+        cleanups.ret(ev, fn.node, true, nil)
+    elseif builder.reachable(b) and options.returns then
         options.returns(primitiveRules(ev, fn), nil, fn.node, true)
     elseif builder.reachable(b) then
         builder.ret(b, result ~= "nil" and materialize(ev, K(zero(result))) or nil)

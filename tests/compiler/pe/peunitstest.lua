@@ -36,7 +36,8 @@ local UNBUILT = {
     foreignValue = "^evaluate: unsupported module binding nupp_pe_units_probe at %d+:%d+ ",
     pointerTruth = "^evaluate: unsupported pointer used as a truth value at %d+:%d+ ",
     nilWord = "^evaluate: unsupported nil in a variable of kind uint64 at %d+:%d+ ",
-    unnarrowedCast = "^evaluate: unsupported cast the native profile refuses %(pointer cast requires nonnullable source%) at %d+:%d+ "
+    unnarrowedCast = "^evaluate: unsupported cast the native profile refuses %(pointer cast requires nonnullable source%) at %d+:%d+ ",
+    ownerTakenByCall = "^evaluate: unsupported function that acquires cleanups: call that takes an owner in a scoped unit at %d+:%d+ "
 }
 local FIXTURE_ROOTS = {
     "nullLoad",
@@ -50,13 +51,15 @@ local FIXTURE_ROOTS = {
     "guardedStore",
     "guardedParameter",
     "ownerFromCall",
-    "ownerHeldToReturn"
+    "ownerHeldToReturn",
+    "ownerReleasedAtScopeEnd",
+    "twoOwners"
 }
 
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
 -- The fewest units the evaluator builds: the count only goes up.
-local FLOOR = 1430
+local FLOOR = 1505
 
 local routed
 
@@ -630,7 +633,8 @@ end
 -- may be nil, refused where it is written and not raised from the builder
 -- where the word is read; a cast of a pointer that may be nil; and a
 -- pointer read behind a nil test written with `not`, whose graph holds no
--- null guard the physical verifier reads.
+-- null guard the physical verifier reads; and, of a unit that holds an
+-- owner, a call that takes it.
 function M.whatFunctiongraphRefusesOfAUnitIsRefused()
     local r = runtime()
     for name, reason in pairs(UNBUILT) do
@@ -680,39 +684,109 @@ function M.aProvenScopedUnitReturnsAnEarlierBlocksValue()
     assert(calls ~= nil and staged ~= nil and staged ~= calls, "the return is staged where its value is made")
 end
 
--- A scoped unit that makes an owner through a call result is refused for
--- the owner, as one that receives an owner is: `functiongraph` builds it.
-function M.aScopedUnitThatMakesAnOwnerIsRefused()
-    local r = runtime()
-    local item = assert(r.resolved[FIXTURE .. ".ownerFromCall"])
-    assert(item.profile ~= basegraph, "the unit is not scoped")
-    local route = units.taken(item.owner)
-    assert(tostring(route):find("evaluate: unsupported owner in a scoped unit", 1, true), tostring(route))
-end
-
--- One with no statement call after the owner is made is refused where the
--- call that makes it answers: nothing later in the unit refuses it, so this
--- holds the check the evaluator makes of a value call's result.
-function M.aScopedUnitThatHoldsAnOwnerToItsReturnIsRefusedWhereItIsMade()
-    local r = runtime()
-    local item = assert(r.resolved[FIXTURE .. ".ownerHeldToReturn"])
-    assert(item.profile ~= basegraph, "the unit is not scoped")
-    local line, column, within = 0, nil, false
-    for text in (fs.readFile(FIXTURE_PATH) .. "\n"):gmatch("(.-)\n") do
-        line = line + 1
-        if within then
-            column = text:find("strings.open(", 1, true)
-        end
-        within = within or text:find("function ownerHeldToReturn", 1, true) ~= nil
-        if column then
-            break
+-- What a unit calls, in order, run over memory that holds zeros, so its
+-- scope reads as clean and its backing as not retained: each callee by its
+-- last name, an `open` numbered as it is made and a `close` by the `open`
+-- whose answer it is given. Callee `answers[name]` answers that word and
+-- any other a new address; the call of `fails`, when given, leaves an error
+-- in the scope, as a callee that fails does. With `retained` the scope's
+-- backing is retained from the start.
+local function calls(r, name, machine, answers, fails, retained)
+    local item = r.resolved[FIXTURE .. "." .. name]
+    local offsets = service.layout({g = item.graph}).offsets
+    local failed = offsets.error
+    local memory = {bytes = table.move(blank, 1, BYTES, 1, {}), stackBase = STACK}
+    local arguments = {}
+    for index = 1, machine.nparams[1] do
+        arguments[index] = 512 * index
+        if retained then
+            -- Whichever argument is the scope.
+            memory.bytes[arguments[index] + offsets.retainBacking + 1] = 1
         end
     end
-    assert(column, "the fixture opens no builder")
+    local trace, opened, opens = {}, {}, 0
+    local hooks = {
+        call = function(import, _, passed)
+            local callee = machine.importNames[import]:match("([%w_]+)$")
+            local answer = answers and answers[callee] or 3072 + 8 * #trace
+            if callee == "open" then
+                opens = opens + 1
+                opened[answer] = opens
+                callee = callee .. opens
+            elseif callee == "close" then
+                for _, word in ipairs(passed) do
+                    callee = opened[word] and "close" .. opened[word] or callee
+                end
+            end
+            trace[#trace + 1] = callee
+            if callee == fails then
+                -- Whichever argument is the scope, its status says so.
+                for _, address in ipairs(arguments) do
+                    memory.bytes[address + failed + 1] = 1
+                end
+            end
+
+            return oracle.OK, answer, 0
+        end
+    }
+    local result = oracle.run(machine, arguments, memory, hooks, 10000)
+
+    return table.concat(trace, " ") .. " -> " .. result.status
+end
+
+-- The calls of fixture `name`, which the evaluator builds, and that they
+-- are the calls of `functiongraph`'s unit of it.
+local function released(r, name, answers, fails, retained)
+    local mine = calls(r, name, fixture(r, name), answers, fails, retained)
+    test.eq(mine, calls(r, name, reference(r, FIXTURE .. "." .. name), answers, fails, retained), name)
+
+    return mine
+end
+
+-- A scoped unit that makes an owner releases it as it returns, on each
+-- return, after the value it answers is computed.
+function M.aScopedUnitReleasesItsOwnerAsItReturns()
+    local r = runtime()
+    assert(r.resolved[FIXTURE .. ".ownerHeldToReturn"].profile ~= basegraph, "the unit is not scoped")
+    test.eq(released(r, "ownerHeldToReturn", {appendString = 0}), "guestheap open1 appendString finish close1 -> 0")
+    test.eq(released(r, "ownerHeldToReturn", {appendString = 1}), "guestheap open1 appendString close1 -> 0")
+end
+
+-- An owner is released where the block that declares it ends, before what
+-- follows the block.
+function M.aScopedUnitReleasesItsOwnerWhereItsScopeEnds()
+    local r = runtime()
+    test.eq(released(r, "ownerReleasedAtScopeEnd"), "guestheap open1 appendString close1 checked -> 0")
+end
+
+-- An owner held across a call that fails, or a raise, is released on that
+-- failure's edge, with nothing of the unit run after it, and one made by a
+-- call that fails was never held.
+function M.aScopedUnitReleasesItsOwnerWhereACallFails()
+    local r = runtime()
     test.eq(
-        units.taken(item.owner),
-        ("evaluate: unsupported owner in a scoped unit at %d:%d in ownerHeldToReturn"):format(line, column)
+        released(r, "ownerHeldToReturn", {appendString = 0}, "appendString"),
+        "guestheap open1 appendString close1 -> 0"
     )
+    test.eq(released(r, "ownerHeldToReturn", nil, "open1"), "guestheap open1 -> 0")
+    local raised = released(r, "ownerFromCall", {appendString = 1})
+    assert(raised:find("^guestheap open1 appendString [%w_]+ close1 %-> 0$"), raised)
+    test.eq(released(r, "ownerFromCall", {appendString = 0}), "guestheap open1 appendString finish close1 -> 0")
+end
+
+-- Two owners are released last made first, on a return and on a failure,
+-- and a failure between the two releases the one that was made.
+function M.aScopedUnitReleasesItsOwnersLastMadeFirst()
+    local r = runtime()
+    test.eq(released(r, "twoOwners"), "guestheap open1 open2 appendString close2 close1 -> 0")
+    test.eq(released(r, "twoOwners", nil, "open2"), "guestheap open1 open2 close1 -> 0")
+end
+
+-- A scope whose backing is retained keeps its owners: no release runs.
+function M.aScopedUnitKeepsItsOwnerWhereItsBackingIsRetained()
+    local r = runtime()
+    test.eq(released(r, "ownerHeldToReturn", {appendString = 0}, nil, true), "guestheap open1 appendString finish -> 0")
+    test.eq(released(r, "twoOwners", nil, nil, true), "guestheap open1 open2 appendString -> 0")
 end
 
 -- Only a refusal sends a unit to `functiongraph`: what else the evaluator

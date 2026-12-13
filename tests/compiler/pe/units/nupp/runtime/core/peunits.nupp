@@ -118,8 +118,10 @@ export function unnarrowedCast(p: voidptr?): uint64
     end
 end
 
--- A scoped unit that makes an owner through a call result: the builder
--- `open` answers, which the unit's return and its failure release.
+-- Scoped units that make an owner through a call result: the builder
+-- `open` answers, which each releases where `functiongraph` does. This one
+-- holds it across a call that may fail and a raise of its own, and
+-- releases it on the failure edge of each and as it returns.
 export function ownerFromCall(ctx: voidptr, text: uint64): uint64
     local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
@@ -135,8 +137,7 @@ export function ownerFromCall(ctx: voidptr, text: uint64): uint64
 end
 
 -- The same with no statement call after the owner is made, as
--- `hostfiles.openFile` is written: only the check made where `open`
--- answers refuses it.
+-- `hostfiles.openFile` is written: each return releases it.
 export function ownerHeldToReturn(ctx: voidptr, text: uint64): uint64
     local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
@@ -148,6 +149,49 @@ export function ownerHeldToReturn(ctx: voidptr, text: uint64): uint64
         end
 
         return strings.finish(h, builder)
+    end
+end
+
+-- An owner of a block that ends before the unit does: released where the
+-- block ends, before the call after it.
+export function ownerReleasedAtScopeEnd(ctx: voidptr, text: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        do
+            local guard = strings.open(h, state as strings.Builder*)
+            local _ = strings.appendString(h, state as strings.Builder*, text)
+        end
+
+        return checked(text)
+    end
+end
+
+-- Two owners, released last made first.
+export function twoOwners(ctx: voidptr, text: uint64): uint64
+    local left = strings.Builder(0ULL, 0ULL)
+    local right = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local first = strings.open(h, left as strings.Builder*)
+        local last = strings.open(h, right as strings.Builder*)
+
+        return strings.appendString(h, right as strings.Builder*, text)
+    end
+end
+
+-- What neither lowering builds of a unit that holds an owner: a call that
+-- takes it, since the native profile passes a pointer only as lent.
+export function ownerTakenByCall(ctx: voidptr, text: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local guard = strings.open(h, state as strings.Builder*)
+        if text == 7ULL then
+            strings.close(guard)
+        end
+
+        return checked(text)
     end
 end
 

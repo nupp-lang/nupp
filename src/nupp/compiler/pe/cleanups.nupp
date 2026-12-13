@@ -35,6 +35,17 @@ as it was.
 
 `refusal` names every other cleanup construct a function holds, which the
 evaluator refuses before it starts and `route` records.
+
+A scoped native unit (nupp.compiler.pe.units) holds its owners by the same
+protocol under the native profile's cleanup variant, with what that variant
+adds: a release runs only where the scope's backing is not retained
+(`cleanupAllowed`), a failure retains what it must before it releases
+(`beforeFailure`), a return is rooted once staged (`rootReturn`), and every
+place `functiongraph` asks whether a release failed asks. The backing, once
+retained, stays retained while the unit runs, so a release that was not
+allowed is not tried again where `functiongraph` tries it again and is
+refused again. `refusal` holds a unit to the owners the native variant
+releases: a local bound to a call's fresh result, and lent from there.
 ]]
 module nupp.compiler.pe.cleanups
 
@@ -113,10 +124,84 @@ local function owningSwitch(node: any): any
     return nil
 end
 
--- What of checked `node` this slice does not release, or nil. `conditional`
--- when it is in an expression only some paths evaluate.
-local function unsupported(node: any, conditional: boolean): string?
+-- The ownership intrinsics a scoped unit lowers: both lend a value.
+const LENDS: {[string]: boolean} = {borrow = true, borrowFrom = true}
+
+-- What of checked `node` a scoped unit does not release, or nil: what the
+-- native profile's cleanup variant has no lowering for, and what the
+-- evaluator lowers for a guest function alone.
+local function unsupportedInUnit(node: any): string?
     local kind = node.kind
+    if node.automaticOwnerReinit ~= nil then
+        return "owner reinitialized in a scoped unit"
+    elseif node.ownershipIntrinsic ~= nil and not LENDS[node.ownershipIntrinsic] then
+        return "ownership intrinsic " .. tostring(node.ownershipIntrinsic) .. " in a scoped unit"
+    elseif node.affineInitializer then
+        return "closure that owns in a scoped unit"
+    elseif kind ~= "call" and (kind == "orExitExpr" or kind == "funcExpr") and freshOwner(node) then
+        return "owner a " .. tostring(kind) .. " makes in a scoped unit"
+    elseif (kind == "doExpr" or kind == "switchExpr")
+        and node.inferredType ~= nil
+        and node.inferredType.tag == "affine"
+    then
+        return "owner a " .. tostring(kind) .. " gives in a scoped unit"
+    elseif kind == "tableExpr" and node.affineAggregate then
+        return "affine aggregate in a scoped unit"
+    elseif kind == "callStmt" and node.expr ~= nil and node.expr.kind == "call" and freshOwner(node.expr) then
+        return "owner a call statement drops in a scoped unit"
+    elseif node.automaticOwnerMove ~= nil and node.automaticOwnerMove.field ~= nil then
+        return "field moved out of an owner in a scoped unit"
+    end
+    if kind == "call" or kind == "methodCall" then
+        -- The native profile passes a pointer by an ordinary call only as
+        -- lent, so `functiongraph` builds no unit whose call takes one.
+        local taken = modes(node)
+        local takes = #(node.automaticOwnerMoves or {}) > 0 or kind == "methodCall" and node.takesReceiver == true
+        for index, argument in ipairs(node.args and node.args.exprs or {}) do
+            local source = functioncleanup.source(argument)
+            takes = takes or source ~= nil and freshOwner(source) and taken ~= nil and taken[index] == "takes"
+        end
+        if takes then
+            return "call that takes an owner in a scoped unit"
+        end
+    end
+    if kind == "returnStmt" then
+        -- The native variant stages an owner only by a proof of the one
+        -- unit that answers it, which no unit that holds owners is.
+        for _, value in ipairs(node.exprs or {}) do
+            local source = functioncleanup.source(value)
+            if source ~= nil and source.automaticOwnerMove ~= nil then
+                return "owner a return moves out of a scoped unit"
+            end
+        end
+    end
+    if kind == "localStmt" and node.automaticOwners ~= nil then
+        if node.syntheticLoopOwner then
+            return "owner a loop binds in a scoped unit"
+        end
+        for _, owner in pairs(node.automaticOwners) do
+            if owner.conditional then
+                return "conditional owner in a scoped unit"
+            elseif owner.expr == nil or owner.expr.kind ~= "call" then
+                -- The native variant releases a local only by the call
+                -- that acquired it.
+                return "owner bound to other than a call's result in a scoped unit"
+            end
+        end
+    end
+
+    return nil
+end
+
+-- What of checked `node` this slice does not release, or nil. `conditional`
+-- when it is in an expression only some paths evaluate, and `unit` for a
+-- scoped unit's.
+local function unsupported(node: any, conditional: boolean, unit: boolean?): string?
+    local kind = node.kind
+    local narrower = unit and unsupportedInUnit(node) or nil
+    if narrower ~= nil then
+        return narrower
+    end
     -- A field written back is the record's, nil included.
     if node.automaticOwnerReinit ~= nil
         and not REFILLS[functioncleanup.source(node).kind]
@@ -224,8 +309,10 @@ end
 
 --- Why the evaluator does not build function owner `owner` of catalog `p`,
 --- which acquires cleanups, naming the first cleanup construct it holds that
---- is not released here; nil when it holds none.
-export function refusal(p: any, owner: any): string?
+--- is not released here; nil when it holds none. `unit` for a scoped native
+--- unit, which is held to what the native profile's cleanup variant
+--- releases.
+export function refusal(p: any, owner: any, unit: boolean?): string?
     local tops = bodyBlocks(owner)
     if tops == nil then
         return REFUSAL .. ": body that is not a block in " .. tostring(owner.name)
@@ -237,7 +324,7 @@ export function refusal(p: any, owner: any): string?
         if type(node) ~= "table" or cst.isToken(node) then
             return nil
         end
-        local what = unsupported(node, conditional)
+        local what = unsupported(node, conditional, unit)
         if what ~= nil then
             local token = cst.firstToken(node)
             local at = token and string.format(" at %d:%d", token.line, token.col) or ""
@@ -290,6 +377,36 @@ export function refusal(p: any, owner: any): string?
     end
 
     return nil
+end
+
+--- Whether function owner `owner` acquires an owner anywhere: a statement
+--- that declares one, or a call whose fresh result is one.
+export function acquires(owner: any): boolean
+    local seen: {[any]: boolean} = {}
+    local walk: function(any): boolean
+    walk = function(node: any): boolean
+        if type(node) ~= "table" or cst.isToken(node) or seen[node] then
+            return false
+        end
+        seen[node] = true
+        if node.automaticOwners ~= nil or node.kind == "call" and freshOwner(node) then
+            return true
+        end
+        for _, child in ipairs(node.kind == "block" and node.stats or node) do
+            if walk(child) then
+                return true
+            end
+        end
+
+        return false
+    end
+    for _, top in ipairs(bodyBlocks(owner) or {}) do
+        if walk(top) then
+            return true
+        end
+    end
+
+    return false
 end
 
 -- The owner a value given or returned as checked node `node` carries, as
@@ -415,17 +532,30 @@ export function owns(ev: any, stat: any, value: integer): nil
     register(ev, stat, owner, owner.type, value)
 end
 
+-- Runs `entry`'s release: in a unit, where the profile allows it here.
+local function terminal(ev: any, entry: any, node: any, reason: string): nil
+    local profile, ctx, b = ev.cleanups.profile, ev.ctx, ev.b
+    if not ev.cleanups.unit then
+        profile.cleanupRun(ctx, node, entry.plan, builder.read(b, entry.value), reason)
+        return
+    end
+    local sel = builder.select(b, profile.cleanupAllowed(ctx, node, entry.plan))
+    builder.arm(b, sel, 1)
+    profile.cleanupRun(ctx, node, entry.plan, builder.read(b, entry.value), reason)
+    builder.join(b, sel)
+end
+
 -- Runs `entry`'s release where `live`, true or the graph value that says so,
 -- holds.
 local function run(ev: any, entry: any, node: any, reason: string, live: any): nil
-    local profile, ctx, b = ev.cleanups.profile, ev.ctx, ev.b
+    local b = ev.b
     if live == true then
-        profile.cleanupRun(ctx, node, entry.plan, builder.read(b, entry.value), reason)
+        terminal(ev, entry, node, reason)
         return
     end
     local sel = builder.select(b, live)
     builder.arm(b, sel, 1)
-    profile.cleanupRun(ctx, node, entry.plan, builder.read(b, entry.value), reason)
+    terminal(ev, entry, node, reason)
     builder.join(b, sel)
 end
 
@@ -479,6 +609,10 @@ end
 -- The failure edge: every owner released, then what landed raised again.
 local function fail(ev: any, node: any): nil
     local saved = cleared(ev)
+    if ev.cleanups.unit then
+        -- What the failure must retain is retained before a release runs.
+        ev.cleanups.profile.beforeFailure(ev.ctx, node)
+    end
     unwind(ev, node, "failure")
     ev.cleanups.profile.failure(ev.ctx, node)
     restore(ev, saved)
@@ -504,9 +638,10 @@ end
 -- Whether a place owners leave by asks if a release landed an error:
 -- where one `released` here, and, in a function that drops an owner
 -- itself, wherever `functiongraph` asks, since a `drop` does not ask and
--- the error its release landed is raised by the next place that does.
+-- the error its release landed is raised by the next place that does. A
+-- unit asks wherever `functiongraph` does.
 local function settles(ev: any, released: boolean, asks: boolean): boolean
-    return released or asks and ev.cleanups.drops.found == true
+    return released or asks and (ev.cleanups.drops.found == true or ev.cleanups.unit == true)
 end
 
 --- How many entries `ev` holds, where a statement starts.
@@ -785,15 +920,17 @@ end
 --- Return statement `node`, or with `falling` the end of the function's body
 --- (its owner's node): every value staged, every live owner released but
 --- those it returns, which pass to the caller, then the return. A release
---- that fails releases those too.
-export function ret(ev: any, node: any, falling: boolean): nil
+--- that fails releases those too. A unit's return stages `value`, the one
+--- value the evaluator computed for it, and roots what it staged.
+export function ret(ev: any, node: any, falling: boolean, value: integer?): nil
     local state = ev.cleanups
     local profile = state.profile
     local ctx = ev.ctx
-    local stage = profile.stageReturn(ctx, node, falling)
+    local stage = profile.stageReturn(ctx, node, falling, value)
     if stage == nil or not builder.reachable(ev.b) then
         return
     end
+    local plan = state.unit and profile.rootReturn(ctx, node, stage, {}) or {}
     local retained: {[any]: boolean} = {}
     for _, value in ipairs(not falling and node.exprs or {}) do
         local owner = expressionOwner(value)
@@ -814,7 +951,7 @@ export function ret(ev: any, node: any, falling: boolean): nil
         settle(ev, node)
     end
     if builder.reachable(ev.b) then
-        profile.finishReturn(ctx, node, stage, stage.values, {})
+        profile.finishReturn(ctx, node, stage, stage.values, plan)
     end
     restore(ev, saved)
 end
@@ -875,8 +1012,10 @@ end
 
 --- Starts holding owners in `ev`, which builds function owner `owner` and
 --- lowers with `profile`, the tagged profile's cleanup variant, and gives
---- its lowering context the protocol's hooks.
-export function start(ev: any, profile: any, owner: any): nil
+--- its lowering context the protocol's hooks. `unit` for a scoped native
+--- unit, whose `profile` is the native profile's cleanup variant as its
+--- unit binds it to the evaluator.
+export function start(ev: any, profile: any, owner: any, unit: boolean?): nil
     local moved: {[any]: boolean} = {}
     local refilled: {[any]: boolean} = {}
     local reinits: {[any]: any} = {}
@@ -893,11 +1032,18 @@ export function start(ev: any, profile: any, owner: any): nil
         refilled = refilled,
         reinits = reinits,
         chosen = chosen,
-        drops = drops
+        drops = drops,
+        unit = unit == true
     }
     ev.cleanups = state
     local ctx = ev.ctx
     local b = ev.b
+    if unit then
+        -- A raise: the failure edge, taken as it stands.
+        ctx.fail = function(node: any): nil
+            fail(ev, node)
+        end
+    end
     ctx.trackTemporary = function(node: any, value: integer): nil
         track(ev, node, value)
     end
