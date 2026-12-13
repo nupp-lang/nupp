@@ -61,7 +61,10 @@ local FIXTURE_ROOTS = {
     "narrowAgainstLiteral",
     "aboveHalf",
     "localStruct",
-    "narrowLiteral"
+    "narrowLiteral",
+    "narrowResult",
+    "narrowBinding",
+    "narrowAssigned"
 }
 
 -- The units of the runtime whose failure the native profile prepares, by
@@ -738,6 +741,24 @@ function M.aLiteralIsAConstantOfTheThirtyTwoBitsItIsGivenTo()
     local mine = called(fixture(r, "narrowLiteral"), 64, 9)
     test.eq(mine, called(reference(r, FIXTURE .. ".narrowLiteral"), 64, 9))
     assert(mine:find("," .. wordAt(64) .. ",1%)"), mine)
+end
+
+-- A foreign function's result of 32 bits is read at that kind where a
+-- cast widens it or a name holds it, as `functiongraph` reads it, and is
+-- a word anywhere else.
+function M.aForeignResultOfThirtyTwoBitsIsReadAtThatKind()
+    local r = runtime()
+    local widened = operations(r, "narrowResult")
+    assert(widened:find(" NativeHelperCall:uint32 NativeWordCast:uint64 ", 1, true), widened)
+    for _, name in ipairs({"narrowBinding", "narrowAssigned"}) do
+        local made = operations(r, name)
+        assert(made:find(" NativeHelperCall:uint32 ", 1, true), made)
+    end
+    for _, name in ipairs({"narrowResult", "narrowBinding", "narrowAssigned"}) do
+        local mine = called(fixture(r, name), 64, 9)
+        test.eq(mine, called(reference(r, FIXTURE .. "." .. name), 64, 9), name)
+        assert(mine:find("," .. wordAt(64) .. "%)"), mine)
+    end
 end
 
 -- A scoped unit that receives an owner is refused for that, whatever else

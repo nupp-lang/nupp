@@ -58,6 +58,7 @@ local finalframe = require("nupp.compiler.vm.nativeframecontract")
 local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local graphs = require("nupp.compiler.vm.graph")
 local lower = require("nupp.compiler.vm.lower")
+local nativeos = require("nupp.compiler.vm.nativeos")
 local nativegraph = require("nupp.compiler.vm.nativegraph")
 local physical = require("nupp.compiler.vm.nativephysical")
 local service = require("nupp.compiler.vm.nativeservice")
@@ -453,6 +454,9 @@ local function plainReturn(d: any, rules: any, owner: any, value: integer?, node
     rules.finish(need(held.term, "return made no terminator"))
 end
 
+-- The kinds of 32 bits a physical graph projects.
+const NARROW: {[string]: boolean} = {int32 = true, uint32 = true}
+
 --- The lowering of one evaluated call `e` by the native lowering's rule for
 --- it: a context that answers each operand with the value the evaluator
 --- computed, and the evaluator's builder for what it emits. `d` holds the
@@ -491,8 +495,17 @@ export function lowered(d: any, rules: any, args: any, e: any): any
         carried(d, rules)
         return pack()
     end
-    -- `borrowFrom` answers the pointer it is given, which says its kind.
-    local value = nativegraph.call(ctx, n, n.ownershipIntrinsic == "borrowFrom" and "voidptr" or nil)
+    local value: integer?
+    if rules.wanted ~= nil and NARROW[rules.wanted] and nativeos.isForeign(n) then
+        -- A foreign function's 32-bit result is read at that kind where
+        -- what receives it has it, and as a word anywhere else
+        -- (`nativeos.foreign`): the profile refuses the kind where it is
+        -- not the result's.
+        value = hooked(rules, "foreign call", nativegraph.call, ctx, n, rules.wanted)
+    else
+        -- `borrowFrom` answers the pointer it is given, which says its kind.
+        value = nativegraph.call(ctx, n, n.ownershipIntrinsic == "borrowFrom" and "voidptr" or nil)
+    end
     carried(d, rules)
     if value == nil then
         return pack()

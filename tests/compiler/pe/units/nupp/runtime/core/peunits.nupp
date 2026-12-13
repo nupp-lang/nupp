@@ -435,3 +435,33 @@ export function narrowLiteral(p: Mixed*): uint64
         return nupp_pe_units_flag(p.wide, 1)
     end
 end
+
+cdef function nupp_pe_units_narrow(word: int64): uint32
+cdef function nupp_pe_units_count(count: uint32): uint64
+
+-- A foreign function's 32-bit result widened by a cast, held by a name
+-- and passed on at that width, and assigned to a name a literal began.
+export function narrowResult(p: Mixed*): uint64
+    @unsafe do
+        return nupp_pe_units_narrow(p.wide) as uint64
+    end
+end
+
+export function narrowBinding(p: Mixed*): uint64
+    @unsafe do
+        local kept = nupp_pe_units_narrow(p.wide)
+
+        return nupp_pe_units_count(kept)
+    end
+end
+
+export function narrowAssigned(p: Mixed*): uint64
+    @unsafe do
+        local kept: uint32 = 0
+        if p.wide ~= 0 then
+            kept = nupp_pe_units_narrow(p.wide)
+        end
+
+        return nupp_pe_units_count(kept)
+    end
+end

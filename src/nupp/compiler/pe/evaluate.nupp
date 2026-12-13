@@ -455,6 +455,13 @@ local function write(ev: any, node: any, slot: any, x: any, initial: boolean?): 
     if slot.presence ~= nil then
         builder.write(b, slot.presence, presenceOf(ev, x))
     end
+    if ev.unit ~= nil and slot.kind ~= nil then
+        -- A variable of 32 bits holds that kind alone, and no other holds it.
+        local kind = kindOf(ev, x)
+        if kind ~= slot.kind and (NARROW_KINDS[kind] or NARROW_KINDS[slot.kind]) then
+            refuse(ev, node, tostring(kind) .. " in a variable of kind " .. slot.kind)
+        end
+    end
     slot.kind = slot.kind or kindOf(ev, x)
     builder.write(b, slot.value, x)
 end
@@ -1382,6 +1389,9 @@ local function primitiveRules(ev: any, node: any): any
         -- discarded (a call statement).
         within = ev.frames[#ev.frames].fn,
         statement = ev.statement == node,
+        -- The kind what receives the call's value has, where a unit's
+        -- source says it: a cast's operand, or a named binding's.
+        wanted = ev.wanted[node],
         literal = function(written: any, x: any, kind: string?): any
             return unitLiteral(ev, written, x, kind)
         end
@@ -1594,6 +1604,7 @@ end
 -- a unit's hook lowers, as a graph value of `kind`. A pointer the evaluator
 -- knows has no checked descriptor, so only a written `nil` is one.
 local function unitOperand(ev: any, e: any, operand: any, kind: string?): integer
+    ev.wanted[operand] = kind
     local x = eval(ev, operand)
     if isKnown(x) and (kind == "voidptr" or x.kind == "voidptr") then
         local written = operand.node
@@ -3699,6 +3710,13 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
         end
         local kind = s.kind
         if kind == "bind" then
+            if ev.unit ~= nil then
+                for j, n in ipairs(s.vars) do
+                    if s.values[j] ~= nil then
+                        ev.wanted[s.values[j]] = typeKind(ev.m.vars[n].type)
+                    end
+                end
+            end
             local values = ev.tagged and guestValues(ev, s.values, #s.vars) or evalList(ev, s.values)
             if not builder.reachable(b) then
                 break
@@ -3734,6 +3752,9 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
             for j, n in ipairs(s.vars) do
                 local value = values[j] or K(nil)
                 if ev.unit ~= nil then
+                    if s.values[j] ~= nil then
+                        value = unitLiteral(ev, s.values[j].node, value, typeKind(ev.m.vars[n].type))
+                    end
                     value = unitBound(ev, s, n, value, true)
                 end
                 write(ev, s, varSlot(ev, n), value, true)
@@ -3747,7 +3768,10 @@ exec = function(ev: any, stats: {any}, start: integer?): nil
         elseif kind == "set" and ev.cleanups ~= nil and ev.unit == nil then
             write(ev, s, varSlot(ev, s.var), delivered(ev, s, eval(ev, s.value)))
         elseif kind == "set" and ev.unit ~= nil then
-            write(ev, s, varSlot(ev, s.var), unitBound(ev, s, s.var, eval(ev, s.value), false))
+            local declared = typeKind(ev.m.vars[s.var].type)
+            ev.wanted[s.value] = declared
+            local value = unitLiteral(ev, s.value.node, eval(ev, s.value), declared)
+            write(ev, s, varSlot(ev, s.var), unitBound(ev, s, s.var, value, false))
         elseif kind == "set" then
             write(ev, s, varSlot(ev, s.var), eval(ev, s.value))
         elseif kind == "function" and ev.tagged then
@@ -3962,6 +3986,7 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
     end
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
     ev.nullTests, ev.writtenNots = {}, {}
+    ev.wanted = {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
     local b = builder.new(g, {
@@ -4168,6 +4193,7 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     ev.g, ev.result = g, "tagged"
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
     ev.nullTests, ev.writtenNots = {}, {}
+    ev.wanted = {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.types, ev.prepared, ev.hoisted = {}, {}, {}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
