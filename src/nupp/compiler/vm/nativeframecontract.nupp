@@ -221,6 +221,12 @@ export function initialize(owner: any, g: any): nil
     current.graph = g
 end
 
+--- Whether `owner`'s graph is one of a closed construction, whose calls
+--- `record` keeps by the block and place the native profile emits them at.
+export function issues(owner: any): boolean
+    return owners[owner] ~= nil
+end
+
 export function record(ctx: any, node: any, op: string, args: any): nil
     local held = graphs[ctx.g]
     if not held then
@@ -488,8 +494,8 @@ local function assemble(returns: boolean): any
     -- Like incremental.hostServices, defer compiler-only dependencies until
     -- this closed build entry runs. The dedicated producer statically includes
     -- both modules; graph verification alone must not enter this import cycle.
-    local lowerName, profileName = "lower", "nativegraph"
-    local lower: any = require("nupp.compiler.vm." .. lowerName)
+    local unitsName, profileName = "units", "nativegraph"
+    local units: any = require("nupp.compiler.pe." .. unitsName)
     local profile: any = require("nupp.compiler.vm." .. profileName)
     local resolved, refusals = {}, {}
     for _, item in ipairs(all) do
@@ -502,7 +508,7 @@ local function assemble(returns: boolean): any
             local expected = item.owner.scope == probe and cases[item.owner.name]
             if expected then
                 local passed, failure = pcall(function(): any
-                    return lower.functionGraph(item.owner, unit.options(item.owner, abi), profile)
+                    return units.graph(item.owner, unit.options(item.owner, abi), profile)
                 end)
                 need(
                     not passed and tostring(failure):find("native final frame: " .. expected, 1, true),
@@ -511,7 +517,7 @@ local function assemble(returns: boolean): any
                 refusals[#refusals + 1] = {name = item.owner.name, diagnostic = tostring(failure)}
             else
                 local passed, g = pcall(function(): any
-                    return lower.functionGraph(item.owner, unit.options(item.owner, abi), profile)
+                    return units.graph(item.owner, unit.options(item.owner, abi), profile)
                 end)
                 need(passed, item.name .. ": " .. tostring(g))
                 state.resolved[item.owner] = g
@@ -621,8 +627,8 @@ local function buildX64Startup(systemV: boolean): any
         need(unit.ownerContext(owner) == context, "x64 startup service context differs")
         owners[owner], owner.nativeABI = state, "leaf"
     end
-    local lowerName, profileName, cleanupName = "lower", "nativegraph", "nativecleanup"
-    local lower: any = require("nupp.compiler.vm." .. lowerName)
+    local unitsName, profileName, cleanupName = "units", "nativegraph", "nativecleanup"
+    local units: any = require("nupp.compiler.pe." .. unitsName)
     local base: any = require("nupp.compiler.vm." .. profileName)
     local cleanup: any = require("nupp.compiler.vm." .. cleanupName)
     local scoped = cleanup.profile(base)
@@ -634,7 +640,7 @@ local function buildX64Startup(systemV: boolean): any
             local options = service.options(build.catalog, owner)
             local signature = service.signature(owner, options)
             current = {state = state, owner = owner}
-            local graph = lower.functionGraph(owner, options, service.needsCleanup(signature) and scoped or base)
+            local graph = units.graph(owner, options, service.needsCleanup(signature) and scoped or base)
             state.resolved[owner] = graph
             resolved[name] = {owner = owner, graph = graph}
             current = nil
@@ -698,8 +704,8 @@ export function buildHeapServices(): any
     for _, owner in ipairs(all) do
         owners[owner], owner.nativeABI = state, "leaf"
     end
-    local lowerName, profileName, cleanupName = "lower", "nativegraph", "nativecleanup"
-    local lower: any = require("nupp.compiler.vm." .. lowerName)
+    local unitsName, profileName, cleanupName = "units", "nativegraph", "nativecleanup"
+    local units: any = require("nupp.compiler.pe." .. unitsName)
     local base: any = require("nupp.compiler.vm." .. profileName)
     local cleanup: any = require("nupp.compiler.vm." .. cleanupName)
     local scopedProfile = cleanup.profile(base)
@@ -712,7 +718,7 @@ export function buildHeapServices(): any
             local signature = service.signature(owner, options)
             local profile = service.needsCleanup(signature) and scopedProfile or base
             current = {state = state, owner = owner}
-            local g = lower.functionGraph(owner, options, profile)
+            local g = units.graph(owner, options, profile)
             state.resolved[owner] = g
             resolved[owner.scope.name .. "." .. owner.name] = {graph = g, owner = owner}
             current = nil

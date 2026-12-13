@@ -59,6 +59,8 @@ const OPAQUE: {
 local ARITHMETIC: {[string]: string} = {["+"] = "IAdd", ["-"] = "ISub", ["*"] = "NativeIMul"}
 local FLOAT_ARITHMETIC: {[string]: string} = {["+"] = "FAdd", ["-"] = "FSub", ["*"] = "FMul", ["/"] = "FDiv"}
 local BITWISE: {[string]: string} = {["&"] = "IAnd", ["|"] = "IOr", ["~"] = "IXor", ["<<"] = "IShl", [">>"] = "IShrU"}
+-- Division of two `uint64` words, which is unsigned.
+local UNSIGNED_DIVISION: {[string]: string} = {["//"] = "NativeUDiv", ["%"] = "NativeURem"}
 local COMPARISON: {[string]: boolean} = {["=="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
 
 -- The fields of a core node that are not its construct: the checker's
@@ -624,8 +626,25 @@ local function words(ev: any, a: any, b: any): string?
     return nil
 end
 
+-- `a` and `b` where one is a known integer and the other a `uint64` word,
+-- in a native graph: the integer as the word the checker typed its literal
+-- as. A guest graph's values are tagged, and fold as they did.
+local function wordPair(ev: any, a: any, b: any): (any, any)
+    if ev.tagged or isOptional(a) or isOptional(b) then
+        return a, b
+    end
+    if isKnown(a) and a.kind == nil and math.type(a.value) == "integer" and kindOf(ev, b) == "uint64" then
+        return typed(a.value, "uint64"), b
+    elseif isKnown(b) and b.kind == nil and math.type(b.value) == "integer" and kindOf(ev, a) == "uint64" then
+        return a, typed(b.value, "uint64")
+    end
+
+    return a, b
+end
+
 -- `a op b` for a comparison.
 local function compare(ev: any, node: any, op: string, a: any, b: any): any
+    a, b = wordPair(ev, a, b)
     local word = words(ev, a, b)
     if word ~= nil then
         if isKnown(a) and isKnown(b) then
@@ -710,11 +729,13 @@ local function binary(ev: any, node: any, op: string, a: any, b: any): any
     if COMPARISON[op] then
         return compare(ev, node, op, a, b)
     end
+    a, b = wordPair(ev, a, b)
     if words(ev, a, b) == "uint64" then
         if isKnown(a) and isKnown(b) then
             return typed(fold(ev, node, numeric.unsigned, op, a.value, b.value).value, "uint64")
-        elseif ARITHMETIC[op] or BITWISE[op] then
-            return emit(ev, ARITHMETIC[op] or BITWISE[op], {lift(ev, node, a), lift(ev, node, b)}, "uint64")
+        elseif ARITHMETIC[op] or BITWISE[op] or UNSIGNED_DIVISION[op] then
+            local made = ARITHMETIC[op] or BITWISE[op] or UNSIGNED_DIVISION[op]
+            return emit(ev, made, {lift(ev, node, a), lift(ev, node, b)}, "uint64")
         end
         return refuse(ev, node, "operator " .. op .. " on uint64")
     end
@@ -785,8 +806,8 @@ local function unary(ev: any, node: any, op: string, a: any): any
     elseif op == "-" and kind == "float64" then
         -- Not `0.0 - a`, which loses the sign of a zero.
         return emit(ev, "FNeg", {lift(ev, node, a)}, "float64")
-    elseif op == "~" and kind == "int64" then
-        return emit(ev, "INot", {lift(ev, node, a)}, "int64")
+    elseif op == "~" and (kind == "int64" or kind == "uint64") then
+        return emit(ev, "INot", {lift(ev, node, a)}, kind)
     end
 
     return refuse(ev, node, "operator " .. op .. " on " .. tostring(kind))
@@ -1141,6 +1162,10 @@ local function primitiveRules(ev: any, node: any): any
         finish = function(term: any): nil
             builder.finishBlock(ev.b, term)
         end,
+        -- The block being built, made now when it is still pending.
+        block = function(): any
+            return ev.g.blocks[builder.block(ev.b)]
+        end,
         -- The function whose body the call is in, and whether its value is
         -- discarded (a call statement).
         within = ev.frames[#ev.frames].fn,
@@ -1323,6 +1348,14 @@ end
 -- A module binding: a function, read as the interpreter's host function.
 local function moduleBinding(ev: any, e: any): any
     local value = ev.state.globals[e.var]
+    if value == nil and not ev.tagged and ev.options.externals then
+        -- A binding the module declares without a value, such as a foreign
+        -- function: what the ABI the evaluation is bound to makes of it.
+        local bound = ev.options.externals({binding = true, name = ev.m.vars[e.var].name, var = e.var})
+        if bound ~= nil then
+            return bound
+        end
+    end
     if value == nil then
         refuse(ev, e, "module binding " .. ev.m.vars[e.var].name)
     end
@@ -2915,6 +2948,15 @@ local function returnFrom(ev: any, s: any): nil
         builder.finishBlock(b, transfer)
         return
     end
+    if f.exit == nil and ev.options.returns then
+        -- A return the ABI the evaluation is bound to stages and publishes.
+        local value: integer? = nil
+        if ev.result ~= "nil" then
+            value = lift(ev, s, settle(results[1] or K(nil)), ev.result)
+        end
+        ev.options.returns(primitiveRules(ev, s), value, s.node, false)
+        return
+    end
     if f.exit == nil then
         if ev.result == "nil" then
             builder.ret(b, nil)
@@ -3364,7 +3406,7 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
     if not p.fallback and not everything then
         error("evaluate: the " .. p.name .. " profile needs every argument of " .. fn.name .. " known", 0)
     end
-    if everything then
+    if everything and not options.residual then
         -- Every input known: the call is interpreted, within the budget. An
         -- explicit `comptime` reports running out; the other profiles build
         -- the residual graph instead.
@@ -3444,7 +3486,9 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
         options.entry(primitiveRules(ev, fn))
     end
     exec(ev, fn.body)
-    if builder.reachable(b) then
+    if builder.reachable(b) and options.returns then
+        options.returns(primitiveRules(ev, fn), nil, fn.node, true)
+    elseif builder.reachable(b) then
         builder.ret(b, result ~= "nil" and materialize(ev, K(zero(result))) or nil)
     end
     builder.finish(b)

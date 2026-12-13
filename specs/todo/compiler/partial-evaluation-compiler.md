@@ -536,7 +536,9 @@ graph TD
     derived_aot_tagged_hooks["derived-aot-tagged-hooks Lower the remaining tagged profile hooks through the evaluator"]
     derived_aot_syntax_start["derived-aot-syntax-start Confirm the evaluator routes may go on"]
     derived_aot_syntax["derived-aot-syntax Compile the remaining statements and expressions through the evaluator"]
-    derived_aot_native_units["derived-aot-native-units Build the runtime's native units through the evaluator"]
+    derived_aot_units["derived-aot-units Route the runtime's native units through the evaluator"]
+    derived_aot_units_pointers["derived-aot-units-pointers Build units that hold typed pointers through the evaluator"]
+    derived_aot_units_proofs["derived-aot-units-proofs Build the units whose proofs record the lowering through the evaluator"]
     derived_aot_delete["derived-aot-delete Lower every function through the evaluator and delete functiongraph"]
     derived_aot_cold_load["derived-aot-cold-load Derive authoritative bytecode in the loader"]
     pe_comptime["pe-comptime Replace compile-time evaluation with all-known evaluation"]
@@ -616,8 +618,10 @@ graph TD
   derived_aot_varargs --> derived_aot_tagged_hooks
   derived_aot_tagged_hooks --> derived_aot_syntax_start
   derived_aot_syntax_start --> derived_aot_syntax
-  derived_aot_syntax --> derived_aot_native_units
-  derived_aot_native_units --> derived_aot_delete
+  derived_aot_syntax --> derived_aot_units
+  derived_aot_units --> derived_aot_units_pointers
+  derived_aot_units_pointers --> derived_aot_units_proofs
+  derived_aot_units_proofs --> derived_aot_delete
   derived_aot_delete --> derived_aot_cold_load
   derived_aot_cold_load --> pe_comptime
   pe_program_generator --> residual_loader
@@ -758,9 +762,19 @@ A group is ticked once every task under it is.
         - [ ] `derived-aot-syntax` Compile the remaining statements and expressions through the evaluator
           - Module expressions, or-exits (including those that release owners), binops outside their checked binop, pragmas, switch expressions, binding conditions, assignment to globals, `goto`, local type aliases, local function statements, `~>>` and unsigned 64-bit literals lower through the evaluator and agree with `functiongraph` and interpretation.
           - The route summary records none of those refusals and no `acquires cleanups` refusal, `route.forOwner`'s cleanup variant is gone, and the evaluator's graphs pass every gate `route.refusal` checks, so no function falls back for a require-site mismatch, an unresolved value or an evaluator error.
-      - [ ] `derived-aot-native-units` Build the runtime's native units through the evaluator
-        - The native units that `nativeframecontract`, `core/x64runtime` and `core/unitrunner` build with `lower.functionGraph` lower through the evaluator and agree with `functiongraph` on the full suite.
-        - The frame contract's negative cases still refuse, by the same names.
+      - [x] `derived-aot-units` Route the runtime's native units through the evaluator
+        - `units.graph` (`pe/units.nupp`) builds each native unit of the runtime through the evaluator where it supports the unit, as a handler is derived: the unit's core function evaluated into the graph the native profile issues for its owner, with every call lowered by the native profile's own rule. `functiongraph` builds the rest, and the unit runner, the x64 runtime emitter and the final frame producers all lower through it.
+        - A scoped service leaf that holds no owner is built with its return staged under the service's return-tail proof, and a `cdef function` is called as the profile calls it.
+        - The build records the path each unit took and why (`build/reports/evaluator/runtime-units.json`) and says the count on the progress log; `peunitstest` holds the count to a floor, and every unit the evaluator builds verifies and selects under the owned backend.
+      - [ ] `derived-aot-units-pointers` Build units that hold typed pointers through the evaluator
+        - A typed pointer, a struct and an owner have the native kind the physical profile gives them, and the builder carries a value's physical descriptor to the parameter that carries the value and through its renumbering, so a physical graph is built with its sidecar whole.
+        - Parameter and local bindings, reads that refine a pointer's checked type, pointer casts, field reads and stores, local constructions and physical returns lower through the native profile's own hooks (`initializeBinding`, `writeBinding`, `readBinding`, `cast`, `construction`, `fieldRead`, `assignTarget`, `returnStatement`), given the evaluator's operands, as `guest` lowers a tagged construct.
+        - A scoped leaf that holds owners releases them through the cleanup profile's plan, in `functiongraph`'s order, on return and on failure.
+        - The unit route summary records no `without a native kind`, `physical pointer value`, `cast from` or `function-body binding` refusal.
+      - [ ] `derived-aot-units-proofs` Build the units whose proofs record the lowering through the evaluator
+        - The final frame producers (`nativeframecontract`) and the services that keep their operations by block and place (`recordArena`) record what the evaluator emits, so their owners no longer refuse.
+        - The step function's own handler unit is built by the evaluator with its opcode unknown, and the remaining scalar refusals (a word compared with an integer, a store statement, a `takes` parameter) are closed.
+        - The unit route summary records no unit through `functiongraph`.
       - [ ] `derived-aot-delete` Lower every function through the evaluator and delete `functiongraph`
         - Every user function and every native unit of the runtime lowers through the evaluator and no route refuses.
         - `vm/functiongraph.nupp`, `vm/lower.nupp`, `programgraph`'s fallback to `functiongraph.compile` and `nativegraph.compile` are deleted.
