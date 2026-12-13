@@ -111,6 +111,10 @@ wall time varies by about 6 s between builds of one compiler.
 
 ## Progress toward 120 seconds
 
+Every trial built a generated-C runtime, and its compiler bundle ran as
+bytecode: at `e604db59d` the owned backend builds no runtime and `guest-aot`
+does not exist.
+
 The cold self-build is 177 s at the median, 57 s above 120 s. What is left is
 mostly the check (about 69 s, of which the longest dependency chain is about
 62 s) and catalog lowering (about 68 s). The serial setup that remains is the
