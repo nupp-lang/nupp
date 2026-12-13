@@ -28,7 +28,7 @@ The macOS catalog jobs stream results, share compiled kernels and split
 the compiler workloads across jobs. The
 [rollout spec](../../planning/rewrite-nupp.md#tasks) owns the hosted
 catalog run, and the
-[CI plan](../../../done/testing/ci-reliability-and-speed.md#native-core-ci-follow-up)
+[CI plan](../../testing/ci-reliability-and-speed.md#native-core-ci-follow-up)
 owns its timings. The
 [compiler build plan](../../compiler/shared-incremental-compiler.md#tasks)
 owns self-build and frontend speed work.
