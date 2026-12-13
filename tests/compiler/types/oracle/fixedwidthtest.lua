@@ -9,15 +9,6 @@ local test = require("assert")
 
 local HERE = require("helpers.paths").tests
 
-if os.getenv("NUPP_TEST_FIXED_SOURCE") == "1" then
-    local root = assert(envMod.compilerRoot())
-    local project = require("nupp.tools.vm.project")
-    local env = envMod.new(root, {config = project.manifest(root .. "/nupp.lua"), cache = false})
-    local compile = require("nupp.tools.cli.compile")
-    local loadImage = assert(rawget(_G, "__nupp_load_image"))
-    fixed = loadImage(assert(compile.image(root .. "/src/nupp/compiler/types/fixedwidth.nupp", env)))()
-end
-
 -- One environment for the whole suite.
 --
 -- Every case checks against an environment built exactly this way, and

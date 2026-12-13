@@ -2,7 +2,6 @@
 -- and its library modules stay warm; project modules keep a per-case lifetime.
 local compile = require("nupp.tools.cli.compile")
 local envmod = require("nupp.compiler.project.env")
-local runtime = require("nupp.compiler.runtime")
 
 local M = {}
 
@@ -34,9 +33,8 @@ function M.open(root)
     end
 
     function project.run(file, capturePrint)
-        local loadImage = rawget(_G, "__nupp_load_image")
         local calls = rawget(_G, "__NUPP_TEST_HOST_CALLS")
-        if not capturePrint and not loadImage and calls and calls.chdir then
+        if not capturePrint and calls and calls.chdir then
             -- On the native core, as `nupp run` does it (nupp.tools.cli.run):
             -- the core's chunk compiler, on this project's environment, compiles
             -- the program, and loading the chunk runs it; what it requires the
@@ -94,59 +92,15 @@ function M.open(root)
 
             return ""
         end
-        if capturePrint or not loadImage then
-            -- A native fixture runs through the CLI in its own project.
-            -- A child also captures prints that go directly to the runtime.
-            local executable = require("helpers.paths").absoluteTests .. "/../bin/nupp"
-            local status, output = require("nupp.compiler.process").capture({executable, "run", absolute(file)}, {
-                cwd = root
-            })
-            assert(status == 0, output)
-            return capturePrint and output or ""
-        end
+        -- A native fixture runs through the CLI in its own project.
+        -- A child also captures prints that go directly to the runtime.
+        local executable = require("helpers.paths").absoluteTests .. "/../bin/nupp"
+        local status, output = require("nupp.compiler.process").capture({executable, "run", absolute(file)}, {
+            cwd = root
+        })
+        assert(status == 0, output)
 
-        local function compiled(path, e, name, source)
-            local strict
-            if source ~= nil then
-                strict = false
-            end
-
-            return compile.image(path, e, name, nil, source, strict)
-        end
-
-        local function loadCompiled(code)
-            return loadImage(code)
-        end
-
-        local remove = runtime.install(
-            environment(),
-            compiled,
-            nil,
-            function(path, e)
-                return compile.check(path, e, {}) ~= nil
-            end,
-            loadCompiled
-        )
-        local ok, problem = pcall(function()
-            local path = absolute(file)
-            local chunk
-            if file:match("%.nupp$") then
-                chunk = assert(loadCompiled(assert(compiled(path, environment()))))
-            else
-                chunk = assert(loadfile(path))
-            end
-            chunk()
-        end)
-        remove()
-        -- These are fixture modules, never the shared compiler or stdlib.
-        for name in pairs(package.loaded) do
-            if name:match("^contract%.") or name:match("^example%.") then
-                package.loaded[name] = nil
-            end
-        end
-        assert(ok, problem)
-
-        return ""
+        return capturePrint and output or ""
     end
 
     return project

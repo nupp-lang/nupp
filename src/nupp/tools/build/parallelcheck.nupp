@@ -8,7 +8,8 @@ objects, links those into strongly connected components, and hands each worker a
 component whose dependencies are already checked. A worker returns check records
 and the component's interface image, encoded once and carried back as opaque
 bytes; the coordinator forwards those bytes to whichever worker next needs them
-and never decodes one itself.
+and never decodes one itself. In cold compiler discovery a component's catalog
+records follow in a second answer, so its readers start once its interface is back.
 
 The records are only a cache candidate. The ordinary build driver validates and
 reuses them as it would records from an earlier run, so anything this checker gets
@@ -73,41 +74,143 @@ local function serialFacts(reason: string?): any
     return {mode = "serial", workers = 1, retries = 0, batches = 0, reason = reason}
 end
 
+-- What lowering a module costs on a lane that must check it again first,
+-- relative to lowering it where it was checked.
+local MOVED_COST = 1.5
+
+--- The lane that lowers each module of a cold program. A module is lowered
+--- where it was checked (`owner`) unless that leaves its lane the busiest: then
+--- it moves to the least loaded lane it may move to (`movable[lane]`), which
+--- checks it again there and so pays `MOVED_COST` times its `cost`. A move is
+--- made only when it lowers the busiest lane's load. `modules` holds
+--- `{name, owner, cost, movable}`; the answer maps each name to its lane.
+function parallelcheck.balanceLowering(modules: {any}, lanes: integer): {[string]: integer}
+    local place: {[string]: integer} = {}
+    local loads: {number} = {}
+    for lane = 1, lanes do
+        loads[lane] = 0
+    end
+    local byLane: {[integer]: {any}} = {}
+    for _, module in ipairs(modules) do
+        place[module.name] = module.owner
+        loads[module.owner] += module.cost
+        local own = byLane[module.owner] or {}
+        own[#own + 1] = module
+        byLane[module.owner] = own
+    end
+    -- Largest first, then by name, so the answer is the same on every run.
+    for _, own in pairs(byLane) do
+        table.sort(own, function(left: any, right: any): boolean
+            if left.cost ~= right.cost then
+                return left.cost > right.cost
+            end
+
+            return left.name < right.name
+        end)
+    end
+    for _ = 1, #modules do
+        local heavy: integer = 1
+        for lane = 2, lanes do
+            if loads[lane] > loads[heavy] then
+                heavy = lane
+            end
+        end
+        local moved = false
+        for _, module in ipairs(byLane[heavy] or {}) do
+            if place[module.name] == heavy and module.cost > 0 then
+                local target: integer? = nil
+                for lane = 1, lanes do
+                    if lane ~= heavy
+                        and module.movable[lane]
+                        and (target == nil or loads[lane] < loads[target as integer])
+                    then
+                        target = lane
+                    end
+                end
+                if target ~= nil and loads[target as integer] + module.cost * MOVED_COST < loads[heavy] then
+                    place[module.name] = target as integer
+                    loads[heavy] -= module.cost
+                    loads[target as integer] += module.cost * MOVED_COST
+                    moved = true
+                    break
+                end
+            end
+        end
+        if not moved then
+            break
+        end
+    end
+
+    return place
+end
+
 -- The backend uses the checked trees on their own lanes. It shares only
 -- the ordered module summaries and the kinds their initializers answer.
 -- A module with a kept piece (`kept`, by name) is neither prepared nor
--- emitted: its piece answers its initializer's kind.
+-- emitted: its piece answers its initializer's kind. A module `place` puts
+-- on another lane than its owner's is checked again there and lowered there.
 local function lowerColdProgram(
     program: any,
     owners: {[string]: integer},
     request: function(requests: {[integer]: any}): {[integer]: any},
     emit: function(assigned: {[integer]: {string}}, kinds: {[string]: string}): nil,
-    kept: {[string]: string}
+    kept: {[string]: string},
+    place: {[string]: integer}
 ): nil
     local assigned: {[integer]: {string}} = {}
+    local placed: {[integer]: {string}} = {}
+    local moved: {[integer]: {string}} = {}
     local lowered: {[integer]: {string}} = {}
     local order: {[string]: integer} = {}
     for index, module in ipairs(program.modules) do
         local name = module.name as string
-        local lane = assert(owners[name], "cold catalog has no owner for " .. name)
-        local names = assigned[lane] or {}
+        local owner = assert(owners[name], "cold catalog has no owner for " .. name)
+        local lane = place[name] or owner
+        local names = assigned[owner] or {}
         names[#names + 1] = name
-        assigned[lane], order[name] = names, index
+        assigned[owner], order[name] = names, index
+        local here = placed[lane] or {}
+        here[#here + 1] = name
+        placed[lane] = here
+        if lane ~= owner then
+            local away = moved[lane] or {}
+            away[#away + 1] = name
+            moved[lane] = away
+        end
         if kept[name] == nil then
             local emitted = lowered[lane] or {}
             emitted[#emitted + 1] = name
             lowered[lane] = emitted
         end
     end
+    if tracing() then
+        local count: integer = 0
+        for _, names in pairs(moved) do
+            count += #names
+        end
+        io.stderr:write(("cold catalog lowering moved %d modules off the lane that checked them\n"):format(count))
+    end
     local started = os.monotonic()
     local describe: {[integer]: any} = {}
     for lane, names in pairs(assigned) do
-        describe[lane] = {kind = "describe-core", modules = program.modules, entry = program.entry, assigned = names}
+        describe[
+            lane
+        ] = {
+            kind = "describe-core",
+            modules = program.modules,
+            entry = program.entry,
+            assigned = names,
+            moved = moved[lane] or {},
+        }
+    end
+    for lane, names in pairs(moved) do
+        describe[lane] = describe[lane]
+            or {kind = "describe-core", modules = program.modules, entry = program.entry, assigned = {}, moved = names}
     end
     local dynamic = false
     program.dynamicModules = {}
     for lane, answer in pairs(request(describe)) do
-        for _, name in ipairs(assert(assigned[lane])) do
+        for _, name in ipairs(placed[lane] or {}) do
             program.dynamicModules[name] = answer.dynamicModules[name]
         end
         dynamic = dynamic or answer.dynamic == true
@@ -122,13 +225,13 @@ local function lowerColdProgram(
             io.stderr:write(
                 (
                     "cold catalog worker %d described %d module trees in %d passes\n"
-                ):format(lane, #assert(assigned[lane]) + answer.support, answer.descriptions)
+                ):format(lane, #(assigned[lane] or {}) + answer.support, answer.descriptions)
             )
         end
     end
     local described = os.monotonic()
     local prepare: {[integer]: any} = {}
-    for lane in pairs(assigned) do
+    for lane in pairs(describe) do
         prepare[lane] = {kind = "prepare-core", dynamic = dynamic, lowered = lowered[lane] or {}}
     end
     local dependencies: {[string]: {string}} = {}
@@ -174,7 +277,7 @@ local function lowerColdProgram(
                 end
             end
             if ready then
-                local lane = assert(owners[name])
+                local lane = place[name] or assert(owners[name])
                 local work = requests[lane] or {kind = "settle-core", modules = {}}
                 work.modules[#work.modules + 1] = {name = name, results = before}
                 requests[lane] = work
@@ -1016,6 +1119,7 @@ function parallelcheck.run(input: any): (any?, string?)
             end
         end
         local request = {kind = "check", sources = checkSources, imports = imports,}
+        request.deferRecords = discovering
         if coreProgram ~= nil and not discovering then
             if tracing() then
                 local names: {string} = {}
@@ -1221,22 +1325,7 @@ function parallelcheck.run(input: any): (any?, string?)
             compatibleInterfaces[name] = facts.compatible == true
         end
         if discovering then
-            for _, source in ipairs(request.sources) do
-                local record = assert(
-                    answer.coreRecords and answer.coreRecords[source.name],
-                    "the worker did not return a checked discovery record"
-                )
-                assert(
-                    record.path == source.path and record.source == source.hash,
-                    "the worker described another module"
-                )
-                coreRecords[source.name] = record
-                coreOwners[source.name] = worker
-                discoveryRecords[source.path] = record
-                if carriedPaths[source.path] then
-                    reachRequests(record.reached)
-                end
-            end
+            -- The records follow in their own answer (`acceptRecords`).
         elseif deferCoreLower then
             for _, source in ipairs(request.sources) do
                 local compatible = answer.coreCompatibility and answer.coreCompatibility[source.name]
@@ -1266,11 +1355,50 @@ function parallelcheck.run(input: any): (any?, string?)
                 tainted[sources[path].name] = changed
             end
         end
-        remaining = remaining - 1
-        if not deferCoreLower then
+        -- A discovery component stays remaining until its records are in:
+        -- what they reach can still need another component checked.
+        if not discovering then
+            remaining = remaining - 1
+        end
+        if not deferCoreLower and not discovering then
             busy[worker] = nil
         end
         release(component)
+    end
+
+    -- Admits the discovery records of the component `request` checked, which
+    -- its lane sends after the component's interface.
+    -- A lane that stops here is not restarted: its interface is already out,
+    -- and a fresh worker would hold neither these trees nor a bundle its
+    -- readers imported. The cold check is abandoned to the serial compiler.
+    local function acceptRecords(worker: integer, component: integer, request: any): nil
+        local answered, answer = pcall(requestWorker, worker, {kind = "records"})
+        if not answered and (tasks.iscancelled(answer) or tostring(answer):match("interrupted!$") ~= nil) then
+            error(answer, 0)
+        end
+        if not answered then
+            error("cold compiler worker lost its checked modules before their records: " .. tostring(answer), 0)
+        end
+        admitAnswer(worker, component, answer)
+        state.stats.recordMs = (state.stats.recordMs or 0) + (answer.recordMs or 0)
+        state.stats.totalMs = (state.stats.totalMs or 0) + (answer.recordMs or 0)
+        state.lanes[worker].totalMs += answer.recordMs or 0
+        for _, source in ipairs(request.sources) do
+            local record = assert(
+                answer.coreRecords and answer.coreRecords[source.name],
+                "the worker did not return a checked discovery record"
+            )
+            assert(record.path == source.path and record.source == source.hash, "the worker described another module")
+            coreRecords[source.name] = record
+            coreOwners[source.name] = worker
+            discoveryRecords[source.path] = record
+            if carriedPaths[source.path] then
+                reachRequests(record.reached)
+            end
+        end
+        remaining = remaining - 1
+        busy[worker] = nil
+        wakeQueue()
     end
 
     -- Whether every module of conditional `component` may stand as the
@@ -1440,6 +1568,9 @@ function parallelcheck.run(input: any): (any?, string?)
             recordCriticalPath(component, os.monotonic() - began)
         end
         accept(worker, component, request, answer)
+        if discovering then
+            acceptRecords(worker, component, request)
+        end
         if deferCoreLower then
             local lowered = requestWorker(worker, {kind = "lower"})
             admitAnswer(worker, component, lowered)
@@ -1578,7 +1709,39 @@ function parallelcheck.run(input: any): (any?, string?)
         local worked, program = pcall(function(): any
             local ordered = input.assembleCoreProgram(coreRecords)
             local kept = input.keptCorePieces and input.keptCorePieces(ordered) or {}
-            lowerColdProgram(ordered, coreOwners, requestLanes, emitColdPieces, kept)
+            -- A one-module component may be lowered on a lane that holds the
+            -- interfaces of all it reads, so checking it again there checks
+            -- nothing else. Source bytes approximate the lowering work.
+            local balance: {any} = {}
+            for _, module in ipairs(ordered.modules) do
+                local name = module.name as string
+                local path = coreRecords[name].path as string
+                local component = componentForPath[path]
+                local movable: {[integer]: boolean} = {}
+                if component ~= nil and #components[component] == 1 and not path:match("%.lua$") then
+                    for lane = 1, jobCount do
+                        local reads = true
+                        for _, dependency in ipairs(componentDependencies[component]) do
+                            local bundle = bundleOf[dependency]
+                            if bundle == nil or not state.resident[lane][bundle.fingerprint] then
+                                reads = false
+                                break
+                            end
+                        end
+                        movable[lane] = reads
+                    end
+                end
+                balance[
+                    #balance + 1
+                ] = {
+                    name = name,
+                    owner = assert(coreOwners[name], "cold catalog has no owner for " .. name),
+                    cost = kept[name] == nil and math.max(1, sources[path] and sources[path].bytes or 1) or 0,
+                    movable = movable,
+                }
+            end
+            local place = parallelcheck.balanceLowering(balance, jobCount)
+            lowerColdProgram(ordered, coreOwners, requestLanes, emitColdPieces, kept, place)
 
             return ordered
         end)

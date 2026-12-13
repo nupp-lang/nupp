@@ -36,7 +36,11 @@ target.cIntegerClobbered = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1
 target.cFloatClobbered = bank({65, 72, 81, 96})
 target.cIntegerResult, target.cFloatResult = 1, 65
 target.cAllocatableIntegerPreserved = {25, 26, 27, 28, 29}
-target.internalIntegerPreserved = {}
+-- What a Nupp function leaves as it found it: it saves the ones it uses on
+-- entry and loads them again before it returns or tail-calls, so a value
+-- its caller keeps there crosses the call without a save and a reload. A
+-- handler is the exception (ir.Function.chained).
+target.internalIntegerPreserved = {25, 26, 27, 28, 29}
 target.internalFloatPreserved = {}
 target.stackAlignment = 16
 

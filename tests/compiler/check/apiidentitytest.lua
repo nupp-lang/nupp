@@ -978,15 +978,11 @@ return value
         test.eq(forwarded.comptimeFunctions.parameters, origin.comptimeFunctions.Parameters)
         local path = env.rootDir .. "/src/coroutine/workers/contracts.nupp"
         local parsed = env.loadedPaths[path].result
-        local listing = {}
-        program.image(parsed, "coroutine.workers.contracts", path, listing)
-        local images = {}
-        for _, entry in ipairs(listing) do
-            images[#images + 1] = entry.image
-        end
-        local emitted = table.concat(images, "\n")
-        test.eq(emitted:find('str "submitted"', 1, true), nil)
-        test.eq(emitted:find('str "Parameters"', 1, true), nil)
+        -- A comptime helper leaves no runtime value behind, under its own
+        -- name or the facade's.
+        local published = require("coroutine.workers.contracts")
+        test.eq(rawget(published, "submitted"), nil)
+        test.eq(rawget(published, "Parameters"), nil)
         local images = require("nupp.compiler.project.interfaceimage")
         local encoded, problem = images.encode(
             {

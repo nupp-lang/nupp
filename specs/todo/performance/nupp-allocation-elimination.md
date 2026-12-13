@@ -45,6 +45,11 @@ evidence show whether an allocation disappeared.
    The [partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
    produces graphs this plan's passes consume; its core form is desugared
    input, not a semantic IR, and escape analysis stays a graph pass.
+   Bytecode and all machine code, ahead of time and in the JIT, come from
+   those graphs once `derived-aot-delete` lands, so one pass here serves
+   every way of running a function. Until then `functiongraph` builds the
+   same graph for the runtime's native units and for functions the
+   evaluator refuses.
 4. **The collector contract holds.** Moving where an object lives does not
    change tagged-pointer, barrier, root, identity, weak-reference or
    persistence behavior. An arena address is never passed as an ordinary
@@ -101,7 +106,7 @@ type graphs, the report says so and points to A6.
 
 **A1: a provably local record.** The first pass runs in Nupp before register
 allocation and image emission, on checked construction and field facts. It
-does not match emitted CLIF strings. It admits a fixed record shape with
+reads graph facts, never emitted code. It admits a fixed record shape with
 scalar fields in one basic block, with no calls, suspension, identity
 observation, weak references, metatable behavior, foreign exposure,
 finalization or cleanup while live.
@@ -111,7 +116,7 @@ then loops; a fresh object per iteration stays fresh. Call summaries describe
 argument retention, returned aliases, field mutation, allocation, reentry,
 throwing and suspension. The checker infers, without annotations, whether a
 function can retain each parameter or its result, and stores the fact in
-module interfaces so the interpreter, AOT code and cross-module calls use it.
+module interfaces so the interpreter, compiled code and cross-module calls use it.
 Non-retaining callbacks such as sort comparators and iterator bodies become
 frame-allocation candidates.
 
@@ -174,7 +179,7 @@ Correctness, in order:
 1. Analysis and malformed-proof refusal tests, then emitted-artifact checks
    for removed allocations, preserved checks and materialization sites.
 2. Differential runs with the pass off and on in the interpreter and each
-   supported compiled tier, comparing results, error timing and order,
+   compiled code, built ahead of time and at run time, comparing results, error timing and order,
    mutation and identity observations.
 3. GC stress, roots and barriers, stack growth, fallback, cancellation,
    cleanup, tasks, hot replacement and snapshot restore as each admitted
@@ -229,6 +234,12 @@ graph TD
     native_scheduled_task_capture["native-scheduled-task-capture Capture and restore scheduled tasks in native Core snapshots"]
     scoped_storage_task_stacks["scoped-storage-task-stacks Task data stacks"]
   end
+  subgraph phase_scoped_storage_task_stack_snapshots["scoped-storage-task-stack-snapshots Capture task data stacks in snapshots"]
+    scoped_storage_task_stack_capture["scoped-storage-task-stack-capture Capture and restore task data stacks with their task"]
+  end
+  subgraph phase_scoped_storage_task_stack_placement["scoped-storage-task-stack-placement Place a first value kind on task data stacks"]
+    scoped_storage_task_stack_first_kind["scoped-storage-task-stack-first-kind Place block-scoped objects that frame slots cannot hold on a task data stack"]
+  end
   subgraph phase_escape_object_materialization["escape-object-materialization Materialize virtual objects at observable boundaries"]
     escape_virtual_objects["escape-virtual-objects Represent virtual objects by identity, shape and field values"]
     escape_guarded_exit_ready["escape-guarded-exit-ready Confirm a guarded native exit runs in a real workload"]
@@ -268,7 +279,9 @@ graph TD
   escape_parameter_retention --> allocation_exact_integers
   allocation_exact_integers --> native_scheduled_task_capture
   native_scheduled_task_capture --> scoped_storage_task_stacks
-  scoped_storage_task_stacks --> escape_virtual_objects
+  scoped_storage_task_stacks --> scoped_storage_task_stack_capture
+  scoped_storage_task_stack_capture --> scoped_storage_task_stack_first_kind
+  scoped_storage_task_stack_first_kind --> escape_virtual_objects
   escape_virtual_objects --> escape_guarded_exit_ready
   escape_guarded_exit_ready --> escape_recovery_recipes
   escape_virtual_objects --> escape_suspension_materialization
@@ -346,16 +359,27 @@ one before it, and A0 picks the candidates every pass starts from.
     - Immediate NaN-boxed numbers are counted apart from allocated exact-integer objects.
     - Roots and exact values are preserved at interpreter boundaries, and boxing stays before any boundary the current recipes cannot rebuild.
     - A measured workload shows fewer allocated boxes and helper calls, with tests beyond the exact-double range and across interpreter, JIT and AOT crossings.
-- [ ] `scoped-storage-task-track` Capture scheduled tasks, then give them data stacks (**PHASE**)
+- [x] `scoped-storage-task-track` Capture scheduled tasks, then give them data stacks (**PHASE**)
   - [x] `native-scheduled-task-capture` Capture and restore scheduled tasks in native Core snapshots
     - Door: one-way: adds task and scheduler state to the snapshot format, which a fresh process restores.
     - A task parked at a checkpoint inside a scheduler scope is captured with its scheduler state and restored in the same process and in a fresh one, and it resumes to the same result. Today the checkpoint operations reject `FLAG_TASK` at capture.
     - Capture follows the snapshot plan's [whole-game capture requirement](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#requirements), and a task that cannot be captured is refused with a reason rather than dropped.
-  - [ ] `scoped-storage-task-stacks` Task data stacks
-    - Door: one-way: adds each task's data stacks to the snapshot format, which a fresh process restores.
+  - [x] `scoped-storage-task-stacks` Task data stacks
     - Each task owns a small fixed number of data stacks beside its frame stack: reserved address space committed on touch, a bump pointer and a guard gap.
-    - Stacks pop at scope exit, survive suspension, are captured by snapshots with their task, and pop to the scope's mark on cancellation and raises.
-    - Managed references in them are traced through the stack's root range, and differential runs with scoped storage on and off match under GC stress, suspension, cancellation and snapshot restore.
+    - The guard gap is a page primitive in the bridge on every supported host, and a reservation that would cross it is refused with nothing written.
+    - A frame saves its data marks at call and restores them at return. Stacks pop at scope exit, survive suspension, and pop to the scope's mark on cancellation and raises.
+    - Managed references in them are traced through the stack's root range, and in-process runtime tests cover push, pop, guard refusal, raise, cancellation and suspension under GC stress.
+    - A checkpoint that finds a non-empty data stack refuses the capture with a reason.
+- [x] `scoped-storage-task-stack-snapshots` Capture task data stacks in snapshots (**PHASE**)
+  - [x] `scoped-storage-task-stack-capture` Capture and restore task data stacks with their task
+    - Door: one-way: adds each task's data stacks to the snapshot format, which a fresh process restores.
+    - A parked task's data stacks are captured with their marks, managed roots and raw bytes, and frame references into them are rebased on restore, in the same process and in a fresh one, and the task resumes to the same result.
+    - A stack that cannot be captured is refused with a reason rather than dropped, and the loader refuses bad bounds, overlapping marks and a reference outside a live reservation.
+- [ ] `scoped-storage-task-stack-placement` Place a first value kind on task data stacks (**PHASE**)
+  - [ ] `scoped-storage-task-stack-first-kind` Place block-scoped objects that frame slots cannot hold on a task data stack
+    - Door: one-way: adds the user-visible `NUPP_TASK_STACKS` setting, which defaults on and is turned off with `0`; scripts and users will rely on its name.
+    - With `NUPP_TASK_STACKS` on, an object proven not to outlive its block, whose size frame slots cannot hold, is reserved on a task data stack and popped at block exit in the interpreter and in compiled code. Any other object stays where it lives today.
+    - Differential runs with scoped storage on and off match under GC stress, suspension, cancellation and snapshot restore, and the emitted artifact shows the removed heap allocation.
 - [ ] `escape-object-materialization` Materialize virtual objects at observable boundaries (**PHASE**)
   - [x] `escape-virtual-objects` Represent virtual objects by identity, shape and field values
     - Virtual objects with scalar fields and simple aliases are materialized once before publication, unknown or retaining calls, foreign exposure or any unsupported use, and every alias refers to that object.
@@ -366,7 +390,7 @@ one before it, and A0 picks the candidates every pass starts from.
     - [ ] `escape-recovery-at-exits` Recover virtual objects at guarded native exits
       - [ ] `escape-guarded-exit-ready` Confirm a guarded native exit runs in a real workload (**MANUAL**)
         - Depends on spec: `landing-stage-1`
-        - `typed-hot-code` in the [partial-evaluation plan](../compiler/partial-evaluation-compiler.md) is checked on core-dev, and a guarded exit in native Core returns to the interpreter's current body, resume point and live values in a workload that executes it.
+        - `graph-function-compile` in the [partial-evaluation plan](../compiler/partial-evaluation-compiler.md) is checked on core-dev, and a guarded exit in native Core returns to the interpreter's current body, resume point and live values in a workload that executes it.
       - [ ] `escape-recovery-recipes` Add recovery recipes for virtual objects and unboxed values
         - Each recipe is checked against the current body, resume point and live-value map, every exit is forced in tests, and an allocating recovery does not recursively deoptimize.
     - [x] `escape-suspension-materialization` Materialize before suspension/checkpoint/debugger inspection whenever those interfaces require concrete objects
@@ -386,7 +410,7 @@ one before it, and A0 picks the candidates every pass starts from.
       - The work is that layout. Packing the compiler's catalog output into one buffer is not it: a one-worker cold self-build measured no time or memory gain from it (nupp-lang/nupp#224).
   - [ ] `scoped-storage-placement` Place values in scoped storage (**PARALLEL**)
     - [ ] `scoped-storage-stack-assignment` Stack assignment like register allocation
-      - Within a function and its inlined callees, values live at the same time get distinct data stacks and values live one after another share one, using the backend's linear scan; values go to the heap when stacks run out.
+      - Within a function and its inlined callees, values live at the same time get distinct data stacks and values live one after another share one, using the owned backend's linear scan; values go to the heap when stacks run out.
     - [ ] `scoped-storage-growable-top` One growable value on top, checked at run time
       - Growing a value whose end is its stack's top bumps the pointer and moves nothing; otherwise it moves to the heap, and string building and loop-built arrays use this path.
     - [ ] `scoped-storage-destination-results` Results built at their destination

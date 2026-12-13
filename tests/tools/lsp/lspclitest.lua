@@ -353,6 +353,7 @@ function M.artifactLaysTheBytecodeOutAgainstTheSource()
     os.execute("rm -rf '" .. dir .. "'")
     assert(decoded.available, "the file lowers: " .. tostring(decoded.unavailable and decoded.unavailable.detail))
     assert(decoded.text == text, "the terminal gets the artifact's text")
+    assert(decoded.metadata.backend == "core", "the core lowered it")
     assert(decoded.mapping.kind == "lines-collapsible", "the listing folds to the source's shape")
     -- Folding every indented run leaves one row per source line, so line N of
     -- the folded listing is what line N of the file compiled to.
@@ -364,6 +365,7 @@ function M.artifactLaysTheBytecodeOutAgainstTheSource()
     end
     assert(#rows == 10, "one folded row per source line, got " .. #rows .. ":\n" .. decoded.text)
     assert(rows[4]:match("^%d%d%d%d %u"), "the loop body's line holds an instruction: " .. rows[4])
+    assert(rows[4]:match("^%d%d%d%d Mul "), "which is the multiplication: " .. rows[4])
     assert(rows[6] == "", "a blank line compiled to nothing")
     local fourth = false
     for _, entry in ipairs(decoded.mapping.entries) do
@@ -380,6 +382,7 @@ function M.artifactPrintsTheModulesImageWithItsLineTable()
     assert(decoded.available, "the file lowers: " .. tostring(decoded.unavailable and decoded.unavailable.detail))
     contains(decoded.text, "function scale ", "the image holds the function")
     contains(decoded.text, "\n  lines ", "with its line table")
+    assert(decoded.metadata.backend == "core", "the core lowered it")
     assert(decoded.mapping.kind == "lines", "the image maps lines it can name")
     local rows = {}
     for row in decoded.text:gmatch("([^\n]*)\n") do
@@ -390,6 +393,8 @@ function M.artifactPrintsTheModulesImageWithItsLineTable()
         local row = rows[entry.generatedLine]
         if entry.role == "exact" then
             assert(row and row:match("^  %u"), "an exact entry is an instruction row: " .. tostring(row))
+        else
+            assert(row and row:match("^function "), "any other is a function's header: " .. tostring(row))
         end
         fourth = fourth or (entry.sourceLine == 4 and entry.role == "exact")
     end
@@ -407,6 +412,7 @@ function M.artifactSaysWhyItCouldNotResolveOne()
     contains(text, "__exit__:1", "an unresolvable artifact is a failure at the terminal")
     assert(decoded.available == false, "and says so in JSON")
     assert(decoded.unavailable.reason == "not-lowered", "with the reason it refused")
+    contains(decoded.unavailable.detail, "broken.nupp:", "and where the source stopped it")
 end
 
 -- A line or column that is not a positive integer is an argument the command

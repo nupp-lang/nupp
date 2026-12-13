@@ -114,6 +114,11 @@ function arm64.and_imm(bits: integer, rd: integer, rn: integer, n: integer, immr
     return r2(width(bits) | 0x12000000 | logical(bits, n, immr, imms), rd, rn)
 end
 
+-- TST: the flags of `rn` under a logical immediate, with no result.
+function arm64.tst_imm(bits: integer, rn: integer, n: integer, immr: integer, imms: integer): integer
+    return r2(width(bits) | 0x72000000 | logical(bits, n, immr, imms), 31, rn)
+end
+
 function arm64.orr_imm(bits: integer, rd: integer, rn: integer, n: integer, immr: integer, imms: integer): integer
     return r2(width(bits) | 0x32000000 | logical(bits, n, immr, imms), rd, rn)
 end
@@ -444,6 +449,40 @@ end
 
 function arm64.fcvtzu(floatBits: integer, integerBits: integer, rd: integer, rn: integer): integer
     return r2(fpwidth(floatBits) | width(integerBits) | 0x1e390000, rd, rn)
+end
+
+-- The 128-bit vector forms. A register is its number among v0..v31.
+
+-- LDR Qt, [Xn, #offset]: a vector at an unsigned offset, a multiple of 16.
+function arm64.ldr_q(rt: integer, rn: integer, offset: integer): integer
+    assert(offset % 16 == 0, "ARM64: misaligned vector load offset")
+    return r2(0x3dc00000 | (unsigned(offset // 16, 4096) << 10), rt, rn)
+end
+
+-- LDR Qt, [Xn, Xm]: a vector at a byte offset in a register.
+function arm64.ldr_q_reg(rt: integer, rn: integer, rm: integer): integer
+    return r3(0x3ce06800, rt, rn, rm)
+end
+
+-- MOVI Vd.2D, #0: every bit clear.
+function arm64.movi_zero(rd: integer): integer
+    return 0x6f00e400 | reg(rd)
+end
+
+-- ADD Vd.2D, Vn.2D, Vm.2D: two wrapping 64-bit sums.
+function arm64.add_2d(rd: integer, rn: integer, rm: integer): integer
+    return r3(0x4ee08400, rd, rn, rm)
+end
+
+-- ADDP Dd, Vn.2D: the wrapping sum of the two 64-bit lanes.
+function arm64.addp_d(rd: integer, rn: integer): integer
+    return r2(0x5ef1b800, rd, rn)
+end
+
+-- MOV Vd.16B, Vn.16B (ORR with itself): all 128 bits, where FMOV between
+-- two scalar registers clears the upper half.
+function arm64.mov_16b(rd: integer, rn: integer): integer
+    return r3(0x4ea01c00, rd, rn, rn)
 end
 
 export = arm64

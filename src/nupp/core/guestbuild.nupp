@@ -27,6 +27,7 @@ local executable = require("nupp.compiler.vm.coregraphexecutable")
 local corepiece = require("nupp.compiler.vm.corepiece")
 local corelink = require("nupp.compiler.vm.corelink")
 local route = require("nupp.compiler.pe.route")
+local coverage = require("nupp.compiler.coverage")
 local stepHandlers = require("nupp.compiler.pe.handlers")
 local codetemplate = require("nupp.compiler.pe.codetemplate")
 local templateloader = require("nupp.compiler.pe.templateloader")
@@ -298,6 +299,32 @@ local CASES: {[string]: {
         version = 8,
         compiler = "tests/core/guests/lowered.lua"
     },
+    peSyntax = {
+        fixture = "catalog-pe-syntax",
+        version = 8,
+        modules = {"catalog-pe-syntax-checks"},
+        compiler = "tests/core/guests/evaluated.lua"
+    },
+    peSyntaxLowered = {
+        fixture = "catalog-pe-syntax",
+        version = 8,
+        modules = {"catalog-pe-syntax-checks"},
+        compiler = "tests/core/guests/lowered.lua"
+    },
+    peLibrary = {fixture = "catalog-pe-library", version = 8, compiler = "tests/core/guests/evaluated.lua"},
+    peLibraryLowered = {fixture = "catalog-pe-library", version = 8, compiler = "tests/core/guests/lowered.lua"},
+    peOrExits = {
+        fixture = "catalog-pe-or-exits",
+        version = 8,
+        modules = {"catalog-pe-cleanups-files"},
+        compiler = "tests/core/guests/evaluated.lua"
+    },
+    peOrExitsLowered = {
+        fixture = "catalog-pe-or-exits",
+        version = 8,
+        modules = {"catalog-pe-cleanups-files"},
+        compiler = "tests/core/guests/lowered.lua"
+    },
     peCleanups = {
         fixture = "catalog-pe-cleanups",
         version = 8,
@@ -359,6 +386,7 @@ local CASES: {[string]: {
     recordsuspension = {fixture = "catalog-record-suspension", version = 8, follow = true},
     recordsteps = {fixture = "catalog-record-steps", version = 8, follow = true},
     framearrays = {fixture = "catalog-frame-arrays", version = 8, follow = true},
+    taskdatastacks = {fixture = "catalog-task-data-stacks", version = 8, follow = true},
     qualifiedrecordcapture = {fixture = "catalog-qualified-record-capture", version = 8},
     assertvalue = {fixture = "catalog-assert-value", version = 8, follow = true},
     threadscalls = {fixture = "catalog-threads-calls", version = 8},
@@ -875,6 +903,31 @@ export function catalogRuntimeFacts(units: any): any
     return {facts = writer.catalogFacts(input.scopes), raises = input.raises}
 end
 
+-- Records which lowering built each runtime unit this build lowered, under
+-- the checkout's build reports, and says how many took each on the progress
+-- log. A unit whose code the cache held was not lowered.
+local function recordUnitRoutes(made: any, owners: integer): nil
+    progress(
+        (
+            "runtime evaluator: %d of %d units, %d through functiongraph (%d cached)\n"
+        ):format(made.evaluator, made.units, made.functiongraph, owners - made.units)
+    )
+    local root = os.getenv("NUPP_COMPILER_ROOT")
+    if root == nil or root == "" or made.units == 0 then
+        return
+    end
+    -- The record is observational: a build that cannot write it still builds.
+    pcall(function(): nil
+        local fs = require("nupp.compiler.fs")
+        local json = require("serde.json")
+        local path = root .. "/build/reports/evaluator/runtime-units.json"
+        local directory = fs.dirname(path)
+        if fs.exists(directory) or fs.mkdir(directory) then
+            fs.writeFile(path, json.encodevalue(made))
+        end
+    end)
+end
+
 local function runtime(mode: string, cacheDirectory: string?, audited: boolean): any
     local kind = audited and "audited" or "primary"
     local held = runtimes[kind .. ":" .. mode]
@@ -899,6 +952,7 @@ local function runtime(mode: string, cacheDirectory: string?, audited: boolean):
         units.session.module("nupp.runtime.core.context"),
         dispatchedHandlers()
     )
+    recordUnitRoutes(chosen.routes, chosen.ownerCount)
     local names, metrics = {}, {}
     for name in pairs(chosen.codes) do
         names[#names + 1] = name
@@ -1626,8 +1680,15 @@ local function recordRoutes(name: string, pieces: {any}): nil
     local made = route.summary(name, pieces)
     progress(
         (
-            "guest evaluator: %s %d of %d functions, %d through functiongraph\n"
-        ):format(name, made.evaluator, made.functions, made.functiongraph)
+            "guest evaluator: %s %d of %d functions, %d through functiongraph; %d of %d initializers\n"
+        ):format(
+            name,
+            made.evaluator,
+            made.functions,
+            made.functiongraph,
+            made.initializersEvaluator,
+            made.initializers
+        )
     )
     local root = os.getenv("NUPP_COMPILER_ROOT")
     if root == nil or root == "" then
@@ -2408,6 +2469,11 @@ local function programCatalog(
         end
         local declared = assert(named, "guest module declaration required: " .. name)
         local syntax = useRequests and {} or syntaxRequests(root, version, parsed)
+        if projectEntry ~= nil and name == fixture and coverage.request() ~= nil then
+            -- A coverage build's program carries the counters its probes
+            -- store into, which no source of it requires.
+            syntax[#syntax + 1] = root .. "/" .. coverage.COUNTERS_SOURCE
+        end
         local diagnostics
         -- A library module is checked in the shared project even for a
         -- program of one fixture, which reaches it only now: an environment
@@ -2769,6 +2835,31 @@ local function compileProgram(
     end
     if version ~= corepiece.VERSION then
         return executable.fromChecked(programgraph.compile(catalog, profile), version)
+    end
+    local covering = projectEntry ~= nil and coverage.request() or nil
+    if covering ~= nil then
+        -- A coverage build instruments each module its request names and is
+        -- compiled whole: an instrumented piece is not the piece its inputs
+        -- name, so none is kept and none reused.
+        for _, module in ipairs(catalog.modules) do
+            local filed = module.parsed ~= nil and covering.path(module.name, module.path) or nil
+            if filed ~= nil then
+                covering.manifests[module.name] = coverage.instrument(module.parsed.root, filed).manifest
+            end
+        end
+        local ok, compiled = pcall(function(): any
+            return executable.fromChecked(programgraph.compile(catalog, profile), version)
+        end)
+        for _, module in ipairs(catalog.modules) do
+            if module.parsed ~= nil then
+                coverage.clear(module.parsed.root)
+            end
+        end
+        if not ok then
+            error(compiled, 0)
+        end
+
+        return compiled
     end
     if projectEntry ~= nil then
         local store = piecestore.project(assert(os.getenv("NUPP_COMPILER_ROOT")))

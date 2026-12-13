@@ -1,6 +1,5 @@
 local bytes = require("nupp.compiler.vm.imagebytes")
 local graphimage = require("nupp.compiler.vm.graphimage")
-local legacyimage = require("nupp.compiler.vm.legacyimage")
 local graph = require("nupp.compiler.vm.graph")
 local M = {}
 
@@ -30,7 +29,7 @@ function M.wordsAndShiftedVarintsKeepExactBoundaries()
         assert(hex(bytes.wordbytes(row[1])) == row[2])
         assert(hex(bytes.varint(row[1])) == row[3])
     end
-    for _, image in ipairs({graphimage, legacyimage}) do
+    for _, image in ipairs({graphimage}) do
         for _, invalid in ipairs({-1, 0.5, 4294967296, math.huge}) do
             refuses(
                 function()
@@ -98,7 +97,7 @@ function M.binary64KeepsSpecialValuesAndExactMantissas()
     }) do
         assert(hex(bytes.floatbytes(row[1])) == row[2], row[2])
     end
-    for _, image in ipairs({graphimage, legacyimage}) do
+    for _, image in ipairs({graphimage}) do
         assert(image.floatBytes == bytes.floatbytes)
         assert(image.wideBytes == bytes.widebytes)
         assert(image.wideTextBytes == bytes.widetextbytes)
@@ -122,25 +121,11 @@ end
 
 function M.independentEncodersKeepPreExtractionImageBytes()
     local expected = "4e5550504752414606070a62797465636f646563086669787475726501152d393232333337323033363835343737353830381531383434363734343037333730393535313631350441005a01030000000000000080000000000000f83f0101010002010200010103770101010106040104020504060507060101010201010400000001020100010100000101"
-    for _, image in ipairs({graphimage, legacyimage}) do
+    for _, image in ipairs({graphimage}) do
         assert(hex(image.encode({functions = {fixture()}})) == expected)
         assert(image.MAGIC == "NUPPGRAF" and image.VERSION == 5)
     end
     assert(graphimage.encoder().addRegisters == nil)
-    local raw = legacyimage.encoder()
-    raw.addRegisters({
-        name = "raw",
-        module = "fixture",
-        nparams = 0,
-        constants = {},
-        positions = {},
-        blocks = {{code = {}, pos = {}, term = {kind = "return", targets = {}}}}
-    })
-    assert(
-        hex(
-            raw.finish({})
-        ) == "4e55505047524146060404726177086669787475726501010101010100020102000101037703010101010102010400000001"
-    )
 end
 
 function M.checkedFloatPayloadAdapterStaysGraphOnly()

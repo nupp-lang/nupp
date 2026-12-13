@@ -1,0 +1,39 @@
+--[[
+A compile service, as a prototype: one long-lived worker that compiles for
+the task that started it (nupp.compiler.pe.background). The task sends a
+request and goes on running; the answer comes back on a channel.
+]]
+module nupp.compiler.pe.backgroundservice
+
+local backgroundworker = require("nupp.compiler.pe.backgroundworker")
+
+-- The largest request or answer the service's channels carry: the handler
+-- graphs are sent once, and are a megabyte or two.
+const MESSAGE_BYTES = 16777216
+
+--- Starts a compile service, sends it `requests` one after another and
+--- answers what it answered each. `clock`, when given, times each: `held`
+--- is how long sending the request kept this task, `total` until its answer
+--- came, in `timings` by position.
+export function session(requests: {string}, clock: (function(): number)?, timings: any?): {string}
+    local scope = coroutine.scope()
+    local toService, fromTask = scope:channel<string>(1, MESSAGE_BYTES)
+    local toTask, fromService = scope:channel<string>(1, MESSAGE_BYTES)
+    const service = scope:worker(fromTask, toTask, backgroundworker.serve)
+    local out: {string} = {}
+    for i, text in ipairs(requests) do
+        local started = clock and clock() or 0
+        toService:send(text)
+        local held = clock and clock() or 0
+        local kind, answer = fromService:receive()
+        assert(kind == "value", "background: the compile service stopped")
+        out[i] = answer as string
+        if clock and timings then
+            timings[i] = {held = held - started, total = clock() - started}
+        end
+    end
+    toService:close()
+    service:await()
+
+    return out
+end

@@ -6,6 +6,7 @@ local HERE = require("helpers.paths").tests
 local NUPP = require("helpers.nuppcommand").command
 local incli = require("helpers.incli")
 local inlsp = require("helpers.inlsp")
+local scratchdir = require("helpers.scratchdir")
 
 -- The URI the server answers with for a path. RFC 8089 gives a Windows drive
 -- path a leading slash, so `C:/x` is `file:///C:/x`, not `file://C:/x`.
@@ -4735,6 +4736,7 @@ function M.theImageArtifactMapsItsRowsToSourceLines()
     test.eq(result.kind, "image")
     test.eq(result.languageId, "nupp-image")
     test.eq(result.mapping.kind, "lines")
+    test.eq(result.metadata.backend, "core")
     test.eq(result.version, 7)
     local mapped = false
     for _, entry in ipairs(result.mapping.entries) do
@@ -4754,6 +4756,26 @@ function M.artifactsLowerTheBufferRatherThanTheFileOnDisk()
     assert(result.available, "the buffer lowers")
     assertContains(result.text, "inBuffer", "the buffer's text is what was lowered")
     assert(not result.text:find("onDisk", 1, true), "the file on disk is not what was lowered")
+end
+
+-- The bytecode is the same lowering laid out against the buffer, so it reads the
+-- buffer too, and says which backend lowered it.
+function M.theBytecodeArtifactListsTheBufferOnTheCore()
+    local projectDir = scratchdir.make()
+    writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
+    writeFile(projectDir .. "/unsaved.nupp", "return 'onDisk'\n")
+    local result = artifactSession(projectDir, "unsaved.nupp", ARTIFACT_SOURCE, "nupp/artifact", {kind = "bytecode"})
+    scratchdir.remove(projectDir)
+    assert(result.available, "the buffer lowers: " .. json.encode(result.unavailable or {}))
+    test.eq(result.metadata.backend, "core")
+    test.eq(result.mapping.kind, "lines-collapsible")
+    assert(not result.text:find("onDisk", 1, true), "the file on disk is not what was listed")
+    local body = false
+    for _, entry in ipairs(result.mapping.entries) do
+        body = body or entry.sourceLine == 4
+    end
+    assert(body, "the buffer's loop body is listed on its own line")
+    assert(result.summary.instructions > 0 and result.summary.functions >= 2, "the chunk and its function are counted")
 end
 
 -- A file that checks can still fail to lower, and a client that has to guess

@@ -1,0 +1,1070 @@
+-- The graph stage prototype (nupp.compiler.pe.graphstage): a run of bytecode
+-- compiled into one handler-ABI native graph by specializing the derived
+-- handler graphs on its instructions, lowered through the owned backend and
+-- run on the bridge. Generated programs must leave what the shipped
+-- interpreter's handlers leave.
+--
+-- `NUPP_PE_MEASURE=1 ./bin/nupp test pegraphstagetest` also measures the loops
+-- pemeasuretest measures, two of integer arithmetic and one that sums an array, eight
+-- ways, and writes build/pe-graphstage-measure.md. Run it alone on a quiet machine.
+-- `NUPP_PE_SURVEY=1` writes what the arithmetic handlers hold to
+-- build/pe-graphstage-survey.txt.
+local test = require("assert")
+local paths = require("helpers.paths")
+local scratchdir = require("helpers.scratchdir")
+local codetemplate = require("nupp.compiler.pe.codetemplate")
+local loader = require("nupp.compiler.pe.templateloader")
+local stitcher = require("nupp.compiler.pe.stitch")
+local graphstage = require("nupp.compiler.pe.graphstage")
+local harness = dofile(paths.tests .. "/compiler/pe/stitchharness.lua")
+local M = {}
+
+local FIELDS, HALT = harness.FIELDS, harness.HALT
+local opcode, encode = harness.opcode, harness.encode
+local FULL = os.getenv("NUPP_PE_MEASURE") == "1"
+local ITERATIONS = FULL and 10000000 or 1000
+-- A shared machine slows some runs: the least of several is what the code
+-- costs.
+local TEMPLATES = 128
+local ROUNDS = tonumber(os.getenv("NUPP_PE_ROUNDS")) or FULL and 5 or 1
+local COMPILES = FULL and 20 or 1
+local REPORT = paths.root .. "/build/pe-graphstage-measure.md"
+local INT = 0x7fff000000000000
+local TRUE, FALSE, CELL = 0x7ffb000000000000, 0x7ffa000000000000, 0xfffc000000004000
+local PAYLOAD = 0x0000ffffffffffff
+-- An opcode of this suite's own, which no handler is derived for: `WSum a c`
+-- leaves in slot `a` the wrapping sum, as an immediate integer, of the first
+-- words of the harness's array, as many as the integer in slot `c`. Its
+-- handler graph is the loop a native function summing an array compiles to.
+local WSUM = 250
+
+local function scratch()
+    return scratchdir.make()
+end
+
+-- The whole of `program` as one graph, or nil when its first instruction
+-- has no handler graph.
+
+--- Every pass is held to leaving a closed graph, but where `timed`. The
+--- second result is the pass manager's report.
+local function composed(s, program, options, timed)
+    if not s.graphs[program.code:byte((program.entry or 0) * 16 + 1)] then
+        return nil
+    end
+    -- Compiled code counts no back edges: its function is compiled already.
+    local with = {check = not timed, entry = program.entry, effects = s.effects, context = {[TEMPLATES] = 0}}
+    for k, v in pairs(options or {}) do
+        with[k] = v
+    end
+    for name in (os.getenv("NUPP_PE_WITHOUT") or ""):gmatch("%a+") do
+        with.disabled = with.disabled or {}
+        with.disabled[name] = true
+    end
+    -- The measurements again with the integer tests taken to pass.
+    if with.speculate and os.getenv("NUPP_PE_INTEGERS") then
+        with.integers = true
+    end
+    local g, report = graphstage.compose(s.graphs, program.code, 0, #program.code // 16 - 1, with)
+
+    return g, report
+end
+
+-- That graph through the owned backend, as stitched code of one
+-- instruction: the first. `phases` takes the backend's seconds by pass.
+local function compiled(s, program, options, phases)
+    local started = os.clock()
+    local g, report = composed(s, program, options, phases ~= nil)
+    if not g then
+        return stitcher.stitch(s.handles, program.code, 0, #program.code // 16 - 1, s.dispatch)
+    end
+    if phases then
+        phases.compose = (phases.compose or 0) + os.clock() - started
+    end
+    local at = program.entry or 0
+    local op = program.code:byte(at * 16 + 1)
+    local template = codetemplate.build(g, op, "whole", phases)
+    local handle = loader.loadCode(template, {opcode = op, callees = s.callees or harness.CALLEES})
+    local stitched = stitcher.stitch({[op] = handle}, program.code, at, at, s.dispatch)
+    stitched.graph, stitched.report = g, report
+
+    return stitched
+end
+
+local function agree(s, programs, options, label)
+    local dir = scratch()
+    local expected = harness.runInterpreted(s, programs, dir)
+    local actual = harness.runStitched(s, programs, dir, function(program)
+        return compiled(s, program, options)
+    end)
+    for p in ipairs(programs) do
+        test(#actual[p] == #expected[p], label .. ": program " .. p .. " runs")
+        for i, field in ipairs(FIELDS) do
+            test(
+                actual[p][1][i] == expected[p][1][i],
+                (
+                    "%s: program %d %s: %s, the interpreter %s"
+                ):format(label, p, field, tostring(actual[p][1][i]), tostring(expected[p][1][i]))
+            )
+        end
+    end
+end
+
+function M.test_generated_programs_agree_with_the_interpreter()
+    if not harness.arm64() then
+        return
+    end
+    local s = harness.built()
+    local programs = harness.generate(20261211, FULL and 300 or 60)
+    agree(s, programs, nil, "promoted")
+    agree(s, programs, {promote = false}, "in memory")
+    agree(s, programs, {speculate = true}, "speculating")
+    agree(s, programs, {speculate = true, integers = true}, "speculating on integers")
+    -- A cheaper pipeline, a spent budget and a pass left out change how
+    -- good the code is, never what it does.
+    local few = {}
+    for i = 1, 20 do
+        few[i] = programs[i]
+    end
+    -- A function is entered at more than its first instruction: each
+    -- generated program again, entered a third and two thirds of the way in.
+    local entered = {}
+    for _, p in ipairs(programs) do
+        local count = #p.code // 16
+        for _, at in ipairs({count // 3, 2 * count // 3}) do
+            if at > 0 and at < count - 1 then
+                local copy = {}
+                for k, v in pairs(p) do
+                    copy[k] = v
+                end
+                copy.entry = at
+                entered[#entered + 1] = copy
+            end
+        end
+    end
+    agree(s, entered, {speculate = true}, "entered in the middle")
+    agree(s, few, {speculate = true, pipeline = "quick"}, "quick")
+    agree(s, few, {speculate = true, budget = {work = 0}}, "no budget")
+    agree(s, few, {speculate = true, budget = {rounds = 1}, disabled = {thread = true}}, "one round, unthreaded")
+end
+
+local function workloads()
+    local move, notOp, nilOp = opcode("Move"), opcode("Not"), opcode("Nil")
+    local jmpIf, jmpIfNot, getCell = opcode("JmpIf"), opcode("JmpIfNot"), opcode("GetCell")
+    return {
+        {name = "toggle", body = {{op = notOp, a = 1, b = 1}, {op = move, a = 2, b = 1}, {op = jmpIf, a = 0, d = -3}}},
+        {
+            name = "moves",
+            body = {
+                {op = move, a = 2, b = 1},
+                {op = move, a = 3, b = 2},
+                {op = move, a = 4, b = 3},
+                {op = move, a = 6, b = 4},
+                {op = move, a = 7, b = 6},
+                {op = notOp, a = 1, b = 1},
+                {op = nilOp, a = 3},
+                {op = jmpIf, a = 0, d = -8}
+            }
+        },
+        {
+            name = "branchy",
+            body = {
+                {op = notOp, a = 1, b = 1},
+                {op = jmpIfNot, a = 1, d = 1},
+                {op = move, a = 2, b = 1},
+                {op = nilOp, a = 4},
+                {op = jmpIf, a = 0, d = -5}
+            }
+        },
+        {
+            name = "sum",
+            regs = {TRUE, INT, INT | 1, FALSE, INT | (1 << 40), INT, 0, 0},
+            body = {
+                {op = opcode("Add"), a = 1, b = 1, c = 2},
+                {op = opcode("Lt"), a = 3, b = 1, c = 4},
+                {op = jmpIf, a = 3, d = -3}
+            }
+        },
+        {
+            name = "sums",
+            regs = {TRUE, INT, INT | 1, FALSE, INT | (1 << 40), INT, INT | 3, 0},
+            body = {
+                {op = opcode("Add"), a = 1, b = 1, c = 2},
+                {op = opcode("Add"), a = 5, b = 5, c = 2},
+                {op = opcode("Add"), a = 6, b = 6, c = 5},
+                {op = opcode("Lt"), a = 3, b = 1, c = 4},
+                {op = jmpIf, a = 3, d = -5}
+            }
+        },
+        {
+            name = "cells",
+            body = {
+                {op = getCell, a = 3, b = 5},
+                {op = move, a = 4, b = 3},
+                {op = notOp, a = 1, b = 1},
+                {op = jmpIf, a = 0, d = -4}
+            }
+        },
+        {
+            -- Each iteration sums the harness's whole array: its time is per
+            -- word summed.
+            name = "wsum",
+            regs = {TRUE, INT, INT | harness.DATA_WORDS, 0, 0, 0, 0, 0},
+            iterations = math.max(3, ITERATIONS * 16 // harness.DATA_WORDS),
+            elements = harness.DATA_WORDS,
+            body = {{op = WSUM, a = 1, c = 2}, {op = jmpIf, a = 0, d = -2}}
+        }
+    }
+end
+
+local function program(w)
+    local instructions = {}
+    for i, ins in ipairs(w.body) do
+        instructions[i] = ins
+    end
+    instructions[#instructions + 1] = {op = HALT}
+
+    return {
+        code = encode(instructions),
+        remaining = w.iterations or ITERATIONS,
+        cancelled = 0,
+        status = 0,
+        regs = w.regs or {TRUE, FALSE, 0, 0, 0, CELL, 0, 0}
+    }
+end
+
+local function show(g)
+    local out = {}
+
+    local function arg(a)
+        if type(a) == "table" then
+            local parts = {}
+            for k, v in pairs(a) do
+                parts[#parts + 1] = tostring(k) .. "=" .. tostring(v)
+            end
+            table.sort(parts)
+            return "{" .. table.concat(parts, ",") .. "}"
+        end
+
+        return tostring(a)
+    end
+
+    local function list(values)
+        local parts = {}
+        for i, v in ipairs(values or {}) do
+            parts[i] = arg(v)
+        end
+
+        return table.concat(parts, " ")
+    end
+
+    for _, b in ipairs(g.blocks) do
+        out[#out + 1] = ("block %d (%s)"):format(b.id, list(b.params))
+        for at, op in ipairs(b.op) do
+            out[
+                #out + 1
+            ] = ("  %s:%s = %s %s"):format(tostring(b.dst[at]), tostring(g.exactTypes[b.dst[at]]), op, list(b.args[at]))
+        end
+        local t = b.term
+        local line = "  " .. t.kind .. " " .. tostring(t.value or "") .. " " .. list(t.args)
+        for _, e in ipairs(t.edges or {}) do
+            line = line .. " -> " .. e.target .. "(" .. list(e.args) .. ")"
+        end
+        out[#out + 1] = line
+    end
+
+    return table.concat(out, "\n")
+end
+
+-- The leaf graph of the runtime function a call's declaration names, for
+-- the modules whose functions the graph stage inlines.
+local INLINED = {
+    ["nupp.runtime.core.guestarith"] = true,
+    ["nupp.runtime.core.coreintegers"] = true,
+    ["nupp.runtime.core.guestops"] = false,
+    -- The check that a value is a cell: the harness's cell is a real one.
+    ["nupp.runtime.core.guestops.cellHeader"] = true
+}
+local ARITHMETIC = {"Add", "Lt"}
+-- Derived by the harness with its calls left in; inlined here.
+local REDERIVED = {"GetCell"}
+
+local function resolver(s)
+    local nativegraph = require("nupp.compiler.vm.nativegraph")
+    local service = require("nupp.compiler.vm.nativeservice")
+    local made = {}
+    return function(declaration)
+        local key = tostring(declaration.moduleName) .. "." .. tostring(declaration.name)
+        if made[key] == nil then
+            made[key] = false
+            if INLINED[declaration.moduleName] or INLINED[key] then
+                local module = s.build.session.module(declaration.moduleName)
+                local owner = module.exports[declaration.name] or module.functions[declaration.name]
+                local ok, g = pcall(function()
+                    return nativegraph.compile(owner, service.options(s.build.catalog, owner))
+                end)
+                made[key] = ok and g or false
+                if not ok then
+                    io.stderr:write("no graph of " .. key .. ": " .. tostring(g) .. "\n")
+                end
+            end
+        end
+
+        return made[key] or nil
+    end
+end
+
+-- What each runtime function the handler graphs call can do to memory, by
+-- its qualified name, from its own leaf graph (`graphstage.summarize`).
+local function effects(s)
+    local nativegraph = require("nupp.compiler.vm.nativegraph")
+    local service = require("nupp.compiler.vm.nativeservice")
+    local out = {}
+    for _, g in pairs(s.graphs) do
+        for _, b in ipairs(g.blocks) do
+            for at, op in ipairs(b.op) do
+                local d = op == "NativeLeafCall" and b.args[at][1]
+                local key = d and tostring(d.moduleName) .. "." .. tostring(d.name)
+                if key and out[key] == nil then
+                    out[key] = false
+                    local ok, callee = pcall(function()
+                        local module = s.build.session.module(d.moduleName)
+                        local owner = module.exports[d.name] or module.functions[d.name]
+                        return nativegraph.compile(owner, service.options(s.build.catalog, owner))
+                    end)
+                    if ok then
+                        out[key] = graphstage.summarize(callee) or false
+                    end
+                end
+            end
+        end
+    end
+
+    return out
+end
+
+local function summary(g)
+    local m = graphstage.measure(g)
+    local calls, ops = {}, {}
+    for _, b in ipairs(g.blocks) do
+        for at, op in ipairs(b.op) do
+            ops[op] = (ops[op] or 0) + 1
+            if op == "NativeLeafCall" or op == "NativeHelperCall" then
+                local d = b.args[at][1]
+                local callee = tostring(d.moduleName) .. "." .. tostring(d.name)
+                calls[callee] = (calls[callee] or 0) + 1
+            end
+        end
+    end
+    local names, kinds = {}, {}
+    for k, v in pairs(calls) do
+        names[#names + 1] = k .. " x" .. v
+    end
+    for k, v in pairs(ops) do
+        kinds[#kinds + 1] = k .. " x" .. v
+    end
+    table.sort(names)
+    table.sort(kinds)
+
+    return (
+        "%d blocks, %d instructions, %d slot reads, %d slot writes, %d exits\n  calls: %s\n  ops: %s"
+    ):format(
+        m.blocks,
+        m.instructions,
+        m.slotReads,
+        m.slotWrites,
+        m.exits,
+        table.concat(names, ", "),
+        table.concat(kinds, ", ")
+    )
+end
+
+-- The handler graph of `WSum`, in the shape of derived handler `model`: the
+-- count and the array's address read, a loop that tests its index against
+-- the count and adds the word there, and the sum written as an integer.
+local function wsumHandler(model)
+    local graph = require("nupp.compiler.vm.graph")
+    local g = graph.newNative(model.native.params, model.native.result, model.native.abi)
+    g.source = model.source
+
+    local function emit(b, op, args, kind)
+        return graph.emitNative(g, b, op, args, kind)
+    end
+
+    local function literal(b, value, kind)
+        return emit(b, "NativeConstant", {tostring(value)}, kind or "int64")
+    end
+
+    local function block(kinds)
+        local b = graph.block(g)
+        for i, kind in ipairs(kinds) do
+            b.params[i] = graph.nativeValue(g, kind)
+        end
+
+        return b
+    end
+
+    local OPERAND = {kind = "uint8", lifetime = "body", result = "int64", source = "code", width = 1}
+    local entry = block({})
+    local head = block({"int64", "int64", "int64", "voidptr", "int64"})
+    local body = block({"int64", "int64", "int64", "voidptr", "int64"})
+    local done = block({"int64", "int64"})
+    -- The operands, the count and the array.
+    local a = emit(entry, "ProgramLoad", {1, literal(entry, 1), OPERAND}, "int64")
+    local c = emit(entry, "ProgramLoad", {1, literal(entry, 3), OPERAND}, "int64")
+    local counted = emit(
+        entry,
+        "FrameSlotRead",
+        {6, 2, c, {class = "v", kind = "uint64", width = 8, write = false}},
+        "uint64"
+    )
+    local count = emit(
+        entry,
+        "NativeWordCast",
+        {emit(entry, "IAnd", {counted, literal(entry, PAYLOAD, "uint64")}, "uint64")},
+        "int64"
+    )
+    local array = emit(
+        entry,
+        "NativeLoad",
+        {
+            5,
+            literal(entry, harness.DATA_POINTER),
+            {kind = "voidptr", signed = false, source = "live", width = 8, write = false}
+        },
+        "voidptr"
+    )
+    entry.term = {
+        kind = "jump",
+        edges = {{target = head.id, args = {literal(entry, 0), literal(entry, 0), count, array, a}}},
+        pos = 0
+    }
+    -- While the index is below the count.
+    local p = head.params
+    head.term = {
+        kind = "branch",
+        value = emit(head, "NativeICmp", {p[1], p[3], "<"}, "boolean"),
+        edges = {{target = body.id, args = {p[1], p[2], p[3], p[4], p[5]}}, {target = done.id, args = {p[2], p[5]}}},
+        pos = 0
+    }
+    p = body.params
+    local word = emit(
+        body,
+        "NativeLoad",
+        {
+            p[4],
+            emit(body, "IShl", {p[1], literal(body, 3)}, "int64"),
+            {kind = "int64", signed = true, source = "live", width = 8, write = false}
+        },
+        "int64"
+    )
+    local sum = emit(body, "IAdd", {p[2], word}, "int64")
+    local next = emit(body, "IAdd", {p[1], literal(body, 1)}, "int64")
+    body.term = {kind = "jump", edges = {{target = head.id, args = {next, sum, p[3], p[4], p[5]}}}, pos = 0}
+    -- The sum, as an immediate integer, and on to the next instruction.
+    p = done.params
+    local low = emit(
+        done,
+        "IAnd",
+        {emit(done, "NativeWordCast", {p[1]}, "uint64"), literal(done, PAYLOAD, "uint64")},
+        "uint64"
+    )
+    local tagged = emit(done, "IOr", {low, literal(done, ("0x%x"):format(INT), "uint64")}, "uint64")
+    emit(done, "FrameSlotWrite", {6, 2, p[2], tagged, {class = "v", kind = "uint64", width = 8, write = true}})
+    local address = emit(done, "NativeAddress", {1}, "uint64")
+    local following = emit(
+        done,
+        "NativePointer",
+        {emit(done, "IAdd", {address, literal(done, 16, "uint64")}, "uint64")},
+        "voidptr"
+    )
+    done.term = {kind = "dispatch", args = {following, 2, 3, 4, 5, 6}, edges = {}, pos = 0}
+
+    return g
+end
+
+-- The build with the arithmetic opcodes' handlers added, their helpers
+-- inlined, and every runtime function they still call answering zero: the
+-- loops here stay on immediate integers, which call none.
+local function extended()
+    local s = harness.built()
+    if s.resolve then
+        return s
+    end
+    local handlers = require("nupp.compiler.pe.handlers")
+    s.resolve = resolver(s)
+    local callees = {}
+    for k in pairs(harness.CALLEES) do
+        callees[k] = true
+    end
+    for _, name in ipairs(ARITHMETIC) do
+        local code = opcode(name)
+        local g = graphstage.inline(handlers.derive(s.step, code, s.build).graph, s.resolve)
+        s.graphs[code] = g
+        for _, b in ipairs(g.blocks) do
+            for at, op in ipairs(b.op) do
+                if op == "NativeLeafCall" then
+                    local d = b.args[at][1]
+                    local callee = d.moduleName .. "." .. d.name
+                    if not harness.CALLEES[callee] then
+                        harness.EXTRA.callees[callee] = true
+                    end
+                    callees[callee] = true
+                end
+            end
+        end
+        harness.EXTRA.opcodes[#harness.EXTRA.opcodes + 1] = {name = name, code = code}
+    end
+    for _, name in ipairs(REDERIVED) do
+        local code = opcode(name)
+        s.graphs[code] = graphstage.inline(handlers.derive(s.step, code, s.build).graph, s.resolve)
+    end
+    assert(s.graphs[WSUM] == nil, "WSum's opcode is taken")
+    s.graphs[WSUM] = wsumHandler(s.graphs[opcode("Move")])
+    harness.EXTRA.opcodes[#harness.EXTRA.opcodes + 1] = {name = "WSum", code = WSUM}
+    s.callees = callees
+    s.effects = effects(s)
+    for _, added in ipairs({
+        {"Add", opcode("Add")},
+        {"Lt", opcode("Lt")},
+        {"GetCell", opcode("GetCell")},
+        {"WSum", WSUM}
+    }) do
+        local name, code = added[1], added[2]
+        s.templates[code] = codetemplate.build(s.graphs[code], code, "template_" .. name)
+        s.handles[code] = loader.loadCode(s.templates[code], {opcode = code, callees = callees})
+    end
+
+    return s
+end
+
+function M.test_survey()
+    if not os.getenv("NUPP_PE_SURVEY") then
+        return
+    end
+    local s = extended()
+    local out = {}
+    local graphs = s.graphs
+    for _, name in ipairs(ARITHMETIC) do
+        out[#out + 1] = name .. " inlined: " .. summary(graphs[opcode(name)])
+        out[#out + 1] = "  template: " .. #s.templates[opcode(name)].words .. " words"
+    end
+    -- Which of the core interpreter's opcodes (nupp.runtime.core.gueststep)
+    -- have a handler the step function yields.
+    local handlers = require("nupp.compiler.pe.handlers")
+    local total, derived = 0, 0
+    out[#out + 1] = "\nopcode coverage:"
+    for _, name in ipairs({
+        "K",
+        "Move",
+        "Nil",
+        "Add",
+        "Sub",
+        "Lt",
+        "Le",
+        "Jmp",
+        "JmpIf",
+        "JmpIfNot",
+        "Ret",
+        "Not",
+        "GetCell",
+        "Mul",
+        "Mod",
+        "Eq",
+        "Require",
+        "NewClosure",
+        "NewCell",
+        "SetCell",
+        "GetUpval",
+        "NewTable",
+        "GetIdx",
+        "SetIdx",
+        "Len",
+        "MathFloor",
+        "LibCall",
+        "CallK",
+        "RetN",
+        "CallV",
+        "RetV",
+        "Pcall",
+        "XpHandle",
+        "Destroy",
+        "FrameGet"
+    }) do
+        total = total + 1
+        local okCode, code = pcall(opcode, name)
+        local ok, result = false, "no such opcode"
+        if okCode then
+            ok, result = pcall(function()
+                return handlers.derive(s.step, code, s.build).graph
+            end)
+        end
+        if ok then
+            derived = derived + 1
+            local m = graphstage.measure(result)
+            out[
+                #out + 1
+            ] = (
+                "  %-12s derives: %d blocks, %d instructions, %d calls, %d exits"
+            ):format(name, m.blocks, m.instructions, m.calls, m.exits)
+        else
+            out[#out + 1] = ("  %-12s FAILS: %s"):format(name, tostring(result):sub(1, 200))
+        end
+    end
+    out[#out + 1] = ("  %d of %d opcodes derive\n"):format(derived, total)
+    harness.write(paths.root .. "/build/pe-graphstage-coverage.txt", table.concat(out, "\n") .. "\n")
+    local code = encode({{op = opcode("Add"), a = 1, b = 1, c = 2}, {op = HALT}})
+    local g = graphstage.compose(graphs, code, 0, 1, {speculate = true, promote = false})
+    out[#out + 1] = "add speculating: " .. summary(g)
+    out[#out + 1] = show(g)
+    harness.write(paths.root .. "/build/pe-graphstage-survey.txt", table.concat(out, "\n") .. "\n")
+end
+
+--- Speculating code that meets what it did not expect leaves to the
+--- interpreter, which runs that instruction from its start: the arithmetic
+--- loops with a float operand, from the first iteration, and with a sum
+--- that outgrows an integer partway through, end as the interpreter ends them.
+function M.test_speculation_leaves_to_the_interpreter()
+    if not harness.arm64() then
+        return
+    end
+    local s = extended()
+    local programs = {}
+    for _, w in ipairs(workloads()) do
+        if w.name == "sum" or w.name == "sums" then
+            -- Floats where the loop adds and compares. (What is no number
+            -- at all reaches runtime functions this harness only stubs.)
+            for _, unexpected in ipairs({0x3ff8000000000000, 0x4059000000000000}) do
+                for _, slot in ipairs({3, 5}) do
+                    local p = program(w)
+                    p.remaining = 1000
+                    p.regs = table.move(p.regs, 1, #p.regs, 1, {})
+                    p.regs[slot] = unexpected
+                    programs[#programs + 1] = p
+                end
+            end
+            -- A sum that outgrows an immediate integer after some iterations.
+            local p = program(w)
+            p.remaining = 1000
+            p.regs = table.move(p.regs, 1, #p.regs, 1, {})
+            p.regs[3] = INT | (1 << 46)
+            programs[#programs + 1] = p
+        end
+    end
+    agree(s, programs, {speculate = true}, "leaving")
+    agree(s, programs, {speculate = true, integers = true}, "leaving on integers")
+    agree(s, programs, nil, "not speculating")
+end
+
+local function operations(g, name)
+    local found = 0
+    for _, b in ipairs(g.blocks) do
+        for _, op in ipairs(b.op) do
+            if op == name then
+                found = found + 1
+            end
+        end
+    end
+
+    return found
+end
+
+--- A loop that sums an array of integers is compiled to a vector loop and
+--- the scalar loop for what is left (the `vectorize` pass), and sums as
+--- the interpreter does whatever the count: none, fewer words than one
+--- round of the vector loop takes, whole rounds, and rounds and a rest.
+function M.test_sums_of_an_array_are_vectorized()
+    if not harness.arm64() then
+        return
+    end
+    local s = extended()
+    local wsum
+    for _, w in ipairs(workloads()) do
+        wsum = w.name == "wsum" and w or wsum
+    end
+    local programs, counts = {}, {0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 100, harness.DATA_WORDS}
+    for i, count in ipairs(counts) do
+        local p = program(wsum)
+        p.remaining = 3
+        p.regs = table.move(p.regs, 1, #p.regs, 1, {})
+        p.regs[3] = INT | count
+        programs[i] = p
+    end
+    agree(s, programs, {speculate = true}, "summing")
+    agree(s, programs, nil, "summing, not speculating")
+    agree(s, programs, {speculate = true, disabled = {vectorize = true}}, "summing, scalar")
+    -- The sums are the array's, not only the interpreter's: slot 1 of what
+    -- the compiled code leaves.
+    local slot = 10
+    local runs = harness.runStitched(s, programs, scratch(), function(p)
+        return compiled(s, p, {speculate = true})
+    end)
+    for i, count in ipairs(counts) do
+        local sum = harness.DATA_WORD * (count * (count + 1) // 2)
+        test(runs[i][1][slot] == INT | sum & PAYLOAD, "the first " .. count .. " words summed")
+    end
+    local without = (os.getenv("NUPP_PE_WITHOUT") or ""):find("vectorize", 1, true)
+    local g = composed(s, programs[#programs], {speculate = true})
+    test((operations(g, "NativeVLoad") > 0) == not without, "the pass takes the loop unless it is left out")
+    g = composed(s, programs[#programs], {speculate = true, disabled = {vectorize = true}})
+    test(operations(g, "NativeVLoad") == 0, "left out, the pass leaves the loop scalar")
+end
+
+-- `NUPP_PE_DISASSEMBLE=1` writes the `sum` loop (or `NUPP_PE_LOOP`), speculating, as
+-- the owned backend's words and as generated C, for a disassembler and clang.
+function M.test_disassemble()
+    if not os.getenv("NUPP_PE_DISASSEMBLE") then
+        return
+    end
+    local handlergraph = require("nupp.compiler.cemit.handlergraph")
+    local s = extended()
+    for _, w in ipairs(workloads()) do
+        if w.name == (os.getenv("NUPP_PE_LOOP") or "sum") then
+            local p = program(w)
+            local g = composed(s, p, os.getenv("NUPP_PE_PLAIN") and {promote = true} or {speculate = true})
+            local template = codetemplate.build(g, p.code:byte(1), "whole")
+            local lines = {".text", ".globl _whole", "_whole:"}
+            for _, word in ipairs(template.words) do
+                lines[#lines + 1] = ("  .long 0x%08x"):format(word)
+            end
+            harness.write(paths.root .. "/build/pe-" .. w.name .. "-owned.s", table.concat(lines, "\n") .. "\n")
+            harness.write(
+                paths.root .. "/build/pe-" .. w.name .. ".c",
+                '#include "nuppcore.h"\n' .. handlergraph.emit(g, "whole") .. "\n"
+            )
+            harness.write(paths.root .. "/build/pe-" .. w.name .. "-graph.txt", show(g) .. "\n")
+        end
+    end
+end
+
+local function least(values)
+    table.sort(values)
+    return values[1]
+end
+
+local function elapsed(row)
+    return row[#FIELDS + 1] / row[#FIELDS + 2]
+end
+
+local function same(a, b, label)
+    for i, field in ipairs(FIELDS) do
+        test(a[i] == b[i], label .. " " .. field .. ": " .. tostring(a[i]) .. " and " .. tostring(b[i]))
+    end
+end
+
+function M.test_measure()
+    if not harness.arm64() then
+        return
+    end
+    local s = extended()
+    local ws = workloads()
+    local programs = {}
+    for i, w in ipairs(ws) do
+        programs[i] = program(w)
+    end
+    local out = {
+        "# Graph stage prototype measurements\n",
+        FULL and "" or "A smoke run: too few iterations to mean anything.\n"
+    }
+    -- What the graph stage makes of each loop.
+    out[#out + 1] = "## Graphs\n"
+    out[#out + 1] = "Graph instructions, and how many touch the frame's windows, per whole loop."
+    out[#out + 1] = "Handlers is the sum over the loop's instructions of their unspecialized handler graphs.\n"
+    out[
+        #out + 1
+    ] = "| loop | bytecode | graph | instructions | slot reads | slot writes | instruction reads | calls | exits |"
+    out[#out + 1] = "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+    local phases, words, stitchedWords = {}, {}, {}
+    for i, w in ipairs(ws) do
+        local sum = {instructions = 0, slotReads = 0, slotWrites = 0, programLoads = 0, calls = 0, exits = 0}
+        for _, ins in ipairs(w.body) do
+            for k, v in pairs(graphstage.measure(s.graphs[ins.op])) do
+                sum[k] = (sum[k] or 0) + v
+            end
+        end
+        local rows = {
+            {"handlers", sum},
+            {
+                "composed, window in memory",
+                graphstage.measure(
+                    composed(s, programs[i], {
+                        promote = false
+                    })
+                )
+            },
+            {"composed, window promoted", graphstage.measure((composed(s, programs[i])))},
+            {"composed, speculating", graphstage.measure((composed(s, programs[i], {speculate = true})))}
+        }
+        for _, row in ipairs(rows) do
+            local m = row[2]
+            out[
+                #out + 1
+            ] = (
+                "| %s | %d | %s | %d | %d | %d | %d | %d | %d |"
+            ):format(
+                w.name,
+                #w.body,
+                row[1],
+                m.instructions,
+                m.slotReads,
+                m.slotWrites,
+                m.programLoads,
+                m.calls,
+                m.exits
+            )
+        end
+        phases[i] = {}
+        local made
+        for _ = 1, COMPILES do
+            made = compiled(s, programs[i], {speculate = true}, phases[i])
+        end
+        words[i] = #made.words
+        stitchedWords[i] = #stitcher.stitch(s.handles, programs[i].code, 0, #w.body, s.dispatch).words
+    end
+    out[#out + 1] = "\n## Compile time\n"
+    out[#out + 1] = "Milliseconds of processor time per loop by pass, the compiler running as bytecode."
+    out[#out + 1] = "Compose is the graph stage, speculating; the rest is the owned backend.\n"
+    local PASSES = {"compose", "holes", "verify", "lower", "allocate", "select", "locate"}
+    out[#out + 1] = "| loop | words | stitched words | " .. table.concat(PASSES, " | ") .. " | us per word |"
+    out[#out + 1] = "|" .. string.rep(" --- |", #PASSES + 4)
+    for i, w in ipairs(ws) do
+        local row, total = {w.name, tostring(words[i]), tostring(stitchedWords[i])}, 0
+        for _, pass in ipairs(PASSES) do
+            local seconds = (phases[i][pass] or 0) / COMPILES
+            total = total + seconds
+            row[#row + 1] = ("%.2f"):format(seconds * 1e3)
+        end
+        row[#row + 1] = ("%.1f"):format(total * 1e6 / words[i])
+        out[#out + 1] = "| " .. table.concat(row, " | ") .. " |"
+    end
+    out[#out + 1] = "\n## Runtime calls that only read\n"
+    local names = {}
+    for name, effect in pairs(s.effects) do
+        names[#names + 1] = "- `" .. name .. "`: " .. (effect or "may write")
+    end
+    table.sort(names)
+    out[#out + 1] = table.concat(names, "\n")
+    out[#out + 1] = "\n## Graph stage passes\n"
+    out[#out + 1] = "The full pipeline over each loop, speculating: each pass's runs, changes and milliseconds."
+    out[#out + 1] = "Quick is the instructions the `quick` pipeline leaves, full what the full one does.\n"
+    local names = {}
+    for name in pairs(graphstage.PASSES) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    out[#out + 1] = "| loop | quick | full | rounds | work | " .. table.concat(names, " | ") .. " |"
+    out[#out + 1] = "|" .. string.rep(" --- |", #names + 5)
+    for i, w in ipairs(ws) do
+        local g, report = composed(s, programs[i], {speculate = true}, true)
+        local quick = composed(s, programs[i], {speculate = true, pipeline = "quick"}, true)
+        local row = {
+            w.name,
+            tostring(graphstage.measure(quick).instructions),
+            tostring(graphstage.measure(g).instructions),
+            tostring(report.rounds),
+            tostring(report.work)
+        }
+        for _, name in ipairs(names) do
+            local e = report.passes[name]
+            row[#row + 1] = e and ("%d, %d, %.2f"):format(e.runs, e.changes, e.seconds * 1e3) or ""
+        end
+        out[#out + 1] = "| " .. table.concat(row, " | ") .. " |"
+    end
+    -- Run time, five ways.
+    local kinds = {
+        {
+            "interpreter",
+            function(dir)
+                return harness.runInterpreted(s, programs, dir)
+            end
+        },
+        {
+            "stitched",
+            function(dir)
+                return harness.runStitched(s, programs, dir)
+            end
+        },
+        {
+            "per-instruction C",
+            function(dir)
+                return harness.runInterpreted(s, programs, dir, true)
+            end
+        },
+        {
+            "graph stage, owned backend",
+            function(dir)
+                return harness.runStitched(s, programs, dir, function(p)
+                    return compiled(s, p)
+                end)
+            end
+        },
+        {
+            "graph stage, in memory, owned backend",
+            function(dir)
+                return harness.runStitched(s, programs, dir, function(p)
+                    return compiled(s, p, {promote = false})
+                end)
+            end
+        },
+        {
+            "graph stage, clang",
+            function(dir)
+                return harness.runInterpreted(s, programs, dir, function(p)
+                    return composed(s, p)
+                end)
+            end
+        },
+        {
+            "graph stage, speculating, owned backend",
+            function(dir)
+                return harness.runStitched(s, programs, dir, function(p)
+                    return compiled(s, p, {speculate = true})
+                end)
+            end
+        },
+        {
+            "graph stage, speculating, clang",
+            function(dir)
+                return harness.runInterpreted(s, programs, dir, function(p)
+                    return composed(s, p, {speculate = true})
+                end)
+            end
+        }
+    }
+    local samples = {}
+    for k in ipairs(kinds) do
+        samples[k] = {}
+        for i in ipairs(ws) do
+            samples[k][i] = {}
+        end
+    end
+    local reference
+    for _ = 1, ROUNDS do
+        for k, kind in ipairs(kinds) do
+            local runs = kind[2](scratch())
+            reference = reference or runs
+            for i, w in ipairs(ws) do
+                same(runs[i][1], reference[i][1], w.name .. " as " .. kind[1])
+                samples[k][i][#samples[k][i] + 1] = elapsed(runs[i][1])
+            end
+        end
+    end
+    out[#out + 1] = "\n## Run time\n"
+    out[
+        #out + 1
+    ] = "Nanoseconds per iteration, the least of "
+        .. ROUNDS
+        .. " runs of "
+        .. ITERATIONS
+        .. " iterations, by the virtual counter around the run."
+    out[#out + 1] = "`wsum` is per word summed: an iteration sums " .. harness.DATA_WORDS .. " of them."
+    out[#out + 1] = "The interpreter is the shipped handlers as generated C (`clang -O2`).\n"
+    local header = {"loop", "instructions"}
+    for _, kind in ipairs(kinds) do
+        header[#header + 1] = kind[1]
+    end
+    header[#header + 1] = "interpreter / graph stage"
+    header[#header + 1] = "interpreter / speculating"
+    out[#out + 1] = "| " .. table.concat(header, " | ") .. " |"
+    out[#out + 1] = "|" .. string.rep(" --- |", #header)
+    for i, w in ipairs(ws) do
+        local row, ns = {w.name, tostring(#w.body)}, {}
+        for k in ipairs(kinds) do
+            ns[k] = least(samples[k][i]) / ((w.iterations or ITERATIONS) * (w.elements or 1)) * 1e9
+            -- A word summed takes a small part of a nanosecond.
+            row[#row + 1] = (w.elements and "%.3f" or "%.2f"):format(ns[k])
+        end
+        row[#row + 1] = ("%.2f"):format(ns[1] / ns[4])
+        row[#row + 1] = ("%.2f"):format(ns[1] / ns[7])
+        out[#out + 1] = "| " .. table.concat(row, " | ") .. " |"
+    end
+    local _, machine = harness.shellRun("sysctl -n machdep.cpu.brand_string; uname -sm")
+    out[#out + 1] = "\nMachine: " .. machine:gsub("\n", " ")
+    harness.write(REPORT, table.concat(out, "\n") .. "\n")
+end
+
+--- Loops compiled by a compile service, one long-lived worker sent the
+--- handler graphs once, are the code the task itself would have compiled,
+--- and run as the interpreter does. `build/pe-background.md` records what
+--- the task that asked was held for, against compiling itself.
+function M.test_background()
+    if not harness.arm64() then
+        return
+    end
+    local background = require("nupp.compiler.pe.background")
+    local service = require("nupp.compiler.pe.backgroundservice")
+    local s = extended()
+    local ws = workloads()
+    local options = {speculate = true}
+    local now = os.monotonic or function()
+        return os.time() * 1000
+    end
+    local programs, requests = {}, {}
+    for i, w in ipairs(ws) do
+        programs[i] = program(w)
+        local p = programs[i]
+        -- Only the first request carries the graphs.
+        requests[
+            i
+        ] = background.request(
+            "handlers",
+            i == 1 and s.graphs or nil,
+            p.code,
+            0,
+            #p.code // 16 - 1,
+            options,
+            s.callees or harness.CALLEES,
+            s.dispatch
+        )
+    end
+    -- The task compiles them itself.
+    local inline, inlineMs = {}, {}
+    for i, request in ipairs(requests) do
+        local started = now()
+        inline[i] = background.result(background.compile(request))
+        inlineMs[i] = now() - started
+    end
+    -- The service compiles them.
+    local timings = {}
+    local answers = service.session(requests, now, timings)
+    local out = {
+        "# Compiling on a worker\n",
+        "Milliseconds by the wall clock. One long-lived worker compiles each loop in turn; the first",
+        "request carries the handler graphs, which the worker keeps. Held is how long sending the",
+        "request kept the task that asked.\n",
+        "| loop | request bytes | task compiles it | held | service answers after | words |",
+        "| --- | --- | --- | --- | --- | --- |"
+    }
+    local made = {}
+    for i, w in ipairs(ws) do
+        local answered = background.result(answers[i])
+        test(answered.missing == nil, w.name .. ": the service kept the graphs")
+        test(#answered.code.words == #inline[i].code.words, w.name .. ": the service's code is as long")
+        for at, word in ipairs(inline[i].code.words) do
+            if answered.code.words[at] ~= word then
+                test(false, w.name .. ": word " .. at .. " differs from the service")
+                break
+            end
+        end
+        test(answered.report.rounds == inline[i].report.rounds, w.name .. ": the report crosses")
+        made[programs[i]] = answered.code
+        out[
+            #out + 1
+        ] = (
+            "| %s | %d | %.0f | %.1f | %.0f | %d |"
+        ):format(w.name, #requests[i], inlineMs[i], timings[i].held, timings[i].total, #answered.code.words)
+    end
+    -- The service's code runs as the interpreter does.
+    local dir = scratch()
+    local expected = harness.runInterpreted(s, programs, dir)
+    local actual = harness.runStitched(s, programs, dir, function(p)
+        return made[p]
+    end)
+    for p in ipairs(programs) do
+        for i, field in ipairs(FIELDS) do
+            test(actual[p][1][i] == expected[p][1][i], ws[p].name .. " from the service: " .. field)
+        end
+    end
+    harness.write(paths.root .. "/build/pe-background.md", table.concat(out, "\n") .. "\n")
+end
+
+return M

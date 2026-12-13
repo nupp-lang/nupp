@@ -9,10 +9,20 @@ projected: true
 
 Nupp uses a runtime written in Nupp and a C bridge. The Rust VM and
 Cranelift are removed on `core-dev`, and generated C is the default for all
-five native bootstrap targets. The owner accepted the flip at
+five native bootstrap targets until the owned backend builds the runtime.
+The owner accepted the flip at
 [`e0b815c24`](https://github.com/nupp-lang/nupp/commit/e0b815c24bc79777a6c373be17a758d300dd89b2).
 The [landing receipt](../../done/runtime/native-core-landing.md#native-runtime-landing)
 records the platform, bootstrap, snapshot and worker coverage.
+
+Generated C is not where this ends. Nupp is moving to one compiler route
+to machine code, shared by ahead-of-time builds and the JIT: source, core
+form, partial evaluator, graph stage, Nupp-owned backend. Today generated
+C still builds the runtime, the JIT still stitches templates and
+`functiongraph` still lowers what the evaluator refuses. The
+[partial-evaluation compiler](../compiler/partial-evaluation-compiler.md#design)
+retires each (`owned-runtime` and `delete-cemit`, `graph-retire-stitching`,
+`derived-aot-delete`).
 
 ## Design
 
@@ -20,9 +30,16 @@ The [native runtime plan](../runtime/nupp-native-runtime/nupp-native-runtime.md#
 records the accepted scope and the current architecture.
 [Required CI](https://github.com/nupp-lang/nupp/actions/runs/47197511688)
 passed on core-dev at b0b437c80. At the reviewed revision, Nupp main still
-contains the Rust workspace. Run the repaired hosted macOS catalog while
+contains the Rust workspace. Main's changes since its merge base with
+core-dev reach core-dev first, one reviewable area per phase, so the
+candidate merge resolves each conflict to the core-dev side. Run the repaired hosted macOS catalog while
 preparing the promotion candidate. Both results inform the owner's
-promotion decision. SIMD operations stay explicit in the source.
+promotion decision. Explicit SIMD operations stay in the source; the
+partial-evaluation compiler's `graph-vectorize` adds automatic
+vectorization beside them.
+
+The legacy lowerer and emitter, the CLIF text lowerer and the kernel and
+GPU emitters are deleted.
 
 ### How the member plans fit together
 
@@ -31,11 +48,11 @@ Each spec with tasks lands, phase by phase, in the stage the
 
 | Member | Stage | Role in the rewrite |
 | --- | --- | --- |
-| [partial-evaluation-compiler](../compiler/partial-evaluation-compiler.md#design) | 1 | One definitional interpreter, partially evaluated into the compiler, the JIT and the handlers. |
-| [single-ir-cfg](../compiler/single-ir-cfg/single-ir-cfg.md#design) | 1 | The one graph front end every function goes through. |
+| [partial-evaluation-compiler](../compiler/partial-evaluation-compiler.md#design) | 1 | One definitional interpreter, partially evaluated into the compiler, the JIT and the handlers, with one route to machine code through the graph stage and the owned backend. |
+| [single-ir-cfg](../compiler/single-ir-cfg/single-ir-cfg.md#design) | 1 | The one semantic graph every function lowers to, and the removal of the opcodes only the legacy emitter used. |
 | [shared-incremental-compiler](../compiler/shared-incremental-compiler.md#design) | 1 | Self-build baseline, faster cold and incremental builds, and the shared compiler pilots. |
 | [edge-keyed-compile-cache](../compiler/edge-keyed-compile-cache.md#design) | 1 | Check records and core module chunks kept by what each check read. |
-| [ci-reliability-and-speed](../../done/testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
+| [ci-reliability-and-speed](../testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
 | [cheap-to-change](../../done/testing/cheap-to-change.md#design) | 1 | Test cost budgets and shared test infrastructure. |
 | [landing-stage-1](landing-stage-1.md#design) | 1 | One task that waits on all of stage 1. Stage 2's first tasks wait on it. |
 | [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | 2 | Accepted flip, current architecture and runtime follow-ups. |
@@ -66,7 +83,7 @@ work lands them.
 
 | Design record | Owned by | Role in the rewrite |
 | --- | --- | --- |
-| [nupp-owned-backend](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design) | partial-evaluation-compiler | Machine IR, selection, allocation and encoding for run-time compiled tiers. |
+| [nupp-owned-backend](../../design/compiler/single-ir-cfg/nupp-owned-backend.md#design) | partial-evaluation-compiler | Machine IR, selection, allocation and encoding for all compiled code, ahead of time and at run time, held to `clang -O2` on the same graph. |
 | [nupp-runtime-contracts](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design) | nupp-native-runtime | Value, object, bytecode, collector, execution and suspension contracts. `core-dev` code cites its section numbers. |
 | [core-design-tables-and-objects](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design) | nupp-native-runtime | Tables, records and object layout. |
 | [core-design-suspension](../../design/runtime/nupp-native-runtime/core-design-suspension.md#design) | nupp-native-runtime | Suspension model. |
@@ -108,15 +125,23 @@ These waits come from the specs themselves, and the stages keep them:
   `patterns-dynamic-specialization`, `patterns-optimization` and
   `patterns-timing` in nupp-text-patterns name
   partial-evaluation-compiler, since compiled patterns are the matcher
-  specialized by its evaluator.
+  specialized by its evaluator and, for dynamic patterns, by its graph
+  stage.
 - `escape-guarded-exit-ready` in nupp-allocation-elimination needs
-  `typed-hot-code` from partial-evaluation-compiler. `Depends on spec:` can
+  `graph-function-compile` from partial-evaluation-compiler. `Depends on spec:` can
   only name a whole spec, so the stage 1 gate covers this wait by waiting on
   all of partial-evaluation-compiler.
 - `frame-admission-agreement` and `values-raw-loader-lifetime` check the
   loader against the bytecode that `derived-aot` derives.
 - `backend-quality` in nupp-native-runtime measures the owned backend that
-  the baseline JIT tasks build.
+  the graph-stage tasks compile through.
+- `target-parity` in nupp-native-runtime records GPU runs on the kernels
+  `gpu-map-kernels` rebuilds and covers the vectorizer `graph-vectorize`
+  adds, both from partial-evaluation-compiler.
+- `geometry-simd-native` in math-everyday-geometry and `simd-packs-start`
+  in simd-and-wasm-packs need `simd-native-route` from
+  partial-evaluation-compiler, and `backend-quality` in nupp-native-runtime
+  measures through its `clang-comparison`.
 
 ```mermaid
 graph TD
@@ -189,15 +214,44 @@ graph TD
 <!-- task-graph -->
 ```mermaid
 graph TD
+  subgraph phase_core_main_port_native_libraries["core-main-port-native-libraries Port main's logical native library changes to core-dev"]
+    core_main_port_native_libraries["core-main-port-native-libraries Port main's logical native library changes to core-dev"]
+  end
+  subgraph phase_core_main_port_project["core-main-port-project Port main's other compiler project changes to core-dev"]
+    core_main_port_project["core-main-port-project Port main's other compiler project changes to core-dev"]
+  end
+  subgraph phase_core_main_port_check["core-main-port-check Port main's compiler check changes to core-dev"]
+    core_main_port_check["core-main-port-check Port main's compiler check changes to core-dev"]
+  end
+  subgraph phase_core_main_port_self_contained["core-main-port-self-contained Port main's self-contained inputs to core-dev"]
+    core_main_port_self_contained["core-main-port-self-contained Port main's self-contained inputs to core-dev"]
+  end
+  subgraph phase_core_main_port_compiler["core-main-port-compiler Port main's remaining compiler and library changes to core-dev"]
+    core_main_port_compiler["core-main-port-compiler Port main's remaining compiler and library changes to core-dev"]
+  end
+  subgraph phase_core_main_port_tools["core-main-port-tools Port main's tooling and test runner changes to core-dev"]
+    core_main_port_tools["core-main-port-tools Port main's tooling and test runner changes to core-dev"]
+  end
+  subgraph phase_core_main_port_platform_ci["core-main-port-platform-ci Port main's platform, CI and docs changes to core-dev"]
+    core_main_port_platform_ci["core-main-port-platform-ci Port main's platform, CI and docs changes to core-dev"]
+  end
   subgraph phase_core_main_delivery["core-main-delivery Validate and promote the native core"]
     macos_hosted_catalog_followup["macos-hosted-catalog-followup Complete the repaired hosted macOS catalog"]
-    core_main_candidate["core-main-candidate Prepare and validate the native core promotion candidate"]
+    core_main_candidate["core-main-candidate Record the native core promotion candidate"]
     core_main_promotion["core-main-promotion Promote the accepted native core to Nupp main"]
   end
   subgraph phase_rewrite_nupp_runtime["rewrite-nupp-runtime Deliver the remaining native runtime work"]
     rewrite_nupp_runtime["rewrite-nupp-runtime Deliver the remaining native runtime work"]
   end
   spec_nupp_native_runtime[["spec nupp-native-runtime"]]
+  core_main_port_native_libraries --> core_main_port_project
+  core_main_port_project --> core_main_port_check
+  core_main_port_check --> core_main_port_self_contained
+  core_main_port_self_contained --> core_main_port_compiler
+  core_main_port_compiler --> core_main_port_tools
+  core_main_port_tools --> core_main_port_platform_ci
+  core_main_port_platform_ci --> macos_hosted_catalog_followup
+  core_main_port_platform_ci --> core_main_candidate
   macos_hosted_catalog_followup --> core_main_promotion
   core_main_candidate --> core_main_promotion
   core_main_promotion --> rewrite_nupp_runtime
@@ -207,13 +261,35 @@ graph TD
 
 ## Tasks
 
+- [x] `core-main-port-native-libraries` Port main's logical native library changes to core-dev (**PHASE**)
+  - Each change main made to logical native libraries in `src/nupp/compiler/project/` and `tests/compiler/project/` (resolving them from project manifests, staging them with target artifacts, loading checked libraries through their resolved paths, and keeping their identity through reload and cleanup) since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
+  - Required core-dev CI passes on the phase PR's head.
+- [ ] `core-main-port-project` Port main's other compiler project changes to core-dev (**PHASE**)
+  - Each change main made to `src/nupp/compiler/project/` and `tests/compiler/project/` outside logical native libraries, other than `d3aa6fb1b`, since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
+  - Required core-dev CI passes on the phase PR's head.
+- [ ] `core-main-port-check` Port main's compiler check changes to core-dev (**PHASE**)
+  - Each change main made to `src/nupp/compiler/check/` and `tests/compiler/check/`, other than `d3aa6fb1b`, since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
+  - Required core-dev CI passes on the phase PR's head.
+- [ ] `core-main-port-self-contained` Port main's self-contained inputs to core-dev (**PHASE**)
+  - Main's `d3aa6fb1b` (Require self-contained inputs for independent resource lifetimes) is ported to core-dev whole, including its type, check, project, library, docs and test parts, and `specs/done/runtime/native-core-landing.md` records it.
+  - Required core-dev CI passes on the phase PR's head.
+- [ ] `core-main-port-compiler` Port main's remaining compiler and library changes to core-dev (**PHASE**)
+  - Each change main made to the rest of `src/` and `tests/compiler/` since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
+  - Required core-dev CI passes on the phase PR's head.
+- [ ] `core-main-port-tools` Port main's tooling and test runner changes to core-dev (**PHASE**)
+  - Each change main made to `src/nupp/tools/`, `tests/tools/`, `tests/run.lua`, `tests/cache.lua`, `tests/groups.lua`, `tests/helpers/`, `tests/fixtures/`, `bin/` and `scripts/` since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
+  - Required core-dev CI passes on the phase PR's head.
+- [ ] `core-main-port-platform-ci` Port main's platform, CI and docs changes to core-dev (**PHASE**)
+  - Each change main made to every other path, including `tests/stdlib/`, `tests/integration/`, `native/`, `host/`, `editors/`, `.github/`, `docs/`, `bench/`, `CONTRIBUTING.md` and `.gitattributes` since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
+  - A main change to a file core-dev removed with the Rust VM is checked for a core-dev equivalent, including the Windows hostevents, browser channel and macOS shell-lane fixes.
+  - Required core-dev CI passes on the phase PR's head.
 - [ ] `core-main-delivery` Validate and promote the native core (**PHASE**)
   - [ ] `core-main-readiness` Collect promotion evidence (**PARALLEL**)
     - [ ] `macos-hosted-catalog-followup` Complete the repaired hosted macOS catalog
       - Run every configured catalog and compiler-workload shard on one exact source revision, including normal and spill coverage. Resolve failures and timeouts and retain the expected-case inventory.
-      - The [Native core CI follow-up](../../done/testing/ci-reliability-and-speed.md#native-core-ci-follow-up) section records the workflow run, covered revision, shard durations and cache reuse.
-    - [ ] `core-main-candidate` Prepare and validate the native core promotion candidate
-      - Reconcile current main and core-dev in a candidate revision. Record its SHA, required CI and native bootstrap evidence.
+      - The [Native core CI follow-up](../testing/ci-reliability-and-speed.md#native-core-ci-follow-up) section records the workflow run, covered revision, shard durations and cache reuse.
+    - [ ] `core-main-candidate` Record the native core promotion candidate
+      - Merge current main into core-dev in a candidate revision, resolving each conflict to the ported core-dev side. A main commit that the port phases did not cover is ported in this merge or listed in `specs/done/runtime/native-core-landing.md` the same way.
       - `specs/done/runtime/native-core-landing.md` records the candidate SHA, its required CI run and its native bootstrap evidence.
   - [ ] `core-main-promotion` Promote the accepted native core to Nupp main (**MANUAL**)
     - Door: one-way: advancing main replaces the Rust workspace that main's users build with the native core.

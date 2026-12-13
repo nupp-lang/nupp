@@ -3,8 +3,7 @@
 --[[
 A module's interface image (`nupp.compiler.project.interfaceimage`) as text two
 checks agree on whenever a dependent's check could not tell their modules apart,
-which a digest of it names: what a VM image emit keeps per module
-(`nupp.tools.vm.emitcache`) and a guest's module pieces are keyed by.
+which a digest of it names: what a guest's module pieces are keyed by.
 ]]
 module nupp.compiler.project.interfacetext
 

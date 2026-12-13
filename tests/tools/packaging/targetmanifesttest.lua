@@ -91,40 +91,48 @@ return {newBuffer = newBuffer, now = os.monotonic, bytes = bytes}
     assert(ok, why)
 end
 
-function M.programPayloadDiscardsPriorFacilityCatalogRecords()
-    local packaging = require("nupp.tools.build.package")
-    local vm = require("nupp.tools.vm.project")
-    local root = tempProject({
-        ["build/.nupp-vm-program.emit-facilities"] = "retired-provider\n",
-        ["build/.nupp-vm-program.emit-libraries"] = "\n",
-        ["build/.nupp-vm-program-emit/stale.buf"] = "old fragment",
-    })
-    local original = vm.program
-    local calls = 0
-    vm.program = function(_, _, _, _, _, _, cacheDir, seeded)
-        calls = calls + 1
-        if calls == 1 then
-            assert(seeded == nil, "a prior facility catalog must not seed this emit")
-            assert(fs.readFile(cacheDir .. "/stale.buf") == nil, "prior fragments must be discarded")
-        else
-            testAssert.eq(table.concat(seeded, ","), "http", "current catalog records remain reusable")
-        end
-
-        return "image", {"http"}, {}
+-- A binary is a core program: its launcher starts the core runtime with the
+-- bundle the build compiled. A build that names no core runtime has nothing to
+-- package the program with, and says so rather than writing another kind of
+-- binary.
+function M.aBinaryBuildWithoutACoreRuntimeIsRefused()
+    local calls = rawget(_G, "__NUPP_TEST_HOST_CALLS")
+    if not (calls and calls.setenv and calls.unsetenv) then
+        testAssert.suite.skip("this host cannot change its environment")
+        return
     end
-    local ok, reason = pcall(function()
-        local modules = {app = {sourceHash = "first"}}
-        local target = {entries = {"app"}, resources = {}, outDir = "build"}
-        local payload, problem = packaging.programPayload(root, {include = {"src"}}, target, "build", modules)
-        assert(payload, problem)
-        modules.app.sourceHash = "second"
-        payload, problem = packaging.programPayload(root, {include = {"src"}}, target, "build", modules)
-        assert(payload, problem)
-        testAssert.eq(calls, 2)
-    end)
-    vm.program = original
-    remove(root)
-    assert(ok, reason)
+    -- The environment is this process's own only where the suite runs alone,
+    -- which the runner's isolated lane is (PROCESS_ISOLATED in tests/run.lua).
+    assert(rawget(_G, "__NUPP_TEST_CAPTURE") == nil, "this suite shares its process, so the case cannot run")
+    local dir = tempProject({
+        ["nupp.lua"] = [[return {build = {kind = "binary", stub = "nupp", entries = {"main"}}}]],
+        ["main.nupp"] = "print(\"built\")\n",
+    })
+    local runtime = os.getenv("NUPP_CORE_RUNTIME")
+    calls.unsetenv("NUPP_CORE_RUNTIME")
+    local produced, diagnostics = {}, {}
+    local ok, status = pcall(project.build, dir, {produced = produced, diagnostics = diagnostics, quiet = true})
+    if runtime ~= nil then
+        calls.setenv("NUPP_CORE_RUNTIME", runtime, 1)
+    end
+    local outputs = produced.outputs or {}
+    local built = fs.exists(fs.join(dir, "build"))
+    remove(dir)
+    assert(ok, status)
+    testAssert.eq(status, 1, "the build fails")
+    testAssert.eq(#outputs, 0, "and writes no binary")
+    assert(not built, "nor anything else")
+    local refused = false
+    for _, diagnostic in ipairs(diagnostics) do
+        if diagnostic.code == "NUPP0002" and tostring(diagnostic.msg):find("needs the core runtime", 1, true) then
+            refused = true
+        end
+    end
+    local seen = {}
+    for _, diagnostic in ipairs(diagnostics) do
+        seen[#seen + 1] = tostring(diagnostic.code) .. " " .. tostring(diagnostic.msg)
+    end
+    assert(refused, "the refusal says the core runtime is what is missing, not: " .. table.concat(seen, "; "))
 end
 
 return M

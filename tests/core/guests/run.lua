@@ -221,6 +221,19 @@ local CASES = {
     -- ways (petaggedhookstest).
     {"peTaggedHooks", 0x7FFF000009A5617E},
     {"peTaggedHooksLowered", 0x7FFF000009A5617E},
+    -- Required modules read as values, pragmas, local type aliases, short
+    -- functions, unsigned 64-bit literals and `~>>`, built both ways
+    -- (pesyntaxtest).
+    {"peSyntax", 0x7FFF0045EE5930DE},
+    {"peSyntaxLowered", 0x7FFF0045EE5930DE},
+    -- Or-exits that return, break and continue, a protected call's among
+    -- them, and the owners each releases, built both ways (peorexitstest).
+    -- A library held as a value, read by its name (catalog-pe-library), built
+    -- both ways.
+    {"peLibrary", 0x7FFF000000000049},
+    {"peLibraryLowered", 0x7FFF000000000049},
+    {"peOrExits", 0x7FFF00009B36B212},
+    {"peOrExitsLowered", 0x7FFF00009B36B212},
     -- A hot loop, interpreted here; petieruptest tiers it up.
     {"peTierUp", 0x7FFF000000263928},
     {"callsProtected", 0x7FFF00001E76EFC7},
@@ -263,6 +276,8 @@ local CASES = {
     {"recordsuspension", 0x7FFF000000000002},
     {"recordsteps", 0x7FFF000000000003},
     {"framearrays", 0x7FFF000000000190},
+    -- Data stacks through a coroutine checkpoint, restored twice.
+    {"taskdatastacks", 0x7FFF0000000000C9},
     {"qualifiedrecordcapture", 0x7FFF000000000008},
     {"assertvalue", 0x7FFF000000000001},
     {"threadscalls", 0x7FFF00000000003F},
@@ -636,6 +651,7 @@ local STRESS = {
     recordsuspension = true,
     recordsteps = true,
     framearrays = true,
+    taskdatastacks = true,
     threadscalls = true,
     threadsclose = true,
     tableslibrarycalls = true,

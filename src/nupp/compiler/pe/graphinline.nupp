@@ -1,0 +1,245 @@
+--[[
+Inlining for the graph stage (nupp.compiler.pe.graphstage): a native graph
+with its values numbered again, and with the leaf graphs it calls in place
+of the calls.
+]]
+module nupp.compiler.pe.graphinline
+
+local graph = require("nupp.compiler.vm.graph")
+local graphsignatures = require("nupp.compiler.vm.graphsignatures")
+local graphcommon = require("nupp.compiler.pe.graphcommon")
+
+local valueOperand = graphcommon.valueOperand
+local shallow = graphcommon.shallow
+local append = graphcommon.append
+local mapped = graphcommon.mapped
+local mappedList = graphcommon.mappedList
+local termValues = graphcommon.termValues
+local copiedTerm = graphcommon.copiedTerm
+local copyInto = graphcommon.copyInto
+
+local parsed = graphsignatures.parsed
+
+--- `g` with its values numbered again, so that every value is defined.
+export function compact(g: any): any
+    local out = graph.newNative(g.native.params, g.native.result, g.native.abi)
+    out.source = g.source
+    local ids: any = {}
+    for v = 1, #g.native.params do
+        ids[v] = v
+    end
+
+    local function fresh(v: integer): integer
+        ids[v] = graph.nativeValue(out, g.exactTypes[v])
+        return ids[v]
+    end
+
+    local function map(v: integer): integer
+        return ids[v]
+    end
+
+    for _, b in ipairs(g.blocks) do
+        local nb = graph.block(out)
+        for _, p in ipairs(b.params) do
+            nb.params[#nb.params + 1] = fresh(p)
+        end
+        for _, dst in ipairs(b.dst) do
+            if dst ~= 0 then
+                fresh(dst)
+            end
+        end
+    end
+    for bi, b in ipairs(g.blocks) do
+        copyInto(b, out.blocks[bi], map)
+    end
+
+    return out
+end
+
+-- Whether leaf graph `c` can stand in place of a call of it: every way out
+-- of it is a return.
+local function inlinable(c: any): boolean
+    if c.native == nil or c.native.abi ~= "leaf" or #c.blocks[1].params > 0 then
+        return false
+    end
+    for _, b in ipairs(c.blocks) do
+        local kind = b.term.kind
+        if kind ~= "return" and kind ~= "jump" and kind ~= "branch" then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- Replaces the call at instruction `at` of block `b` of `g` by leaf graph
+-- `c`'s blocks. The rest of `b` becomes a block of its own, which takes the
+-- result and what it reads of `b` as parameters; a block reads another's
+-- values only so, so each copied block carries those and the arguments.
+local function splice(g: any, b: any, at: integer, c: any): nil
+    local ops, dsts, argss, term = b.op, b.dst, b.args, b.term
+    local count = #c.native.params
+    local before: {[integer]: boolean} = {}
+    for _, p in ipairs(b.params) do
+        before[p] = true
+    end
+    for i = 1, at - 1 do
+        if dsts[i] ~= 0 then
+            before[dsts[i]] = true
+        end
+    end
+    local live: {integer} = {}
+    local seen: {[integer]: boolean} = {}
+
+    local function use(v: integer): nil
+        if before[v] and not seen[v] then
+            seen[v] = true
+            live[#live + 1] = v
+        end
+    end
+
+    for i = at + 1, #ops do
+        local sig = parsed[ops[i]]
+        for j, a in ipairs(argss[i]) do
+            if type(a) == "number" and valueOperand(sig, j) then
+                use(a)
+            end
+        end
+    end
+    for _, v in ipairs(termValues(term)) do
+        use(v)
+    end
+    for _, e in ipairs(term.edges or {}) do
+        for _, v in ipairs(e.args) do
+            use(v)
+        end
+    end
+    -- The rest of the block.
+    local rest = graph.block(g)
+    local renamed: any = {}
+    if dsts[at] ~= 0 then
+        rest.params[1] = dsts[at]
+    end
+    for _, v in ipairs(live) do
+        renamed[v] = graph.nativeValue(g, g.exactTypes[v])
+        rest.params[#rest.params + 1] = renamed[v]
+    end
+
+    local function after(v: integer): integer
+        return renamed[v] or v
+    end
+
+    for i = at + 1, #ops do
+        append(rest, ops[i], dsts[i], mapped(ops[i], argss[i], after))
+    end
+    local moved = copiedTerm(term, after)
+    moved.pos = 0
+    rest.term = moved
+    -- The callee's blocks.
+    local blocks: {any} = {}
+    local ids: any = {}
+    for ci, cb in ipairs(c.blocks) do
+        local nb = graph.block(g)
+        blocks[ci] = nb
+        for _, p in ipairs(cb.params) do
+            ids[p] = graph.nativeValue(g, c.exactTypes[p])
+            nb.params[#nb.params + 1] = ids[p]
+        end
+        for _, d in ipairs(cb.dst) do
+            if d ~= 0 then
+                ids[d] = graph.nativeValue(g, c.exactTypes[d])
+            end
+        end
+    end
+    for ci, cb in ipairs(c.blocks) do
+        local nb = blocks[ci]
+        local carried: {integer} = {}
+        for p = 1, count do
+            carried[p] = graph.nativeValue(g, c.exactTypes[p])
+            nb.params[#nb.params + 1] = carried[p]
+        end
+        for i, v in ipairs(live) do
+            carried[count + i] = graph.nativeValue(g, g.exactTypes[v])
+            nb.params[#nb.params + 1] = carried[count + i]
+        end
+
+        local function map(v: integer): integer
+            if v <= count then
+                return carried[v]
+            end
+
+            return ids[v]
+        end
+
+        for i, op in ipairs(cb.op) do
+            local args = mapped(op, cb.args[i], map)
+            if op == "NativeLoad" or op == "NativeStore" then
+                -- Memory is read as the caller's ABI reads it.
+                local at = op == "NativeStore" and 4 or 3
+                local contract: any = shallow(args[at])
+                contract.source = g.native.abi == "leaf" and "borrowed" or "live"
+                args[at] = contract
+            end
+            append(nb, op, cb.dst[i] ~= 0 and ids[cb.dst[i]] or 0, args)
+        end
+        local ct = cb.term
+        if ct.kind == "return" then
+            local args: {integer} = {}
+            if dsts[at] ~= 0 then
+                args[1] = map(ct.value)
+            end
+            for i = 1, #live do
+                args[#args + 1] = carried[count + i]
+            end
+            nb.term = {kind = "jump", edges = {{target = rest.id, args = args}}, pos = 0}
+        else
+            local edges: {any} = {}
+            for i, e in ipairs(ct.edges) do
+                local args = mappedList(e.args, map)
+                for _, v in ipairs(carried) do
+                    args[#args + 1] = v
+                end
+                edges[i] = {target = blocks[e.target].id, args = args}
+            end
+            nb.term = {kind = ct.kind, value = ct.value and map(ct.value) or nil, edges = edges, pos = 0}
+        end
+    end
+    -- The block up to the call, which enters the callee.
+    local enter: {integer} = {}
+    for i = 2, count + 1 do
+        enter[#enter + 1] = argss[at][i]
+    end
+    for _, v in ipairs(live) do
+        enter[#enter + 1] = v
+    end
+    b.op, b.dst, b.args, b.pos, b.cert = {}, {}, {}, {}, {}
+    for i = 1, at - 1 do
+        append(b, ops[i], dsts[i], argss[i])
+    end
+    b.term = {kind = "jump", edges = {{target = blocks[1].id, args = enter}}, pos = 0}
+end
+
+--- A copy of native graph `h` in which each call `resolve` answers a leaf
+--- graph for, given the call's declaration, is that graph's blocks, the
+--- calls they make included, up to `limit` calls.
+export function inline(h: any, resolve: any, limit: integer?): any
+    local g = compact(h)
+    local budget: integer = limit or 64
+    local bi = 1
+    while bi <= #g.blocks do
+        local b = g.blocks[bi]
+        for at, op in ipairs(b.op) do
+            if op == "NativeLeafCall" and budget > 0 then
+                local callee = resolve(b.args[at][1])
+                if callee ~= nil and inlinable(callee) then
+                    budget = budget - 1
+                    splice(g, b, at, callee)
+                    break
+                end
+            end
+        end
+        bi = bi + 1
+    end
+
+    return g
+end

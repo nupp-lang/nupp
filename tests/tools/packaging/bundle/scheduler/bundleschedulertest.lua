@@ -595,4 +595,91 @@ end
     os.execute("rm -rf '" .. dir .. "'")
 end
 
+-- A coroutine whose frames hold data on its data stacks (put there through
+-- the runtime's probe, hostcalls.snapshotdatastack, until placement does),
+-- checkpointed at a yield two frames deep. The bytes load here and, in the
+-- next process, at other stack addresses, and each copy resumes to the
+-- uninterrupted result.
+function M.dataStacksResumeFromCoreCheckpoints()
+    local dir = tempProject({
+        [
+            "nupp.lua"
+        ] = [[
+return {include = {"src"}, build = {default = "app", targets = {app = {
+    kind = "binary", stub = "nupp", entries = {"nupp.internal.datastackcheckpoints"}, outDir = "build",
+}}}}
+]],
+        [
+            "src/nupp/internal/datastackcheckpoints.nupp"
+        ] = [[
+module nupp.internal.datastackcheckpoints
+local snapshot = require("nupp.vm.snapshot")
+const hostcalls = require("nupp.runtime.hostcalls")
+
+const PUSH = 0
+const VALUE = 1
+const RAW = 2
+
+local function sum(slot: any): integer
+    const held = hostcalls.snapshotdatastack(VALUE, slot) as {integer}
+
+    return held[1] + held[2] + held[3]
+end
+
+local function inner(seed: integer): integer
+    local slot = hostcalls.snapshotdatastack(PUSH, {seed + 1, seed + 2, seed + 3})
+    local count = hostcalls.snapshotdatastack(PUSH, seed * 7)
+    coroutine.yield(2)
+    collectgarbage("collect")
+
+    return sum(slot) + (hostcalls.snapshotdatastack(RAW, count) as integer)
+end
+
+local function body(seed: integer): integer
+    local slot = hostcalls.snapshotdatastack(PUSH, {seed, seed * 2, seed * 3})
+    coroutine.yield(1)
+    local deeper = inner(seed)
+    local again = hostcalls.snapshotdatastack(PUSH, 100)
+
+    return deeper + sum(slot) + (hostcalls.snapshotdatastack(RAW, again) as integer)
+end
+
+local function finish(thread: thread): integer
+    local ok, value = coroutine.resume(thread)
+    assert(ok and coroutine.status(thread) == "dead", tostring(value))
+
+    return value as integer
+end
+
+local input = io.open("stacks.bin", "rb")
+if input == nil then
+    local original = coroutine.create(body)
+    assert(coroutine.resume(original, 5))
+    assert(coroutine.resume(original))
+    local bytes = snapshot.saveThread(original)
+    const expected = finish(original)
+    original = nil
+    collectgarbage("collect")
+    assert(finish(snapshot.loadThread(bytes)) == expected)
+    local file = assert(io.open("stacks.bin", "wb"))
+    file:write(bytes)
+    file:close()
+
+    print("captured " .. tostring(expected))
+else
+    local bytes = input:read("*a") as string
+    input:close()
+    print("restored " .. tostring(finish(snapshot.loadThread(bytes))))
+end
+]],
+    })
+    local built, builtOk = run(dir, "'" .. NUPP .. "' build")
+    assert(builtOk, "the data stack checkpoint binary builds: " .. built)
+    local saved, savedOk = run(dir, EXECUTABLE)
+    assert(savedOk and saved == "captured 186\n", "the checkpoint bytes restore here: " .. saved)
+    local restored, restoredOk = run(dir, EXECUTABLE)
+    assert(restoredOk and restored == "restored 186\n", "the checkpoint resumes in the next process: " .. restored)
+    os.execute("rm -rf '" .. dir .. "'")
+end
+
 return M

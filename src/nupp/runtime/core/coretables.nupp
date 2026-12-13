@@ -168,6 +168,7 @@ export function drain(h: heap.Heap*): nil
                     heap.releaseChunks(thread.pages)
                     thread.pages = 0ULL
                 end
+                heap.releaseDataStacks(thread.datastacks)
             end
             local _ = heap.wordsPop(h.released)
             heap.recycle(h, o)

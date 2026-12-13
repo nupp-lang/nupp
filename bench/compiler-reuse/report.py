@@ -6,6 +6,23 @@ from pathlib import Path
 
 base = Path(__file__).resolve().parent
 logs = base / "logs"
+
+
+def rusage(log):
+    # /usr/bin/time -lp: wall and CPU seconds, and the largest process's RSS.
+    found = {}
+    for key, pattern in (
+        ("real", r"^real\s+([\d.]+)"),
+        ("user", r"^user\s+([\d.]+)"),
+        ("sys", r"^sys\s+([\d.]+)"),
+        ("maxRssBytes", r"^\s*(\d+)\s+maximum resident set size"),
+    ):
+        m = re.search(pattern, log, re.MULTILINE)
+        if m:
+            found[key] = float(m[1]) if key != "maxRssBytes" else int(m[1])
+    return found
+
+
 rows = {}
 for f in sorted(logs.glob("*.json")):
     if not f.with_suffix(".tsv").exists():
@@ -34,9 +51,15 @@ for f in sorted(logs.glob("*.json")):
             )
         )
     ]
+    # A row that saw no RSS saw no process (ps was refused or failed), so
+    # it is not a sample. With no samples the fields below are null.
     series = [
-        list(map(float, s.split()))
-        for s in (logs / (f.stem + ".tsv")).read_text().splitlines()[1:]
+        row
+        for row in (
+            list(map(float, s.split()))
+            for s in (logs / (f.stem + ".tsv")).read_text().splitlines()[1:]
+        )
+        if row[1] > 0
     ]
     countKinds = {}
     for k in [
@@ -62,9 +85,14 @@ for f in sorted(logs.glob("*.json")):
 
     rows[f.stem] = {
         "wall": round(x["wall"], 2),
-        "rssGiB": round(max(t[1] for t in series) / 1024**2, 2),
-        "meanCores": round(statistics.mean(t[2] for t in series) / 100, 2),
-        "meanWorkerCores": round(statistics.mean(t[4] for t in series) / 100, 2),
+        "rssGiB": round(max(t[1] for t in series) / 1024**2, 2) if series else None,
+        "meanCores": round(statistics.mean(t[2] for t in series) / 100, 2)
+        if series
+        else None,
+        "meanWorkerCores": round(statistics.mean(t[4] for t in series) / 100, 2)
+        if series
+        else None,
+        "rusage": rusage((logs / (f.stem + ".log")).read_text()),
         "phases": x["sampledPhases"],
         "before": x["before"],
         "after": x["after"],
@@ -123,7 +151,9 @@ for path in sorted([*logs.glob("app-*.json"), *logs.glob("check-*.json")]):
     project[path.stem] = record
 
 results = {
-    "sourceRevision": "d8dc9456d463666c59838b7e7e20572e837389a0",
+    "sourceRevision": (base / "revision").read_text().strip(),
+    "seedBootstrap": rusage((logs / "bootstrap.log").read_text()),
+    "processLimits": (logs / "limits.txt").read_text().splitlines(),
     "host": {
         "cpu": subprocess.check_output(
             ["sysctl", "-n", "machdep.cpu.brand_string"], text=True
@@ -139,8 +169,9 @@ results = {
     },
     "requestedWorkers": 4,
     "trialsPerCase": 1,
-    "units": "Wall times and sampled phase intervals are in seconds. RSS is summed across processes each second and includes shared pages. Artifact entries are [bytes, SHA256]. Cache entries are [count, bytes].",
+    "units": "Wall times and sampled phase intervals are in seconds. RSS is summed across processes each second and includes shared pages. Per-second samples may be missing (for example when ps is refused); rssGiB, meanCores and meanWorkerCores are then null. Artifact entries are [bytes, SHA256]. Cache entries are [count, bytes].",
     "selfBuilds": rows,
+    "referenceOutputs": json.loads((logs / "cold.json").read_text())["outputs"],
     "launcherSeconds": {
         name: elapsed(logs / (name + ".log"))
         for name in ("launcher-noop", "launcher-peer")

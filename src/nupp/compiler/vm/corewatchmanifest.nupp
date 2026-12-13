@@ -6,6 +6,7 @@ const piece = require("nupp.compiler.vm.corepiece")
 const codec = require("nupp.compiler.project.plaincodec")
 const hash = require("nupp.compiler.hash")
 const escapeeffects = require("nupp.compiler.escapeeffects")
+const types = require("nupp.compiler.types")
 
 -- Function operands name definitions before hashing. Locations and numeric
 -- ids can move when a different body gains another nested definition.
@@ -43,7 +44,9 @@ local function bindingKeys(catalog: any, keys: {string}): {string}
     local result: {string} = {}
     local seen: {[string]: integer} = {}
     for index, binding in ipairs(catalog.bindings) do
-        local name = keys[(binding.owner + 1) as integer] .. "\0" .. binding.token.text
+        -- A variadic pack binds from its parameter node, which has no name.
+        local spelled = binding.pack and "..." or binding.token.text
+        local name = keys[(binding.owner + 1) as integer] .. "\0" .. spelled
         local ordinal = ((seen[name] or 0) + 1) as integer
         seen[name] = ordinal
         result[index] = name .. "\0" .. tostring(ordinal)
@@ -79,6 +82,50 @@ local function escapeProof(summary: any): any
     return {identity = hash.digest(codec.encode(snapshot, true)), summary = snapshot}
 end
 
+-- One stored field as a layout spells it: the type it reads as, the type it
+-- takes when that differs or nothing reads it, and a bitfield's width.
+local function fieldShape(nominal: any, field: string): string
+    local read = nominal.byname and nominal.byname[field]
+    local write = nominal.writeByname and nominal.writeByname[field]
+    local readText = read and types.tostring(read) or "-"
+    local writeText = write and types.tostring(write) or "-"
+    local text = field .. ":" .. readText
+    if writeText ~= readText then
+        text = text .. "<-" .. writeText
+    end
+    local definition = nominal.fieldDefs and nominal.fieldDefs[field]
+        or nominal.writeFieldDefs and nominal.writeFieldDefs[field]
+    if definition and definition.bitWidth then
+        text = text .. ":" .. tostring(definition.bitWidth)
+    end
+
+    return text
+end
+
+-- The stored fields of every record and struct the module declares, in
+-- declaration order with their checked types and bit widths. Values made by
+-- the running generation keep the layout they were made with, so a body
+-- checked against another cannot take them.
+local function shapes(catalog: any): string
+    local lines: {string} = {}
+    for declaration in pairs(catalog.recordDecls or {}) do
+        local nominal = declaration.resolvedType
+        if nominal ~= nil
+            and nominal.tag == "nominal"
+            and (nominal.declKind == "record" or nominal.declKind == "struct")
+        then
+            local parts: {string} = {nominal.declKind as string, tostring(nominal.name)}
+            for _, field in ipairs(nominal.fieldOrder or {}) do
+                parts[#parts + 1] = fieldShape(nominal, field)
+            end
+            lines[#lines + 1] = table.concat(parts, " ")
+        end
+    end
+    table.sort(lines)
+
+    return table.concat(lines, "\n")
+end
+
 -- A manifest names the local owners of one admitted chunk and the physical
 -- and lexical layouts checked before another chunk can supply their bodies.
 export function describe(catalog: any, code: any, graphs: {any}): any
@@ -93,6 +140,17 @@ export function describe(catalog: any, code: any, graphs: {any}): any
     local operands = bytecode.functionOperands()
     local recipes: {[string]: any} = {}
     local functions: {any} = {}
+    -- What the chunk's top level declares is part of what it is: a lowering
+    -- may leave no instruction for a declaration nothing reads, and adding
+    -- one still changes the top level's structure. Their order is not:
+    -- the instructions say where it matters.
+    local declared: {string} = {}
+    for index, binding in ipairs(catalog.bindings) do
+        if binding.owner == code.entry then
+            declared[#declared + 1] = bindings[index]
+        end
+    end
+    table.sort(declared)
     for index, owner in ipairs(catalog.owners) do
         local physical = code.semantic.catalog[index]
         local signature = code.semantic.signatures[physical.signature + 1]
@@ -111,17 +169,21 @@ export function describe(catalog: any, code: any, graphs: {any}): any
                 true
             )
         end
-        functions[
-            index
-        ] = {
+        local body = implementation(code.functions[index], keys, operands, recipes)
+        if owner.id == code.entry then
+            body = hash.digest(codec.encode({body, declared}, true))
+        end
+        functions[index] = {
             index = owner.id,
             key = keys[index],
             name = owner.name,
             chunk = owner.id == code.entry,
             declaration = owner.parent == code.entry,
-            signature = contracts.signatureKey(signature) .. ":" .. tostring(physical.effect),
+            -- A body's effect is its own: a call never relies on its callee's,
+            -- so a replacement may allocate or call where the old body did not.
+            signature = contracts.signatureKey(signature),
             captures = captures,
-            implementation = implementation(code.functions[index], keys, operands, recipes),
+            implementation = body,
             escapeProof = owner.kind == "function" and escapeProof(owner.body.effectSummary) or nil,
         }
     end
@@ -146,6 +208,7 @@ export function describe(catalog: any, code: any, graphs: {any}): any
         path = module.path,
         entry = code.entry,
         functions = functions,
+        shapes = shapes(catalog),
         escapeAssumptions = escapeAssumptions,
     }
 end

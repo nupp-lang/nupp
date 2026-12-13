@@ -10,7 +10,7 @@ local allocate = require("nupp.compiler.s0.allocate")
 local selector = require("nupp.compiler.s0.select")
 local service = require("nupp.compiler.vm.nativeservice")
 local nativeunit = require("nupp.compiler.vm.nativeunit")
-local lower = require("nupp.compiler.vm.lower")
+local units = require("nupp.compiler.pe.units")
 local base = require("nupp.compiler.vm.nativegraph")
 local cleanup = require("nupp.compiler.vm.nativecleanup")
 local sink = require("nupp.compiler.s0.nativegraph")
@@ -156,7 +156,8 @@ end
 -- handler ABI; every other owner is a leaf. `dispatched` names the handlers
 -- derived from the build's step function (nupp.compiler.pe.handlers), each
 -- selected under its qualified name with the step function as its owner.
--- Answers each function's code and owner by qualified name.
+-- Answers each function's code and owner by qualified name, and `routes`,
+-- which lowering built each unit it lowered (nupp.compiler.pe.units).
 export function select(
     build: any,
     mode: string,
@@ -262,7 +263,7 @@ export function select(
         local options = service.options(build.catalog, owner)
         local signature = service.signature(owner, options)
         local profile = service.needsCleanup(signature) and scoped or base
-        local ok, g = pcall(lower.functionGraph, owner, options, profile)
+        local ok, g = pcall(units.graph, owner, options, profile)
         if not ok then
             error("unit lowering: " .. name .. ": " .. tostring(g), 0)
         end
@@ -313,7 +314,15 @@ export function select(
         byName[name] = stepOwner
     end
 
-    return {codes = codes, owners = byName, ownerCount = #owners, selected = #missing, raises = raises}
+    return {
+        codes = codes,
+        owners = byName,
+        ownerCount = #owners,
+        selected = #missing,
+        raises = raises,
+        -- Which lowering built each unit this selection lowered.
+        routes = units.summary(owners)
+    }
 end
 
 -- `fixtures` is a list of {moduleName, path, include}; `entries` lists the

@@ -179,7 +179,8 @@ end
 local function describeCoreGroup(
     context: any,
     checked: {[string]: any},
-    kinds: {[string]: string}?
+    kinds: {[string]: string}?,
+    moved: {string}?
 ): (any, integer, integer)
     local program = context.coreProgram
     local keptcatalog = require("nupp.core.keptcatalog")
@@ -234,6 +235,16 @@ local function describeCoreGroup(
         loaded += 1
 
         return true
+    end
+
+    -- Modules another lane checked that this lane lowers: checked again here,
+    -- from the interfaces this lane holds, and lowered as its own.
+    for _, name in ipairs(moved or {}) do
+        assert(include(name), "cold lane cannot check moved module " .. name)
+        local module = support[name]
+        support[name] = nil
+        module.definitionsOnly = nil
+        checked[name] = module
     end
 
     -- Load foreign call targets together before describing the partition.
@@ -585,6 +596,9 @@ local function checkBatch(request: any): any
     local codes: {[string]: string} = {}
     local diagnostics: {any} = {}
     local unchecked: {string} = {}
+    -- Discovery records the coordinator asks for once the interface is back
+    -- (`describeRecords`), so the component's readers need not wait on them.
+    local deferred: {any} = {}
     local checkStarted = os.monotonic()
     phase("semantic")
     local semanticMs = 0
@@ -625,6 +639,10 @@ local function checkBatch(request: any): any
             end
             if context.coreProgram ~= nil and source.outside then
                 coreOutside[name] = outsideFacts(context, source, name, path)
+            elseif context.coreProgram ~= nil and request.deferRecords then
+                local module = catalogModule(name, path, result)
+                coreSources[name] = module
+                deferred[#deferred + 1] = {source = source, module = module}
             elseif context.coreProgram ~= nil then
                 local module = catalogModule(name, path, result)
                 local record, why = coreRecord(context, source, module)
@@ -752,6 +770,9 @@ local function checkBatch(request: any): any
                 discovered[name] = module
             end
             context.coreDiscovered = discovered
+            if request.deferRecords then
+                context.pendingRecords = deferred
+            end
         elseif request.deferCoreLower then
             assert(context.coreProgram.savedInitializers and context.pendingCore == nil)
             context.pendingCore = {sources = coreSources, records = coreRecords}
@@ -805,6 +826,31 @@ local function checkBatch(request: any): any
         },
         unchecked = unchecked,
     }
+end
+
+-- The discovery records of the component the lane just checked, after its
+-- interface went back, from the same live trees and session.
+local function describeRecords(): any
+    local context = assert(workerContext)
+    local pending = assert(context.pendingRecords, "no checked component waits for its records")
+    context.pendingRecords = nil
+    local started = os.monotonic()
+    local records: {[string]: any} = {}
+    for _, entry in ipairs(pending) do
+        local record, why = coreRecord(context, entry.source, entry.module)
+        if record == nil then
+            return {
+                ok = false,
+                problem = "checked inputs changed for core module " .. entry.module.name .. " (" .. tostring(
+                    why
+                ) .. ")",
+                diagnostics = entry.module.diagnostics,
+            }
+        end
+        records[entry.module.name] = record
+    end
+
+    return {ok = true, coreRecords = records, recordMs = os.monotonic() - started}
 end
 
 -- Keep the checked trees on their worker while another lane checks dependents.
@@ -879,7 +925,10 @@ local function describeColdCore(context: any, request: any): (any, any)
         checked[name] = assert(context.coreDiscovered[name], "cold checker no longer holds " .. name)
         assigned[name] = true
     end
-    local catalog, descriptions, support = describeCoreGroup(context, checked)
+    for _, name in ipairs(request.moved or {}) do
+        assigned[name] = true
+    end
+    local catalog, descriptions, support = describeCoreGroup(context, checked, nil, request.moved)
 
     return {
         ok = true,
@@ -973,7 +1022,9 @@ local function serve(request: any): any
     if request.kind == "scan" then
         return scanBatch(request)
     end
-    if request.kind == "lower" then
+    if request.kind == "records" then
+        return describeRecords()
+    elseif request.kind == "lower" then
         return lowerPendingCore()
     elseif request.kind == "lower-late" then
         return lowerLateCore()

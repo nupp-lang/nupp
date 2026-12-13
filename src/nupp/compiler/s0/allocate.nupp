@@ -27,6 +27,9 @@ record allocate.Allocation
     location: {integer}
     acrossInternal: {boolean}
     acrossC: {boolean}
+    -- Whether a call the value is live across is in a loop: what is worth
+    -- a register calls preserve, which the function saves and restores.
+    acrossLoopCall: {boolean}
     rematerialize: {integer}
     instructionPosition: {integer}
     blockEntry: {integer}
@@ -83,6 +86,7 @@ local function newAllocation(f: ir.Function): allocate.Allocation
         location = zeros(#f.valueKinds),
         acrossInternal = {},
         acrossC = {},
+        acrossLoopCall = {},
         rematerialize = zeros(#f.valueKinds),
         instructionPosition = zeros(#f.op),
         blockEntry = zeros(#f.blockStart),
@@ -138,11 +142,20 @@ local function order(f: ir.Function, a: allocate.Allocation): ({integer}, {integ
             blockOf[i] = b
         end
     end
-    for e = #f.edgeTarget, 1, -1 do
-        local from, to = blockOf[f.edgeFrom[e]], f.edgeTarget[e]
-        assert(from > 0 and to > 0 and to <= n, "S0 allocation: invalid edge")
-        nextEdge[e], head[from] = head[from], e
-        nextPred[e], predecessors[to] = predecessors[to], e
+    -- A block's edges to cold blocks are followed first, which puts those
+    -- blocks last of what the block reaches: reverse postorder all the same.
+    local cold: {[integer]: boolean} = f.cold or {}
+    for pass = 1, 2 do
+        for e = #f.edgeTarget, 1, -1 do
+            local from, to = blockOf[f.edgeFrom[e]], f.edgeTarget[e]
+            assert(from > 0 and to > 0 and to <= n, "S0 allocation: invalid edge")
+            if (cold[to] == true) == (pass == 2) then
+                nextEdge[e], head[from] = head[from], e
+            end
+            if pass == 1 then
+                nextPred[e], predecessors[to] = predecessors[to], e
+            end
+        end
     end
     local seen, post, stack, cursor = zeros(n), {}, {}, {}
     seen[1], stack[1], cursor[1] = 1, 1, head[1]
@@ -363,7 +376,7 @@ local function placed(kinds: {integer}, target: allocate.Target, shift: integer)
     local ints: integer = 0
     local fps: integer = 0
     for p, kind in ipairs(kinds) do
-        if ir.isFloat(kind) then
+        if ir.floatBank(kind) then
             fps = fps + 1
             result[p + shift] = floats[fps] or 0
         else
@@ -406,13 +419,13 @@ local function placements(f: ir.Function, target: allocate.Target): {integer}
             end
             local result = f.result[i]
             if result ~= 0 and f.result2[i] == 0 then
-                fixed[result] = ir.isFloat(f.valueKinds[result]) and (floats[1] or 0) or (integers[1] or 0)
+                fixed[result] = ir.floatBank(f.valueKinds[result]) and (floats[1] or 0) or (integers[1] or 0)
             end
         elseif op == RETURN then
             for p = 1, f.nargs[i] do
                 local value = f.args[first + p - 1]
                 if fixed[value] == 0 then
-                    fixed[value] = ir.isFloat(f.valueKinds[value]) and (floats[1] or 0) or (integers[p] or 0)
+                    fixed[value] = ir.floatBank(f.valueKinds[value]) and (floats[1] or 0) or (integers[p] or 0)
                 end
             end
         end
@@ -438,6 +451,12 @@ local function overlap(a: allocate.Allocation, v: integer, w: integer): boolean
     return false
 end
 
+-- Whether `reg` keeps value `v` across every call `v` is live over.
+local function survives(a: allocate.Allocation, target: allocate.Target, v: integer, reg: integer): boolean
+    return (not a.acrossInternal[v] or target.preservedInternal[reg] == true)
+        and (not a.acrossC[v] or target.preservedC[reg] == true)
+end
+
 -- Saving, assigns registers by where values are live rather than by
 -- interval: a register holds every value whose ranges do not meet. A value
 -- no register is free for takes one held by a single value that lasts
@@ -450,6 +469,8 @@ local function shared(
     target: allocate.Target,
     values: {integer},
     hint: {integer},
+    passed: {integer},
+    heir: {integer},
     fixed: {integer}
 ): nil
     local held: {[integer]: {integer}} = {}
@@ -469,9 +490,14 @@ local function shared(
     end
 
     for _, v in ipairs(values) do
-        local list = ir.isFloat(f.valueKinds[v]) and target.floatRegisters or target.integerRegisters
+        local list = ir.floatBank(f.valueKinds[v]) and target.floatRegisters or target.integerRegisters
         local copied = hint[v] ~= 0 and a.location[hint[v]] or 0
-        local keep = a.acrossC[v] and not a.acrossInternal[v]
+        local sent = passed[v] ~= 0 and a.location[passed[v]] or 0
+        local keep = a.acrossLoopCall[v] == true or a.acrossC[v] and not a.acrossInternal[v]
+        -- A loop's parameter takes a register the value passed back to it
+        -- can keep, where that value is live across a call in the loop.
+        local later = heir[v]
+        local inherits = later ~= 0 and a.acrossLoopCall[later] == true
         local selected: integer = 0
         local rank: integer = 0
         local victimRegister: integer = 0
@@ -499,9 +525,13 @@ local function shared(
             end
             if conflicts == 0 then
                 local score: integer = 1
-                if keep and target.preservedC[reg] then
-                    score = 4
+                if keep and survives(a, target, v, reg) then
+                    score = reg == sent and 6 or 5
+                elseif inherits and survives(a, target, later, reg) then
+                    score = 5
                 elseif reg == fixed[v] then
+                    score = 4
+                elseif reg == sent then
                     score = 3
                 elseif reg == copied then
                     score = 2
@@ -559,8 +589,27 @@ local function registers(f: ir.Function, a: allocate.Allocation, target: allocat
         end
     end
     for i = 1, #f.op do
-        if f.result[i] ~= 0 and f.nargs[i] > 0 then
+        -- A comparison's result is rarely held at all: in its operand's
+        -- register it would keep that from what is made next.
+        if f.result[i] ~= 0 and f.nargs[i] > 0 and f.op[i] ~= ir.OP_ICMP and f.op[i] ~= ir.OP_FCMP then
             hint[f.result[i]] = f.args[f.firstArg[i]]
+        end
+    end
+    -- The parameter a value is passed to, where that parameter is placed
+    -- first: the value a loop passes back round to its header. In the
+    -- header's register the back edge moves nothing.
+    local passed = zeros(#f.valueKinds)
+    local heir = zeros(#f.valueKinds)
+    for e = 1, #f.edgeTarget do
+        local b = f.edgeTarget[e]
+        for p = 0, f.edgeNargs[e] - 1 do
+            local source, dest = f.edgeArgs[f.edgeFirstArg[e] + p], f.params[f.firstParam[b] + p]
+            if passed[source] == 0 and a.start[dest] < a.start[source] then
+                passed[source] = dest
+                if heir[dest] == 0 then
+                    heir[dest] = source
+                end
+            end
         end
     end
     local fixed = placements(f, target)
@@ -573,33 +622,27 @@ local function registers(f: ir.Function, a: allocate.Allocation, target: allocat
         return a.start[x] < a.start[y] or a.start[x] == a.start[y] and x < y
     end)
     if saving then
-        shared(f, a, target, values, hint, fixed)
+        shared(f, a, target, values, hint, passed, heir, fixed)
     end
     local occupied = zeros(96)
     for _, v in ipairs(saving and {} or values) do
-        local list = ir.isFloat(f.valueKinds[v]) and target.floatRegisters or target.integerRegisters
+        local list = ir.floatBank(f.valueKinds[v]) and target.floatRegisters or target.integerRegisters
         local selected: integer = 0
         local victim: integer = 0
         local copied = hint[v] ~= 0 and a.location[hint[v]] or 0
         local placedAt = fixed[v]
-        -- Saving, a value that only C calls cross keeps a register they
-        -- preserve when one is free, and needs no save then.
-        local keep = saving and a.acrossC[v] and not a.acrossInternal[v]
         local rank: integer = 0
         for _, reg in ipairs(list) do
             local old = occupied[reg]
             if old ~= 0 and a.finish[old] < a.start[v] then
                 occupied[reg], old = 0, 0
             end
-            if saving
-                or (not a.acrossInternal[v] or target.preservedInternal[reg])
-                and (not a.acrossC[v] or target.preservedC[reg])
-            then
+            -- Not saving, a value takes only a register every call it
+            -- crosses preserves.
+            if survives(a, target, v, reg) then
                 if old == 0 then
                     local score: integer = 1
-                    if keep and target.preservedC[reg] then
-                        score = 4
-                    elseif reg == placedAt then
+                    if reg == placedAt then
                         score = 3
                     elseif reg == copied then
                         score = 2
@@ -635,6 +678,14 @@ local function registers(f: ir.Function, a: allocate.Allocation, target: allocat
                 a.spillKinds[a.spillSlots], a.spillValues[a.spillSlots] = f.valueKinds[v], v
                 a.saveSlot[v] = a.spillSlots
             end
+        end
+    end
+    -- A vector has no slot to go to: a slot is one word, and a register a
+    -- call preserves keeps only its low half.
+    for _, v in ipairs(values) do
+        if f.valueKinds[v] == ir.V128 then
+            assert(not a.acrossInternal[v] and not a.acrossC[v], "S0 allocation: a vector value is live across a call")
+            assert(a.location[v] > 0 and a.saveSlot[v] == 0, "S0 allocation: a vector value is spilled")
         end
     end
 end
@@ -736,7 +787,7 @@ function allocate.parallel(
                 first = first + 1
             end
             local saved = source[first]
-            local scratch = ir.isFloat(kinds[first]) and target.scratchFloat or target.scratchInt
+            local scratch = ir.floatBank(kinds[first]) and target.scratchFloat or target.scratchInt
             appendMove(a, saved, scratch, kinds[first])
             local i = readers[slot(saved)]
             while i ~= 0 do
@@ -981,7 +1032,7 @@ end
 -- is live out of, and finds which values a call crosses while they are live:
 -- an interval spans every call between its ends, on paths that never read
 -- the value again too. Saving, only these need a save slot.
-local function crossings(f: ir.Function, a: allocate.Allocation): nil
+local function crossings(f: ir.Function, a: allocate.Allocation, preserved: integer): nil
     local count = #f.blockStart
     local liveIn: {{[integer]: boolean}} = {}
     local sizes: {integer} = {}
@@ -1102,7 +1153,26 @@ local function crossings(f: ir.Function, a: allocate.Allocation): nil
         end
     end
     for v = 1, #f.valueKinds do
-        a.acrossInternal[v], a.acrossC[v] = false, false
+        a.acrossInternal[v], a.acrossC[v], a.acrossLoopCall[v] = false, false, false
+    end
+    -- The blocks a back edge spans, as the blocks are ordered.
+    local looping: {[integer]: boolean} = {}
+    for e = 1, #f.edgeTarget do
+        local to = f.edgeTarget[e]
+        local from: integer = 0
+        for b = 1, count do
+            if f.edgeFrom[e] >= f.blockStart[b] and f.edgeFrom[e] <= f.blockEnd[b] then
+                from = b
+                break
+            end
+        end
+        if from ~= 0 and a.blockEntry[to] <= a.blockEntry[from] then
+            for b = 1, count do
+                if a.blockEntry[b] >= a.blockEntry[to] and a.blockEntry[b] <= a.blockEntry[from] then
+                    looping[b] = true
+                end
+            end
+        end
     end
     for b = 1, count do
         walk(b, function(i: integer, live: {[integer]: boolean}): nil
@@ -1112,6 +1182,7 @@ local function crossings(f: ir.Function, a: allocate.Allocation): nil
             a.callLive[i] = across
             for v in pairs(live) do
                 across[#across + 1] = v
+                a.acrossLoopCall[v] = a.acrossLoopCall[v] or looping[b] == true
                 if internal then
                     a.acrossInternal[v] = true
                 else
@@ -1120,6 +1191,49 @@ local function crossings(f: ir.Function, a: allocate.Allocation): nil
             end
             table.sort(across)
         end)
+    end
+    -- The preserved registers are few. What a loop itself makes is on the
+    -- path from one of its iterations to the next, where a save and a
+    -- reload would be; what was made before the loop is only read in it,
+    -- and reloads off that path. So the loop's own values come first, and
+    -- the others take what is left, the most used first. They are integer
+    -- registers (`preserved` counts those): a float takes none of them.
+    local own: integer = 0
+    local others: {integer} = {}
+    local uses: {integer} = zeros(#f.valueKinds)
+    for _, value in ipairs(f.args) do
+        uses[value] = uses[value] + 1
+    end
+    for v = 1, #f.valueKinds do
+        if a.acrossLoopCall[v] and not ir.floatBank(f.valueKinds[v]) then
+            local d = f.definitions[v]
+            local block: integer = d < 0 and -d or 0
+            if d > 0 then
+                for b = 1, count do
+                    if d >= f.blockStart[b] and d <= f.blockEnd[b] then
+                        block = b
+                        break
+                    end
+                end
+            end
+            if looping[block] then
+                own = own + 1
+            else
+                others[#others + 1] = v
+            end
+        end
+    end
+    table.sort(others, function(x: integer, y: integer): boolean
+        if uses[x] ~= uses[y] then
+            return uses[x] > uses[y]
+        end
+
+        return x < y
+    end)
+    for at, v in ipairs(others) do
+        if own + at > preserved then
+            a.acrossLoopCall[v] = false
+        end
     end
 end
 
@@ -1957,7 +2071,13 @@ function allocate.run(f: ir.Function, target: allocate.Target): allocate.Allocat
     end
     intervals(f, a)
     if target.saveAcrossCalls == true then
-        crossings(f, a)
+        local preserved: integer = 0
+        for _, reg in ipairs(target.integerRegisters) do
+            if target.preservedInternal[reg] then
+                preserved = preserved + 1
+            end
+        end
+        crossings(f, a, preserved)
     end
     registers(f, a, target)
     local source: {integer} = {}

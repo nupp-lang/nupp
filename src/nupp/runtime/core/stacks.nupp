@@ -12,11 +12,19 @@ module nupp.runtime.core.stacks
 -- chunks past that one are given back at the next collection
 -- (`collector`'s frame chains), when a coroutine yields, and when the
 -- stack grows again. A finished coroutine's chunks go back as it finishes.
+--
+-- Beside its frame stack a task has data stacks (`frames.DataStacks`): bump
+-- storage for what its frames hold that their windows do not, each
+-- reserved on first use with a guard gap past it, committed as its cursor
+-- reaches it, and popped as frames return.
 const native = require("nupp.runtime.vm.intrinsics")
 const os = require("nupp.runtime.vm.os")
 const heap = require("nupp.runtime.vm.heap")
+const collector = require("nupp.runtime.vm.collector")
+const values = require("nupp.runtime.vm.values")
 const arena = require("nupp.runtime.core.arena")
 const frames = require("nupp.runtime.core.frames")
+const hostpages = require("nupp.runtime.core.hostpages")
 
 -- The bytes a coroutine's first chunk maps at least.
 export const FIRST: uint64 = 16384ULL
@@ -204,6 +212,117 @@ export function trim(state: voidptr): nil
         native.store64(native.pointer(spare), native.fieldOffset<frames.Chunk>("above"), 0ULL)
         heap.releaseChunks(past)
     end
+end
+
+-- A task's data stacks (`frames.DataStacks`): VALUES holds tagged words,
+-- which the collector traces, and RAW holds bytes it never reads.
+export const VALUES: uint64 = 0ULL
+export const RAW: uint64 = 1ULL
+
+-- How far past its cursor a data stack's storage is committed at a time.
+const COMMIT_STEP: uint64 = 65536ULL
+
+-- Maps the data stack `stack`'s reservation, frames.DATA_BYTES and a guard
+-- gap of one page past them, and makes all of it inaccessible: reserved
+-- address space, which reserveData commits as its cursor reaches it.
+-- Answers 1, or 0 when the system refuses.
+local function reserveStack(stack: voidptr): uint64
+    local page = os.pageSize()
+    local usable = roundUp(frames.DATA_BYTES, page)
+    local total = usable + page
+    local base = os.mapPages(total)
+    if base == nil then
+        return 0ULL
+    end
+    local address = native.address(base as voidptr)
+    if hostpages.guardPages(native.pointer(address), total) ~= 0ULL then
+        os.unmapPages(base as voidptr, total)
+        return 0ULL
+    end
+    native.store64(stack, native.fieldOffset<frames.DataStack>("base"), address)
+    native.store64(stack, native.fieldOffset<frames.DataStack>("limit"), address + usable)
+    native.store64(stack, native.fieldOffset<frames.DataStack>("cursor"), address)
+    native.store64(stack, native.fieldOffset<frames.DataStack>("mapped"), total)
+    native.store64(stack, native.fieldOffset<frames.DataStack>("committed"), address)
+
+    return 1ULL
+end
+
+-- Commits `stack`'s storage up to `end`, a COMMIT_STEP at least and never
+-- past its limit. Answers 1, or 0 with nothing committed recorded when the
+-- system refuses.
+local function commitTo(stack: voidptr, finish: uint64): uint64
+    local committed = native.load64(stack, native.fieldOffset<frames.DataStack>("committed"))
+    if finish <= committed then
+        return 1ULL
+    end
+    local base = native.load64(stack, native.fieldOffset<frames.DataStack>("base"))
+    local limit = native.load64(stack, native.fieldOffset<frames.DataStack>("limit"))
+    local target = base + roundUp(finish - base, roundUp(COMMIT_STEP, os.pageSize()))
+    if target > limit then
+        target = limit
+    end
+    if hostpages.commitPages(native.pointer(committed), target - committed) ~= 0ULL then
+        return 0ULL
+    end
+    native.store64(stack, native.fieldOffset<frames.DataStack>("committed"), target)
+
+    return 1ULL
+end
+
+-- Registers the roots of a thread that starts running: its frame stack,
+-- from the first chunk `chain`, and the values stack of its data stacks
+-- at `data` (`frames.DataStacks`), from its base to its cursor. Both change
+-- without the barrier while it runs, so marking rescans them until
+-- `unroot` ends them, the last two registered: the threads running nest.
+export function root(h: heap.Heap*, chain: uint64, data: uint64): nil
+    collector.registerChain(h, chain)
+    collector.registerSegment(h, data + native.word(native.fieldOffset<frames.DataStacks>("values")))
+end
+
+export function unroot(h: heap.Heap*): nil
+    @unsafe do
+        local at: uint64 = 0ULL
+        while at < 4ULL do
+            heap.wordsPop(h.ranges)
+            at = at + 1ULL
+        end
+    end
+end
+
+-- Reserves `bytes` on the data stack `which` (VALUES or RAW) of the task
+-- `state` runs, its first use mapping the stack: the address of the
+-- 16-byte-aligned reservation, its words nil on VALUES and its bytes as
+-- they were on RAW. Answers 0, with nothing on the stack written, for a
+-- state without data stacks, a reservation that would cross the guard gap
+-- or a mapping the system refuses. A frame's return pops what it reserved
+-- (`frames.dataMark`); a block pops sooner with `frames.restoreData`.
+export function reserveData(state: voidptr, which: uint64, bytes: uint64): uint64
+    local data = native.load64(state, native.fieldOffset<frames.State>("data"))
+    if data == 0ULL or which > RAW or bytes == 0ULL or bytes > frames.DATA_BYTES then
+        return 0ULL
+    end
+    local stack = native.pointer(data + which * native.sizeOf<frames.DataStack>())
+    if native.load64(stack, native.fieldOffset<frames.DataStack>("base")) == 0ULL and reserveStack(stack) == 0ULL then
+        return 0ULL
+    end
+    local cursor = native.load64(stack, native.fieldOffset<frames.DataStack>("cursor"))
+    local need = roundUp(bytes, 16ULL)
+    if need > native.load64(stack, native.fieldOffset<frames.DataStack>("limit")) - cursor
+        or commitTo(stack, cursor + need) == 0ULL
+    then
+        return 0ULL
+    end
+    if which == VALUES then
+        local at: uint64 = 0ULL
+        while at < need do
+            native.store64(native.pointer(cursor), native.index(at), values.NIL)
+            at = at + 8ULL
+        end
+    end
+    native.store64(stack, native.fieldOffset<frames.DataStack>("cursor"), cursor + need)
+
+    return cursor
 end
 
 -- Maps a chunk above the one holding the top frame of the stack `state`

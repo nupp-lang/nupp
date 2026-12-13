@@ -87,6 +87,83 @@ export struct State
     lastResultCount: uint64
     helperBase: uint64
     helperBytes: uint64
+    -- The DataStacks of the task this state runs, or 0 for a state with
+    -- none, such as the main thread's.
+    data: uint64
+end
+
+-- One data stack (heap.DATA_STACKS has the layout the collector reads):
+-- bump storage from `base` to `limit`, the guard gap past it, the next
+-- free byte at `cursor`, the bytes the reservation maps from `base`, and
+-- the end of what is committed. A base of zero is a stack not yet
+-- reserved (`stacks.reserveData`).
+export struct DataStack
+    base: uint64
+    limit: uint64
+    cursor: uint64
+    mapped: uint64
+    committed: uint64
+end
+
+-- A task's data stacks, beside its frame stack: tagged values, which the
+-- collector traces from base to cursor, and raw bytes, which it never reads.
+export struct DataStacks
+    values: DataStack
+    raw: DataStack
+end
+
+-- The most bytes one data stack holds, so a frame's data mark packs both
+-- stacks' depths into one word: the values stack's below bit 32, the raw
+-- stack's above.
+export const DATA_BYTES: uint64 = 1048576ULL
+const DATA_SHIFT: uint64 = 32ULL
+const DATA_LOW: uint64 = 0xffffffffULL
+
+local function depth(stack: voidptr): uint64
+    return native.load64(
+        stack,
+        native.fieldOffset<DataStack>("cursor")
+    ) - native.load64(stack, native.fieldOffset<DataStack>("base"))
+end
+
+-- Where `state`'s data stacks stand, as a mark `restoreData` pops back to;
+-- 0 for a state with none or with nothing on them.
+export function dataMark(state: voidptr): uint64
+    local data = native.load64(state, native.fieldOffset<State>("data"))
+    if data == 0ULL then
+        return 0ULL
+    end
+    local stacks = native.pointer(data)
+
+    return depth(native.offset(stacks, native.fieldOffset<DataStacks>("values")))
+        | (depth(native.offset(stacks, native.fieldOffset<DataStacks>("raw"))) << DATA_SHIFT)
+end
+
+local function popTo(stack: voidptr, used: uint64): nil
+    native.store64(
+        stack,
+        native.fieldOffset<DataStack>("cursor"),
+        native.load64(stack, native.fieldOffset<DataStack>("base")) + used
+    )
+end
+
+-- Pops `state`'s data stacks back to `mark` (`dataMark`). Answers 1, or 0
+-- with nothing written when the mark lies above either stack's cursor.
+export function restoreData(state: voidptr, mark: uint64): uint64
+    local data = native.load64(state, native.fieldOffset<State>("data"))
+    if data == 0ULL then
+        return native.chooseWord(mark == 0ULL, 1ULL, 0ULL)
+    end
+    local stacks = native.pointer(data)
+    local tagged = native.offset(stacks, native.fieldOffset<DataStacks>("values"))
+    local raw = native.offset(stacks, native.fieldOffset<DataStacks>("raw"))
+    if mark & DATA_LOW > depth(tagged) or mark >> DATA_SHIFT > depth(raw) then
+        return 0ULL
+    end
+    popTo(tagged, mark & DATA_LOW)
+    popTo(raw, mark >> DATA_SHIFT)
+
+    return 1ULL
 end
 
 -- A frame stack that grows: a chain of chunks, each a segment and its links
@@ -764,6 +841,7 @@ export function prepareFixed(
     -- Missing arguments remain NIL. Extra already-evaluated arguments have no
     -- parameter slot in a fixed, non-vararg function.
     native.store64(child, native.fieldOffset<Frame>("liveValues"), nv)
+    native.store64(child, native.fieldOffset<Frame>("dataMark"), dataMark(state))
     native.store64(child, native.fieldOffset<Frame>("phase"), PREPARED)
     native.store64(caller, native.fieldOffset<Frame>("child"), payload)
 
@@ -879,12 +957,15 @@ export function abortActive(state: voidptr, callee: voidptr): uint64
     end
     local segment = native.loadPointer(state, native.fieldOffset<State>("segment"))
     local mark = native.offset(parent, native.fieldOffset<Frame>("childMark"))
+    local data = native.load64(callee, native.fieldOffset<Frame>("dataMark"))
     -- All fallible checks precede writes. Exclusive ownership and no safepoint
     -- preserve the validated LIFO relation until release finishes.
     if arena.release(segment, mark) == 0ULL then
         return 0ULL
     end
     settle(state, segment)
+    -- A raise or a cancellation pops the data stacks to the call's mark.
+    local _ = restoreData(state, data)
     -- Never dereference callee after release, or write the parent's result slot.
     native.store64(parent, native.fieldOffset<Frame>("child"), 0ULL)
     native.store64(parent, native.fieldOffset<Frame>("phase"), ACTIVE)
@@ -922,10 +1003,15 @@ end
 local function retire(state: voidptr, parent: voidptr, count: uint64): uint64
     local segment = native.loadPointer(state, native.fieldOffset<State>("segment"))
     local mark = native.offset(parent, native.fieldOffset<Frame>("childMark"))
+    local data = native.load64(
+        native.loadPointer(parent, native.fieldOffset<Frame>("child")),
+        native.fieldOffset<Frame>("dataMark")
+    )
     if arena.pop(segment, mark) == 0ULL then
         return 0ULL
     end
     settle(state, segment)
+    local _ = restoreData(state, data)
     -- No callee pointer is dereferenced after retirement. The caller's saved
     -- logical PC is consumed by a future canonical transfer, not by this helper.
     native.store64(parent, native.fieldOffset<Frame>("child"), 0ULL)
@@ -1164,6 +1250,7 @@ export function beginthread(
     local frame = native.pointer(payload)
     native.store64(frame, native.fieldOffset<Frame>("resultKind"), THREAD_DESTINATION)
     native.store64(frame, native.fieldOffset<Frame>("resultOwner"), owner)
+    native.store64(frame, native.fieldOffset<Frame>("dataMark"), dataMark(state))
     native.store64(
         frame,
         native.fieldOffset<Frame>("liveValues"),
@@ -1203,9 +1290,11 @@ export function endthread(state: voidptr, mark: voidptr): uint64
         return 0ULL
     end
     local segment = native.loadPointer(state, native.fieldOffset<State>("segment"))
+    local data = native.load64(native.pointer(bottom), native.fieldOffset<Frame>("dataMark"))
     if arena.release(segment, mark) == 0ULL then
         return 0ULL
     end
+    local _ = restoreData(state, data)
     native.store64(state, native.fieldOffset<State>("depth"), 0ULL)
     native.store64(state, native.fieldOffset<State>("active"), 0ULL)
 
