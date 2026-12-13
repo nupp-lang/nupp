@@ -825,12 +825,14 @@ open question 2 and is not part of this work.
 GG-1 uses an offscreen target and internal prototypes. D-1's registry, its
 native registration and the lending rule are built in the device track
 (DS-2 and DS-3 in the
-[device design](device-surface.md#milestones)), which does not wait on
-GG-1. GG-4 builds the `io.gpu` consumer of D-1. D-2 is reflected in GG-3's
+[device design](device-surface.md#milestones)), which lands early: it
+needs only `cdef` FFI and waits on neither GG-1 nor the `landing-stage-2`
+spec. GG-4 builds the `io.gpu` consumer of D-1. D-2 is reflected in GG-3's
 signatures.
 
 The [todo spec](../../../todo/graphics/graphics-surface/graphics-surface.md#tasks)
-schedules GG-1 only. GG-2 to GG-8 get tasks after the GG-1 decision,
+schedules GG-1, and DS-1 and DS-2 of the device track ahead of it. GG-2
+to GG-8 get tasks after the GG-1 decision,
 because that decision fixes what they build. The first GG-1 task depends on
 the `landing-stage-2` spec.
 

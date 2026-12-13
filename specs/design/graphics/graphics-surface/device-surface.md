@@ -25,7 +25,11 @@ Keep loop ownership, surface lifetime, events and per-frame state explicit.
 **The native provider is SDL3.** It is a pinned, prebuilt C library reached
 through `cdef` declarations, as the GPU provider reaches wgpu-native. It is
 kept out of the package closure of a program that uses none of these
-modules. SDL3 is the provider on macOS, Windows and Linux, and it is used
+modules. On Windows and macOS the pinned library is SDL's own release
+archive. SDL publishes no Linux binary, so on Linux it is a library Nupp
+builds from the pinned source archive and publishes.
+[Native loop and packaging](#native-loop-and-packaging) gives the detail.
+SDL3 is the provider on macOS, Windows and Linux, and it is used
 for every windowing need it covers:
 
 | Nupp module | SDL3 subsystem | Needs a window |
@@ -149,11 +153,26 @@ Linux binary
 
 - Windows and macOS: the upstream archive, pinned by version and digest in
   a pins file modeled on the wgpu-native one.
-- Linux: an open question for the owner. Either Nupp publishes a library
-  built from the pinned source archive in a provisioning job, which keeps
-  the offline behavior and needs a C compiler and CMake only in that job,
-  or the provider loads the system's SDL3 after a version check, which
-  gives up the pin there.
+- Linux: Nupp builds its own and publishes it. The provider does not load
+  the system's SDL3.
+
+**The Linux provisioning job.** A provisioning job fetches the pinned
+source archive, verifies it against its digest, and builds the SDL3 shared
+library for each Linux target. The job needs a C compiler and CMake, and
+the X11 and Wayland development packages, because SDL3 builds a video
+backend only when its headers are present
+([README-linux](https://raw.githubusercontent.com/libsdl-org/SDL/release-3.4.22/docs/README-linux.md)). Those tools
+are needed in that job only. A user's machine never compiles SDL3: it
+fetches the published library.
+
+Nupp publishes the job's output as a release asset. The pins file names it
+per Linux target by URL and SHA-256, and the fetch verifies that digest
+before it installs the library, which is how `scripts/toolchain.pins`
+pins the core seed archives Nupp publishes for each host
+(`STAGE0_CORE_URL_*` and `STAGE0_CORE_SHA256_*`). The source archive has
+its own version and SHA-256 in the pins, as the C libraries in that file
+do. A verified cached copy serves an offline build, so Linux keeps the
+same pinning and offline behavior as the other two systems.
 
 On Linux the SDL3 library loads X11, Wayland and decoration libraries at
 run time, so its closure is not one file. On GNOME, Wayland window
@@ -190,6 +209,8 @@ The callbacks are also SDL3's answer for compositor-driven frame timing on
 Wayland and for the window drag that stalls a poll loop
 ([README-main-functions](https://wiki.libsdl.org/SDL3/README-main-functions),
 [AppFreezeDuringDrag](https://wiki.libsdl.org/SDL3/AppFreezeDuringDrag)).
+Nupp accepts that stall, as the window design's
+[Window drag and resize](window-design.md#window-drag-and-resize) says.
 
 The public shape of a Nupp program is the same under either: a loop that
 parks at the frame boundary. C has no way to suspend a function and Nupp
@@ -717,14 +738,17 @@ edges) as distinct from the device events they fold.
 
 ### Milestones
 
-The device track is separate from the GPU design's GG milestones and does
-not wait on the GG-1 transport decision. It is not scheduled yet: the
+The device track is separate from the GPU design's GG milestones, and it
+lands early. It needs only `cdef` FFI. It does not wait on the GG-1
+transport decision, and it does not wait on the `landing-stage-2` spec as
+GG-1 does. The
 [todo spec](../../../todo/graphics/graphics-surface/graphics-surface.md#tasks)
-says why.
+schedules DS-1 and DS-2 and says what each later milestone waits on.
 
 - **DS-1.** The SDL3 pin and its fetch script, modeled on
-  `scripts/wgpu-native.pins.json`, `cdef` declarations with an ABI probe,
-  and the
+  `scripts/wgpu-native.pins.json`, the provisioning job that builds the
+  Linux library and the published library it pins, `cdef` declarations
+  with an ABI probe, and the
   [SDL runtime module](#one-vocabulary-and-one-pump-per-process):
   per-subsystem initialization, the main-thread pump, event routing to a
   module's source, and the lifecycle keeper in the C bridge. Acceptance is
@@ -775,12 +799,8 @@ supports user-package provider discovery.
 
 ### Open questions
 
-- Where does the pinned SDL3 library for Linux come from: a library Nupp
-  builds from the pinned source archive and publishes, or the system
-  library with a version check? The owner decides, because it changes the
-  offline and pinning claims on Linux.
-- The loop questions (the driver's wait, the window drag stall, a packaged
-  entry point on macOS, a mobile provider) are listed once, in the
+- The loop questions (the driver's wait, a packaged entry point on macOS,
+  a mobile provider) are listed once, in the
   [window design](window-design.md#open-questions).
 - Where is the pump point for a program that uses `io.gamepad` or the audio
   device and opens no window?

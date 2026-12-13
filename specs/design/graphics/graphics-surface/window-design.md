@@ -85,9 +85,11 @@ events to each device module. The
 describes it.
 
 What is open is narrow: how the driver waits without blocking the other
-tasks on the main thread, whether macOS needs a packaged entry point, and
-whether frames may stop during a window drag. The
-[open questions](#open-questions) list each.
+tasks on the main thread, and whether macOS needs a packaged entry point.
+The [open questions](#open-questions) list each. Frames stop while the
+user drags or resizes a window on some systems, and
+[Window drag and resize](#window-drag-and-resize) states that as accepted
+behavior.
 
 ### Opening
 
@@ -249,8 +251,22 @@ while the user drags or resizes a window
 ([SDL_PollEvent](https://wiki.libsdl.org/SDL3/SDL_PollEvent),
 [AppFreezeDuringDrag](https://wiki.libsdl.org/SDL3/AppFreezeDuringDrag)).
 The main thread is inside SDL for the whole gesture, so under a poll loop
-every task on that thread stops, not only the frame. The first frame after
-the gesture is handed a zero delta.
+every task on that thread stops, not only the frame.
+
+**Nupp accepts this, for every program including Tecs.** What a program
+sees on those systems:
+
+- No frame runs during the gesture. `nextFrame` stays parked and the
+  frame body is not resumed, so the body presents nothing until the
+  gesture ends.
+- No other task on the main thread runs during the gesture either. Work
+  on other threads continues, and what it sends to the main thread waits
+  there.
+- When the gesture ends, the driver drains the queue and applies the
+  window's final size and scale, so `revision` has changed if they did.
+  The first frame after the gesture is handed a zero delta, by the
+  resumed-frame rule under [Frames](#frames). A program does not
+  integrate the length of the gesture.
 
 SDL3 offers two remedies, and both run application code from C. The first
 is the main callbacks. The second is an event watch (`SDL_AddEventWatch`)
@@ -258,12 +274,11 @@ that redraws when it sees `SDL_EVENT_WINDOW_EXPOSED`, whose `data1` is 1
 for a live-resize expose from SDL 3.4 on. A watch callback may also run on
 another thread
 ([SDL_AddEventWatch](https://wiki.libsdl.org/SDL3/SDL_AddEventWatch)).
-Either remedy would need a keeper that resumes a Nupp frame from inside
-SDL, which the rule under [Platform driver](#platform-driver) excludes.
-
-This design accepts the stall for the minimal window. Whether that is
-acceptable for Tecs is the owner's decision and is listed under
-[Open questions](#open-questions).
+Nupp uses neither. No C-to-Nupp callback and no event-watch keeper is
+added for the gesture, and the rule under
+[Platform driver](#platform-driver) has no exception for it. The one event
+watch the provider installs is the lifecycle keeper, which sets flags and
+resumes nothing.
 
 #### Occlusion and suspension
 
@@ -582,11 +597,6 @@ device.
   sleep and still drain SDL3's queue. A blocking `SDL_WaitEventTimeout`
   stops the scheduler for its timeout. A scheduler sleep between
   `SDL_PollEvent` drains does not, at the cost of waking on a timer.
-- Do frames stop during a window drag or resize? This design accepts the
-  stall that [Window drag and resize](#window-drag-and-resize) describes.
-  The alternative resumes the frame from an event watch through a keeper,
-  which needs an exception to the rule that C does not enter Nupp. The
-  owner decides.
 - Can a windowed Nupp program be a bare `nupp run` process on macOS, or
   does it need a packaged entry point? SDL3's macOS notes require a bundle
   for a distributable application and say nothing against a bare executable
