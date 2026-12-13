@@ -366,6 +366,57 @@ function M.workerPolicyKeepsSmallChecksSerialAndCapsAutomaticParallelism()
     testAssert.eq(parallelcheck.plan(64, 262144, 18, 32, true).workers, 18, "cold core can use every available lane")
 end
 
+local function busiest(modules, place, lanes)
+    local loads = {}
+    for lane = 1, lanes do
+        loads[lane] = 0
+    end
+    for _, module in ipairs(modules) do
+        local lane = place[module.name]
+        loads[lane] = loads[lane] + module.cost * (lane == module.owner and 1 or 1.5)
+    end
+    local most = 0
+    for _, load in ipairs(loads) do
+        most = math.max(most, load)
+    end
+
+    return most
+end
+
+function M.coldLoweringMovesModulesOffTheBusiestLane()
+    local anywhere = {true, true, true}
+    local modules = {
+        {name = "a", owner = 1, cost = 40, movable = anywhere},
+        {name = "b", owner = 1, cost = 30, movable = anywhere},
+        {name = "c", owner = 1, cost = 20, movable = anywhere},
+        {name = "d", owner = 1, cost = 10, movable = {}},
+        {name = "e", owner = 2, cost = 10, movable = anywhere},
+    }
+    local owned = {}
+    for _, module in ipairs(modules) do
+        owned[module.name] = module.owner
+    end
+    local place = parallelcheck.balanceLowering(modules, 3)
+    testAssert.lt(busiest(modules, place, 3), busiest(modules, owned, 3), "the busiest lane lowers less")
+    testAssert.eq(place.d, 1, "a module that cannot move stays with its owner")
+    testAssert.eq(place.e, 2, "a light lane keeps its own modules")
+    testAssert.deepeq(parallelcheck.balanceLowering(modules, 3), place, "the same input places the same way")
+
+    -- Nothing moves when no move would lower the busiest lane.
+    local even = {
+        {name = "x", owner = 1, cost = 10, movable = anywhere},
+        {name = "y", owner = 2, cost = 10, movable = anywhere},
+        {name = "z", owner = 3, cost = 10, movable = anywhere},
+    }
+    testAssert.deepeq(parallelcheck.balanceLowering(even, 3), {x = 1, y = 2, z = 3})
+    -- A module whose lane may not take it stays, however heavy its owner is.
+    local pinned = {
+        {name = "p", owner = 1, cost = 100, movable = {}},
+        {name = "q", owner = 1, cost = 100, movable = {false, false}},
+    }
+    testAssert.deepeq(parallelcheck.balanceLowering(pinned, 2), {p = 1, q = 1})
+end
+
 function M.parallelChecksMatchSerialRecordsAndDiagnosticsAcrossSchedules()
     local directory = tempProject(true)
     local serialCode, serialReport, serialState = coldCheck(directory, {NUPP_CHECK_JOBS = "1"})
