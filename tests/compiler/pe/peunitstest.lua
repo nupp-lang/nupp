@@ -301,9 +301,43 @@ local function reference(r, name)
     return selected(r, name, lower.functionGraph(item.owner, item.options, item.profile))
 end
 
-local function describe(text)
-    local out = (text:match("^(.-\n.-\n.-)\n") or text):gsub("\n", "; ")
-    return #out > 600 and out:sub(1, 600) .. "..." or out
+local PARTS = {"status", "result", "calls", "memory"}
+
+-- What a run did, for a failure: its status, result and calls, cut short,
+-- the number of bytes it changed, and where it first differs from `other`,
+-- the same run of the other lowering: the part, and that part of this run
+-- from the first character that differs. A difference in memory alone, or
+-- past where the calls are cut, is shown by that.
+local function describe(text, other)
+    local mine, theirs = {}, {}
+    for part in (text .. "\n"):gmatch("(.-)\n") do
+        mine[#mine + 1] = part
+    end
+    for part in (other .. "\n"):gmatch("(.-)\n") do
+        theirs[#theirs + 1] = part
+    end
+    local head = table.concat(mine, "; ", 1, 3)
+    local out = #head > 600 and head:sub(1, 600) .. "..." or head
+    out = out .. "; " .. select(2, mine[4]:gsub("=", "")) .. " bytes changed"
+    for index, name in ipairs(PARTS) do
+        local a, b = mine[index], theirs[index]
+        if a ~= b then
+            local at = 1
+            while at <= #a and a:byte(at) == b:byte(at) do
+                at = at + 1
+            end
+            -- From the start of the call or byte the difference is in.
+            local from = at
+            while from > 1 and a:sub(from - 1, from - 1) ~= " " do
+                from = from - 1
+            end
+            local rest = a:sub(from, from + 119)
+
+            return ("%s; %s differs first at character %d: %s"):format(out, name, at, rest == "" and "(ends)" or rest)
+        end
+    end
+
+    return out
 end
 
 -- Every unit the evaluator builds answers as `functiongraph`'s unit of the
@@ -316,6 +350,9 @@ end
 function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
     local r = runtime()
     local compared, runs, skipped, differing, differs = 0, 0, {}, {}, {}
+    -- Runs neither lowering ended within `FUEL`, which compare nothing, and
+    -- the units that have one.
+    local unended, unendedUnits = 0, {}
     -- Runs that answered, runs that made a call, runs that made more than
     -- one, and runs that left memory changed.
     local answered, calling, several, storing = 0, 0, 0, 0
@@ -336,7 +373,12 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
                             b = behaviour(theirs, variant, policy, memory, LONG_FUEL)
                         end
                         ended = ended or a == nil and result.status or nil
-                        if (a == nil) ~= (b == nil) then
+                        if a == nil and b == nil then
+                            unended = unended + 1
+                            if unendedUnits[#unendedUnits] ~= name then
+                                unendedUnits[#unendedUnits + 1] = name
+                            end
+                        elseif (a == nil) ~= (b == nil) then
                             ran = ran + 1
                             if not differs[name] then
                                 differs[name] = true
@@ -366,7 +408,7 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
                                     #differing + 1
                                 ] = (
                                     "%s (arguments %d, callees %d, memory of %s): evaluator [%s], functiongraph [%s]"
-                                ):format(name, variant, policy, memory.name, describe(a), describe(b))
+                                ):format(name, variant, policy, memory.name, describe(a, b), describe(b, a))
                             end
                         end
                     end
@@ -386,7 +428,11 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
                 elseif a ~= nil then
                     ran = 1
                     if a ~= b then
-                        differing[#differing + 1] = name .. " (arguments 1, callees 1, run long)"
+                        differing[
+                            #differing + 1
+                        ] = (
+                            "%s (arguments 1, callees 1, run long): evaluator [%s], functiongraph [%s]"
+                        ):format(name, describe(a, b), describe(b, a))
                     end
                 end
             end
@@ -412,19 +458,31 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
                     "%d runs answered, %d made a call, %d made more than one and %d changed memory; the rest ended at a failed load or a trap."
                 ):format(answered, calling, several, storing),
                 "",
-                table.concat(skipped, "\n")
+                (
+                    "%d runs of %d units ended in neither lowering within %d steps and compare nothing:"
+                ):format(unended, #unendedUnits, FUEL),
+                "",
+                table.concat(unendedUnits, "\n"),
+                "",
+                #skipped .. " units with no run that ended:",
+                "",
+                table.concat(skipped, "\n"),
+                "",
+                #differing .. " units differ:",
+                "",
+                table.concat(differing, "\n")
             },
             "\n"
         ) .. "\n"
     )
     print(
         (
-            "peunitstest: %d of %d evaluator-built units compared with functiongraph over %d runs"
-        ):format(compared, r.summary.evaluator, runs)
+            "peunitstest: %d of %d evaluator-built units compared with functiongraph over %d runs, %d more ended in neither"
+        ):format(compared, r.summary.evaluator, runs, unended)
     )
     assert(
         #differing == 0,
-        #differing .. " units differ from functiongraph's:\n" .. table.concat(
+        #differing .. " units differ from functiongraph's (all in build/pe-units-differential.md):\n" .. table.concat(
             differing,
             "\n",
             1,
