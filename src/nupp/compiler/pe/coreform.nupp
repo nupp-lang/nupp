@@ -775,7 +775,11 @@ end
 -- The place an assignment writes, with its object and key evaluated now.
 -- `stable` binds them to temporaries first, for a target read more than once
 -- or written after other values are computed. `held` binds a variable they
--- name too, for a target written after statements that may assign it.
+-- name too, for a target written after statements that may assign it. A
+-- field of a columnar view's row (`rows[i].x`) is a place of the view and the
+-- row's index (`rowField`), which the access reads or writes through the
+-- view's methods (`nupp.compiler.vm.columnaraccess`): the row itself is
+-- never read.
 local function place(st: any, out: {any}, node: any, stable: boolean, held: boolean?): any
     local kind = node.kind
     if kind == "name" then
@@ -791,7 +795,13 @@ local function place(st: any, out: {any}, node: any, stable: boolean, held: bool
         return target
     end
     local object: any, key: any
-    if kind == "dotIndex" then
+    local rowField = kind == "dotIndex"
+        and node.soaField ~= nil
+        and node.obj.kind == "bracketIndex"
+        and node.obj.soaRow ~= nil
+    if rowField then
+        object, key = expression(st, node.obj.obj), expression(st, node.obj.expr)
+    elseif kind == "dotIndex" then
         object, key = expression(st, node.obj), const(node.name.text)
     elseif kind == "bracketIndex" then
         object, key = expression(st, node.obj), expression(st, node.expr)
@@ -799,7 +809,9 @@ local function place(st: any, out: {any}, node: any, stable: boolean, held: bool
         refuse(node, "assignment target " .. tostring(kind))
     end
     if stable then
-        if not simple(object) or held and object.kind == "var" then
+        -- The object is read before the key: a variable it names is bound
+        -- where a key bound after it may assign that variable.
+        if not simple(object) or (held or not simple(key)) and object.kind == "var" then
             local t = temp(st, object.type)
             push(out, {kind = "bind", vars = {t}, values = {object}})
             object = var(t, object.type)
@@ -811,7 +823,14 @@ local function place(st: any, out: {any}, node: any, stable: boolean, held: bool
         end
     end
 
-    return position(node, {kind = "index", object = object, key = key, type = node.inferredType, node = node})
+    return position(node, {
+        kind = "index",
+        object = object,
+        key = key,
+        type = node.inferredType,
+        node = node,
+        rowField = rowField or nil
+    })
 end
 
 local function write(out: {any}, target: any, value: any): nil
@@ -822,7 +841,14 @@ local function write(out: {any}, target: any, value: any): nil
     elseif target.kind == "global" then
         push(out, {kind = "store", global = true, name = target.name, value = value, node = target.node})
     else
-        push(out, {kind = "store", object = target.object, key = target.key, value = value, node = target.node})
+        push(out, {
+            kind = "store",
+            object = target.object,
+            key = target.key,
+            value = value,
+            node = target.node,
+            rowField = target.rowField
+        })
     end
 end
 
@@ -834,15 +860,12 @@ local function assignment(st: any, out: {any}, stat: any): nil
     end
     -- Every target's place, then every value, then the writes, the last
     -- target's first: a place written twice keeps its leftmost value, as
-    -- Lua and `functiongraph` leave it. Where a target is a variable, one
-    -- a place names is read before it is written.
-    local assigns = false
-    for _, node in ipairs(stat.targets) do
-        assigns = assigns or node.kind == "name"
-    end
+    -- Lua and `functiongraph` leave it. A variable a place names is read
+    -- where the place stands: a later target may assign it, and a call in a
+    -- later place or in a value may too.
     local targets: {any} = {}
     for i, node in ipairs(stat.targets) do
-        targets[i] = place(st, out, node, true, assigns)
+        targets[i] = place(st, out, node, true, true)
     end
     local temps: {integer} = {}
     for i, target in ipairs(targets) do

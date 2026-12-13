@@ -501,6 +501,14 @@ local function settle(ev: any, node: any): nil
     afterCall(ev, node, nil, ev.cleanups.profile.cleanupStatus(ev.ctx, node))
 end
 
+-- Whether a place owners leave by asks if a release landed an error:
+-- where one `released` here, and, in a function that drops an owner
+-- itself, wherever `functiongraph` asks, since a `drop` does not ask and
+-- the error its release landed is raised by the next place that does.
+local function settles(ev: any, released: boolean, asks: boolean): boolean
+    return released or asks and ev.cleanups.drops.found == true
+end
+
 --- How many entries `ev` holds, where a statement starts.
 export function depth(ev: any): integer
     return #ev.cleanups.entries
@@ -641,10 +649,11 @@ end
 export function finishTemporaries(ev: any, mark: integer, node: any): nil
     local state = ev.cleanups
     local entries = state.entries
-    local released = false
+    local released, held = false, false
     for index = #entries, mark + 1, -1 do
         local entry = entries[index]
         if entry.temporary then
+            held = true
             if builder.reachable(ev.b) and release(ev, entry, node, "statement") then
                 released = true
             end
@@ -652,7 +661,7 @@ export function finishTemporaries(ev: any, mark: integer, node: any): nil
             table.remove(entries, index)
         end
     end
-    if released and builder.reachable(ev.b) then
+    if settles(ev, released, held) and builder.reachable(ev.b) then
         settle(ev, node)
     end
 end
@@ -663,12 +672,13 @@ end
 export function close(ev: any, mark: integer, node: any): nil
     local state = ev.cleanups
     local entries = state.entries
+    local held = #entries > mark
     local released = builder.reachable(ev.b) and unwind(ev, node, "scope", mark)
     for index = #entries, mark + 1, -1 do
         state.byOwner[entries[index].owner] = nil
         entries[index] = nil
     end
-    if released and builder.reachable(ev.b) then
+    if settles(ev, released, held) and builder.reachable(ev.b) then
         settle(ev, node)
     end
 end
@@ -678,7 +688,7 @@ end
 --- takes: the live owners they declared release on this path alone.
 export function leave(ev: any, mark: integer, node: any, exit: string, jump: function(): nil): nil
     local saved = cleared(ev)
-    if unwind(ev, node, exit, mark) then
+    if settles(ev, unwind(ev, node, exit, mark), true) then
         settle(ev, node)
     end
     if builder.reachable(ev.b) then
@@ -800,7 +810,7 @@ export function ret(ev: any, node: any, falling: boolean): nil
         end
     end
     local saved = cleared(ev)
-    if unwind(ev, node, "return", nil, retained) then
+    if settles(ev, unwind(ev, node, "return", nil, retained), true) then
         settle(ev, node)
     end
     if builder.reachable(ev.b) then
@@ -814,16 +824,21 @@ end
 -- reinitialized, whose value it may. `reinits` maps each value that
 -- reinitializes an owner, as the evaluator computes it, to that owner, and
 -- `chosen` the declaration of each owner a `do` or `switch` expression
--- reinitializes to that owner.
+-- reinitializes to that owner. `drops.found` is set where it drops an owner
+-- itself.
 local function moves(
     node: any,
     into: {[any]: boolean},
     refilled: {[any]: boolean},
     reinits: {[any]: any},
-    chosen: {[any]: any}
+    chosen: {[any]: any},
+    drops: any
 ): nil
     if type(node) ~= "table" or cst.isToken(node) then
         return
+    end
+    if node.kind == "call" and node.ownershipIntrinsic == "drop" and next(node.ownerCleanups or {}) ~= nil then
+        drops.found = true
     end
     if node.automaticOwnerMove ~= nil then
         into[node.automaticOwnerMove] = true
@@ -843,7 +858,7 @@ local function moves(
         reinits[functioncleanup.source(node)] = false
     end
     for _, child in ipairs(node.kind == "block" and node.stats or node) do
-        moves(child, into, refilled, reinits, chosen)
+        moves(child, into, refilled, reinits, chosen, drops)
     end
 end
 
@@ -866,8 +881,9 @@ export function start(ev: any, profile: any, owner: any): nil
     local refilled: {[any]: boolean} = {}
     local reinits: {[any]: any} = {}
     local chosen: {[any]: any} = {}
+    local drops = {found = false}
     for _, top in ipairs(bodyBlocks(owner) or {}) do
-        moves(top, moved, refilled, reinits, chosen)
+        moves(top, moved, refilled, reinits, chosen, drops)
     end
     local state = {
         entries = {},
@@ -876,7 +892,8 @@ export function start(ev: any, profile: any, owner: any): nil
         moved = moved,
         refilled = refilled,
         reinits = reinits,
-        chosen = chosen
+        chosen = chosen,
+        drops = drops
     }
     ev.cleanups = state
     local ctx = ev.ctx

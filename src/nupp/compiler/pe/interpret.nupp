@@ -231,6 +231,8 @@ eval = function(f: any, e: any): any
         return call(f, e)[1]
     elseif kind == "prim" then
         return prim(f, e)[1]
+    elseif kind == "index" and e.rowField then
+        error("interpret: a field of a columnar view's row", 0)
     elseif kind == "index" then
         return eval(f, e.object)[eval(f, e.key)]
     elseif kind == "new" then
@@ -331,6 +333,8 @@ exec = function(f: any, stats: {any}): integer
                 error("interpret: global " .. tostring(s.name) .. " is run-time state", 0)
             end
             rawset(_G, s.name, eval(f, s.value))
+        elseif kind == "store" and s.rowField then
+            error("interpret: a field of a columnar view's row", 0)
         elseif kind == "store" then
             local object = eval(f, s.object)
             local key = eval(f, s.key)
