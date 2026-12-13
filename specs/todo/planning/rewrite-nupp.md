@@ -61,7 +61,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [core-design-collector](../runtime/core-design-collector.md#design) | 2 | Collector. |
 | [nupp-allocation-elimination](../performance/nupp-allocation-elimination.md#design) | 2 | Allocation and recovery contracts for the performance phase. |
 | [landing-stage-2](landing-stage-2.md#design) | 2 | One task that waits on all of stage 2. Stage 3's first tasks wait on it. |
-| [constrained-types](../language/constrained-types.md#design) | 3 | Constrained types through refinement predicates. |
+| [constrained-types](../language/constrained-types.md#design) | 3 | Constrained types with `is` and decoder checks. |
 | [associated-types-adoption](../language/associated-types-adoption.md#design) | 3 | Associated types where the library needs them. |
 | [nupp-api-on-main](../standard-library/nupp-api-on-main.md#design) | 3 | Public API ownership, landed batches and current follow-ups. |
 | [nupp-direct-module-exports](../standard-library/nupp-direct-module-exports.md#design) | 3 | Direct declarations for the remaining `export =` namespaces. |
