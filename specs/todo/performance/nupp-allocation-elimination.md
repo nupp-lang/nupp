@@ -354,12 +354,12 @@ one before it, and A0 picks the candidates every pass starts from.
     - Immediate NaN-boxed numbers are counted apart from allocated exact-integer objects.
     - Roots and exact values are preserved at interpreter boundaries, and boxing stays before any boundary the current recipes cannot rebuild.
     - A measured workload shows fewer allocated boxes and helper calls, with tests beyond the exact-double range and across interpreter, JIT and AOT crossings.
-- [ ] `scoped-storage-task-track` Capture scheduled tasks, then give them data stacks (**PHASE**)
+- [x] `scoped-storage-task-track` Capture scheduled tasks, then give them data stacks (**PHASE**)
   - [x] `native-scheduled-task-capture` Capture and restore scheduled tasks in native Core snapshots
     - Door: one-way: adds task and scheduler state to the snapshot format, which a fresh process restores.
     - A task parked at a checkpoint inside a scheduler scope is captured with its scheduler state and restored in the same process and in a fresh one, and it resumes to the same result. Today the checkpoint operations reject `FLAG_TASK` at capture.
     - Capture follows the snapshot plan's [whole-game capture requirement](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#requirements), and a task that cannot be captured is refused with a reason rather than dropped.
-  - [ ] `scoped-storage-task-stacks` Task data stacks
+  - [x] `scoped-storage-task-stacks` Task data stacks
     - Each task owns a small fixed number of data stacks beside its frame stack: reserved address space committed on touch, a bump pointer and a guard gap.
     - The guard gap is a page primitive in the bridge on every supported host, and a reservation that would cross it is refused with nothing written.
     - A frame saves its data marks at call and restores them at return. Stacks pop at scope exit, survive suspension, and pop to the scope's mark on cancellation and raises.

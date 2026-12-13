@@ -566,6 +566,17 @@ uint64_t nupp_core_page_size (void) {
 uint64_t nupp_core_release_pages (void *region, size_t bytes) {
   return munmap(region, bytes) ? (uint64_t)errno : 0;
 }
+
+/** Makes whole mapped pages inaccessible, returning the host error code. */
+uint64_t nupp_core_guard_pages (void *region, size_t bytes) {
+  return mprotect(region, bytes, PROT_NONE) ? (uint64_t)errno : 0;
+}
+
+/** Makes guarded pages readable and writable again; the host commits each
+ * as it is first touched. Returns the host error code. */
+uint64_t nupp_core_commit_pages (void *region, size_t bytes) {
+  return mprotect(region, bytes, PROT_READ | PROT_WRITE) ? (uint64_t)errno : 0;
+}
 #endif
 
 static void *mapregion (size_t bytes) {
