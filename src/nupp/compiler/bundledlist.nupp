@@ -41,8 +41,13 @@ function resource.list(prefix: string): {string}
     -- the same reason.
     local base = prefix:gsub("/$", "")
     local found = carried and bundled.embeddedUnder(carried, prefix) or {}
-    if #found == 0 then
-        found = walk(bundled.moduleDir() .. base, base)
+    -- Not from beside the modules when they are the checkout's own: there a
+    -- carried path names a file under `src`, as `source` reads it, so the
+    -- compiler's directory listed as the carried root answered with its own
+    -- modules under spellings that read nothing.
+    local dir = bundled.moduleDir()
+    if #found == 0 and not dir:gsub("\\", "/"):match("/src/nupp/compiler$") then
+        found = walk(dir .. base, base)
     end
     -- Nothing beside the modules, as for a compiler running from an image or
     -- the native core: the checkout's copy, which `source` also reads.
