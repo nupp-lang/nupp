@@ -1436,6 +1436,33 @@ function M.rawDefaultLibraryNameCanBePinned()
     assert(built.entryCode:find(session.libraryPaths["<default>"], 1, true), "the module loads the pinned artifact")
 end
 
+function M.aDefaultPinFollowsTheDeclarationACallResolvesTo()
+    -- A direct call names its library and symbol in one constant.
+    for _, second in ipairs({'from "<default>"', ""}) do
+        local dir = temporaryProject({
+            ["nupp.lua"] = 'return { hotreload = { libraries = { ["<default>"] = "pinned.bin" } } }',
+            ["pinned.bin"] = "native bytes",
+            [
+                "main.nupp"
+            ] = 'cdef function hot_twice(): int32 from "<default>"\n'
+            .. "local function first(): number return hot_twice() end\n"
+            .. "cdef function hot_twice(): int32 "
+            .. second
+            .. "\nlocal function value(): number return hot_twice() + first() end\nreturn value\n",
+        })
+        local session = newSession(dir)
+        local built = session:initial({dir .. "/main.nupp"})
+        testAssert.eq(built.kind, "initial")
+        local pinned = "\0" .. session.libraryPaths["<default>"] .. "\0hot_twice"
+        assert(built.entryCode:find(pinned, 1, true), "a call of the pinned declaration loads the pinned artifact")
+        testAssert.eq(
+            built.entryCode:find("\0\0hot_twice", 1, true) ~= nil,
+            second == "",
+            "a call of a declaration with no pin loads from the default namespace"
+        )
+    end
+end
+
 function M.explicitHotLibraryPinsOverrideLogicalResolutionIncludingMissingFiles()
     local name = require("nupp.compiler.project.libraries").filename("physics")
     for _, missing in ipairs({false, true}) do
