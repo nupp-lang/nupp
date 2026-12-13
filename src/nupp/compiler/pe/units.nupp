@@ -552,7 +552,9 @@ local function holding(d: any, rules: any, owner: any): any
         return profile.cleanupStatus(here(), node)
     end
     made.beforeFailure = function(_: any, node: any): nil
-        profile.beforeFailure(here(), node or owner.node)
+        -- The profile asks for a checked occurrence of the unit: where the
+        -- protocol names none, its body.
+        profile.beforeFailure(here(), node or owner.body)
     end
     made.failure = function(_: any, node: any): nil
         local _, failure = here()

@@ -60,6 +60,12 @@ local FIXTURE_ROOTS = {
     "aboveHalf"
 }
 
+-- The units of the runtime whose failure the native profile prepares, by
+-- retaining the roots of a construct before the unit fails
+-- (`nativeservice.retainConstructRoots`): no build of the runtime roots
+-- them, so this suite does. The second holds owners.
+local CONSTRUCTS = {"nupp.runtime.core.cellservice.construct", "nupp.runtime.core.heapentry.run"}
+
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
 -- The fewest units the evaluator builds: the count only goes up.
@@ -79,6 +85,9 @@ local function runtime()
     end
     for name in pairs(UNBUILT) do
         roots[#roots + 1] = {FIXTURE, name}
+    end
+    for _, name in ipairs(CONSTRUCTS) do
+        roots[#roots + 1] = {name:match("^(.*)%.([%w_]+)$")}
     end
     local built = service.buildUnits(fixtures, roots, handlers)
     local scoped = cleanup.profile(basegraph)
@@ -503,11 +512,16 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
     assert(compared == r.summary.evaluator, #skipped .. " units ran to no end: " .. table.concat(skipped, ", "))
 end
 
-local function fixture(r, name)
-    local item = assert(r.resolved[FIXTURE .. "." .. name], "no fixture unit " .. name)
+-- Unit `name`, which the evaluator builds, selected.
+local function evaluated(r, name)
+    local item = assert(r.resolved[name], "no unit " .. name)
     assert(units.taken(item.owner) == true, name .. " is not the evaluator's: " .. tostring(units.taken(item.owner)))
 
-    return selected(r, FIXTURE .. "." .. name, item.graph)
+    return selected(r, name, item.graph)
+end
+
+local function fixture(r, name)
+    return evaluated(r, FIXTURE .. "." .. name)
 end
 
 local function answer(machine, argument, bytes)
@@ -728,7 +742,7 @@ end
 -- in the scope, as a callee that fails does. With `retained` the scope's
 -- backing is retained from the start.
 local function calls(r, name, machine, answers, fails, retained)
-    local item = r.resolved[FIXTURE .. "." .. name]
+    local item = r.resolved[name]
     local offsets = service.layout({g = item.graph}).offsets
     local failed = offsets.error
     local memory = {bytes = table.move(blank, 1, BYTES, 1, {}), stackBase = STACK}
@@ -772,11 +786,15 @@ end
 
 -- The calls of fixture `name`, which the evaluator builds, and that they
 -- are the calls of `functiongraph`'s unit of it.
-local function released(r, name, answers, fails, retained)
-    local mine = calls(r, name, fixture(r, name), answers, fails, retained)
-    test.eq(mine, calls(r, name, reference(r, FIXTURE .. "." .. name), answers, fails, retained), name)
+local function releasedIn(r, name, answers, fails, retained)
+    local mine = calls(r, name, evaluated(r, name), answers, fails, retained)
+    test.eq(mine, calls(r, name, reference(r, name), answers, fails, retained), name)
 
     return mine
+end
+
+local function released(r, name, answers, fails, retained)
+    return releasedIn(r, FIXTURE .. "." .. name, answers, fails, retained)
 end
 
 -- A scoped unit that makes an owner releases it as it returns, on each
@@ -832,6 +850,17 @@ function M.aScopedUnitKeepsItsOwnerWhereItsBackingIsRetained()
     local r = runtime()
     test.eq(released(r, "ownerHeldToReturn", {appendString = 0}, nil, true), "guestheap open1 appendString finish -> 0")
     test.eq(released(r, "twoOwners", nil, nil, true), "guestheap open1 open2 appendString -> 0")
+end
+
+-- A unit that holds owners prepares its failure before it releases them:
+-- `heapentry.run`, whose arena is released where the root's start is
+-- refused, retains the roots of its construct first, as the unit
+-- `functiongraph` builds of it does.
+function M.aUnitThatHoldsOwnersRetainsItsRootsBeforeAFailureReleasesThem()
+    local r = runtime()
+    local answers = {range = 1, extent = 1 << 20, overlap = 0, base = 2048, start = 0}
+    local trace = releasedIn(r, CONSTRUCTS[2], answers)
+    assert(trace:find(" open1 create [%w ]* start fail retain close1 %-> 0$"), trace)
 end
 
 -- Only a refusal sends a unit to `functiongraph`: what else the evaluator
