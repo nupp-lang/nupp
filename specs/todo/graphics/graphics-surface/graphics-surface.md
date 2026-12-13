@@ -27,6 +27,7 @@ graph TD
     device_window_frames["device-window-frames Add io.window with the deterministic test provider"]
     device_surface_registry["device-surface-registry Add the surface-source registry and the D-1 native registration"]
     device_window_sdl["device-window-sdl Open the window through SDL3 and register its surface source"]
+    device_window_run["device-window-run Run the SDL3 window on macOS, Windows, X11 and Wayland"]
   end
   subgraph phase_graphics_transport_viability["graphics-transport-viability Measure viability of native graphics command transport"]
     graphics_transport_control["graphics-transport-control Pin the Tecs frame fixture and a vertex-buffer fixture"]
@@ -45,7 +46,8 @@ graph TD
   device_sdl_pump --> device_window_frames
   device_window_frames --> device_surface_registry
   device_surface_registry --> device_window_sdl
-  device_window_sdl --> graphics_transport_control
+  device_window_sdl --> device_window_run
+  device_window_run --> graphics_transport_control
   graphics_transport_control --> graphics_render_bindings
   graphics_render_bindings --> graphics_packet_prototype
   graphics_packet_prototype --> graphics_direct_prototype
@@ -64,9 +66,19 @@ the GPU design's GG-1.
 
 **The device track lands early.** It needs only `cdef` FFI, which the
 wgpu-native provider already uses, so none of its tasks depends on the
-`landing-stage-2` spec or on `graphics-transport-decision`. Its phases
-come first in the list because a spec's phases land in list order. The
-Tecs migration needs the track before GG-7.
+`landing-stage-2` spec or on `graphics-transport-decision`. The Tecs
+migration needs the track before GG-7.
+
+**Where the device tasks live is the owner's to decide.** They are in
+this spec, and they could be in a spec of their own. While they are
+here, their phases come first in the list, because a spec's phases land
+in list order and GG-1's first task waits on `landing-stage-2`. That
+placement has a cost: `graphics-transport-control` follows all three
+device phases, including the publish step a person does and the window
+run on four systems, although GG-1 is an offscreen measurement that
+needs no window. In a spec of their own the device tasks would leave
+GG-1 waiting on `landing-stage-2` alone, and that spec would need its
+own place in the rewrite plan's landing order.
 
 - DS-1 is the phases `device-sdl-provisioning` and `device-sdl-runtime`.
   SDL publishes no Linux binary, so Nupp builds its own from the pinned
@@ -74,9 +86,17 @@ Tecs migration needs the track before GG-7.
   person's step, `device-sdl-linux-publish`.
 - DS-2 is the phase `device-minimal-window`. It adds no public lease or
   lending operation, because where those operations live is open question
-  6 of the GPU design. The window design's open questions about the
-  driver's wait and a bare `nupp run` process on macOS do not hold DS-2:
-  its last task records what it chose and what it found.
+  6 of the GPU design. A person runs the window on the four systems in
+  `device-window-run`, because the repository has no display server for
+  X11 or Wayland in CI.
+- The window design's
+  [open questions](../../../design/graphics/graphics-surface/window-design.md#open-questions)
+  on the form of the driver's wait and on a bare `nupp run` process on
+  macOS stay open, and DS-2 answers neither. The frame clock already
+  requires that other tasks run while the driver waits, and DS-2 tests
+  that requirement. The wait DS-2 uses is provisional until the owner
+  answers, and `device-window-run` records which wait it is and what the
+  macOS run found.
 
 The other device milestones have no tasks:
 
@@ -90,8 +110,9 @@ The other device milestones have no tasks:
   on their own API designs.
 
 **GG-1 waits on `landing-stage-2`.** Its first task,
-`graphics-transport-control`, keeps that dependency, and by list order it
-also follows the device phases. The later milestones of the GPU design,
+`graphics-transport-control`, keeps that dependency, and while the device
+tasks are in this spec it also follows the device phases. The later
+milestones of the GPU design,
 GG-2 to GG-8, are deliberately unscheduled until
 `graphics-transport-decision` lands, because that decision fixes what
 they build. The packet encoder and its native replayer are built in every
@@ -123,17 +144,24 @@ optional second lowering that the measurements must justify.
   - [ ] `device-window-frames` Add `io.window` with the deterministic test provider
     - Door: one-way: adds the public `io.window` module with `open`, `OpenOptions`, `Window`, `nextFrame`, `frames` and `close`, as the window design gives them.
     - On the deterministic provider, tests show that `frames()` runs and ends on close, that the first frame and a resumed frame are handed a zero delta, that a parked frame body is resumed with no second frame delta counted, and that a size or scale change raises `revision`, which starts at 1.
+    - On the deterministic provider, a test shows a second task on the main thread makes progress between frames and while `nextFrame` is parked.
     - A test shows `open` raises when no provider can present, and a test shows `io.window.open` called from a worker raises.
   - [ ] `device-surface-registry` Add the surface-source registry and the D-1 native registration
-    - A Nupp-internal registry registers one surface source per runtime, retains the provider's window record once and returns an opaque registration token, and `NativeSurfaceSourceV1` is declared with its platform tag, handle fields, `retain` and `release` callbacks and label.
-    - On the deterministic provider, tests show a source is registered, leased and released with every retain paired with one release, a second lease is refused while the first is held, and an unknown version or platform tag is rejected.
+    - A Nupp-internal registry registers one surface source per runtime, retains the provider's window record once and returns an opaque registration token.
+    - On the deterministic provider, tests show a source is registered, leased and released with every retain paired with one release, a second lease is refused while the first is held, and the internal registration rejects an unknown platform tag.
+    - `NativeSurfaceSourceV1` is declared with the fields the GPU design's D-1 gives it, and a layout probe holds its `cdef` declaration to its C declaration. No operation takes the struct at DS-2, so the test that an unknown version is rejected belongs to the task that adds the first operation accepting it, which has no task yet.
     - A test shows `close` with the lease held marks the entry unavailable to new leases and defers the view and window destruction until the lease is released, with the view destroyed before the window.
     - The task adds no exported lease or lending operation.
   - [ ] `device-window-sdl` Open the window through SDL3 and register its surface source
-    - A window opens on macOS, Windows, X11 and Wayland, `frames()` runs and ends when the user closes the window, and a size or scale change raises `revision`. The phase PR records the run on each of the four.
-    - On each of the four, `open` registers the surface source that the GPU design's D-1 table gives for the platform, and the source is leased and released while the window is open. Nothing presents.
+    - The SDL3 provider's `open` creates the window with the flags the GPU design's D-1 gives, fills the surface source of the D-1 table's row for the running platform, and registers it. Nothing presents.
+    - A test shows the provider takes its platform tag from the running video driver, gives each of the four D-1 rows its tag, and rejects a video driver the table has no row for.
+    - On a Linux host with no display server, a test shows `open` raises and does not hang.
     - A headless program still loads no SDL3 library, and a test shows a program that opens no window keeps SDL3 out of its package closure.
-    - The phase PR records which wait the driver uses between frames and whether a bare `nupp run` process opens a window on macOS.
+  - [ ] `device-window-run` Run the SDL3 window on macOS, Windows, X11 and Wayland (**MANUAL**)
+    - On each of the four, a person runs a window program: the window opens, `frames()` runs and ends when the person closes the window, and a size or scale change raises `revision`.
+    - On each of the four, the run shows that `open` registered the surface source the D-1 table gives for the platform and that the source was leased and released while the window was open.
+    - On each of the four, a second task on the main thread makes progress between frames and while the window is minimized.
+    - The phase PR records the run on each of the four, which wait the driver uses between frames, and whether a bare `nupp run` process opens a window on macOS.
 - [ ] `graphics-transport-viability` Measure viability of native graphics command transport (**PHASE**)
   - [ ] `graphics-transport-control` Pin the Tecs frame fixture and a vertex-buffer fixture
     - Depends on spec: `landing-stage-2`

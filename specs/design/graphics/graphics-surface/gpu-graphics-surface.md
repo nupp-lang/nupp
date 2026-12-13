@@ -831,7 +831,10 @@ spec. GG-4 builds the `io.gpu` consumer of D-1. D-2 is reflected in GG-3's
 signatures.
 
 The [todo spec](../../../todo/graphics/graphics-surface/graphics-surface.md#tasks)
-schedules GG-1, and DS-1 and DS-2 of the device track ahead of it. GG-2
+holds the tasks for GG-1 and for DS-1 and DS-2 of the device track. The
+device phases come first in its list, so GG-1 follows them while they are
+in that spec. Whether they stay there or move to a spec of their own is
+the owner's to decide. GG-2
 to GG-8 get tasks after the GG-1 decision,
 because that decision fixes what they build. The first GG-1 task depends on
 the `landing-stage-2` spec.
