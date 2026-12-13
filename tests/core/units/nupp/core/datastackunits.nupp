@@ -682,8 +682,21 @@ end
 -- 3 another frame count, 4 a frame marking above the one over it, 5 a
 -- mark past the stacks, 6 a reference past its stack's cursor, 7 one onto
 -- a values word the image keeps, 8 one onto a window slot holding a value,
--- refused with nothing reserved. Answers the reason, or 100 more when the
--- refusal wrote to the stacks.
+-- refused with nothing reserved. Answers 0 when each is refused for the
+-- reason datasnapshot names for it (`expected`), else the reason it gave,
+-- 100 more when the refusal wrote to the stacks.
+local function expected(which: uint64): uint64
+    if which == 0ULL then
+        return datasnapshot.BAD_WORD
+    elseif which == 1ULL or which == 4ULL or which == 5ULL then
+        return datasnapshot.BAD_MARK
+    elseif which == 2ULL or which == 3ULL then
+        return datasnapshot.BAD_BOUNDS
+    end
+
+    return datasnapshot.BAD_REFERENCE
+end
+
 export function refusals(which: uint64): uint64
     local answer: uint64 = 0ULL
     do
@@ -754,5 +767,5 @@ export function refusals(which: uint64): uint64
         end
     end
 
-    return answer
+    return native.chooseWord(answer == expected(which), 0ULL, answer)
 end

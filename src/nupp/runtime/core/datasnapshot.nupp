@@ -44,7 +44,7 @@ export const BAD_WORD: uint64 = 1ULL
 export const BAD_MARK: uint64 = 2ULL
 export const BAD_BOUNDS: uint64 = 3ULL
 export const BAD_REFERENCE: uint64 = 4ULL
-export const NO_ROOM: uint64 = 5ULL
+const NO_ROOM: uint64 = 5ULL
 
 -- Raises the error `code` names; returns for 0.
 export function refuse(code: uint64): nil
@@ -458,4 +458,64 @@ export function restore(state: voidptr, top: uint64, depth: uint64, image: uint6
     end
 
     return 0ULL
+end
+
+-- What `probe` does with the running thread's data stacks.
+const PROBE_PUSH: uint64 = 0ULL
+const PROBE_VALUE: uint64 = 1ULL
+const PROBE_RAW: uint64 = 2ULL
+-- What `probe` answers for an operation it cannot do.
+export const NO_VALUE: uint64 = 0xffffffffffffffffULL
+
+-- The 16-byte slot of `state`'s values stack the reference `word` names,
+-- or 0: a TAG_OBJ word at a slot boundary below the cursor.
+local function slotOf(state: voidptr, word: uint64): uint64
+    if into(state, word) ~= stacks.VALUES + 1ULL then
+        return 0ULL
+    end
+    local offset = (word & values.PAYLOAD) - baseOf(stackAt(state, stacks.VALUES))
+    if offset & 15ULL ~= 0ULL or offset >= used(state, stacks.RAW) then
+        return 0ULL
+    end
+
+    return offset + 1ULL
+end
+
+-- The checkpoint tests' way to put data on the stacks of the coroutine
+-- `state` runs (hostcalls.snapshotdatastack), until placement does
+-- (`scoped-storage-task-stack-first-kind`). shortcut: a test probe, not a
+-- language feature; delete it once placement puts data there. PROBE_PUSH
+-- reserves a 16-byte slot on each stack, puts `value` in the values slot and
+-- its integer bits (0 for any other value) in the raw one, and answers a
+-- reference to the values slot, which only PROBE_VALUE and PROBE_RAW read:
+-- the value, or the raw bits, of the slot a reference names. The calling
+-- frame's return pops the slots. Answers NO_VALUE for an operation the
+-- state cannot do: no data stacks, no room, or a reference to no slot.
+export function probe(state: voidptr, op: uint64, value: uint64): uint64
+    if op == PROBE_PUSH then
+        local mark = frames.dataMark(state)
+        local slot = stacks.reserveData(state, stacks.VALUES, 16ULL)
+        local raw = native.chooseWord(slot == 0ULL, 0ULL, stacks.reserveData(state, stacks.RAW, 16ULL))
+        if raw == 0ULL then
+            local _ = frames.restoreData(state, mark)
+            return NO_VALUE
+        end
+        native.store64(native.pointer(slot), 0, value)
+        local bits: uint64 = 0ULL
+        if ints.isInteger(value) then
+            bits = ints.bitsOf(value)
+        end
+        native.store64(native.pointer(raw), 0, bits)
+
+        return values.TAG_OBJ | slot
+    end
+    local at = slotOf(state, value)
+    if at == 0ULL or op > PROBE_RAW then
+        return NO_VALUE
+    end
+    if op == PROBE_VALUE then
+        return native.load64(native.pointer(baseOf(stackAt(state, stacks.VALUES)) + at - 1ULL), 0)
+    end
+
+    return native.load64(native.pointer(baseOf(stackAt(state, stacks.RAW)) + at - 1ULL), 0)
 end

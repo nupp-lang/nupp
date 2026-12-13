@@ -444,12 +444,12 @@ UNITS[#UNITS + 1] = {
                 cases[#cases + 1] = {"snapshot", {how, mode}, 0}
             end
         end
-        -- Each damage answers its reason (datasnapshot's BAD_ codes): a
-        -- word, marks at capture, bounds, frames, marks, a mark past the
-        -- stacks, then references past a cursor, onto a kept word and onto
-        -- a held window slot.
-        for which, reason in ipairs({1, 2, 3, 3, 2, 2, 4, 4, 4}) do
-            cases[#cases + 1] = {"refusals", {which - 1}, reason}
+        -- Each damage is refused for its own reason: a word, marks at
+        -- capture, bounds, frames, marks, a mark past the stacks, then
+        -- references past a cursor, onto a kept word and onto a held
+        -- window slot.
+        for which = 0, 8 do
+            cases[#cases + 1] = {"refusals", {which}, 0}
         end
 
         return cases

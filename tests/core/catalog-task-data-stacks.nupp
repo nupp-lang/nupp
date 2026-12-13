@@ -1,0 +1,74 @@
+module nupp.core.catalogtaskdatastacks
+
+-- A coroutine whose frames hold data on its data stacks, put there through
+-- the runtime's probe (hostcalls.snapshotdatastack) until placement does:
+-- a heap table and an integer's raw bits in each of two frames, and frame
+-- locals referring into the stacks. It is checkpointed at a yield two frames
+-- deep and restored while the original's stacks are still mapped, then
+-- again after the original finishes and gives them back, each copy resuming
+-- to the uninterrupted result.
+const hostcalls = require("nupp.runtime.hostcalls")
+
+const PUSH = 0
+const VALUE = 1
+const RAW = 2
+
+local function payload(seed: integer): {integer}
+    return {seed, seed * 2, seed * 3}
+end
+
+local function sum(slot: any): integer
+    const held = hostcalls.snapshotdatastack(VALUE, slot) as {integer}
+
+    return held[1] + held[2] + held[3]
+end
+
+local function inner(seed: integer): integer
+    local slot = hostcalls.snapshotdatastack(PUSH, payload(seed + 1))
+    local count = hostcalls.snapshotdatastack(PUSH, seed * 7)
+    coroutine.yield(2)
+    collectgarbage("collect")
+
+    return sum(slot) + (hostcalls.snapshotdatastack(RAW, count) as integer)
+end
+
+local function body(seed: integer): integer
+    local slot = hostcalls.snapshotdatastack(PUSH, payload(seed))
+    coroutine.yield(1)
+    local deeper = inner(seed)
+    -- The inner frame's return popped its slots: this one takes their place.
+    local again = hostcalls.snapshotdatastack(PUSH, 100)
+
+    return deeper + sum(slot) + (hostcalls.snapshotdatastack(RAW, again) as integer)
+end
+
+local function finish(thread: thread): integer
+    local ok, value = coroutine.resume(thread)
+    assert(ok and coroutine.status(thread) == "dead", tostring(value))
+
+    return value as integer
+end
+
+-- 6 + 12 + 18 and 35 in the inner frame, 5 + 10 + 15 and 100 in the body.
+const expected = 201
+local saved: any = nil
+do
+    local original = coroutine.create(body)
+    local started, first = coroutine.resume(original, 5)
+    assert(started and first == 1)
+    local parked, second = coroutine.resume(original)
+    assert(parked and second == 2 and coroutine.status(original) == "suspended")
+    collectgarbage("collect")
+    saved = hostcalls.snapshotthreadstate(original)
+    assert(type(saved[0]) == "table", "the checkpoint carries the data stacks")
+    -- The original's stacks are still mapped.
+    assert(finish(hostcalls.snapshotrestorethread(saved)) == expected)
+    -- Finishing gives them back.
+    assert(finish(original) == expected)
+end
+collectgarbage("collect")
+local late = hostcalls.snapshotrestorethread(saved)
+saved = nil
+collectgarbage("collect")
+
+export const result = finish(late)
