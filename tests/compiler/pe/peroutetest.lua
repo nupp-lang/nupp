@@ -11,6 +11,7 @@ local corepiece = require("nupp.compiler.vm.corepiece")
 local recordfactory = require("helpers.recordfactory")
 local tagged = require("nupp.compiler.vm.taggedprofile")
 local route = require("nupp.compiler.pe.route")
+local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local M = {}
 
 local NAME = "peroute"
@@ -253,6 +254,282 @@ function M.theSummaryCountsEachPath()
         test(entry.path == route.EVALUATOR or entry.path == route.FUNCTIONGRAPH, entry.key)
         test.eq(entry.reason ~= nil, entry.path == route.FUNCTIONGRAPH, entry.key)
     end
+end
+
+-- A program of two modules whose entry requires the other three times: twice
+-- as it starts and once in a function.
+local LIBRARY = [[
+module peroutelib
+
+export function one(): integer
+    return 1
+end
+]]
+
+local USER = [[
+module perouteuser
+
+local lib = require("peroutelib")
+local other = require("peroutelib")
+
+export function late(): integer
+    local again = require("peroutelib")
+    return again.one() + lib.one()
+end
+
+export const total = lib.one() + other.one()
+]]
+
+local function checkedSource(source, name, env)
+    local path = "=" .. name .. ".nupp"
+    local parsed = parser.parse(source, path)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    env = env or environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
+    local diagnostics, moduleType = checker.check(parsed, path, env, {
+        moduleName = name,
+        strict = false,
+        lints = {["unused-binding"] = "off"}
+    })
+    for _, diagnostic in ipairs(diagnostics) do
+        assert(diagnostic.severity ~= "error", tostring(diagnostic.line) .. ": " .. diagnostic.msg)
+    end
+
+    return {name = name, path = path, parsed = parsed, diagnostics = diagnostics, type = moduleType}
+end
+
+-- The catalog of that program, a profile routing it, and the entry's
+-- initializer and its function `late`, each with the evaluator's graph of
+-- it, which passed the gates, and its checked require sites.
+local function requiring()
+    local library = checkedSource(LIBRARY, "peroutelib")
+    local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
+    env.loaded.peroutelib = {type = library.type, exports = library.parsed.moduleExports}
+    local p = recordfactory.describe({checkedSource(USER, "perouteuser", env), library}, "perouteuser")
+    local profile = route.profile(tagged.forVersion(corepiece.VERSION))
+    local sites = contracts.admit(p, corepiece.VERSION, #p.modules).sitesByOwner
+    local found = {}
+    for _, owner in ipairs(p.owners) do
+        if owner.scope.name == "perouteuser" and (owner.kind == "module" or owner.name == "late") then
+            local g = profile.ownerGraph(p, owner)
+            local taken = route.taken(profile, owner)
+            test.eq(taken, true, type(taken) == "table" and table.concat(taken, "; ") or tostring(taken))
+            found[owner.kind] = {owner = owner, graph = g, sites = sites[owner.id] or {}}
+        end
+    end
+
+    return p, assert(found.module, "the initializer"), assert(found["function"], "late")
+end
+
+-- A function's graph holds a Require for each of its checked sites, in
+-- order, of the site's module at the site's place.
+function M.aFunctionsRequiresAreItsCheckedSites()
+    local p, _, late = requiring()
+    local site = late.sites[1]
+    test.eq(#late.sites, 1)
+    test.eq(route.refusal(p, late.owner, late.graph, late.sites), nil)
+    test.eq(route.refusal(p, late.owner, late.graph, nil), nil, "a catalog refused admission names no sites")
+    test.eq(
+        route.refusal(p, late.owner, late.graph, {}),
+        "evaluate: graph refused: a require differs from its checked site",
+        "a Require no site names"
+    )
+    test.eq(
+        route.refusal(p, late.owner, late.graph, {
+            {module = "peroutelib.other", node = site.node}
+        }),
+        "evaluate: graph refused: a require differs from its checked site",
+        "a Require of another module"
+    )
+    test.eq(
+        route.refusal(p, late.owner, late.graph, {
+            {module = site.module, node = late.owner.body}
+        }),
+        "evaluate: graph refused: a require differs from its checked site",
+        "a Require at another place"
+    )
+    test.eq(
+        route.refusal(p, late.owner, late.graph, {
+            site,
+            site
+        }),
+        "evaluate: graph refused: 1 checked require sites have no Require",
+        "a site with no Require"
+    )
+end
+
+-- An initializer's graph loads each checked site's module at the site's
+-- place, among the loads no site names and in any order.
+function M.anInitializersRequiresCoverItsCheckedSites()
+    local p, initializer = requiring()
+    local sites = initializer.sites
+    test.eq(#sites, 2)
+    test.eq(route.refusal(p, initializer.owner, initializer.graph, sites), nil)
+    test.eq(route.refusal(p, initializer.owner, initializer.graph, {sites[2], sites[1]}), nil, "in any order")
+    test.eq(route.refusal(p, initializer.owner, initializer.graph, {}), nil, "loads no site names")
+    test.eq(
+        route.refusal(p, initializer.owner, initializer.graph, {
+            sites[1],
+            sites[2],
+            sites[1]
+        }),
+        "evaluate: graph refused: 1 checked require sites have no Require",
+        "one load answers one site"
+    )
+    test.eq(
+        route.refusal(p, initializer.owner, initializer.graph, {
+            {module = "peroutelib.other", node = sites[1].node},
+            {module = sites[2].module, node = p.owners[1].body}
+        }),
+        "evaluate: graph refused: 2 checked require sites have no Require",
+        "another module, and another place"
+    )
+end
+
+-- A graph that is not the owner's fails the owner's own checks.
+function M.aGraphOfAnotherOwnerIsRefused()
+    local p, initializer, late = requiring()
+    local problem = route.refusal(p, initializer.owner, late.graph, initializer.sites)
+    assert(problem and problem:find("^evaluate: graph refused: "), tostring(problem))
+end
+
+-- An owner whose evaluator graph a gate refuses is `functiongraph`'s after
+-- all, and the profile records the refusal as the reason.
+function M.aRefusedGraphFallsBackToFunctiongraph()
+    local evaluate = require("nupp.compiler.pe.evaluate")
+    local real = evaluate.ownerGraph
+    local p = requiring()
+    local plain = program.compile(requiring(), tagged.forVersion(corepiece.VERSION))
+    local profile = route.profile(tagged.forVersion(corepiece.VERSION))
+    -- The evaluator's graph of `late` without its Require.
+    evaluate.ownerGraph = function(core, catalog, owner, options)
+        local g = real(core, catalog, owner, options)
+        if owner.name == "late" then
+            for _, block in ipairs(g.blocks) do
+                for at, op in ipairs(block.op) do
+                    if op == "Require" then
+                        block.op[at] = "Nil"
+                        block.args[at] = {}
+                    end
+                end
+            end
+        end
+
+        return g
+    end
+    local ok, complete = pcall(program.compile, p, profile)
+    evaluate.ownerGraph = real
+    assert(ok, tostring(complete))
+    local checkedOwners = 0
+    for index, owner in ipairs(complete.catalog.owners) do
+        if owner.scope.name == "perouteuser" and (owner.kind == "module" or owner.kind == "function") then
+            local taken = route.taken(profile, owner)
+            if owner.name == "late" then
+                test.eq(type(taken), "table")
+                test.eq(taken[1], "evaluate: graph refused: 1 checked require sites have no Require")
+                -- The graph the program holds is `functiongraph`'s.
+                local requires = 0
+                for _, block in ipairs(complete.graphs[index].blocks) do
+                    for _, op in ipairs(block.op) do
+                        requires = requires + (op == "Require" and 1 or 0)
+                    end
+                end
+                test.eq(requires, 1)
+                test.eq(#complete.graphs[index].blocks, #plain.graphs[index].blocks)
+            else
+                test.eq(taken, true)
+            end
+            checkedOwners = checkedOwners + 1
+        end
+    end
+    test.eq(checkedOwners, 2)
+end
+
+-- An initializer that acquires cleanups is routed as any other is: the
+-- profile records the path it took.
+function M.anInitializerThatAcquiresCleanupsIsRouted()
+    local corechunk = require("nupp.compiler.vm.corechunk")
+    local display = "peroutecleanup.nupp"
+    local p, problem = corechunk.describeModule(
+        [[
+local array = table.Array
+const storage = array.scalar(array.number, 2)
+const values = storage:write()
+values[1] = 3
+local first = values[1]
+own.drop(values)
+return first
+]],
+        display,
+        "@" .. display,
+        "peroutecleanup"
+    )
+    assert(p, problem)
+    local profile = route.profile(tagged.forVersion(corepiece.VERSION))
+    local complete = program.compile(p, profile)
+    local seen = 0
+    for _, owner in ipairs(complete.catalog.owners) do
+        if owner.kind == "module" and owner.scope.name == "peroutecleanup" then
+            test(complete.catalog.cleanupOwners[owner.id], "the initializer acquires cleanups")
+            local taken = route.taken(profile, owner)
+            test.eq(taken, true, type(taken) == "table" and table.concat(taken, "; ") or tostring(taken))
+            seen = seen + 1
+        end
+    end
+    test.eq(seen, 1)
+end
+
+-- A numeric loop of known controls runs as the program is built only when
+-- it is brief. Its length is not the wrapped integer distance between its
+-- controls: a loop over nearly every integer stays a loop.
+function M.aLoopOverTheIntegersIsNotRunAtBuildTime()
+    local input = checkedSource(
+        [[
+module perouteloops
+
+export function brief(): integer
+    local n: integer = 0
+    for i = 1, 3 do
+        n = n + 1
+    end
+    return n
+end
+
+export function whole(): integer
+    local n: integer = 0
+    for i = -9223372036854775807, 9223372036854775807 do
+        n = n + 1
+        if n >= 3 then
+            break
+        end
+    end
+    return n
+end
+
+export function down(): integer
+    local n: integer = 0
+    for i = 9223372036854775807, -9223372036854775807, -1 do
+        n = n + 1
+        if n >= 3 then
+            break
+        end
+    end
+    return n
+end
+]],
+        "perouteloops"
+    )
+    local profile = route.profile(tagged.forVersion(corepiece.VERSION))
+    local complete = program.compile(recordfactory.describe({input}, "perouteloops"), profile)
+    local blocks = {}
+    for index, owner in ipairs(complete.catalog.owners) do
+        if owner.kind == "function" and owner.scope.name == "perouteloops" then
+            test.eq(route.taken(profile, owner), true, owner.name)
+            blocks[owner.name] = #complete.graphs[index].blocks
+        end
+    end
+    test.eq(blocks.brief, 1, "three iterations are computed")
+    assert(blocks.whole > 1, "a loop over the integers is one when the program runs")
+    assert(blocks.down > 1, "and so is one counting down over them")
 end
 
 -- A routed profile is its own, so the build can route a profile it was given

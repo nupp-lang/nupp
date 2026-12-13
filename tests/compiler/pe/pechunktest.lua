@@ -4,8 +4,15 @@
 -- (`nupp.compiler.vm.corechunk`). `load` still lowers both through
 -- `functiongraph` alone. Each fixture is compiled as `load` compiles it and
 -- again routed (`nupp.compiler.pe.route`); the core runs both, and they
--- answer the same values but where a difference is recorded here. Those
--- differences are what keeps `corechunk` from routing.
+-- answer the same values but where a difference is recorded here.
+--
+-- What keeps `corechunk` from routing: with it routed, every suite passes
+-- but ownershiptest (attemptAllRunsEveryStepAfterAFailure and
+-- cancellingAQueuedTaskDropsItsTransferredCaptures, recorded below),
+-- bufferapitest (leaseReadsCommitOrDropExactlyOnce) and hotreloadtest
+-- (sessionReportsStructuralChangesAsRestartRequired and
+-- cliWatchCommitsAndKeepsTheLastGoodGeneration), whose programs are not
+-- reduced to fixtures yet.
 local test = require("assert")
 local corechunk = require("nupp.compiler.vm.corechunk")
 local program = require("nupp.compiler.vm.programgraph")
@@ -20,8 +27,7 @@ local VERSION = 8
 -- Each chunk by name: its text, the arguments it is called with, and whether
 -- `load` was given an environment for it. One that `falls` holds a construct
 -- the core form does not have yet, so `functiongraph` builds an owner of it.
--- One that `differs` runs to other values through the evaluator, and says
--- how; `expected` is what it answers, as text.
+-- `expected`, where given, is what it answers, as text.
 local CHUNKS = {
     {name = "literal", text = "return 1 + 2, 'a' .. 'b', nil, true"},
     {name = "arguments", text = "local a, b = ...\nreturn a + b, select('#', ...), ...", arguments = {3, 4, 5}},
@@ -193,7 +199,6 @@ return a == b, a ~= b, a < b, a <= b, not a, nothing or "none", nothing and 1, a
         -- spanAssignmentsPreserveLocationsOrderAndTupleAdjustment fail the
         -- same way in module instances.
         name = "assignmentOrder",
-        differs = "an assignment to several targets stores left to right, after an earlier target's index is rebound",
         text = [[
 local t = {0, 0}
 t[1], t[1] = 1, 2
@@ -209,7 +214,6 @@ return t[1], u[1], u[2], i
         -- (`dofile("tests/groups.lua")`) and taskstest /
         -- runAnswersTheBodysWholeResultPack (`tasks.run`).
         name = "libraryResults",
-        differs = "a call of a library function typed with one result binds one, where the call answers more",
         text = [[
 local file = os.tmpname()
 local out = assert(io.open(file, "w"))
@@ -227,11 +231,12 @@ return a, b
 }
 
 -- Checked Nupp fragments, each compiled as a module instance
--- (`corechunk.compileModule`): what it answers as text, and where the
--- evaluator's graph computes something else, how it `differs`. Those keep
--- module instances on `functiongraph` (`corechunk`'s `profile`); each is the
--- smallest program found for a suite that fails once they are routed, named
--- beside it.
+-- (`corechunk.compileModule`), with what it answers as text. Several are the
+-- smallest program found for a suite that fails or failed with module
+-- instances routed, named beside it; a `prelude` holds what a fragment
+-- declares outside its body. One the evaluator's graph still computes
+-- something else for says how it `differs`, and is not run routed: an
+-- owner it leaves undropped fails a later fixture.
 local MODULES = {
     {
         name = "records",
@@ -254,7 +259,6 @@ return total, #("abc" .. total)
     {
         -- vmfornumtest / integerCountersStopBeforeSignedOverflowAndKeepTheirSubtype
         name = "counterOverflow",
-        differs = "a numeric for whose step carries its counter past the integers counts on in floats",
         text = [[
 local values: {string} = {}
 local library: any = math
@@ -269,7 +273,6 @@ return table.concat(values, ",")
     {
         -- unsignedtexttest / aUint64WritesItsUnsignedDecimal
         name = "unsignedText",
-        differs = "a uint64 joined to a string is written as the signed integer of its bits",
         text = [[
 local largest: uint64 = 18446744073709551615ULL
 return "v" .. largest, largest .. "!"
@@ -280,7 +283,6 @@ return "v" .. largest, largest .. "!"
         -- fixedwidthtest / unsignedIntegerDivisionAndOrderingReadTheValue,
         -- unsignedFloatArithmeticUsesMagnitudeInBothOperandPositions
         name = "unsignedArithmetic",
-        differs = "uint64 division, modulo and float arithmetic read the value as signed",
         text = [[
 local high: uint64 = 9223372036854775808ULL
 local value: uint64 = 18446744073709551615ULL
@@ -292,7 +294,6 @@ return tostring(high // 10ULL), tostring(high % 10ULL), value + 0.0 == 184467440
         -- operatortest / compoundAssignmentEvaluatesThePrefixOnce; soatest /
         -- nanAndFractionalRowIndexesAreRefused fails the same way
         name = "compoundKey",
-        differs = "a compound assignment through a called key does not derive: reused callsite identity",
         text = [[
 local keys = 0
 local t = {a = 1}
@@ -308,7 +309,6 @@ return keys, t.a
     {
         -- indexedassignmenttest / simultaneousStoresOnAWritableSpan
         name = "aliasedStores",
-        differs = "two stores to one element in one assignment keep the other one's value",
         text = [[
 local array = table.Array
 local function apply(): number
@@ -323,6 +323,132 @@ end
 return apply()
 ]],
         expected = "number:44.0"
+    },
+    {
+        -- soatest / nanAndFractionalRowIndexesAreRefused: the view a row is
+        -- read from is evaluated once, though the read names it within its
+        -- object.
+        name = "columnarRow",
+        prelude = [[
+local struct Particle
+    x: float32
+    y: float32
+end
+]],
+        text = [[
+local particles = table.Array.alloc(ffi.typeof<Particle>(), 4, "columnar")
+do
+    local rows = particles:write()
+    rows[2].x = 7
+    rows[2].x += 1
+    own.drop(rows)
+end
+return particles:read():slice(2, 3)[1].x
+]],
+        expected = "number:8.0"
+    },
+    {
+        -- nativenumbermodeltest / floatContextsProduceFloatConstants
+        name = "floatLiteral",
+        text = [[
+local x: float = 1
+local y: float64 = 2
+local z: number = 3
+return math.type(x), math.type(y), math.type(x + y), math.type(z)
+]],
+        expected = "string:float string:float string:float string:integer"
+    },
+    {
+        -- ownershiptest / attemptAllRunsEveryStepAfterAFailure
+        name = "attemptAll",
+        differs = "the first failure is not raised again once every step has run: the pcall answers true",
+        prelude = [[
+local record Resource id: integer end
+]],
+        text = [[
+local calls = ''
+local function stop(value: Resource): nil
+    calls = calls .. 'stop'
+    error('stop failed')
+end
+local function release(value: Resource): nil
+    calls = calls .. ',release'
+end
+local function finish(takes value: Resource): nil
+    own.attemptall(value, stop, release)
+end
+local function open(): affine(Resource, finish)
+    return Resource(id = 1)
+end
+local ok = pcall(function()
+    local value = open()
+    own.drop(value)
+end)
+return calls, ok
+]],
+        expected = "string:stop,release boolean:false"
+    },
+    {
+        -- ownershiptest / cancellingAQueuedTaskDropsItsTransferredCaptures
+        name = "cancelledCapture",
+        differs = "the module instance raises a runtime error as it loads",
+        prelude = [[
+local drops = 0
+local record Resource is own.Closeable
+    function close(takes self): nil drops = drops + 1 end
+end
+]],
+        text = [[
+do local scope = coroutine.scope() ;
+    local resource = Resource()
+    local child = scope:spawn(function(): nil takes (resource)
+        resource:close()
+    end)
+    child:cancel()
+end
+return drops
+]],
+        expected = "number:1"
+    },
+    {
+        -- A function of known arguments is not run as the module is built
+        -- where it computes on unsigned words.
+        name = "unsignedCall",
+        text = [[
+local function half(v: uint64): uint64
+    return v // 2ULL
+end
+local function most(): uint64
+    return 18446744073709551615ULL // 3ULL
+end
+local big: uint64 = 18446744073709551615ULL
+return tostring(half(big)), tostring(most()), big > 1ULL, tostring(-big), tostring(~big)
+]],
+        expected = "string:9223372036854775807 string:6148914691236517205 boolean:true string:1 string:0"
+    },
+    {
+        -- A signed literal past the int64 range is its 64-bit word.
+        name = "wideLiteral",
+        text = [[
+local low = -9223372036854775808LL
+return math.type(low), low == math.mininteger, 18446744073709551615LL
+]],
+        expected = "string:integer boolean:true number:-1"
+    },
+    {
+        -- A variable a later target assigns is read for an earlier
+        -- target's key before either is written.
+        name = "heldKeys",
+        text = [[
+local t = {0, 0, 0}
+local i: integer = 1
+t[i], i = 7, 3
+local u = {0, 0, 0}
+local j: integer = 1
+j, u[j] = 2, 9
+return t[1], t[3], i, u[1], u[2], j
+]],
+        expected = "number:7 number:0 number:3 number:9 number:0 number:2"
     }
 }
 
@@ -360,7 +486,7 @@ end
 local function moduleBytes(case, profile)
     local display = "pechunk-" .. case.name .. ".nupp"
     local catalog, problem = corechunk.describeModule(
-        "return function(...: any): ...any " .. case.text .. "\nend\n",
+        (case.prelude or "") .. "return function(...: any): ...any " .. case.text .. "\nend\n",
         display,
         "@" .. display,
         "pechunk" .. case.name
@@ -416,29 +542,36 @@ function M.everyChunkOwnerIsBuiltByTheEvaluator()
     test.eq(#refused, 0, table.concat(refused, "\n"))
 end
 
--- Both lowerings of each chunk run to the same values, but where a
--- difference is recorded: there `functiongraph`'s are the chunk's.
+-- Both lowerings of each chunk run to the same values, which are the
+-- chunk's where it records them.
 function M.routedChunksRunAsFunctiongraphsDo()
+    local differing = {}
     for _, case in ipairs(CHUNKS) do
         local lowered = ran(case, bytes(case, tagged.forVersion(VERSION)))
         assert(lowered:find("^boolean:true"), case.name .. ": " .. lowered)
-        if case.differs then
+        if case.expected then
             test.eq(lowered, case.expected, case.name)
-        else
-            test.eq(ran(case, bytes(case, route.profile(tagged.forVersion(VERSION)))), lowered, case.name)
+        end
+        local routed = ran(case, bytes(case, route.profile(tagged.forVersion(VERSION))))
+        if routed ~= lowered then
+            differing[#differing + 1] = case.name .. ": " .. routed .. " for " .. lowered
         end
     end
+    test.eq(#differing, 0, table.concat(differing, "\n"))
 end
 
 -- A module instance answers what its fragment says through `functiongraph`,
 -- and the same through the evaluator but where a difference is recorded.
 function M.moduleInstancesRunAsFunctiongraphsDo()
+    local differing = {}
     for _, case in ipairs(MODULES) do
         test.eq(moduleRan(case, tagged.forVersion(VERSION)), case.expected, case.name)
-        if not case.differs then
-            test.eq(moduleRan(case, route.profile(tagged.forVersion(VERSION))), case.expected, case.name)
+        local routed = case.differs and case.expected or moduleRan(case, route.profile(tagged.forVersion(VERSION)))
+        if routed ~= case.expected then
+            differing[#differing + 1] = case.name .. ": " .. routed .. " for " .. case.expected
         end
     end
+    test.eq(#differing, 0, table.concat(differing, "\n"))
 end
 
 -- A chunk's inventory names what keeps it from compiling: nothing, for

@@ -682,10 +682,10 @@ end
 -- The profile a chunk is lowered in: the tagged profile alone, so
 -- `functiongraph` builds every owner. A built program's owners go through
 -- the partial evaluator (`nupp.compiler.pe.route.profile` of this profile),
--- and a chunk's will once the evaluator's graphs compute what
--- `functiongraph`'s do: tests/compiler/pe/pechunktest.lua lowers chunks both
--- ways and lists each difference that is left, in Lua text and in module
--- instances, which no gate of the routed profile catches.
+-- and a chunk's will once the suites that run through `load` pass routed:
+-- tests/compiler/pe/pechunktest.lua lowers chunks both ways, in Lua text
+-- and in module instances, holds them to the same answers and names what
+-- still differs.
 local function profile(): any
     return tagged.forVersion(VERSION)
 end
