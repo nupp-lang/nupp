@@ -279,11 +279,22 @@ export function lookup(records: Records, path: string): Record?
     return value as Record
 end
 
+--- `record` encoded for `keepEncoded`, or nil when it cannot be.
+export function encode(record: Record): string?
+    return storeMod.encodeValue(record)
+end
+
+--- Keeps the record of the module at `path` that `encode` gave `text` for.
+export function keepEncoded(records: Records, path: string, text: string): nil
+    storeMod.writeEncodedValue(recordFile(records, path), records.stamp, text)
+end
+
 --- Keeps `record` for its module.
 export function keep(records: Records, record: Record): nil
-    local kept = storeMod.openValue(recordFile(records, record.path), records.stamp)
-    kept.set(record)
-    kept.save()
+    local text = encode(record)
+    if text ~= nil then
+        keepEncoded(records, record.path, text as string)
+    end
 end
 
 --- The record of session `inc`'s finished check of the module at `path`, with
@@ -374,17 +385,27 @@ end
 
 --- Removes the records of modules whose file is gone. Only this stamp's slot
 --- goes: a record another compiler wrote in the same file is that compiler's.
-export function prune(records: Records): nil
+--- The record of a file session `inc` lists in its project is not opened: that
+--- file is there.
+export function prune(records: Records, inc: any?): nil
     local directory = records.directory .. "/records"
     if not fs.exists(directory) then
         return
     end
+    local listed: {[string]: boolean} = {}
+    if inc ~= nil then
+        for _, path in pairs(inc.projectIndex().modules or {}) do
+            listed[digest(normalize(path as string)) .. ".buf"] = true
+        end
+    end
     local gone: {string} = {}
     for name in fs.children(directory) do
-        local file = directory .. "/" .. (name as string)
-        local value = storeMod.openValue(file, records.stamp).value
-        if type(value) == "table" and type(value.path) == "string" and not fs.exists(value.path as string) then
-            gone[#gone + 1] = file
+        if not listed[name as string] then
+            local file = directory .. "/" .. (name as string)
+            local value = storeMod.openValue(file, records.stamp).value
+            if type(value) == "table" and type(value.path) == "string" and not fs.exists(value.path as string) then
+                gone[#gone + 1] = file
+            end
         end
     end
     for _, file in ipairs(gone) do

@@ -356,6 +356,20 @@ export function openValue(path: string?, stamp: string): Value
     return self
 end
 
+--- `value` encoded as `Value.save` writes it, or nil when it cannot be: work a
+--- caller can do somewhere other than where the file is written.
+export function encodeValue(value: any): string?
+    local ok, text = pcall(buffer.encode, {value = value})
+
+    return ok and text or nil
+end
+
+--- Writes `text` (`encodeValue`'s) as the value `path` holds under `stamp`, without
+--- reading the value it held before; every other compiler's slot is kept.
+export function writeEncodedValue(path: string, stamp: string, text: string): boolean
+    return writeSealedText(path, stamp, text)
+end
+
 --- Removes what `path` holds under `stamp`, leaving every other compiler's slot
 --- in place, and the file itself when no slot is left.
 export function drop(path: string, stamp: string): nil

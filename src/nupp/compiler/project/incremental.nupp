@@ -1396,12 +1396,16 @@ export function new(rootDir: string, opts: table?): Inc
         end
     end
 
+    -- What the header of each carried module requires, by name, parsed once: the
+    -- compiler carries the text, so it cannot change during a session.
+    local carriedRequires: {[string]: {string}} = {}
+
     -- Before module `name` is read only (its callable facts): a project module is
     -- offered as itself. A carried one answers from the declaration
     -- `bundledModule` loads, and loading it checks what its header requires, so
     -- each of those is offered the same way, transitively (`seen` stops cycles).
     local function enteringModule(name: string, seen: {[string]: boolean}): nil
-        if seen[name] or checkHook == nil or #q.stack > 0 then
+        if seen[name] or checkHook == nil or hooking or #q.stack > 0 then
             return
         end
         seen[name] = true
@@ -1410,12 +1414,13 @@ export function new(rootDir: string, opts: table?): Inc
             entering(target, true)
             return
         end
-        local text = env.bundledModuleText and env.bundledModuleText(name) or nil
-        if text == nil then
-            return
+        local requires = carriedRequires[name]
+        if requires == nil then
+            local text = env.bundledModuleText and env.bundledModuleText(name) or nil
+            requires = text ~= nil and headerMod.of(name, name, parser.parse(text as string, name)).dependencies or {}
+            carriedRequires[name] = requires as {string}
         end
-        local header = headerMod.of(name, name, parser.parse(text as string, name))
-        for _, required in ipairs(header.dependencies or {}) do
+        for _, required in ipairs(requires as {string}) do
             enteringModule(required, seen)
         end
     end

@@ -1491,7 +1491,8 @@ local function buildModules(root: string, outDir: string, config: Config, target
     local parallelChecked: {[string]: boolean} = {}
     local parallelCode: {[string]: string} = {}
     local parallelAccepted: {[string]: boolean} = {}
-    -- What each module a worker checked read, kept with this run's own records.
+    -- What each module a worker checked read, encoded by the worker
+    -- (`edges.encode`), kept with this run's own records.
     local parallelRecords: {any} = {}
 
     -- A cold whole-project check or build may be done by workers. Their records become
@@ -2119,10 +2120,10 @@ local function buildModules(root: string, outDir: string, config: Config, target
         -- Workers' records first: a module this process checked again since says
         -- what it read here.
         for _, record in ipairs(parallelRecords) do
-            edges.keep(kept, record)
+            edges.keepEncoded(kept, record.path, record.text)
         end
         edges.keepChecked(kept, inc, {})
-        edges.prune(kept)
+        edges.prune(kept, inc)
     end
     if checkState then
         local checked = {}

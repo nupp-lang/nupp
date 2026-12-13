@@ -667,12 +667,14 @@ local function checkBatch(request: any): any
                     codes[name] = compiled.code as string
                 end
                 -- What the check read, for the coordinator to keep: a later
-                -- check installs this module's interface while it holds.
+                -- check installs this module's interface while it holds. It is
+                -- encoded here, so the workers rather than the coordinator pay for it.
                 if context.edgeRecords then
                     local edges = require("nupp.compiler.project.edges")
                     local edgeRecord = edges.checkedRecord(session.inc, path)
-                    if edgeRecord ~= nil then
-                        edgeRecords[#edgeRecords + 1] = edgeRecord
+                    local text = edgeRecord ~= nil and edges.encode(edgeRecord as edges.Record) or nil
+                    if text ~= nil then
+                        edgeRecords[#edgeRecords + 1] = {path = (edgeRecord as edges.Record).path, text = text}
                     end
                 end
             end

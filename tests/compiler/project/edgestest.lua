@@ -366,6 +366,18 @@ function M.pruningDropsTheRecordsOfRemovedModules()
     end)
 end
 
+-- Given the session, pruning opens only records of files its project does not
+-- list, and still drops the one whose file is gone.
+function M.pruningWithASessionDropsTheRecordsOfRemovedModules()
+    fixture(function(root, records)
+        checkAndKeep(root, records, {"top", "other"})
+        os.remove(root .. "/src/other.nupp")
+        edges.prune(records, session(root))
+        testAssert.eq(edges.lookup(records, root .. "/src/other.nupp"), nil, "the removed module's record is gone")
+        assert(edges.lookup(records, root .. "/src/top.nupp"), "a listed module's record stays")
+    end)
+end
+
 function M.pruningLeavesAnotherCompilersRecord()
     fixture(function(root, records)
         local other = {directory = records.directory, stamp = "another-compiler"}
