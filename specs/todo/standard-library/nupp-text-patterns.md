@@ -220,20 +220,22 @@ regex translation and serialization are later APIs.
 ### Specialization
 
 The matcher is written so that specialization removes its interpretive
-overhead. With the AST known, the evaluator folds every node dispatch,
+overhead. With the AST known, specialization folds every node dispatch,
 class test on a known set, literal comparison, capture-slot index and
 repetition bound, and what remains reads only the subject and the per-call
 state. The matcher itself keeps the regular class's work bound, so the
 specialized code keeps it too.
 
-Folding needs the evaluator to read fields of a known, deeply immutable
-value. The partial-evaluation compiler's Decision 3 adds field tracking
-inside the evaluator only where a measured function shows the graph pass
-cannot reach the same result. The matcher is that case: the AST is not an
-allocation of the function being compiled, so no graph pass can fold
-reads of it. `patterns-static-specialization` adds folding of field reads
-of deeply immutable known values to the evaluator, and measures it on the
-matcher.
+Folding needs reads of the fields of a known, deeply immutable value to
+fold. The partial-evaluation compiler's Decision 3 keeps the evaluator
+from tracking field values and makes this a rule of the
+[graph stage](../compiler/partial-evaluation-compiler.md#graph-stage), a
+fold and not object tracking. Static and dynamic patterns use the one
+rule: the build runs the graph stage over the matcher's graph with the
+static pattern's AST known, and a running program does the same for a hot
+dynamic Pattern. `patterns-dynamic-templates` adds the rule, as Decision 3
+says; `patterns-static-specialization` may land beside it and adds the
+same rule if it lands first.
 
 - **Static.** The build recognizes a static pattern by the resolved
   standard function identity of the call and a constant pattern argument,
@@ -461,14 +463,12 @@ graph TD
       - Static and dynamic results agree for the specified Unicode feature set.
       - `docs/reference/patterns.md` lists the Unicode table bytes and the package size delta.
 
-`patterns-specialization-start` carries the hold that the task issues
+`patterns-specialization-start` is the owner's hold on the task issues
 of `patterns-dynamic-templates` and `patterns-dynamic-specialization`
-(#751, #752) had from 2026-12-11, with no reason posted.
+(#751, #752), and the owner lifts it.
 
-The slug `patterns-dynamic-templates` is kept from the earlier design, in
-which dynamic patterns were stitched from per-node templates, because a
-slug and its issue (#751) never change. The task now specializes the
-matcher's graph.
+`patterns-dynamic-templates` adds no templates: it specializes the
+matcher's graph. A slug and its issue (#751) never change.
 
 - [ ] `patterns-specialization-phase` Specialize the matcher with the partial evaluator (**PHASE**)
   - [ ] `patterns-specialization-start` Confirm the matcher specialization may start (**MANUAL**)
@@ -476,7 +476,7 @@ matcher's graph.
   - [ ] `patterns-specialization` Specialize the matcher with the partial evaluator (**PARALLEL**)
     - [ ] `patterns-static-specialization` Specialize the matcher on static patterns at build time
       - Depends on spec: `partial-evaluation-compiler`
-      - The evaluator folds field reads of deeply immutable known values, and a static pattern call compiles to the matcher's residual graph with the pattern known, which reads no Pattern AST node.
+      - The graph stage folds reads of a known, deeply immutable object at build time, the evaluator tracks no field values, and a static pattern call compiles to the matcher's residual graph with the pattern known, which reads no Pattern AST node.
       - `docs/learn/performance/patterns.md` records the matcher's residual graph size and instructions run with and without that folding.
       - A program whose patterns are all static parses and specializes no pattern at startup.
       - Specialized and unspecialized runs agree on matches, captures, errors, positions and work charged on the semantic fixtures, and two builds of the same input are byte-identical.

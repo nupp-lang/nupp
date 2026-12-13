@@ -243,11 +243,12 @@ explicit refusals and do not silently change representation. Native code
 for all of it comes from the one route in the
 [partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#tasks),
 and GPU kernels are built by its `gpu-map-kernels`. Its `graph-vectorize`
-brings only the first integer vector operations: selecting float vectors
-and lowering explicit `simd` onto the graph stage have no task in any spec
-yet, and until one exists batches run on the scalar lane runtime. The
-kernel and GPU emitters that existed before are deleted, so no task here
-extends them. General
+brings the first integer vector operations, its `vector-loop-shapes` float
+lanes, and its `simd-native-route` compiles explicit `nupp.simd` values to
+them. The batch forms are written with explicit `nupp.simd` values
+(`geometry-simd-batches`) and run on the scalar lane runtime until
+`simd-native-route` lands; `geometry-simd-native` then checks their native
+vector code. No task here adds a kernel or GPU emitter. General
 collision and physics algorithms, arbitrary matrix dimensions, operator syntax
 redesign and universal CPU/GPU bit identity are outside this spec.
 
@@ -280,6 +281,7 @@ graph TD
     geometry_simd_batches["geometry-simd-batches Run batches over existing AoS spans and SoA fields, with required SIMD where permitted"]
     geometry_batch_edge_cases["geometry-batch-edge-cases Cover offsets, tails, empty inputs, disjoint/in-place variants, and unchanged reduction ordering"]
     geometry_destination_effects["geometry-destination-effects Verify the destination/batch forms under existing effect checks"]
+    geometry_simd_native["geometry-simd-native Run the geometry batches as native vector code"]
     geometry_scalar_routes["geometry-scalar-routes Exercise the supported scalar library on current native and browser/portable routes"]
     geometry_gpu_prototype["geometry-gpu-prototype Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts"]
   end
@@ -289,6 +291,7 @@ graph TD
     geometry_docs["geometry-docs Document geometry operations and layout contracts"]
   end
   spec_landing_stage_2[["spec landing-stage-2"]]
+  spec_partial_evaluation_compiler[["spec partial-evaluation-compiler"]]
   geometry_api_layouts --> geometry_conventions
   geometry_controls --> geometry_vectors
   geometry_conventions --> geometry_vectors
@@ -311,6 +314,7 @@ graph TD
   geometry_tecs_replacement --> geometry_simd_batches
   geometry_simd_batches --> geometry_batch_edge_cases
   geometry_batch_edge_cases --> geometry_destination_effects
+  geometry_destination_effects --> geometry_simd_native
   geometry_reference_cases --> geometry_scalar_routes
   geometry_edge_cases --> geometry_scalar_routes
   geometry_tecs_replacement --> geometry_scalar_routes
@@ -318,16 +322,17 @@ graph TD
   geometry_edge_cases --> geometry_gpu_prototype
   geometry_tecs_replacement --> geometry_gpu_prototype
   geometry_result_identity --> geometry_operation_timing
-  geometry_destination_effects --> geometry_operation_timing
+  geometry_simd_native --> geometry_operation_timing
   geometry_scalar_routes --> geometry_operation_timing
   geometry_gpu_prototype --> geometry_operation_timing
   geometry_result_identity --> geometry_tecs_comparison
-  geometry_destination_effects --> geometry_tecs_comparison
+  geometry_simd_native --> geometry_tecs_comparison
   geometry_scalar_routes --> geometry_tecs_comparison
   geometry_gpu_prototype --> geometry_tecs_comparison
   geometry_operation_timing --> geometry_docs
   geometry_tecs_comparison --> geometry_docs
   spec_landing_stage_2 --> geometry_api_layouts
+  spec_partial_evaluation_compiler --> geometry_simd_native
 ```
 <!-- /task-graph -->
 
@@ -388,11 +393,16 @@ report the measurements.
     - [ ] `geometry-simd-batches` Run batches over existing AoS spans and SoA fields, with required SIMD where permitted
       - Door: one-way: adds public batch forms over spans and SoA fields, which the retained batch point and bounds fixtures call.
       - Batch forms run over AoS spans and SoA fields, using required SIMD where the operation and arithmetic contract permit it.
-      - Native vector code for the batches needs explicit `simd` lowered through the graph stage, which no spec has a task for yet. The batch forms land on the scalar lane runtime, and the SIMD measurement waits on that task.
+      - Each batch form is written with explicit `nupp.simd` values, and a test compares it with the scalar operation applied to each element.
     - [ ] `geometry-batch-edge-cases` Cover offsets, tails, empty inputs, disjoint/in-place variants, and unchanged reduction ordering
       - Tests cover offsets, tails, empty inputs, disjoint and in-place variants, and unchanged reduction ordering across supported CPU tiers.
     - [ ] `geometry-destination-effects` Verify the destination/batch forms under existing effect checks
       - Destination and batch forms pass the existing effect checks, and no form claims `noalloc` that only an optimized build satisfies.
+    - [ ] `geometry-simd-native` Run the geometry batches as native vector code
+      - Depends on spec: `partial-evaluation-compiler`
+      - `simd-native-route` is ticked in the [partial-evaluation compiler](../../compiler/partial-evaluation-compiler.md#tasks)'s task list on `core-dev`, or in its copy under `specs/done/`.
+      - A test runs each batch form as compiled code on ARM64 and x86-64 and shows it makes no call into the scalar lane runtime (`src/nupp/compiler/vm/scalarlanes.nupp`) for an operation and width the target selects.
+      - Compiled and interpreted runs of each batch form agree bit for bit on the `geometry-batch-edge-cases` inputs, and a benchmark reports each batch form against the scalar operation applied to each element.
   - [ ] `geometry-scalar-routes` Exercise the supported scalar library on current native and browser/portable routes
     - The scalar library tests pass on the native and browser/portable routes. Wasm AOT is tested on its own when admitted, not inferred from CPU success.
   - [ ] `geometry-gpu-prototype` Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts

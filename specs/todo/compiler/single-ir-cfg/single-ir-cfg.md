@@ -90,7 +90,7 @@ graph TD
     - [x] `cfg-structured-regions` Finish structured regions shared by graph consumers
       - Verify short-circuit joins, terminal arms and loop entry, test and continue identities for graph image and GPU consumers.
     - [ ] `cfg-consumer-contracts` Reconcile remaining graph consumer contracts
-      - Identify differences in resume/recovery and retained cache consumers. Preserve logical identities, roots and versioned image constraints. The GPU consumer was deleted with the legacy emitter: its contract is settled by the partial-evaluation compiler's `gpu-map-kernels`, which rebuilds it over the evaluator's graph. Hot reload consumers belonged to `cfg-legacy-tooling-cutover`.
+      - Identify differences in resume/recovery and retained cache consumers. Preserve logical identities, roots and versioned image constraints. The GPU consumer's contract belongs to the partial-evaluation compiler's `gpu-map-kernels`, which builds it over the evaluator's graph, and hot reload consumers to `cfg-legacy-tooling-cutover`.
       - `docs/evidence/graph-consumer-contracts/` lists each resume/recovery and retained cache consumer difference and its resolution, and a test per consumer covers each resolved difference.
   - [x] `cfg-retained-admission` Extend retained graph contracts and raw admission
     - [x] `cfg-closure-transport` Extend closure transport coverage under collection
@@ -102,7 +102,6 @@ graph TD
 - [x] `cfg-legacy-tooling-cutover` Migrate the remaining tooling consumers (**PHASE**)
   - Hot reload and relinking, VM project emission and packaging, the emission benchmark and the retained developer tools are each migrated to a supported successor or removed, with supported behavior kept.
   - No `lower.emit` reference is left and the emitter is deleted. The `## Caller migration and removal` section of `specs/design/compiler/single-ir-cfg/opcode-retirement.md` lists each removed reference and its disposition.
-  - This phase landed ahead of `cfg-consumer-contracts`: the one consumer contract it waited on was the GPU consumer's, which was deleted with the emitter.
 - [ ] `cfg-retire-legacy-lowering` Remove the opcodes and handlers only the legacy emitter used (**PHASE**)
   - Door: one-way: removing legacy-only opcode handlers and admission entries makes the runtime reject images that use those instructions.
   - The emitter itself is gone: `vm/legacylower`, `legacyemit`, `legacyimage`, `relink` and `lower.emit` are deleted, and `vm/lower.nupp` keeps only `functionGraph`.

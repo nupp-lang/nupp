@@ -384,7 +384,7 @@ graph TD
 - [x] `compiler-build-baseline` Measure generated-C self-build and incremental reuse (**PHASE**)
   - Refresh the existing reuse benchmark from the pinned seed with empty compiler caches on a provisioned host. Compare unchanged runs, eligible private edits, public-interface edits that require a rebuild, and compatible cache reuse in a fresh checkout.
   - Publish the workload scripts, revision, host and process limits, per-phase timings, reuse counters and clean-build reference outputs. Use the accepted 388.04-second self-build as a dated comparison.
-- [ ] `frontend-build-speed` Reduce checking and lowering work (**PHASE**)
+- [x] `frontend-build-speed` Reduce checking and lowering work (**PHASE**)
   - Use the cold check and lowering profile to target the longest dependency chain and repeated work. Reuse the existing checker, module pieces and linker. Compare clean and incremental workloads and preserve diagnostics, emitted semantics and bootstrap compatibility.
   - `bench/compiler-reuse/frontend.md` records cold check plus lowering time on the self-build, clean and incremental, before and after the change. The after times are lower than `compiler-build-baseline`'s numbers, and `nupp fixpoint` stays byte-identical.
 - [ ] `cold-rebuild` Reduce cold self-build time (**PHASE**)

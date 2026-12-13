@@ -327,7 +327,7 @@ one before it, and A0 picks the candidates every pass starts from.
       - [x] `allocation-baseline-metrics` Record baseline allocation metrics with NUPP_ALLOCATION_STATS=1
         - The baseline report gives allocations by kind, requested and rounded bytes, external capacity, reclamation, root and child visits and GC time, states the metrics' exclusions, and gives RSS from a separate uninstrumented run.
       - [x] `allocation-site-attribution` Add allocation-site attribution where kind counts cannot identify candidates
-        - Diagnostic runs attribute allocations to source, function, body and operation, consistently across the interpreter and compiled code, without counting a failed fast path and its fallback twice.
+        - Diagnostic runs attribute allocations to source, function, body and operation, consistently across the interpreter and supported compiled tiers, without counting a failed fast path and its fallback twice.
       - [x] `allocation-candidate-report` Report allocation candidates and refusal reasons
         - The analysis report lists each candidate with an explicit refusal reason: unknown call, retained argument, publication, dynamic field, identity, cleanup, suspension, unsupported join or another named reason.
     - [x] `allocation-workload-profiles` Profile cold compiler check, parser/checker work, repeated incremental work and VM workloads
@@ -352,13 +352,13 @@ one before it, and A0 picks the candidates every pass starts from.
         - [x] `escape-summary-identities` Tie summaries to function-body/dependency identities
           - Hot replacement invalidates summaries that a new body breaks or forces a checked entry, and a test shows a direct call does not keep an old callee's nonretention proof.
         - [x] `escape-parameter-retention` Infer, in the checker, whether each function can retain each parameter
-          - Module interfaces record whether each function can retain each parameter or its result, inferred without annotations, and the interpreter, compiled code and cross-module calls use the fact.
+          - Module interfaces record whether each function can retain each parameter or its result, inferred without annotations, and the interpreter, AOT code and cross-module calls use the fact.
           - Hot replacement checks that a new body keeps the facts its callers rely on, with tests for aliases, mutation, recursion and unknown callbacks.
   - [x] `allocation-exact-integers` Preserve exact signed/unsigned integers in typed registers through arithmetic and understood calls
     - Values are boxed only where an observable generic value is needed, preserving overflow, rounding, shifts and signedness.
     - Immediate NaN-boxed numbers are counted apart from allocated exact-integer objects.
     - Roots and exact values are preserved at interpreter boundaries, and boxing stays before any boundary the current recipes cannot rebuild.
-    - A measured workload shows fewer allocated boxes and helper calls, with tests beyond the exact-double range and across crossings between the interpreter and compiled code, built ahead of time and at run time.
+    - A measured workload shows fewer allocated boxes and helper calls, with tests beyond the exact-double range and across interpreter, JIT and AOT crossings.
 - [x] `scoped-storage-task-track` Capture scheduled tasks, then give them data stacks (**PHASE**)
   - [x] `native-scheduled-task-capture` Capture and restore scheduled tasks in native Core snapshots
     - Door: one-way: adds task and scheduler state to the snapshot format, which a fresh process restores.
@@ -423,8 +423,8 @@ one before it, and A0 picks the candidates every pass starts from.
   - [x] `allocation-construction-reuse` Reuse construction storage under unique ownership
     - A construction reuses the consumed value's storage when it is uniquely owned (`takes`, or a local owner with no live alias), its layout fits, and it has no weak references, finalizers, identity keys or cleanups.
     - Every needed field of the old value is read before the first new field is written, with temporaries where needed, and the site is refused when that order cannot be kept.
-    - The graph transformation serves the interpreter and compiled code, built ahead of time and at run time; no free and allocate pair reaches the collector and new fields use the ordinary store barrier.
-    - Refused cases name their reason (aliasing, identity use, layout, field order), and results and errors match the non-reusing build, interpreted and compiled.
+    - The graph transformation serves the interpreter, JIT and AOT; no free and allocate pair reaches the collector and new fields use the ordinary store barrier.
+    - Refused cases name their reason (aliasing, identity use, layout, field order), and results and errors match the non-reusing build in every tier.
   - [ ] `allocation-reuse-consumers` Evaluate independent reuse consumers (**PARALLEL**)
     - [x] `allocation-operator-reuse` Reuse owned operands in operators and compound assignment
       - `a = a | b` on a uniquely owned set dead after the operation updates `a` in place ([Set plan](../language/nupp-set.md#design) decision 7), compound assignment does the same, and a loop growing a set or map this way allocates nothing per step.

@@ -187,8 +187,9 @@ end
 
 local VARIANTS, POLICIES = 6, 3
 
--- The steps a run is given, and the steps one that ran out is given again:
--- a loop over the whole image ends at its bounds.
+-- The steps a run is given, and the steps both lowerings are given again
+-- where only one of them ended within those, or where no run of a unit
+-- did: a loop over the whole image ends at its bounds.
 local FUEL, LONG_FUEL = 20000, 2000000
 
 -- What `machine` does given the arguments of `variant`, with every call it
@@ -257,7 +258,8 @@ end
 -- same function does: the same result, the same calls with the same
 -- arguments in the same order, and the same memory, for each set of
 -- arguments and each way its callees answer. A unit is compared wherever
--- both run to an end, which a failed load or a trap is.
+-- both run to an end, which a failed load or a trap is, and a run only one
+-- of them ends is a difference.
 function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
     local r = runtime()
     local compared, runs, skipped, differing, differs = 0, 0, {}, {}, {}
@@ -274,8 +276,22 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
                 for policy = 1, POLICIES do
                     local a, result = behaviour(mine, variant, policy)
                     local b = behaviour(theirs, variant, policy)
+                    if (a == nil) ~= (b == nil) then
+                        a, result = behaviour(mine, variant, policy, LONG_FUEL)
+                        b = behaviour(theirs, variant, policy, LONG_FUEL)
+                    end
                     ended = ended or a == nil and result.status or nil
-                    if a ~= nil and b ~= nil then
+                    if (a == nil) ~= (b == nil) then
+                        ran = ran + 1
+                        if not differs[name] then
+                            differs[name] = true
+                            differing[
+                                #differing + 1
+                            ] = (
+                                "%s (arguments %d, callees %d): only %s runs to an end"
+                            ):format(name, variant, policy, a and "the evaluator's" or "functiongraph's")
+                        end
+                    elseif a ~= nil then
                         ran = ran + 1
                         answered = answered + (result.status == oracle.OK and 1 or 0)
                         calling = calling + (a:find("^[^\n]*\n[^\n]*\n[^\n]") and 1 or 0)
@@ -295,7 +311,14 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
                 -- No run ended within the steps the others need.
                 local a = behaviour(mine, 1, 1, LONG_FUEL)
                 local b = behaviour(theirs, 1, 1, LONG_FUEL)
-                if a ~= nil and b ~= nil then
+                if (a == nil) ~= (b == nil) then
+                    ran = 1
+                    differing[
+                        #differing + 1
+                    ] = (
+                        "%s (arguments 1, callees 1): only %s runs to an end"
+                    ):format(name, a and "the evaluator's" or "functiongraph's")
+                elseif a ~= nil then
                     ran = 1
                     if a ~= b then
                         differing[#differing + 1] = name .. " (arguments 1, callees 1, run long)"
@@ -399,8 +422,8 @@ function M.aNativePointerComparedWithNilIsTested()
 
         test.eq(1, run(0), name .. ": a null result is nil")
         assert(run(128) ~= 1, name .. ": a result that is not null")
-        -- The callee is called or inlined; either way the answer is the word's.
-        assert(calls == 0 or calls == 2, name .. ": one call a run")
+        -- The call is kept: what it answers is what the unit tests.
+        test.eq(2, calls, name .. ": one call a run")
     end
 end
 
