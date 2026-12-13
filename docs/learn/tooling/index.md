@@ -31,7 +31,7 @@ Every command takes `-h`, and `nupp help <command>` prints the same reference.
 | `import-c` | Turn a C header into declarations | [c-interop.md](../runtime/c-interop/index.md) |
 | `export-c` | Export Nupp struct layouts and entry declarations | [c-interop.md](../runtime/c-interop/index.md) |
 | `migrate` | Convert annotated Lua into Nupp | [luacats.md](../projects/integrations/luacats.md) |
-| `bc` | Show the VM bytecode a file compiles to | [performance.md](../performance/index.md) |
+| `bc` | Show the core instructions a file compiles to | [performance.md](../performance/index.md) |
 | `bench` | Run isolated benchmark programs | [benchmarks.md](../performance/benchmarks.md) |
 | `reference` | Print focused language and tool reference | [diagnostics.md](../../reference/diagnostics.md) |
 | `ownership-audit` | Report resource obligations and transfers | [ownership.md](../runtime/ownership/index.md) |
