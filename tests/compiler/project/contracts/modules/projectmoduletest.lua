@@ -70,6 +70,47 @@ end
     os.execute("rm -rf " .. string.format("%q", dir))
 end
 
+-- A completed check of a carried module releases its tree. Compiling that module
+-- for the runtime checks its source again, and that check has to keep the types
+-- the program was checked against: a module checked after it must meet the one
+-- `MessageBus`, not a second one.
+function M.recheckingACarriedModuleKeepsItsTypes()
+    local files = {
+        ["nupp.lua"] = 'return {include = {"."}}\n',
+        ["latebus.nupp"] = 'module latebus\n\nconst events = require("events")\n\n'
+            .. "export function make(bus: events.MessageBus<integer>): string\n"
+            .. '    return bus:count() == 0 and "empty" or "full"\nend\n',
+        ["main.nupp"] = 'const events = require("events")\nconst latebus = require("latebus")\n\n'
+            .. "const bus: events.MessageBus<integer> = events.MessageBus()\nprint(latebus.make(bus))\n",
+    }
+    local dir = tempProject(files)
+    local env = compilerEnv.new(dir, {cache = false})
+    local carried = assert(env.bundled.events, "events is a carried module")
+    assert(carried.result == nil, "a completed carried check keeps no tree")
+    local source = assert(require("nupp.compiler.bundled").source("/events.nupp"))
+
+    local result, diagnostics, moduleType, exports = compilerEnv.checkModuleSource(env, "events", source, {
+        moduleName = "events",
+        strict = false,
+    })
+    testAssert.eq(#result.errors, 0)
+    assert(result.root ~= nil, "the recheck hands back a tree to compile")
+    for _, diagnostic in ipairs(diagnostics) do
+        assert(diagnostic.severity ~= "error", tostring(diagnostic.message))
+    end
+    assert(moduleType == carried.type, "the recheck keeps the module's type")
+    assert(exports == carried.exports, "the recheck keeps the module's exports")
+    assert(compilerEnv.resolveModuleExports(env, "events") == carried.exports, "later modules see the first check")
+
+    for _, name in ipairs({"latebus", "main"}) do
+        local _, checked = compilerEnv.checkModuleSource(env, dir .. "/" .. name .. ".nupp", files[name .. ".nupp"])
+        for _, diagnostic in ipairs(checked) do
+            assert(diagnostic.severity ~= "error", name .. ": " .. tostring(diagnostic.message))
+        end
+    end
+    os.execute("rm -rf " .. string.format("%q", dir))
+end
+
 function M.moduleSourceChecksReuseOnlyMatchingSourceAndContext()
     local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n'})
     local env = compilerEnv.new(dir, {cache = false})
