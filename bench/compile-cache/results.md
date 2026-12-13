@@ -161,21 +161,35 @@ through `importedModule`.
 
 ### After restore
 
-The same cases in a fresh worktree at the restore commit (`b02182341`), on a
-busy host (load about 13), so the cold and edit rows are slower than above
-for reasons other than this change.
+Every case above again, in a fresh worktree at `f208d28ae`, each run through
+`project.check` as `nupp check` calls it, so the session's counts can be read:
+`Session checks` is every module the session checked, and `Installed` the
+interfaces installed from records instead. The edits are the same kind of
+private body edit, reverted after.
 
-| Case | Wall s | Check total s | Modules redone | Serial check s | Persist s |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| cold | 149.0 | 142.0 | 1022 | 1.7 (parallel 103.5) | 19.9 |
-| body edit in `nupp.compiler.fs` | 334.7 | 112.7 | 1022 | 1.5 (parallel 73.0) | 25.1 |
-| that edit reverted | 22.6 | 17.7 | 1 | 0.4 | 10.9 |
+| Case | Wall s | Check total s | Modules redone | Serial check s | Session checks | Installed | Baseline serial check s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| cold | 100.2 | 94.0 | 1022 | 1.5 (parallel 60.9) | 105 | 0 | 1.5 |
+| warm | 16.8 | 14.6 | 0 | 1.3 | 35 | 0 | 1.3 |
+| body edit in `nupp.compiler.fs` | 282.0 | 99.4 | 1022 | 1.5 (parallel 60.0) | 105 | 0 | 1.5 |
+| that edit reverted | 22.5 | 17.2 | 1 | 0.4 | 10 | 52 | 65.5 |
+| body edit in `nupp.serde.internal.document` | 167.1 | 103.5 | 1022 | 1.5 (parallel 62.8) | 105 | 0 | 1.7 |
+| that edit reverted | 32.3 | 27.3 | 14 | 8.0 | 34 | 53 | 15.3 |
 
-- With the compiler unchanged, the serial check fell from 65.5 s to 0.4 s and
-  the check from 74.1 s to 17.7 s: the reverted module is redone, and every
-  reused module it reads is installed from its record rather than checked.
+- With the compiler unchanged, the serial check fell from 65.5 s to 0.4 s when
+  1 module is redone, and from 15.3 s to 8.0 s when the edited module's readers
+  are redone (14 modules here, 18 in the baseline run).
+- An edit under `src/` still redoes all 1022 modules, as before: the new core
+  compiler's identity misses every record.
+- The warm run, which redoes nothing, still checks 35 project modules: the
+  `.lua` modules the source set includes (plain Lua is always checked where it
+  is read) and what checking them reaches. That predates restore (the
+  baseline's 1.3 s). Restore is asked only before a module is redone, so a
+  revert run still checks those of them its redone modules did not install
+  first: 9 in the `nupp.compiler.fs` revert, 20 in the
+  `nupp.serde.internal.document` one.
 - Persist, which now also writes each checked module's record and interface
-  image, took 10.9-25.1 s. The runs above did not report persist, so how much
+  image, took 8.9-26.1 s. The runs above did not report persist, so how much
   of that the records add is not measured here.
 
 ## Reproduce
