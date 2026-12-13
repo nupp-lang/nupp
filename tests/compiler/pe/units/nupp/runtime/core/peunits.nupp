@@ -150,3 +150,31 @@ export function ownerHeldToReturn(ctx: voidptr, text: uint64): uint64
         return strings.finish(h, builder)
     end
 end
+
+export struct Link
+    next: Link*?
+    value: uint64
+end
+
+-- A typed pointer that may be nil, read after `== nil` has returned: a
+-- loaded one and a parameter.
+export function guardedNext(p: Link*): uint64
+    @unsafe do
+        local n = p.next
+        if n == nil then
+            return 7ULL
+        end
+
+        return n.value
+    end
+end
+
+export function guardedParameter(p: Link*?): uint64
+    @unsafe do
+        if p == nil then
+            return 7ULL
+        end
+
+        return p.value
+    end
+end

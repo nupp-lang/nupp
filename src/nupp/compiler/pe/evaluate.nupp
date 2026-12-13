@@ -556,6 +556,15 @@ local function emit(ev: any, op: any, args: {any}, kind: string?): any
     return builder.emit(ev.b, op, args, kind)
 end
 
+-- `x == nil`, or `x ~= nil` for `op` "~=", of native pointer `x`: nil is the
+-- null pointer, compared as `functiongraph` compares a pointer with nil.
+local function nullTest(ev: any, x: integer, op: string): any
+    local test = emit(ev, "NativeICmp", {x, materialize(ev, typed(0, "voidptr")), op}, "boolean")
+    ev.nullTests[test] = {pointer = x, op = op}
+
+    return test
+end
+
 -- `not c` for a boolean binding. Negating a negation answers the original.
 local function negate(ev: any, c: any): any
     if isKnown(c) then
@@ -566,20 +575,21 @@ local function negate(ev: any, c: any): any
         return original
     end
     local n: any = nil
+    local tested = ev.unit ~= nil and ev.nullTests[c] or nil
     if ev.tagged then
         n = guestTyped(ev, emit(ev, "Not", {c}), BOOLEAN)
+    elseif tested ~= nil then
+        -- A unit's test of a pointer against nil, negated, is the other
+        -- test of the pointer, as `functiongraph` writes it: the physical
+        -- verifier reads a null guard off a comparison of the pointer
+        -- itself, not off a Boolean compared with false.
+        n = nullTest(ev, tested.pointer, tested.op == "==" and "~=" or "==")
     else
         n = emit(ev, "NativeICmp", {c, materialize(ev, K(false)), "=="}, "boolean")
     end
     ev.negationOf[n] = c
 
     return n
-end
-
--- `x == nil`, or `x ~= nil` for `op` "~=", of native pointer `x`: nil is the
--- null pointer, compared as `functiongraph` compares a pointer with nil.
-local function nullTest(ev: any, x: integer, op: string): any
-    return emit(ev, "NativeICmp", {x, materialize(ev, typed(0, "voidptr")), op}, "boolean")
 end
 
 local function knownNil(x: any): boolean
@@ -3835,6 +3845,7 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
         end
     end
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
+    ev.nullTests = {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
     local b = builder.new(g, {
@@ -4031,6 +4042,7 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
     local g = guest.start(p, owner, chosen)
     ev.g, ev.result = g, "tagged"
     ev.slots, ev.constants, ev.known, ev.negationOf, ev.undo = {}, {}, {}, {}, {}
+    ev.nullTests = {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.types, ev.prepared, ev.hoisted = {}, {}, {}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}

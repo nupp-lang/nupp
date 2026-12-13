@@ -38,6 +38,8 @@ local FIXTURE_ROOTS = {
     "nullResult",
     "nullBinding",
     "stagedAcrossBlocks",
+    "guardedNext",
+    "guardedParameter",
     "ownerFromCall",
     "ownerHeldToReturn"
 }
@@ -45,7 +47,7 @@ local FIXTURE_ROOTS = {
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
 -- The fewest units the evaluator builds: the count only goes up.
-local FLOOR = 1400
+local FLOOR = 1430
 
 local routed
 
@@ -483,6 +485,39 @@ function M.aNativePointerComparedWithNilIsTested()
         -- The call is kept: what it answers is what the unit tests.
         test.eq(2, calls, name .. ": one call a run")
     end
+end
+
+-- The address `image` holds in the word at `address`.
+local function wordAt(address)
+    return (address // 8 * 40 + 64) % STACK
+end
+
+-- A typed pointer that may be nil, read once `== nil` has returned: the
+-- evaluator builds the unit, so its graph tests the pointer itself where
+-- the physical verifier looks for the guard of the read, and it answers
+-- for a null and for a pointer.
+function M.aTypedPointerTestedAgainstNilIsReadPastTheTest()
+    local r = runtime()
+    local zeros = {}
+    for index = 1, 16 do
+        zeros[256 + index] = 0
+    end
+    for _, name in ipairs({"guardedNext", "guardedParameter"}) do
+        local item = r.resolved[FIXTURE .. "." .. name]
+        local views = 0
+        for _, block in ipairs(item.graph.blocks) do
+            for _, op in ipairs(block.op) do
+                views = views + (op == "NativePointerView" and 1 or 0)
+            end
+        end
+        assert(views > 0, name .. " views no pointer as not nil")
+    end
+    local next = fixture(r, "guardedNext")
+    test.eq(7, answer(next, 256, zeros), "a null link")
+    test.eq(wordAt(wordAt(64) + 8), answer(next, 64), "the value of the link after")
+    local parameter = fixture(r, "guardedParameter")
+    test.eq(7, answer(parameter, 0), "a null parameter")
+    test.eq(wordAt(64 + 8), answer(parameter, 64), "the value of the link given")
 end
 
 -- A scoped unit that receives an owner is refused for that, whatever else
