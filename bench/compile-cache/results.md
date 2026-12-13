@@ -161,7 +161,7 @@ through `importedModule`.
 
 ### After restore
 
-Every case above again, in a fresh worktree at `c80a13ba2`, each run through
+Every case above again, in a fresh worktree at `7dd9de726`, each run through
 `project.check` as `nupp check` calls it, so the session's counts can be read:
 `Session checks` is every module the session checked, and `Installed` the
 interfaces installed from records instead. The edits are the same kind of
@@ -169,29 +169,28 @@ private body edit, reverted after.
 
 | Case | Wall s | Check total s | Modules redone | Serial check s | Session checks | Installed | Baseline serial check s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| cold | 128.3 | 122.0 | 1022 | 1.5 (parallel 80.8) | 105 | 0 | 1.5 |
-| warm | 24.6 | 22.1 | 0 | 1.8 | 32 | 3 | 1.3 |
-| body edit in `nupp.compiler.fs` | 361.3 | 127.4 | 1022 | parallel 82.9 | 105 | 0 | 1.5 |
-| that edit reverted | 22.4 | 17.2 | 1 | 0.3 | 7 | 55 | 65.5 |
-| body edit in `nupp.serde.internal.document` | 174.1 | 106.5 | 1022 | parallel 64.6 | 105 | 0 | 1.7 |
-| that edit reverted | 32.4 | 27.2 | 14 | 7.9 | 31 | 56 | 15.3 |
+| cold | 265.0 | 94.8 | 1022 | 1.5 (parallel 61.4) | 105 | 0 | 1.5 |
+| warm | 15.6 | 13.4 | 0 | 0.2 | 5 | 30 | 1.3 |
+| body edit in `nupp.compiler.fs` | 166.8 | 100.5 | 1022 | 1.4 (parallel 61.1) | 105 | 0 | 1.5 |
+| that edit reverted | 22.4 | 17.4 | 1 | 0.2 | 6 | 56 | 65.5 |
+| body edit in `nupp.serde.internal.document` | 176.1 | 107.1 | 1022 | 1.5 (parallel 64.1) | 105 | 0 | 1.7 |
+| that edit reverted | 32.4 | 27.2 | 14 | 7.6 | 21 | 66 | 15.3 |
 
-- With the compiler unchanged, the serial check fell from 65.5 s to 0.3 s when
-  1 module is redone, and from 15.3 s to 7.9 s when the edited module's readers
-  are redone (14 modules here, 18 in the baseline run).
+- With the compiler unchanged, the serial check fell from 65.5 s to 0.2 s when
+  1 module is redone, and from 15.3 s to 7.6 s when the edited module's readers
+  are redone (14 modules here, 18 in the baseline run). The warm run's fell
+  from 1.3 s to 0.2 s.
 - An edit under `src/` still redoes all 1022 modules: the new core compiler's
   identity misses every record.
-- Session checks beyond the modules redone: the 5 plain Lua modules the source
-  set links (`nupp.array.internal.storage`, `nupp.io.internal.nativebuffer`,
-  the two `lunajson` modules and `nupp.serde.internal.identity`), which have no
-  image and are always checked where read, and 27 project modules
-  (`nupp.runtime.contracts`, `io.internal.process.types` and what they read)
-  that loading carried declarations (`nupp.vm.process`,
-  `nupp.vm.storagebinding`) checks while a reused module's callable facts are
-  confirmed. Those 27 are not installed yet; the warm row and the
-  `nupp.serde.internal.document` revert include them.
+- Session checks beyond the modules redone are the 5 plain Lua modules the
+  source set links (`nupp.array.internal.storage`,
+  `nupp.io.internal.nativebuffer`, the two `lunajson` modules and
+  `nupp.serde.internal.identity`), which have no image and are checked where
+  they are read, in every row but the last. The last also checks
+  `nupp.compiler.runtime.reflect` and `nupp.compiler.runtime.typewitness`,
+  which `nupp.serde.internal.document` reads and which keep no record.
 - Persist, which now also writes each checked module's record and interface
-  image, took 10.5-26.1 s. The runs above did not report persist, so how much
+  image, took 7.7-26.6 s. The runs above did not report persist, so how much
   of that the records add is not measured here.
 
 ## Reproduce
