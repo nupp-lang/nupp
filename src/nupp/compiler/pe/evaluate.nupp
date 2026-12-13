@@ -366,6 +366,7 @@ local function guestTyped(ev: any, x: any, t: any): any
 end
 
 local lift: any
+local presenceOf: any
 
 -- Writes `x` to variable `slot`; `initial` when the write declares it, which
 -- for a variable in a cell makes the cell.
@@ -412,11 +413,14 @@ local function write(ev: any, node: any, slot: any, x: any, initial: boolean?): 
             builder.write(b, slot.value, K(0.0))
         elseif kind == "boolean" then
             builder.write(b, slot.value, K(false))
+        elseif kind == "voidptr" then
+            -- A native pointer that is nil is the null pointer.
+            builder.write(b, slot.value, typed(0, "voidptr"))
         end
         return
     end
     if slot.presence ~= nil then
-        builder.write(b, slot.presence, K(true))
+        builder.write(b, slot.presence, presenceOf(ev, x))
     end
     slot.kind = slot.kind or kindOf(ev, x)
     builder.write(b, slot.value, x)
@@ -495,7 +499,11 @@ lift = function(ev: any, node: any, x: any, kind: string?): integer
         return isKnown(x) and materialize(ev, x) or x as integer
     end
     if isOptional(x) then
-        refuse(ev, node, "use of a value that may be nil")
+        if kindOf(ev, x.some) ~= "voidptr" then
+            refuse(ev, node, "use of a value that may be nil")
+        end
+        -- A native pointer that may be nil is the pointer, null where nil.
+        x = x.some
     end
     if kind ~= nil and kindOf(ev, x) ~= kind then
         refuse(ev, node, kindOf(ev, x) .. " where " .. kind .. " is wanted")
@@ -531,10 +539,52 @@ local function negate(ev: any, c: any): any
     return n
 end
 
+-- `x == nil`, or `x ~= nil` for `op` "~=", of native pointer `x`: nil is the
+-- null pointer, compared as `functiongraph` compares a pointer with nil.
+local function nullTest(ev: any, x: integer, op: string): any
+    return emit(ev, "NativeICmp", {x, materialize(ev, typed(0, "voidptr")), op}, "boolean")
+end
+
+local function knownNil(x: any): boolean
+    return isKnown(x) and x.value == nil
+end
+
+-- `x == nil`, or `x ~= nil` for `op` "~=", in a native graph, for `x` that
+-- is not optional: decided for a known value and for a scalar, which is
+-- never nil, and a test of the word for a pointer.
+local function isNil(ev: any, node: any, x: any, op: string): any
+    local kind = kindOf(ev, x)
+    if isKnown(x) then
+        if kind == "voidptr" then
+            return K((x.value == 0) == (op == "=="))
+        end
+        return K((x.value == nil) == (op == "=="))
+    elseif kind == "voidptr" then
+        return nullTest(ev, x, op)
+    elseif kind == nil then
+        return refuse(ev, node, "comparison with nil of a value without a native kind")
+    end
+
+    return K(op ~= "==")
+end
+
+-- Whether native `x`, written where nil may be, is not nil.
+presenceOf = function(ev: any, x: any): any
+    if kindOf(ev, x) ~= "voidptr" then
+        return K(true)
+    elseif isKnown(x) then
+        return K(x.value ~= 0)
+    end
+
+    return nullTest(ev, x, "~=")
+end
+
 -- Whether a binding is true in Lua's sense: known, or a boolean graph value.
 local function truth(ev: any, node: any, x: any): any
     x = decided(ev, x)
-    if isKnown(x) then
+    if isKnown(x) and x.kind == "voidptr" and not ev.tagged then
+        return K(x.value ~= 0)
+    elseif isKnown(x) then
         return K(numeric.truthy(x.value))
     elseif ev.tagged then
         local t = ev.types[x]
@@ -552,6 +602,9 @@ local function truth(ev: any, node: any, x: any): any
             refuse(ev, node, "test of an optional boolean")
         end
         return decided(ev, x.present)
+    elseif kindOf(ev, x) == "voidptr" then
+        -- A pointer may be null, which is nil.
+        return nullTest(ev, x, "~=")
     elseif kindOf(ev, x) ~= "boolean" then
         -- A number is never nil or false.
         return K(true)
@@ -653,6 +706,12 @@ local function compare(ev: any, node: any, op: string, a: any, b: any): any
             refuse(ev, node, "pointer ordering")
         end
         return emit(ev, "NativeICmp", {lift(ev, node, a), lift(ev, node, b), op}, "boolean")
+    end
+    if op == "==" and not ev.tagged and (knownNil(a) or knownNil(b)) then
+        local other = knownNil(a) and b or a
+        if not isOptional(other) then
+            return isNil(ev, node, other, "==")
+        end
     end
     if isKnown(a) and isKnown(b) then
         return fold(ev, node, numeric.binary, op, a.value, b.value)
@@ -780,6 +839,12 @@ local function compareNot(ev: any, node: any, op: string, a: any, b: any): any
         and (isKnown(b) and b.value == nil and isOptional(a) or isKnown(a) and a.value == nil and isOptional(b))
     then
         return isOptional(a) and a.present or b.present
+    end
+    if op == "==" and not ev.tagged and (knownNil(a) or knownNil(b)) then
+        local other = knownNil(a) and b or a
+        if not isOptional(other) then
+            return isNil(ev, node, other, "~=")
+        end
     end
     local t = compare(ev, node, op, a, b)
     if isKnown(t) then
@@ -1179,7 +1244,11 @@ local function call(ev: any, e: any, decision: any?): any
     if ev.tagged then
         return ev.guestCall(ev, e, false)
     end
+    -- What the callee names is asked for as a callee, which is all a
+    -- binding with no value of its own (a foreign function) can be.
+    ev.calleeSite = e.callee
     local callee = eval(ev, e.callee)
+    ev.calleeSite = nil
     local args = evalList(ev, e.args)
     if not isKnown(callee) then
         return refuse(ev, e, "call of an unknown function")
@@ -1351,7 +1420,10 @@ local function moduleBinding(ev: any, e: any): any
     if value == nil and not ev.tagged and ev.options.externals then
         -- A binding the module declares without a value, such as a foreign
         -- function: what the ABI the evaluation is bound to makes of it.
-        local bound = ev.options.externals({binding = true, name = ev.m.vars[e.var].name, var = e.var})
+        local bound = ev.options.externals(
+            {binding = true, name = ev.m.vars[e.var].name, var = e.var},
+            ev.calleeSite == e
+        )
         if bound ~= nil then
             return bound
         end
@@ -2205,7 +2277,7 @@ local function evalExpression(ev: any, e: any): any
     elseif kind == "member" then
         -- A member of another module: what the binding the evaluation runs
         -- under says it is, a known constant or a primitive.
-        local bound = ev.options.externals and ev.options.externals(e)
+        local bound = ev.options.externals and ev.options.externals(e, ev.calleeSite == e)
         if bound == nil then
             refuse(ev, e, "member " .. e.module .. "." .. e.name)
         end
@@ -2220,7 +2292,7 @@ local function evalExpression(ev: any, e: any): any
         -- handler's `error`.
         local bound: any = nil
         if not LIBRARIES[e.name] and ev.options.externals then
-            bound = ev.options.externals({global = true, name = e.name})
+            bound = ev.options.externals({global = true, name = e.name}, ev.calleeSite == e)
         end
         if bound ~= nil then
             return bound

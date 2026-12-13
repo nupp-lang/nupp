@@ -13,6 +13,10 @@ local function need(ok: any, message: string): any
     return ok
 end
 
+--- Why `callee` raises for a member of a unit module that is bound to no
+--- function body, after "native unit: ".
+export const UNBOUND = "export has no exact function-body binding"
+
 local function read(path: string): string?
     local file = io.open(path, "rb")
     if not file then
@@ -778,7 +782,7 @@ export function callee(fn: any, call: any): any
             definition and scope.checkedExports.valueDefs[call.obj.name.text] == definition,
             "imported member definition differs"
         )
-        local binding = need(state.bindings[definition], "export has no exact function-body binding")
+        local binding = need(state.bindings[definition], UNBOUND)
         need(
             binding.scope == scope and binding.definition == definition and not definition.reassigned,
             "export binding differs"
