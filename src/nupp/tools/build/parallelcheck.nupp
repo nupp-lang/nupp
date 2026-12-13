@@ -167,8 +167,10 @@ end
 --- each carried module's record, `owners` the lane that checked it, and
 --- `request` sends `read-facts` requests by lane. A name a lane checked is
 --- asked of that lane, and any other of the lane that read it, so its digest
---- is the one its checking session made. A name two lanes answer differently
---- is left out, for the coordinator to check.
+--- is the one its checking session made. A name two lanes give different
+--- interface digests or reads is left out, for the coordinator to check. Their
+--- image keys may differ: each lane mints its own type identities, which the
+--- image carries and the digest does not.
 function parallelcheck.readFacts(
     modules: {any},
     records: {[string]: any},
@@ -220,10 +222,7 @@ function parallelcheck.readFacts(
                 local seen = found[name]
                 if seen == nil then
                     found[name] = facts
-                elseif seen.interface ~= facts.interface
-                    or seen.interfaceKey ~= facts.interfaceKey
-                    or not sameNames(seen.reads, facts.reads)
-                then
+                elseif seen.interface ~= facts.interface or not sameNames(seen.reads, facts.reads) then
                     refused[name] = true
                 end
                 for _, read in ipairs(facts.reads or {}) do
@@ -232,8 +231,19 @@ function parallelcheck.readFacts(
             end
         end
     end
+    local left: integer = 0
     for name in pairs(refused) do
         found[name] = nil
+        left += 1
+    end
+    if tracing() then
+        local taken: integer = 0
+        for _ in pairs(found) do
+            taken += 1
+        end
+        io.stderr:write(
+            ("cold piece keys: %d read facts from workers, %d left to the coordinator\n"):format(taken, left)
+        )
     end
 
     return found

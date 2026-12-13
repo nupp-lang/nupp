@@ -2079,12 +2079,6 @@ local function coldStore(
         for index, module in ipairs(plan.modules) do
             assert(made.key(index) == keys[index], "the workers' read facts change the piece key of " .. module.name)
         end
-        for name in pairs(read) do
-            assert(
-                made.interfaceKey(name) == store.interfaceKey(name),
-                "the workers' read facts change the interface image of " .. name
-            )
-        end
         progress(("guest cold catalog: worker read facts match for %d modules\n"):format(#plan.modules))
     end
 
