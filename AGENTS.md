@@ -129,8 +129,8 @@ whenever output is not a terminal, so piped output never carries escapes.
 - `./bin/nupp explain CODE [--json]` describes a diagnostic code: the rule, a
   program that reports it, and the same program corrected. Every diagnostic
   carries a `docs` anchor pointing at the same reference.
-- `./bin/nupp bc FILE` prints the VM bytecode a file compiles to, beside the
-  source line each instruction came from. It needs the VM-hosted compiler.
+- `./bin/nupp bc FILE` prints the core bytecode a file compiles to, beside the
+  source line each instruction came from.
 - `./bin/nupp lsp inspect --json FILE LINE COLUMN` describes the symbol at a
   position.
 - `./bin/nupp lsp definition --json FILE LINE COLUMN` finds its definition.
