@@ -145,9 +145,9 @@ What the core already decides, from the native plan's "Snapshots" section and
 - A checkpoint holds logical frames, code identities, roots, arena contents and
   resource recipes. It never holds native stacks, JIT addresses, pointers,
   caches or layouts from another language.
-- Restore starts interpreted, or enters the bundle's ahead-of-time code
-  after checking its graph identity and backend version. Module initializers
-  do not run again.
+- Restore starts interpreted. No checkpoint holds a compiled address, and
+  a restored frame enters compiled code only as any interpreted frame does.
+  Module initializers do not run again.
 - Resource restore and validation finish before publication. Failed
   preparation leaves the live runtime intact.
 - The event loop is the recording point for rewind and replay.

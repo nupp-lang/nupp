@@ -529,7 +529,7 @@ graph TD
     - Document root tracing and call/return behavior for any scoped or frame-resident storage introduced by the allocation plan.
   - [ ] `backend-quality` Measure the owned machine backend
     - Depends on spec: `landing-stage-1`
-    - Measure target-specific compile time and code quality against `clang -O2` on the same graph. This task starts after `delete-cemit`, so the clang numbers are the ones recorded under `docs/evidence/backend-quality/` and by `graph-vectorize` while generated C existed, unless the comparison has been given a home that outlives it. Parity is the owned backend's goal: a function that runs slower than clang's is recorded as a defect with its cause.
+    - Measure target-specific compile time and code quality against a pinned `clang -O2` on the same graph. This task starts after `delete-cemit`, so clang compiles the C rendering of the graph that the partial-evaluation compiler's `clang-comparison` keeps as a test tool. Parity is the owned backend's goal: a function that runs slower than clang's is recorded as a defect with its cause.
     - The numbers, functions, targets, host and settings are recorded under `docs/evidence/backend-quality/`.
   - [ ] `graph-optimizations` Measure shared graph optimizations
     - Depends on spec: `landing-stage-1`

@@ -138,6 +138,10 @@ These waits come from the specs themselves, and the stages keep them:
 - `target-parity` in nupp-native-runtime records GPU runs on the kernels
   `gpu-map-kernels` rebuilds and covers the vectorizer `graph-vectorize`
   adds, both from partial-evaluation-compiler.
+- `geometry-simd-native` in math-everyday-geometry and `simd-packs-start`
+  in simd-and-wasm-packs need `simd-native-route` from
+  partial-evaluation-compiler, and `backend-quality` in nupp-native-runtime
+  measures through its `clang-comparison`.
 
 ```mermaid
 graph TD
