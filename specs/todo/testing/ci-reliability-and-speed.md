@@ -70,9 +70,11 @@ integration matrix deals the same suites and shell cases to the ARM64
 legs that the x64 legs run. A build that runs past GitHub's 6-hour job
 limit is split into chained jobs that hand their output on as
 artifacts. The DX12 GPU conformance job uses a pinned `wgpu-native`
-asset for `aarch64-pc-windows-msvc`. The x64 Windows legs and the
-dispatch-only `windows-arm64.yml` workflow go once the ARM64 legs pass
-on `core-dev`.
+asset for `aarch64-pc-windows-msvc`. The x64 Windows legs in
+`compiler.yml` and the dispatch-only `windows-arm64.yml` workflow go in
+the same phase, once its own Compiler run passes the ARM64 legs. The
+release, C library and measurement workflows keep their x64 Windows
+jobs, so the `nupp-windows-x86_64` release artifact stays.
 
 <!-- task-graph -->
 ```mermaid
@@ -143,8 +145,7 @@ graph TD
   ci_platform_obligations --> ci_windows_arm64_chained_jobs
   ci_windows_arm64_chained_jobs --> ci_windows_arm64_compiler
   ci_windows_arm64_compiler --> ci_windows_arm64_matrix
-  ci_windows_arm64_compiler --> ci_windows_arm64_gpu
-  ci_windows_arm64_matrix --> ci_windows_arm64_drop_x64
+  ci_windows_arm64_matrix --> ci_windows_arm64_gpu
   ci_windows_arm64_gpu --> ci_windows_arm64_drop_x64
 ```
 <!-- /task-graph -->
@@ -221,17 +222,17 @@ graph TD
     - The Windows ARM64 compiler job runs on `windows-11-arm` and builds from the pinned core seed, and no Linux ARM64 job lowers the Windows compiler.
     - The job's Rust tool tripwires (cargo, rustc, rustup, cargo-c) record no call.
     - Part of [#134](https://github.com/nupp-lang/nupp/issues/134).
-  - [ ] `ci-windows-arm64-legs` Add the ARM64 legs and the GPU job (**PARALLEL**)
-    - [ ] `ci-windows-arm64-matrix` Add Windows 11 ARM64 legs to the integration matrix
-      - `.github/scripts/compose-integration-matrix.lua` has a Windows 11 ARM64 entry, built from the pinned seed, whose legs select the same suites and shell cases as the Windows x64 legs.
-      - `cichangeclassifiertest` covers the ARM64 entry's legs and their selection.
-      - Part of [#134](https://github.com/nupp-lang/nupp/issues/134).
-    - [ ] `ci-windows-arm64-gpu` Pin `wgpu-native` for Windows ARM64 and move the DX12 job
-      - `scripts/wgpu-native.pins.json` has an `aarch64-pc-windows-msvc` target with its asset, archive hash, library and file hashes.
-      - `GPU conformance / Windows DX12` runs on `windows-11-arm` with that asset and passes.
-      - Part of [#134](https://github.com/nupp-lang/nupp/issues/134).
+  - [ ] `ci-windows-arm64-matrix` Add Windows 11 ARM64 legs to the integration matrix
+    - `.github/scripts/compose-integration-matrix.lua` has a Windows 11 ARM64 entry, built from the pinned seed, whose legs select the same suites and shell cases as the Windows x64 legs, and `compiler.yml` runs them on `windows-11-arm`.
+    - `cichangeclassifiertest` covers the ARM64 entry's legs and their selection.
+    - Part of [#134](https://github.com/nupp-lang/nupp/issues/134).
+  - [ ] `ci-windows-arm64-gpu` Pin `wgpu-native` for Windows ARM64 and move the DX12 job
+    - `scripts/wgpu-native.pins.json` has an `aarch64-pc-windows-msvc` target with its asset, archive hash, library and file hashes.
+    - `GPU conformance / Windows DX12` runs on `windows-11-arm` with that asset and passes.
+    - Part of [#134](https://github.com/nupp-lang/nupp/issues/134).
   - [ ] `ci-windows-arm64-drop-x64` Drop the x64 Windows legs and the dispatch-only workflow
-    - Once the ARM64 legs pass on a `core-dev` push, no job in `.github/workflows/` runs on a Windows x64 runner, and every Windows leg in `compiler.yml` runs on `windows-11-arm`.
-    - `windows-arm64.yml` is disabled with `gh workflow disable`, then its file is deleted.
-    - No Windows job calls a Rust tool.
+    - No job in `compiler.yml` runs on a Windows x64 runner, and the phase PR's own Compiler run passes every Windows leg on `windows-11-arm`.
+    - `release.yml`, `c-libraries.yml` and `measurements.yml` keep their x64 Windows jobs, and the `nupp-windows-x86_64` release artifact is unchanged.
+    - The phase's author disables `windows-arm64.yml` with `gh workflow disable` before the phase PR merges, and the PR deletes its file.
+    - No Windows job in `compiler.yml` calls a Rust tool.
     - Fixes [#134](https://github.com/nupp-lang/nupp/issues/134).
