@@ -935,14 +935,16 @@ end
 
 -- Drops every chunk kept for the module at `path` but the one in `keep`. A
 -- module keeps one chunk: an edit or a new compiler replaces it rather than
--- adding one.
+-- adding one. Only finished `.buf` chunks go: another process keeping the same
+-- module stages its chunk beside them (`fs.writeFile`) before renaming it in.
 local function prune(directory: string, path: string, keep: string): nil
     local chunks = directory .. "/chunks"
     local prefix = chunkPrefix(path)
     local stale: {string} = {}
     for name in fs.children(chunks) do
-        local file = chunks .. "/" .. (name as string)
-        if (name as string):sub(1, #prefix) == prefix and file ~= keep then
+        local text = name as string
+        local file = chunks .. "/" .. text
+        if text:sub(1, #prefix) == prefix and text:sub(-4) == ".buf" and file ~= keep then
             stale[#stale + 1] = file
         end
     end
