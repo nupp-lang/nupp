@@ -496,8 +496,8 @@ tests. Exceeding one triggers a design review before more code lands.
 The evaluator lands beside `functiongraph` and takes over one construct at a
 time. From `pe-route-functions` on, the real build sends every function the
 evaluator supports through it, and each later compiler task deletes
-`functiongraph`'s handling of the constructs it moves, so `derived-aot` is
-the last deletion rather than a single switch. A construct moves when its graphs verify, its results agree with the
+`functiongraph`'s handling of the constructs it moves, so
+`derived-aot-delete` is the last deletion rather than a single switch. A construct moves when its graphs verify, its results agree with the
 lowerer and with interpretation, its graphs are no larger, and its compile
 time is no slower, all on the same corpus. The lowerer's handling of a
 construct is deleted when the evaluator owns it, so a pause at any point
