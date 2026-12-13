@@ -4651,23 +4651,26 @@ function M.pinsProveAndAnchorManagedPointers()
     testAssert.eq(order, "pointer anchor ", "each operand is evaluated once, in order")
     testAssert.eq(closed, 7, "the function's owner still closes")
 
-    -- A pin passes as its pointer in a variadic position too.
-    testAssert.eq(
-        runGenerated(
-            table.concat(
-                {
-                    "cdef function snprintf(buffer: voidptr?, size: integer, format: cstring, ...): integer",
-                    "local text = 'abcd'",
-                    "local handle: pinned(cstring) = @unsafe own.pin(text as cstring, {})",
-                    "return snprintf(nil, 0, '%s!', handle)",
-                },
-                "\n"
+    -- A pin passes as its pointer in a variadic position too. The Windows C
+    -- runtime defines snprintf inline, so no library there exports it.
+    if package.config:sub(1, 1) ~= "\\" then
+        testAssert.eq(
+            runGenerated(
+                table.concat(
+                    {
+                        "cdef function snprintf(buffer: voidptr?, size: integer, format: cstring, ...): integer",
+                        "local text = 'abcd'",
+                        "local handle: pinned(cstring) = @unsafe own.pin(text as cstring, {})",
+                        "return snprintf(nil, 0, '%s!', handle)",
+                    },
+                    "\n"
+                ),
+                "ownership-pin-variadic"
             ),
-            "ownership-pin-variadic"
-        ),
-        5,
-        "the pinned string formatted by C"
-    )
+            5,
+            "the pinned string formatted by C"
+        )
+    end
 
     -- A bare address is a number on the core and cannot hold its anchor, so
     -- pinning one is refused where the legacy lowering stored the anchor on
