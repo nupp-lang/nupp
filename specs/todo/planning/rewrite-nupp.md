@@ -70,7 +70,7 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [nupp-text-patterns](../standard-library/nupp-text-patterns.md#design) | 3 | Patterns. |
 | [compression](../standard-library/compression.md#design) | 3 | Codec alternatives behind `bytes.compress`. |
 | [math-everyday-geometry](../standard-library/math-everyday-geometry/math-everyday-geometry.md#design) | 3 | Vectors, matrices, quaternions, transforms and bounds in `math.geometry`. |
-| [workers-and-channels](../standard-library/workers-and-channels.md#design) | 3 | Worker and channel contracts the core adopts. |
+| [workers-and-channels](../standard-library/workers-and-channels.md#design) | 2, 3 | Worker and channel contracts the core adopts. Its channels phase lands in stage 2 and its checkpoints phase in stage 3. |
 | [task-queues-and-progress](../standard-library/task-queues-and-progress.md#design) | 3 | `coroutine.queue` and `coroutine.report`. |
 | [parallel-game-storage](../runtime/parallel-game-storage.md#design) | 3 | Checked partitions and VM-free jobs on the core's worker lanes. |
 | [copy-reduction](../performance/copy-reduction.md#design) | 3 | Fewer copies on the native byte paths. |
@@ -101,8 +101,8 @@ tooling work. Specs in one stage run side by side.
 | Stage | Specs | Why this place |
 | --- | --- | --- |
 | 1 | partial-evaluation-compiler, single-ir-cfg, shared-incremental-compiler, edge-keyed-compile-cache, ci-reliability-and-speed, cheap-to-change | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
-| 2 | nupp-native-runtime, core-design-values, core-design-frames-and-calls, core-design-collector, nupp-allocation-elimination, nupp-table-memory | These contracts verify or tune what stage 1 builds: loader-derived bytecode, admission, frame layouts, the owned backend and exit recovery. nupp-table-memory builds its table operations on the core's table storage, which needs only stage 1. |
-| 3 | The fifteen language, library, concurrency, graphics, tooling and test pack specs | None of stage 1 or 2 waits on them. |
+| 2 | nupp-native-runtime, core-design-values, core-design-frames-and-calls, core-design-collector, nupp-allocation-elimination, nupp-table-memory | These contracts verify or tune what stage 1 builds: loader-derived bytecode, admission, frame layouts, the owned backend and exit recovery. nupp-table-memory builds its table operations on the core's table storage, which needs only stage 1. The `worker-core-channels` phase of workers-and-channels lands here too, so its channel stress test runs while the partial-evaluation compiler's background compile workers are built. |
+| 3 | The fifteen language, library, concurrency, graphics, tooling and test pack specs, counting workers-and-channels, whose `worker-core-checkpoints` phase stays in stage 3 | None of stage 1 or 2 waits on them. |
 
 The rollout tasks below are release work, so they start now in any stage.
 `rewrite-nupp-runtime` waits on `nupp-native-runtime`.
@@ -167,9 +167,10 @@ graph TD
     core_design_frames_and_calls["core-design-frames-and-calls"]
     core_design_collector["core-design-collector"]
     nupp_table_memory["nupp-table-memory"]
+    workers_and_channels_channels["workers-and-channels channels phase"]
     nupp_native_runtime ~~~ nupp_allocation_elimination
     core_design_values ~~~ core_design_frames_and_calls
-    core_design_collector ~~~ nupp_table_memory
+    core_design_collector ~~~ nupp_table_memory ~~~ workers_and_channels_channels
   end
   spec_landing_stage_2[["spec landing-stage-2"]]
   subgraph stage3["Stage 3: language, library, graphics, tooling and test packs"]
@@ -189,7 +190,7 @@ graph TD
       nupp_text_patterns ~~~ compression ~~~ math_everyday_geometry
     end
     subgraph concurrency["Concurrency and data"]
-      workers_and_channels["workers-and-channels"]
+      workers_and_channels["workers-and-channels checkpoints phase"]
       task_queues_and_progress["task-queues-and-progress"]
       parallel_game_storage["parallel-game-storage"]
       copy_reduction["copy-reduction"]
@@ -208,6 +209,7 @@ graph TD
   stage1 --> spec_landing_stage_1 --> stage2
   stage2 --> spec_landing_stage_2 --> stage3
   partial_evaluation_compiler --> nupp_text_patterns
+  workers_and_channels_channels --> workers_and_channels
   nupp_native_runtime --> rewrite_nupp
 ```
 
