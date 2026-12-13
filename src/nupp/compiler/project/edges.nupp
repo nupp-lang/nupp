@@ -337,20 +337,30 @@ export function keepChecked(records: Records, inc: any, written: {[string]: bool
     for _, path in ipairs(partial) do
         pcall(inc.checkReadyFile, path)
     end
-    local paths: {string} = {}
-    for path in pairs(inc.q.memo.checkModule or {}) do
-        if type(path) == "string" and not written[path] then
-            paths[#paths + 1] = path as string
+    -- Making a record asks each import's interface digest, which checks an import
+    -- nothing checked yet; that one is kept too, on the next pass, or it would be
+    -- checked again by every later process for want of a record.
+    local tried: {[string]: boolean} = {}
+    while true do
+        local paths: {string} = {}
+        for path in pairs(inc.q.memo.checkModule or {}) do
+            if type(path) == "string" and not written[path] and not tried[path] then
+                paths[#paths + 1] = path as string
+            end
         end
-    end
-    table.sort(paths)
-    for _, path in ipairs(paths) do
-        local record, why = checkedRecord(inc, path)
-        if record ~= nil then
-            written[path] = true
-            keep(records, record as Record)
-        elseif tracing then
-            io.stderr:write("compile cache: no record of ", path, ": ", tostring(why), "\n")
+        if #paths == 0 then
+            break
+        end
+        table.sort(paths)
+        for _, path in ipairs(paths) do
+            tried[path] = true
+            local record, why = checkedRecord(inc, path)
+            if record ~= nil then
+                written[path] = true
+                keep(records, record as Record)
+            elseif tracing then
+                io.stderr:write("compile cache: no record of ", path, ": ", tostring(why), "\n")
+            end
         end
     end
 end
