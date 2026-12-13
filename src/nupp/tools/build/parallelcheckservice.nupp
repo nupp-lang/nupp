@@ -179,7 +179,8 @@ end
 local function describeCoreGroup(
     context: any,
     checked: {[string]: any},
-    kinds: {[string]: string}?
+    kinds: {[string]: string}?,
+    moved: {string}?
 ): (any, integer, integer)
     local program = context.coreProgram
     local keptcatalog = require("nupp.core.keptcatalog")
@@ -234,6 +235,16 @@ local function describeCoreGroup(
         loaded += 1
 
         return true
+    end
+
+    -- Modules another lane checked that this lane lowers: checked again here,
+    -- from the interfaces this lane holds, and lowered as its own.
+    for _, name in ipairs(moved or {}) do
+        assert(include(name), "cold lane cannot check moved module " .. name)
+        local module = support[name]
+        support[name] = nil
+        module.definitionsOnly = nil
+        checked[name] = module
     end
 
     -- Load foreign call targets together before describing the partition.
@@ -914,7 +925,10 @@ local function describeColdCore(context: any, request: any): (any, any)
         checked[name] = assert(context.coreDiscovered[name], "cold checker no longer holds " .. name)
         assigned[name] = true
     end
-    local catalog, descriptions, support = describeCoreGroup(context, checked)
+    for _, name in ipairs(request.moved or {}) do
+        assigned[name] = true
+    end
+    local catalog, descriptions, support = describeCoreGroup(context, checked, nil, request.moved)
 
     return {
         ok = true,
