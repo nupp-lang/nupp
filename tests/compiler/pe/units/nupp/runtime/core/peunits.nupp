@@ -201,6 +201,7 @@ export struct Mixed
 end
 
 const WORD_ONE: uint64 = 1ULL
+const HIGH: uint64 = 0xfffffffffffffff0ULL
 
 -- A value compared with a constant of another integer kind, on its right:
 -- compared at the value's kind, as `functiongraph` lowers the constant.
@@ -222,6 +223,16 @@ export function narrowAgainstLiteral(p: Mixed*): uint64
 
         return 2ULL
     end
+end
+
+-- A division of two `uint64` constants, which folds unsigned: half of
+-- `HIGH`, where a signed division would answer a word above every other.
+export function aboveHalf(word: uint64): uint64
+    if word > HIGH // 2ULL then
+        return 1ULL
+    end
+
+    return 2ULL
 end
 
 export struct Link

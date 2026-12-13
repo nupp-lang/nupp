@@ -55,13 +55,14 @@ local FIXTURE_ROOTS = {
     "ownerReleasedAtScopeEnd",
     "twoOwners",
     "signedAgainstWord",
-    "narrowAgainstLiteral"
+    "narrowAgainstLiteral",
+    "aboveHalf"
 }
 
 local REPORT = paths.root .. "/build/pe-units-measure.md"
 
 -- The fewest units the evaluator builds: the count only goes up.
-local FLOOR = 1516
+local FLOOR = 1519
 
 local routed
 
@@ -622,6 +623,16 @@ function M.aValueIsComparedWithAConstantAtItsOwnKind()
     -- The four bytes after the field are not the field's.
     field[268], field[269] = 0, 1
     test.eq(2, answer(narrow, 256, field), "a narrow field of zero before other bytes")
+end
+
+-- A division of two `uint64` constants folds as the unsigned division a
+-- run makes of them.
+function M.aDivisionOfTwoWordsFoldsUnsigned()
+    local r = runtime()
+    local machine = fixture(r, "aboveHalf")
+    test.eq(1, answer(machine, 0x7ffffffffffffff9), "a word above half of the constant")
+    test.eq(2, answer(machine, 0x7ffffffffffffff8), "half of the constant")
+    test.eq(1, answer(machine, -1), "the highest word")
 end
 
 -- A scoped unit that receives an owner is refused for that, whatever else
