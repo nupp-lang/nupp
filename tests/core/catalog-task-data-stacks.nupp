@@ -5,9 +5,11 @@ module nupp.core.catalogtaskdatastacks
 -- a heap table and an integer's raw bits in each of two frames, and frame
 -- locals referring into the stacks. It is checkpointed at a yield two frames
 -- deep and restored while the original's stacks are still mapped, then
--- again after the original finishes and gives them back, each copy resuming
--- to the uninterrupted result.
+-- again after the original finishes and gives them back, and once more from
+-- the snapshot bytes (coresnapshot.saveThread, loadThread), each copy
+-- resuming to the uninterrupted result.
 const hostcalls = require("nupp.runtime.hostcalls")
+const coresnapshot = require("nupp.runtime.provider.coresnapshot")
 
 const PUSH = 0
 const VALUE = 1
@@ -52,6 +54,7 @@ end
 -- 6 + 12 + 18 and 35 in the inner frame, 5 + 10 + 15 and 100 in the body.
 const expected = 201
 local saved: any = nil
+local bytes: string? = nil
 do
     local original = coroutine.create(body)
     local started, first = coroutine.resume(original, 5)
@@ -61,6 +64,7 @@ do
     collectgarbage("collect")
     saved = hostcalls.snapshotthreadstate(original)
     assert(type(saved[0]) == "table", "the checkpoint carries the data stacks")
+    bytes = coresnapshot.saveThread(original)
     -- The original's stacks are still mapped.
     assert(finish(hostcalls.snapshotrestorethread(saved)) == expected)
     -- Finishing gives them back.
@@ -70,5 +74,7 @@ collectgarbage("collect")
 local late = hostcalls.snapshotrestorethread(saved)
 saved = nil
 collectgarbage("collect")
+-- Through the byte format, after the original gave its stacks back.
+assert(finish(coresnapshot.loadThread(assert(bytes))) == expected)
 
 export const result = finish(late)
