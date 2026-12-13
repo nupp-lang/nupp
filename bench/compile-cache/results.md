@@ -161,46 +161,82 @@ through `importedModule`.
 
 ### After restore
 
-Every case above again at `049ac6ece`, in a worktree of its own whose last
-runs were under another compiler, so the first run is cold (its wall time
-includes rebuilding the core compiler). Each is `nupp check --json`, with a
-local patch that prints `stats.sessionChecks` and `stats.restoredInterfaces`
-beside its `timing` report: `Session checks` is every
-module the session checked, and `Installed` the interfaces installed from
-records instead. The edits are the same kind of private body edit, reverted
-after.
+Every baseline case again, as paired runs: before is `core-dev` at
+`2f155348a`, before restore; after is this branch at `0fc9a16b0`. Each worktree
+had its core compiler built and its check cache filled once first. A trial
+runs every case in the before worktree and then in the after worktree, case
+by case, inside one `/tmp/nupp-cpu.sh` hold, so no other build that takes the lock ran beside
+them; the 1-minute load average when each run started was
+3.28-7.57. Each run is `./bin/nupp check --json`: wall time, and
+`Check total` from its `timing` report. A cold run moves the worktree's check
+cache (`build/cache`) aside first; the compiler is already built.
 
-| Case | Wall s | Check total s | Modules redone | Serial check s | Session checks | Installed | Baseline serial check s |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| cold | 365.4 | 134.5 | 1022 | 1.5 (parallel 89.2) | 105 | 0 | 1.5 |
-| warm | 18.4 | 16.6 | 0 | 0.2 | 5 | 30 | 1.3 |
-| body edit in `nupp.compiler.fs` | 201.1 | 125.9 | 1022 | 1.5 (parallel 82.4) | 105 | 0 | 1.5 |
-| that edit reverted | 22.9 | 18.0 | 1 | 0.2 | 6 | 56 | 65.5 |
-| body edit in `nupp.serde.internal.document` | 207.1 | 127.1 | 1022 | 1.5 (parallel 83.1) | 105 | 0 | 1.7 |
-| that edit reverted | 35.4 | 30.4 | 14 | 8.0 | 19 | 67 | 15.3 |
+A trial's steps are cold, warm, a body edit in `nupp.compiler.fs`, that edit
+reverted, a body edit in `nupp.serde.internal.document`, that edit reverted.
+Both files are compiler sources, so one run of each edit and revert pair meets
+a compiler identity with no records and redoes all 1022 modules. Which run of
+the pair that is depends on which compiler the core CLI already holds: in the
+first trial it was the edit, in the later ones the revert. Runs are grouped
+below by what they did, with medians over every run in the group.
 
-- With the compiler unchanged, the serial check fell from 65.5 s to 0.2 s when
-  1 module is redone, and from 15.3 s to 8.0 s when the edited module's readers
-  are redone (14 modules here, 18 in the baseline run). The warm run's fell
-  from 1.3 s to 0.2 s.
-- An edit under `src/` still redoes all 1022 modules: the new core compiler's
-  identity misses every record.
-- Session checks beyond the modules redone are, in every row after cold, the 5
-  plain Lua modules the source set links (`nupp.array.internal.storage`,
+| Case | Runs | Wall s before | Wall s after | Change | Check total s before | Check total s after | Change | Modules redone |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| cold | 3 + 3 | 71.4 | 99.5 | +28.1 | 69.2 | 97.5 | +28.3 | 1022 |
+| warm | 3 + 3 | 8.7 | 8.3 | -0.4 | 6.9 | 6.5 | -0.4 | 0 |
+| a body edit under `src/` (new compiler identity) | 6 + 6 | 80.2 | 109.5 | +29.2 | 73.6 | 102.6 | +29.0 | 1022 |
+| `nupp.compiler.fs` differs from its record, compiler unchanged | 3 + 3 | 14.3 | 14.3 | +0.0 | 9.2 | 8.8 | -0.4 | 1 |
+| `nupp.serde.internal.document` differs from its record, compiler unchanged | 3 + 3 | 29.0 | 25.4 | -3.6 | 24.0 | 20.4 | -3.5 | 14-15 |
+
+- cold: wall before 71.1, 71.4, 74.4; after 102.3, 97.4, 99.5. Check total before 69.0, 69.2, 72.2; after 99.1, 95.6, 97.5. Phase medians, before → after: parallel check 53.8 → 77.9, check 1.5 → 1.5, persist 1.8 → 5.2, scan 2.4 → 3.0, generate 9.6 → 9.7.
+- warm: wall before 8.7, 8.7, 8.8; after 8.2, 8.5, 8.3. Check total before 6.9, 6.7, 6.9; after 6.5, 6.5, 6.4. Phase medians, before → after: check 1.3 → 0.2, persist 0.8 → 0.9, scan 2.3 → 2.9, generate 1.9 → 1.9.
+- a body edit under `src/` (new compiler identity): wall before 251.6, 140.8, 77.2, 79.2, 76.2, 81.2; after 285.2, 171.4, 108.0, 109.0, 106.0, 109.9. Check total before 74.0, 74.0, 71.4, 73.3, 70.5, 75.7; after 102.2, 104.1, 102.1, 103.1, 99.8, 104.3. Phase medians, before → after: parallel check 55.6 → 78.3, check 1.5 → 1.5, persist 3.0 → 9.2, scan 2.4 → 3.0, generate 10.1 → 9.9.
+- `nupp.compiler.fs` differs from its record, compiler unchanged: wall before 15.0, 14.3, 14.2; after 14.8, 14.0, 14.3. Check total before 10.3, 9.2, 9.1; after 10.0, 8.8, 8.8. Phase medians, before → after: check 2.1 → 0.2, persist 2.3 → 2.5, scan 2.3 → 3.7, generate 1.9 → 1.9.
+- `nupp.serde.internal.document` differs from its record, compiler unchanged: wall before 28.2, 29.3, 29.0; after 24.4, 25.4, 25.8. Check total before 23.5, 24.1, 24.0; after 19.3, 20.4, 20.7. Phase medians, before → after: check 15.2 → 7.6, persist 3.3 → 4.2, scan 2.5 → 5.5, generate 2.2 → 2.2.
+
+The `src/` rows' wall times include rebuilding the core compiler where the
+core CLI held none for those sources (the first trial's two edits); their
+check totals do not. At the start of a run, 0-2 other Nupp processes were
+found; this trial held the CPU lock.
+
+What the rows say:
+
+- Gains are only where the compiler is unchanged and a module differs from
+  its record. There the serial check falls from 2.1 s to 0.2 s for
+  `nupp.compiler.fs` (wall unchanged, check total -0.4 s) and from 15.2 s to
+  7.6 s for `nupp.serde.internal.document` (wall -3.6 s); in the second, scan
+  rises from 2.5 s to 5.5 s, where restore decides and installs the records
+  the session reads. The 65.5 s serial check the `## Interfaces` table records
+  for the `nupp.compiler.fs` revert did not recur in any before run here
+  (2.1 s), so that table overstates what restore saves on that case.
+- Warm is within noise (wall -0.4 s): its serial check falls from 1.3 s to
+  0.2 s and its scan rises by 0.6 s.
+- Cold and every edit under `src/` cost about 29 s more of check total, which
+  is this branch's work, not machine drift: the paired before runs did not
+  move. 23-24 s of it is the parallel check. A worker checks again,
+  against the finished cycle, each of the 34 modules it first checked inside
+  a require cycle entered at another module, so that the module's record
+  says what it reads, and every worker makes and encodes a record with an
+  interface image for each module it checks. Persist, which writes those
+  records, adds 3-6 s, and scan about 0.6 s.
+- One cold run each, outside these pairs, at this code with parts turned off
+  by a local patch: check total 73.0 s with no worker records at all, and
+  95.6 s with everything on; at the code before workers encoded their own
+  records, 87.5 s with only the cycle recheck turned off.
+- Three cuts brought the cost down from round 3's runs (cold check total
+  134.5 s, warm 16.6 s, in another worktree): pruning no longer opens the
+  record of every file the project lists; workers encode their records and
+  the coordinator only writes them (its share of persist fell from 10.7 s to
+  2.4 s in one cold run); and a carried declaration's header is parsed once a
+  session, and not at all while the restore hook is itself running.
+- What is checked: with the session's counts printed by a local patch, warm
+  checks 5 modules and installs 30 at `0fc9a16b0`; at `049ac6ece`, whose
+  checking this branch has not changed since, the `nupp.compiler.fs` revert
+  checks 6 (1 redone) and the `nupp.serde.internal.document` revert 19
+  (14 redone). Beyond the modules redone, each checks only the 5 plain Lua
+  modules the source set links (`nupp.array.internal.storage`,
   `nupp.io.internal.nativebuffer`, the two `lunajson` modules and
-  `nupp.serde.internal.identity`), which have no image and are checked where
-  they are read. No reused `.nupp` module is checked again.
-- A parallel check worker does not settle require cycles, so 34 of the modules
-  it checks were checked inside a cycle entered at another module, and such a
-  check is no record of what the module reads. Each is now checked again
-  against the finished cycle so its record can be made
-  (`nupp.compiler.runtime.typewitness`, which the
-  `nupp.serde.internal.document` revert reads, was one). That raised the cold
-  parallel check from 60.3-67.8 s in six cold runs at `7fda318ae` to
-  82.4-89.2 s here.
-- Persist, which now also writes each checked module's record and interface
-  image, took 10.2-27.5 s. The runs above did not report persist, so how much
-  of that the records add is not measured here.
+  `nupp.serde.internal.identity`), which have no image, and no reused `.nupp`
+  module.
 
 ## Reproduce
 
