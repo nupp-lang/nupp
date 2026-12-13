@@ -163,14 +163,24 @@ for index = 1, BYTES do
 end
 
 local IMAGES = {{name = "addresses", bytes = image}, {name = "zeros", bytes = blank}}
+for _, memory in ipairs(IMAGES) do
+    local bytes = memory.bytes
+    memory.over = {
+        __index = bytes,
+        __len = function()
+            return BYTES
+        end
+    }
+end
 
 -- The one word of the image that holds zero, so a unit given its address,
 -- or the address of the word before it, loads a null pointer.
 local NULL_WORD = 3264
 
 -- The arguments of run `variant` of a unit of `count` parameters: addresses
--- of words, zeros (null pointers), addresses a null is loaded from, and
--- small odd numbers.
+-- of words, zeros (null pointers), addresses a null is loaded from, small
+-- odd numbers, words with every high bit set (negative as signed numbers),
+-- and addresses and small numbers in turn.
 local function arguments(count, variant)
     local out = {}
     for index = 1, count do
@@ -184,6 +194,10 @@ local function arguments(count, variant)
             out[index] = NULL_WORD
         elseif variant == 6 then
             out[index] = NULL_WORD - 8
+        elseif variant == 7 then
+            out[index] = -index
+        elseif variant == 8 then
+            out[index] = index % 2 == 0 and 1024 + 64 * index or index + 1
         else
             out[index] = 2 * index + 1
         end
@@ -192,20 +206,38 @@ local function arguments(count, variant)
     return out
 end
 
-local VARIANTS, POLICIES = 6, 3
+local VARIANTS, POLICIES = 8, 4
 
 -- The steps a run is given, and the steps both lowerings are given again
 -- where only one of them ended within those, or where no run of a unit
 -- did: a loop over the whole image ends at its bounds.
 local FUEL, LONG_FUEL = 20000, 2000000
 
+-- The memory below the stack a run left, as the bytes it changed in `base`,
+-- in address order.
+local function written(bytes, base)
+    local changed = {}
+    for index, byte in next, bytes do
+        if index <= STACK and byte ~= base[index] then
+            changed[#changed + 1] = index
+        end
+    end
+    table.sort(changed)
+    for at, index in ipairs(changed) do
+        changed[at] = index - 1 .. "=" .. rawget(bytes, index)
+    end
+
+    return table.concat(changed, " ")
+end
+
 -- What `machine` does given the arguments of `variant`, with every call it makes
--- answering by `policy` (zero, one, or an address that moves on with each call), over a
--- copy of the memory `base`: its status and result, the calls it made with their
--- arguments, in order, and the memory below the stack it left. A stack address reads as
--- "stack", since two lowerings lay their slots out apart.
+-- answering by `policy` (zero, one, an address that moves on with each call, or a word
+-- of all ones), over the memory `base`: its status and result, the calls it made with
+-- their arguments, in order, and the memory below the stack it left. A stack address
+-- reads as "stack", since two lowerings lay their slots out apart.
 local function behaviour(machine, variant, policy, base, fuel)
-    local memory = {bytes = table.move(base, 1, BYTES, 1, {}), stackBase = STACK}
+    -- The bytes a run writes, over those of `base` it only reads.
+    local memory = {bytes = setmetatable({}, base.over), stackBase = STACK}
     local trace = {}
     local hooks = {
         call = function(import, address, passed)
@@ -219,6 +251,8 @@ local function behaviour(machine, variant, policy, base, fuel)
                 return oracle.OK, 0, 0
             elseif policy == 2 then
                 return oracle.OK, 1, 0
+            elseif policy == 4 then
+                return oracle.OK, -1, 0
             end
 
             return oracle.OK, (#trace * 72) % STACK, 0
@@ -235,7 +269,7 @@ local function behaviour(machine, variant, policy, base, fuel)
             "status " .. result.status,
             "result " .. word .. " " .. result.word2,
             table.concat(trace, " "),
-            string.char(table.unpack(memory.bytes, 1, STACK))
+            written(memory.bytes, base.bytes)
         },
         "\n"
     ), result
@@ -271,9 +305,9 @@ end
 function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
     local r = runtime()
     local compared, runs, skipped, differing, differs = 0, 0, {}, {}, {}
-    -- Runs that answered, runs that made a call, and runs that made more
-    -- than one.
-    local answered, calling, several = 0, 0, 0
+    -- Runs that answered, runs that made a call, runs that made more than
+    -- one, and runs that left memory changed.
+    local answered, calling, several, storing = 0, 0, 0, 0
     for _, owner in ipairs(r.owners) do
         local name = owner.scope.name .. "." .. owner.name
         if units.taken(owner) == true then
@@ -284,11 +318,11 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
             for _, memory in ipairs(IMAGES) do
                 for variant = 1, VARIANTS do
                     for policy = 1, POLICIES do
-                        local a, result = behaviour(mine, variant, policy, memory.bytes)
-                        local b = behaviour(theirs, variant, policy, memory.bytes)
+                        local a, result = behaviour(mine, variant, policy, memory)
+                        local b = behaviour(theirs, variant, policy, memory)
                         if (a == nil) ~= (b == nil) then
-                            a, result = behaviour(mine, variant, policy, memory.bytes, LONG_FUEL)
-                            b = behaviour(theirs, variant, policy, memory.bytes, LONG_FUEL)
+                            a, result = behaviour(mine, variant, policy, memory, LONG_FUEL)
+                            b = behaviour(theirs, variant, policy, memory, LONG_FUEL)
                         end
                         ended = ended or a == nil and result.status or nil
                         if (a == nil) ~= (b == nil) then
@@ -313,6 +347,7 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
                             calling = calling + (a:find("^[^\n]*\n[^\n]*\n[^\n]") and 1 or 0)
                             local made = select(2, a:match("^[^\n]*\n[^\n]*\n([^\n]*)"):gsub("%(", ""))
                             several = several + (made > 1 and 1 or 0)
+                            storing = storing + (a:find("\n[^\n]+$") and 1 or 0)
                             if a ~= b and not differs[name] then
                                 -- The first run of a unit that differs says how.
                                 differs[name] = true
@@ -328,8 +363,8 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
             end
             if ran == 0 and ended == oracle.FUEL then
                 -- No run ended within the steps the others need.
-                local a = behaviour(mine, 1, 1, image, LONG_FUEL)
-                local b = behaviour(theirs, 1, 1, image, LONG_FUEL)
+                local a = behaviour(mine, 1, 1, IMAGES[1], LONG_FUEL)
+                local b = behaviour(theirs, 1, 1, IMAGES[1], LONG_FUEL)
                 if (a == nil) ~= (b == nil) then
                     ran = 1
                     differing[
@@ -363,8 +398,8 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
                 ):format(compared, r.summary.evaluator, runs, #skipped),
                 "",
                 (
-                    "%d runs answered, %d made a call and %d made more than one; the rest ended at a failed load or a trap."
-                ):format(answered, calling, several),
+                    "%d runs answered, %d made a call, %d made more than one and %d changed memory; the rest ended at a failed load or a trap."
+                ):format(answered, calling, several, storing),
                 "",
                 table.concat(skipped, "\n")
             },
@@ -387,6 +422,7 @@ function M.evaluatedUnitsAnswerAsFunctiongraphsDo()
     )
     -- A scoped unit is run past its first status check: a run that makes a
     -- call often makes another.
+    assert(storing > 0, "no run changed memory, so none was compared")
     assert(several * 3 > calling, "only " .. several .. " of " .. calling .. " calling runs made a second call")
     assert(compared == r.summary.evaluator, #skipped .. " units ran to no end: " .. table.concat(skipped, ", "))
 end
